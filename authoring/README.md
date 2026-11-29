@@ -131,7 +131,9 @@ dotnet run --project authoring/tools/golden-seed -c Release -- influences
 Switching a rule off reroutes some rivers far from it, and the valleys move with them, so a rule's page says how much
 of its change lies inside its own footprint. `--design FILE` exports a proposed design instead of the game's, beside it
 as `influences-NAME` (`--name`, else the design's own name); the page offers each export, to compare a proposal before
-it is adopted.
+it is adopted. Canyons have a source each (natural, and ruin canyons under consideration), each with its own strength:
+the page draws each source's canyons apart, with a census by region, and shows canyon country, which of the natural
+rule's conditions each place meets.
 
 ### Caves
 

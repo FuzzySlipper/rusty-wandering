@@ -96,6 +96,18 @@ internal sealed class MapRegions
     /// <summary>The continent's drainage network, built on first use (seconds; once per world).</summary>
     internal MapDrainage Drainage => drainage.Value;
 
+    private MapCanyons canyons = MapCanyons.Empty;
+
+    /// <summary>
+    /// The canyons the walked ground is cut by (#11227): none until a placement rule is settled and switched on, or a tool
+    /// or check gives a set to see. Applied per sample, so a tile already built needs nothing rebuilt.
+    /// </summary>
+    internal MapCanyons Canyons
+    {
+        get => canyons;
+        set => canyons = value;
+    }
+
     /// <summary>The tile owning a world position.</summary>
     internal static (int X, int Z) TileAt(double x, double z) =>
         ((int)Math.Floor(x / TileSpacing + 0.5), (int)Math.Floor(z / TileSpacing + 0.5));
@@ -232,6 +244,8 @@ internal sealed class MapRegions
     internal MapSample Sample(double x, double z)
     {
         MapSample blended = Blended(x, z);
+        // A canyon is cut after the tiles and before the river, as the river is drawn after the tiles (#11227).
+        if (canyons.Any) blended = canyons.Cut(blended, x, z);
         // Every tile shapes the network's reaches identically, so the owning tile's share answers for all.
         return Tile(TileAt(x, z)).Rivers.Nearest(x, z) is RiverInfluence river ? WorldMap.Channel(blended, river) : blended;
     }

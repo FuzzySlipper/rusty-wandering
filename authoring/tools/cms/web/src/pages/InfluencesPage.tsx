@@ -45,7 +45,8 @@ interface InfluenceManifest {
   };
   pixels: number;
   metresPerPixel: number;
-  base: Record<'elevation' | 'moisture' | 'temperature' | 'hardness' | 'solubility' | 'biome' | 'water' | 'rock', string>;
+  base: Record<'elevation' | 'moisture' | 'temperature' | 'hardness' | 'solubility' | 'biome' | 'water' | 'rock', string> & { canyonCountry?: string };
+  canyons?: { file?: string; sources?: CanyonSourceSummary[] };
   changedMetres: number;
   rules: InfluenceRule[];
   exportedAt: string;
@@ -72,7 +73,35 @@ interface Base {
   biome: Uint8Array;
   water: Uint8Array;
   rock: Uint8Array;
+  country: Uint8Array | null;
   shade: Float32Array;
+}
+
+/** A canyon source (natural, ruin) with its setting and what it places on the golden seed. */
+interface CanyonSourceSummary {
+  source: string;
+  name: string;
+  built: boolean;
+  strength: number;
+  about: string;
+  placed: number;
+  side: number;
+  lengthKm: number;
+  deepestMetres: number;
+  census: Array<{ region: string; canyons: number; lengthKm: number; deepestMetres: number; meanDepthMetres: number }>;
+}
+
+/** A canyon a source places: its centreline as [x, z, depth] points in world metres. */
+interface CanyonLine {
+  source: string;
+  reach: number;
+  side: boolean;
+  region: string;
+  lengthMetres: number;
+  deepestMetres: number;
+  meanDepthMetres: number;
+  rock: string;
+  points: Array<[number, number, number]>;
 }
 
 /** One rule's loaded layers: where it acts, and the world with it switched off (as differences to the world as it is). */
@@ -83,7 +112,7 @@ interface RuleLayers {
   biomeOff?: Uint8Array;
 }
 
-type BaseView = 'relief' | 'rock' | 'hardness' | 'solubility' | 'moisture' | 'biome';
+type BaseView = 'relief' | 'rock' | 'hardness' | 'solubility' | 'moisture' | 'biome' | 'country';
 type RuleView = 'weight' | 'height' | 'moisture' | 'biome';
 const BASE_VIEWS: Array<[BaseView, string]> = [
   ['relief', 'Relief'],
@@ -92,7 +121,16 @@ const BASE_VIEWS: Array<[BaseView, string]> = [
   ['solubility', 'Limestone (solubility)'],
   ['moisture', 'Moisture'],
   ['biome', 'Biomes'],
+  ['country', 'Canyon country'],
 ];
+/** The canyon rule's conditions, as the export's bits (CanyonCondition). */
+const CONDITIONS: Array<[number, string]> = [
+  [1, 'layered rock'],
+  [2, 'dry'],
+  [4, 'high'],
+  [8, 'in canyon country'],
+];
+const ALL_CONDITIONS = 15;
 const RULE_VIEWS: Array<[RuleView, string, string]> = [
   ['weight', 'Where it acts', 'Its weight at each place, 0 to 1, over the relief.'],
   ['height', 'Height it makes', 'How much higher (red) or lower (blue) the ground stands with the rule than without it.'],
@@ -171,6 +209,8 @@ export function InfluencesPage() {
   const [baseView, setBaseView] = useSessionState<BaseView>('influences:base', 'relief');
   const [ruleView, setRuleView] = useSessionState<RuleView>('influences:view', 'weight');
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [canyons, setCanyons] = useState<CanyonLine[]>([]);
+  const [hiddenSources, setHiddenSources] = useSessionState<string[]>('influences:hidden-canyon-sources', []);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; z: number } | null>(null);
 
@@ -200,8 +240,9 @@ export function InfluencesPage() {
       fetchBytes(media + files.biome),
       fetchBytes(media + files.water),
       fetchBytes(media + files.rock),
+      files.canyonCountry ? fetchBytes(media + files.canyonCountry) : Promise.resolve(null),
     ])
-      .then(([elevation, moisture, temperature, hardness, solubility, biome, water, rock]) => {
+      .then(([elevation, moisture, temperature, hardness, solubility, biome, water, rock, country]) => {
         const e = new Float32Array(elevation);
         setBase({
           elevation: e,
@@ -211,10 +252,22 @@ export function InfluencesPage() {
           solubility: new Float32Array(solubility),
           biome: new Uint8Array(biome),
           water: new Uint8Array(water),
-          rock: new Uint8Array(rock),
+          rock: new Uint8Array(rock as ArrayBuffer),
+          country: country ? new Uint8Array(country) : null,
           shade: hillshade(e, manifest.pixels, manifest.metresPerPixel),
         });
       })
+      .catch(e => setError(String(e)));
+  }, [manifest, media]);
+
+  // The canyons the proposed rule places.
+  useEffect(() => {
+    setCanyons([]);
+    const file = manifest?.canyons?.file;
+    if (!file) return;
+    fetch(media + file)
+      .then(response => (response.ok ? response.json() : { canyons: [] }))
+      .then((data: { canyons: CanyonLine[] }) => setCanyons(data.canyons))
       .catch(e => setError(String(e)));
   }, [manifest, media]);
 
@@ -278,6 +331,12 @@ export function InfluencesPage() {
           case 'moisture':
             colour = sequential(base.moisture[i], [[201, 166, 107], [217, 213, 156], [111, 174, 122], [44, 127, 138], [29, 63, 110]]);
             break;
+          case 'country': {
+            const met = base.country?.[i] ?? 0;
+            const count = CONDITIONS.filter(([bit]) => met & bit).length;
+            colour = met === ALL_CONDITIONS ? [232, 140, 60] : sequential(count / 4, [[70, 74, 70], [120, 118, 108], [176, 164, 132], [214, 190, 140]]);
+            break;
+          }
           default:
             colour = biomeColours[base.biome[i]] ?? [128, 128, 128];
         }
@@ -305,6 +364,26 @@ export function InfluencesPage() {
       image.data[k + 3] = 255;
     }
     context.putImageData(image, 0, 0);
+    if (canyons.length) {
+      const radius = manifest.world.radius;
+      const scale = pixels / (radius * 2);
+      context.lineCap = 'round';
+      for (const canyon of canyons) {
+        if (hiddenSources.includes(canyon.source)) continue;
+        for (let k = 1; k < canyon.points.length; k++) {
+          const [ax, az, ad] = canyon.points[k - 1];
+          const [bx, bz, bd] = canyon.points[k];
+          const depth = (ad + bd) / 2;
+          const c = sequential(Math.min(1, depth / 300), [[255, 236, 140], [255, 150, 60], [200, 30, 40]]);
+          context.strokeStyle = `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+          context.lineWidth = canyon.side ? 1 : 1.8;
+          context.beginPath();
+          context.moveTo((ax + radius) * scale, (az + radius) * scale);
+          context.lineTo((bx + radius) * scale, (bz + radius) * scale);
+          context.stroke();
+        }
+      }
+    }
     if (selection) {
       context.strokeStyle = '#ffe08a';
       context.lineWidth = 1.5;
@@ -312,7 +391,7 @@ export function InfluencesPage() {
       const h = Math.max(3, selection.z1 - selection.z0 + 1);
       context.strokeRect(selection.x0 - (w === 3 ? 1 : 0) + 0.5, selection.z0 - (h === 3 ? 1 : 0) + 0.5, w, h);
     }
-  }, [manifest, base, rule, layers, baseView, ruleView, selection]);
+  }, [manifest, base, rule, layers, baseView, ruleView, selection, canyons, hiddenSources]);
 
   const pixelAt = (event: PointerEvent) => {
     const box = canvas.current!.getBoundingClientRect();
@@ -407,6 +486,24 @@ export function InfluencesPage() {
               ))
             )}
           </div>
+          {manifest.canyons?.sources?.length ? (
+            <p class="cave-3d-controls">
+              Canyons (yellow shallow to red 300 m+):
+              {manifest.canyons.sources.map(source => (
+                <label key={source.source} title={source.about}>
+                  <input
+                    type="checkbox"
+                    disabled={!source.placed}
+                    checked={!!source.placed && !hiddenSources.includes(source.source)}
+                    onChange={() =>
+                      setHiddenSources(hiddenSources.includes(source.source) ? hiddenSources.filter(s => s !== source.source) : [...hiddenSources, source.source])
+                    }
+                  />{' '}
+                  {source.name} {source.built ? `(${source.placed}, strength ${source.strength})` : '(not built)'}
+                </label>
+              ))}
+            </p>
+          ) : null}
           <div class="influence-map">
             <canvas
               ref={canvas}
@@ -430,6 +527,9 @@ export function InfluencesPage() {
             />
           </div>
           {rule ? <RulePanel rule={rule} changedMetres={manifest.changedMetres} /> : <WorldPanel manifest={manifest} />}
+          {rule?.id.startsWith('canyon:') ? (
+            <CanyonCensus source={manifest.canyons?.sources?.find(source => `canyon:${source.source.toLowerCase()}` === rule.id)} />
+          ) : null}
           {trace && selection ? (
             <TracePanel
               trace={trace}
@@ -556,6 +656,15 @@ function traceSelection(manifest: InfluenceManifest, base: Base, layers: Record<
     Moisture: mean(base.moisture).toFixed(2),
     Temperature: mean(base.temperature).toFixed(2),
   };
+  if (base.country) {
+    const met = mode(base.country);
+    facts['Canyon rule'] =
+      met === ALL_CONDITIONS
+        ? 'every condition met'
+        : `missing ${CONDITIONS.filter(([bit]) => !(met & bit))
+            .map(([, name]) => name)
+            .join(', ')}`;
+  }
   const rows: TraceRow[] = [];
   for (const rule of manifest.rules) {
     const l = layers[rule.id];
@@ -573,6 +682,48 @@ function traceSelection(manifest: InfluenceManifest, base: Base, layers: Record<
   }
   rows.sort((a, b) => Math.abs(b.height ?? 0) - Math.abs(a.height ?? 0) || (b.weight ?? 0) - (a.weight ?? 0));
   return { facts, rows };
+}
+
+function CanyonCensus({ source }: { source: CanyonSourceSummary | undefined }) {
+  if (!source) return null;
+  if (!source.built)
+    return (
+      <section class="panel">
+        <h2>{source.name}</h2>
+        <p class="muted">Not built: it waits on the board. It will be its own source with its own strength (now {source.strength}), seen and switched apart from the others.</p>
+      </section>
+    );
+  return (
+    <section class="panel">
+      <h2>Where {source.name.toLowerCase()} go</h2>
+      <p class="muted">
+        {source.placed} canyon reaches ({source.side} side canyons), {source.lengthKm} km in all, the deepest {source.deepestMetres} m, at strength {source.strength}. A
+        canyon follows its river across confluences, so a long one is several reaches. Its region is the design area weighing most over its middle, else its biome.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Region</th>
+            <th>Reaches</th>
+            <th>Length</th>
+            <th>Deepest</th>
+            <th>Mean depth</th>
+          </tr>
+        </thead>
+        <tbody>
+          {source.census.map(row => (
+            <tr key={row.region}>
+              <td>{row.region}</td>
+              <td>{row.canyons}</td>
+              <td>{row.lengthKm} km</td>
+              <td>{row.deepestMetres} m</td>
+              <td>{row.meanDepthMetres} m</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
 }
 
 function TracePanel({ trace, where, manifest, onPick }: { trace: Trace; where: string; manifest: InfluenceManifest; onPick: (id: string) => void }) {

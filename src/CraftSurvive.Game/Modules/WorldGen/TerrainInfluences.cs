@@ -34,6 +34,7 @@ internal static class TerrainInfluences
     internal const string RockGroup = "Rock";
     internal const string ClimateGroup = "Climate";
     internal const string Water = "Water";
+    internal const string Landforms = "Landforms";
     internal const string Walked = "Walked detail";
 
     internal static IReadOnlyList<TerrainInfluence> For(InfluenceSource source)
@@ -45,6 +46,7 @@ internal static class TerrainInfluences
         AddRock(all, design, recipe);
         AddClimate(all, design);
         AddWater(all, recipe);
+        AddLandforms(all, design);
         AddWalked(all);
         return all;
     }
@@ -175,6 +177,22 @@ internal static class TerrainInfluences
              S("Closed basins", $"{lakes.ClosedBasins}, rain under {N(lakes.ClosedRain)}"), S("Spacing", M(lakes.Spacing))],
             p => p.Map.LakeAt(p.X, p.Z) is null ? 0 : 1,
             s => s with { Recipe = s.Recipe with { Lakes = s.Recipe.Lakes with { Enabled = false } } }));
+    }
+
+    private static void AddLandforms(List<TerrainInfluence> all, ContinentDesign? design)
+    {
+        // Each canyon source is its own rule, with its strength, so one tuned too strong shows against the other (#11227).
+        CanyonSourceSetting natural = CanyonSources.Of(CanyonSource.Natural);
+        all.Add(new("canyon:natural", Landforms, natural.Name + " (proposed rule)", natural.About + " Deepest where the river leaves the high country, shallowing upstream. Proposed: not yet placing canyons in the world.",
+            [S("Strength", N(natural.Strength)), S("Rock", string.Join(" or ", CanyonRule.LayeredRock.Select(kind => RockKinds.Of(kind).Name))), S("Dry", $"moisture ≤ {N(CanyonRule.DryMoisture)}, not frozen"),
+             S("High", $"≥ {M(CanyonRule.LeastHeightAboveBase)} above base level"), S("River", $"≥ {N(CanyonRule.LeastFlow)} m³/s; side canyons ≥ {N(CanyonRule.LeastSideFlow)}"),
+             S("Floor", $"re-graded at {N(CanyonRule.FloorGradient * 1000)} m/km up from where the river leaves the high country"), S("Depth", $"the land about it above the floor, at most {M(CanyonRule.DeepestMetres)}"),
+             S("Least run", M(CanyonRule.LeastRunMetres)), S("Canyon country", design?.Areas.Any(area => area.AskedLandform == DesignLandform.CanyonCountry) == true ? "only where the design marks it" : "anywhere (the design marks none)"),
+             S("Walls", $"steps of {CanyonProfile.BedsPerStep} beds, cliffs {N(CanyonProfile.CliffRunPerRise)} run per rise")],
+            p => CanyonRule.Conditions(p.Map, design, p.X, p.Z, p.Sample.Elevation - GenerationConstants.WaterLevel) == CanyonCondition.All ? 1 : 0));
+        CanyonSourceSetting ruin = CanyonSources.Of(CanyonSource.Ruin);
+        all.Add(new("canyon:ruin", Landforms, ruin.Name + " (under consideration)", ruin.About,
+            [S("Strength", N(ruin.Strength)), S("Built", ruin.Built ? "yes" : "no: waits on the board")]));
     }
 
     private static void AddWalked(List<TerrainInfluence> all)

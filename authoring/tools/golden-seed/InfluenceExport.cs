@@ -76,6 +76,15 @@ internal static class InfluenceExport
         File.WriteAllBytes(Path.Combine(work, "biome.u8"), biome);
         File.WriteAllBytes(Path.Combine(work, "water.u8"), water);
         File.WriteAllBytes(Path.Combine(work, "rock.u8"), rock);
+        // Which of the canyon rule's conditions each place meets, height measured above the sea (a river's own base level may be a lake's).
+        byte[] country = new byte[count];
+        Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = workers }, i =>
+        {
+            (double x, double z) = At(i);
+            country[i] = (byte)CanyonRule.Conditions(map, source.Design, x, z, broad[i].Elevation - GenerationConstants.WaterLevel);
+        });
+        File.WriteAllBytes(Path.Combine(work, "canyon-country.u8"), country);
+        JsonObject canyons = Canyons(map, source.Design, work, log);
         bool Land(int i) => water[i] != SeaWater;
         log(FormattableString.Invariant($"influences: base layers in {clock.Elapsed.TotalSeconds:F1} s"));
 
@@ -225,7 +234,9 @@ internal static class InfluenceExport
             {
                 ["elevation"] = "elevation.f32", ["moisture"] = "moisture.f32", ["temperature"] = "temperature.f32", ["hardness"] = "hardness.f32",
                 ["solubility"] = "solubility.f32", ["biome"] = "biome.u8", ["water"] = "water.u8", ["rock"] = "rock.u8",
+                ["canyonCountry"] = "canyon-country.u8",
             },
+            ["canyons"] = canyons,
             ["changedMetres"] = ChangedMetres,
             ["rules"] = ruleNodes,
             ["exportedAt"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssK", CultureInfo.InvariantCulture),
@@ -237,6 +248,73 @@ internal static class InfluenceExport
         Directory.Move(work, output);
         log(FormattableString.Invariant($"influences: written to {output} in {clock.Elapsed.TotalSeconds:F1} s"));
         return 0;
+    }
+
+    /// <summary>A canyon's centreline is written with one of this many of its points (24 m apart).</summary>
+    private const int CanyonPointStride = 10;
+
+    /// <summary>
+    /// The canyons each source places (#11227), each at its strength, written to canyons.json with their centrelines and
+    /// depths, and a census per source by region: the design area weighing most over a canyon's middle, else its biome.
+    /// A source the generator does not build yet is listed with its setting and no canyons.
+    /// </summary>
+    private static JsonObject Canyons(WorldMap map, ContinentDesign? design, string work, Action<string> log)
+    {
+        Stopwatch clock = Stopwatch.StartNew();
+        JsonArray list = [];
+        JsonArray sources = [];
+        foreach (CanyonSourceSetting setting in CanyonSources.All)
+        {
+            IReadOnlyList<PlacedCanyon> placed = setting.Built && setting.Strength > 0 && map.Scale.Continental
+                ? setting.Source switch
+                {
+                    CanyonSource.Natural => CanyonRule.Place(map, MapRegions.For(map).Drainage, design),
+                    _ => [],
+                }
+                : [];
+            Dictionary<string, (int Count, double Length, double Deepest, double DepthLength)> census = [];
+            foreach (PlacedCanyon canyon in placed)
+            {
+                string region = Region(map, design, canyon.X, canyon.Z);
+                double deepest = canyon.DeepestMetres * setting.Strength, mean = canyon.MeanDepthMetres * setting.Strength;
+                (int c, double l, double d, double dl) = census.GetValueOrDefault(region);
+                census[region] = (c + 1, l + canyon.LengthMetres, Math.Max(d, deepest), dl + (mean * canyon.LengthMetres));
+                CanyonPoint[] points = CanyonSources.AtStrength(canyon.Canyon, setting.Strength).Points;
+                list.Add(new JsonObject
+                {
+                    ["source"] = setting.Source.ToString(), ["reach"] = canyon.Canyon.Reach, ["side"] = canyon.Side, ["region"] = region,
+                    ["lengthMetres"] = Math.Round(canyon.LengthMetres), ["deepestMetres"] = Math.Round(deepest, 1),
+                    ["meanDepthMetres"] = Math.Round(mean, 1), ["rock"] = RockKinds.Of(points[points.Length / 2].Rock).Name,
+                    ["points"] = new JsonArray([.. points.Where((_, k) => k % CanyonPointStride == 0 || k == points.Length - 1)
+                        .Select(p => (JsonNode)new JsonArray(Math.Round(p.X), Math.Round(p.Z), Math.Round(p.Depth, 1)))]),
+                });
+            }
+
+            sources.Add(new JsonObject
+            {
+                ["source"] = setting.Source.ToString(), ["name"] = setting.Name, ["built"] = setting.Built, ["strength"] = setting.Strength, ["about"] = setting.About,
+                ["placed"] = placed.Count, ["side"] = placed.Count(c => c.Side), ["lengthKm"] = Math.Round(placed.Sum(c => c.LengthMetres) / 1000, 1),
+                ["deepestMetres"] = placed.Count > 0 ? Math.Round(placed.Max(c => c.DeepestMetres) * setting.Strength, 1) : 0,
+                ["census"] = new JsonArray([.. census.OrderByDescending(pair => pair.Value.Length).Select(pair => (JsonNode)new JsonObject
+                {
+                    ["region"] = pair.Key, ["canyons"] = pair.Value.Count, ["lengthKm"] = Math.Round(pair.Value.Length / 1000, 1),
+                    ["deepestMetres"] = Math.Round(pair.Value.Deepest, 1), ["meanDepthMetres"] = Math.Round(pair.Value.DepthLength / Math.Max(1, pair.Value.Length), 1),
+                })]),
+            });
+            log(FormattableString.Invariant($"influences: {setting.Name} ({(setting.Built ? $"strength {setting.Strength}" : "not built")}): {placed.Count} canyons, {placed.Sum(c => c.LengthMetres) / 1000:F0} km"));
+        }
+
+        File.WriteAllText(Path.Combine(work, "canyons.json"), new JsonObject { ["canyons"] = list }.ToJsonString());
+        log(FormattableString.Invariant($"influences: canyons in {clock.Elapsed.TotalSeconds:F1} s"));
+        return new JsonObject { ["file"] = "canyons.json", ["sources"] = sources };
+    }
+
+    /// <summary>A canyon's region: the design area weighing most at a point (at least half), else the biome there.</summary>
+    private static string Region(WorldMap map, ContinentDesign? design, double x, double z)
+    {
+        const double AreaWeight = 0.5;
+        DesignArea? area = design?.Areas.MaxBy(a => a.Weight(x / map.Radius, z / map.Radius));
+        return area is not null && area.Weight(x / map.Radius, z / map.Radius) >= AreaWeight ? area.Name : MapBiomes.Name(WorldMap.Biome(map.Broad(x, z)));
     }
 
     private static string Safe(string id) => id.Replace(':', '-');
