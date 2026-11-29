@@ -5,12 +5,14 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// read by continental POI placement so landmarks follow the world's biomes, frontier
 /// bounds, and distance from settlements rather than scattering uniformly.
 /// </summary>
+/// <param name="CanyonDepth">The depth of a canyon whose cut reaches the site (#11227), 0 outside canyon country.</param>
 internal readonly record struct PoiContext(
     MapBiome Biome,
     double Rock,
     double SettlementDistanceMetres,
     bool BeyondFrontier,
-    bool InNeck);
+    bool InNeck,
+    double CanyonDepth = 0);
 
 /// <summary>
 /// Per-biome continental POI density and relative kind weights (#11185).
@@ -58,6 +60,13 @@ internal static class PoiDistribution
     private const double NeckVantageWeight = 1.50;
     private const double NeckStonesWeight = 1.30;
     private const double NeckRuinWeight = 0.50;
+
+    // --- canyon country (#11227): lookouts on the rims, entrances in the walls, ruins along the floors ---
+    /// <summary>A canyon at least this deep makes its ground a lookout's, whatever its height.</summary>
+    private const double CanyonVantageDepth = 50;
+    private const double CanyonVantageWeight = 2.0;
+    private const double CanyonDungeonWeight = 1.5;
+    private const double CanyonRuinWeight = 1.3;
 
     // --- terrain / karst rock modulation ---
     private const double KarstRockThreshold = 0.35;
@@ -128,7 +137,7 @@ internal static class PoiDistribution
     }
 
     /// <summary>
-    /// Selects an eligible <see cref="PoiKind"/> from biome, terrain, karst rock, region, and
+    /// Selects an eligible <see cref="PoiKind"/> from biome, terrain, karst rock, canyon country, region, and
     /// settlement-distance weights using <paramref name="unitDraw"/> in [0, 1). Ineligible kinds
     /// (e.g. caves on flat ground, ruins on steep cliffs, dungeons on town doorsteps, lookouts in
     /// coastal lowlands) receive zero weight before the draw so biome proportions stay faithful.
@@ -140,7 +149,13 @@ internal static class PoiDistribution
         double ruin = column.Slope <= PoiConstants.FlatSlopeMaximum ? profile.Ruin : 0;
         double cave = relief >= PoiConstants.ReliefMinimum ? profile.CaveMouth : 0;
         double dungeon = relief >= PoiConstants.ReliefMinimum ? profile.DungeonEntrance : 0;
-        double vantage = column.Surface >= PoiConstants.ContinentalVantageMinimumHeight ? profile.VantagePoint : 0;
+        double vantage = column.Surface >= PoiConstants.ContinentalVantageMinimumHeight || context.CanyonDepth >= CanyonVantageDepth ? profile.VantagePoint : 0;
+        if (context.CanyonDepth > 0)
+        {
+            vantage *= CanyonVantageWeight;
+            dungeon *= CanyonDungeonWeight;
+            ruin *= CanyonRuinWeight;
+        }
 
         if (cave > 0 && context.Rock > KarstRockThreshold)
         {

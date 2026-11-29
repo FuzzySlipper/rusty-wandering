@@ -17,11 +17,13 @@ internal enum CanyonCondition : byte
 }
 
 /// <summary>One canyon a source places, with what it measures for the census: its length, deepest and mean depth, and where it lies.</summary>
-internal sealed record PlacedCanyon(Canyon Canyon, double LengthMetres, double DeepestMetres, double MeanDepthMetres, double X, double Z, bool Side);
+/// <param name="Lowered">The drainage nodes its river is re-graded down at, and by how much (metres): the river runs on the canyon's floor.</param>
+internal sealed record PlacedCanyon(Canyon Canyon, double LengthMetres, double DeepestMetres, double MeanDepthMetres, double X, double Z, bool Side,
+    IReadOnlyList<(int Node, double Metres)> Lowered);
 
 /// <summary>
-/// The proposed rule for where canyons form (#11227; board thread den-01M8JHNFDTZ4Y2MHP29GQ36TGE, not yet confirmed by
-/// Patch, so nothing places canyons in a world from it yet). A canyon forms <b>where a river crosses high, dry, layered
+/// The rule for where natural canyons form (#11227; settled by Patch on board thread den-01M8JHNFDTZ4Y2MHP29GQ36TGE,
+/// 2026-11-29, and recorded on the wiki's World and setting page). It acts anywhere it fits. A canyon forms <b>where a river crosses high, dry, layered
 /// rock that stands well above the river's base level</b>, so the river cuts down faster than the walls wear back:
 /// <list type="number">
 /// <item><b>Rock:</b> layered sedimentary rock, sandstone or limestone (<see cref="Lithology"/>). Crystalline rock makes
@@ -31,7 +33,8 @@ internal sealed record PlacedCanyon(Canyon Canyon, double LengthMetres, double D
 /// (the sea, or the lake or border it ends at).</item>
 /// <item><b>A through-flowing river:</b> a reach of at least <see cref="LeastFlow"/> m³/s; a smaller tributary joining a
 /// canyon (at least <see cref="LeastSideFlow"/>) cuts a side canyon.</item>
-/// <item><b>Canyon country:</b> where the design marks canyon country (<see cref="DesignLandform.CanyonCountry"/>), only inside it.</item>
+/// <item><b>Canyon country:</b> where the design marks canyon country (<see cref="DesignLandform.CanyonCountry"/>), only inside it;
+/// the frontier design marks none, so the rule acts anywhere it fits.</item>
 /// </list>
 /// A canyon is deepest where its river leaves the high country, as the cut retreats upstream from the edge. Its river is
 /// re-graded into it: the floor climbs upstream from where the river leaves the high country at <see cref="FloorGradient"/>
@@ -124,6 +127,32 @@ internal static class CanyonRule
             lock (gate) placed.Add(canyon);
         });
         return [.. placed.OrderBy(canyon => canyon.Canyon.Reach)];
+    }
+
+    /// <summary>
+    /// Why the rule does or doesn't hold along rivers big enough to cut a canyon (#11227): the length of such river (km) by the
+    /// conditions it meets, for tuning the rule and the design against it. Only rivers in country the predicate keeps.
+    /// </summary>
+    internal static IReadOnlyDictionary<CanyonCondition, double> Diagnose(WorldMap continent, MapDrainage drainage, ContinentDesign? design, Func<MapSample, bool> keep)
+    {
+        IReadOnlyList<Reach> reaches = drainage.Network.Reaches;
+        double[] baseLevel = BaseLevels(reaches, drainage);
+        Dictionary<CanyonCondition, double> length = [];
+        for (int r = 0; r < reaches.Count; r++)
+        {
+            Reach reach = reaches[r];
+            if (reach.Flow < LeastFlow) continue;
+            for (int k = 1; k < reach.Nodes.Length; k++)
+            {
+                int node = reach.Nodes[k];
+                double x = drainage.Grid.X(node), z = drainage.Grid.Z(node);
+                if (!keep(continent.Broad(x, z))) continue;
+                CanyonCondition met = Conditions(continent, design, x, z, drainage.ElevationAt(node) - baseLevel[r]);
+                length[met] = length.GetValueOrDefault(met) + (Distance(drainage.Grid, reach.Nodes[k - 1], node) / 1000);
+            }
+        }
+
+        return length;
     }
 
     /// <summary>The base level each reach's water reaches: the sea at a mouth, otherwise the ground where its chain ends (a closed lake or the border).</summary>
@@ -315,7 +344,8 @@ internal static class CanyonRule
 
         if (length <= 0) return null;
         CanyonPoint middle = kept[kept.Length / 2];
-        return new(new Canyon(reach.Id, kept), length, deepest, sum / length, middle.X, middle.Z, side);
+        List<(int Node, double Metres)> regraded = [.. Enumerable.Range(0, count).Where(k => lowered[k] > 0).Select(k => (reach.Nodes[k], lowered[k]))];
+        return new(new Canyon(reach.Id, kept), length, deepest, sum / length, middle.X, middle.Z, side, regraded);
     }
 
     /// <param name="lowered">How far the canyon's re-graded floor stands below the river's surface there.</param>

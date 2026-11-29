@@ -193,7 +193,7 @@ return Check.Finish("WorldMap");
 partial class Program
 {
     /// <summary>Region tile (0, 0) of the <see cref="ContinentSeed"/> continent (geography version 17, #11184); only geography changes update it.</summary>
-    private const ulong RegionTileGolden = 0x01fc7024188cd503UL;
+    private const ulong RegionTileGolden = 0xf95adff7fa78a086UL;
     /// <summary>
     /// A tile builds in about 1.5 s in Release on an idle machine; this wall-clock bound leaves room for a
     /// heavily shared runner (5.6 s was seen at a load average of 40) while still catching a regression.
@@ -460,5 +460,5 @@ partial class Program
 
     private const ulong ContinentSeed = 12345;
     /// <summary>Map fingerprint of the 390 km continent for <see cref="ContinentSeed"/> (geography version 17, #11184); only geography changes update it.</summary>
-    private const ulong ContinentGolden = 0x5f62034bb6e2a98fUL;
+    private const ulong ContinentGolden = 0xf3983901fdff0502UL;
 }

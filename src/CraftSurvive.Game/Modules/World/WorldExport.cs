@@ -132,6 +132,41 @@ internal sealed class WorldExport
         });
     }
 
+    /// <summary>
+    /// A page of the continent's canyons (#11227), as the walked ground cuts them: each canyon's source and its centreline
+    /// as x, z and depth per point (every few points; the last kept). None on a regional world.
+    /// </summary>
+    internal string Canyons(int page)
+    {
+        const int Stride = 5;
+        IReadOnlyList<Canyon> canyons = map.Scale.Continental ? MapRegions.For(map).Drainage.Canyons.Canyons : [];
+        return Json(writer =>
+        {
+            Paging(writer, page, canyons.Count);
+            writer.WriteStartArray("reaches");
+            foreach (Canyon canyon in Page(canyons, page))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("source", canyon.Source.ToString());
+                writer.WriteNumber("reach", canyon.Reach);
+                writer.WriteStartArray("points");
+                for (int k = 0; k < canyon.Points.Length; k++)
+                {
+                    if (k % Stride != 0 && k != canyon.Points.Length - 1) continue;
+                    CanyonPoint point = canyon.Points[k];
+                    writer.WriteNumberValue(Math.Round(point.X, PointDecimals));
+                    writer.WriteNumberValue(Math.Round(point.Z, PointDecimals));
+                    writer.WriteNumberValue(Math.Round(point.Depth, 1));
+                }
+
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        });
+    }
+
     /// <summary>A page of the map's own rivers (the 1 km lattice the map view and the horizon draw): x, z, half width per point.</summary>
     internal string MapRivers(int page)
     {

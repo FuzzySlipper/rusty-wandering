@@ -13,6 +13,8 @@ internal static class BoatChecks
 {
     /// <summary>A settlement's boat waits at the open water within this distance (it stands off the floodplain).</summary>
     private const double SettlementWaterMetres = 3000;
+    /// <summary>The largest reaches tried for one whose middle runs as river.</summary>
+    private const int GreatReachesTried = 8;
 
     internal static void Rules()
     {
@@ -90,15 +92,23 @@ internal static class BoatChecks
 
         // The water owner's current runs down the channel: along the reach, faster in mid-stream than at its edge.
         WaterModel water = new(recipe);
-        Reach great = network.Reaches.Where(r => r.Flow > WaterNetwork.CanoeFlow).OrderByDescending(r => r.Flow).First();
-        int node = great.Nodes[great.Nodes.Length / 2], downstream = great.Nodes[Math.Min(great.Nodes.Length - 1, (great.Nodes.Length / 2) + 4)];
-        Vector2 along = Vector2.Normalize(new Vector2((float)(network.Grid.X(downstream) - network.Grid.X(node)), (float)(network.Grid.Z(downstream) - network.Grid.Z(node))));
+        // The largest reach whose middle runs as its own river: the very largest may be a short reach at the mouth, its middle out in
+        // the estuary where the water is the sea's (#11227: the frontier's rainier crests split the port river's last reach there).
         WaterSample? fastest = null;
-        for (int dz = -60; dz <= 60; dz += 2)
-        for (int dx = -60; dx <= 60; dx += 2)
+        Vector2 along = Vector2.Zero;
+        foreach (Reach great in network.Reaches.Where(r => r.Flow > WaterNetwork.CanoeFlow).OrderByDescending(r => r.Flow).Take(GreatReachesTried))
         {
-            WaterSample s = water.Sample(network.Grid.X(node) + dx, network.Grid.Z(node) + dz);
-            if (s.Body == WaterBody.River && (fastest is null || Speed(s) > Speed(fastest.Value))) fastest = s;
+            int node = great.Nodes[great.Nodes.Length / 2], downstream = great.Nodes[Math.Min(great.Nodes.Length - 1, (great.Nodes.Length / 2) + 4)];
+            along = Vector2.Normalize(new Vector2((float)(network.Grid.X(downstream) - network.Grid.X(node)), (float)(network.Grid.Z(downstream) - network.Grid.Z(node))));
+            for (int dz = -60; dz <= 60; dz += 2)
+            for (int dx = -60; dx <= 60; dx += 2)
+            {
+                WaterSample s = water.Sample(network.Grid.X(node) + dx, network.Grid.Z(node) + dz);
+                // Its own water only: a tributary joining close by runs its own way.
+                if (s.Body == WaterBody.River && s.BodyId == great.Id && (fastest is null || Speed(s) > Speed(fastest.Value))) fastest = s;
+            }
+
+            if (fastest is not null) break;
         }
 
         Check.That(fastest is WaterSample f && Speed(f) > 0.2 && Vector2.Dot(Vector2.Normalize(new((float)f.CurrentX, (float)f.CurrentZ)), along) > 0.3,

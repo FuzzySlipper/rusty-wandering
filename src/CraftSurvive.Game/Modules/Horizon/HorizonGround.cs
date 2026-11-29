@@ -92,6 +92,7 @@ internal sealed class HorizonGround : IHeightfieldSampler
         bool regional = continental && tile.Ring == RegionRing && regions is not null
             && regions.Ready(tile.SampleX(-1), tile.SampleZ(-1), tile.SampleX(heightSide - 2), tile.SampleZ(heightSide - 2));
         bool filtered = continental && eroded is not null && tile.Ring <= MidRing && !regional;
+        MapCanyons canyons = regions?.CanyonsIfBuilt ?? MapCanyons.Empty;
         MapSample[] ground = new MapSample[heightSide * heightSide];
         for (int j = -1; j <= side; j++)
         for (int i = -1; i <= side; i++)
@@ -107,6 +108,8 @@ internal sealed class HorizonGround : IHeightfieldSampler
 
             MapSample sample = regional ? regions!.Sample(x, z) : map.Sample(x, z);
             if (filtered) sample = Filtered(x, z, sample);
+            // The region ring's samples carry the canyons already; the outer rings cut them in as the walked ground does (#11227).
+            if (!regional && canyons.Any) sample = canyons.Cut(sample, x, z);
             ground[at] = sample;
             samples.SetHeight(i, j, (float)(Top(sample, now) - Sink(x, z, now)));
         }
@@ -148,6 +151,7 @@ internal sealed class HorizonGround : IHeightfieldSampler
         bool regional = continental && away < RegionReachMetres && regions is not null && regions.Ready(x, z, x, z);
         MapSample sample = regional ? regions!.Sample(x, z) : map.Sample(x, z);
         if (continental && eroded is not null && !regional && away < MidReachMetres) sample = Filtered(x, z, sample);
+        if (!regional && regions?.CanyonsIfBuilt is { Any: true } canyons) sample = canyons.Cut(sample, x, z);
         return Top(sample, now) - Sink(x, z, now);
     }
 

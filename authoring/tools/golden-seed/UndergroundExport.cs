@@ -660,8 +660,9 @@ internal static class UndergroundExport
     }
 
     /// <summary>
-    /// Two plan mouths in one landmark cell (#11220 R11220-1): on the golden seed, cell (73, -100) holds mouths 0 and 1 of
-    /// ug:fine:1:-2:2, opening into boxes 5 and 11. Both must be cave-mouth sites of their own (distinct ids, both among the
+    /// Two plan mouths in one landmark cell (#11220 R11220-1): on the golden seed at generator 51 (#11227 regenerated it;
+    /// at 50 it was cell (73, -100) of ug:fine:1:-2:2), cell (260, 418) holds mouths 0 and 1 of ug:fine:4:7:3, opening
+    /// into boxes 2 and 5. Both must be cave-mouth sites of their own (distinct ids, both among the
     /// sites the cell's neighbourhood collects) and each must resolve to its own planned box.
     /// </summary>
     internal static bool CheckSharedMouthCell(Action<string> log)
@@ -684,8 +685,8 @@ internal static class UndergroundExport
 
     private const ulong GoldenSeed = 19;
     private const int GoldenSize = 390_000;
-    private const long SharedCellX = 73, SharedCellZ = -100;
-    private const string SharedSystemId = "ug:fine:1:-2:2";
+    private const long SharedCellX = 260, SharedCellZ = 418;
+    private const string SharedSystemId = "ug:fine:4:7:3";
 
     /// <summary>Deterministic &amp; geometric sanity check for <see cref="UndergroundPlan"/> run by <c>golden-seed check</c>.</summary>
     internal static bool CheckPlan(Action<string> report)

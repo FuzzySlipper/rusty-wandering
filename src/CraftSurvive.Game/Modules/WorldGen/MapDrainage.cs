@@ -25,7 +25,8 @@ internal sealed class MapDrainage
     private readonly Dictionary<long, List<int>> index = [];
     private readonly ulong seed;
 
-    internal MapDrainage(WorldMap continent)
+    /// <param name="design">The design canyons are placed under; the continent's own unless a tool generated it from another.</param>
+    internal MapDrainage(WorldMap continent, ContinentDesign? design = null)
     {
         int segments = (int)Math.Round(continent.Radius * 2 / Spacing);
         Grid = new MapGrid(segments, continent.Radius * 2 / segments, continent.Radius);
@@ -71,6 +72,28 @@ internal sealed class MapDrainage
         paths = SplitAtLakes(MapRivers.Trace(Grid, flow, elevation, discharge, MapRivers.SourceCatchment), LakeAt);
         Network = WaterNetwork.Build(Grid, flow, elevation, discharge, paths, (x, z) => continent.Sample(x, z).Moisture, i => sea[i],
             continent.Lakes, LakeAt);
+
+        // Natural canyons (#11227): placed by their rule on this drainage, at their source's strength, and each river re-graded
+        // down into its canyon's floor, so its water runs on the floor. Done before any region tile is built, so the tiles
+        // grade to the lowered rivers; the network is built again on them.
+        CanyonSourceSetting natural = CanyonSources.Of(CanyonSource.Natural);
+        PlacedCanyons = natural.Built && natural.Strength > 0 && continent.Scale.Continental
+            ? CanyonRule.Place(continent, this, design ?? ContinentDesign.For(continent.Configuration.Size))
+            : [];
+        if (PlacedCanyons.Count > 0)
+        {
+            Dictionary<int, double> lowered = [];
+            foreach (PlacedCanyon canyon in PlacedCanyons)
+                foreach ((int node, double metres) in canyon.Lowered)
+                    lowered[node] = Math.Max(lowered.GetValueOrDefault(node), metres * natural.Strength);
+            foreach ((int node, double metres) in lowered)
+                elevation[node] = (float)Math.Max(GenerationConstants.MinimumTerrainHeight, elevation[node] - metres);
+            KeepFalling(Network.Reaches, [.. lowered.Keys]);
+            Network = WaterNetwork.Build(Grid, flow, elevation, discharge, paths, (x, z) => continent.Sample(x, z).Moisture, i => sea[i],
+                continent.Lakes, LakeAt);
+        }
+
+        Canyons = new MapCanyons([.. PlacedCanyons.Select(canyon => CanyonSources.AtStrength(canyon.Canyon, natural.Strength))]);
         for (int r = 0; r < paths.Count; r++)
         {
             HashSet<long> cells = [];
@@ -142,7 +165,42 @@ internal sealed class MapDrainage
         return split;
     }
 
+    /// <summary>
+    /// Keeps every river's water from rising downstream after canyons re-grade it (#11227): a node below the one after it
+    /// lowers that one too, reach by reach from the sources down, so a canyon's head or a confluence below a lowered
+    /// tributary never leaves a step up. Only reaches a canyon lowered, and those below them, are touched.
+    /// </summary>
+    private void KeepFalling(IReadOnlyList<Reach> reaches, HashSet<int> loweredNodes)
+    {
+        int[] waiting = new int[reaches.Count];
+        bool[] touched = new bool[reaches.Count];
+        for (int r = 0; r < reaches.Count; r++)
+        {
+            if (reaches[r].Downstream >= 0) waiting[reaches[r].Downstream]++;
+            touched[r] = reaches[r].Nodes.Any(loweredNodes.Contains);
+        }
+
+        Queue<int> ready = new(Enumerable.Range(0, reaches.Count).Where(r => waiting[r] == 0));
+        while (ready.TryDequeue(out int r))
+        {
+            int[] nodes = reaches[r].Nodes;
+            if (touched[r])
+                for (int k = 1; k < nodes.Length; k++)
+                    elevation[nodes[k]] = Math.Min(elevation[nodes[k]], elevation[nodes[k - 1]]);
+            int downstream = reaches[r].Downstream;
+            if (downstream < 0) continue;
+            touched[downstream] |= touched[r];
+            if (--waiting[downstream] == 0) ready.Enqueue(downstream);
+        }
+    }
+
     internal MapGrid Grid { get; }
+
+    /// <summary>The natural canyons placed on this drainage (#11227), with what the census reads of them.</summary>
+    internal IReadOnlyList<PlacedCanyon> PlacedCanyons { get; }
+
+    /// <summary>The canyon layer the region sampling cuts the ground with (#11227).</summary>
+    internal MapCanyons Canyons { get; }
 
     /// <summary>The same drainage as data (#9875): reaches with their flow and navigability, mouths, confluences and the floodplain.</summary>
     internal WaterNetwork Network { get; }

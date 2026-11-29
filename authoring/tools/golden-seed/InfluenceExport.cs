@@ -32,7 +32,8 @@ internal static class InfluenceExport
     private const byte LandWater = 0, SeaWater = 1, LakeWater = 2, RiverWater = 3;
 
     /// <param name="design">A design to generate the world from instead of the game's (a proposal to compare); null for the game's own.</param>
-    internal static int Run(TerrainConfiguration configuration, ContinentDesign? design, int pixels, string output, int workers, string commit, Action<string> log)
+    /// <param name="quick">Skip generating the continent without each rule: settings, footprints and canyons only, in seconds.</param>
+    internal static int Run(TerrainConfiguration configuration, ContinentDesign? design, int pixels, string output, int workers, string commit, Action<string> log, bool quick = false)
     {
         Stopwatch clock = Stopwatch.StartNew();
         InfluenceSource source = new(design ?? ContinentDesign.For(configuration.Size), MapRecipe.Default);
@@ -137,7 +138,7 @@ internal static class InfluenceExport
 
         // Each switchable rule: the continent again without it, and what changed.
         ConcurrentDictionary<string, JsonObject> offs = [];
-        Parallel.ForEach(rules.Where(rule => rule.Without is not null), new ParallelOptions { MaxDegreeOfParallelism = ParallelRuns }, rule =>
+        Parallel.ForEach(rules.Where(rule => rule.Without is not null && !quick), new ParallelOptions { MaxDegreeOfParallelism = ParallelRuns }, rule =>
         {
             Stopwatch one = Stopwatch.StartNew();
             JsonObject off = [];
@@ -265,13 +266,13 @@ internal static class InfluenceExport
         JsonArray sources = [];
         foreach (CanyonSourceSetting setting in CanyonSources.All)
         {
-            IReadOnlyList<PlacedCanyon> placed = setting.Built && setting.Strength > 0 && map.Scale.Continental
-                ? setting.Source switch
-                {
-                    CanyonSource.Natural => CanyonRule.Place(map, MapRegions.For(map).Drainage, design),
-                    _ => [],
-                }
-                : [];
+            // A proposal's canyons are placed on a drainage of its own world under its own design; the game's, on the world's.
+            MapDrainage? drainage = !map.Scale.Continental ? null : design == ContinentDesign.For(map.Configuration.Size) ? MapRegions.For(map).Drainage : new MapDrainage(map, design);
+            IReadOnlyList<PlacedCanyon> placed = setting.Source switch
+            {
+                CanyonSource.Natural when drainage is not null => drainage.PlacedCanyons,
+                _ => [],
+            };
             Dictionary<string, (int Count, double Length, double Deepest, double DepthLength)> census = [];
             foreach (PlacedCanyon canyon in placed)
             {
@@ -302,6 +303,13 @@ internal static class InfluenceExport
                 })]),
             });
             log(FormattableString.Invariant($"influences: {setting.Name} ({(setting.Built ? $"strength {setting.Strength}" : "not built")}): {placed.Count} canyons, {placed.Sum(c => c.LengthMetres) / 1000:F0} km"));
+            if (setting.Source == CanyonSource.Natural && drainage is not null)
+            {
+                // Why rivers big enough for a canyon do or don't get one, in warm dry country (desert and shrubland).
+                IReadOnlyDictionary<CanyonCondition, double> why = CanyonRule.Diagnose(map, drainage!, design, s => MapBiomes.Arid(WorldMap.Biome(s)));
+                log("influences: canyon-sized rivers in warm dry country, km by the conditions they meet: " + string.Join(", ",
+                    why.OrderByDescending(pair => pair.Value).Select(pair => FormattableString.Invariant($"{pair.Key} {pair.Value:F0}"))));
+            }
         }
 
         File.WriteAllText(Path.Combine(work, "canyons.json"), new JsonObject { ["canyons"] = list }.ToJsonString());

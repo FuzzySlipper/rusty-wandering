@@ -183,7 +183,7 @@ internal static class TerrainInfluences
     {
         // Each canyon source is its own rule, with its strength, so one tuned too strong shows against the other (#11227).
         CanyonSourceSetting natural = CanyonSources.Of(CanyonSource.Natural);
-        all.Add(new("canyon:natural", Landforms, natural.Name + " (proposed rule)", natural.About + " Deepest where the river leaves the high country, shallowing upstream. Proposed: not yet placing canyons in the world.",
+        all.Add(new("canyon:natural", Landforms, natural.Name, natural.About + " Deepest where the river leaves the high country, shallowing upstream; its river is re-graded into its floor. Settled by Patch 2026-11-29.",
             [S("Strength", N(natural.Strength)), S("Rock", string.Join(" or ", CanyonRule.LayeredRock.Select(kind => RockKinds.Of(kind).Name))), S("Dry", $"moisture ≤ {N(CanyonRule.DryMoisture)}, not frozen"),
              S("High", $"≥ {M(CanyonRule.LeastHeightAboveBase)} above base level"), S("River", $"≥ {N(CanyonRule.LeastFlow)} m³/s; side canyons ≥ {N(CanyonRule.LeastSideFlow)}"),
              S("Floor", $"re-graded at {N(CanyonRule.FloorGradient * 1000)} m/km up from where the river leaves the high country"), S("Depth", $"the land about it above the floor, at most {M(CanyonRule.DeepestMetres)}"),

@@ -161,7 +161,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         }
 
         double settlementDistance = double.IsPositiveInfinity(nearestSq) ? double.PositiveInfinity : Math.Sqrt(nearestSq);
-        return new PoiContext(WorldMap.Biome(geography), geography.Rock, settlementDistance, BeyondFrontier: false, InNeck: inNeck);
+        return new PoiContext(WorldMap.Biome(geography), geography.Rock, settlementDistance, BeyondFrontier: false, InNeck: inNeck, geography.CanyonDepth);
     }
 
     CrossingContext ITerrainColumns.CrossingContextAt(long x, long z)

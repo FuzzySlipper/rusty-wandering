@@ -260,7 +260,7 @@ export function InfluencesPage() {
       .catch(e => setError(String(e)));
   }, [manifest, media]);
 
-  // The canyons the proposed rule places.
+  // The canyons each source places.
   useEffect(() => {
     setCanyons([]);
     const file = manifest?.canyons?.file;

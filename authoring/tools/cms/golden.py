@@ -235,6 +235,7 @@ def register_routes(router, workspace):
     router.get("/api/golden/influences", lambda req: golden.influences(req.arg("export", "influences")))
     router.get("/api/golden/places", lambda _req: golden.json_file("places.json"))
     router.get("/api/golden/rivers", lambda _req: golden.json_file("map-rivers.json"))
+    router.get("/api/golden/canyons", lambda _req: golden.json_file("canyons.json"))
     router.get("/api/golden/drainage", lambda req: golden.drainage(min_flow(req)))
     router.get("/api/golden/windows/{id}", lambda req: golden.window(req.params["id"]))
     router.get("/api/golden/tiles", lambda _req: golden.json_file("tiles/index.json"))

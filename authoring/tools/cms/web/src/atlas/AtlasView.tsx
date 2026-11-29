@@ -32,6 +32,7 @@ export interface Camera {
 export interface AtlasToggles {
   drainage: number; // the least navigability drawn; -1 hides the walked drainage
   mapRivers: boolean;
+  canyons: boolean;
   lakes: boolean;
   towns: boolean;
   sites: boolean;
@@ -79,6 +80,7 @@ export function AtlasView({
   places,
   drainage,
   mapRivers,
+  canyons,
   windows,
   details,
   detailImages,
@@ -100,6 +102,8 @@ export function AtlasView({
   places: GoldenPlaces | null;
   drainage: GoldenReach[];
   mapRivers: number[][] | null;
+  /** Canyons (#11227): each one's centreline as x, z, depth per point. */
+  canyons: Array<{ source: string; reach: number; points: number[] }> | null;
   windows: GoldenWindowSummary[];
   details: Record<string, GoldenWindow>;
   detailImages: Record<string, HTMLCanvasElement>;
@@ -174,6 +178,23 @@ export function AtlasView({
       context.strokeStyle = 'rgba(255, 230, 140, 0.75)';
       context.lineWidth = 1;
       for (const reach of mapRivers) line(reach, 3);
+    }
+    if (toggles.canyons && canyons) {
+      // Drawn under the rivers, wide and coloured by depth: pale shallow to deep red at 300 m.
+      for (const canyon of canyons) {
+        const pts = canyon.points;
+        for (let i = 3; i < pts.length; i += 3) {
+          const depth = Math.min(1, (pts[i - 1] + pts[i + 2]) / 2 / 300);
+          context.strokeStyle = `rgba(${Math.round(255 - 55 * depth)}, ${Math.round(220 - 190 * depth)}, ${Math.round(140 - 100 * depth)}, 0.9)`;
+          context.lineWidth = canyon.source === 'Natural' ? 4 : 3;
+          const a = toScreen(pts[i - 3], pts[i - 2]);
+          const b = toScreen(pts[i], pts[i + 1]);
+          context.beginPath();
+          context.moveTo(a.sx, a.sy);
+          context.lineTo(b.sx, b.sy);
+          context.stroke();
+        }
+      }
     }
     if (toggles.drainage >= 0) {
       for (const reach of drainage) {

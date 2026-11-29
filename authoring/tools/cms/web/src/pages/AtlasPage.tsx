@@ -34,6 +34,7 @@ const FLY_ZOOM: Record<string, number> = { place: 3, crossing: 3, town: 10, reac
 const DEFAULT_TOGGLES: AtlasToggles = {
   drainage: 0,
   mapRivers: false,
+  canyons: true,
   lakes: true,
   towns: true,
   sites: false,
@@ -135,6 +136,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
   const [drainage, setDrainage] = useState<GoldenReach[]>([]);
   const [drainageTotal, setDrainageTotal] = useState(0);
   const [mapRivers, setMapRivers] = useState<number[][] | null>(null);
+  const [canyons, setCanyons] = useState<Array<{ source: string; reach: number; points: number[] }> | null>(null);
   const [details, setDetails] = useState<Record<string, GoldenWindow>>({});
   const [detailImages, setDetailImages] = useState<Record<string, HTMLCanvasElement>>({});
   const [tileIndex, setTileIndex] = useState<GoldenTileSummary[]>([]);
@@ -208,6 +210,14 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
     if (!overview?.available || !toggles.mapRivers || mapRivers) return;
     apiRequest<{ reaches: number[][] }>('/api/golden/rivers').then(found => setMapRivers(found.reaches));
   }, [overview, toggles.mapRivers]);
+
+  // The canyons (#11227); an export made before canyons has none.
+  useEffect(() => {
+    if (!overview?.available || !toggles.canyons || canyons) return;
+    apiRequest<{ reaches: Array<{ source: string; reach: number; points: number[] }> }>('/api/golden/canyons')
+      .then(found => setCanyons(found.reaches))
+      .catch(() => setCanyons([]));
+  }, [overview, toggles.canyons]);
 
   const world = overview?.manifest?.world;
   const windows = overview?.manifest?.windows ?? [];
@@ -443,6 +453,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
             {drainage.length} of {drainageTotal} reaches loaded
           </small>
           <Toggle label="Map rivers (1 km)" value={toggles.mapRivers} onChange={value => setToggle('mapRivers', value)} />
+          <Toggle label="Canyons" value={toggles.canyons} onChange={value => setToggle('canyons', value)} />
           <Toggle label="Lakes" value={toggles.lakes} onChange={value => setToggle('lakes', value)} />
           <h3>Settlement</h3>
           <Toggle label="Towns" value={toggles.towns} onChange={value => setToggle('towns', value)} />
@@ -564,6 +575,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
               places={places}
               drainage={drainage}
               mapRivers={mapRivers}
+              canyons={canyons}
               windows={windows}
               details={details}
               detailImages={detailImages}

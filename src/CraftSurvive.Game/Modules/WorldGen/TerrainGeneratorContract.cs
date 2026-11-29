@@ -89,9 +89,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 49 deepens the world bedrock floor to y = -80 below every lowland cave box, removes tendril bedrock-to-stone rewrites, and keeps un-admitted cave box chunks cacheable (#11187);
     /// version 50 takes every natural cave from the underground plan, on continents and regional worlds alike: its mouths are the
     /// cave-mouth landmarks (a landmark draw that chose a cave mouth holds nothing, so every other kind stays put), its boxes'
-    /// tendrils carve the overworld, and the landmark caves under drawn mouths are retired (#11220).
+    /// tendrils carve the overworld, and the landmark caves under drawn mouths are retired (#11220);
+    /// version 51 cuts natural canyons into continents: where a river crosses high, dry, layered rock well above its base
+    /// level (CanyonRule), its walked river is re-graded into a canyon whose walls step up in near-vertical cliffs and
+    /// benches; the frontier design's crests feeding the dry plateau are rainier; and landmarks see canyon country (#11227).
     /// </summary>
-    internal const uint CurrentVersion = 50;
+    internal const uint CurrentVersion = 51;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

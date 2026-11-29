@@ -17,6 +17,8 @@ internal static class CanyonChecks
     private const double WallDropShare = 0.6, WallRunShare = 0.5;
     private const double TestDepth = 120;
     private const double FloorTolerance = 1.5;
+    /// <summary>How much nearer another point of the river may come to a walk across than the walk's own start, metres.</summary>
+    private const double StraightSlack = 3;
 
     internal static void Profile()
     {
@@ -65,22 +67,41 @@ internal static class CanyonChecks
         TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
         WorldMap map = WorldMapGenerator.Generate(configuration);
         MapRegions regions = MapRegions.For(map);
-        PlacedCanyon? deepest = CanyonRule.Place(map, regions.Drainage, ContinentDesign.For(configuration.Size)).Where(c => !c.Side).MaxBy(c => c.LengthMetres);
-        Check.That(deepest is not null, "the proposed rule places a canyon on the golden continent");
+        PlacedCanyon? deepest = regions.Drainage.PlacedCanyons.Where(c => !c.Side).MaxBy(c => c.LengthMetres);
+        Check.That(deepest is not null, "the canyon rule places canyons on the golden continent");
         if (deepest is null) return;
 
-        // The layer alone, without re-grading the river: a constant depth along the reach's own shaped river.
+        // The layer alone, on a constant depth along the reach's own (re-graded) river.
         RiverPoint[] river = regions.Drainage.Shaped(deepest.Canyon.Reach);
         CanyonPoint[] points = [.. river.Select(p => new CanyonPoint(p.X, p.Z, p.Surface + WorldMap.BankFreeboard, TestDepth,
             Math.Max(CanyonRule.LeastFloorHalfWidth, p.HalfWidth + MapRivers.Bank(p.HalfWidth) + CanyonRule.FloorMargin), RockKind.Sandstone))];
-        RiverPoint at = river[river.Length / 2], next = river[(river.Length / 2) + 1];
-        double dx = next.X - at.X, dz = next.Z - at.Z, length = Math.Sqrt((dx * dx) + (dz * dz));
-        (double acrossX, double acrossZ) = (-dz / length, dx / length);
+        // A straight stretch: a walk across from it stays nearest its own point of the river all the way to the rim, so no
+        // other bend of a meandering river cuts across the walk.
+        double walk = points.Max(p => CanyonProfile.WallEnd(new CanyonInfluence(0, p.Floor, p.Depth, p.FloorHalfWidth, p.Rock))) + 2;
+        (RiverPoint At, double AcrossX, double AcrossZ)? straight = null;
+        for (int s = river.Length / 4; s < (river.Length * 3 / 4) - 1 && straight is null; s += Math.Max(1, river.Length / 40))
+        {
+            RiverPoint a = river[s], b = river[s + 1];
+            double length = Math.Sqrt(((b.X - a.X) * (b.X - a.X)) + ((b.Z - a.Z) * (b.Z - a.Z)));
+            (double ax, double az) = (-(b.Z - a.Z) / length, (b.X - a.X) / length);
+            bool clear = true;
+            for (double d = 0; d <= walk && clear; d += 4)
+            {
+                double x = a.X + (ax * d), z = a.Z + (az * d);
+                clear = river.All(p => Math.Sqrt(((p.X - x) * (p.X - x)) + ((p.Z - z) * (p.Z - z))) >= d - StraightSlack);
+            }
+
+            if (clear) straight = (a, ax, az);
+        }
+
+        Check.That(straight is not null, "the canyon's river has a straight stretch to walk across");
+        if (straight is not { } chosen) return;
+        RiverPoint at = chosen.At;
+        (double acrossX, double acrossZ) = (chosen.AcrossX, chosen.AcrossZ);
         TerrainRecipe recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, map);
-        MapCanyons before = regions.Canyons;
         try
         {
-            regions.Canyons = new MapCanyons([new Canyon(deepest.Canyon.Reach, points)]);
+            regions.UseCanyons(new MapCanyons([new Canyon(deepest.Canyon.Reach, points)]));
             CanyonInfluence canyon = regions.Canyons.At(at.X, at.Z)!.Value;
             double wallEnd = CanyonProfile.WallEnd(canyon);
             MapSample centre = regions.Sample(at.X, at.Z);
@@ -108,7 +129,7 @@ internal static class CanyonChecks
         }
         finally
         {
-            regions.Canyons = before;
+            regions.UseCanyons(null);
         }
     }
 }
