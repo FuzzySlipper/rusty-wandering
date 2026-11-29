@@ -200,12 +200,15 @@ export function AtlasView({
       for (const reach of mapRivers) line(reach, 3);
     }
     if (toggles.canyons && canyons) {
-      // Drawn under the rivers, wide and coloured by depth: pale shallow to deep red at 300 m.
+      // Drawn under the rivers, wide and coloured by depth: natural pale shallow to deep red at 300 m; ruin (#11248) pale blue to violet at 180 m.
       for (const canyon of canyons) {
         const pts = canyon.points;
+        const ruin = canyon.source === 'Ruin';
         for (let i = 3; i < pts.length; i += 3) {
-          const depth = Math.min(1, (pts[i - 1] + pts[i + 2]) / 2 / 300);
-          context.strokeStyle = `rgba(${Math.round(255 - 55 * depth)}, ${Math.round(220 - 190 * depth)}, ${Math.round(140 - 100 * depth)}, 0.9)`;
+          const depth = Math.min(1, (pts[i - 1] + pts[i + 2]) / 2 / (ruin ? 180 : 300));
+          context.strokeStyle = ruin
+            ? `rgba(${Math.round(190 - 40 * depth)}, ${Math.round(230 - 190 * depth)}, 255, 0.9)`
+            : `rgba(${Math.round(255 - 55 * depth)}, ${Math.round(220 - 190 * depth)}, ${Math.round(140 - 100 * depth)}, 0.9)`;
           context.lineWidth = canyon.source === 'Natural' ? 4 : 3;
           const a = toScreen(pts[i - 3], pts[i - 2]);
           const b = toScreen(pts[i], pts[i + 1]);

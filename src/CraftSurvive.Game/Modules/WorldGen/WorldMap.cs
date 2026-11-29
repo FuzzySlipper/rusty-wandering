@@ -11,12 +11,13 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// reach whose channel covers the point (#9878), or -1; RiverFlowX/Z which way and how strongly the
 /// channel runs there (#9879): downstream, as a share of its reach's mean velocity - faster mid-stream
 /// and slack at the banks. CanyonDepth is the depth of a canyon whose cut reaches the point (#11227), 0 where none
-/// does; CanyonWall is 1 on its walls.
+/// does; CanyonWall is 1 on its walls. RuinLayer is what a ruin canyon's wall shows there (#11248, <see cref="CanyonProfile.Layer"/>):
+/// 0 rock or no ruin canyon, then the old ground's masonry band, then the burial fill's bands.
 /// </summary>
 internal readonly record struct MapSample(double Elevation, double Temperature, double Moisture,
     double Rock, double Detail, double Protection = 0, double RiverSurface = double.NegativeInfinity,
     double LakeSurface = double.NegativeInfinity, int RiverReach = -1, double RiverFlowX = 0, double RiverFlowZ = 0,
-    double CanyonDepth = 0, double CanyonWall = 0)
+    double CanyonDepth = 0, double CanyonWall = 0, int RuinLayer = 0)
 {
     internal bool InRiver => !double.IsNegativeInfinity(RiverSurface);
     internal bool InLake => !double.IsNegativeInfinity(LakeSurface);

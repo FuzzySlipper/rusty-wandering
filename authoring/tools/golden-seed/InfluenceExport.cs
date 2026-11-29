@@ -271,12 +271,18 @@ internal static class InfluenceExport
             IReadOnlyList<PlacedCanyon> placed = setting.Source switch
             {
                 CanyonSource.Natural when drainage is not null => drainage.PlacedCanyons,
+                CanyonSource.Ruin when drainage is not null => drainage.PlacedRuinCanyons,
                 _ => [],
             };
+            IReadOnlyList<BuriedCity> cities = setting.Source == CanyonSource.Ruin && drainage is not null ? drainage.RuinPlan.Cities : [];
+            // A ruin canyon's census region is its buried city, named with the region it stands in (#11248).
+            string RegionOf(PlacedCanyon canyon) => cities.Count == 0 ? Region(map, design, canyon.X, canyon.Z)
+                : cities.MinBy(city => Math.Pow(city.X - canyon.X, 2) + Math.Pow(city.Z - canyon.Z, 2)) is BuriedCity near
+                    ? FormattableString.Invariant($"Buried city {near.Id + 1} ({Region(map, design, near.X, near.Z)})") : "";
             Dictionary<string, (int Count, double Length, double Deepest, double DepthLength)> census = [];
             foreach (PlacedCanyon canyon in placed)
             {
-                string region = Region(map, design, canyon.X, canyon.Z);
+                string region = RegionOf(canyon);
                 double deepest = canyon.DeepestMetres, mean = canyon.MeanDepthMetres;
                 (int c, double l, double d, double dl) = census.GetValueOrDefault(region);
                 census[region] = (c + 1, l + canyon.LengthMetres, Math.Max(d, deepest), dl + (mean * canyon.LengthMetres));
@@ -296,6 +302,13 @@ internal static class InfluenceExport
                 ["source"] = setting.Source.ToString(), ["name"] = setting.Name, ["built"] = setting.Built, ["strength"] = setting.Strength, ["about"] = setting.About,
                 ["placed"] = placed.Count, ["side"] = placed.Count(c => c.Side), ["lengthKm"] = Math.Round(placed.Sum(c => c.LengthMetres) / 1000, 1),
                 ["deepestMetres"] = placed.Count > 0 ? Math.Round(placed.Max(c => c.DeepestMetres), 1) : 0,
+                ["cities"] = new JsonArray([.. cities.Select(city => (JsonNode)new JsonObject
+                {
+                    ["landmarks"] = Landmarks(map, design, city, log),
+                    ["id"] = city.Id + 1, ["x"] = Math.Round(city.X), ["z"] = Math.Round(city.Z), ["radiusMetres"] = Math.Round(city.Radius),
+                    ["depthMetres"] = Math.Round(city.Depth, 1), ["coverMetres"] = Math.Round(city.Cover, 1), ["loweredMetres"] = Math.Round(city.Lowered, 1),
+                    ["pinned"] = city.Pinned, ["region"] = Region(map, design, city.X, city.Z),
+                })]),
                 ["census"] = new JsonArray([.. census.OrderByDescending(pair => pair.Value.Length).Select(pair => (JsonNode)new JsonObject
                 {
                     ["region"] = pair.Key, ["canyons"] = pair.Value.Count, ["lengthKm"] = Math.Round(pair.Value.Length / 1000, 1),
@@ -303,6 +316,8 @@ internal static class InfluenceExport
                 })]),
             });
             log(FormattableString.Invariant($"influences: {setting.Name} ({(setting.Built ? $"strength {setting.Strength}" : "not built")}): {placed.Count} canyons, {placed.Sum(c => c.LengthMetres) / 1000:F0} km"));
+            foreach (BuriedCity city in cities)
+                log(FormattableString.Invariant($"influences:   buried city {city.Id + 1} at ({city.X:F0}, {city.Z:F0}), {Region(map, design, city.X, city.Z)}: radius {city.Radius:F0} m, {city.Depth:F0} m deep (cover {city.Cover:F0} m, river lowered {city.Lowered:F0} m){(city.Pinned ? ", pinned" : "")}"));
             if (setting.Source == CanyonSource.Natural && drainage is not null)
             {
                 // Why rivers big enough for a canyon do or don't get one, in warm dry country (desert and shrubland).
@@ -315,6 +330,41 @@ internal static class InfluenceExport
         File.WriteAllText(Path.Combine(work, "canyons.json"), new JsonObject { ["canyons"] = list }.ToJsonString());
         log(FormattableString.Invariant($"influences: canyons in {clock.Elapsed.TotalSeconds:F1} s"));
         return new JsonObject { ["file"] = "canyons.json", ["sources"] = sources };
+    }
+
+    /// <summary>A buried city's hotbed reaches this far, and its landmarks are compared with a ring this far out (metres).</summary>
+    private const double LandmarkRingInner = 5_000, LandmarkRingOuter = 8_000;
+
+    /// <summary>
+    /// The landmarks in a buried city and in the ring about it (#11248), by kind and per 100 km², so the census shows the city
+    /// as a hotbed for ruins. Only on the game's own world, whose recipe places them.
+    /// </summary>
+    private static JsonObject Landmarks(WorldMap map, ContinentDesign? design, BuriedCity city, Action<string> log)
+    {
+        if (design != ContinentDesign.For(map.Configuration.Size)) return [];
+        TerrainRecipe recipe = map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, map);
+        double reach = city.Radius * RuinCanyonRule.HotbedReach;
+        Dictionary<string, int> inside = [], ring = [];
+        int insideCells = 0, ringCells = 0;
+        long cell = PoiConstants.CellSize;
+        for (long cz = (long)Math.Floor((city.Z - LandmarkRingOuter) / cell); cz <= (long)Math.Floor((city.Z + LandmarkRingOuter) / cell); cz++)
+        for (long cx = (long)Math.Floor((city.X - LandmarkRingOuter) / cell); cx <= (long)Math.Floor((city.X + LandmarkRingOuter) / cell); cx++)
+        {
+            double d = Math.Sqrt(Math.Pow(((cx + 0.5) * cell) - city.X, 2) + Math.Pow(((cz + 0.5) * cell) - city.Z, 2));
+            Dictionary<string, int>? into = d <= reach ? inside : d is >= LandmarkRingInner and <= LandmarkRingOuter ? ring : null;
+            if (into is null) continue;
+            if (into == inside) insideCells++; else ringCells++;
+            foreach (PoiSite site in recipe.Placement.SitesAt(cx, cz))
+                into[site.Kind.ToString()] = into.GetValueOrDefault(site.Kind.ToString()) + 1;
+        }
+
+        double cellKm2 = cell * cell / 1e6;
+        JsonObject Per(Dictionary<string, int> counts, int cells) => new([.. counts.OrderBy(pair => pair.Key).Select(pair =>
+            new KeyValuePair<string, JsonNode?>(pair.Key, new JsonObject { ["count"] = pair.Value, ["per100km2"] = Math.Round(pair.Value / (cells * cellKm2) * 100, 1) }))]);
+        log(FormattableString.Invariant($"influences:   buried city {city.Id + 1} landmarks per 100 km², inside vs ring: ruins {Density(inside, "Ruin", insideCells):F0} vs {Density(ring, "Ruin", ringCells):F0}, dungeon entrances {Density(inside, "DungeonEntrance", insideCells):F0} vs {Density(ring, "DungeonEntrance", ringCells):F0}"));
+        return new JsonObject { ["insideKm2"] = Math.Round(insideCells * cellKm2, 1), ["ringKm2"] = Math.Round(ringCells * cellKm2, 1), ["inside"] = Per(inside, insideCells), ["ring"] = Per(ring, ringCells) };
+
+        double Density(Dictionary<string, int> counts, string kind, int cells) => cells == 0 ? 0 : counts.GetValueOrDefault(kind) / (cells * cellKm2) * 100;
     }
 
     /// <summary>A canyon's region: the design area weighing most at a point (at least half), else the biome there.</summary>

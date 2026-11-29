@@ -181,7 +181,7 @@ internal static class CanyonRule
     }
 
     /// <summary>The base level each reach's water reaches: the sea at a mouth, otherwise the ground where its chain ends (a closed lake or the border).</summary>
-    private static double[] BaseLevels(IReadOnlyList<Reach> reaches, MapDrainage drainage)
+    internal static double[] BaseLevels(IReadOnlyList<Reach> reaches, MapDrainage drainage)
     {
         double[] level = new double[reaches.Count];
         Array.Fill(level, double.NaN);
@@ -305,7 +305,7 @@ internal static class CanyonRule
         return entry;
     }
 
-    private static double Distance(MapGrid grid, int a, int b) => Math.Sqrt(Square(grid.X(a) - grid.X(b)) + Square(grid.Z(a) - grid.Z(b)));
+    internal static double Distance(MapGrid grid, int a, int b) => Math.Sqrt(Square(grid.X(a) - grid.X(b)) + Square(grid.Z(a) - grid.Z(b)));
 
     /// <summary>A reach's plan: the nodes on a run long enough to be a canyon, their fade, the land about them and the re-grading.</summary>
     private static CanyonPlan? PlanReach(WorldMap continent, MapDrainage drainage, Reach reach, bool[] meets, double[] entry, double[] exit, double[] exitSurface, bool side)
@@ -385,7 +385,7 @@ internal static class CanyonRule
     }
 
     /// <summary>The shaped river's points a canyon's centreline keeps (<see cref="PointStride"/>): its ends, and enough between to follow it.</summary>
-    private static List<int> Thin(RiverPoint[] shaped)
+    internal static List<int> Thin(RiverPoint[] shaped)
     {
         List<int> kept = [0];
         int from = 0;
@@ -418,12 +418,12 @@ internal static class CanyonRule
     }
 
     /// <summary>A canyon point on a river point: its floor at the river's banks, wide enough for its channel and banks.</summary>
-    private static CanyonPoint Point(WorldMap continent, ContinentDesign? design, RiverPoint river, double depth) =>
+    internal static CanyonPoint Point(WorldMap continent, ContinentDesign? design, RiverPoint river, double depth) =>
         new(river.X, river.Z, river.Surface + WorldMap.BankFreeboard, depth,
             Math.Max(LeastFloorHalfWidth, river.HalfWidth + MapRivers.Bank(river.HalfWidth) + FloorMargin), Lithology.At(continent, river.X, river.Z, design).Kind);
 
     /// <summary>The land about a point: the highest smooth ground a probe's distance either way.</summary>
-    private static double Plateau(WorldMap continent, double x, double z)
+    internal static double Plateau(WorldMap continent, double x, double z)
     {
         double highest = continent.Broad(x, z).Elevation;
         for (int d = 0; d < PlateauProbes; d++)

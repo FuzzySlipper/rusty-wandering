@@ -165,6 +165,8 @@ Check.Section("rock model and influence rules", InfluenceChecks.Rules);
 Check.Section("design areas' rock and dryness on a continent", InfluenceChecks.Continent);
 Check.Section("canyon profile", CanyonChecks.Profile);
 Check.Section("canyon layer in the walked ground", CanyonChecks.Walked);
+Check.Section("ruin canyon profile", CanyonChecks.RuinProfile);
+Check.Section("buried cities and their ruin canyons", CanyonChecks.Ruin);
 Check.Section("twilight", TwilightChecks.Run);
 Check.Section("moon", MoonChecks.Run);
 Check.Section("stars", StarChecks.Run);

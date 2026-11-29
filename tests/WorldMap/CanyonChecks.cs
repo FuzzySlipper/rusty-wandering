@@ -88,37 +88,23 @@ internal static class CanyonChecks
     /// banks) - side canyons at their confluences and reaches whose re-grading changed their slope included. Then one deep
     /// canyon read through the walked ground: a floor at its river and walls a walker meets as a cliff, column to column.
     /// </summary>
-    internal static void Walked()
+    /// <summary>The golden continent, generated once for the walked and ruin checks.</summary>
+    private static readonly Lazy<(TerrainConfiguration Configuration, WorldMap Map, MapRegions Regions)> Golden = new(() =>
     {
         TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
         WorldMap map = WorldMapGenerator.Generate(configuration);
-        MapRegions regions = MapRegions.For(map);
+        return (configuration, map, MapRegions.For(map));
+    });
+
+    internal static void Walked()
+    {
+        (TerrainConfiguration configuration, WorldMap map, MapRegions regions) = Golden.Value;
         MapDrainage drainage = regions.Drainage;
         IReadOnlyList<PlacedCanyon> placed = drainage.PlacedCanyons;
         Check.That(placed.Count > 0 && placed.Any(c => c.Side), $"the canyon rule places canyons and side canyons on the golden continent ({placed.Count})");
 
-        int checkedPoints = 0, offFloor = 0, floorOff = 0, regradedSlope = 0;
-        double worstOff = 0, worstFloor = 0;
-        foreach (PlacedCanyon canyon in placed)
-        {
-            // The river's stretch the canyon covers: its centreline points are the final river's own, so its ends are found exactly.
-            RiverPoint[] shaped = drainage.Shaped(canyon.Canyon.Reach);
-            CanyonPoint first = canyon.Canyon.Points[0], last = canyon.Canyon.Points[^1];
-            int from = Array.FindIndex(shaped, p => p.X == first.X && p.Z == first.Z), to = Array.FindIndex(shaped, p => p.X == last.X && p.Z == last.Z);
-            if (from < 0 || to < from) { offFloor++; worstOff = double.PositiveInfinity; continue; }
-            foreach (RiverPoint river in shaped[from..(to + 1)])
-            {
-                // Against the centreline's nearest point: the ground is the union of every segment's cut, but whether this river
-                // runs on this canyon's floor is a question of the floor beside it.
-                if (Nearest(canyon.Canyon.Points, river.X, river.Z) is not CanyonInfluence cut || cut.Depth <= 0) continue;
-                checkedPoints++;
-                double outside = cut.Distance + river.HalfWidth - cut.FloorHalfWidth;
-                if (outside > OnFloorSlack) { offFloor++; worstOff = Math.Max(worstOff, outside); }
-                double floorGap = Math.Abs(cut.Floor - (river.Surface + WorldMap.BankFreeboard));
-                if (floorGap > FloorSlack) { floorOff++; worstFloor = Math.Max(worstFloor, floorGap); }
-            }
-        }
-
+        (int checkedPoints, int offFloor, int floorOff, double worstOff, double worstFloor) = OnFloors(drainage, placed);
+        int regradedSlope = 0;
         foreach (CanyonPlan plan in drainage.CanyonPlans)
             if (plan.Lowered.Length > 1 && Math.Abs(plan.Lowered[0] - plan.Lowered[^1]) > RegradedSlopeMetres) regradedSlope++;
         Check.That(checkedPoints > 0 && offFloor == 0,
@@ -178,6 +164,143 @@ internal static class CanyonChecks
         Check.That(rimGround - floorGround >= here.Depth * WallDropShare, $"the walked ground climbs {rimGround - floorGround:F0} m of a {here.Depth:F0} m canyon from floor to rim over {wallEnd - here.FloorHalfWidth:F0} m");
         Check.That(steepest >= LeastCliffSlope && wallColumns > 0, $"the walls rise up to {steepest:F1} m between neighbouring walked columns ({wallColumns} wall columns)");
         Console.WriteLine(FormattableString.Invariant($"canyon on reach {chosen.Canyon.Canyon.Reach} at {at.X:F0},{at.Z:F0}: depth {here.Depth:F0} m, floor {floorGround:F1} m, rim {rimGround:F1} m, steepest {steepest:F1} m/m, wall run {wallEnd - here.FloorHalfWidth:F0} m; {checkedPoints} river points on their floors"));
+    }
+
+    /// <summary>
+    /// A ruin canyon's cross-section (#11248): the country rock the disaster cut climbs as a cliff, then the old ground's masonry
+    /// band, then the burial fill in gentler bands to the rim; each shows as its own wall layer, in that order up the wall.
+    /// </summary>
+    internal static void RuinProfile()
+    {
+        const double cover = 60;
+        CanyonInfluence ruin = new(0, Floor, Depth, FloorHalfWidth, RockKind.Sandstone, cover);
+        CanyonProfile.RuinWall wall = CanyonProfile.Ruin(ruin);
+        double end = CanyonProfile.WallEnd(ruin);
+        bool monotone = true, ordered = true;
+        double previous = 0, steepestRock = 0, steepestFill = 0;
+        int lastLayer = 0;
+        HashSet<int> layers = [];
+        for (double d = FloorHalfWidth; d <= end; d += 0.1)
+        {
+            double rise = CanyonProfile.Rise(ruin, d), slope = (rise - previous) / 0.1;
+            monotone &= rise >= previous - 1e-9;
+            if (rise < wall.Rock) steepestRock = Math.Max(steepestRock, slope);
+            else if (rise > wall.Rock + wall.Masonry) steepestFill = Math.Max(steepestFill, slope);
+            int layer = CanyonProfile.Layer(ruin, rise);
+            ordered &= layer >= lastLayer;
+            lastLayer = layer;
+            layers.Add(layer);
+            previous = rise;
+        }
+
+        Check.That(monotone && Math.Abs(CanyonProfile.Rise(ruin, end) - Depth) < 1e-6, "a ruin canyon's walls only climb, and reach the rim");
+        Check.That(steepestRock >= LeastCliffSlope, $"a ruin canyon's rock below the old ground stands as a cliff ({steepestRock:F1}:1)");
+        // The smoothstep peaks at one and a half times a band's mean slope.
+        double fillLimit = 1.5 / CanyonProfile.FillRunPerRise + 0.01;
+        Check.That(steepestFill > 1 && steepestFill <= fillLimit, $"its fill above stands gentler, at most {fillLimit:F1}:1 ({steepestFill:F1}:1)");
+        Check.That(ordered && layers.Contains(0) && layers.Contains(CanyonProfile.MasonryLayer) && layers.Count(l => l >= CanyonProfile.FirstFillLayer) >= 2,
+            $"up the wall: rock, then the masonry band, then fill bands ({string.Join(", ", layers.Order())})");
+        Check.That(TerrainRecipe.RuinWallMaterial(CanyonProfile.MasonryLayer) != TerrainRecipe.RuinWallMaterial(CanyonProfile.FirstFillLayer)
+            && TerrainRecipe.RuinWallMaterial(CanyonProfile.FirstFillLayer) != TerrainRecipe.RuinWallMaterial(CanyonProfile.FirstFillLayer + 1),
+            "the masonry band and neighbouring fill bands are drawn apart");
+        MapSample fill = CanyonProfile.Cut(new MapSample(Floor + Depth + 10, 0.5, 0.2, 0.3, 0.5), ruin with { Distance = end - 2 });
+        Check.That(fill.RuinLayer >= CanyonProfile.FirstFillLayer && fill.CanyonWall == 1, $"the cut marks the fill's band on the wall ({fill.RuinLayer})");
+        MapSample natural = CanyonProfile.Cut(new MapSample(Floor + Depth + 10, 0.5, 0.2, 0.3, 0.5), ruin with { Distance = end - 2, Cover = 0 });
+        Check.That(natural.RuinLayer == 0, "a natural canyon's wall has no ruin layer");
+    }
+
+    /// <summary>
+    /// The golden continent's buried cities (#11248, Patch 2026-11-29): four to six, far apart and clear of the towns, each in
+    /// raised level country on a river; their captured rivers run on their canyons' floors; their dry fissures are shallower
+    /// than the river's canyon at the centre; and through the walked ground a city's wall shows rock, masonry and fill in order.
+    /// </summary>
+    internal static void Ruin()
+    {
+        (TerrainConfiguration configuration, WorldMap map, MapRegions regions) = Golden.Value;
+        MapDrainage drainage = regions.Drainage;
+        IReadOnlyList<BuriedCity> cities = drainage.RuinPlan.Cities;
+        Check.That(cities.Count is >= 4 and <= RuinCanyonRule.Cities, $"four to six buried cities on the golden continent ({cities.Count})");
+        double closest = double.PositiveInfinity;
+        for (int a = 0; a < cities.Count; a++)
+            for (int b = a + 1; b < cities.Count; b++)
+                closest = Math.Min(closest, Math.Sqrt(Math.Pow(cities[a].X - cities[b].X, 2) + Math.Pow(cities[a].Z - cities[b].Z, 2)));
+        Check.That(closest >= RuinCanyonRule.CitySpacingMetres, $"cities stand at least {RuinCanyonRule.CitySpacingMetres / 1000:F0} km apart ({closest / 1000:F0} km)");
+        ContinentDesign design = ContinentDesign.For(configuration.Size)!;
+        double nearestTown = Settlements.Choose(map, design, drainage)
+            .SelectMany(town => cities.Select(city => Math.Sqrt(Math.Pow(city.X - town.X, 2) + Math.Pow(city.Z - town.Z, 2)))).DefaultIfEmpty(double.PositiveInfinity).Min();
+        Check.That(nearestTown >= RuinCanyonRule.TownClearanceMetres, $"no town within {RuinCanyonRule.TownClearanceMetres / 1000:F0} km of a city ({nearestTown / 1000:F1} km)");
+        Check.That(cities.All(city => city.Depth is >= RuinCanyonRule.LeastCentreDepth and <= RuinCanyonRule.MostDepth && city.Cover is >= RuinCanyonRule.LeastCover and <= RuinCanyonRule.MostCover),
+            $"each city's centre is {RuinCanyonRule.LeastCentreDepth} to {RuinCanyonRule.MostDepth} m deep under {RuinCanyonRule.LeastCover} to {RuinCanyonRule.MostCover} m of cover ({string.Join(", ", cities.Select(c => $"{c.Depth:F0}/{c.Cover:F0}"))})");
+
+        IReadOnlyList<PlacedCanyon> ruins = drainage.PlacedRuinCanyons;
+        Check.That(ruins.All(c => c.Canyon.Source == CanyonSource.Ruin) && cities.All(city => ruins.Any(c => c.Canyon.Reach >= 0 && Near(c, city)) && ruins.Any(c => c.Canyon.Reach < 0 && Near(c, city))),
+            "every city has a captured river's canyon and dry fissures");
+        (int checkedPoints, int offFloor, int floorOff, double worstOff, double worstFloor) = OnFloors(drainage, ruins);
+        Check.That(checkedPoints > 0 && offFloor == 0 && floorOff == 0,
+            $"every captured river runs on its ruin canyon's floor ({offFloor} of {checkedPoints} river points off it, worst {worstOff:F1} m; {floorOff} floors off the banks, worst {worstFloor:F2} m)");
+        double deepestDry = ruins.Where(c => c.Canyon.Reach < 0 && c.Canyon.Points.Length > 2).Select(c => c.DeepestMetres).DefaultIfEmpty(0).Max();
+        Check.That(deepestDry <= RuinCanyonRule.MostDepth, $"the dry fissures are at most {RuinCanyonRule.MostDepth} m deep ({deepestDry:F0} m)");
+
+        // Through the walked ground: walk out from the pit of the deepest city and read the wall's layers going up.
+        BuriedCity deepest = cities.MaxBy(c => c.Depth)!;
+        TerrainRecipe recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, map);
+        int best = 0;
+        string seen = "";
+        for (int a = 0; a < 16 && best < 3; a++)
+        {
+            double angle = a * Math.PI / 8;
+            // Each unbroken run of wall columns is one wall: read its layers in order going up (a masonry band is under a metre across).
+            List<List<(double Ground, int Layer)>> walls = [[]];
+            for (double d = RuinCanyonRule.PitHalfWidth - 5; d <= RuinCanyonRule.PitHalfWidth + 400; d += 0.25)
+            {
+                double x = deepest.X + (Math.Cos(angle) * d), z = deepest.Z + (Math.Sin(angle) * d);
+                MapSample sample = recipe.Geography(x, z);
+                if (sample.CanyonWall == 1) walls[^1].Add((sample.Elevation, sample.RuinLayer));
+                else if (walls[^1].Count > 0) walls.Add([]);
+            }
+
+            foreach (List<(double Ground, int Layer)> walk in walls.Where(w => w.Count > 1))
+            {
+                bool rising = walk.Zip(walk.Skip(1)).All(p => p.Second.Ground < p.First.Ground - 0.5 || p.Second.Layer >= p.First.Layer);
+                int kinds = (walk.Any(w => w.Layer == 0) ? 1 : 0) + (walk.Any(w => w.Layer == CanyonProfile.MasonryLayer) ? 1 : 0) + (walk.Any(w => w.Layer >= CanyonProfile.FirstFillLayer) ? 1 : 0);
+                if (rising && kinds > best)
+                    (best, seen) = (kinds, FormattableString.Invariant($"bearing {angle * 180 / Math.PI:F0}°: a wall of {walk.Count / 4.0:F0} m climbing {walk.Max(w => w.Ground) - walk.Min(w => w.Ground):F0} m, layers {string.Join(",", walk.Select(w => w.Layer).Distinct())}"));
+            }
+        }
+
+        Check.That(best == 3, $"walking out of city {deepest.Id + 1}'s pit, the walked wall shows rock, then masonry, then fill ({seen})");
+        Console.WriteLine(FormattableString.Invariant($"buried cities: {string.Join("; ", cities.Select(c => $"{c.Id + 1} at {c.X:F0},{c.Z:F0} r {c.Radius:F0} depth {c.Depth:F0} cover {c.Cover:F0}"))}; {ruins.Count} ruin canyons, {ruins.Sum(c => c.LengthMetres) / 1000:F0} km; {checkedPoints} river points on their floors"));
+    }
+
+    private static bool Near(PlacedCanyon canyon, BuriedCity city) =>
+        canyon.Canyon.Points.Any(p => Math.Sqrt(Math.Pow(p.X - city.X, 2) + Math.Pow(p.Z - city.Z, 2)) <= city.Radius);
+
+    /// <summary>Whether each river-following canyon's final river runs on its floor: river points checked, off the floor, floor off the banks, and the worst of each.</summary>
+    private static (int Checked, int OffFloor, int FloorOff, double WorstOff, double WorstFloor) OnFloors(MapDrainage drainage, IEnumerable<PlacedCanyon> placed)
+    {
+        int checkedPoints = 0, offFloor = 0, floorOff = 0;
+        double worstOff = 0, worstFloor = 0;
+        foreach (PlacedCanyon canyon in placed.Where(c => c.Canyon.Reach >= 0))
+        {
+            // The river's stretch the canyon covers: its centreline points are the final river's own, so its ends are found exactly.
+            RiverPoint[] shaped = drainage.Shaped(canyon.Canyon.Reach);
+            CanyonPoint first = canyon.Canyon.Points[0], last = canyon.Canyon.Points[^1];
+            int from = Array.FindIndex(shaped, p => p.X == first.X && p.Z == first.Z), to = Array.FindIndex(shaped, p => p.X == last.X && p.Z == last.Z);
+            if (from < 0 || to < from) { offFloor++; worstOff = double.PositiveInfinity; continue; }
+            foreach (RiverPoint river in shaped[from..(to + 1)])
+            {
+                // Against the centreline's nearest point: the ground is the union of every segment's cut, but whether this river
+                // runs on this canyon's floor is a question of the floor beside it.
+                if (Nearest(canyon.Canyon.Points, river.X, river.Z) is not CanyonInfluence cut || cut.Depth <= 0) continue;
+                checkedPoints++;
+                double outside = cut.Distance + river.HalfWidth - cut.FloorHalfWidth;
+                if (outside > OnFloorSlack) { offFloor++; worstOff = Math.Max(worstOff, outside); }
+                double floorGap = Math.Abs(cut.Floor - (river.Surface + WorldMap.BankFreeboard));
+                if (floorGap > FloorSlack) { floorOff++; worstFloor = Math.Max(worstFloor, floorGap); }
+            }
+        }
+
+        return (checkedPoints, offFloor, floorOff, worstOff, worstFloor);
     }
 
     /// <summary>The nearest point of a canyon's centreline to a point: its distance there, and the floor, depth and floor half-width interpolated along the segment.</summary>

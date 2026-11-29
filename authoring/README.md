@@ -131,9 +131,10 @@ dotnet run --project authoring/tools/golden-seed -c Release -- influences
 Switching a rule off reroutes some rivers far from it, and the valleys move with them, so a rule's page says how much
 of its change lies inside its own footprint. `--design FILE` exports a proposed design instead of the game's, beside it
 as `influences-NAME` (`--name`, else the design's own name); the page offers each export, to compare a proposal before
-it is adopted. Canyons have a source each (natural, and ruin canyons under consideration), each with its own strength:
-the page draws each source's canyons apart, with a census by region, and shows canyon country, which of the natural
-rule's conditions each place meets.
+it is adopted. Canyons have a source each, natural and ruin, each with its own strength: the page draws each source's
+canyons apart, natural in yellow to red and ruin in pale blue to violet, with a census by region for natural canyons and
+by buried city for ruin canyons, each city ringed and listed with its depth and cover. It also shows canyon country,
+which of the natural rule's conditions each place meets. A design pins a buried city with a site of kind `BuriedCity`.
 
 ### Caves
 

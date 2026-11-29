@@ -1,7 +1,11 @@
 namespace CraftSurvive.Game.Modules.WorldGen;
 
-/// <summary>One point of a canyon's centreline: where its floor stands (metres), how deep it is cut below its rim, how wide its floor is either side, and the rock its walls are.</summary>
-internal readonly record struct CanyonPoint(double X, double Z, double Floor, double Depth, double FloorHalfWidth, RockKind Rock);
+/// <summary>
+/// One point of a canyon's centreline: where its floor stands (metres), how deep it is cut below its rim, how wide its floor
+/// is either side, and the rock its walls are. A ruin canyon's point (#11248) also has its <paramref name="Cover"/>: how far
+/// below the rim the buried city's old ground lies, the burial fill above it; 0 on a natural canyon.
+/// </summary>
+internal readonly record struct CanyonPoint(double X, double Z, double Floor, double Depth, double FloorHalfWidth, RockKind Rock, double Cover = 0);
 
 /// <summary>
 /// A canyon (#11227): its centreline, downstream last, and the source that cut it. A natural canyon follows a reach of
@@ -16,15 +20,17 @@ internal enum CanyonSource : byte
     Natural,
 
     /// <summary>
-    /// A disaster-cut network under a ruined city, filled and buried, then dug out again (Patch, 2026-11-28, under
-    /// consideration on the board): it would follow the old city's pattern, not the drainage. Not built.
+    /// A disaster-cut network under a buried Ancient city, filled, then dug out again where its land was raised (#11248;
+    /// settled by Patch on the board, 2026-11-29): it follows the old city's pattern, not the drainage (<see cref="RuinCanyonRule"/>).
     /// </summary>
     Ruin,
 }
 
 /// <summary>
-/// A canyon source's setting (#11227): its name, whether the generator places it, and its strength: how far its rivers are
-/// re-graded into their canyons (1 fully; 0 places none). A canyon's depth follows from the river as it is finally cut.
+/// A canyon source's setting (#11227): its name, whether the generator places it, and its strength. A natural canyon's
+/// strength is how far its rivers are re-graded into their canyons (1 fully; 0 places none), and its depth follows from the
+/// river as it is finally cut. A ruin canyon's is how far its rivers dug the burial fill out (#11248): 1 to the depth the
+/// rule asks, 0 leaves the network buried under shallow troughs.
 /// </summary>
 internal sealed record CanyonSourceSetting(CanyonSource Source, string Name, bool Built, double Strength, string About);
 
@@ -38,15 +44,15 @@ internal static class CanyonSources
     [
         new(CanyonSource.Natural, "Natural canyons", Built: true, Strength: 1,
             "Where a river crosses high, dry, layered rock well above its base level, it cuts a canyon (CanyonRule)."),
-        new(CanyonSource.Ruin, "Ruin canyons", Built: false, Strength: 0,
-            "A disaster-cut network under a ruined city, buried and dug out again, following the city's pattern. Under consideration on the board; not built."),
+        new(CanyonSource.Ruin, "Ruin canyons", Built: true, Strength: 1,
+            "A disaster-cut network under a buried Ancient city, filled and dug out again where its land was raised, following the city's pattern (RuinCanyonRule)."),
     ];
 
     internal static CanyonSourceSetting Of(CanyonSource source) => All[(int)source];
 }
 
-/// <summary>The canyon whose cut reaches a point: how far its centreline is, and its floor, depth, floor half-width and rock there.</summary>
-internal readonly record struct CanyonInfluence(double Distance, double Floor, double Depth, double FloorHalfWidth, RockKind Rock);
+/// <summary>The canyon whose cut reaches a point: how far its centreline is, and its floor, depth, floor half-width, rock and burial cover there.</summary>
+internal readonly record struct CanyonInfluence(double Distance, double Floor, double Depth, double FloorHalfWidth, RockKind Rock, double Cover = 0);
 
 /// <summary>
 /// The canyons of a continent (#11227), resolved per point after the region tiles, as the rivers are: the layer the
@@ -111,7 +117,7 @@ internal sealed class MapCanyons
             double t = lengthSquared > 0 ? Math.Clamp((((x - a.X) * dx) + ((z - a.Z) * dz)) / lengthSquared, 0, 1) : 0;
             double distance = Math.Sqrt(Square(x - a.X - (dx * t)) + Square(z - a.Z - (dz * t)));
             CanyonInfluence here = new(distance, a.Floor + ((b.Floor - a.Floor) * t), a.Depth + ((b.Depth - a.Depth) * t),
-                a.FloorHalfWidth + ((b.FloorHalfWidth - a.FloorHalfWidth) * t), t < 0.5 ? a.Rock : b.Rock);
+                a.FloorHalfWidth + ((b.FloorHalfWidth - a.FloorHalfWidth) * t), t < 0.5 ? a.Rock : b.Rock, a.Cover + ((b.Cover - a.Cover) * t));
             if (here.Depth <= 0 || distance > CanyonProfile.Reach(here)) continue;
             double level = here.Floor + CanyonProfile.Rise(here, distance);
             if (level >= lowest) continue;
@@ -150,6 +156,12 @@ internal static class CanyonProfile
     internal const double LeastStepMetres = 8;
     /// <summary>On the floor, how much of the walked ground's local relief stays (the river's flats are quiet).</summary>
     private const double FloorDetail = 0.15;
+    /// <summary>A ruin canyon's old ground (#11248): the band of pavement and foundations it shows in its walls, this tall.</summary>
+    internal const double MasonryMetres = 5;
+    /// <summary>A ruin canyon's burial fill: bands this tall, each a slope of this run over its rise (about 60 degrees, softer than rock) and a narrow bench.</summary>
+    internal const double FillBandMetres = 6, FillRunPerRise = 0.58, FillBenchMetres = 1.5;
+    /// <summary>The wall layers a ruin canyon shows (<see cref="Layer"/>): the masonry band, then the fill bands from this up.</summary>
+    internal const int MasonryLayer = 1, FirstFillLayer = 2;
 
     /// <summary>The step height and the run of one step (cliff and bench) for a rock and depth.</summary>
     internal static (double Step, double Cliff, double Bench) Steps(RockKind rock, double depth)
@@ -163,13 +175,62 @@ internal static class CanyonProfile
     /// <summary>How far from the centreline the walls end and the rim begins.</summary>
     internal static double WallEnd(CanyonInfluence canyon)
     {
-        (double step, double cliff, double bench) = Steps(canyon.Rock, canyon.Depth);
-        double steps = Math.Ceiling(canyon.Depth / step);
-        return canyon.FloorHalfWidth + (steps * cliff) + ((steps - 1) * bench);
+        if (canyon.Cover <= 0) return canyon.FloorHalfWidth + RockRun(canyon.Rock, canyon.Depth);
+        RuinWall wall = Ruin(canyon);
+        return canyon.FloorHalfWidth + RockRun(canyon.Rock, wall.Rock) + (wall.Masonry * CliffRunPerRise) + FillRun(wall.Fill);
     }
 
+    /// <summary>
+    /// A ruin canyon's wall (#11248), floor to rim: the country rock the disaster cut, then the city's old ground as a band
+    /// of masonry, then the burial fill. Dry fissures are half-filled, so their rock part is short or none.
+    /// </summary>
+    internal readonly record struct RuinWall(double Rock, double Masonry, double Fill);
+
+    internal static RuinWall Ruin(CanyonInfluence canyon)
+    {
+        double cover = Math.Clamp(canyon.Cover, 0, canyon.Depth), masonry = Math.Min(MasonryMetres, cover);
+        return new(canyon.Depth - cover, masonry, cover - masonry);
+    }
+
+    /// <summary>
+    /// What a ruin canyon's wall shows at a height above its floor (#11248): 0 the country rock (or a natural canyon's wall),
+    /// <see cref="MasonryLayer"/> the old ground's masonry band, and from <see cref="FirstFillLayer"/> up one layer per fill band.
+    /// </summary>
+    internal static int Layer(CanyonInfluence canyon, double aboveFloor)
+    {
+        if (canyon.Cover <= 0) return 0;
+        RuinWall wall = Ruin(canyon);
+        if (aboveFloor < wall.Rock) return 0;
+        if (aboveFloor < wall.Rock + wall.Masonry) return MasonryLayer;
+        return FirstFillLayer + (int)Math.Floor((aboveFloor - wall.Rock - wall.Masonry) / FillBandMetres);
+    }
+
+    /// <summary>The run of a rock wall of a depth: its steps of cliff and bench.</summary>
+    private static double RockRun(RockKind rock, double depth)
+    {
+        if (depth <= 0) return 0;
+        (double step, double cliff, double bench) = Steps(rock, depth);
+        double steps = Math.Ceiling(depth / step);
+        return (steps * cliff) + ((steps - 1) * bench);
+    }
+
+    /// <summary>A rock wall's height a distance out from its foot: by the rock's steps, at most its depth.</summary>
+    private static double RockRise(RockKind rock, double depth, double across)
+    {
+        (double step, double cliff, double bench) = Steps(rock, depth);
+        double run = cliff + bench;
+        int k = (int)Math.Floor(across / run);
+        double within = across - (k * run);
+        double rise = (k * step) + (within < cliff ? step * WorldMap.Smooth(within / cliff) : step);
+        return Math.Min(depth, rise);
+    }
+
+    /// <summary>The run of a fill slope of a height: its bands, each a slope and a narrow bench but the last.</summary>
+    private static double FillRun(double fill) =>
+        fill <= 0 ? 0 : (fill * FillRunPerRise) + (Math.Max(0, Math.Ceiling(fill / FillBandMetres) - 1) * FillBenchMetres);
+
     /// <summary>How far from its centreline a canyon point's cut and apron reach.</summary>
-    internal static double Reach(CanyonPoint point) => Reach(new CanyonInfluence(0, point.Floor, point.Depth, point.FloorHalfWidth, point.Rock));
+    internal static double Reach(CanyonPoint point) => Reach(new CanyonInfluence(0, point.Floor, point.Depth, point.FloorHalfWidth, point.Rock, point.Cover));
 
     internal static double Reach(CanyonInfluence canyon) => canyon.Depth <= 0 ? 0 : WallEnd(canyon) + (canyon.Depth / ApronFall);
 
@@ -178,13 +239,20 @@ internal static class CanyonProfile
     {
         double across = distance - canyon.FloorHalfWidth;
         if (across <= 0) return 0;
-        (double step, double cliff, double bench) = Steps(canyon.Rock, canyon.Depth);
         double end = WallEnd(canyon) - canyon.FloorHalfWidth;
         if (across >= end) return canyon.Depth + ((across - end) * WallBeyondRim);
-        double run = cliff + bench;
-        int k = (int)Math.Floor(across / run);
-        double within = across - (k * run);
-        double rise = (k * step) + (within < cliff ? step * WorldMap.Smooth(within / cliff) : step);
+        if (canyon.Cover <= 0) return RockRise(canyon.Rock, canyon.Depth, across);
+        RuinWall wall = Ruin(canyon);
+        double rockRun = RockRun(canyon.Rock, wall.Rock);
+        if (across < rockRun) return RockRise(canyon.Rock, wall.Rock, across);
+        across -= rockRun;
+        double masonryRun = wall.Masonry * CliffRunPerRise;
+        if (across < masonryRun) return wall.Rock + (wall.Masonry * WorldMap.Smooth(across / masonryRun));
+        across -= masonryRun;
+        double slope = FillBandMetres * FillRunPerRise, band = slope + FillBenchMetres;
+        int k = (int)Math.Floor(across / band);
+        double within = across - (k * band);
+        double rise = wall.Rock + wall.Masonry + (k * FillBandMetres) + (within < slope ? FillBandMetres * WorldMap.Smooth(within / slope) : FillBandMetres);
         return Math.Min(canyon.Depth, rise);
     }
 
@@ -196,7 +264,10 @@ internal static class CanyonProfile
     {
         double across = distance - canyon.FloorHalfWidth;
         if (across <= 0 || across >= WallEnd(canyon) - canyon.FloorHalfWidth) return false;
-        (_, double cliff, double bench) = Steps(canyon.Rock, canyon.Depth);
+        // A ruin canyon's benches are its rock's, below the old ground (#11248); its masonry band and fill have none of their own.
+        double rockDepth = canyon.Cover > 0 ? Ruin(canyon).Rock : canyon.Depth;
+        if (rockDepth <= 0 || (canyon.Cover > 0 && across >= RockRun(canyon.Rock, rockDepth))) return false;
+        (_, double cliff, double bench) = Steps(canyon.Rock, rockDepth);
         if (bench <= 0) return false;
         double run = cliff + bench;
         return across - (Math.Floor(across / run) * run) >= cliff;
@@ -222,7 +293,7 @@ internal static class CanyonProfile
             return sample with { Elevation = ground, Rock = 0, Detail = sample.Detail * FloorDetail, CanyonDepth = canyon.Depth };
         bool wall = profile < raised;
         return wall
-            ? sample with { Elevation = ground, Rock = OnBench(canyon, canyon.Distance) ? 0 : 1, Detail = 0, CanyonDepth = canyon.Depth, CanyonWall = 1 }
+            ? sample with { Elevation = ground, Rock = OnBench(canyon, canyon.Distance) ? 0 : 1, Detail = 0, CanyonDepth = canyon.Depth, CanyonWall = 1, RuinLayer = Layer(canyon, ground - canyon.Floor) }
             : sample with { Elevation = ground, Detail = sample.Detail * Math.Clamp((canyon.Distance - wallEnd) / (canyon.Depth / ApronFall), 0, 1), CanyonDepth = canyon.Depth };
     }
 }

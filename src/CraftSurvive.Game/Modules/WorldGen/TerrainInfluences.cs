@@ -191,8 +191,17 @@ internal static class TerrainInfluences
              S("Walls", $"steps of {CanyonProfile.BedsPerStep} beds, cliffs {N(CanyonProfile.CliffRunPerRise)} run per rise")],
             p => CanyonRule.Conditions(p.Map, design, p.X, p.Z, p.Sample.Elevation - GenerationConstants.WaterLevel) == CanyonCondition.All ? 1 : 0));
         CanyonSourceSetting ruin = CanyonSources.Of(CanyonSource.Ruin);
-        all.Add(new("canyon:ruin", Landforms, ruin.Name + " (under consideration)", ruin.About,
-            [S("Strength", N(ruin.Strength)), S("Built", ruin.Built ? "yes" : "no: waits on the board")]));
+        all.Add(new("canyon:ruin", Landforms, ruin.Name, ruin.About + " Deepest at the city's pit; dry fissures half-filled; the walls show fill bands over the old ground's masonry. Settled by Patch 2026-11-29.",
+            [S("Strength", $"{N(ruin.Strength)} (how far the fill was dug out; 0 leaves troughs {M(RuinCanyonRule.TroughMetres)} deep)"),
+             S("Cities", $"at most {RuinCanyonRule.Cities}, {M(RuinCanyonRule.CitySpacingMetres)} apart, {M(RuinCanyonRule.TownClearanceMetres)} from towns; design sites of kind {RuinCanyonRule.PinnedKind} pin one"),
+             S("Country", $"{M(RuinCanyonRule.LeastHeightAboveBase)} to {M(RuinCanyonRule.MostHeightAboveBase)} above base level, level within {M(RuinCanyonRule.LevelRelief)} over {M(RuinCanyonRule.LevelProbeMetres)}, not frozen"),
+             S("River", $"≥ {N(RuinCanyonRule.LeastFlow)} m³/s through the city; tributaries ≥ {N(RuinCanyonRule.LeastCapturedFlow)} captured"),
+             S("Radius", $"{M(RuinCanyonRule.LeastRadius)} to {M(RuinCanyonRule.MostRadius)}"),
+             S("Depth", $"{M(RuinCanyonRule.LeastDepth)} to {M(RuinCanyonRule.MostDepth)}, centre asks {M(RuinCanyonRule.CentreDepthLow)} to {M(RuinCanyonRule.CentreDepthHigh)}"),
+             S("Cover", $"{M(RuinCanyonRule.LeastCover)} to {M(RuinCanyonRule.MostCover)} of fill over the old ground"),
+             S("Pattern", $"{RuinCanyonRule.LeastArms} to {RuinCanyonRule.MostArms} arms from the pit, along the avenues inside {N(RuinCanyonRule.CoreShare)} of the radius, branching outside"),
+             S("Hotbed", "ruins ×3, dungeon entrances ×2, landmarks ×2.5 denser inside a city")],
+            p => p.Map.Scale.Continental && MapRegions.For(p.Map).Drainage.BuriedCityAt(p.X, p.Z) is not null ? 1 : 0));
     }
 
     private static void AddWalked(List<TerrainInfluence> all)

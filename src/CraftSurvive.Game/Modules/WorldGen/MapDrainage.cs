@@ -73,35 +73,7 @@ internal sealed class MapDrainage
         Network = WaterNetwork.Build(Grid, flow, elevation, discharge, paths, (x, z) => continent.Sample(x, z).Moisture, i => sea[i],
             continent.Lakes, LakeAt);
 
-        // Natural canyons (#11227): planned by their rule on this drainage, each river re-graded down by its source's strength
-        // and kept from rising downstream, the network built again on them, and only then the canyons resolved from the final
-        // rivers, so a canyon's floor and centreline are the river's own. All before any region tile is built, so the tiles
-        // grade to the lowered rivers.
-        CanyonSourceSetting natural = CanyonSources.Of(CanyonSource.Natural);
-        ContinentDesign? placedUnder = design ?? ContinentDesign.For(continent.Configuration.Size);
-        IReadOnlyList<CanyonPlan> plans = natural.Built && natural.Strength > 0 && continent.Scale.Continental
-            ? CanyonRule.Plan(continent, this, placedUnder)
-            : [];
-        if (plans.Count > 0)
-        {
-            Dictionary<int, double> lowered = [];
-            foreach (CanyonPlan plan in plans)
-            {
-                int[] nodes = Network.Reaches[plan.Reach].Nodes;
-                for (int k = 0; k < nodes.Length; k++)
-                    if (plan.Lowered[k] > 0) lowered[nodes[k]] = Math.Max(lowered.GetValueOrDefault(nodes[k]), plan.Lowered[k] * natural.Strength);
-            }
-
-            foreach ((int node, double metres) in lowered)
-                elevation[node] = (float)Math.Max(GenerationConstants.MinimumTerrainHeight, elevation[node] - metres);
-            KeepFalling(Network.Reaches, [.. lowered.Keys]);
-            Network = WaterNetwork.Build(Grid, flow, elevation, discharge, paths, (x, z) => continent.Sample(x, z).Moisture, i => sea[i],
-                continent.Lakes, LakeAt);
-        }
-
-        CanyonPlans = plans;
-        PlacedCanyons = plans.Count > 0 ? CanyonRule.Resolve(continent, this, placedUnder, plans) : [];
-        Canyons = new MapCanyons([.. PlacedCanyons.Select(canyon => canyon.Canyon)]);
+        // The reach index first: the canyon rules find reaches by place.
         for (int r = 0; r < paths.Count; r++)
         {
             HashSet<long> cells = [];
@@ -118,6 +90,46 @@ internal sealed class MapDrainage
                 list.Add(r);
             }
         }
+
+        // Canyons (#11227, #11248): the natural rule and the buried cities are planned on this drainage, each river re-graded
+        // down by its source's strength and kept from rising downstream, the network built again on them, and only then the
+        // canyons resolved from the final rivers, so a canyon's floor and centreline are the river's own. All before any
+        // region tile is built, so the tiles grade to the lowered rivers.
+        CanyonSourceSetting natural = CanyonSources.Of(CanyonSource.Natural), ruin = CanyonSources.Of(CanyonSource.Ruin);
+        ContinentDesign? placedUnder = design ?? ContinentDesign.For(continent.Configuration.Size);
+        IReadOnlyList<CanyonPlan> plans = natural.Built && natural.Strength > 0 && continent.Scale.Continental
+            ? CanyonRule.Plan(continent, this, placedUnder)
+            : [];
+        // A buried city keeps clear of the towns, chosen here on the drainage before any re-grading, with no canyons cut yet.
+        Canyons = MapCanyons.Empty;
+        RuinPlan ruins = ruin.Built && ruin.Strength > 0 && continent.Scale.Continental && placedUnder is not null
+            ? RuinCanyonRule.Plan(continent, this, placedUnder, [.. Settlements.Choose(continent, placedUnder, this).Select(town => (town.X, town.Z))], ruin.Strength)
+            : RuinPlan.None;
+        Dictionary<int, double> lowered = [];
+        foreach (CanyonPlan plan in plans)
+        {
+            int[] nodes = Network.Reaches[plan.Reach].Nodes;
+            for (int k = 0; k < nodes.Length; k++)
+                if (plan.Lowered[k] > 0) lowered[nodes[k]] = Math.Max(lowered.GetValueOrDefault(nodes[k]), plan.Lowered[k] * natural.Strength);
+        }
+
+        // A ruin's lowering already carries its strength.
+        foreach ((int node, double metres) in ruins.Lowered)
+            lowered[node] = Math.Max(lowered.GetValueOrDefault(node), metres);
+        if (lowered.Count > 0)
+        {
+            foreach ((int node, double metres) in lowered)
+                elevation[node] = (float)Math.Max(GenerationConstants.MinimumTerrainHeight, elevation[node] - metres);
+            KeepFalling(Network.Reaches, [.. lowered.Keys]);
+            Network = WaterNetwork.Build(Grid, flow, elevation, discharge, paths, (x, z) => continent.Sample(x, z).Moisture, i => sea[i],
+                continent.Lakes, LakeAt);
+        }
+
+        CanyonPlans = plans;
+        RuinPlan = ruins;
+        PlacedCanyons = plans.Count > 0 ? CanyonRule.Resolve(continent, this, placedUnder, plans) : [];
+        PlacedRuinCanyons = ruins.Cities.Count > 0 ? RuinCanyonRule.Resolve(continent, this, placedUnder, ruins, ruin.Strength) : [];
+        Canyons = new MapCanyons([.. PlacedCanyons.Concat(PlacedRuinCanyons).Select(canyon => canyon.Canyon)]);
     }
 
     /// <summary>
@@ -209,6 +221,16 @@ internal sealed class MapDrainage
 
     /// <summary>The natural canyons placed on this drainage (#11227), with what the census reads of them.</summary>
     internal IReadOnlyList<PlacedCanyon> PlacedCanyons { get; }
+
+    /// <summary>The ruin canyon rule's plan (#11248): its buried cities, the drainage it lowered and the rivers it captured.</summary>
+    internal RuinPlan RuinPlan { get; }
+
+    /// <summary>The ruin canyons placed (#11248): each captured river's canyon, then each city's pit and dry fissures.</summary>
+    internal IReadOnlyList<PlacedCanyon> PlacedRuinCanyons { get; }
+
+    /// <summary>The buried city whose network reaches a point (#11248), if any.</summary>
+    internal BuriedCity? BuriedCityAt(double x, double z) =>
+        RuinPlan.Cities.FirstOrDefault(city => ((city.X - x) * (city.X - x)) + ((city.Z - z) * (city.Z - z)) <= city.Radius * city.Radius * RuinCanyonRule.HotbedReachSquared);
 
     /// <summary>The canyon layer the region sampling cuts the ground with (#11227).</summary>
     internal MapCanyons Canyons { get; }

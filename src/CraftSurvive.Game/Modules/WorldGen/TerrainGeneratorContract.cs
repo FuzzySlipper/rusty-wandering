@@ -96,9 +96,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 52 spans a deep canyon's river from rim to rim at its narrowest sound point instead of bridging it on the floor, or
     /// leaves it uncrossed, lands no bridge on a canyon's walls, and keeps every town's pad off a deep canyon's floor and walls (#11247);
     /// version 53 takes the rock off a canyon's benches, so a bench's level top takes the ground its climate gives and only
-    /// its cliffs and lips are bare stone (#11246).
+    /// its cliffs and lips are bare stone (#11246);
+    /// version 54 digs out buried Ancient cities: on a river in raised, level country, a city's river is lowered to its floor and
+    /// leaves by a gorge, dry fissures radiate from a pit along its avenues, half-filled, and the walls show the burial fill in
+    /// bands over the old ground's masonry; ruins and dungeon entrances gather in them (RuinCanyonRule, #11248).
     /// </summary>
-    internal const uint CurrentVersion = 53;
+    internal const uint CurrentVersion = 54;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

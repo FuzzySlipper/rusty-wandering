@@ -6,13 +6,15 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// bounds, and distance from settlements rather than scattering uniformly.
 /// </summary>
 /// <param name="CanyonDepth">The depth of a canyon whose cut reaches the site (#11227), 0 outside canyon country.</param>
+/// <param name="BuriedCity">Whether the site is inside a buried city's ruin canyon network (#11248): a hotbed for ruins.</param>
 internal readonly record struct PoiContext(
     MapBiome Biome,
     double Rock,
     double SettlementDistanceMetres,
     bool BeyondFrontier,
     bool InNeck,
-    double CanyonDepth = 0);
+    double CanyonDepth = 0,
+    bool BuriedCity = false);
 
 /// <summary>
 /// Per-biome continental POI density and relative kind weights (#11185).
@@ -67,6 +69,12 @@ internal static class PoiDistribution
     private const double CanyonVantageWeight = 2.0;
     private const double CanyonDungeonWeight = 1.5;
     private const double CanyonRuinWeight = 1.3;
+
+    // --- buried cities (#11248; Patch 2026-11-29): a ruin canyon network is a hotbed for ruins ---
+    private const double BuriedCityRuinWeight = 3.0;
+    private const double BuriedCityDungeonWeight = 2.0;
+    /// <summary>Landmarks stand this much denser in a buried city, so its ruins show (a 256 m cell holds one at most).</summary>
+    private const double BuriedCityDensity = 2.5;
 
     // --- terrain / karst rock modulation ---
     private const double KarstRockThreshold = 0.35;
@@ -133,6 +141,11 @@ internal static class PoiDistribution
             density *= NeckDensity;
         }
 
+        if (context.BuriedCity)
+        {
+            density *= BuriedCityDensity;
+        }
+
         return Math.Clamp(density, 0, 1);
     }
 
@@ -153,6 +166,16 @@ internal static class PoiDistribution
         if (context.CanyonDepth > 0)
         {
             vantage *= CanyonVantageWeight;
+        }
+
+        // A buried city's ruins and doorways take the place of a natural canyon's.
+        if (context.BuriedCity)
+        {
+            dungeon *= BuriedCityDungeonWeight;
+            ruin *= BuriedCityRuinWeight;
+        }
+        else if (context.CanyonDepth > 0)
+        {
             dungeon *= CanyonDungeonWeight;
             ruin *= CanyonRuinWeight;
         }

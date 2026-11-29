@@ -89,6 +89,23 @@ interface CanyonSourceSummary {
   lengthKm: number;
   deepestMetres: number;
   census: Array<{ region: string; canyons: number; lengthKm: number; deepestMetres: number; meanDepthMetres: number }>;
+  /** The ruin source's buried cities (#11248): each centre, radius, depth and burial cover in world metres. */
+  cities?: BuriedCity[];
+}
+
+/** A buried Ancient city a ruin canyon network belongs to (#11248). */
+interface BuriedCity {
+  id: number;
+  x: number;
+  z: number;
+  radiusMetres: number;
+  depthMetres: number;
+  coverMetres: number;
+  loweredMetres: number;
+  pinned: boolean;
+  region: string;
+  /** Landmarks by kind inside the city and in the ring about it, per 100 km² (the game's world only). */
+  landmarks?: { inside?: Record<string, { count: number; per100km2: number }>; ring?: Record<string, { count: number; per100km2: number }> };
 }
 
 /** A canyon a source places: its centreline as [x, z, depth] points in world metres. */
@@ -374,12 +391,27 @@ export function InfluencesPage() {
           const [ax, az, ad] = canyon.points[k - 1];
           const [bx, bz, bd] = canyon.points[k];
           const depth = (ad + bd) / 2;
-          const c = sequential(Math.min(1, depth / 300), [[255, 236, 140], [255, 150, 60], [200, 30, 40]]);
+          // Ruin canyons (#11248) in their own hues, so the two sources read apart.
+          const c =
+            canyon.source === 'Ruin'
+              ? sequential(Math.min(1, depth / 180), [[190, 240, 255], [120, 150, 255], [150, 40, 200]])
+              : sequential(Math.min(1, depth / 300), [[255, 236, 140], [255, 150, 60], [200, 30, 40]]);
           context.strokeStyle = `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
           context.lineWidth = canyon.side ? 1 : 1.8;
           context.beginPath();
           context.moveTo((ax + radius) * scale, (az + radius) * scale);
           context.lineTo((bx + radius) * scale, (bz + radius) * scale);
+          context.stroke();
+        }
+      }
+      // Each buried city's reach, ringed.
+      for (const source of manifest.canyons?.sources ?? []) {
+        if (hiddenSources.includes(source.source)) continue;
+        for (const city of source.cities ?? []) {
+          context.strokeStyle = 'rgba(200, 160, 255, 0.9)';
+          context.lineWidth = 1;
+          context.beginPath();
+          context.arc((city.x + radius) * scale, (city.z + radius) * scale, Math.max(4, city.radiusMetres * scale), 0, Math.PI * 2);
           context.stroke();
         }
       }
@@ -488,7 +520,7 @@ export function InfluencesPage() {
           </div>
           {manifest.canyons?.sources?.length ? (
             <p class="cave-3d-controls">
-              Canyons (yellow shallow to red 300 m+):
+              Canyons (natural yellow shallow to red 300 m+; ruin pale blue to violet 180 m+, cities ringed):
               {manifest.canyons.sources.map(source => (
                 <label key={source.source} title={source.about}>
                   <input
@@ -722,6 +754,54 @@ function CanyonCensus({ source }: { source: CanyonSourceSummary | undefined }) {
           ))}
         </tbody>
       </table>
+      {source.cities?.length ? (
+        <>
+          <h3>Buried cities</h3>
+          <p class="muted">
+            Each stands on a river in raised, level country. Its river is lowered to its floor and leaves by a gorge; dry fissures radiate from its pit, half-filled.
+            Depth is at the centre; cover is the fill over its old ground.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>City</th>
+                <th>Region</th>
+                <th>Where</th>
+                <th>Radius</th>
+                <th>Depth</th>
+                <th>Cover</th>
+                <th>River lowered</th>
+                <th>Ruins per 100 km² (city / ring)</th>
+                <th>Dungeon entrances per 100 km² (city / ring)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {source.cities.map(city => (
+                <tr key={city.id}>
+                  <td>
+                    {city.id}
+                    {city.pinned ? ' (pinned)' : ''}
+                  </td>
+                  <td>{city.region}</td>
+                  <td>
+                    {city.x}, {city.z}
+                  </td>
+                  <td>{city.radiusMetres} m</td>
+                  <td>{city.depthMetres} m</td>
+                  <td>{city.coverMetres} m</td>
+                  <td>{city.loweredMetres} m</td>
+                  <td>
+                    {city.landmarks?.inside?.Ruin?.per100km2 ?? 0} / {city.landmarks?.ring?.Ruin?.per100km2 ?? 0}
+                  </td>
+                  <td>
+                    {city.landmarks?.inside?.DungeonEntrance?.per100km2 ?? 0} / {city.landmarks?.ring?.DungeonEntrance?.per100km2 ?? 0}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : null}
     </section>
   );
 }

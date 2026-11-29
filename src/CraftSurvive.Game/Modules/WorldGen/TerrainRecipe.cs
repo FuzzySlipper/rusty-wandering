@@ -161,7 +161,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         }
 
         double settlementDistance = double.IsPositiveInfinity(nearestSq) ? double.PositiveInfinity : Math.Sqrt(nearestSq);
-        return new PoiContext(WorldMap.Biome(geography), geography.Rock, settlementDistance, BeyondFrontier: false, InNeck: inNeck, geography.CanyonDepth);
+        bool buried = regions is not null && regions.Drainage.BuriedCityAt(x, z) is not null;
+        return new PoiContext(WorldMap.Biome(geography), geography.Rock, settlementDistance, BeyondFrontier: false, InNeck: inNeck, geography.CanyonDepth, buried);
     }
 
     CrossingContext ITerrainColumns.CrossingContextAt(long x, long z)
@@ -612,6 +613,16 @@ internal sealed class TerrainRecipe : ITerrainColumns
         return onEdge && inside;
     }
 
+    /// <summary>
+    /// What a ruin canyon's wall layer is drawn as (#11248), in the overworld's own ground layers: pale worn stone (gravel's
+    /// frost-stone) for the masonry band, pale silt (sand) and dark ash (burnt ground's charred layer) in turn for the fill's
+    /// bands, unlike the ochre country rock below. Earth would draw as grass. Burn scars track only the ground they burnt, so
+    /// a wall's ash is left as it is.
+    /// </summary>
+    internal static ushort RuinWallMaterial(int layer) => layer == CanyonProfile.MasonryLayer
+        ? (ushort)BlockId.Gravel
+        : (layer - CanyonProfile.FirstFillLayer) % 2 == 0 ? (ushort)BlockId.Sand : (ushort)BlockId.BurntGround;
+
     private ushort NaturalMaterialAt(VoxelAddress address, TerrainColumn column)
     {
         long top = column.Surface;
@@ -624,6 +635,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         MapSample geography = column.Geography;
         // A town's yard (#9895) is trodden earth: the meadow's ground, where no grass, flowers or stones grow.
         if (InTownYard(address.X, address.Z)) return TerrainConstants.DirtMaterial;
+        // A ruin canyon's wall (#11248): the buried city's old ground as a band of pale masonry, the burial fill above it in bands.
+        if (geography.RuinLayer > 0) return RuinWallMaterial(geography.RuinLayer);
         // Steep and resistant ground is bare stone; submerged ground is a sand bed.
         if (geography.Rock >= ExposedRockThreshold)
             return TerrainConstants.StoneMaterial;

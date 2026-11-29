@@ -88,6 +88,8 @@ internal sealed class VegetationGround(TerrainRecipe recipe)
     private BlockId Top(MapSample geography, long surface, long waterTop, double slope, long x, long z)
     {
         if (recipe.InTownYard(x, z)) return BlockId.Dirt;
+        // A ruin canyon's wall shows its bands, as the voxels do (#11248).
+        if (geography.RuinLayer > 0) return (BlockId)TerrainRecipe.RuinWallMaterial(geography.RuinLayer);
         if (geography.Rock >= TerrainRecipe.ExposedRockThreshold) return BlockId.Stone;
         if (surface <= waterTop) return BlockId.Sand;
         if (slope <= GenerationConstants.TopsoilSlopeMaximum)
