@@ -255,7 +255,7 @@ internal static class InfluenceExport
     private const int CanyonPointStride = 10;
 
     /// <summary>
-    /// The canyons each source places (#11227), each at its strength, written to canyons.json with their centrelines and
+    /// The canyons each source places (#11227), as its strength already cut them, written to canyons.json with their centrelines and
     /// depths, and a census per source by region: the design area weighing most over a canyon's middle, else its biome.
     /// A source the generator does not build yet is listed with its setting and no canyons.
     /// </summary>
@@ -277,10 +277,10 @@ internal static class InfluenceExport
             foreach (PlacedCanyon canyon in placed)
             {
                 string region = Region(map, design, canyon.X, canyon.Z);
-                double deepest = canyon.DeepestMetres * setting.Strength, mean = canyon.MeanDepthMetres * setting.Strength;
+                double deepest = canyon.DeepestMetres, mean = canyon.MeanDepthMetres;
                 (int c, double l, double d, double dl) = census.GetValueOrDefault(region);
                 census[region] = (c + 1, l + canyon.LengthMetres, Math.Max(d, deepest), dl + (mean * canyon.LengthMetres));
-                CanyonPoint[] points = CanyonSources.AtStrength(canyon.Canyon, setting.Strength).Points;
+                CanyonPoint[] points = canyon.Canyon.Points;
                 list.Add(new JsonObject
                 {
                     ["source"] = setting.Source.ToString(), ["reach"] = canyon.Canyon.Reach, ["side"] = canyon.Side, ["region"] = region,
@@ -295,7 +295,7 @@ internal static class InfluenceExport
             {
                 ["source"] = setting.Source.ToString(), ["name"] = setting.Name, ["built"] = setting.Built, ["strength"] = setting.Strength, ["about"] = setting.About,
                 ["placed"] = placed.Count, ["side"] = placed.Count(c => c.Side), ["lengthKm"] = Math.Round(placed.Sum(c => c.LengthMetres) / 1000, 1),
-                ["deepestMetres"] = placed.Count > 0 ? Math.Round(placed.Max(c => c.DeepestMetres) * setting.Strength, 1) : 0,
+                ["deepestMetres"] = placed.Count > 0 ? Math.Round(placed.Max(c => c.DeepestMetres), 1) : 0,
                 ["census"] = new JsonArray([.. census.OrderByDescending(pair => pair.Value.Length).Select(pair => (JsonNode)new JsonObject
                 {
                     ["region"] = pair.Key, ["canyons"] = pair.Value.Count, ["lengthKm"] = Math.Round(pair.Value.Length / 1000, 1),

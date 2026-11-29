@@ -73,19 +73,25 @@ internal sealed class MapDrainage
         Network = WaterNetwork.Build(Grid, flow, elevation, discharge, paths, (x, z) => continent.Sample(x, z).Moisture, i => sea[i],
             continent.Lakes, LakeAt);
 
-        // Natural canyons (#11227): placed by their rule on this drainage, at their source's strength, and each river re-graded
-        // down into its canyon's floor, so its water runs on the floor. Done before any region tile is built, so the tiles
-        // grade to the lowered rivers; the network is built again on them.
+        // Natural canyons (#11227): planned by their rule on this drainage, each river re-graded down by its source's strength
+        // and kept from rising downstream, the network built again on them, and only then the canyons resolved from the final
+        // rivers, so a canyon's floor and centreline are the river's own. All before any region tile is built, so the tiles
+        // grade to the lowered rivers.
         CanyonSourceSetting natural = CanyonSources.Of(CanyonSource.Natural);
-        PlacedCanyons = natural.Built && natural.Strength > 0 && continent.Scale.Continental
-            ? CanyonRule.Place(continent, this, design ?? ContinentDesign.For(continent.Configuration.Size))
+        ContinentDesign? placedUnder = design ?? ContinentDesign.For(continent.Configuration.Size);
+        IReadOnlyList<CanyonPlan> plans = natural.Built && natural.Strength > 0 && continent.Scale.Continental
+            ? CanyonRule.Plan(continent, this, placedUnder)
             : [];
-        if (PlacedCanyons.Count > 0)
+        if (plans.Count > 0)
         {
             Dictionary<int, double> lowered = [];
-            foreach (PlacedCanyon canyon in PlacedCanyons)
-                foreach ((int node, double metres) in canyon.Lowered)
-                    lowered[node] = Math.Max(lowered.GetValueOrDefault(node), metres * natural.Strength);
+            foreach (CanyonPlan plan in plans)
+            {
+                int[] nodes = Network.Reaches[plan.Reach].Nodes;
+                for (int k = 0; k < nodes.Length; k++)
+                    if (plan.Lowered[k] > 0) lowered[nodes[k]] = Math.Max(lowered.GetValueOrDefault(nodes[k]), plan.Lowered[k] * natural.Strength);
+            }
+
             foreach ((int node, double metres) in lowered)
                 elevation[node] = (float)Math.Max(GenerationConstants.MinimumTerrainHeight, elevation[node] - metres);
             KeepFalling(Network.Reaches, [.. lowered.Keys]);
@@ -93,7 +99,9 @@ internal sealed class MapDrainage
                 continent.Lakes, LakeAt);
         }
 
-        Canyons = new MapCanyons([.. PlacedCanyons.Select(canyon => CanyonSources.AtStrength(canyon.Canyon, natural.Strength))]);
+        CanyonPlans = plans;
+        PlacedCanyons = plans.Count > 0 ? CanyonRule.Resolve(continent, this, placedUnder, plans) : [];
+        Canyons = new MapCanyons([.. PlacedCanyons.Select(canyon => canyon.Canyon)]);
         for (int r = 0; r < paths.Count; r++)
         {
             HashSet<long> cells = [];
@@ -195,6 +203,9 @@ internal sealed class MapDrainage
     }
 
     internal MapGrid Grid { get; }
+
+    /// <summary>The plan the natural canyons were placed from (#11227): which nodes each re-graded, and by how much.</summary>
+    internal IReadOnlyList<CanyonPlan> CanyonPlans { get; }
 
     /// <summary>The natural canyons placed on this drainage (#11227), with what the census reads of them.</summary>
     internal IReadOnlyList<PlacedCanyon> PlacedCanyons { get; }

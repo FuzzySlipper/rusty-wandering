@@ -96,19 +96,11 @@ internal sealed class MapRegions
     /// <summary>The continent's drainage network, built on first use (seconds; once per world).</summary>
     internal MapDrainage Drainage => drainage.Value;
 
-    private MapCanyons? canyonsInstead;
-
-    /// <summary>
-    /// The canyons the walked ground is cut by (#11227): the drainage's natural canyons, unless a check gives another set
-    /// to see (<see cref="UseCanyons"/>). Applied per sample after the tiles, as the rivers are.
-    /// </summary>
-    internal MapCanyons Canyons => canyonsInstead ?? Drainage.Canyons;
+    /// <summary>The canyons the walked ground is cut by (#11227): the drainage's natural canyons, applied per sample after the tiles, as the rivers are.</summary>
+    internal MapCanyons Canyons => Drainage.Canyons;
 
     /// <summary>The canyons once the drainage is built, else none: for readers that must not build it on their own thread (the horizon).</summary>
-    internal MapCanyons CanyonsIfBuilt => canyonsInstead ?? (drainage.IsValueCreated ? drainage.Value.Canyons : MapCanyons.Empty);
-
-    /// <summary>For a check: cut the ground with this set of canyons instead of the drainage's, or with the drainage's again (null).</summary>
-    internal void UseCanyons(MapCanyons? set) => canyonsInstead = set;
+    internal MapCanyons CanyonsIfBuilt => drainage.IsValueCreated ? drainage.Value.Canyons : MapCanyons.Empty;
 
     /// <summary>The tile owning a world position.</summary>
     internal static (int X, int Z) TileAt(double x, double z) =>

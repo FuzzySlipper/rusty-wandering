@@ -22,7 +22,10 @@ internal enum CanyonSource : byte
     Ruin,
 }
 
-/// <summary>A canyon source's setting (#11227): its name, whether the generator places it, and its strength (a canyon's depth is scaled by it; 0 places none).</summary>
+/// <summary>
+/// A canyon source's setting (#11227): its name, whether the generator places it, and its strength: how far its rivers are
+/// re-graded into their canyons (1 fully; 0 places none). A canyon's depth follows from the river as it is finally cut.
+/// </summary>
 internal sealed record CanyonSourceSetting(CanyonSource Source, string Name, bool Built, double Strength, string About);
 
 /// <summary>
@@ -40,10 +43,6 @@ internal static class CanyonSources
     ];
 
     internal static CanyonSourceSetting Of(CanyonSource source) => All[(int)source];
-
-    /// <summary>A canyon at a strength: its depth scaled, so a source turned down cuts shallower and at 0 not at all.</summary>
-    internal static Canyon AtStrength(Canyon canyon, double strength) =>
-        strength == 1 ? canyon : canyon with { Points = [.. canyon.Points.Select(point => point with { Depth = point.Depth * Math.Max(0, strength) })] };
 }
 
 /// <summary>The canyon whose cut reaches a point: how far its centreline is, and its floor, depth, floor half-width and rock there.</summary>

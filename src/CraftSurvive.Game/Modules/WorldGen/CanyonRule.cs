@@ -17,9 +17,14 @@ internal enum CanyonCondition : byte
 }
 
 /// <summary>One canyon a source places, with what it measures for the census: its length, deepest and mean depth, and where it lies.</summary>
-/// <param name="Lowered">The drainage nodes its river is re-graded down at, and by how much (metres): the river runs on the canyon's floor.</param>
-internal sealed record PlacedCanyon(Canyon Canyon, double LengthMetres, double DeepestMetres, double MeanDepthMetres, double X, double Z, bool Side,
-    IReadOnlyList<(int Node, double Metres)> Lowered);
+internal sealed record PlacedCanyon(Canyon Canyon, double LengthMetres, double DeepestMetres, double MeanDepthMetres, double X, double Z, bool Side);
+
+/// <summary>
+/// A reach the canyon rule cuts (#11227), planned before its river is re-graded: for each of its drainage nodes, whether it
+/// is on a canyon's run, how far the canyon has faded in there, the land about it, and how far the river is lowered. The
+/// canyon's centreline and floor are resolved afterwards from the river as it finally runs (<see cref="CanyonRule.Resolve"/>).
+/// </summary>
+internal sealed record CanyonPlan(int Reach, bool Side, bool[] InRun, double[] Taper, double[] Plateau, double[] Lowered);
 
 /// <summary>
 /// The rule for where natural canyons form (#11227; settled by Patch on board thread den-01M8JHNFDTZ4Y2MHP29GQ36TGE,
@@ -63,8 +68,13 @@ internal static class CanyonRule
     private const int PlateauProbes = 8;
     /// <summary>A canyon floor reaches this far past its river's banks, at least this far from its centreline.</summary>
     internal const double FloorMargin = 6, LeastFloorHalfWidth = 14;
-    /// <summary>The canyon's centreline keeps one of this many of its river's shaped points (6 m apart).</summary>
-    private const int PointStride = 4;
+    /// <summary>
+    /// The canyon's centreline keeps at most one of this many of its river's shaped points (6 m apart), and fewer only where the
+    /// river between them stays within <see cref="ThinAcross"/> of the straight line and <see cref="ThinSurface"/> of its
+    /// interpolated surface: so the floor and the river agree through bends and rapids alike.
+    /// </summary>
+    private const int PointStride = 8;
+    private const double ThinAcross = 0.5, ThinSurface = 0.05;
     internal static readonly RockKind[] LayeredRock = [RockKind.Sandstone, RockKind.Limestone];
 
     /// <summary>The conditions a place meets, without a river: what the atlas shows as canyon country.</summary>
@@ -82,8 +92,12 @@ internal static class CanyonRule
 
     private static bool MarksCountry(ContinentDesign? design) => design?.Areas.Any(area => area.AskedLandform == DesignLandform.CanyonCountry) == true;
 
-    /// <summary>Every canyon the rule places on a continent's walked drainage, main canyons and their side canyons.</summary>
-    internal static IReadOnlyList<PlacedCanyon> Place(WorldMap continent, MapDrainage drainage, ContinentDesign? design)
+    /// <summary>
+    /// Every reach the rule cuts a canyon along on a continent's walked drainage, main canyons and their side canyons, and how
+    /// far each river is to be re-graded down. The drainage applies the re-grading, then resolves the canyons from its final
+    /// rivers (<see cref="Resolve"/>), so a canyon's floor and centreline are the river's own.
+    /// </summary>
+    internal static IReadOnlyList<CanyonPlan> Plan(WorldMap continent, MapDrainage drainage, ContinentDesign? design)
     {
         WaterNetwork network = drainage.Network;
         MapGrid grid = drainage.Grid;
@@ -117,16 +131,27 @@ internal static class CanyonRule
 
         (double[][] exit, double[][] exitSurface) = ExitDistances(reaches, meets, grid, r => main[r] || side[r], node => drainage.ElevationAt(node));
         double[][] entry = EntryDistances(reaches, meets, grid, r => main[r] || side[r]);
-        List<PlacedCanyon> placed = [];
+        List<CanyonPlan> planned = [];
         object gate = new();
         Parallel.For(0, reaches.Count, r =>
         {
             if (!main[r] && !side[r]) return;
-            PlacedCanyon? canyon = Shape(continent, drainage, design, reaches[r], meets[r], entry[r], exit[r], exitSurface[r], side[r]);
-            if (canyon is null) return;
-            lock (gate) placed.Add(canyon);
+            CanyonPlan? plan = PlanReach(continent, drainage, reaches[r], meets[r], entry[r], exit[r], exitSurface[r], side[r]);
+            if (plan is null) return;
+            lock (gate) planned.Add(plan);
         });
-        return [.. placed.OrderBy(canyon => canyon.Canyon.Reach)];
+        return [.. planned.OrderBy(plan => plan.Reach)];
+    }
+
+    /// <summary>
+    /// The canyons of a plan, resolved on the drainage once it is re-graded (#11227): each centreline is the reach's final shaped
+    /// river, its floor that river's surface at its banks, and its depth how far the land about it stands above the final river.
+    /// </summary>
+    internal static IReadOnlyList<PlacedCanyon> Resolve(WorldMap continent, MapDrainage drainage, ContinentDesign? design, IReadOnlyList<CanyonPlan> plans)
+    {
+        PlacedCanyon?[] placed = new PlacedCanyon?[plans.Count];
+        Parallel.For(0, plans.Count, p => placed[p] = Shape(continent, drainage, design, plans[p]));
+        return [.. placed.OfType<PlacedCanyon>()];
     }
 
     /// <summary>
@@ -282,31 +307,44 @@ internal static class CanyonRule
 
     private static double Distance(MapGrid grid, int a, int b) => Math.Sqrt(Square(grid.X(a) - grid.X(b)) + Square(grid.Z(a) - grid.Z(b)));
 
-    /// <summary>A reach's canyon: its depth at each node on a run long enough to be a canyon, and its shaped centreline.</summary>
-    private static PlacedCanyon? Shape(WorldMap continent, MapDrainage drainage, ContinentDesign? design, Reach reach, bool[] meets, double[] entry, double[] exit, double[] exitSurface, bool side)
+    /// <summary>A reach's plan: the nodes on a run long enough to be a canyon, their fade, the land about them and the re-grading.</summary>
+    private static CanyonPlan? PlanReach(WorldMap continent, MapDrainage drainage, Reach reach, bool[] meets, double[] entry, double[] exit, double[] exitSurface, bool side)
     {
         MapGrid grid = drainage.Grid;
         int count = reach.Nodes.Length;
+        // The nodes on a run through the rule's country long enough to be a canyon, measured along the river across confluences.
+        bool[] inRun = [.. Enumerable.Range(0, count).Select(k => meets[k] && entry[k] + exit[k] >= LeastRunMetres)];
+        if (!inRun.Any(on => on)) return null;
+        double[] taper = new double[count], plateau = new double[count], lowered = new double[count];
+        for (int k = 0; k < count; k++)
+        {
+            if (!inRun[k]) continue;
+            int node = reach.Nodes[k];
+            double surface = drainage.ElevationAt(node);
+            // The re-graded floor climbs upstream from where the river leaves the high country; faded in where it enters it, never at a confluence.
+            double floor = Math.Min(surface, exitSurface[k] + (FloorGradient * exit[k]));
+            taper[k] = WorldMap.Smooth(Math.Clamp(entry[k] / TaperMetres, 0, 1));
+            plateau[k] = Plateau(continent, grid.X(node), grid.Z(node));
+            lowered[k] = (surface - floor) * taper[k];
+        }
+
+        return new(reach.Id, side, inRun, taper, plateau, lowered);
+    }
+
+    /// <summary>
+    /// A planned reach's canyon on the final drainage: its depth at each node from the land about it down to the final river,
+    /// and its centreline the final shaped river (whose meander follows its final slope), its floor at that river's banks.
+    /// </summary>
+    private static PlacedCanyon? Shape(WorldMap continent, MapDrainage drainage, ContinentDesign? design, CanyonPlan plan)
+    {
+        MapGrid grid = drainage.Grid;
+        Reach reach = drainage.Network.Reaches[plan.Reach];
+        int count = reach.Nodes.Length;
         double[] along = new double[count];
         for (int k = 1; k < count; k++) along[k] = along[k - 1] + Distance(grid, reach.Nodes[k - 1], reach.Nodes[k]);
-
-        // The nodes on a run through the rule's country long enough to be a canyon, measured along the river across confluences.
-        bool InRun(int k) => meets[k] && entry[k] + exit[k] >= LeastRunMetres;
-        int first = Enumerable.Range(0, count).FirstOrDefault(InRun, -1);
-        if (first < 0) return null;
-        // The re-graded floor below the river's surface, and the depth from the land about it down to that floor.
-        double[] depth = new double[count], lowered = new double[count];
-        for (int k = first; k < count; k++)
-        {
-            if (!InRun(k)) continue;
-            int node = reach.Nodes[k];
-            double x = grid.X(node), z = grid.Z(node), surface = drainage.ElevationAt(node);
-            double floor = Math.Min(surface, exitSurface[k] + (FloorGradient * exit[k]));
-            // Faded in where the river enters the high country, never at a confluence.
-            double taper = WorldMap.Smooth(Math.Clamp(entry[k] / TaperMetres, 0, 1));
-            lowered[k] = (surface - floor) * taper;
-            depth[k] = Math.Min(DeepestMetres, Math.Max(0, Plateau(continent, x, z) - (surface - lowered[k]))) * taper;
-        }
+        double[] depth = new double[count];
+        for (int k = 0; k < count; k++)
+            if (plan.InRun[k]) depth[k] = Math.Min(DeepestMetres, Math.Max(0, plan.Plateau[k] - drainage.ElevationAt(reach.Nodes[k]))) * plan.Taper[k];
 
         RiverPoint[] shaped = drainage.Shaped(reach.Id);
         if (shaped.Length < 2) return null;
@@ -315,15 +353,14 @@ internal static class CanyonRule
         double[] shapedAlong = new double[shaped.Length];
         for (int s = 1; s < shaped.Length; s++)
             shapedAlong[s] = shapedAlong[s - 1] + Math.Sqrt(Square(shaped[s].X - shaped[s - 1].X) + Square(shaped[s].Z - shaped[s - 1].Z));
-        List<int> picks = [.. Enumerable.Range(0, ((shaped.Length - 1) / PointStride) + 1).Select(i => i * PointStride)];
-        if (picks[^1] != shaped.Length - 1) picks.Add(shaped.Length - 1);
+        List<int> picks = Thin(shaped);
         CanyonPoint[] points = [.. picks.Select(s =>
         {
             double at = shapedAlong[^1] > 0 ? shapedAlong[s] / shapedAlong[^1] * total : 0;
             int found = Array.BinarySearch(along, at);
             int k = Math.Clamp(found >= 0 ? found : ~found - 1, 0, count - 2);
             double t = along[k + 1] > along[k] ? Math.Clamp((at - along[k]) / (along[k + 1] - along[k]), 0, 1) : 0;
-            return Point(continent, design, shaped[s], depth[k] + ((depth[k + 1] - depth[k]) * t), lowered[k] + ((lowered[k + 1] - lowered[k]) * t));
+            return Point(continent, design, shaped[s], depth[k] + ((depth[k + 1] - depth[k]) * t));
         })];
 
         // Keep the run deep enough to be a canyon, with a point either side at no depth so the cut closes at its ends.
@@ -344,13 +381,45 @@ internal static class CanyonRule
 
         if (length <= 0) return null;
         CanyonPoint middle = kept[kept.Length / 2];
-        List<(int Node, double Metres)> regraded = [.. Enumerable.Range(0, count).Where(k => lowered[k] > 0).Select(k => (reach.Nodes[k], lowered[k]))];
-        return new(new Canyon(reach.Id, kept), length, deepest, sum / length, middle.X, middle.Z, side, regraded);
+        return new(new Canyon(reach.Id, kept), length, deepest, sum / length, middle.X, middle.Z, plan.Side);
     }
 
-    /// <param name="lowered">How far the canyon's re-graded floor stands below the river's surface there.</param>
-    private static CanyonPoint Point(WorldMap continent, ContinentDesign? design, RiverPoint river, double depth, double lowered) =>
-        new(river.X, river.Z, river.Surface + WorldMap.BankFreeboard - lowered, depth,
+    /// <summary>The shaped river's points a canyon's centreline keeps (<see cref="PointStride"/>): its ends, and enough between to follow it.</summary>
+    private static List<int> Thin(RiverPoint[] shaped)
+    {
+        List<int> kept = [0];
+        int from = 0;
+        while (from < shaped.Length - 1)
+        {
+            int to = from + 1;
+            while (to + 1 < shaped.Length && to + 1 - from <= PointStride && Follows(shaped, from, to + 1)) to++;
+            kept.Add(to);
+            from = to;
+        }
+
+        return kept;
+    }
+
+    /// <summary>Whether the straight line between two shaped points follows the river between them, across and in its surface.</summary>
+    private static bool Follows(RiverPoint[] shaped, int from, int to)
+    {
+        RiverPoint a = shaped[from], b = shaped[to];
+        double dx = b.X - a.X, dz = b.Z - a.Z, lengthSquared = (dx * dx) + (dz * dz);
+        for (int k = from + 1; k < to; k++)
+        {
+            RiverPoint p = shaped[k];
+            double t = lengthSquared > 0 ? Math.Clamp((((p.X - a.X) * dx) + ((p.Z - a.Z) * dz)) / lengthSquared, 0, 1) : 0;
+            double across = Math.Sqrt(Square(p.X - a.X - (dx * t)) + Square(p.Z - a.Z - (dz * t)));
+            double surface = a.Surface + ((b.Surface - a.Surface) * t);
+            if (across > ThinAcross || Math.Abs(p.Surface - surface) > ThinSurface) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>A canyon point on a river point: its floor at the river's banks, wide enough for its channel and banks.</summary>
+    private static CanyonPoint Point(WorldMap continent, ContinentDesign? design, RiverPoint river, double depth) =>
+        new(river.X, river.Z, river.Surface + WorldMap.BankFreeboard, depth,
             Math.Max(LeastFloorHalfWidth, river.HalfWidth + MapRivers.Bank(river.HalfWidth) + FloorMargin), Lithology.At(continent, river.X, river.Z, design).Kind);
 
     /// <summary>The land about a point: the highest smooth ground a probe's distance either way.</summary>

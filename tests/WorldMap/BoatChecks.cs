@@ -98,8 +98,11 @@ internal static class BoatChecks
         Vector2 along = Vector2.Zero;
         foreach (Reach great in network.Reaches.Where(r => r.Flow > WaterNetwork.CanoeFlow).OrderByDescending(r => r.Flow).Take(GreatReachesTried))
         {
-            int node = great.Nodes[great.Nodes.Length / 2], downstream = great.Nodes[Math.Min(great.Nodes.Length - 1, (great.Nodes.Length / 2) + 4)];
-            along = Vector2.Normalize(new Vector2((float)(network.Grid.X(downstream) - network.Grid.X(node)), (float)(network.Grid.Z(downstream) - network.Grid.Z(node))));
+            // Its way downstream across its middle, from a few nodes above to a few below; a reach too short to give one is passed over.
+            int middle = great.Nodes.Length / 2, node = great.Nodes[middle];
+            int upstream = great.Nodes[Math.Max(0, middle - 4)], downstream = great.Nodes[Math.Min(great.Nodes.Length - 1, middle + 4)];
+            if (upstream == downstream) continue;
+            along = Vector2.Normalize(new Vector2((float)(network.Grid.X(downstream) - network.Grid.X(upstream)), (float)(network.Grid.Z(downstream) - network.Grid.Z(upstream))));
             for (int dz = -60; dz <= 60; dz += 2)
             for (int dx = -60; dx <= 60; dx += 2)
             {
