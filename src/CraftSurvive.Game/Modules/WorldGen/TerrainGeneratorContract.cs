@@ -102,9 +102,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// bands over the old ground's masonry; ruins and dungeon entrances gather in them (RuinCanyonRule, #11248);
     /// version 55 doubles the continent (about 551 km, with features at the size they were tuned at), re-lays the frontier
     /// design's ranges as one network whose ranges blend where they meet, adds range summits and seven ancient tower peaks
-    /// standing apart, opens a gorge through the southern sierra, and lets up to twelve buried cities stand (#11255).
+    /// standing apart, opens a gorge through the southern sierra, and lets up to twelve buried cities stand (#11255);
+    /// version 56 sets a rim-to-rim canyon bridge's abutments back past every deep canyon's walls, where canyons overlap and the
+    /// deepest cut changes from one metre to the next, not only past the first metre clear of them (#11259).
     /// </summary>
-    internal const uint CurrentVersion = 55;
+    internal const uint CurrentVersion = 56;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

@@ -243,18 +243,23 @@ internal sealed class CrossingPlacement
 
     /// <summary>
     /// How far from a canyon river's point, in one direction, the rim ground starts: the first metre past which no deep canyon's
-    /// walls reach (so not a side canyon's either), set back <see cref="CrossingDistribution.CanyonRimSetbackMetres"/>.
+    /// walls reach (so not a side canyon's either), set back <see cref="CrossingDistribution.CanyonRimSetbackMetres"/>, where
+    /// the abutment's own metre, as it is placed, is off every deep canyon's walls too. Where canyon segments overlap (a ruin
+    /// network's grid, a bend) the deepest cut can switch from one metre to the next, so a clear metre does not make the set-back
+    /// abutment clear (#11259).
     /// </summary>
     private bool FindRim(double x, double z, double dirX, double dirZ, out double run)
     {
         for (int step = 1; step <= (int)CrossingDistribution.CanyonMaximumSpanMetres; step++)
         {
-            if (columns.CanyonAt(x + (dirX * step), z + (dirZ * step)) is CanyonInfluence canyon && CrossingDistribution.WithinDeepCanyon(in canyon))
+            double bank = step + CrossingDistribution.CanyonRimSetbackMetres;
+            if (WithinDeepCanyon(x + (dirX * step), z + (dirZ * step))
+                || WithinDeepCanyon(Math.Round(x + (dirX * bank)), Math.Round(z + (dirZ * bank))))
             {
                 continue;
             }
 
-            run = step + CrossingDistribution.CanyonRimSetbackMetres;
+            run = bank;
             return true;
         }
 
@@ -339,6 +344,9 @@ internal sealed class CrossingPlacement
         CrossingStyle style = CrossingDistribution.StyleFor(in candidate, in pointContext);
         return new CrossingSite(cellX, cellZ, nearX, nearZ, farX, farZ, deckY, alongX, style, nearSurface, farSurface);
     }
+
+    private bool WithinDeepCanyon(double x, double z) =>
+        columns.CanyonAt(x, z) is CanyonInfluence canyon && CrossingDistribution.WithinDeepCanyon(in canyon);
 
     private bool OnCanyonWall(long x, long z) =>
         columns.CanyonAt(x, z) is CanyonInfluence canyon && CrossingDistribution.OnDeepCanyonWall(in canyon);

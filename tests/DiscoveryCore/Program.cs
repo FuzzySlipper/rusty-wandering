@@ -711,6 +711,22 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
     Check.That(shallowBridges > 0 && shallowRimBridges == 0,
         $"a canyon one climbable ledge deep is crossed on its floor as a river is ({shallowBridges} crossings, {shallowRimBridges} canyon bridges)");
 
+    // Where canyons overlap, the deepest cut switches from one metre to the next (#11259): a side canyon's wall reaching just
+    // past the main canyon's rim must not take the set-back abutment, although the first metre past the rim is clear.
+    OverlappingCanyonColumns overlapping = new(settled, depth: 30);
+    CrossingPlacement overlappingCross = CreateContinentCrossings(overlapping);
+    int overlappingBridges = 0;
+    foreach ((long cellX, long cellZ) in cells)
+    {
+        if (overlappingCross.SiteAt(cellX, cellZ) is not CrossingSite site) continue;
+        overlappingBridges++;
+        CanyonInfluence near = overlapping.CanyonAt(site.FromX, site.FromZ)!.Value, far = overlapping.CanyonAt(site.ToX, site.ToZ)!.Value;
+        Check.That(!CrossingDistribution.WithinDeepCanyon(near) && !CrossingDistribution.WithinDeepCanyon(far),
+            $"{site.Id} must not land on an overlapping canyon's wall (near {near.Distance:F1} m, far {far.Distance:F1} m from their centrelines)");
+    }
+
+    Check.That(overlappingBridges > 0, "a narrow canyon with an overlapping side canyon must still carry canyon bridges, set back past both walls");
+
     // Town ground keeps off a deep canyon's floor and walls (#11247).
     MapCanyons canyons = new([new Canyon(0, [new CanyonPoint(-2_000, 0, 100, 60, 14, RockKind.Sandstone), new CanyonPoint(2_000, 0, 90, 60, 14, RockKind.Sandstone)])]);
     double wallEnd = CanyonProfile.WallEnd(canyons.At(0, 0)!.Value);
@@ -1012,6 +1028,30 @@ sealed class HydrologyRiverColumns(CrossingContext context, double halfWidth, do
 
 // Synthetic continental canyon (#11247): the diagonal rivers of HydrologyRiverColumns, each on the floor of a sandstone canyon
 // cut to a depth below a level plateau, with the canyon's own cross-section (CanyonProfile) and a level rim beyond its walls.
+/// <summary>
+/// <see cref="CanyonRiverColumns"/> with a side canyon (#11259) whose wall is the deepest cut in a band just past the main
+/// canyon's rim, from <see cref="BandStart"/> to <see cref="BandEnd"/> beyond it: the first metre past the rim is clear, but
+/// the abutment set back from it is not.
+/// </summary>
+sealed class OverlappingCanyonColumns(CrossingContext context, double depth) : ITerrainColumns
+{
+    private const double BandStart = 1.5, BandEnd = 5.5, SideCanyonDistance = 16;
+    private readonly CanyonRiverColumns main = new(context, depth);
+
+    public CanyonInfluence? CanyonAt(double x, double z)
+    {
+        CanyonInfluence canyon = main.CanyonAt(x, z)!.Value;
+        double beyond = canyon.Distance - CanyonProfile.WallEnd(canyon);
+        return beyond >= BandStart && beyond <= BandEnd ? canyon with { Distance = SideCanyonDistance } : canyon;
+    }
+
+    public TerrainColumn ColumnAt(long x, long z) => main.ColumnAt(x, z);
+
+    public CrossingContext CrossingContextAt(long x, long z) => main.CrossingContextAt(x, z);
+
+    public IReadOnlyList<RiverCrossingCandidate> RiverCandidatesInCell(long cellX, long cellZ) => main.RiverCandidatesInCell(cellX, cellZ);
+}
+
 sealed class CanyonRiverColumns(CrossingContext context, double depth) : ITerrainColumns
 {
     private const double InvSqrt2 = 0.7071067811865475;
