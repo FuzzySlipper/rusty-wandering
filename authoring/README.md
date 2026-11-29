@@ -134,6 +134,11 @@ mouth on the atlas) generates its cave as the walking session admits it - the sa
 
 The first view of a cave takes about ten seconds; the exporter must be built (`dotnet build authoring/tools/golden-seed -c Release`).
 
+`... -- formations [singles] [multis]` samples the plan's systems of each style (single boxes and multi-box systems, from
+the export's `underground/fine/summary.json.gz`) and prints, as tab-separated rows, each box's formations, conduits and
+chambers as planned and with one planned switch put back to the landmark caves' at a time (no water table target, no
+planned spring, the landmark settings).
+
 When a cave is mostly out of reach, `... -- pinch poi:CX:CZ` says which stage of the generator closed it: the same reach
 fill on the cave's field as the passages were checked, with its fine forms, and with its ruin, against the generator's
 own clearance along the main route, and what of the ruin closed the cave's air near the route. With `--summary` it

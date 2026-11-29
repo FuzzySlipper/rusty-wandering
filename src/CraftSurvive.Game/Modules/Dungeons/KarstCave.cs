@@ -4531,7 +4531,7 @@ private static int MostBarrensPieces => Area(400);
         Vector3[] sinks = new Vector3[Sinks];
         for (int i = 0; i < Sinks; i++)
         {
-            sinks[i] = new Vector3(Between(random, 8f, (GridX * GridCell) - 30f), (GridY - 2.5f) * GridCell, Between(random, 8f, (GridZ * GridCell) - 8f));
+            sinks[i] = FacingSpring(new Vector3(Between(random, 8f, (GridX * GridCell) - 30f), (GridY - 2.5f) * GridCell, Between(random, 8f, (GridZ * GridCell) - 8f)));
         }
 
         // A cave under the world takes its way in where its mouth's tendril ends (#10889), drawn as chance would have it otherwise.
@@ -5223,6 +5223,36 @@ private static int MostBarrensPieces => Area(400);
             }
         });
         return best;
+    }
+
+    /// <summary>How far off the box's middle a planned spring must sit, as a share of the half-box, to count as on a side.</summary>
+    private const float SpringOnSideShare = 0.5f;
+
+    /// <summary>
+    /// A sink as drawn (away from the box's +x end, where the spring of chance rises), turned so a planned spring's side takes the
+    /// +x end's part (#11220): a spring on another side would otherwise rise among the sinks, and the water's short way left
+    /// a box with fewer passages and a third to a half fewer formations. A spring with no side (none, or under the middle) keeps
+    /// the draw. No chance is drawn, so the stream runs as it would.
+    /// </summary>
+    private static Vector3 FacingSpring(Vector3 drawn)
+    {
+        if (run.SpringAt is not Vector2 at)
+        {
+            return drawn;
+        }
+
+        float width = GridX * GridCell, depth = GridZ * GridCell;
+        float du = (at.X - (width * 0.5f)) / (width * 0.5f), dv = (at.Y - (depth * 0.5f)) / (depth * 0.5f);
+        if (MathF.Max(MathF.Abs(du), MathF.Abs(dv)) < SpringOnSideShare)
+        {
+            return drawn;
+        }
+
+        float u = drawn.X / width, v = drawn.Z / depth;
+        (u, v) = MathF.Abs(du) >= MathF.Abs(dv)
+            ? (du >= 0f ? (u, v) : (1f - u, v))
+            : (dv >= 0f ? (v, u) : (v, 1f - u));
+        return new Vector3(u * width, drawn.Y, v * depth);
     }
 
     /// <summary>A cave's eras: between the fewest and most, no kind twice, in the order they happen, at least one flowing.</summary>

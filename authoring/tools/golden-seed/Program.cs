@@ -85,6 +85,17 @@ if (command == "underground")
     return UndergroundExport.Run(ugMap, ugPixels, output, presets, ugWorkers, ugGround, groundName, Console.WriteLine);
 }
 
+if (command == "formations")
+{
+    // Formations per planned box by style and role, and the planned switch that moves them (#11220): formations [singles] [multis].
+    JsonObject formationConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration formationConfiguration = new(formationConfig["seed"]!.GetValue<ulong>(), formationConfig["size"]!.GetValue<int>());
+    TerrainRecipe formationRecipe = formationConfiguration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(formationConfiguration));
+    int singleCount = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 4;
+    int multiCount = args.Length > 2 ? int.Parse(args[2], CultureInfo.InvariantCulture) : 2;
+    return FormationCensus.Run(formationRecipe, Path.Combine(output, "underground", "fine", "summary.json.gz"), singleCount, multiCount, Console.WriteLine);
+}
+
 if (command == "system")
 {
     if (args.Length < 3) throw new ArgumentException("system needs <level> <systemId>, e.g. system medium ug:medium:0:0:0");
