@@ -239,8 +239,8 @@ feet in world metres, degrees with 0 facing -z):
   composition (`TerrainWorld.LastStaticCollision`). **The voxel collision mesh is not in the dump:** the SDK has no
   readout of the Engine's voxel collision triangles. The upstream capability it needs is a bounded collision-geometry
   readout on `ISpatialService` (a session and a box in, the resident collision triangles in it out, each with its
-  source: voxel chunk and its address, or static instance and asset). Until that exists, or Patch accepts the
-  stand-in, the dump's voxel surface is the ray lattice's hits, a sample that keeps no triangle connectivity.
+  source: voxel chunk and its address, or static instance and asset), Engine task #11232 (project `rusty-engine`).
+  Without it the dump's voxel surface is the ray lattice's hits, a sample that keeps no triangle connectivity.
 
 **Spawning, inspecting and overriding one creature (#10926).**
 
