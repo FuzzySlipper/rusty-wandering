@@ -69,7 +69,17 @@ internal static class CanyonChecks
         MapSample floor = CanyonProfile.Cut(new MapSample(Floor + 80, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = FloorHalfWidth / 2 });
         MapSample wall = CanyonProfile.Cut(new MapSample(Floor + 80, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = FloorHalfWidth + 2 });
         Check.That(floor.Elevation == Floor && floor.CanyonDepth == Depth && floor.CanyonWall == 0, "a canyon's floor stands at its floor");
-        Check.That(wall.Rock == 1 && wall.Detail == 0 && wall.CanyonWall == 1, "a canyon's walls are bare stone with no walked relief");
+        Check.That(wall.Rock == 1 && wall.Detail == 0 && wall.CanyonWall == 1, "a canyon's cliffs are bare stone with no walked relief");
+        // A bench is no rock of its own (#11246), as the floor is not, so its level top takes its climate's ground; its cliffs stay stone.
+        (double step, double cliff, double benchRun) = CanyonProfile.Steps(RockKind.Sandstone, Depth);
+        MapSample bench = CanyonProfile.Cut(new MapSample(Floor + Depth, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = FloorHalfWidth + cliff + (benchRun / 2) });
+        MapSample nextCliff = CanyonProfile.Cut(new MapSample(Floor + Depth, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = FloorHalfWidth + cliff + benchRun + (cliff / 2) });
+        Check.That(CanyonProfile.OnBench(sandstone, FloorHalfWidth + cliff + (benchRun / 2)) && bench.Rock == 0 && bench.Detail == 0
+            && bench.CanyonWall == 1 && Math.Abs(bench.Elevation - (Floor + step)) < 1e-9,
+            $"a canyon's bench is level at its step ({bench.Elevation - Floor:F1} m) and bare of rock ({bench.Rock})");
+        Check.That(!CanyonProfile.OnBench(sandstone, FloorHalfWidth + cliff + benchRun + (cliff / 2)) && nextCliff.Rock == 1
+            && !CanyonProfile.OnBench(sandstone, FloorHalfWidth / 2) && !CanyonProfile.OnBench(sandstone, wallEnd + 1),
+            "the cliff above a bench, the floor and the ground beyond the rim are not benches");
     }
 
     /// <summary>

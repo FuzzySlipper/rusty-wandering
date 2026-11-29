@@ -12,8 +12,9 @@ namespace CraftSurvive.Game.Modules.Terrain;
 /// The land beyond the drawn chunks (#9548), as an Engine heightfield (#9850, rusty-engine #9842): the
 /// generated height every eight metres, sunk under the near ground about the player, made of what the far
 /// rules say (<see cref="FarGround"/>), drawn as one ring of grid tiles in the scene out to the view
-/// distance, with the walking ground's four terrain layers blended by per-vertex weights and water as its
-/// own hard-edged material. It has no collision and nothing lives on it. It stands in the walking session
+/// distance, with the walking ground's four terrain layers blended by per-vertex weights, water as its
+/// own hard-edged material, and steep rock as the cliff material, which lays the rock's map by each facet's own
+/// plane (#11246). It has no collision and nothing lives on it. It stands in the walking session
 /// at the world's origin, so a rebase moves nothing, and its tiles are sampled on the streamer's workers.
 /// </summary>
 internal sealed class FarField : IDisposable
@@ -32,7 +33,9 @@ internal sealed class FarField : IDisposable
 
     /// <summary>Cells along a tile's side: one far chunk column.</summary>
     private const uint TileCells = (uint)TerrainConstants.ChunkEdgeLength;
-    private const uint GroundIndex = 0, WaterIndex = 1, IceIndex = 2, DryGroundIndex = 3;
+    private const uint GroundIndex = 0, WaterIndex = 1, IceIndex = 2, DryGroundIndex = 3, CliffIndex = 4;
+    /// <summary>The far cliffs' shader (#11246): the stone map laid by each facet's own plane.</summary>
+    internal const string CliffShaderPath = "shaders/far-cliff.wgsl";
     /// <summary>
     /// How many sampled tiles are committed to the Engine an update: each costs the Engine's copy and meshing on the update
     /// thread, so 64 at once (a ring coming back after a cave, #10907) was some 25 ms; 16 still fills a fresh ring in a few
@@ -51,7 +54,8 @@ internal sealed class FarField : IDisposable
     private readonly Func<SpatialSession> walking;
     private readonly Sampler sampler;
     private readonly TerrainGroundMaterials ground;
-    private readonly Material water, ice;
+    private readonly Material water, ice, cliff;
+    private readonly RenderResource cliffShader;
     private Heightfield? heightfield;
     private HeightfieldStreamer? streamer;
     private int radiusChunks = DefaultRadiusChunks;
@@ -70,19 +74,30 @@ internal sealed class FarField : IDisposable
         (sinkInner, sinkOuter) = FarGround.SinkBand(TerrainConstants.RequestedChunkRadius * TerrainConstants.ChunkEdgeLength);
         ground = new TerrainGroundMaterials(engine, content, TextureUnitMetres, GroundTextureSet.Walking);
         sampler = new Sampler(recipe, waters, (int)ground.Settings.TransitionCells);
-        Material? madeWater = null;
+        Material? madeWater = null, madeIce = null;
+        RenderResource? madeShader = null;
         try
         {
             madeWater = engine.Graphics.CreateMaterial(new MaterialRequest(MapPalette.FarWater.Linear(), default, 1f, ColourSpace.White,
                 Vector3.Zero, 0f, false, MaterialAlphaMode.Opaque, 0f));
-            ice = engine.Graphics.CreateMaterial(new MaterialRequest(Water.WaterSurfaces.IceColour, default, Water.WaterSurfaces.IceRoughness, ColourSpace.White,
+            madeIce = engine.Graphics.CreateMaterial(new MaterialRequest(Water.WaterSurfaces.IceColour, default, Water.WaterSurfaces.IceRoughness, ColourSpace.White,
                 Vector3.Zero, 0f, false, MaterialAlphaMode.Opaque, 0f));
+            madeShader = engine.Graphics.OpenResource(new RenderResourceRequest(CliffShaderPath)).Handle;
+            // The rock layer's own map, tile and sharpness (FarGroundBlend's rock channel), sampled by the shader itself.
+            string rock = TerrainLayers.Names[TerrainLayers.Layer(BlockId.Stone)];
+            (RenderResource map, float tile, float sharpness) = ground.Map(rock);
+            cliff = ground.PlainWithShader(rock, new MaterialShader(madeShader, new Vector4(tile, sharpness, 0f, 0f), Vector4.Zero,
+                Vector4.Zero, Vector4.Zero, map, default(RenderResourceReference)));
             water = madeWater;
+            ice = madeIce;
+            cliffShader = madeShader;
         }
         catch
         {
             madeWater?.Dispose();
+            madeIce?.Dispose();
             ground.Dispose();
+            madeShader?.Dispose();
             throw;
         }
 
@@ -162,7 +177,9 @@ internal sealed class FarField : IDisposable
         Release();
         water.Dispose();
         ice.Dispose();
+        // The set disposes the cliff material it made; the shader goes after the material drawn through it.
         ground.Dispose();
+        cliffShader.Dispose();
     }
 
     private void Build(long worldX, long worldZ)
@@ -173,7 +190,7 @@ internal sealed class FarField : IDisposable
             new HeightfieldMaterial[]
             {
                 new(GroundIndex, ground.LayeredOf(FarGroundBlend.LushLayers)), new(WaterIndex, water), new(IceIndex, ice),
-                new(DryGroundIndex, ground.LayeredOf(FarGroundBlend.DryLayers)),
+                new(DryGroundIndex, ground.LayeredOf(FarGroundBlend.DryLayers)), new(CliffIndex, cliff),
             },
             RenderLayer.Scene, Vector3.Zero, 1f, HeightfieldFocus.At(worldX, worldZ))
             with { Session = walking(), Anchor = new WorldOriginGlobalPosition(0, 0, 0, 0, 0, 0) });
@@ -299,31 +316,30 @@ internal sealed class FarField : IDisposable
 
                 double x = tile.SampleX(i), z = tile.SampleZ(j);
                 double sink = double.IsNaN(now.SinkCentre.X) ? 0
-                    : FarGround.Sink(Math.Max(Math.Abs(x - now.SinkCentre.X), Math.Abs(z - now.SinkCentre.Z)), now.Inner, now.Outer);
+                    : FarGround.Sink(Math.Max(Math.Abs(x - now.SinkCentre.X), Math.Abs(z - now.SinkCentre.Z)), now.Inner, now.Outer,
+                        Rise(ground, at, span));
                 samples.SetHeight(i, j, (float)(Math.Max(ground[at], waterTop[at]) - sink));
             }
 
             // Each land cell's natural ground within the transition reach of the tile and a cell beyond (null for none or water).
             int margin = reach + 1, layerSpan = side + (2 * margin);
             BlockId?[] grounds = new BlockId?[layerSpan * layerSpan];
+            bool[] cliffs = new bool[layerSpan * layerSpan];
             for (int j = -margin; j < side + margin; j++)
             for (int i = -margin; i < side + margin; i++)
             {
                 int at = At(i, j);
                 double height = ground[at];
                 BlockId? natural = null;
+                int cell = ((j + margin) * layerSpan) + i + margin;
                 if (!double.IsNaN(height) && waterTop[at] <= height)
                 {
-                    double rise = 0;
-                    foreach (int neighbour in (ReadOnlySpan<int>)[at - 1, at + 1, at - span, at + span])
-                    {
-                        if (!double.IsNaN(ground[neighbour])) rise = Math.Max(rise, Math.Abs(ground[neighbour] - height));
-                    }
-
+                    double rise = Rise(ground, at, span);
                     natural = FarGround.Natural(geography[at], rise, height - FarGround.GroundTopFace, tile.CellSize);
+                    cliffs[cell] = FarGround.Cliff(natural.Value, rise, tile.CellSize);
                 }
 
-                grounds[((j + margin) * layerSpan) + i + margin] = natural;
+                grounds[cell] = natural;
             }
 
             for (int j = 0; j < side; j++)
@@ -339,10 +355,25 @@ internal sealed class FarField : IDisposable
                 }
 
                 // Two four-layer sets, dry meadow in the second (FarGroundBlend): the heightfield weighs four layers a material.
+                // A cliff (#11246) draws in the cliff material instead, which lays the rock's map by each facet's own plane.
                 bool dry = FarGroundBlend.UsesDrySet(GroundAt, reach);
-                if (dry) samples.SetMaterial(i, j, DryGroundIndex);
+                if (cliffs[((vj + margin) * layerSpan) + vi + margin]) samples.SetMaterial(i, j, CliffIndex);
+                else if (dry) samples.SetMaterial(i, j, DryGroundIndex);
                 samples.SetLayerWeights(i, j, FarGroundBlend.Weights(GroundAt, reach, dry));
             }
+        }
+
+        /// <summary>How far a lattice point's ground rises or falls to its steepest land neighbour, metres (0 for none).</summary>
+        private static double Rise(double[] ground, int at, int span)
+        {
+            double height = ground[at], rise = 0;
+            if (double.IsNaN(height)) return 0;
+            foreach (int neighbour in (ReadOnlySpan<int>)[at - 1, at + 1, at - span, at + span])
+            {
+                if (!double.IsNaN(ground[neighbour])) rise = Math.Max(rise, Math.Abs(ground[neighbour] - height));
+            }
+
+            return rise;
         }
 
     }

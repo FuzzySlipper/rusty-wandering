@@ -189,9 +189,25 @@ internal static class CanyonProfile
     }
 
     /// <summary>
+    /// Whether a distance from the centreline falls on a bench: the level top of a step, between the cliff below it and the
+    /// cliff above. The floor, the cliffs and the wall rising beyond the rim are not benches.
+    /// </summary>
+    internal static bool OnBench(CanyonInfluence canyon, double distance)
+    {
+        double across = distance - canyon.FloorHalfWidth;
+        if (across <= 0 || across >= WallEnd(canyon) - canyon.FloorHalfWidth) return false;
+        (_, double cliff, double bench) = Steps(canyon.Rock, canyon.Depth);
+        if (bench <= 0) return false;
+        double run = cliff + bench;
+        return across - (Math.Floor(across / run) * run) >= cliff;
+    }
+
+    /// <summary>
     /// A sample with a canyon's cut: the ground below the rim follows the profile; beyond it the ground is raised to the
     /// apron falling from the rim (never lowered), and where it stands above the rim the wall goes on up into it.
-    /// Walls are bare stone with no walked relief; the floor is soil, quiet.
+    /// Cliffs are bare stone with no walked relief. A bench is no rock of its own (#11246), as the floor is not: its level top
+    /// takes the ground its climate gives, and the walked ground's slope rule leaves its lips, steep, bare stone. (The rock
+    /// sampled before the cut is the eroded valley side's, steep, and would make every bench stone.) The floor is soil, quiet.
     /// </summary>
     internal static MapSample Cut(MapSample sample, CanyonInfluence canyon)
     {
@@ -206,7 +222,7 @@ internal static class CanyonProfile
             return sample with { Elevation = ground, Rock = 0, Detail = sample.Detail * FloorDetail, CanyonDepth = canyon.Depth };
         bool wall = profile < raised;
         return wall
-            ? sample with { Elevation = ground, Rock = 1, Detail = 0, CanyonDepth = canyon.Depth, CanyonWall = 1 }
+            ? sample with { Elevation = ground, Rock = OnBench(canyon, canyon.Distance) ? 0 : 1, Detail = 0, CanyonDepth = canyon.Depth, CanyonWall = 1 }
             : sample with { Elevation = ground, Detail = sample.Detail * Math.Clamp((canyon.Distance - wallEnd) / (canyon.Depth / ApronFall), 0, 1), CanyonDepth = canyon.Depth };
     }
 }

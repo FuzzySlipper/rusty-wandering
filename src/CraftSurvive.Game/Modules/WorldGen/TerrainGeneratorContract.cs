@@ -94,9 +94,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// level (CanyonRule), its walked river is re-graded into a canyon whose walls step up in near-vertical cliffs and
     /// benches; the frontier design's crests feeding the dry plateau are rainier; and landmarks see canyon country (#11227);
     /// version 52 spans a deep canyon's river from rim to rim at its narrowest sound point instead of bridging it on the floor, or
-    /// leaves it uncrossed, lands no bridge on a canyon's walls, and keeps every town's pad off a deep canyon's floor and walls (#11247).
+    /// leaves it uncrossed, lands no bridge on a canyon's walls, and keeps every town's pad off a deep canyon's floor and walls (#11247);
+    /// version 53 takes the rock off a canyon's benches, so a bench's level top takes the ground its climate gives and only
+    /// its cliffs and lips are bare stone (#11246).
     /// </summary>
-    internal const uint CurrentVersion = 52;
+    internal const uint CurrentVersion = 53;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

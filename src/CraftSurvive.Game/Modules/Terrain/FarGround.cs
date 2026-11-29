@@ -37,6 +37,20 @@ internal static class FarGround
     /// <summary>Ground steeper than this, in metres of rise per metre, shows rock in the far field.</summary>
     private const double RockSlope = 0.7d;
 
+    /// <summary>
+    /// How much deeper a far vertex is sunk for each metre its ground rises to a neighbour (#11246). A far cell spans eight
+    /// metres in one straight slope where the metre ground may climb a canyon's cliff in four, so the far surface stands above
+    /// the near one at the cliff's foot by up to half the rise; sunk by this share as well, it stays under the near cliffs.
+    /// </summary>
+    internal const double SteepSinkPerRise = 0.5d;
+
+    /// <summary>
+    /// Rock steeper than this, in metres of rise per metre to a neighbour, is a far cliff (#11246): drawn with the cliff
+    /// material, which lays its texture by each facet's own plane, because the heightfield's vertex normals are smoothed over
+    /// two cells and would lay the top-down plane down a cliff's face in stripes.
+    /// </summary>
+    private const double CliffSlope = 1d;
+
     /// <summary>The sunk zone's inner and outer distances for a near ground reaching <paramref name="nearEdgeMetres"/>.</summary>
     internal static (double Inner, double Outer) SinkBand(double nearEdgeMetres)
     {
@@ -44,12 +58,18 @@ internal static class FarGround
         return (inner, Math.Max(inner + 1d, nearEdgeMetres - SinkOuterInsideEdgeMetres));
     }
 
-    /// <summary>How far the far field is sunk <paramref name="away"/> metres (Chebyshev) from the sunk zone's centre.</summary>
-    internal static double Sink(double away, double inner, double outer)
+    /// <summary>
+    /// How far the far field is sunk <paramref name="away"/> metres (Chebyshev) from the sunk zone's centre, at a vertex whose
+    /// ground rises <paramref name="rise"/> metres to its steepest neighbour (<see cref="SteepSinkPerRise"/>).
+    /// </summary>
+    internal static double Sink(double away, double inner, double outer, double rise = 0d)
     {
         double t = Math.Clamp((away - inner) / (outer - inner), 0d, 1d);
-        return SinkMetres * (1d - (t * t * (3d - (2d * t))));
+        return (SinkMetres + (SteepSinkPerRise * rise)) * (1d - (t * t * (3d - (2d * t))));
     }
+
+    /// <summary>Whether a far vertex of this natural ground and rise (<see cref="Natural"/>) is a cliff (<see cref="CliffSlope"/>).</summary>
+    internal static bool Cliff(BlockId natural, double rise, double cellMetres) => natural == BlockId.Stone && rise / cellMetres > CliffSlope;
 
     /// <summary>Where water stands at a place (<see cref="WaterRules"/>): the sea, a river's surface or a lake's level, unfloored (#9877).</summary>
     internal static double WaterTop(MapSample geography) => WaterRules.Surface(geography);

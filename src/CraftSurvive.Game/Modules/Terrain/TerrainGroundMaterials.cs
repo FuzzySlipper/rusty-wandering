@@ -28,8 +28,8 @@ internal sealed class TerrainGroundMaterials : IDisposable
     private const float Zero = 0f;
     private readonly List<RenderResource> textures = [];
     private readonly Dictionary<string, Material> materials = [];
-    /// <summary>Each map's catalog material, texture and triplanar sharpness, so a copy of it can be made with a shader.</summary>
-    private readonly Dictionary<string, (string Material, RenderResource Texture, float Sharpness)> sources = [];
+    /// <summary>Each map's catalog material, texture, triplanar sharpness and tile width, so a copy of it can be made with a shader.</summary>
+    private readonly Dictionary<string, (string Material, RenderResource Texture, float Sharpness, float Tile)> sources = [];
     private AuthoredCatalog? catalog;
     private Material? blended;
     private readonly List<Material> sets = [];
@@ -49,7 +49,7 @@ internal sealed class TerrainGroundMaterials : IDisposable
         List<AuthoredMaterialInput> definitions = [];
         List<AuthoredTextureInput> textureDefinitions = [];
         List<AuthoredVoxelSurfaceInput> surfaces = [];
-        List<(string Name, string Material, string Path, float Sharpness, bool Nearest)> maps = [];
+        List<(string Name, string Material, string Path, float Sharpness, bool Nearest, float Tile)> maps = [];
         foreach (JsonElement item in manifest.RootElement.EnumerateArray())
         {
             string name = item.GetProperty("id").GetString()!;
@@ -75,7 +75,7 @@ internal sealed class TerrainGroundMaterials : IDisposable
                 texture, AssetVersionRequirementKind.Exact, Version, true, hash,
                 string.Empty, AssetVersionRequirementKind.Any, 0, false, string.Empty, string.Empty,
                 scale, scale, Zero, Zero, AuthoredVoxelAlphaModeKind.Opaque, Zero));
-            maps.Add((name, material, path, item.GetProperty("triplanarSharpness").GetSingle() * Settings.ProjectionSharpnessScale, nearest));
+            maps.Add((name, material, path, item.GetProperty("triplanarSharpness").GetSingle() * Settings.ProjectionSharpnessScale, nearest, scale));
         }
 
         try
@@ -88,7 +88,7 @@ internal sealed class TerrainGroundMaterials : IDisposable
                 RenderResource texture = engine.Graphics.OpenResource(new RenderResourceRequest(
                     map.Path, map.Nearest ? TextureFilter.Nearest : TextureFilter.Linear, TextureWrap.Repeat)).Handle;
                 textures.Add(texture);
-                sources.Add(map.Name, (map.Material, texture, map.Sharpness));
+                sources.Add(map.Name, (map.Material, texture, map.Sharpness, map.Tile));
                 materials.Add(map.Name, engine.Graphics.CreateAuthoredMaterial(
                     new AuthoredMaterialAppearanceRequest(catalog, map.Material, texture) { TriplanarSharpness = map.Sharpness }));
             }
@@ -133,7 +133,7 @@ internal sealed class TerrainGroundMaterials : IDisposable
     /// <summary>One map of the set on its own drawn through a product shader (the cave rock's detail study, #10094). Disposed with the set.</summary>
     internal Material PlainWithShader(string name, MaterialShader shader)
     {
-        (string material, RenderResource texture, float sharpness) = sources[name];
+        (string material, RenderResource texture, float sharpness, _) = sources[name];
         Material shaded = engine.Graphics.CreateAuthoredMaterial(
             new AuthoredMaterialAppearanceRequest(catalog ?? throw new ObjectDisposedException(nameof(TerrainGroundMaterials)), material, texture)
             {
@@ -142,6 +142,16 @@ internal sealed class TerrainGroundMaterials : IDisposable
             });
         sets.Add(shaded);
         return shaded;
+    }
+
+    /// <summary>
+    /// One map's texture, its tile width (in the set's units: voxels, or a heightfield's metres) and its triplanar sharpness,
+    /// as the set draws it: for a product shader that samples the map itself (the far cliffs, #11246). The set owns the texture.
+    /// </summary>
+    internal (RenderResource Texture, float Tile, float Sharpness) Map(string name)
+    {
+        (_, RenderResource texture, float sharpness, float tile) = sources[name];
+        return (texture, tile, sharpness);
     }
 
     /// <summary>One map of the set on its own, unblended.</summary>
