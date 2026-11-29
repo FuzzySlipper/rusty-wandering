@@ -45,6 +45,7 @@ internal sealed record CrossingBridgeGeometry(
 /// stone-and-timber bridge oriented perpendicularly across any river channel, with adaptive sloped
 /// approach ramps that always meet both banks' actual terrain at a walkable grade (whether below,
 /// level with, or rising above the deck), deep bank abutments, riverbed piers, and side rails/parapets.
+/// A canyon bridge (#11247) is the timber footbridge from rim to rim, without piers.
 /// </summary>
 internal static class CrossingLayout
 {
@@ -282,8 +283,8 @@ internal static class CrossingLayout
             new Vector3(stringerX, stringerY, 0f),
             new Vector3(StringerWidth * 0.5f, StringerHeight * 0.5f, deckLength * 0.5f)));
 
-        // 5. Riverbed piers along the span.
-        int pierCount = span >= 5.0 ? Math.Max(1, (int)Math.Floor(span / PierSpacing)) : 0;
+        // 5. Riverbed piers along the span; a canyon bridge stands on its rims alone, high over the floor (#11247).
+        int pierCount = span >= 5.0 && site.Style != CrossingStyle.CanyonBridge ? Math.Max(1, (int)Math.Floor(span / PierSpacing)) : 0;
         float pierTop = -DeckThickness - StringerHeight;
         float pierCentreY = pierTop - (PierDepth * 0.5f);
         for (int i = 0; i < pierCount; i++)

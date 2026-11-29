@@ -20,6 +20,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- influences [--pixels N] [--out DIR] [--design FILE [--name NAME]] [--quick]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave poi:CX:CZ [--out DIR] [--cache DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- pinch poi:CX:CZ [--summary] [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -28,6 +29,8 @@ using Rusty.Engine;
 // generator's identity (authoring/assets/golden-seed-cache/<identity>/), so a rerun with unchanged generator code reuses it.
 // cave generates the cave under one cave mouth of the current export and writes its simplified view for the CMS.
 // pinch is a diagnostic: which stage of the generator closed a cave's route (see Pinch.cs).
+// canyon-census reads every crossing and town pad a canyon reaches against its cross-section and writes canyon-census.json into
+// the export folder for the CMS atlas (see CanyonCensus.cs).
 
 const int RasterRows = 256;
 // Region tiles kept built while exporting (#11126; about 30 MB each): the tiles are made a row at a time, each reaching into its
@@ -112,6 +115,17 @@ if (command == "influences")
         options.ContainsKey("quick"));
 }
 
+if (command == "canyon-census")
+{
+    // Crossings and settlements against the canyons (#11247): floor, wall, rim or apron, for the census and the CMS.
+    JsonObject censusConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration censusConfiguration = new(censusConfig["seed"]!.GetValue<ulong>(), censusConfig["size"]!.GetValue<int>());
+    WorldMap censusMap = WorldMapGenerator.Generate(censusConfiguration);
+    MapRegions.For(censusMap).Capacity = RegionTilesKept;
+    int censusWorkers = int.Parse(options.GetValueOrDefault("workers", Math.Max(1, Environment.ProcessorCount - 2).ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+    return CanyonCensus.Run(censusConfiguration.CreateRecipe(EngineTerrainDraws.Shared, censusMap), censusMap, output, censusWorkers, Console.WriteLine);
+}
+
 if (command == "system")
 {
     if (args.Length < 3) throw new ArgumentException("system needs <level> <systemId>, e.g. system medium ug:medium:0:0:0");
@@ -192,7 +206,7 @@ if (command == "tile")
 
 if (command != "export")
 {
-    Console.Error.WriteLine("usage: export [--config FILE] [--out DIR] [--cache DIR] [--workers N] [--limit N] | influences [--pixels N] [--design FILE [--name NAME]] [--quick] | cave poi:CX:CZ | pinch poi:CX:CZ [--summary] | tile X Z [X Z ...] [--workers N] [--regions N] | check");
+    Console.Error.WriteLine("usage: export [--config FILE] [--out DIR] [--cache DIR] [--workers N] [--limit N] | influences [--pixels N] [--design FILE [--name NAME]] [--quick] | cave poi:CX:CZ | pinch poi:CX:CZ [--summary] | tile X Z [X Z ...] [--workers N] [--regions N] | canyon-census [--out DIR] | check");
     return 2;
 }
 

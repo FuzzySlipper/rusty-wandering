@@ -33,6 +33,9 @@ internal interface ITerrainColumns
 
     /// <summary>Shaped river centreline candidates inside anchor cell (<paramref name="cellX"/>, <paramref name="cellZ"/>) (#11186).</summary>
     IReadOnlyList<RiverCrossingCandidate>? RiverCandidatesInCell(long cellX, long cellZ) => null;
+
+    /// <summary>The canyon whose cut reaches a point, if any (#11247): crossings span canyons rim to rim.</summary>
+    CanyonInfluence? CanyonAt(double x, double z) => null;
 }
 
 /// <summary>

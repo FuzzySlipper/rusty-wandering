@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type {
+  CanyonCensus,
   GoldenCaveRow,
   GoldenCrossing,
   GoldenPlace,
@@ -16,7 +17,7 @@ import type {
 /** One thing on the atlas a click can select, and how to refer to it in a design task. */
 export interface Pick {
   ref: string;
-  kind: 'town' | 'lake' | 'site' | 'reach' | 'place' | 'crossing' | 'window' | 'map-river' | 'underground';
+  kind: 'town' | 'lake' | 'site' | 'reach' | 'place' | 'crossing' | 'window' | 'map-river' | 'underground' | 'census';
   label: string;
   x: number;
   z: number;
@@ -33,6 +34,8 @@ export interface AtlasToggles {
   drainage: number; // the least navigability drawn; -1 hides the walked drainage
   mapRivers: boolean;
   canyons: boolean;
+  /** The canyon census (#11247): crossings and town pads coloured by where they stand against the canyons. */
+  census: boolean;
   lakes: boolean;
   towns: boolean;
   sites: boolean;
@@ -69,6 +72,21 @@ const UNDERGROUND_STYLES = ['ActiveRiver', 'Relict', 'Hypogene', 'Ice'];
 // Hillside, sinkhole, resurgence, cliff (#11209 round 3).
 const MOUTH_KIND_COLOURS = ['#ff8a5c', '#ffd166', '#4de0c9', '#ff5cf0'];
 const PICK_PIXELS = 9;
+/** The canyon census's cases (#11247): green is sound, red has no way up or out. */
+export const CENSUS_COLOURS: Record<string, string> = {
+  'rim-bridge': '#5ce08a',
+  'floor-deep': '#ff4d4d',
+  'floor-shallow': '#ffd166',
+  wall: '#ff9e3d',
+  'rim-bridge-on-wall': '#ff9e3d',
+  rim: '#8fd3ea',
+  apron: '#b8c4c8',
+  None: '#5ce08a',
+  Apron: '#b8c4c8',
+  Rim: '#8fd3ea',
+  Wall: '#ff9e3d',
+  Floor: '#ff4d4d',
+};
 /** Places, caves and crossings show once a pixel is this many metres or fewer: closer than that they would be a smear. */
 export const DETAIL_METRES_PER_PIXEL = 40;
 const MIN_METRES_PER_PIXEL = 0.5;
@@ -81,6 +99,7 @@ export function AtlasView({
   drainage,
   mapRivers,
   canyons,
+  census,
   windows,
   details,
   detailImages,
@@ -104,6 +123,7 @@ export function AtlasView({
   mapRivers: number[][] | null;
   /** Canyons (#11227): each one's centreline as x, z, depth per point. */
   canyons: Array<{ source: string; reach: number; points: number[] }> | null;
+  census: CanyonCensus | null;
   windows: GoldenWindowSummary[];
   details: Record<string, GoldenWindow>;
   detailImages: Record<string, HTMLCanvasElement>;
@@ -366,6 +386,34 @@ export function AtlasView({
         }
       }
     }
+    if (toggles.census && census) {
+      // The census's own canyons, thin, so its crossings read against the canyons they were taken with (#11247).
+      context.strokeStyle = 'rgba(255, 120, 60, 0.55)';
+      context.lineWidth = 2;
+      for (const canyon of census.canyonLines) line(canyon.points, 3);
+      for (const crossing of census.crossings) {
+        const colour = CENSUS_COLOURS[crossing.case] ?? '#ffffff';
+        context.strokeStyle = colour;
+        context.lineWidth = 3;
+        line([crossing.from[0], crossing.from[1], crossing.to[0], crossing.to[1]], 2);
+        const p = toScreen(crossing.x, crossing.z);
+        context.fillStyle = colour;
+        context.strokeStyle = '#141414';
+        context.lineWidth = 1.5;
+        context.beginPath();
+        context.arc(p.sx, p.sy, 4.5, 0, Math.PI * 2);
+        context.fill();
+        context.stroke();
+      }
+      for (const settlement of census.settlements) {
+        const p = toScreen(settlement.x, settlement.z);
+        context.strokeStyle = CENSUS_COLOURS[settlement.worst] ?? '#ffffff';
+        context.lineWidth = 2.5;
+        context.beginPath();
+        context.arc(p.sx, p.sy, Math.max(10, 54 / c.metresPerPixel), 0, Math.PI * 2);
+        context.stroke();
+      }
+    }
     if (places && toggles.towns) {
       for (const town of places.towns) {
         const p = toScreen(town.x, town.z);
@@ -411,6 +459,12 @@ export function AtlasView({
     const candidates: Pick[] = [];
     if (places && toggles.towns)
       for (const town of places.towns) candidates.push({ ref: town.key, kind: 'town', label: town.name, x: town.x, z: town.z, data: town });
+    if (toggles.census && census) {
+      for (const crossing of census.crossings)
+        candidates.push({ ref: crossing.id, kind: 'census', label: `Crossing ${crossing.id} (${crossing.case})`, x: crossing.x, z: crossing.z, data: crossing });
+      for (const settlement of census.settlements)
+        candidates.push({ ref: `census:${settlement.name}`, kind: 'census', label: `${settlement.kind} ${settlement.name} (pad: ${settlement.worst})`, x: settlement.x, z: settlement.z, data: settlement });
+    }
     if (places && toggles.sites)
       for (const site of places.sites) candidates.push({ ref: `site:${site.name}`, kind: 'site', label: site.name, x: site.x, z: site.z, data: site });
     if (places && toggles.lakes)

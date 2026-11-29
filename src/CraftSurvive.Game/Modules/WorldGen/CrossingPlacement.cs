@@ -88,7 +88,7 @@ internal sealed class CrossingPlacement
         }
 
         long cell = PoiConstants.CellSize;
-        long reach = (long)Math.Ceiling(radius) + (long)Math.Ceiling(CrossingDistribution.SettledMaximumSpanMetres + CrossingLayout.MaximumRampRun + 4);
+        long reach = (long)Math.Ceiling(radius) + (long)Math.Ceiling(CrossingDistribution.LongestSpanMetres + CrossingLayout.MaximumRampRun + 4);
         long firstX = GridMath.FloorDivide(x - reach, cell);
         long lastX = GridMath.FloorDivide(x + reach, cell);
         long firstZ = GridMath.FloorDivide(z - reach, cell);
@@ -162,7 +162,104 @@ internal sealed class CrossingPlacement
         }
 
         long picked = contract.DrawLong(draws, "crossing.pick", cellX, cellZ, 0, eligible.Count - 1, seedVersion);
-        return SeatAcrossRiver(cellX, cellZ, eligible[(int)picked], in context);
+        RiverCrossingCandidate pick = eligible[(int)picked];
+        // A river at the bottom of a deep canyon is not bridged on its floor, where there is no way up (#11247): the crossing
+        // spans the canyon from rim to rim, or there is none and the traveller goes round.
+        if (columns.CanyonAt(pick.CentreX, pick.CentreZ) is CanyonInfluence canyon && CrossingDistribution.WithinDeepCanyon(in canyon))
+        {
+            return SeatAcrossCanyon(cellX, cellZ, eligible);
+        }
+
+        return SeatAcrossRiver(cellX, cellZ, pick, in context);
+    }
+
+    /// <summary>
+    /// A bridge from rim to rim over the deep canyon a cell's river runs in (#11247), at the narrowest sound point of the cell's
+    /// stretch: of the cell's river points within the canyon, the one whose rims are closest together, where both abutments
+    /// stand on dry rim ground within <see cref="CrossingDistribution.CanyonRimToleranceMetres"/> of the rim and of each other,
+    /// clear of towns, inside the frontier, and no wider than <see cref="CrossingDistribution.CanyonMaximumSpanMetres"/>.
+    /// The deck stands at the higher rim, so its span and its height over the floor are the canyon's width and depth there.
+    /// </summary>
+    private CrossingSite? SeatAcrossCanyon(long cellX, long cellZ, List<RiverCrossingCandidate> eligible)
+    {
+        CrossingSite? best = null;
+        foreach (RiverCrossingCandidate candidate in eligible)
+        {
+            if (columns.CanyonAt(candidate.CentreX, candidate.CentreZ) is not CanyonInfluence canyon || !CrossingDistribution.WithinDeepCanyon(in canyon))
+            {
+                continue;
+            }
+
+            if (RimToRim(cellX, cellZ, in candidate, in canyon) is CrossingSite site && (best is null || site.SpanMetres < best.Value.SpanMetres))
+            {
+                best = site;
+            }
+        }
+
+        return best;
+    }
+
+    private CrossingSite? RimToRim(long cellX, long cellZ, in RiverCrossingCandidate candidate, in CanyonInfluence canyon)
+    {
+        double downLen = double.Hypot(candidate.DownX, candidate.DownZ);
+        if (downLen < 1e-6)
+        {
+            return null;
+        }
+
+        // Across the canyon: its river runs along its floor, so across the river is across the canyon.
+        double nx = -candidate.DownZ / downLen;
+        double nz = candidate.DownX / downLen;
+        double rim = canyon.Floor + canyon.Depth;
+        if (!FindRim(candidate.CentreX, candidate.CentreZ, -nx, -nz, out double nearRun)
+            || !FindRim(candidate.CentreX, candidate.CentreZ, nx, nz, out double farRun)
+            || nearRun + farRun > CrossingDistribution.CanyonMaximumSpanMetres)
+        {
+            return null;
+        }
+
+        long nearX = (long)Math.Round(candidate.CentreX - (nx * nearRun)), nearZ = (long)Math.Round(candidate.CentreZ - (nz * nearRun));
+        long farX = (long)Math.Round(candidate.CentreX + (nx * farRun)), farZ = (long)Math.Round(candidate.CentreZ + (nz * farRun));
+        if (!InWorld(nearX, nearZ) || !InWorld(farX, farZ) || columns.InTown(nearX, nearZ) || columns.InTown(farX, farZ)
+            || columns.CrossingContextAt(nearX, nearZ).BeyondFrontier || columns.CrossingContextAt(farX, farZ).BeyondFrontier)
+        {
+            return null;
+        }
+
+        (long nearSurface, long nearWater) = columns.WaterAt(nearX, nearZ);
+        (long farSurface, long farWater) = columns.WaterAt(farX, farZ);
+        if (nearSurface <= nearWater || farSurface <= farWater
+            || Math.Abs(nearSurface - rim) > CrossingDistribution.CanyonRimToleranceMetres
+            || Math.Abs(farSurface - rim) > CrossingDistribution.CanyonRimToleranceMetres
+            || Math.Abs(nearSurface - farSurface) > CrossingDistribution.MaximumBankHeightDifference)
+        {
+            return null;
+        }
+
+        long deckY = Math.Max(nearSurface, farSurface);
+        bool alongX = Math.Abs(farX - nearX) >= Math.Abs(farZ - nearZ);
+        return new CrossingSite(cellX, cellZ, nearX, nearZ, farX, farZ, deckY, alongX, CrossingStyle.CanyonBridge, nearSurface, farSurface);
+    }
+
+    /// <summary>
+    /// How far from a canyon river's point, in one direction, the rim ground starts: the first metre past which no deep canyon's
+    /// walls reach (so not a side canyon's either), set back <see cref="CrossingDistribution.CanyonRimSetbackMetres"/>.
+    /// </summary>
+    private bool FindRim(double x, double z, double dirX, double dirZ, out double run)
+    {
+        for (int step = 1; step <= (int)CrossingDistribution.CanyonMaximumSpanMetres; step++)
+        {
+            if (columns.CanyonAt(x + (dirX * step), z + (dirZ * step)) is CanyonInfluence canyon && CrossingDistribution.WithinDeepCanyon(in canyon))
+            {
+                continue;
+            }
+
+            run = step + CrossingDistribution.CanyonRimSetbackMetres;
+            return true;
+        }
+
+        run = 0;
+        return false;
     }
 
     private CrossingSite? SeatAcrossRiver(long cellX, long cellZ, in RiverCrossingCandidate candidate, in CrossingContext cellContext)
@@ -212,6 +309,12 @@ internal sealed class CrossingPlacement
             return null;
         }
 
+        // No bridge lands on a deep canyon's walls, where its ramps would run into the cliff (#11247).
+        if (OnCanyonWall(nearX, nearZ) || OnCanyonWall(farX, farZ))
+        {
+            return null;
+        }
+
         if (columns.CrossingContextAt(nearX, nearZ).BeyondFrontier
             || columns.CrossingContextAt(farX, farZ).BeyondFrontier)
         {
@@ -236,6 +339,9 @@ internal sealed class CrossingPlacement
         CrossingStyle style = CrossingDistribution.StyleFor(in candidate, in pointContext);
         return new CrossingSite(cellX, cellZ, nearX, nearZ, farX, farZ, deckY, alongX, style, nearSurface, farSurface);
     }
+
+    private bool OnCanyonWall(long x, long z) =>
+        columns.CanyonAt(x, z) is CanyonInfluence canyon && CrossingDistribution.OnDeepCanyonWall(in canyon);
 
     private bool FindWetCentre(ref double cx, ref double cz, double nx, double nz, out long waterTop)
     {

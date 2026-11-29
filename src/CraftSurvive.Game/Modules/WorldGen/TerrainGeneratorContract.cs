@@ -92,9 +92,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// tendrils carve the overworld, and the landmark caves under drawn mouths are retired (#11220);
     /// version 51 cuts natural canyons into continents: where a river crosses high, dry, layered rock well above its base
     /// level (CanyonRule), its walked river is re-graded into a canyon whose walls step up in near-vertical cliffs and
-    /// benches; the frontier design's crests feeding the dry plateau are rainier; and landmarks see canyon country (#11227).
+    /// benches; the frontier design's crests feeding the dry plateau are rainier; and landmarks see canyon country (#11227);
+    /// version 52 spans a deep canyon's river from rim to rim at its narrowest sound point instead of bridging it on the floor, or
+    /// leaves it uncrossed, lands no bridge on a canyon's walls, and keeps every town's pad off a deep canyon's floor and walls (#11247).
     /// </summary>
-    internal const uint CurrentVersion = 51;
+    internal const uint CurrentVersion = 52;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

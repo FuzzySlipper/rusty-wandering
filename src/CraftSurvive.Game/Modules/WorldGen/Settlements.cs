@@ -45,6 +45,9 @@ internal static class Settlements
     /// <summary>How far past the river's half width its bank is taken to begin (m).</summary>
     private const double BankMarginMetres = 2;
 
+    /// <summary>A town pad is read against the canyons on a grid of this step (m), out to its reach (#11247).</summary>
+    private const double CanyonProbeMetres = 4;
+
     private const ulong NameSalt = 0x3C6EF372FE94F82BUL;
     private const int NameStep = 7;
 
@@ -105,6 +108,26 @@ internal static class Settlements
     }
 
     private static double Square(double value) => value * value;
+
+    /// <summary>
+    /// Whether a town's ground keeps off every deep canyon's floor and walls (#11247): nowhere its pad holds the ground does a
+    /// canyon too deep to cross on its floor (<see cref="CrossingDistribution.ClimbableCanyonDepthMetres"/>) cut. A town is seated
+    /// on its river's bank, which in a canyon is the floor under its walls; whether some settlement belongs on a canyon's rim
+    /// instead is Patch's to decide (board thread den-01M8K57K8GPN84E7X81TW9C239), so for now a town is not placed there.
+    /// </summary>
+    internal static bool ClearOfCanyons(MapCanyons canyons, TownGround ground)
+    {
+        if (!canyons.Any) return true;
+        for (double dz = -TownGround.ReachMetres; dz <= TownGround.ReachMetres; dz += CanyonProbeMetres)
+        for (double dx = -TownGround.ReachMetres; dx <= TownGround.ReachMetres; dx += CanyonProbeMetres)
+        {
+            double x = ground.X + dx, z = ground.Z + dz;
+            if (ground.Weight(x, z) <= 0) continue;
+            if (canyons.At(x, z) is CanyonInfluence canyon && CrossingDistribution.WithinDeepCanyon(in canyon)) return false;
+        }
+
+        return true;
+    }
 
     internal static IReadOnlyList<Settlement> Choose(WorldMap continent, ContinentDesign? design, MapDrainage drainage)
     {
@@ -185,13 +208,17 @@ internal static class Settlements
             || holds.Any(h => Math.Sqrt(((h.X - x) * (h.X - x)) + ((h.Z - z) * (h.Z - z))) < SpacingMetres);
         // Every rule holds where a settlement finally stands, not only at the river it was drawn to (#9875 review).
         bool Usable(int i) => Dry(i) && Playable(grid.X(i), grid.Z(i)) && !Crowded(grid.X(i), grid.Z(i));
+        // And where its town is seated, beside its water: not on a deep canyon's floor or walls (#11247).
+        bool Seatable(Settlement settlement) => ClearOfCanyons(drainage.Canyons, Seat(settlement, drainage.Shaped(settlement.Reach)).Ground);
 
         Reach? port = null;
         foreach ((Reach reach, double shelter, double flat, double score) in harbours)
         {
             if (Stand(grid, Shore(reach), Usable) is not int site) continue;
-            chosen.Add(new(Pick(PortNames, seed, 0), SettlementKind.Port, grid.X(site), grid.Z(site), reach.Id, SettlementReason.Mouth, score,
-                shelter, flat, reach.Flow >= largestFlow));
+            Settlement chosenPort = new(Pick(PortNames, seed, 0), SettlementKind.Port, grid.X(site), grid.Z(site), reach.Id, SettlementReason.Mouth, score,
+                shelter, flat, reach.Flow >= largestFlow);
+            if (!Seatable(chosenPort)) continue;
+            chosen.Add(chosenPort);
             port = reach;
             break;
         }
@@ -229,7 +256,10 @@ internal static class Settlements
         {
             if (chosen.Count >= TownCount + 1) break;
             if (Temperature(node) < TownCoolest || Stand(grid, node, Usable) is not int site) continue;
-            chosen.Add(new(Pick(TownNames, seed, ++named), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score));
+            Settlement town = new(Pick(TownNames, seed, named + 1), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score);
+            if (!Seatable(town)) continue;
+            named++;
+            chosen.Add(town);
         }
 
         return chosen;

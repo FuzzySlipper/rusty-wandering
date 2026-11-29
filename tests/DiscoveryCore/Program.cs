@@ -670,6 +670,55 @@ Check.That(diagonalBridges == nearTownBridges && nearTownBridges > 0,
 Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges,
     $"settled crossings must use StoneBridge ({stoneBridges}/{nearTownBridges}) and wilderness creeks TimberFootbridge ({timberBridges}/{wildernessBridges})");
 
+// --- crossings over canyons (#11247): rim to rim where narrow, none where wide, the floor only where shallow ---
+{
+    CrossingContext settled = new(SettlementDistanceMetres: 2_000, BeyondFrontier: false, InNeck: false, OpenSea: false);
+    CanyonRiverColumns narrowCanyon = new(settled, depth: 30);
+    CanyonRiverColumns wideCanyon = new(settled, depth: 200);
+    CanyonRiverColumns shallowCanyon = new(settled, depth: 6);
+    CrossingPlacement narrowCross = CreateContinentCrossings(narrowCanyon);
+    CrossingPlacement wideCross = CreateContinentCrossings(wideCanyon);
+    CrossingPlacement shallowCross = CreateContinentCrossings(shallowCanyon);
+    int rimBridges = 0, wideCanyonBridges = 0, shallowBridges = 0, shallowRimBridges = 0;
+    float pierHalfHeight = CrossingLayout.PierDepth * 0.5f;
+    foreach ((long cellX, long cellZ) in cells)
+    {
+        if (narrowCross.SiteAt(cellX, cellZ) is CrossingSite rim)
+        {
+            rimBridges++;
+            Check.That(rim.Style == CrossingStyle.CanyonBridge, $"{rim.Id} over a 30 m canyon must be a canyon bridge, found {rim.Style}");
+            CanyonInfluence near = narrowCanyon.CanyonAt(rim.FromX, rim.FromZ)!.Value, far = narrowCanyon.CanyonAt(rim.ToX, rim.ToZ)!.Value;
+            Check.That(!CrossingDistribution.WithinDeepCanyon(near) && !CrossingDistribution.WithinDeepCanyon(far),
+                $"{rim.Id} must stand on both rims, past the walls (near {near.Distance:F1} m, far {far.Distance:F1} m from the centreline, walls end at {CanyonProfile.WallEnd(near):F1} m)");
+            Check.That(rim.SpanMetres <= CrossingDistribution.CanyonMaximumSpanMetres + 1 && rim.SpanMetres >= 2 * CanyonProfile.WallEnd(near) - 2,
+                $"{rim.Id} must span the canyon from rim to rim, found {rim.SpanMetres:F1} m");
+            Check.That(Math.Abs(rim.DeckY - CanyonRiverColumns.Rim(30)) <= CrossingDistribution.CanyonRimToleranceMetres,
+                $"{rim.Id} must stand at the canyon's rim height ({CanyonRiverColumns.Rim(30):F0}), found deck {rim.DeckY}");
+            CrossingBridgeGeometry built = CrossingLayout.Build(rim);
+            Check.That(!built.Boxes.Any(box => Math.Abs(box.Half.Y - pierHalfHeight) < 1e-3f), $"{rim.Id} must stand on its rims with no piers");
+        }
+
+        if (wideCross.SiteAt(cellX, cellZ) is not null) wideCanyonBridges++;
+        if (shallowCross.SiteAt(cellX, cellZ) is CrossingSite floor)
+        {
+            shallowBridges++;
+            if (floor.Style == CrossingStyle.CanyonBridge) shallowRimBridges++;
+        }
+    }
+
+    Check.That(rimBridges > 0, "a narrow canyon must carry canyon bridges from rim to rim");
+    Check.That(wideCanyonBridges == 0, $"a canyon wider than the longest canyon span must have no crossing (the traveller goes round), found {wideCanyonBridges}");
+    Check.That(shallowBridges > 0 && shallowRimBridges == 0,
+        $"a canyon one climbable ledge deep is crossed on its floor as a river is ({shallowBridges} crossings, {shallowRimBridges} canyon bridges)");
+
+    // Town ground keeps off a deep canyon's floor and walls (#11247).
+    MapCanyons canyons = new([new Canyon(0, [new CanyonPoint(-2_000, 0, 100, 60, 14, RockKind.Sandstone), new CanyonPoint(2_000, 0, 90, 60, 14, RockKind.Sandstone)])]);
+    double wallEnd = CanyonProfile.WallEnd(canyons.At(0, 0)!.Value);
+    Check.That(!Settlements.ClearOfCanyons(canyons, new TownGround(0, 20, 0, -1, 101)), "a town seated on a canyon's floor must not be placed");
+    Check.That(!Settlements.ClearOfCanyons(canyons, new TownGround(0, wallEnd + 10, 0, 1, 160)), "a town whose pad reaches a canyon's walls must not be placed");
+    Check.That(Settlements.ClearOfCanyons(canyons, new TownGround(0, wallEnd + TownGround.ReachMetres + 10, 0, -1, 160)), "a town clear of a canyon's walls may be placed");
+}
+
 // --- ramp toe-to-ground continuity for unequal banks, rising banks, and live terrain (#11186 R11186-1) ---
 {
     static (float InnerTopY, float OuterTopY) RampTopEndpoints(CrossingBox ramp, bool isNear)
@@ -958,5 +1007,43 @@ sealed class HydrologyRiverColumns(CrossingContext context, double halfWidth, do
         double midX = (cellX * PoiConstants.CellSize) + (PoiConstants.CellSize / 2.0);
         double midZ = (cellZ * PoiConstants.CellSize) + (PoiConstants.CellSize / 2.0);
         return [new RiverCrossingCandidate(midX, midZ, InvSqrt2, InvSqrt2, halfWidth, WaterSurface: 20, flow, nav, inLake)];
+    }
+}
+
+// Synthetic continental canyon (#11247): the diagonal rivers of HydrologyRiverColumns, each on the floor of a sandstone canyon
+// cut to a depth below a level plateau, with the canyon's own cross-section (CanyonProfile) and a level rim beyond its walls.
+sealed class CanyonRiverColumns(CrossingContext context, double depth) : ITerrainColumns
+{
+    private const double InvSqrt2 = 0.7071067811865475;
+    private const double Floor = 21, FloorHalfWidth = 14, HalfWidth = 3.5;
+
+    internal static double Rim(double depth) => Floor + depth;
+
+    /// <summary>Distance to the nearest of the diagonal rivers x - z = k * cell.</summary>
+    private static double Perp(double x, double z)
+    {
+        double d = x - z, k = Math.Round(d / PoiConstants.CellSize);
+        return Math.Abs(d - (k * PoiConstants.CellSize)) * InvSqrt2;
+    }
+
+    public CanyonInfluence? CanyonAt(double x, double z) => new CanyonInfluence(Perp(x, z), Floor, depth, FloorHalfWidth, RockKind.Sandstone);
+
+    public TerrainColumn ColumnAt(long x, long z)
+    {
+        double perp = Perp(x, z);
+        if (perp < HalfWidth) return new TerrainColumn((long)Floor - 3, 0, Floor - 1);
+        CanyonInfluence canyon = CanyonAt(x, z)!.Value;
+        double wallEnd = CanyonProfile.WallEnd(canyon);
+        double ground = perp < wallEnd ? Floor + CanyonProfile.Rise(canyon, perp) : Rim(depth) - ((perp - wallEnd) * CanyonProfile.ApronFall);
+        return new TerrainColumn((long)Math.Floor(ground), 0, 1);
+    }
+
+    public CrossingContext CrossingContextAt(long x, long z) => context;
+
+    public IReadOnlyList<RiverCrossingCandidate> RiverCandidatesInCell(long cellX, long cellZ)
+    {
+        double midX = (cellX * PoiConstants.CellSize) + (PoiConstants.CellSize / 2.0);
+        double midZ = (cellZ * PoiConstants.CellSize) + (PoiConstants.CellSize / 2.0);
+        return [new RiverCrossingCandidate(midX, midZ, InvSqrt2, InvSqrt2, HalfWidth, WaterSurface: Floor - 1, Flow: 2.5, Navigability.None, InLake: false)];
     }
 }

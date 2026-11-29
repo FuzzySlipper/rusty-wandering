@@ -233,6 +233,49 @@ export interface GoldenPlace {
   cave?: { path: number[]; box: number[] };
 }
 
+/** One crossing a canyon reaches (#11247), from golden-seed canyon-census. */
+export interface CensusCrossing {
+  id: string;
+  x: number;
+  z: number;
+  from: [number, number];
+  to: [number, number];
+  style: string;
+  span: number;
+  deckY: number;
+  /** Where its middle and its two abutments stand: None, Apron, Rim, Wall or Floor. */
+  mid: string;
+  near: string;
+  far: string;
+  canyonDepth: number | null;
+  rimSpan: number | null;
+  /** rim-bridge, floor-deep, floor-shallow, wall, rim or apron. */
+  case: string;
+}
+
+/** One settlement's pad against the canyons (#11247). */
+export interface CensusSettlement {
+  name: string;
+  kind: string;
+  x: number;
+  z: number;
+  seat: string;
+  worst: string;
+  padFloorShare?: number;
+  padWallShare?: number;
+  canyonDepth?: number | null;
+}
+
+/** The canyon census (#11247): crossings and settlements read against the canyons they were taken with. */
+export interface CanyonCensus {
+  generatorVersion: number;
+  canyons: number;
+  settlements: CensusSettlement[];
+  canyonLines: Array<{ source: string; points: number[] }>;
+  crossingCounts: Record<string, number>;
+  crossings: CensusCrossing[];
+}
+
 export interface GoldenCrossing {
   id: string;
   fromX: number;

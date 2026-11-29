@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { apiRequest } from '../api';
 import { atlasUrl, caveUrl, systemUrl, undergroundUrl } from '../router';
 import type {
+  CanyonCensus,
   GoldenCaveRow,
   GoldenOverview,
   GoldenPlaces,
@@ -12,7 +13,7 @@ import type {
   UndergroundOverview,
   UndergroundSystemSummary,
 } from '../types';
-import { AtlasView, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
+import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
 import { placeCellOf } from '../atlas/placeKeys';
 import { BASE_MODES, loadContinent, paintContinent, paintWindow, sampleAt, type BaseMode, type ContinentRaster, type Legend } from '../atlas/layers';
 import { Empty, FactList, JsonView } from '../components/ui';
@@ -35,6 +36,7 @@ const DEFAULT_TOGGLES: AtlasToggles = {
   drainage: 0,
   mapRivers: false,
   canyons: true,
+  census: true,
   lakes: true,
   towns: true,
   sites: false,
@@ -137,6 +139,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
   const [drainageTotal, setDrainageTotal] = useState(0);
   const [mapRivers, setMapRivers] = useState<number[][] | null>(null);
   const [canyons, setCanyons] = useState<Array<{ source: string; reach: number; points: number[] }> | null>(null);
+  const [census, setCensus] = useState<CanyonCensus | null | false>(null);
   const [details, setDetails] = useState<Record<string, GoldenWindow>>({});
   const [detailImages, setDetailImages] = useState<Record<string, HTMLCanvasElement>>({});
   const [tileIndex, setTileIndex] = useState<GoldenTileSummary[]>([]);
@@ -218,6 +221,14 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
       .then(found => setCanyons(found.reaches))
       .catch(() => setCanyons([]));
   }, [overview, toggles.canyons]);
+
+  // The canyon census (#11247), if one was taken into this export folder (golden-seed canyon-census).
+  useEffect(() => {
+    if (!overview?.available || !toggles.census || census !== null) return;
+    apiRequest<CanyonCensus>('/api/golden/canyon-census')
+      .then(found => setCensus(found))
+      .catch(() => setCensus(false));
+  }, [overview, toggles.census]);
 
   const world = overview?.manifest?.world;
   const windows = overview?.manifest?.windows ?? [];
@@ -454,6 +465,27 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
           </small>
           <Toggle label="Map rivers (1 km)" value={toggles.mapRivers} onChange={value => setToggle('mapRivers', value)} />
           <Toggle label="Canyons" value={toggles.canyons} onChange={value => setToggle('canyons', value)} />
+          <Toggle label="Canyon census: crossings and town pads" value={Boolean(toggles.census)} onChange={value => setToggle('census', value)} />
+          {toggles.census ? (
+            census ? (
+              <small class="muted">
+                Generator {census.generatorVersion}:{' '}
+                {Object.entries(census.crossingCounts)
+                  .map(([name, count]) => `${count} ${name}`)
+                  .join(', ') || 'no crossing touches a canyon'}
+                ; {census.settlements.filter(s => s.worst === 'Floor' || s.worst === 'Wall').length} of {census.settlements.length} settlements on a canyon floor or wall.
+                <ul class="legend">
+                  {['rim-bridge', 'floor-deep', 'floor-shallow', 'wall', 'rim', 'apron'].map(name => (
+                    <li key={name}>
+                      <i style={{ background: CENSUS_COLOURS[name] }} /> {name}
+                    </li>
+                  ))}
+                </ul>
+              </small>
+            ) : census === false ? (
+              <small class="muted">No census in this export: run golden-seed canyon-census.</small>
+            ) : null
+          ) : null}
           <Toggle label="Lakes" value={toggles.lakes} onChange={value => setToggle('lakes', value)} />
           <h3>Settlement</h3>
           <Toggle label="Towns" value={toggles.towns} onChange={value => setToggle('towns', value)} />
@@ -576,6 +608,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
               drainage={drainage}
               mapRivers={mapRivers}
               canyons={canyons}
+              census={census || null}
               windows={windows}
               details={details}
               detailImages={detailImages}
