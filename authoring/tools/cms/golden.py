@@ -22,6 +22,7 @@ CAVE_TIMEOUT_S = 180
 SYSTEM_TIMEOUT_S = 300
 CAVE_ID = re.compile(r"^poi:-?\d+:-?\d+$")
 UNDERGROUND_LEVEL = re.compile(r"^[a-z0-9_-]+$")
+INFLUENCE_EXPORT = re.compile(r"^influences(-[a-z0-9_-]+)?$")
 UNDERGROUND_SYSTEM_ID = re.compile(r"^ug:([a-z0-9_-]+):(-?\d+):(-?\d+):(\d+)$")
 # What a change to can move the export: the product's code and content, and the Engine pair (its keyed draws).
 GENERATOR_PATHS = ("src/CraftSurvive.Game", "content/game", "Directory.Build.props")
@@ -80,13 +81,23 @@ class GoldenStore:
                 "configChanged": bool(config) and any(config.get(key) != exported.get(key) for key in ("seed", "size", "pixels", "windows")),
                 "drift": self.drift(manifest), "mediaBase": GOLDEN_MOUNT}
 
-    def influences(self):
-        """The terrain influences export (#11227): every rule's settings, footprint and effect, with how far the generator has moved since."""
-        manifest = self.cache.json(self.file("influences/manifest.json"))
+    def influence_exports(self):
+        """The influences exports present: the game's design ("influences") and any proposals ("influences-NAME")."""
+        if not self.root.is_dir():
+            return []
+        return sorted(path.name for path in self.root.iterdir()
+                      if INFLUENCE_EXPORT.match(path.name) and (path / "manifest.json").is_file())
+
+    def influences(self, export="influences"):
+        """A terrain influences export (#11227): every rule's settings, footprint and effect, with how far the generator has moved since."""
+        if not INFLUENCE_EXPORT.match(export or ""):
+            raise NotFoundError("An influences export is named influences or influences-NAME.")
+        exports = self.influence_exports()
+        manifest = self.cache.json(self.file(f"{export}/manifest.json"))
         if not manifest:
-            return {"available": False, "command": INFLUENCES_COMMAND}
-        return {"available": True, "manifest": manifest, "command": INFLUENCES_COMMAND,
-                "mediaBase": f"{GOLDEN_MOUNT}influences/", "drift": self.drift(manifest)}
+            return {"available": False, "command": INFLUENCES_COMMAND, "exports": exports}
+        return {"available": True, "manifest": manifest, "command": INFLUENCES_COMMAND, "export": export, "exports": exports,
+                "mediaBase": f"{GOLDEN_MOUNT}{export}/", "drift": self.drift(manifest)}
 
     def json_file(self, name):
         data = self.cache.json(self.file(name))
@@ -221,7 +232,7 @@ def register_routes(router, workspace):
             return 0.0
 
     router.get("/api/golden", lambda _req: golden.overview())
-    router.get("/api/golden/influences", lambda _req: golden.influences())
+    router.get("/api/golden/influences", lambda req: golden.influences(req.arg("export", "influences")))
     router.get("/api/golden/places", lambda _req: golden.json_file("places.json"))
     router.get("/api/golden/rivers", lambda _req: golden.json_file("map-rivers.json"))
     router.get("/api/golden/drainage", lambda req: golden.drainage(min_flow(req)))

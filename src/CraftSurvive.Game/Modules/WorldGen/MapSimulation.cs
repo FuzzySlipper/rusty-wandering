@@ -60,7 +60,7 @@ internal static class MapSimulation
         MapGrid coarse = grid.Coarsened();
         MapScale mapScale = MapScale.For(configuration.Size);
         double peakElevation = Math.Min(tuning.PeakElevation ?? mapScale.PeakElevation, mapScale.MaximumElevation - CeilingHeadroom - MinimumSummitRoom);
-        MapClimate climate = new(seed, mapScale, design?.Climate);
+        MapClimate climate = new(seed, mapScale, design?.Climate, design);
         double shore = GenerationConstants.WaterLevel + CoastLift;
         MapRelief relief;
         double scale;

@@ -161,6 +161,8 @@ Check.Section("generation recipe", RecipeChecks.DefaultsAreTheGeneratorsOwn);
 Check.Section("continent design", RecipeChecks.DesignsDrawTheContinent);
 Check.Section("continent design topology", RecipeChecks.DesignTopologyIsEnforced);
 Check.Section("continent design frontier", FrontierChecks.DesignsKeepTheirWayOpen);
+Check.Section("rock model and influence rules", InfluenceChecks.Rules);
+Check.Section("design areas' rock and dryness on a continent", InfluenceChecks.Continent);
 Check.Section("twilight", TwilightChecks.Run);
 Check.Section("moon", MoonChecks.Run);
 Check.Section("stars", StarChecks.Run);

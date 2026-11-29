@@ -98,11 +98,37 @@ internal static class TerrainInfluences
             if (area.Height is double height) settings.Add(S("Height", M(height)));
             else settings.Add(S("Lift", N(area.Lift)));
             if (area.Ruggedness > 0) settings.Add(S("Ruggedness", N(area.Ruggedness)));
+            if (area.Rock is not null) settings.Add(S("Rock", area.Rock));
+            if (area.Dryness != 0) settings.Add(S("Dryness", N(area.Dryness)));
+            if (area.Landform is not null) settings.Add(S("Landform", area.Landform));
             all.Add(new($"area:{a}", Areas, area.Name, area.Height is null
                     ? "Raises (positive lift) or lowers the plain's uplift, easing out from its middle."
                     : "A flat-topped upland calibrated to stand at its height, broken by ridged noise as far as it is rugged; rugged rock is harder.",
                 settings, p => area.Weight(p.U, p.V),
                 s => s with { Design = s.Design! with { Areas = [.. s.Design.Areas.Where((_, j) => j != index)] } }));
+
+            // Each tendency the area asks for is its own rule, so its effect can be seen apart from the area's relief (#11227).
+            if (area.Rock is not null)
+            {
+                all.Add(new($"area:{a}:rock", Areas, $"{area.Name}: {area.Rock}", $"The area's rock is {area.Rock}: across its weight hardness and solubility take that kind's, so erosion and the caves follow it.",
+                    [S("Rock", area.Rock), S("Typical hardness", N(RockKinds.Of(area.AskedRock!.Value).TypicalHardness)), S("Variation kept", N(Lithology.KindVariation))],
+                    p => area.Weight(p.U, p.V),
+                    s => s with { Design = s.Design! with { Areas = [.. s.Design.Areas.Select((other, j) => j == index ? other with { Rock = null } : other)] } }));
+            }
+
+            if (area.Dryness != 0)
+            {
+                all.Add(new($"area:{a}:dryness", ClimateGroup, $"{area.Name}: {(area.Dryness > 0 ? "drier" : "wetter")}", "The area is drier (or wetter) than its rain shadow alone makes it: the rain the wind brings is scaled across its weight, and its rivers, erosion and moisture follow.",
+                    [S("Dryness", N(area.Dryness)), S("Rain at full dryness", Pct(1 - MapClimate.DrynessRain))],
+                    p => area.Weight(p.U, p.V),
+                    s => s with { Design = s.Design! with { Areas = [.. s.Design.Areas.Select((other, j) => j == index ? other with { Dryness = 0 } : other)] } }));
+            }
+
+            if (area.Landform is not null)
+            {
+                all.Add(new($"area:{a}:landform", Areas, $"{area.Name}: {area.Landform}", "The area is marked as this landform, for the generator and its readers to form and find there.",
+                    [S("Landform", area.Landform)], p => area.Weight(p.U, p.V)));
+            }
         }
 
         for (int k = 0; k < design.Sites.Count; k++)
@@ -128,7 +154,7 @@ internal static class TerrainInfluences
         all.Add(new("limestone", RockGroup, "Limestone belts", "Belts and lenses of carbonate rock, independent of climate and hardness: where it reaches the karst threshold the rock is limestone and the underground plan puts caves.",
             [S("Belt wavelength", M(Lithology.LimestoneBeltMetres)), S("Lens wavelength", M(Lithology.LimestoneLensMetres)),
              S("Belt : lens", $"{N(Lithology.LimestoneBeltWeight)} : {N(Lithology.LimestoneLensWeight)}"), S("Contrast", N(Lithology.LimestoneContrast)), S("Karst from", N(Lithology.KarstThreshold))],
-            p => Lithology.Solubility(p.Map.Configuration.Contract.GeographyNoiseSeed, p.X, p.Z) >= Lithology.KarstThreshold ? 1 : 0));
+            p => Lithology.Solubility(p.Map.Configuration.Contract.GeographyNoiseSeed, design, p.Map.Radius, p.X, p.Z) >= Lithology.KarstThreshold ? 1 : 0));
     }
 
     private static void AddClimate(List<TerrainInfluence> all, ContinentDesign? design)

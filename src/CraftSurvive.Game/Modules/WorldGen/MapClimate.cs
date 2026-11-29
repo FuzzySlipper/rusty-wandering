@@ -47,8 +47,10 @@ internal sealed class MapClimate
 
     /// <param name="scale">A continent's lengths stretch the climate's wavelengths and the march's per-kilometre rates (#9549).</param>
     /// <param name="design">A designed continent names its own cold side and prevailing wind (#9815); otherwise the seed draws them.</param>
-    internal MapClimate(ulong seed, MapScale scale, DesignClimate? design = null)
+    /// <param name="areas">A designed continent whose areas may ask to be drier or wetter (#11227, <see cref="DesignArea.Dryness"/>).</param>
+    internal MapClimate(ulong seed, MapScale scale, DesignClimate? design = null, ContinentDesign? areas = null)
     {
+        this.areas = areas is not null && areas.Areas.Any(area => area.Dryness != 0) ? areas : null;
         lengths = scale.Lengths;
         LatitudeAngle = design is null ? MapNoise.Unit(seed ^ AxisSalt, 0, 0) * 2 * Math.PI : DesignClimate.Angle(design.ColdToward);
         WindAngle = design is null ? MapNoise.Unit(seed ^ WindSalt, 0, 0) * 2 * Math.PI : DesignClimate.Angle(design.WindToward);
@@ -63,6 +65,14 @@ internal sealed class MapClimate
     /// in its own rain shadow and runoff without re-ranking the rest of the continent.
     /// </summary>
     internal bool Absolute { get; }
+
+    private readonly ContinentDesign? areas;
+
+    /// <summary>
+    /// A design area's full dryness (1) leaves this share of the rain the wind brings it; full wetness (-1) brings this
+    /// share more (#11227).
+    /// </summary>
+    internal const double DrynessRain = 0.7;
 
     internal double LatitudeAngle { get; }
     internal double WindAngle { get; }
@@ -118,7 +128,8 @@ internal sealed class MapClimate
         for (int i = 0; i < grid.Count; i++)
         {
             double variation = 1 + RainNoise * MapNoise.Fbm(Seed ^ RainSalt, grid.X(i) / ClimateLength, grid.Z(i) / ClimateLength, 3, 0.5);
-            rain[i] = Math.Clamp(rain[i] / Math.Max(landMean, 1e-9) * variation, MinimumRain, MaximumRain);
+            double asked = areas is null ? 1 : 1 - (DrynessRain * areas.DrynessAt(grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius));
+            rain[i] = Math.Clamp(rain[i] / Math.Max(landMean, 1e-9) * variation * asked, MinimumRain, MaximumRain);
         }
         return rain;
     }

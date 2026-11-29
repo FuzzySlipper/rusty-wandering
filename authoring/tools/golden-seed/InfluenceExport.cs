@@ -31,11 +31,12 @@ internal static class InfluenceExport
     private const double ChangedMetres = 10;
     private const byte LandWater = 0, SeaWater = 1, LakeWater = 2, RiverWater = 3;
 
-    internal static int Run(TerrainConfiguration configuration, int pixels, string output, int workers, string commit, Action<string> log)
+    /// <param name="design">A design to generate the world from instead of the game's (a proposal to compare); null for the game's own.</param>
+    internal static int Run(TerrainConfiguration configuration, ContinentDesign? design, int pixels, string output, int workers, string commit, Action<string> log)
     {
         Stopwatch clock = Stopwatch.StartNew();
-        WorldMap map = WorldMapGenerator.Generate(configuration);
-        InfluenceSource source = new(ContinentDesign.For(configuration.Size), MapRecipe.Default);
+        InfluenceSource source = new(design ?? ContinentDesign.For(configuration.Size), MapRecipe.Default);
+        WorldMap map = design is null ? WorldMapGenerator.Generate(configuration) : new WorldMap(configuration, MapSimulation.Run(configuration, source.Recipe, design));
         IReadOnlyList<TerrainInfluence> rules = TerrainInfluences.For(source);
         log($"influences: seed {configuration.Seed} at {configuration.Size} m, {rules.Count} rules, {rules.Count(rule => rule.Without is not null)} switchable, {pixels} px");
 
@@ -62,7 +63,7 @@ internal static class InfluenceExport
             temperature[i] = (float)broad[i].Temperature;
             biome[i] = (byte)WorldMap.Biome(sample);
             water[i] = sample.InLake ? LakeWater : sample.InRiver ? RiverWater : sample.Elevation < GenerationConstants.WaterLevel ? SeaWater : LandWater;
-            Rock here = Lithology.At(map, x, z);
+            Rock here = Lithology.At(map, x, z, source.Design);
             hardness[i] = (float)here.Hardness;
             solubility[i] = (float)here.Solubility;
             rock[i] = (byte)here.Kind;
@@ -207,6 +208,7 @@ internal static class InfluenceExport
             {
                 ["seed"] = configuration.Seed, ["size"] = configuration.Size, ["radius"] = radius, ["generatorVersion"] = configuration.GeneratorVersion,
                 ["fingerprint"] = map.Fingerprint.ToString("x16", CultureInfo.InvariantCulture), ["design"] = source.Design?.Name,
+                ["proposal"] = design is not null,
                 ["waterLevel"] = GenerationConstants.WaterLevel,
                 ["biomes"] = new JsonArray([.. Enum.GetNames<MapBiome>().Select(name => (JsonNode)name)]),
                 ["biomeColours"] = new JsonArray([.. Enum.GetValues<MapBiome>().Select(b => (JsonNode)WorldExport.Css(MapPalette.For(b)))]),

@@ -149,6 +149,14 @@ class InfluenceTests(unittest.TestCase):
         self.assertTrue(served["available"])
         self.assertEqual(served["manifest"]["rules"][0]["id"], "belt:0")
         self.assertTrue(served["mediaBase"].endswith("influences/"))
+        proposal = self.root / "authoring/assets/golden-seed/influences-canyons"
+        proposal.mkdir()
+        (proposal / "manifest.json").write_text(json.dumps({"rules": [], "source": {"commit": None}}))
+        store = GoldenStore(self.library, FileCache())
+        self.assertEqual(store.influence_exports(), ["influences", "influences-canyons"])
+        self.assertTrue(store.influences("influences-canyons")["mediaBase"].endswith("influences-canyons/"))
+        with self.assertRaises(Exception):
+            store.influences("../manifest")
 
 
 class ServerTests(unittest.TestCase):

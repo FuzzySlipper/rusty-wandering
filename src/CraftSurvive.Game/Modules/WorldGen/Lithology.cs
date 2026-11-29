@@ -13,7 +13,8 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// bedding (<see cref="RockKinds"/>): how thick its beds are and how much harder its hard beds stand than its soft ones.</item>
 /// </list>
 /// Undirected country takes its kind from its hardness and solubility, so the kinds describe the fields rather than
-/// change them, and every map is the one it was before the model.
+/// change them. A design area may ask for a kind (<see cref="DesignArea.Rock"/>): across it the hardness and solubility
+/// take that kind's, so erosion, the caves and the kind all follow the design.
 /// </summary>
 internal static class Lithology
 {
@@ -72,7 +73,43 @@ internal static class Lithology
     internal static double DesignedHardness(double noise, ContinentDesign design, double crestShare, double u, double v) =>
         Math.Clamp(noise + (design.BeltHardness * Math.Max(crestShare, design.Ruggedness(u, v))) - (PassSoftRock * design.PassReach(u, v)), 0, 1);
 
-    /// <summary>The limestone field at a point in world metres, 0 to 1: the rock alone, with no climate or hardness in it.</summary>
+    /// <summary>
+    /// Within a design area that asks for a rock kind, how much of the noise's variation about the middle the rock keeps
+    /// about its kind's typical hardness: enough to vary, not enough to cross into another kind.
+    /// </summary>
+    internal const double KindVariation = 0.2;
+
+    /// <summary>A design area's rock stands at least this far past the karst threshold, soluble or not, so its kind is plain.</summary>
+    internal const double KindSolubilityMargin = 0.15;
+
+    /// <summary>
+    /// The hardness a design's areas ask for at a point (map units): across an area that names a rock kind, the noise's
+    /// hardness gives way to the kind's typical hardness, keeping <see cref="KindVariation"/> of its variation (#11227).
+    /// </summary>
+    internal static double DirectedHardness(double noise, ContinentDesign design, double u, double v)
+    {
+        (RockKind kind, double weight) = design.RockTendency(u, v);
+        if (weight <= 0) return noise;
+        double asked = RockKinds.Of(kind).TypicalHardness + ((noise - HardnessMiddle) * KindVariation);
+        return Math.Clamp(noise + ((asked - noise) * weight), 0, 1);
+    }
+
+    /// <summary>
+    /// The limestone field at a point in world metres, 0 to 1: the rock alone, with no climate or hardness in it. Across a
+    /// design area that names a rock kind (#11227), it is held past the karst threshold on the kind's side: above it for
+    /// limestone, below it for any other kind. <paramref name="radius"/> is the world's half-extent, for the design's units.
+    /// </summary>
+    internal static double Solubility(ulong seed, ContinentDesign? design, double radius, double x, double z)
+    {
+        double field = Solubility(seed, x, z);
+        if (design is null) return field;
+        (RockKind kind, double weight) = design.RockTendency(x / radius, z / radius);
+        if (weight <= 0) return field;
+        double asked = RockKinds.Of(kind).Soluble ? Math.Max(field, KarstThreshold + KindSolubilityMargin) : Math.Min(field, KarstThreshold - KindSolubilityMargin);
+        return Math.Clamp(field + ((asked - field) * weight), 0, 1);
+    }
+
+    /// <summary>The undirected limestone field at a point in world metres, 0 to 1.</summary>
     internal static double Solubility(ulong seed, double x, double z)
     {
         double belt = 0.5 + (0.5 * MapNoise.Fbm(seed ^ LimestoneSalt, x / LimestoneBeltMetres, z / LimestoneBeltMetres, LimestoneBeltOctaves, LimestoneBeltPersistence));
@@ -88,11 +125,14 @@ internal static class Lithology
         : hardness >= SandstoneHardness ? RockKind.Sandstone
         : RockKind.Shale;
 
-    /// <summary>The rock at a world point of a whole world's map (a continent or a regional world): its saved hardness, its solubility and their kind.</summary>
-    internal static Rock At(WorldMap map, double x, double z)
+    /// <summary>
+    /// The rock at a world point of a whole world's map (a continent or a regional world): its saved hardness, its solubility
+    /// and their kind. The design is the world's own unless a tool names another it generated the map from.
+    /// </summary>
+    internal static Rock At(WorldMap map, double x, double z, ContinentDesign? design = null)
     {
         double hardness = Math.Clamp(map.HardnessAt(x, z), 0, 1);
-        double solubility = Solubility(map.Configuration.Contract.GeographyNoiseSeed, x, z);
+        double solubility = Solubility(map.Configuration.Contract.GeographyNoiseSeed, design ?? ContinentDesign.For(map.Configuration.Size), map.Radius, x, z);
         return new(Classify(hardness, solubility), hardness, solubility);
     }
 }

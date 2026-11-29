@@ -122,6 +122,15 @@ internal sealed record ContinentDesign
             if (belt.HalfWidth <= 0) throw new InvalidDataException($"Belt '{belt.Name}' needs a positive half-width.");
         }
 
+        foreach (DesignArea area in Areas)
+        {
+            if (area.Rock is not null && !Enum.TryParse<RockKind>(area.Rock, ignoreCase: false, out _))
+                throw new InvalidDataException($"Area '{area.Name}' asks for rock '{area.Rock}': it must be one of {string.Join(", ", Enum.GetNames<RockKind>())}.");
+            if (area.Landform is not null && !Enum.TryParse<DesignLandform>(area.Landform, ignoreCase: false, out _))
+                throw new InvalidDataException($"Area '{area.Name}' asks for landform '{area.Landform}': it must be one of {string.Join(", ", Enum.GetNames<DesignLandform>())}.");
+            if (area.Dryness is < -1 or > 1) throw new InvalidDataException($"Area '{area.Name}' needs a dryness from -1 (wetter) to 1 (drier).");
+        }
+
         if (Frontier.Count is > 0 and < 3 || Frontier.Any(p => p.Length < 2)) throw new InvalidDataException($"Design '{Name}' needs three or more [x, z] points for its frontier.");
         // The way to the frontier is the expedition's to walk: a pass's saddle and a reserved site stand on its near side.
         foreach (DesignPass pass in Passes)
@@ -244,6 +253,30 @@ internal sealed record ContinentDesign
     /// <summary>How rugged the land is at a point from the areas over it (0 to 1): rugged areas are harder rock, like belts.</summary>
     internal double Ruggedness(double x, double z) => Areas.Select(area => area.Ruggedness * area.Weight(x, z)).DefaultIfEmpty(0).Max();
 
+    /// <summary>
+    /// The rock the design's areas ask for at a point (#11227): the kind of the area that weighs most there among those
+    /// that ask for one, and its weight (0 where none does).
+    /// </summary>
+    internal (RockKind Kind, double Weight) RockTendency(double x, double z)
+    {
+        (RockKind Kind, double Weight) best = (RockKind.Shale, 0);
+        foreach (DesignArea area in Areas)
+        {
+            if (area.AskedRock is not RockKind kind) continue;
+            double weight = area.Weight(x, z);
+            if (weight > best.Weight) best = (kind, weight);
+        }
+
+        return best;
+    }
+
+    /// <summary>How much drier (positive) or wetter (negative) the design's areas ask a point to be (#11227), -1 to 1.</summary>
+    internal double DrynessAt(double x, double z) => Math.Clamp(Areas.Sum(area => area.Dryness * area.Weight(x, z)), -1, 1);
+
+    /// <summary>How strongly the design's areas mark a point as a landform (#11227), 0 to 1: the heaviest area asking for it.</summary>
+    internal double LandformAt(double x, double z, DesignLandform landform) =>
+        Areas.Where(area => area.AskedLandform == landform).Select(area => area.Weight(x, z)).DefaultIfEmpty(0).Max();
+
     /// <summary>The highest anything in the design asks for: a belt's crest or an area's height, in metres.</summary>
     internal double HighestAsked => Math.Max(HighestCrest, Areas.Select(area => area.Height ?? 0).DefaultIfEmpty(0).Max());
 }
@@ -359,6 +392,25 @@ internal sealed record DesignArea
     /// <summary>How mountainous the area is (0 a smooth plateau, 1 broken peaks and valleys): ridged noise and harder rock across it.</summary>
     public double Ruggedness { get; init; }
 
+    /// <summary>
+    /// The rock the area is made of (#11227): a <see cref="WorldGen.RockKind"/> name, or null to leave the rock model's own.
+    /// Across its weight the rock takes that kind's hardness (keeping some of its variation) and its solubility.
+    /// </summary>
+    public string? Rock { get; init; }
+
+    /// <summary>
+    /// How much drier (up to 1) or wetter (down to -1) the area is than its rain shadow alone makes it (#11227): the rain
+    /// the climate gives it is scaled down or up across its weight, so its rivers, erosion and moisture all follow.
+    /// </summary>
+    public double Dryness { get; init; }
+
+    /// <summary>A landform the area is (#11227), a <see cref="DesignLandform"/> name: what the generator and its readers may form there.</summary>
+    public string? Landform { get; init; }
+
+    internal RockKind? AskedRock => Rock is null ? null : Enum.Parse<RockKind>(Rock);
+
+    internal DesignLandform? AskedLandform => Landform is null ? null : Enum.Parse<DesignLandform>(Landform);
+
     /// <summary>The area's weight at a point: whole across most of its radius, easing out at its edge.</summary>
     internal double Weight(double x, double z)
     {
@@ -367,6 +419,16 @@ internal sealed record DesignArea
         // A height area is flat-topped (a plateau or massif); a plain lift eases from its middle.
         return Height is null ? Math.Exp(-d2) : Math.Exp(-(d2 * d2));
     }
+}
+
+/// <summary>The landforms a design area may be (#11227). Append only.</summary>
+internal enum DesignLandform
+{
+    /// <summary>High, level country standing well above the land around it.</summary>
+    Plateau,
+
+    /// <summary>Country where rivers cut canyons into layered rock.</summary>
+    CanyonCountry,
 }
 
 /// <summary>An area forced to land or sea, as a closed outline of [x, z] points.</summary>

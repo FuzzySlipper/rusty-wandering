@@ -25,7 +25,10 @@ dotnet run --project authoring/tools/MapLab -c Release -- --seed 4242 --size 390
   erosion), passes, areas, reserved sites, and the climate's cold side and wind. An area with a
   `Height` (metres) and `Ruggedness` (0 a plateau, 1 broken peaks) is calibrated like a belt, e.g.
   `{ "Name": "NW massif", "At": [-0.55, -0.35], "Radius": 0.22, "Height": 5000, "Ruggedness": 0.85 }`;
-  one with only a `Lift` raises or lowers the plain. Belts take a `Ruggedness` too (default 0.5).
+  one with only a `Lift` raises or lowers the plain. Belts take a `Ruggedness` too (default 0.5). An area may also
+  ask for tendencies (#11227), alone or beside its relief: `Rock` (a rock kind: `Shale`, `Sandstone`, `Limestone` or
+  `Crystalline`, whose hardness and solubility the area's rock then takes), `Dryness` (-1 wetter to 1 drier: the rain
+  the wind brings it is scaled) and `Landform` (`Plateau` or `CanyonCountry`, for the generator and its readers).
   Belts and height areas are calibrated by their higher ground (90th percentile), passes to the
   saddle their depth asks for. The lowland's scale is measured outside every belt
   and area, so editing one region does not rescale the rest.

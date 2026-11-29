@@ -44,7 +44,7 @@ internal sealed partial class MapRelief
             double wx = x + warpDistance * MapNoise.Fbm(seed ^ WarpXSalt, x / warpWavelength, z / warpWavelength, 3, r.FractalPersistence);
             double wz = z + warpDistance * MapNoise.Fbm(seed ^ WarpZSalt, x / warpWavelength, z / warpWavelength, 3, r.FractalPersistence);
             relief.Sea[i] = !DesignedLand(design, seed, u, v, band);
-            relief.Hardness[i] = Lithology.NoiseHardness(seed, r, l, x, z);
+            relief.Hardness[i] = Lithology.DirectedHardness(Lithology.NoiseHardness(seed, r, l, x, z), design, u, v);
             relief.Height[i] = MapNoise.Fbm(seed ^ TextureSalt, x / textureWavelength, z / textureWavelength, r.TextureOctaves, r.FractalPersistence) * r.InitialTexture;
             if (relief.Sea[i]) continue;
 

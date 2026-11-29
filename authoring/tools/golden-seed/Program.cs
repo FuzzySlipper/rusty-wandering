@@ -17,7 +17,7 @@ using Rusty.Engine;
 //
 //   dotnet run --project authoring/tools/golden-seed -c Release [-- export] [--config FILE] [--out DIR] [--cache DIR] [--workers N] [--limit N]
 //       [--carry-from IDENTITY [--verify-every N]]
-//   dotnet run --project authoring/tools/golden-seed -c Release -- influences [--pixels N] [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- influences [--pixels N] [--out DIR] [--design FILE [--name NAME]]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave poi:CX:CZ [--out DIR] [--cache DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- pinch poi:CX:CZ [--summary] [--out DIR]
 //
@@ -104,7 +104,10 @@ if (command == "influences")
     TerrainConfiguration influenceConfiguration = new(influenceConfig["seed"]!.GetValue<ulong>(), influenceConfig["size"]!.GetValue<int>());
     int influencePixels = int.Parse(options.GetValueOrDefault("pixels", InfluenceExport.DefaultPixels.ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
     int influenceWorkers = int.Parse(options.GetValueOrDefault("workers", Math.Max(1, Environment.ProcessorCount - 2).ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
-    return InfluenceExport.Run(influenceConfiguration, influencePixels, Path.Combine(output, "influences"), influenceWorkers, Git(repo, "rev-parse HEAD"), Console.WriteLine);
+    // --design FILE generates the world from a proposed design instead of the game's, exported beside it as influences-NAME (--name).
+    ContinentDesign? proposal = options.TryGetValue("design", out string? designFile) ? ContinentDesign.Parse(File.ReadAllText(designFile)) : null;
+    string influenceFolder = options.TryGetValue("name", out string? influenceName) ? $"influences-{influenceName}" : proposal is null ? "influences" : $"influences-{proposal.Name}";
+    return InfluenceExport.Run(influenceConfiguration, proposal, influencePixels, Path.Combine(output, influenceFolder), influenceWorkers, Git(repo, "rev-parse HEAD"), Console.WriteLine);
 }
 
 if (command == "system")
@@ -187,7 +190,7 @@ if (command == "tile")
 
 if (command != "export")
 {
-    Console.Error.WriteLine("usage: export [--config FILE] [--out DIR] [--cache DIR] [--workers N] [--limit N] | influences [--pixels N] | cave poi:CX:CZ | pinch poi:CX:CZ [--summary] | tile X Z [X Z ...] [--workers N] [--regions N] | check");
+    Console.Error.WriteLine("usage: export [--config FILE] [--out DIR] [--cache DIR] [--workers N] [--limit N] | influences [--pixels N] [--design FILE [--name NAME]] | cave poi:CX:CZ | pinch poi:CX:CZ [--summary] | tile X Z [X Z ...] [--workers N] [--regions N] | check");
     return 2;
 }
 

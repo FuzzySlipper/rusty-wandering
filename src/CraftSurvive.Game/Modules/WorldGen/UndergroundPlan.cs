@@ -453,7 +453,7 @@ internal static class UndergroundPlan
     /// out of dry and mountain country).
     /// </summary>
     internal static double SolubilityAt(WorldMap continent, double x, double z) =>
-        Lithology.Solubility(continent.Configuration.Contract.GeographyNoiseSeed, x, z);
+        Lithology.Solubility(continent.Configuration.Contract.GeographyNoiseSeed, ContinentDesign.For(continent.Configuration.Size), continent.Radius, x, z);
 
     /// <summary>The style the climate gives a system's caves (round 3).</summary>
     internal static UndergroundStyle StyleFor(MapSample anchor, bool reachesBaseLevel)

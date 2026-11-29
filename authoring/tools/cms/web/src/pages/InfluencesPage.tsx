@@ -37,6 +37,7 @@ interface InfluenceManifest {
     generatorVersion: number;
     fingerprint: string;
     design: string | null;
+    proposal?: boolean;
     waterLevel: number;
     biomes: string[];
     biomeColours: string[];
@@ -55,6 +56,8 @@ interface InfluenceManifest {
 interface InfluenceOverview {
   available: boolean;
   command: string;
+  export?: string;
+  exports?: string[];
   manifest?: InfluenceManifest;
   mediaBase?: string;
   drift?: { commitsSince: number | null; generatorCommitsSince: number | null; dirtyNow: boolean } | null;
@@ -158,6 +161,7 @@ interface Selection {
 }
 
 export function InfluencesPage() {
+  const [exportName, setExportName] = useSessionState<string>('influences:export', 'influences');
   const [overview, setOverview] = useState<InfluenceOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [base, setBase] = useState<Base | null>(null);
@@ -175,8 +179,13 @@ export function InfluencesPage() {
   const rule = manifest?.rules.find(r => r.id === ruleId) ?? null;
 
   useEffect(() => {
-    apiRequest<InfluenceOverview>('/api/golden/influences').then(setOverview).catch(e => setError(String(e)));
-  }, []);
+    setBase(null);
+    setLayers({});
+    setLoaded(0);
+    apiRequest<InfluenceOverview>(`/api/golden/influences?export=${encodeURIComponent(exportName)}`)
+      .then(setOverview)
+      .catch(e => setError(String(e)));
+  }, [exportName]);
 
   // The world as it is.
   useEffect(() => {
@@ -342,6 +351,21 @@ export function InfluencesPage() {
           </>
         }
       />
+      {(overview.exports?.length ?? 0) > 1 ? (
+        <p class="cave-3d-controls">
+          <label>
+            Export{' '}
+            <select value={exportName} onChange={event => setExportName((event.currentTarget as HTMLSelectElement).value)}>
+              {overview.exports!.map(name => (
+                <option key={name} value={name}>
+                  {name === 'influences' ? "The game's design" : `Proposal: ${name.replace(/^influences-/, '')}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          {manifest.world.proposal ? <span class="warning-text">A proposed design, not the game's: compare it with the game's design before it is adopted.</span> : null}
+        </p>
+      ) : null}
       <p class="muted">
         Seed {manifest.world.seed} at {(manifest.world.size / 1000).toFixed(0)} km, design {manifest.world.design ?? 'none'}, generator v
         {manifest.world.generatorVersion}, map {manifest.world.fingerprint}; exported {manifest.exportedAt} in {manifest.seconds} s
