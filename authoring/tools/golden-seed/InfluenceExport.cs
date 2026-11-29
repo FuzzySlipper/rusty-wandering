@@ -1,0 +1,245 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.World;
+using CraftSurvive.Game.Modules.WorldGen;
+
+namespace GoldenSeed;
+
+/// <summary>
+/// The terrain influences export (#11227): which rules shape the golden world, at what settings, where each acts and what
+/// it changes. Every rule the generator lists (<see cref="TerrainInfluences"/>) is written with its settings and, where it
+/// has a footprint, its weight over the continent. Where the generator can run without it, the continent is generated
+/// again with that rule taken out, and the difference to the world's elevation, moisture, temperature and biome is
+/// written too. The CMS's influences page reads the folder: pick a rule to see it, or a point to see every rule that acted
+/// there and by how much.
+/// <para>Continent scale only (the kilometre map and its smooth sample): a run is a continent generation per rule that can
+/// be switched off, a minute or two in all, with no region tiles.</para>
+/// </summary>
+internal static class InfluenceExport
+{
+    internal const int DefaultPixels = 512;
+    /// <summary>Continents generated at once when switching rules off; each generation is itself parallel.</summary>
+    private const int ParallelRuns = 3;
+    /// <summary>A rule's footprint counts where its weight is at least this.</summary>
+    private const double FootprintWeight = 0.05;
+    /// <summary>Ground counts as changed by a rule where switching it off moves it at least this many metres.</summary>
+    private const double ChangedMetres = 10;
+    private const byte LandWater = 0, SeaWater = 1, LakeWater = 2, RiverWater = 3;
+
+    internal static int Run(TerrainConfiguration configuration, int pixels, string output, int workers, string commit, Action<string> log)
+    {
+        Stopwatch clock = Stopwatch.StartNew();
+        WorldMap map = WorldMapGenerator.Generate(configuration);
+        InfluenceSource source = new(ContinentDesign.For(configuration.Size), MapRecipe.Default);
+        IReadOnlyList<TerrainInfluence> rules = TerrainInfluences.For(source);
+        log($"influences: seed {configuration.Seed} at {configuration.Size} m, {rules.Count} rules, {rules.Count(rule => rule.Without is not null)} switchable, {pixels} px");
+
+        string work = output + ".partial";
+        if (Directory.Exists(work)) Directory.Delete(work, true);
+        Directory.CreateDirectory(work);
+        double radius = map.Radius, cell = radius * 2 / pixels, pixelKm2 = cell * cell / 1e6;
+        int count = pixels * pixels;
+        (double X, double Z) At(int i) => (-radius + ((i % pixels) + 0.5) * cell, -radius + ((i / pixels) + 0.5) * cell);
+
+        // The world as it is: what each rule's effect is measured against.
+        float[] elevation = new float[count], moisture = new float[count], temperature = new float[count], hardness = new float[count], solubility = new float[count];
+        float[] broadElevation = new float[count];
+        byte[] biome = new byte[count], water = new byte[count], rock = new byte[count];
+        MapSample[] broad = new MapSample[count];
+        Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = workers }, i =>
+        {
+            (double x, double z) = At(i);
+            MapSample sample = map.Sample(x, z);
+            broad[i] = map.Broad(x, z);
+            elevation[i] = (float)sample.Elevation;
+            broadElevation[i] = (float)broad[i].Elevation;
+            moisture[i] = (float)broad[i].Moisture;
+            temperature[i] = (float)broad[i].Temperature;
+            biome[i] = (byte)WorldMap.Biome(sample);
+            water[i] = sample.InLake ? LakeWater : sample.InRiver ? RiverWater : sample.Elevation < GenerationConstants.WaterLevel ? SeaWater : LandWater;
+            Rock here = Lithology.At(map, x, z);
+            hardness[i] = (float)here.Hardness;
+            solubility[i] = (float)here.Solubility;
+            rock[i] = (byte)here.Kind;
+        });
+        Write(work, "elevation.f32", elevation);
+        Write(work, "moisture.f32", moisture);
+        Write(work, "temperature.f32", temperature);
+        Write(work, "hardness.f32", hardness);
+        Write(work, "solubility.f32", solubility);
+        File.WriteAllBytes(Path.Combine(work, "biome.u8"), biome);
+        File.WriteAllBytes(Path.Combine(work, "water.u8"), water);
+        File.WriteAllBytes(Path.Combine(work, "rock.u8"), rock);
+        bool Land(int i) => water[i] != SeaWater;
+        log(FormattableString.Invariant($"influences: base layers in {clock.Elapsed.TotalSeconds:F1} s"));
+
+        JsonArray ruleNodes = [];
+        Dictionary<string, JsonObject> byId = [];
+        Dictionary<string, byte[]> weights = [];
+        foreach (TerrainInfluence rule in rules)
+        {
+            JsonObject node = new()
+            {
+                ["id"] = rule.Id, ["group"] = rule.Group, ["name"] = rule.Name, ["about"] = rule.About,
+                ["settings"] = new JsonArray([.. rule.Settings.Select(setting => (JsonNode)new JsonArray(setting.Key, setting.Value))]),
+                ["layers"] = new JsonObject(),
+            };
+            if (rule.Weight is not null)
+            {
+                byte[] weight = new byte[count];
+                double footprint = 0, weighted = 0;
+                Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = workers }, i =>
+                {
+                    (double x, double z) = At(i);
+                    double w = Math.Clamp(rule.Weight(new InfluencePoint(x, z, x / radius, z / radius, broad[i], map)), 0, 1);
+                    weight[i] = (byte)Math.Round(w * byte.MaxValue);
+                });
+                for (int i = 0; i < count; i++)
+                {
+                    if (!Land(i)) continue;
+                    double w = weight[i] / (double)byte.MaxValue;
+                    weighted += w * pixelKm2;
+                    if (w >= FootprintWeight) footprint += pixelKm2;
+                }
+
+                string file = $"{Safe(rule.Id)}.weight.u8";
+                File.WriteAllBytes(Path.Combine(work, file), weight);
+                weights[rule.Id] = weight;
+                node["layers"]!["weight"] = file;
+                node["footprintKm2"] = Math.Round(footprint);
+                node["weightedKm2"] = Math.Round(weighted);
+            }
+
+            ruleNodes.Add(node);
+            byId[rule.Id] = node;
+        }
+
+        // The rock kinds' share of the land.
+        JsonObject kinds = [];
+        foreach (RockDefinition kind in RockKinds.All)
+            kinds[kind.Name] = Math.Round(Enumerable.Range(0, count).Count(i => Land(i) && rock[i] == (byte)kind.Kind) * pixelKm2);
+        byId["rock"]["kindKm2"] = kinds;
+
+        // Each switchable rule: the continent again without it, and what changed.
+        ConcurrentDictionary<string, JsonObject> offs = [];
+        Parallel.ForEach(rules.Where(rule => rule.Without is not null), new ParallelOptions { MaxDegreeOfParallelism = ParallelRuns }, rule =>
+        {
+            Stopwatch one = Stopwatch.StartNew();
+            JsonObject off = [];
+            try
+            {
+                InfluenceSource without = rule.Without!(source);
+                WorldMap variant = new(configuration, MapSimulation.Run(configuration, without.Recipe, without.Design));
+                float[] dElevation = new float[count], dMoisture = new float[count], dTemperature = new float[count];
+                byte[] biomeOff = new byte[count];
+                for (int i = 0; i < count; i++)
+                {
+                    (double x, double z) = At(i);
+                    MapSample sample = variant.Broad(x, z);
+                    dElevation[i] = (float)sample.Elevation - broadElevation[i];
+                    dMoisture[i] = (float)sample.Moisture - moisture[i];
+                    dTemperature[i] = (float)sample.Temperature - temperature[i];
+                    biomeOff[i] = (byte)WorldMap.Biome(sample with { LakeSurface = variant.LakeLevelAt(x, z) });
+                }
+
+                string stem = Safe(rule.Id);
+                Write(work, $"{stem}.off.elevation.f32", dElevation);
+                Write(work, $"{stem}.off.moisture.f32", dMoisture);
+                Write(work, $"{stem}.off.temperature.f32", dTemperature);
+                File.WriteAllBytes(Path.Combine(work, $"{stem}.off.biome.u8"), biomeOff);
+                double changed = 0, changedInside = 0, sumAbs = 0, rise = 0, drop = 0, biomeChanged = 0, moistureAbs = 0;
+                byte[]? footprint = weights.GetValueOrDefault(rule.Id);
+                byte inside = (byte)Math.Ceiling(FootprintWeight * byte.MaxValue);
+                int land = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if (!Land(i)) continue;
+                    land++;
+                    double d = dElevation[i];
+                    rise = Math.Max(rise, d);
+                    drop = Math.Min(drop, d);
+                    moistureAbs += Math.Abs(dMoisture[i]);
+                    if (Math.Abs(d) >= ChangedMetres)
+                    {
+                        changed += pixelKm2;
+                        sumAbs += Math.Abs(d);
+                        if (footprint is not null && footprint[i] >= inside) changedInside += pixelKm2;
+                    }
+                    if (biomeOff[i] != biome[i]) biomeChanged += pixelKm2;
+                }
+
+                off["layers"] = new JsonObject
+                {
+                    ["elevation"] = $"{stem}.off.elevation.f32", ["moisture"] = $"{stem}.off.moisture.f32",
+                    ["temperature"] = $"{stem}.off.temperature.f32", ["biome"] = $"{stem}.off.biome.u8",
+                };
+                off["changedKm2"] = Math.Round(changed);
+                // Erosion reroutes rivers far from a rule's footprint, so how much of the change lies inside it is said apart.
+                off["changedInsideKm2"] = footprint is null ? null : Math.Round(changedInside);
+                off["meanChangeMetres"] = changed > 0 ? Math.Round(sumAbs * pixelKm2 / changed, 1) : 0;
+                off["mostRaisedMetres"] = Math.Round(rise, 1);
+                off["mostLoweredMetres"] = Math.Round(drop, 1);
+                off["biomeChangedKm2"] = Math.Round(biomeChanged);
+                off["meanMoistureChange"] = land > 0 ? Math.Round(moistureAbs / land, 4) : 0;
+                off["fingerprint"] = variant.Fingerprint.ToString("x16", CultureInfo.InvariantCulture);
+            }
+            catch (Exception failure) when (failure is InvalidOperationException or ArgumentException)
+            {
+                // A rule the design's own rules can't stand without (a moat whose removal joins land outside the neck) says so.
+                off["error"] = failure.Message;
+            }
+
+            off["seconds"] = Math.Round(one.Elapsed.TotalSeconds, 1);
+            offs[rule.Id] = off;
+            log(FormattableString.Invariant($"influences: {rule.Id} off in {one.Elapsed.TotalSeconds:F1} s{(off["error"] is null ? $", {off["changedKm2"]} km² moved ≥ {ChangedMetres} m, biome changed on {off["biomeChangedKm2"]} km²" : $": {off["error"]}")}"));
+        });
+        foreach ((string id, JsonObject off) in offs) byId[id]["off"] = off;
+
+        JsonObject manifest = new()
+        {
+            ["format"] = 1,
+            ["world"] = new JsonObject
+            {
+                ["seed"] = configuration.Seed, ["size"] = configuration.Size, ["radius"] = radius, ["generatorVersion"] = configuration.GeneratorVersion,
+                ["fingerprint"] = map.Fingerprint.ToString("x16", CultureInfo.InvariantCulture), ["design"] = source.Design?.Name,
+                ["waterLevel"] = GenerationConstants.WaterLevel,
+                ["biomes"] = new JsonArray([.. Enum.GetNames<MapBiome>().Select(name => (JsonNode)name)]),
+                ["biomeColours"] = new JsonArray([.. Enum.GetValues<MapBiome>().Select(b => (JsonNode)WorldExport.Css(MapPalette.For(b)))]),
+                ["rockKinds"] = new JsonArray([.. RockKinds.All.Select(kind => (JsonNode)new JsonObject
+                {
+                    ["name"] = kind.Name, ["colour"] = kind.AtlasColour, ["typicalHardness"] = kind.TypicalHardness,
+                    ["bedMetres"] = kind.BedMetres, ["bedContrast"] = kind.BedContrast, ["soluble"] = kind.Soluble,
+                })]),
+            },
+            ["pixels"] = pixels,
+            ["metresPerPixel"] = cell,
+            ["origin"] = "north-west corner (-radius, -radius); rows run +Z (south), columns +X (east); little-endian",
+            ["base"] = new JsonObject
+            {
+                ["elevation"] = "elevation.f32", ["moisture"] = "moisture.f32", ["temperature"] = "temperature.f32", ["hardness"] = "hardness.f32",
+                ["solubility"] = "solubility.f32", ["biome"] = "biome.u8", ["water"] = "water.u8", ["rock"] = "rock.u8",
+            },
+            ["changedMetres"] = ChangedMetres,
+            ["rules"] = ruleNodes,
+            ["exportedAt"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssK", CultureInfo.InvariantCulture),
+            ["source"] = new JsonObject { ["commit"] = commit },
+            ["seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 1),
+        };
+        File.WriteAllText(Path.Combine(work, "manifest.json"), manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        if (Directory.Exists(output)) Directory.Delete(output, true);
+        Directory.Move(work, output);
+        log(FormattableString.Invariant($"influences: written to {output} in {clock.Elapsed.TotalSeconds:F1} s"));
+        return 0;
+    }
+
+    private static string Safe(string id) => id.Replace(':', '-');
+
+    private static void Write(string folder, string name, float[] values) =>
+        File.WriteAllBytes(Path.Combine(folder, name), MemoryMarshal.AsBytes(values.AsSpan()).ToArray());
+
+}

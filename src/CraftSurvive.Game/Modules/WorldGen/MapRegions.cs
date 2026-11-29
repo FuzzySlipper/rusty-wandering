@@ -303,15 +303,15 @@ internal sealed class MapRegions
 internal static class RegionRelief
 {
     internal const int Octaves = 5;
-    private const double Wavelength = 2400;
+    internal const double Wavelength = 2400;
     private const double Persistence = 0.5;
-    private const double RuggedMetres = 70;
+    internal const double RuggedMetres = 70;
     private const double PlainShare = 0.2;
     /// <summary>
     /// Further relief in metres per unit of the continent's slope: steep country carries spurs and ravines
     /// strong enough to break drainage into a branching network, not parallel rills down one face.
     /// </summary>
-    private const double SlopeMetres = 1200;
+    internal const double SlopeMetres = 1200;
     private const double SlopeProbeMetres = 500;
     private const double CoastFadeMetres = 20;
     /// <summary>How far below the continent's surface a valley may cut, at the least.</summary>
@@ -359,8 +359,8 @@ internal static class RegionRelief
 internal sealed record RegionTile(WorldMap Map, MapRivers Rivers)
 {
     // A short local evolution cuts the relief into valleys graded to the tile's base level.
-    private const int ErosionSteps = 14;
-    private const double TalusSlope = 0.84;
+    internal const int ErosionSteps = 14;
+    internal const double TalusSlope = 0.84;
     private const int TalusIterations = 12;
     /// <summary>A network river holds the nodes this close to its centreline at its surface, so the tile's valleys grade to it.</summary>
     private const double RiverHoldMetres = 24;

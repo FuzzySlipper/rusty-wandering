@@ -298,8 +298,7 @@ internal sealed record UndergroundTilePlan(
 
 /// <summary>
 /// Pure, Engine-free, deterministic underground cave-system planner (#11209).
-/// Reads only the continent map's fields plus a plan-only limestone field keyed with its own salt, so no runtime field or
-/// golden changes; the ground the boxes are buried under comes from a caller's ground function (the continent's smooth ground
+/// Reads only the continent map's fields plus the rock model's limestone field (<see cref="Lithology.Solubility"/>); the ground the boxes are buried under comes from a caller's ground function (the continent's smooth ground
 /// when none is given, the walked ground in the golden-seed exporter). Computed per 16 km region tile.
 /// <para>Round 3 rules: the rock decides where caves are (the limestone belts, independent of climate); the climate decides
 /// their style; the relief to the local base level decides their depth, with stacked levels joined by shafts and a mouth
@@ -308,23 +307,14 @@ internal sealed record UndergroundTilePlan(
 internal static class UndergroundPlan
 {
     // Plan-only salts (independent of every runtime terrain/POI/dungeon salt).
-    private const ulong LimestoneSalt = 0x7A4D9B2E5C1F8361UL;
-    private const ulong LimestoneDetailSalt = 0x3E91C4A7F20B65D3UL;
     private const ulong SiteSalt = 0x5B28F019D6A4E7C5UL;
     private const ulong GrowthSalt = 0x9C4E12B837F6A051UL;
     private const ulong LinkSalt = 0x6F10A8E4B92C53D7UL;
     private const ulong DetailSalt = 0x2D73E914C8A5B06FUL;
 
-    // Limestone field: two belts of noise, broad and lens-scale. The rock alone decides whether caves exist (round 3).
-    private const double BeltWavelengthMetres = 26_000;
-    private const double LensWavelengthMetres = 5_200;
-    private const double BeltWeight = 0.65;
-    private const double LensWeight = 0.35;
-    // The noise sits about 0.5; stretching it about its centre makes belts of limestone and wide country of none.
-    private const double LithologyCentre = 0.5;
-    private const double LithologyContrast = 2.4;
+    // The limestone field is the rock model's (Lithology, #11227): the rock alone decides whether caves exist (round 3).
     /// <summary>Limestone at or above this is karst country: caves may form.</summary>
-    internal const double KarstThreshold = 0.55;
+    internal const double KarstThreshold = Lithology.KarstThreshold;
     private const double HighKarstThreshold = 0.8;
 
     // Climate decides the style (round 3).
@@ -458,18 +448,12 @@ internal static class UndergroundPlan
         ?? throw new ArgumentException($"Unknown underground coarseness preset '{name}'. Available: {string.Join(", ", Presets.Select(p => p.Name))}.");
 
     /// <summary>
-    /// Plan-only limestone in [0, 1] at world point (x, z): the rock alone, with no climate or hardness in it (round 3: rounds
-    /// 1-2 multiplied in moisture and a hardness fit, which kept caves out of dry and mountain country). Keyed with
-    /// <see cref="LimestoneSalt"/> so no existing continent map field or RNG is affected.
+    /// Limestone in [0, 1] at world point (x, z): the rock model's solubility (<see cref="Lithology.Solubility"/>), the rock
+    /// alone with no climate or hardness in it (round 3: rounds 1-2 multiplied in moisture and a hardness fit, which kept caves
+    /// out of dry and mountain country).
     /// </summary>
-    internal static double SolubilityAt(WorldMap continent, double x, double z)
-    {
-        ulong seed = continent.Configuration.Contract.GeographyNoiseSeed;
-        double belt = 0.5 + (0.5 * MapNoise.Fbm(seed ^ LimestoneSalt, x / BeltWavelengthMetres, z / BeltWavelengthMetres, octaves: 4, persistence: 0.52));
-        double lens = 0.5 + (0.5 * MapNoise.Fbm(seed ^ LimestoneDetailSalt, x / LensWavelengthMetres, z / LensWavelengthMetres, octaves: 3, persistence: 0.5));
-        double lithology = (BeltWeight * belt) + (LensWeight * lens);
-        return Math.Clamp(LithologyCentre + ((lithology - LithologyCentre) * LithologyContrast), 0.0, 1.0);
-    }
+    internal static double SolubilityAt(WorldMap continent, double x, double z) =>
+        Lithology.Solubility(continent.Configuration.Contract.GeographyNoiseSeed, x, z);
 
     /// <summary>The style the climate gives a system's caves (round 3).</summary>
     internal static UndergroundStyle StyleFor(MapSample anchor, bool reachesBaseLevel)

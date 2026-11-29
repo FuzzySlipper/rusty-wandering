@@ -115,6 +115,22 @@ The atlas names each element as the game does (`town:Kelpmouth`, `poi:-459:128`,
 offers a full reference to copy, with the export's date and fingerprint. It warns when commits since the export touch
 the product, its content or the Engine pair, or when `golden-seed.json` has changed.
 
+### Terrain influences
+
+The CMS's Terrain influences page lists every rule that decides where the golden world's terrain does what (the
+design's outlines, ranges, passes and areas, the rock model, the climate, the lakes, the walked detail's families),
+with the settings it runs at. Pick a rule to see where it acts and what it makes: each rule the generator can run
+without is generated again without it, and the page shows the height, moisture and biomes it changes. Click the map to
+trace a place, or drag to trace an area: every rule that acted there, how much it weighs and what it changed. It reads
+its own export, written in about a minute without region tiles:
+
+```bash
+dotnet run --project authoring/tools/golden-seed -c Release -- influences
+```
+
+Switching a rule off reroutes some rivers far from it, and the valleys move with them, so a rule's page says how much
+of its change lies inside its own footprint.
+
 ### Caves
 
 The CMS's Caves page lists every cave mouth with a way underground; a cave's page (or Open the cave view from a cave

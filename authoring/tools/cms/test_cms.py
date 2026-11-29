@@ -129,6 +129,28 @@ class GoldenTests(unittest.TestCase):
             store.window("../manifest")
 
 
+class InfluenceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = scratch_repo(Path(self.temp.name))
+        self.library = Library(repo=self.root)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_influences_offer_their_command_until_exported_then_serve_their_manifest(self):
+        store = GoldenStore(self.library, FileCache())
+        self.assertFalse(store.influences()["available"])
+        self.assertIn("influences", store.influences()["command"])
+        folder = self.root / "authoring/assets/golden-seed/influences"
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_text(json.dumps({"rules": [{"id": "belt:0"}], "source": {"commit": None}}))
+        served = GoldenStore(self.library, FileCache()).influences()
+        self.assertTrue(served["available"])
+        self.assertEqual(served["manifest"]["rules"][0]["id"], "belt:0")
+        self.assertTrue(served["mediaBase"].endswith("influences/"))
+
+
 class ServerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

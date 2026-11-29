@@ -8,6 +8,7 @@ export type Route =
   | { page: 'caves' }
   | { page: 'cave'; id: string }
   | { page: 'underground' }
+  | { page: 'influences' }
   | { page: 'system'; level: string; id: string }
   | { page: 'traversal' }
   | { page: 'spot'; name: string };
@@ -21,6 +22,7 @@ export const caveUrl = (id: string): string => `#cave/${encode(id)}`;
 export const atlasUrl = (ref?: string): string => (ref ? `#atlas/${encode(ref)}` : '#atlas');
 export const undergroundUrl = (): string => '#underground';
 export const traversalUrl = (name?: string): string => (name ? `#traversal/${encode(name)}` : '#traversal');
+export const influencesUrl = (): string => '#influences';
 export const systemUrl = (level: string, id: string): string => `#system/${encode(level)}/${encode(id)}`;
 
 export function parseHash(hash: string): Route {
@@ -46,6 +48,8 @@ export function parseHash(hash: string): Route {
       return { page: 'underground' };
     case 'traversal':
       return tail ? { page: 'spot', name: tail } : { page: 'traversal' };
+    case 'influences':
+      return { page: 'influences' };
     case 'system': {
       const level = decodeURIComponent(rest[0] ?? 'fine');
       const id = decodeURIComponent(rest.slice(1).join('/'));

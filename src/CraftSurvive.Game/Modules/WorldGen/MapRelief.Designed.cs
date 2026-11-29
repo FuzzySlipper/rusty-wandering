@@ -21,8 +21,6 @@ internal sealed partial class MapRelief
     private const int CoastOctaves = 6;
     private const double CoastWarp = 0.6;
     private const ulong CoastSalt = 0x2F2B8C3E91D5A7C3UL;
-    /// <summary>A pass's rock is this much softer at its middle, so erosion helps carve it.</summary>
-    private const double PassSoftRock = 0.4;
     /// <summary>The shore ramp varies between these shares of the design's, along the coast.</summary>
     private const double ShoreRampLeast = 0.25, ShoreRampMost = 1.75;
     private const ulong ShoreSalt = 0x45D3_A11B_09C7_6E25UL;
@@ -35,7 +33,7 @@ internal sealed partial class MapRelief
     {
         double l = MapScale.For(grid).Lengths;
         double warpWavelength = r.WarpWavelength * l, warpDistance = r.WarpDistance * l;
-        double hardnessWavelength = r.HardnessWavelength * l, textureWavelength = r.TextureWavelength * l, uplandWavelength = r.UplandWavelength * l;
+        double textureWavelength = r.TextureWavelength * l, uplandWavelength = r.UplandWavelength * l;
         // Shares are of the design's own highest crest, so a gain above 1 lifts a belt beyond it.
         double highest = Math.Max(1, design.HighestAsked);
         double band = design.CoastBand / 2;
@@ -46,8 +44,7 @@ internal sealed partial class MapRelief
             double wx = x + warpDistance * MapNoise.Fbm(seed ^ WarpXSalt, x / warpWavelength, z / warpWavelength, 3, r.FractalPersistence);
             double wz = z + warpDistance * MapNoise.Fbm(seed ^ WarpZSalt, x / warpWavelength, z / warpWavelength, 3, r.FractalPersistence);
             relief.Sea[i] = !DesignedLand(design, seed, u, v, band);
-            relief.Hardness[i] = WorldMap.Smooth(Math.Clamp(0.5 + r.HardnessContrast * MapNoise.Fbm(seed ^ HardnessSalt,
-                wx / hardnessWavelength, wz / hardnessWavelength, 3, r.FractalPersistence), 0, 1));
+            relief.Hardness[i] = Lithology.NoiseHardness(seed, r, l, x, z);
             relief.Height[i] = MapNoise.Fbm(seed ^ TextureSalt, x / textureWavelength, z / textureWavelength, r.TextureOctaves, r.FractalPersistence) * r.InitialTexture;
             if (relief.Sea[i]) continue;
 
@@ -58,8 +55,7 @@ internal sealed partial class MapRelief
             double upland = r.UplandUplift * (0.5 + 0.5 * MapNoise.Fbm(seed ^ UplandSalt, wx / uplandWavelength, wz / uplandWavelength, 3, r.FractalPersistence));
             double areas = design.AreaUplift(u, v, areaGains, highest, ridges);
             relief.Uplift[i] = Math.Max(0, ((r.PlainUplift + upland) * (1 + design.AreaLift(u, v))) + (r.BeltUplift * Math.Max(belts, areas)));
-            relief.Hardness[i] = Math.Clamp(relief.Hardness[i] + (design.BeltHardness * Math.Max(share, design.Ruggedness(u, v)))
-                - (PassSoftRock * design.PassReach(u, v)), 0, 1);
+            relief.Hardness[i] = Lithology.DesignedHardness(relief.Hardness[i], design, share, u, v);
         }
 
         // The land must meet the mainland only through the neck (R9815-1): a stray bridge is drowned, a world that cannot be repaired refused.

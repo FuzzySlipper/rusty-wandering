@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiRequest } from './api';
-import { activeSection, atlasUrl, listingUrl, parseHash, searchUrl, traversalUrl, undergroundUrl, type Route } from './router';
+import { activeSection, atlasUrl, influencesUrl, listingUrl, parseHash, searchUrl, traversalUrl, undergroundUrl, type Route } from './router';
 import { useApp } from './state';
 import { Empty } from './components/ui';
 import { OverviewPage } from './pages/OverviewPage';
@@ -12,6 +12,7 @@ import { AtlasPage } from './pages/AtlasPage';
 import { CavePage, CavesPage } from './pages/CavesPage';
 import { SystemPage, UndergroundPage } from './pages/UndergroundPage';
 import { TraversalPage, TraversalSpotPage } from './pages/TraversalPage';
+import { InfluencesPage } from './pages/InfluencesPage';
 
 interface GitStatus {
   gitAvailable: boolean;
@@ -38,6 +39,8 @@ function renderRoute(route: Route) {
       return <CavePage id={route.id} />;
     case 'underground':
       return <UndergroundPage />;
+    case 'influences':
+      return <InfluencesPage />;
     case 'system':
       return <SystemPage level={route.level} id={route.id} />;
     case 'traversal':
@@ -67,7 +70,7 @@ export function App() {
   }, [route.page]);
 
   const section = activeSection(route);
-  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot';
+  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences';
   return (
     <div class={`shell${atlas ? ' wide' : ''}`}>
       <aside class="sidebar">
@@ -84,6 +87,9 @@ export function App() {
           </a>
           <a href={atlasUrl()} aria-current={section === 'atlas' ? 'page' : undefined}>
             Golden-seed atlas
+          </a>
+          <a href={influencesUrl()} aria-current={section === 'influences' ? 'page' : undefined}>
+            Terrain influences
           </a>
           <a href="#caves" aria-current={section === 'caves' ? 'page' : undefined}>
             Caves

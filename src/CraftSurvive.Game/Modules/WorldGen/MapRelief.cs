@@ -10,11 +10,11 @@ internal sealed partial class MapRelief
 {
     // Tuning is the recipe's (ReliefRecipe); the salts keep each noise field independent.
     private const ulong ContinentSalt = 0x6A09E667F3BCC908UL;
-    private const ulong WarpXSalt = 0xBB67AE8584CAA73BUL;
-    private const ulong WarpZSalt = 0x3C6EF372FE94F82BUL;
+    // The warp is shared with the rock's hardness field (Lithology), so the two stay aligned.
+    private const ulong WarpXSalt = Lithology.WarpXSalt;
+    private const ulong WarpZSalt = Lithology.WarpZSalt;
     private const ulong BeltSalt = 0xA54FF53A5F1D36F1UL;
     private const ulong ActivitySalt = 0x510E527FADE682D1UL;
-    private const ulong HardnessSalt = 0x9B05688C2B3E6C1FUL;
     private const ulong TextureSalt = 0x1F83D9ABFB41BD6BUL;
     private const ulong BorderSalt = 0x5BE0CD19137E2179UL;
     private const ulong SeaFractionSalt = 0xCBBB9D5DC1059ED8UL;
@@ -63,7 +63,7 @@ internal sealed partial class MapRelief
         double l = MapScale.For(grid).Lengths;
         double WarpWavelength = r.WarpWavelength * l, WarpDistance = r.WarpDistance * l;
         double ContinentWavelength = r.ContinentWavelength * l, BeltWavelength = r.BeltWavelength * l;
-        double ActivityWavelength = r.ActivityWavelength * l, HardnessWavelength = r.HardnessWavelength * l;
+        double ActivityWavelength = r.ActivityWavelength * l;
         double TextureWavelength = r.TextureWavelength * l, UplandWavelength = r.UplandWavelength * l;
         double CentreReserveRadius = r.CentreReserveRadius * l;
         double MaximumSeaReach = r.MaximumSeaReach * l, MaximumRangeReach = r.MaximumRangeReach * l;
@@ -102,8 +102,7 @@ internal sealed partial class MapRelief
                 - r.ActivityFloor) / (r.ActivityCeiling - r.ActivityFloor), 0, 1));
             double upland = r.UplandUplift * (0.5 + 0.5 * MapNoise.Fbm(seed ^ UplandSalt, wx / UplandWavelength, wz / UplandWavelength, 3, r.FractalPersistence));
             relief.Uplift[i] = (r.PlainUplift + upland + r.BeltUplift * belt * activity) * (1 - r.CentreCalm * centre);
-            relief.Hardness[i] = WorldMap.Smooth(Math.Clamp(0.5 + r.HardnessContrast * MapNoise.Fbm(seed ^ HardnessSalt,
-                wx / HardnessWavelength, wz / HardnessWavelength, 3, r.FractalPersistence), 0, 1));
+            relief.Hardness[i] = Lithology.NoiseHardness(seed, r, l, x, z);
             double texture = MapNoise.Fbm(seed ^ TextureSalt, x / TextureWavelength, z / TextureWavelength, r.TextureOctaves, r.FractalPersistence);
             relief.Height[i] = texture * r.InitialTexture;
         }

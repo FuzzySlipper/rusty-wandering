@@ -1,0 +1,199 @@
+using System.Globalization;
+
+namespace CraftSurvive.Game.Modules.WorldGen;
+
+/// <summary>A point a terrain influence is weighed at: world metres, map units (-1 to 1 across the map), and the map's smooth sample there.</summary>
+internal readonly record struct InfluencePoint(double X, double Z, double U, double V, MapSample Sample, WorldMap Map);
+
+/// <summary>What a world is generated from: its design (none for a regional world) and its recipe. An influence switched off is one of these with that influence taken out.</summary>
+internal sealed record InfluenceSource(ContinentDesign? Design, MapRecipe Recipe);
+
+/// <summary>
+/// One rule that decides where the terrain does what (#11227): a design belt, pass or area, the rock model, the climate,
+/// the lakes, the walked detail's families. It names its settings; where it has a footprint, how much it weighs at a point
+/// (0 to 1); and where the generator can run without it, the source with it taken out, so its effect can be measured.
+/// </summary>
+/// <param name="Id">Stable within a design: <c>belt:2</c>, <c>area:0</c>, <c>rock</c>.</param>
+/// <param name="Group">The family it belongs to, for listing.</param>
+/// <param name="About">One sentence: what it does.</param>
+internal sealed record TerrainInfluence(string Id, string Group, string Name, string About,
+    IReadOnlyList<KeyValuePair<string, string>> Settings,
+    Func<InfluencePoint, double>? Weight = null,
+    Func<InfluenceSource, InfluenceSource>? Without = null);
+
+/// <summary>
+/// Every terrain influence a world is generated under (#11227), listed in one place so the CMS can show which rules are on,
+/// at what settings, and trace their effect. The list mirrors what the generator reads; it decides nothing itself.
+/// </summary>
+internal static class TerrainInfluences
+{
+    internal const string Coast = "Coast and bounds";
+    internal const string Ranges = "Ranges";
+    internal const string Passes = "Passes";
+    internal const string Areas = "Areas";
+    internal const string RockGroup = "Rock";
+    internal const string ClimateGroup = "Climate";
+    internal const string Water = "Water";
+    internal const string Walked = "Walked detail";
+
+    internal static IReadOnlyList<TerrainInfluence> For(InfluenceSource source)
+    {
+        List<TerrainInfluence> all = [];
+        ContinentDesign? design = source.Design;
+        MapRecipe recipe = source.Recipe;
+        if (design is not null) AddDesign(all, design);
+        AddRock(all, design, recipe);
+        AddClimate(all, design);
+        AddWater(all, recipe);
+        AddWalked(all);
+        return all;
+    }
+
+    private static void AddDesign(List<TerrainInfluence> all, ContinentDesign design)
+    {
+        double band = design.CoastBand / 2;
+        all.Add(new("coast", Coast, "Land outlines", "Deep inside the drawn outlines is land, far outside is sea; within the coast band noise decides, making bays, headlands and islands.",
+            [S("Land", string.Join(", ", design.Land.Select(land => land.Forbidden ? $"{land.Name} (forbidden)" : land.Name))),
+             S("Coast band", N(design.CoastBand)), S("Coast wavelength", N(design.CoastWavelength)), S("Shore ramp", M(design.ShoreRampMetres))],
+            p => Math.Max(0, 1 - (Math.Abs(design.LandDistance(p.U, p.V)) / band))));
+        for (int z = 0; z < design.Fixed.Count; z++)
+        {
+            DesignZone zone = design.Fixed[z];
+            all.Add(new($"fixed:{z}", Coast, zone.Name, zone.Land ? "Forced to land whatever the coast noise says." : "Forced to sea: a moat that keeps other bridges to the mainland from forming.",
+                [S("Forces", zone.Land ? "land" : "sea"), S("Corners", zone.Points.Count.ToString(CultureInfo.InvariantCulture))],
+                p => DesignGeometry.Inside(zone.Points, p.U, p.V) ? 1 : 0));
+        }
+
+        all.Add(new("neck", Coast, "The neck", "The only place the peninsula may meet the mainland; a bridge anywhere else is drowned.",
+            [S("Width", $"{M(design.NeckWidthMetres[0])} to {M(design.NeckWidthMetres[1])}")], p => design.InNeck(p.U, p.V) ? 1 : 0));
+        all.Add(new("frontier", Coast, "The frontier", "Past it the expedition is turned back, on the map and on foot.",
+            [S("Corners", design.Frontier.Count.ToString(CultureInfo.InvariantCulture))], p => design.BeyondFrontier(p.U, p.V) ? 1 : 0));
+
+        for (int b = 0; b < design.Belts.Count; b++)
+        {
+            int index = b;
+            DesignBelt belt = design.Belts[b];
+            all.Add(new($"belt:{b}", Ranges, belt.Name, "Lifts the land toward its crest under its cross-section, broken by ridged noise as far as it is rugged; its rock is harder. Calibrated by re-running erosion until its crest line stands as asked.",
+                [S("Crest", string.Join(" → ", belt.Points.Select(point => M(point[2])))), S("Half-width", N(belt.HalfWidth)),
+                 S("Sharpness", N(belt.Sharpness)), S("Ruggedness", N(belt.Ruggedness))],
+                p => BeltProfile(belt, p.U, p.V),
+                s => s with { Design = s.Design! with { Belts = [.. s.Design.Belts.Where((_, k) => k != index)] } }));
+        }
+
+        for (int k = 0; k < design.Passes.Count; k++)
+        {
+            int index = k;
+            DesignPass pass = design.Passes[k];
+            all.Add(new($"pass:{k}", Passes, pass.Name, "Notches its range's crest by a share, right across the range, and softens the rock there so erosion helps carve the way.",
+                [S("At", $"{N(pass.At[0])}, {N(pass.At[1])}"), S("Radius", N(pass.Radius)), S("Depth", Pct(pass.Depth)), S("Softer rock", N(Lithology.PassSoftRock))],
+                p => design.PassNear(pass, p.U, p.V),
+                s => s with { Design = s.Design! with { Passes = [.. s.Design.Passes.Where((_, j) => j != index)] } }));
+        }
+
+        for (int a = 0; a < design.Areas.Count; a++)
+        {
+            int index = a;
+            DesignArea area = design.Areas[a];
+            List<KeyValuePair<string, string>> settings = [S("At", $"{N(area.At[0])}, {N(area.At[1])}"), S("Radius", N(area.Radius))];
+            if (area.Height is double height) settings.Add(S("Height", M(height)));
+            else settings.Add(S("Lift", N(area.Lift)));
+            if (area.Ruggedness > 0) settings.Add(S("Ruggedness", N(area.Ruggedness)));
+            all.Add(new($"area:{a}", Areas, area.Name, area.Height is null
+                    ? "Raises (positive lift) or lowers the plain's uplift, easing out from its middle."
+                    : "A flat-topped upland calibrated to stand at its height, broken by ridged noise as far as it is rugged; rugged rock is harder.",
+                settings, p => area.Weight(p.U, p.V),
+                s => s with { Design = s.Design! with { Areas = [.. s.Design.Areas.Where((_, j) => j != index)] } }));
+        }
+
+        for (int k = 0; k < design.Sites.Count; k++)
+        {
+            DesignSite site = design.Sites[k];
+            all.Add(new($"site:{k}", Coast, site.Name, "A reserved site: the design places this named thing here.",
+                [S("Kind", site.Kind), S("At", $"{N(site.At[0])}, {N(site.At[1])}")]));
+        }
+
+        all.Add(new("belt-hardness", RockGroup, "Harder rock in the ranges", "The rock is harder toward a range's crest and across rugged areas, so they stand taller and sharper under erosion.",
+            [S("Belt hardness", N(design.BeltHardness))],
+            p => Math.Max(design.Crest(p.U, p.V) / Math.Max(1, design.HighestAsked), design.Ruggedness(p.U, p.V)),
+            s => s with { Design = s.Design! with { BeltHardness = 0 } }));
+    }
+
+    private static void AddRock(List<TerrainInfluence> all, ContinentDesign? design, MapRecipe recipe)
+    {
+        ReliefRecipe r = recipe.Relief;
+        all.Add(new("rock", RockGroup, "Rock kinds", "One rock model: hardness and limestone decide each place's kind (limestone where soluble; else crystalline, sandstone or shale by hardness), and each kind carries its bedding.",
+            [S("Hardness wavelength", M(r.HardnessWavelength) + " (regional; × the world's lengths)"), S("Hardness contrast", N(r.HardnessContrast)),
+             S("Crystalline from", N(Lithology.CrystallineHardness)), S("Sandstone from", N(Lithology.SandstoneHardness)), S("Limestone from", N(Lithology.KarstThreshold)),
+             .. RockKinds.All.Select(kind => S(kind.Name, kind.BedMetres > 0 ? $"beds {M(kind.BedMetres)}, contrast {N(kind.BedContrast)}" : "massive"))]));
+        all.Add(new("limestone", RockGroup, "Limestone belts", "Belts and lenses of carbonate rock, independent of climate and hardness: where it reaches the karst threshold the rock is limestone and the underground plan puts caves.",
+            [S("Belt wavelength", M(Lithology.LimestoneBeltMetres)), S("Lens wavelength", M(Lithology.LimestoneLensMetres)),
+             S("Belt : lens", $"{N(Lithology.LimestoneBeltWeight)} : {N(Lithology.LimestoneLensWeight)}"), S("Contrast", N(Lithology.LimestoneContrast)), S("Karst from", N(Lithology.KarstThreshold))],
+            p => Lithology.Solubility(p.Map.Configuration.Contract.GeographyNoiseSeed, p.X, p.Z) >= Lithology.KarstThreshold ? 1 : 0));
+    }
+
+    private static void AddClimate(List<TerrainInfluence> all, ContinentDesign? design)
+    {
+        List<KeyValuePair<string, string>> settings = design?.Climate is DesignClimate climate
+            ? [S("Cold toward", Bearing(climate.ColdToward)), S("Wind toward", Bearing(climate.WindToward)), S("Model", "absolute (fixed metres and rain)")]
+            : [S("Cold side and wind", "drawn by the seed"), S("Model", "relative (ranked rain)")];
+        settings.Add(S("Heat aridity", N(MapClimate.HeatAridity)));
+        all.Add(new("climate", ClimateGroup, "Wind, rain shadow and latitude", "The prevailing wind carries moisture off the sea and drops it as the air rises, leaving rain shadows behind ranges; latitude and height set temperature; heat dries. Deserts are where this leaves the land driest.",
+            settings, p => p.Sample.Elevation >= GenerationConstants.WaterLevel ? Math.Clamp(1 - p.Sample.Moisture, 0, 1) : 0));
+    }
+
+    private static void AddWater(List<TerrainInfluence> all, MapRecipe recipe)
+    {
+        LakesRecipe lakes = recipe.Lakes;
+        all.Add(new("lakes", Water, "Lakes", "Carved after erosion: valleys drowned behind sills of hard rock, closed basins in dry country far from the sea, and any the design asks for.",
+            [S("On", lakes.Enabled ? "yes" : "no"), S("Valley lakes", $"{lakes.ValleyLakes}, rock from {N(lakes.ValleyHardness)}"),
+             S("Closed basins", $"{lakes.ClosedBasins}, rain under {N(lakes.ClosedRain)}"), S("Spacing", M(lakes.Spacing))],
+            p => p.Map.LakeAt(p.X, p.Z) is null ? 0 : 1,
+            s => s with { Recipe = s.Recipe with { Lakes = s.Recipe.Lakes with { Enabled = false } } }));
+    }
+
+    private static void AddWalked(List<TerrainInfluence> all)
+    {
+        all.Add(new("region-relief", Walked, "Region relief", "Hills and spurs the kilometre map cannot carry, stronger in rugged and steep country, then a short local erosion and a slope limit on each 16 km region tile.",
+            [S("Wavelength", M(RegionRelief.Wavelength)), S("Rugged relief", M(RegionRelief.RuggedMetres)), S("Per unit slope", M(RegionRelief.SlopeMetres)),
+             S("Tile erosion steps", RegionTile.ErosionSteps.ToString(CultureInfo.InvariantCulture)), S("Tile slope limit", N(RegionTile.TalusSlope))],
+            p => p.Sample.Elevation >= GenerationConstants.WaterLevel ? Math.Clamp(p.Sample.Detail, 0, 1) : 0));
+        (string Id, string Name, string About, RegionalTerrain.Profile Profile, int Family)[] families =
+        [
+            ("walked-dry", "Dry benches", "In dry country the walked ground breaks into broad benches joined by scarps.", RegionalTerrain.Dry, 0),
+            ("walked-upland", "Upland rolls", "In temperate country gentle soil rolls with occasional rounded rock breaks.", RegionalTerrain.Upland, 1),
+            ("walked-frozen", "Frozen ribs", "In cold country stretched sharp ribs with quiet ground between them.", RegionalTerrain.Frozen, 2),
+        ];
+        foreach ((string id, string name, string about, RegionalTerrain.Profile profile, int family) in families)
+        {
+            all.Add(new(id, Walked, name, about,
+                [S("Structure", $"{M(profile.Structure.Amplitude)} over {M(profile.Structure.Wavelength)}"), S("Fine", $"{M(profile.Fine.Amplitude)} over {M(profile.Fine.Wavelength)}"),
+                 S("Limit", "±" + M(WorldMap.LocalReliefLimit))],
+                p =>
+                {
+                    if (p.Sample.Elevation < GenerationConstants.WaterLevel) return 0;
+                    (double dry, double upland, double frozen) = RegionalTerrain.Weights(p.Sample);
+                    return family switch { 0 => dry, 1 => upland, _ => frozen };
+                }));
+        }
+    }
+
+    /// <summary>How far up a belt's cross-section a point stands, as its crest shapes it: 1 on the crest line, 0 at its edge.</summary>
+    internal static double BeltProfile(DesignBelt belt, double u, double v)
+    {
+        (double distance, _) = belt.Nearest(u, v);
+        if (distance >= belt.HalfWidth) return 0;
+        double across = distance / belt.HalfWidth;
+        return Math.Pow(1 - (across * across), belt.Sharpness);
+    }
+
+    private static KeyValuePair<string, string> S(string key, string value) => new(key, value);
+    private static string N(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    private static string M(double metres) => metres >= 10_000 ? (metres / 1000).ToString("0.#", CultureInfo.InvariantCulture) + " km" : metres.ToString("0.#", CultureInfo.InvariantCulture) + " m";
+    private static string Pct(double share) => (share * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
+
+    private static string Bearing(double degrees)
+    {
+        string[] names = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+        return $"{names[(int)Math.Round(((degrees % 360) + 360) % 360 / 45) % 8]} ({N(degrees)}°)";
+    }
+}

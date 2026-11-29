@@ -564,7 +564,7 @@ internal sealed class WorldExport
         writer.WriteEndArray();
     }
 
-    private static string Css(Color colour) => string.Create(CultureInfo.InvariantCulture,
+    internal static string Css(Color colour) => string.Create(CultureInfo.InvariantCulture,
         $"#{Channel(colour.R):x2}{Channel(colour.G):x2}{Channel(colour.B):x2}");
 
     private static int Channel(float value) => (int)Math.Round(Math.Clamp(value, 0, 1) * byte.MaxValue);

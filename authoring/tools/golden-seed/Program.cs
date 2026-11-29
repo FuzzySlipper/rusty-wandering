@@ -17,6 +17,7 @@ using Rusty.Engine;
 //
 //   dotnet run --project authoring/tools/golden-seed -c Release [-- export] [--config FILE] [--out DIR] [--cache DIR] [--workers N] [--limit N]
 //       [--carry-from IDENTITY [--verify-every N]]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- influences [--pixels N] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave poi:CX:CZ [--out DIR] [--cache DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- pinch poi:CX:CZ [--summary] [--out DIR]
 //
@@ -94,6 +95,16 @@ if (command == "formations")
     int singleCount = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 4;
     int multiCount = args.Length > 2 ? int.Parse(args[2], CultureInfo.InvariantCulture) : 2;
     return FormationCensus.Run(formationRecipe, Path.Combine(output, "underground", "fine", "summary.json.gz"), singleCount, multiCount, Console.WriteLine);
+}
+
+if (command == "influences")
+{
+    // The terrain influences (#11227): every rule's settings, where it acts, and what switching it off changes, for the CMS.
+    JsonObject influenceConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration influenceConfiguration = new(influenceConfig["seed"]!.GetValue<ulong>(), influenceConfig["size"]!.GetValue<int>());
+    int influencePixels = int.Parse(options.GetValueOrDefault("pixels", InfluenceExport.DefaultPixels.ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+    int influenceWorkers = int.Parse(options.GetValueOrDefault("workers", Math.Max(1, Environment.ProcessorCount - 2).ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+    return InfluenceExport.Run(influenceConfiguration, influencePixels, Path.Combine(output, "influences"), influenceWorkers, Git(repo, "rev-parse HEAD"), Console.WriteLine);
 }
 
 if (command == "system")
@@ -176,7 +187,7 @@ if (command == "tile")
 
 if (command != "export")
 {
-    Console.Error.WriteLine("usage: export [--config FILE] [--out DIR] [--cache DIR] [--workers N] [--limit N] | cave poi:CX:CZ | pinch poi:CX:CZ [--summary] | tile X Z [X Z ...] [--workers N] [--regions N] | check");
+    Console.Error.WriteLine("usage: export [--config FILE] [--out DIR] [--cache DIR] [--workers N] [--limit N] | influences [--pixels N] | cave poi:CX:CZ | pinch poi:CX:CZ [--summary] | tile X Z [X Z ...] [--workers N] [--regions N] | check");
     return 2;
 }
 

@@ -205,7 +205,7 @@ internal sealed record ContinentDesign
     /// How much of a pass's dip reaches a point: a notch through the belt it crosses, narrow along the
     /// belt (its radius) and running right across it, so the way through is a valley, not a crater.
     /// </summary>
-    private double PassNear(DesignPass pass, double x, double z)
+    internal double PassNear(DesignPass pass, double x, double z)
     {
         (double along, double across, double halfWidth) = Belts.Select(belt => belt.Frame(pass.At[0], pass.At[1], x, z))
             .MinBy(frame => Math.Abs(frame.Across) < frame.HalfWidth * PassThrough ? Math.Abs(frame.Along) : double.PositiveInfinity);

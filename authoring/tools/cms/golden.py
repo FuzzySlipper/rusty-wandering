@@ -14,6 +14,7 @@ from router import ApiError, NotFoundError, Response
 
 EXPORT_COMMAND = "dotnet run --project authoring/tools/golden-seed -c Release"
 UNDERGROUND_COMMAND = "dotnet run --project authoring/tools/golden-seed -c Release -- underground"
+INFLUENCES_COMMAND = "dotnet run --project authoring/tools/golden-seed -c Release -- influences"
 BUILD_COMMAND = "dotnet build authoring/tools/golden-seed -c Release"
 EXPORTER = "authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll"
 # A cave is generated on its first view (a couple of seconds); later views read the exporter's cache.
@@ -78,6 +79,14 @@ class GoldenStore:
                 "exporterBuilt": (self.exporter or (self.library.repo / EXPORTER)).is_file(),
                 "configChanged": bool(config) and any(config.get(key) != exported.get(key) for key in ("seed", "size", "pixels", "windows")),
                 "drift": self.drift(manifest), "mediaBase": GOLDEN_MOUNT}
+
+    def influences(self):
+        """The terrain influences export (#11227): every rule's settings, footprint and effect, with how far the generator has moved since."""
+        manifest = self.cache.json(self.file("influences/manifest.json"))
+        if not manifest:
+            return {"available": False, "command": INFLUENCES_COMMAND}
+        return {"available": True, "manifest": manifest, "command": INFLUENCES_COMMAND,
+                "mediaBase": f"{GOLDEN_MOUNT}influences/", "drift": self.drift(manifest)}
 
     def json_file(self, name):
         data = self.cache.json(self.file(name))
@@ -212,6 +221,7 @@ def register_routes(router, workspace):
             return 0.0
 
     router.get("/api/golden", lambda _req: golden.overview())
+    router.get("/api/golden/influences", lambda _req: golden.influences())
     router.get("/api/golden/places", lambda _req: golden.json_file("places.json"))
     router.get("/api/golden/rivers", lambda _req: golden.json_file("map-rivers.json"))
     router.get("/api/golden/drainage", lambda req: golden.drainage(min_flow(req)))

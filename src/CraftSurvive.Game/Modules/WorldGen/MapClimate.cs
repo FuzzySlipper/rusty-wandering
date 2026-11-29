@@ -26,7 +26,7 @@ internal sealed class MapClimate
     private const int RainBlurPasses = 3;
     private const double MinimumRain = 0.15;
     private const double MaximumRain = 2.5;
-    private const double HeatAridity = 0.25;
+    internal const double HeatAridity = 0.25;
     private const double RainNoise = 0.08;
 
     /// <summary>
