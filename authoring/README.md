@@ -136,6 +136,17 @@ canyons apart, natural in yellow to red and ruin in pale blue to violet, with a 
 by buried city for ruin canyons, each city ringed and listed with its depth and cover. It also shows canyon country,
 which of the natural rule's conditions each place meets. A design pins a buried city with a site of kind `BuriedCity`.
 
+### Buried ancient towers
+
+The CMS's Buried ancient towers page shows each tower's interior as planned (`WorldGen/TowerInteriors.cs`): its column
+of tiers from the crown down to the ground floor, what became of each tier, the stair, lift shafts and drops between
+them, the walk check, and the mountain in section along the gate's heading out to the natural cave the gate faces. It
+reads `towers.json`, written into the export folder in about a minute, with the census on stdout:
+
+```bash
+dotnet run --project authoring/tools/golden-seed -c Release -- towers
+```
+
 ### Caves
 
 The CMS's Caves page lists every cave mouth with a way underground; a cave's page (or Open the cave view from a cave

@@ -238,6 +238,8 @@ def register_routes(router, workspace):
     router.get("/api/golden/canyons", lambda _req: golden.json_file("canyons.json"))
     # Crossings and settlements against the canyons (#11247): written by golden-seed canyon-census into the export folder.
     router.get("/api/golden/canyon-census", lambda _req: golden.json_file("canyon-census.json"))
+    # The buried ancient towers' interiors (#11254): written by golden-seed towers into the export folder.
+    router.get("/api/golden/towers", lambda _req: golden.json_file("towers.json"))
     router.get("/api/golden/drainage", lambda req: golden.drainage(min_flow(req)))
     router.get("/api/golden/windows/{id}", lambda req: golden.window(req.params["id"]))
     router.get("/api/golden/tiles", lambda _req: golden.json_file("tiles/index.json"))

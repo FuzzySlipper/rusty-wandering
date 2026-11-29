@@ -11,6 +11,8 @@ export type Route =
   | { page: 'influences' }
   | { page: 'system'; level: string; id: string }
   | { page: 'traversal' }
+  | { page: 'towers' }
+  | { page: 'tower'; index: number }
   | { page: 'spot'; name: string };
 
 const encode = (value: string): string => encodeURIComponent(value);
@@ -22,6 +24,7 @@ export const caveUrl = (id: string): string => `#cave/${encode(id)}`;
 export const atlasUrl = (ref?: string): string => (ref ? `#atlas/${encode(ref)}` : '#atlas');
 export const undergroundUrl = (): string => '#underground';
 export const traversalUrl = (name?: string): string => (name ? `#traversal/${encode(name)}` : '#traversal');
+export const towersUrl = (index?: number): string => (index === undefined ? '#towers' : `#towers/${index}`);
 export const influencesUrl = (): string => '#influences';
 export const systemUrl = (level: string, id: string): string => `#system/${encode(level)}/${encode(id)}`;
 
@@ -50,6 +53,8 @@ export function parseHash(hash: string): Route {
       return tail ? { page: 'spot', name: tail } : { page: 'traversal' };
     case 'influences':
       return { page: 'influences' };
+    case 'towers':
+      return tail ? { page: 'tower', index: Number(tail) } : { page: 'towers' };
     case 'system': {
       const level = decodeURIComponent(rest[0] ?? 'fine');
       const id = decodeURIComponent(rest.slice(1).join('/'));
@@ -73,6 +78,8 @@ export function activeSection(route: Route): string {
       return 'underground';
     case 'spot':
       return 'traversal';
+    case 'tower':
+      return 'towers';
     default:
       return route.page;
   }

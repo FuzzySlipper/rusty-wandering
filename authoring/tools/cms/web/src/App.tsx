@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiRequest } from './api';
-import { activeSection, atlasUrl, influencesUrl, listingUrl, parseHash, searchUrl, traversalUrl, undergroundUrl, type Route } from './router';
+import { activeSection, atlasUrl, influencesUrl, listingUrl, parseHash, searchUrl, towersUrl, traversalUrl, undergroundUrl, type Route } from './router';
 import { useApp } from './state';
 import { Empty } from './components/ui';
 import { OverviewPage } from './pages/OverviewPage';
@@ -13,6 +13,7 @@ import { CavePage, CavesPage } from './pages/CavesPage';
 import { SystemPage, UndergroundPage } from './pages/UndergroundPage';
 import { TraversalPage, TraversalSpotPage } from './pages/TraversalPage';
 import { InfluencesPage } from './pages/InfluencesPage';
+import { TowerPage, TowersPage } from './pages/TowersPage';
 
 interface GitStatus {
   gitAvailable: boolean;
@@ -41,6 +42,10 @@ function renderRoute(route: Route) {
       return <UndergroundPage />;
     case 'influences':
       return <InfluencesPage />;
+    case 'towers':
+      return <TowersPage />;
+    case 'tower':
+      return <TowerPage index={route.index} />;
     case 'system':
       return <SystemPage level={route.level} id={route.id} />;
     case 'traversal':
@@ -96,6 +101,9 @@ export function App() {
           </a>
           <a href={undergroundUrl()} aria-current={section === 'underground' ? 'page' : undefined}>
             Underground plan
+          </a>
+          <a href={towersUrl()} aria-current={section === 'towers' ? 'page' : undefined}>
+            Buried ancient towers
           </a>
           <a href={traversalUrl()} aria-current={section === 'traversal' ? 'page' : undefined}>
             Traversal spots

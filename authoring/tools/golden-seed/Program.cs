@@ -21,6 +21,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave poi:CX:CZ [--out DIR] [--cache DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- pinch poi:CX:CZ [--summary] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -87,6 +88,17 @@ if (command == "underground")
     }
 
     return UndergroundExport.Run(ugMap, ugPixels, output, presets, ugWorkers, ugGround, groundName, Console.WriteLine);
+}
+
+if (command == "towers")
+{
+    // The buried ancient towers' interiors (#11254): each tower's plan, walk check and section, for the census and the CMS.
+    JsonObject towerConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration towerConfiguration = new(towerConfig["seed"]!.GetValue<ulong>(), towerConfig["size"]!.GetValue<int>());
+    WorldMap towerMap = WorldMapGenerator.Generate(towerConfiguration);
+    MapRegions.For(towerMap).Capacity = RegionTilesKept;
+    TerrainRecipe towerRecipe = towerConfiguration.CreateRecipe(EngineTerrainDraws.Shared, towerMap);
+    return TowerExport.Run(towerMap, (x, z) => towerRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), output, Console.WriteLine);
 }
 
 if (command == "formations")
