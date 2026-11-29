@@ -30,6 +30,10 @@ internal static class CanyonChecks
     private const double FloorTolerance = 1.5;
     /// <summary>How much nearer another point of the river may come to a walk across than the walk's own start, metres.</summary>
     private const double StraightSlack = 3;
+    /// <summary>A remnant wall stands on the band if its ground is this far below the band's foot to this far above its top (the set-back climbs the fill).</summary>
+    private const double RemnantBandSlack = 2, RemnantBandRise = 4;
+    /// <summary>At least this share of remnant walls and rubble must stand where they belong (a union of cuts can move a spot's ground a little).</summary>
+    private const double RemnantShare = 0.9;
 
     internal static void Profile()
     {
@@ -267,6 +271,39 @@ internal static class CanyonChecks
                     (best, seen) = (kinds, FormattableString.Invariant($"bearing {angle * 180 / Math.PI:F0}°: a wall of {walk.Count / 4.0:F0} m climbing {walk.Max(w => w.Ground) - walk.Min(w => w.Ground):F0} m, layers {string.Join(",", walk.Select(w => w.Layer).Distinct())}"));
             }
         }
+
+        // The city cut open (R11248-1): remnants stand at the masonry band, and rubble lies on the floor below.
+        IReadOnlyList<PlaceGroup> remnants = RuinRemnants.All(drainage, configuration.Contract.GeographyNoiseSeed);
+        Check.That(cities.All(city => remnants.Any(g => Math.Sqrt(Math.Pow(g.X - city.X, 2) + Math.Pow(g.Z - city.Z, 2)) <= city.Radius)),
+            $"every buried city shows remnants in its walls ({remnants.Count} groups)");
+        int remnantWalls = 0, wallsAtBand = 0, rubble = 0, rubbleOnFloor = 0;
+        foreach (PlaceGroup group in remnants)
+        {
+            foreach (PlacedPart part in group.Parts)
+            {
+                if (part.Piece == PlaceLayouts.RuinWall)
+                {
+                    remnantWalls++;
+                    // The band's top, at the wall's own column: the piece stands on the wall within the band or just above it.
+                    if (regions.Canyons.At(part.X, part.Z) is CanyonInfluence cut && cut.Cover > 0)
+                    {
+                        CanyonProfile.RuinWall wall = CanyonProfile.Ruin(cut);
+                        double above = recipe.ContinuousHeightAt((long)Math.Floor(part.X), (long)Math.Floor(part.Z)) - (cut.Floor + wall.Rock);
+                        if (above is >= -RemnantBandSlack and <= CanyonProfile.MasonryMetres + RemnantBandRise) wallsAtBand++;
+                    }
+                }
+                else if (part.Piece == PlaceLayouts.Cairn)
+                {
+                    rubble++;
+                    MapSample ground = recipe.Geography(part.X, part.Z);
+                    if (ground.CanyonDepth > 0 && ground.CanyonWall == 0 && !ground.InRiver) rubbleOnFloor++;
+                }
+            }
+        }
+
+        Check.That(remnantWalls > 0 && wallsAtBand >= remnantWalls * RemnantShare, $"remnant walls stand at the old ground's masonry band ({wallsAtBand} of {remnantWalls})");
+        Check.That(rubble > 0 && rubbleOnFloor >= rubble * RemnantShare, $"rubble lies on the canyons' dry floors ({rubbleOnFloor} of {rubble})");
+        Console.WriteLine(FormattableString.Invariant($"remnants: {remnants.Count} groups, {remnantWalls} walls ({wallsAtBand} at the band), {rubble} rubble ({rubbleOnFloor} on dry floor)"));
 
         Check.That(best == 3, $"walking out of city {deepest.Id + 1}'s pit, the walked wall shows rock, then masonry, then fill ({seen})");
         Console.WriteLine(FormattableString.Invariant($"buried cities: {string.Join("; ", cities.Select(c => $"{c.Id + 1} at {c.X:F0},{c.Z:F0} r {c.Radius:F0} depth {c.Depth:F0} cover {c.Cover:F0}"))}; {ruins.Count} ruin canyons, {ruins.Sum(c => c.LengthMetres) / 1000:F0} km; {checkedPoints} river points on their floors"));

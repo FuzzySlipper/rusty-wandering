@@ -102,6 +102,9 @@ internal sealed class MapRegions
     /// <summary>The canyons once the drainage is built, else none: for readers that must not build it on their own thread (the horizon).</summary>
     internal MapCanyons CanyonsIfBuilt => drainage.IsValueCreated ? drainage.Value.Canyons : MapCanyons.Empty;
 
+    /// <summary>The walked drainage if it is built yet, for readers that must not build it on the update (#11248).</summary>
+    internal MapDrainage? DrainageIfBuilt => drainage.IsValueCreated ? drainage.Value : null;
+
     /// <summary>The tile owning a world position.</summary>
     internal static (int X, int Z) TileAt(double x, double z) =>
         ((int)Math.Floor(x / TileSpacing + 0.5), (int)Math.Floor(z / TileSpacing + 0.5));

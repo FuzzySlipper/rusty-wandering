@@ -205,6 +205,9 @@ internal static class CanyonProfile
         return FirstFillLayer + (int)Math.Floor((aboveFloor - wall.Rock - wall.Masonry) / FillBandMetres);
     }
 
+    /// <summary>How far from the centreline a ruin canyon's masonry band begins (#11248): its floor, then its rock wall's run.</summary>
+    internal static double BandFoot(CanyonInfluence canyon) => canyon.FloorHalfWidth + RockRun(canyon.Rock, Ruin(canyon).Rock);
+
     /// <summary>The run of a rock wall of a depth: its steps of cliff and bench.</summary>
     private static double RockRun(RockKind rock, double depth)
     {

@@ -41,6 +41,7 @@ internal sealed class PlaceMeshes : IDisposable
     /// <summary>Overgrown places set by live debug (#10044), over the climate's own choice.</summary>
     private readonly Dictionary<string, float> overgrowth = [];
     private readonly Func<double, double, MapSample>? geography;
+    private readonly Func<double, double, double, IEnumerable<PlaceGroup>>? groups;
 
     // A place's own overgrowth from its climate (#10044): moss needs water and some warmth. Wet country (moisture from
     // OvergrowthMoistureFrom, full by OvergrowthMoistureFull) overgrows its places, frozen country barely, deserts not
@@ -66,10 +67,12 @@ internal sealed class PlaceMeshes : IDisposable
     private (long X, long Y, long Z) collidedOrigin;
     private int layoutRevision, collidedRevision = -1;
 
+    /// <param name="groups">Groups of kit pieces that are not landmark sites, standing in a square about a point (its half side): a buried city's remnants (#11248).</param>
     internal PlaceMeshes(IEngineContext engine, ProductContent content, WorldFrame frame, PoiPlacement placement, Func<double, double, double> groundTop,
-        SurfaceMoss? moss = null, Func<double, double, MapSample>? geography = null)
+        SurfaceMoss? moss = null, Func<double, double, MapSample>? geography = null, Func<double, double, double, IEnumerable<PlaceGroup>>? groups = null)
     {
         this.geography = geography;
+        this.groups = groups;
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.content = content ?? throw new ArgumentNullException(nameof(content));
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
@@ -108,15 +111,18 @@ internal sealed class PlaceMeshes : IDisposable
     /// <see cref="OvergrowthBase"/> to the full <see cref="SurfaceMoss.MaximumOvergrowth"/> for a few, in half steps (one
     /// material set per step).
     /// </summary>
-    internal float ClimateOvergrowth(PoiSite site)
+    internal float ClimateOvergrowth(PoiSite site) => ClimateOvergrowth(site.Id, site.X + 0.5, site.Z + 0.5);
+
+    /// <summary>The overgrowth of a place standing at a point, by its id's own draw: a site's, or a group's (#11248).</summary>
+    private float ClimateOvergrowth(string id, double x, double z)
     {
         if (geography is null) return 0;
-        MapSample here = geography(site.X + 0.5, site.Z + 0.5);
+        MapSample here = geography(x, z);
         double wet = SmoothStep(OvergrowthMoistureFrom, OvergrowthMoistureFull, here.Moisture)
             * SmoothStep(OvergrowthColdFrom, OvergrowthColdFull, here.Temperature);
         if (wet <= 0) return 0;
         // The site's own draw, squared so heavy overgrowth is rare.
-        double draw = SiteDraw(site.Id);
+        double draw = SiteDraw(id);
         double extra = wet * (OvergrowthBase + (OvergrowthSpread * draw * draw));
         return Math.Clamp(MathF.Round((float)extra / OvergrowthStep) * OvergrowthStep, 0, SurfaceMoss.MaximumOvergrowth);
     }
@@ -170,7 +176,9 @@ internal sealed class PlaceMeshes : IDisposable
         }
 
         List<PoiSite> near = [.. sites.Where(site => HorizonLandmarkRules.OnNearGround(site.X + 0.5 - player.X, site.Z + 0.5 - player.Z, nearEdgeMetres))];
-        if (!double.IsNaN(laidOutAt.X) && near.Count == standingSites.Count && near.All(site => standingSites.Contains(site.Id))) return;
+        List<PlaceGroup> nearGroups = groups is null ? [] : [.. groups(player.X, player.Z, nearEdgeMetres)];
+        if (!double.IsNaN(laidOutAt.X) && near.Count + nearGroups.Count == standingSites.Count
+            && near.All(site => standingSites.Contains(site.Id)) && nearGroups.All(group => standingSites.Contains(group.Id))) return;
         // A layout waits for a light update (#10907): it binds and makes its pieces' meshes and lays their moss cards.
         if (!double.IsNaN(laidOutAt.X) && !layoutDeferral.Runs()) return;
         laidOutAt = (player.X, player.Z);
@@ -197,12 +205,28 @@ internal sealed class PlaceMeshes : IDisposable
             }
         }
 
+        // The groups that are not landmarks (a buried city's remnants, #11248): every piece on its own ground; no silhouette hands off to them.
+        foreach (PlaceGroup group in nearGroups)
+        {
+            standingSites.Add(group.Id);
+            float extra = overgrowth.TryGetValue(group.Id, out float set) ? set : ClimateOvergrowth(group.Id, group.X, group.Z);
+            foreach (PlacedPart part in group.Parts)
+            {
+                if (!kit.TryGetValue(part.Piece, out PlaceKitPiece? piece)) continue;
+                long loadStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                Loaded load = Load(piece, extra);
+                loading += System.Diagnostics.Stopwatch.GetTimestamp() - loadStarted;
+                standing.Add(new(group.Id, load, piece.Sink, new Vector3((float)part.X, (float)(groundTop(part.X, part.Z) + part.Rise - (piece.Sink * part.Scale.Y)), (float)part.Z),
+                    part.Rotation, part.Scale));
+            }
+        }
+
         layoutRevision++;
         long laying = System.Diagnostics.Stopwatch.GetTimestamp();
         LayCards(player);
         static double Ms(long ticks) => System.Diagnostics.Stopwatch.GetElapsedTime(0, ticks).TotalMilliseconds;
         LastTiming = string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"placesLaid(sites={near.Count} parts={standing.Count} load={Ms(loading):F1}x{loaded.Count - loadsMade} layout={Ms(laying - layingOut - loading):F1} cards={System.Diagnostics.Stopwatch.GetElapsedTime(laying).TotalMilliseconds:F1})");
+            $"placesLaid(sites={near.Count} groups={nearGroups.Count} parts={standing.Count} load={Ms(loading):F1}x{loaded.Count - loadsMade} layout={Ms(laying - layingOut - loading):F1} cards={System.Diagnostics.Stopwatch.GetElapsedTime(laying).TotalMilliseconds:F1})");
     }
 
     /// <summary>Where the last layout's time went (#10907): the pieces loaded, the layout, the moss cards.</summary>

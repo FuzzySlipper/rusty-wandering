@@ -75,7 +75,12 @@ internal sealed class TerrainWorld : IDisposable
         presentation = new TerrainPresentation(engine, content, Moss);
         trees = new TerrainTrees(engine, content, frame);
         places = new Places.PlaceMeshes(engine, content, frame, recipe.Placement,
-            (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + PlaceGroundTopFace, Moss, recipe.Geography);
+            (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + PlaceGroundTopFace, Moss, recipe.Geography,
+            // A buried city's remnants in its ruin canyons (#11248), once the drainage that places them is built.
+            recipe.Regions is MapRegions regions
+                ? (x, z, reach) => regions.DrainageIfBuilt is MapDrainage drainage
+                    ? RuinRemnants.Near(drainage, recipe.Configuration.Contract.GeographyNoiseSeed, x, z, reach) : []
+                : null);
         crossings = new Places.CrossingMeshes(engine, frame, recipe.Crossings,
             (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + PlaceGroundTopFace);
         Water = new Water.WaterModel(recipe);
