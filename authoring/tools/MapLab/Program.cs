@@ -17,7 +17,7 @@ const string Usage = """
     MapLab --dump-recipe FILE.json
 
       --seed       the world seed (decimal or 0x hex)
-      --size       the world's size in metres: up to 65536 (regional) or 320000-450000 (continental)
+      --size       the world's size in metres: up to 65536 (regional) or 320000-560000 (continental)
       --recipe     a JSON recipe; any fields it names override the defaults (see --dump-recipe)
       --design     a continent design: a JSON file, builtin:NAME for one the generator ships, or none
                    (default: what the game draws a world of this size to - the frontier peninsula for a continent)
@@ -292,7 +292,7 @@ Image DrawBounds(FrontierBound bound)
     return image;
 }
 
-// The design over the relief: land outlines (forbidden land in red), the frontier (orange), belt crest lines, passes and sites.
+// The design over the relief: land outlines (forbidden land in red), the frontier (orange), belt crest lines, passes, sites and peaks.
 void DrawDesign(Image image, ContinentDesign drawn)
 {
     foreach (DesignLand area in drawn.Land)
@@ -303,6 +303,9 @@ void DrawDesign(Image image, ContinentDesign drawn)
     for (int i = 0, j = drawn.Frontier.Count - 1; i < drawn.Frontier.Count; j = i++) Segment(image, drawn.Frontier[j], drawn.Frontier[i], (1, 0.55, 0));
     foreach (DesignPass pass in drawn.Passes) Ring(image, pass.At, pass.Radius, (1, 0.85, 0.1));
     foreach (DesignSite site in drawn.Sites) Ring(image, site.At, 0.008, (1, 0.3, 0.9));
+    // Peaks (#11255): range summits in white, ancient tower peaks in gold, each ringed at a third of its radius.
+    foreach (DesignPeak peak in drawn.Peaks)
+        Ring(image, peak.At, peak.Radius / 3, peak.AskedKind == DesignPeakKind.AncientTower ? (1, 0.75, 0.1) : (1, 1, 1));
 }
 
 void Segment(Image image, double[] a, double[] b, (double, double, double) colour)
@@ -342,6 +345,15 @@ void ReportDesign(ContinentDesign drawn)
             }
 
         Line(Invariant($"  belt {belt.Name}: asked up to {asked:F0}m, highest along its line {made:F0}m"));
+    }
+
+    foreach (DesignPeak peak in drawn.Peaks)
+    {
+        double reach = peak.Radius * AncientTowers.CrownSearchShare, made = 0;
+        for (double dx = -reach; dx <= reach; dx += reach / 10)
+            for (double dz = -reach; dz <= reach; dz += reach / 10)
+                if ((dx * dx) + (dz * dz) <= reach * reach) made = Math.Max(made, Sample(World(peak.At[0] + dx), World(peak.At[1] + dz)).Elevation);
+        Line(Invariant($"  peak {peak.Name} ({peak.Kind}): asked {peak.Height:F0}m, summit {made:F0}m"));
     }
 
     foreach (DesignArea area in drawn.Areas)

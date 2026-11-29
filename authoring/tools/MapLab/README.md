@@ -4,10 +4,10 @@ Generates a world map with the product's own generator, without the Engine host,
 looks like and whether its ranges will read on the first-person horizon (#9814).
 
 ```bash
-dotnet run --project authoring/tools/MapLab -c Release -- --seed 4242 --size 390000 --out /tmp/maplab --view 0,0
+dotnet run --project authoring/tools/MapLab -c Release -- --seed 4242 --size 551000 --out /tmp/maplab --view 0,0
 ```
 
-- `--seed`, `--size`: the world, as a new game would make it (size up to 65,536 m, or 320,000–450,000 m
+- `--seed`, `--size`: the world, as a new game would make it (size up to 65,536 m, or 320,000–560,000 m
   for a continent).
 - `--recipe FILE.json`: generation tuning (`MapRecipe`). A file names only the fields it changes:
 
@@ -29,6 +29,10 @@ dotnet run --project authoring/tools/MapLab -c Release -- --seed 4242 --size 390
   ask for tendencies (#11227), alone or beside its relief: `Rock` (a rock kind: `Shale`, `Sandstone`, `Limestone` or
   `Crystalline`, whose hardness and solubility the area's rock then takes), `Dryness` (-1 wetter to 1 drier: the rain
   the wind brings it is scaled) and `Landform` (`Plateau` or `CanyonCountry`, for the generator and its readers).
+  Belts are a network (#11255): where two meet, their uplift blends, so one range runs into the next. `Peaks` are
+  summits, `{ "Name": "The knot", "At": [0.26, 0.47], "Height": 4300, "Radius": 0.045 }`, with a `Flank` (1 a smooth
+  hill, more a cone rising from broad skirts) and a `Ruggedness`; `"Kind": "AncientTower"` marks an ancient tower peak,
+  whose crown `AncientTowers` finds for the tower interiors (#11254). Each peak is calibrated by its summit.
   Belts and height areas are calibrated by their higher ground (90th percentile), passes to the
   saddle their depth asks for. The lowland's scale is measured outside every belt
   and area, so editing one region does not rescale the rest.
@@ -45,18 +49,18 @@ Output, in `--out` (default `authoring/assets/maplab-out/`):
   40 up. Red ticks mark north, north-east and so on from the left; faint lines mark whole degrees; the
   land is dark where its ridge is near and pale where it is far. At the default 70° field of view on a
   720-pixel screen, one degree is about 10 pixels.
-- `design.png`: with a design, the relief with its outlines (forbidden land red), belts, passes and sites.
+- `design.png`: with a design, the relief with its outlines (forbidden land red), belts, passes, sites and peaks (range summits ringed white, ancient tower peaks gold).
 - `stats.txt`: land share, elevation percentiles, the highest ground within 10, 30 and 60 km of each
   viewpoint, the skyline's height by compass sector, the ten most prominent peaks and their key saddles,
   local relief within 5 km and the share of gentle land. With a design: the topology (does the
   peninsula meet the mainland, only through the neck; islands), each belt's crest against the height
-  asked, each pass's saddle and each site's ground.
+  asked, each peak's summit against the height asked, each pass's saddle and each site's ground.
 - `recipe.json`: the recipe the run used, in full.
 
 ## River census (#9874)
 
 ```bash
-dotnet run --project authoring/tools/MapLab -c Release -- --rivers 1-24 --size 390000 --runoff 600 --out /tmp/rivers
+dotnet run --project authoring/tools/MapLab -c Release -- --rivers 1-24 --size 551000 --runoff 600 --out /tmp/rivers
 ```
 
 Generates each seed (in parallel) and measures its rivers in real flow:
@@ -79,8 +83,8 @@ Output: `census.txt` (a row per seed and a summary) and `rivers-SEED.png`:
 ## Network and settlement census (#9875)
 
 ```bash
-dotnet run --project authoring/tools/MapLab -c Release -- --towns 1-24 --size 390000 --out /tmp/towns
-dotnet run --project authoring/tools/MapLab -c Release -- --towns 1-24 --size 390000 --recipe lakes-on.json --out /tmp/lakes
+dotnet run --project authoring/tools/MapLab -c Release -- --towns 1-24 --size 551000 --out /tmp/towns
+dotnet run --project authoring/tools/MapLab -c Release -- --towns 1-24 --size 551000 --recipe lakes-on.json --out /tmp/lakes
 ```
 
 `--recipe` with `{ "Lakes": { "Enabled": true } }` turns on the lakes experiment (#9876). The census then
@@ -109,8 +113,8 @@ Output: `towns.txt` and `towns-SEED.png`:
 ## River stage over a year (#9878)
 
 ```bash
-dotnet run --project authoring/tools/MapLab -c Release -- --stage 19 --size 390000 --out /tmp/stage
-dotnet run --project authoring/tools/MapLab -c Release -- --stage 19 --size 390000 --days 30 --from-day 90 --out /tmp/stage
+dotnet run --project authoring/tools/MapLab -c Release -- --stage 19 --size 551000 --out /tmp/stage
+dotnet run --project authoring/tools/MapLab -c Release -- --stage 19 --size 551000 --days 30 --from-day 90 --out /tmp/stage
 ```
 
 Routes one continent's walked network through the weather and the seasons (`RiverStage`), hour by hour,
@@ -128,7 +132,7 @@ days, and the network's peak shares) and `stage-SEED.png`:
 ## River journeys (#9879)
 
 ```bash
-dotnet run --project authoring/tools/MapLab -c Release -- --boats 1-6,19 --size 390000 --out /tmp/boats
+dotnet run --project authoring/tools/MapLab -c Release -- --boats 1-6,19 --size 551000 --out /tmp/boats
 ```
 
 For every river town, plans the journey down to the sea port by raft and by canoe and back up by
@@ -142,7 +146,7 @@ blue and rapids red, each canoe journey with its water legs cyan and its walked 
 ## River seats (#10180)
 
 ```bash
-dotnet run --project authoring/tools/MapLab -c Release -- --channel 13 --size 390000 --at -106250,36000 --around -106250,36000,6000 --out /tmp/channels
+dotnet run --project authoring/tools/MapLab -c Release -- --channel 13 --size 551000 --at -106250,36000 --around -106250,36000,6000 --out /tmp/channels
 ```
 
 How a continent's walked rivers sit in the land:

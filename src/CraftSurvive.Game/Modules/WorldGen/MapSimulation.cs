@@ -35,6 +35,8 @@ internal static class MapSimulation
     private const double LowlandQuantile = 0.99;
     /// <summary>A belt's crest line is the nodes within this share of its half-width of its drawn line.</summary>
     private const double CrestLineShare = 0.2;
+    /// <summary>A peak's summit is judged over the nodes within this share of its radius of its point (#11255).</summary>
+    private const double PeakCoreShare = 0.15;
     /// <summary>An area's core is where its weight is at least this, its edge where it falls under the second; its height is this quantile of its core.</summary>
     private const double AreaCore = 0.6, AreaEdge = 0.05, AreaQuantile = 0.9;
     /// <summary>Calibration runs the simulation this many times; a belt's gain moves at most this factor a round.</summary>
@@ -182,8 +184,8 @@ internal static class MapSimulation
                 }
             }
 
-            // The lowland the scale is measured on is land no belt or area shapes, so changing one region never rescales the rest.
-            lowland[i] = !inBelt && design.Areas.All(area => area.Weight(u, v) < AreaEdge);
+            // The lowland the scale is measured on is land no belt, peak or area shapes, so changing one region never rescales the rest.
+            lowland[i] = !inBelt && design.Peaks.All(peak => peak.Profile(u, v) <= 0) && design.Areas.All(area => area.Weight(u, v) < AreaEdge);
         }
 
         // Each area with a height is measured over its core.
@@ -193,12 +195,17 @@ internal static class MapSimulation
         double[] gains = [.. Enumerable.Repeat(1.0, design.Belts.Count)];
         double[] areaGains = [.. Enumerable.Repeat(1.0, design.Areas.Count)];
         double[] passGains = [.. Enumerable.Repeat(1.0, design.Passes.Count)];
+        double[] peakGains = [.. Enumerable.Repeat(1.0, design.Peaks.Count)];
+        // Each peak is judged by its summit: the highest of the nodes about its point.
+        List<int>[] summit = [.. design.Peaks.Select(peak => Enumerable.Range(0, grid.Count)
+            .Where(i => Math.Sqrt(Math.Pow((grid.X(i) / grid.Radius) - peak.At[0], 2) + Math.Pow((grid.Z(i) / grid.Radius) - peak.At[1], 2)) <= peak.Radius * PeakCoreShare)
+            .DefaultIfEmpty(grid.Nearest(peak.At[0] * grid.Radius, peak.At[1] * grid.Radius)).ToList())];
         int[] passNode = [.. design.Passes.Select(pass => grid.Nearest(pass.At[0] * grid.Radius, pass.At[1] * grid.Radius))];
         MapRelief relief = null!;
         double scale = 1;
         for (int round = 0; round < CalibrationRounds; round++)
         {
-            relief = Evolve(configuration, recipe, seed, grid, coarse, climate, MapRelief.Designed(coarse, seed, recipe.Relief, design, gains, areaGains, passGains), design);
+            relief = Evolve(configuration, recipe, seed, grid, coarse, climate, MapRelief.Designed(coarse, seed, recipe.Relief, design, gains, areaGains, passGains, peakGains), design);
             double[] h = relief.Height;
             double[] low = [.. Enumerable.Range(0, grid.Count).Where(i => lowland[i] && !relief.Sea[i]).Select(i => Math.Max(0, h[i]))];
             double cap = low.Length > 0 ? Math.Max(MapRelief.Quantile(low, LowlandQuantile), 1e-6) : 1;
@@ -219,6 +226,12 @@ internal static class MapSimulation
             {
                 double target = design.Passes[p].Saddle(design) * fit, ground = shore + (Math.Max(0, h[passNode[p]]) * scale);
                 if (target > 0 && ground > 0) passGains[p] *= Math.Clamp(ground / target, 1 / CalibrationStep, CalibrationStep);
+            }
+
+            for (int k = 0; k < design.Peaks.Count; k++)
+            {
+                double made = summit[k].Where(i => !relief.Sea[i]).Select(i => shore + (Math.Max(0, h[i]) * scale)).DefaultIfEmpty(0).Max();
+                if (made > 0) peakGains[k] *= Math.Clamp(design.Peaks[k].Height * fit / made, 1 / CalibrationStep, CalibrationStep);
             }
 
             for (int a = 0; a < design.Areas.Count; a++)

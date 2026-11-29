@@ -3,13 +3,17 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// <summary>
 /// The square lattice the world map is simulated on. Node spacing is fixed in metres, so a
 /// larger world has more geography rather than the same geography stretched thinner; only
-/// a world beyond <see cref="MaximumSegments"/> nodes per side coarsens its spacing.
+/// a world beyond <see cref="RegionalMaximumSegments"/> nodes per side (a continent beyond
+/// <see cref="MaximumSegments"/>) coarsens its spacing.
 /// </summary>
 internal readonly record struct MapGrid(int Segments, double Spacing, double Radius)
 {
     internal const double TargetSpacing = 32;
     internal const int MinimumSegments = 8;
-    internal const int MaximumSegments = 512;
+    /// <summary>A regional world's lattice reaches this many segments a side; a larger one coarsens.</summary>
+    internal const int RegionalMaximumSegments = 512;
+    /// <summary>A continent's lattice (one node a kilometre) reaches this many: room for the largest continent (#11255).</summary>
+    internal const int MaximumSegments = 560;
     internal const int MaximumNodes = (MaximumSegments + 1) * (MaximumSegments + 1);
     private static readonly double DiagonalLength = Math.Sqrt(2);
 
@@ -36,7 +40,8 @@ internal readonly record struct MapGrid(int Segments, double Spacing, double Rad
 
     internal static MapGrid For(int size)
     {
-        int segments = Math.Clamp((int)Math.Round(size / MapScale.For(size).TargetSpacing), MinimumSegments, MaximumSegments);
+        int most = MapScale.IsContinental(size) ? MaximumSegments : RegionalMaximumSegments;
+        int segments = Math.Clamp((int)Math.Round(size / MapScale.For(size).TargetSpacing), MinimumSegments, most);
         return new(segments, size / (double)segments, size / 2d);
     }
 

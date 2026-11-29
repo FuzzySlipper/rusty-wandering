@@ -47,6 +47,8 @@ interface InfluenceManifest {
   metresPerPixel: number;
   base: Record<'elevation' | 'moisture' | 'temperature' | 'hardness' | 'solubility' | 'biome' | 'water' | 'rock', string> & { canyonCountry?: string };
   canyons?: { file?: string; sources?: CanyonSourceSummary[] };
+  /** The ancient tower peaks' crowns (#11255): where #11254's tower interiors stand, in world metres. */
+  ancientTowers?: AncientTowerCrown[];
   changedMetres: number;
   rules: InfluenceRule[];
   exportedAt: string;
@@ -91,6 +93,16 @@ interface CanyonSourceSummary {
   census: Array<{ region: string; canyons: number; lengthKm: number; deepestMetres: number; meanDepthMetres: number }>;
   /** The ruin source's buried cities (#11248): each centre, radius, depth and burial cover in world metres. */
   cities?: BuriedCity[];
+}
+
+/** An ancient tower peak's crown (#11255): the summit over a buried ancient tower. */
+interface AncientTowerCrown {
+  index: number;
+  name: string;
+  x: number;
+  z: number;
+  elevation: number;
+  baseRadiusMetres: number;
 }
 
 /** A buried Ancient city a ruin canyon network belongs to (#11248). */
@@ -416,6 +428,25 @@ export function InfluencesPage() {
         }
       }
     }
+    // The ancient tower peaks' crowns (#11255), as gold triangles numbered in design order.
+    if (manifest.ancientTowers?.length) {
+      const radius = manifest.world.radius;
+      const scale = pixels / (radius * 2);
+      for (const crown of manifest.ancientTowers) {
+        const x = (crown.x + radius) * scale;
+        const z = (crown.z + radius) * scale;
+        context.fillStyle = '#ffc828';
+        context.strokeStyle = 'rgba(40, 30, 0, 0.9)';
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(x, z - 6);
+        context.lineTo(x - 5, z + 4);
+        context.lineTo(x + 5, z + 4);
+        context.closePath();
+        context.fill();
+        context.stroke();
+      }
+    }
     if (selection) {
       context.strokeStyle = '#ffe08a';
       context.lineWidth = 1.5;
@@ -562,6 +593,7 @@ export function InfluencesPage() {
           {rule?.id.startsWith('canyon:') ? (
             <CanyonCensus source={manifest.canyons?.sources?.find(source => `canyon:${source.source.toLowerCase()}` === rule.id)} />
           ) : null}
+          {!rule || rule.id.startsWith('peak:') ? <AncientTowerTable crowns={manifest.ancientTowers ?? []} /> : null}
           {trace && selection ? (
             <TracePanel
               trace={trace}
@@ -576,6 +608,41 @@ export function InfluencesPage() {
           ) : null}
         </div>
       </div>
+    </>
+  );
+}
+
+/** The ancient tower peaks' crowns (#11255), drawn on the map as gold triangles: where #11254's tower interiors stand. */
+function AncientTowerTable({ crowns }: { crowns: AncientTowerCrown[] }) {
+  if (!crowns.length) return null;
+  return (
+    <>
+      <h3>Ancient tower peaks</h3>
+      <p class="muted">Each crown is the summit the generator made for a tower peak (gold triangles on the map): the buried tower's exposed top.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Tower</th>
+            <th>Crown (x, z)</th>
+            <th>Ground at the crown</th>
+            <th>Base radius</th>
+          </tr>
+        </thead>
+        <tbody>
+          {crowns.map(crown => (
+            <tr key={crown.index}>
+              <td>{crown.index + 1}</td>
+              <td>{crown.name}</td>
+              <td>
+                {crown.x}, {crown.z}
+              </td>
+              <td>{crown.elevation} m</td>
+              <td>{(crown.baseRadiusMetres / 1000).toFixed(1)} km</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </>
   );
 }

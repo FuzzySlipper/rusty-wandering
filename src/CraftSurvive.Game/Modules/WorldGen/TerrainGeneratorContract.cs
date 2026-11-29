@@ -99,9 +99,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// its cliffs and lips are bare stone (#11246);
     /// version 54 digs out buried Ancient cities: on a river in raised, level country, a city's river is lowered to its floor and
     /// leaves by a gorge, dry fissures radiate from a pit along its avenues, half-filled, and the walls show the burial fill in
-    /// bands over the old ground's masonry; ruins and dungeon entrances gather in them (RuinCanyonRule, #11248).
+    /// bands over the old ground's masonry; ruins and dungeon entrances gather in them (RuinCanyonRule, #11248);
+    /// version 55 doubles the continent (about 551 km, with features at the size they were tuned at), re-lays the frontier
+    /// design's ranges as one network whose ranges blend where they meet, adds range summits and seven ancient tower peaks
+    /// standing apart, opens a gorge through the southern sierra, and lets up to twelve buried cities stand (#11255).
     /// </summary>
-    internal const uint CurrentVersion = 54;
+    internal const uint CurrentVersion = 55;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

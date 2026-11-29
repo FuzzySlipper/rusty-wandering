@@ -20,7 +20,7 @@ internal static class WorldMapChecks
             WorldMap map = WorldMapGenerator.Generate(config);
             double target = MapScale.For(size).TargetSpacing;
             Check.That(map.Grid.Count <= MapGrid.MaximumNodes, "map memory is bounded independently of voxel extent");
-            Check.That(size < target * MapGrid.MinimumSegments || size > target * MapGrid.MaximumSegments
+            Check.That(size < target * MapGrid.MinimumSegments || size > target * (MapScale.IsContinental(size) ? MapGrid.MaximumSegments : MapGrid.RegionalMaximumSegments)
                 || Math.Abs(map.Spacing - target) < target / 64, $"geography is resolved at its scale's fixed metre spacing, not stretched with extent ({size} m: {map.Spacing:F1} m)");
             Check.That(map.Fingerprint == WorldMapGenerator.Generate(config).Fingerprint, "map generation is seeded and repeatable");
             Check.That(map.Fingerprint == new WorldMap(config with { GeneratorVersion = config.GeneratorVersion + 1 }, map.Fields).Fingerprint,

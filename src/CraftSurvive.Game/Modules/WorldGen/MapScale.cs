@@ -2,10 +2,15 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
 /// How a world's size sets its simulation (#9549, Den design/continental-scale). The map
-/// pipeline's lengths were tuned on regional worlds of about ten kilometres; a continent
-/// (about 390 km, 150,000 km²) runs the same modelled pipeline with every length scaled by
-/// <see cref="Lengths"/>, a coarser lattice, taller peaks and rivers only where a catchment is
-/// regional in size. A regional world keeps exactly its tuning, so its output does not change.
+/// pipeline's lengths were tuned on regional worlds of about ten kilometres; a continent runs the
+/// same modelled pipeline with every length scaled by <see cref="Lengths"/>, a coarser lattice,
+/// taller peaks and rivers only where a catchment is regional in size. A regional world keeps
+/// exactly its tuning, so its output does not change.
+/// <para>
+/// A continent's features keep the size they were tuned at on a 390 km continent
+/// (<see cref="FeatureSize"/>, #11255): a larger continent has more country, not the same country
+/// magnified. The default continent is about 551 km across, about 200,000 km² of land.
+/// </para>
 /// </summary>
 internal sealed record MapScale(double Lengths, double TargetSpacing, double PeakElevation, double MaximumElevation, double SourceCatchment)
 {
@@ -14,8 +19,14 @@ internal sealed record MapScale(double Lengths, double TargetSpacing, double Pea
     /// <summary>Regional worlds reach this size; continents start at <see cref="ContinentalMinimumSize"/>.</summary>
     internal const int RegionalMaximumSize = 65_536;
     internal const int ContinentalMinimumSize = 320_000;
-    internal const int ContinentalMaximumSize = 450_000;
-    internal const int DefaultContinentalSize = 390_000;
+    internal const int ContinentalMaximumSize = 560_000;
+    internal const int DefaultContinentalSize = 551_000;
+
+    /// <summary>
+    /// The continental size whose lengths every continent uses (#11255): hills, ridges, river spacing and weather keep
+    /// their kilometre sizes whatever the continent's extent.
+    /// </summary>
+    internal const int FeatureSize = 390_000;
 
     /// <summary>A continent's lattice: one node a kilometre; regions refine it on demand (#9550).</summary>
     private const double ContinentalSpacing = 1000;
@@ -42,7 +53,7 @@ internal sealed record MapScale(double Lengths, double TargetSpacing, double Pea
     internal static MapScale For(int size)
     {
         if (!IsContinental(size)) return Regional;
-        double lengths = size / (double)ReferenceSize;
+        double lengths = FeatureSize / (double)ReferenceSize;
         return new(lengths, ContinentalSpacing, ContinentalPeak, ContinentalCeiling, MapRivers.SourceCatchment * Math.Pow(lengths, CatchmentExponent));
     }
 

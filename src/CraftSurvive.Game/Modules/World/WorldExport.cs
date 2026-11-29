@@ -325,6 +325,21 @@ internal sealed class WorldExport
             }
 
             writer.WriteEndArray();
+            // The ancient tower peaks' crowns (#11255), where #11254's tower interiors stand.
+            writer.WriteStartArray("ancientTowers");
+            foreach (AncientTowerCrown crown in AncientTowers.Crowns(map))
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("index", crown.Index);
+                writer.WriteString("name", crown.Name);
+                writer.WriteNumber("x", Math.Round(crown.X));
+                writer.WriteNumber("z", Math.Round(crown.Z));
+                writer.WriteNumber("elevation", Math.Round(crown.Elevation, 1));
+                writer.WriteNumber("baseRadiusMetres", Math.Round(crown.BaseRadiusMetres));
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
         });
     }
 

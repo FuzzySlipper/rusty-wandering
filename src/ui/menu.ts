@@ -14,7 +14,7 @@ const MENU_RESUME = 'menu-resume';
 const START_BUTTON = 'button-9';
 
 /** The new world's choices, as the product offers them (WorldSelection's NewWorldSizes). */
-const WORLD_SIZES = [[4096, '4 km'], [8192, '8 km'], [16384, '16 km'], [390000, '390 km continent (experimental)']] as const;
+const WORLD_SIZES = [[4096, '4 km'], [8192, '8 km'], [16384, '16 km'], [551000, '551 km continent (experimental)']] as const;
 const DEFAULT_SEED = '12345';
 const DEFAULT_SIZE = 8192;
 

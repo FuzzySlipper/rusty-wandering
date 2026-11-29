@@ -14,8 +14,8 @@ namespace CraftSurvive.Game.Modules.Dungeons;
 /// </summary>
 internal sealed partial class DungeonModule
 {
-    /// <summary>The system the plan commands act on when none is held near the player: the golden seed's five-level one (#11219).</summary>
-    internal const string GoldenSystemId = "ug:fine:-2:-8:3";
+    /// <summary>The system the plan commands act on when none is held near the player: the golden seed's five-level one under the eastern spine (#11219, #11255).</summary>
+    internal const string GoldenSystemId = "ug:fine:7:-5:28";
 
     /// <summary>A system is built once its site lies this near the player, in metres: past where its boxes are asked for.</summary>
     private const double PlannedSystemReach = 2_500;

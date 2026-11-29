@@ -163,6 +163,8 @@ Check.Section("continent design topology", RecipeChecks.DesignTopologyIsEnforced
 Check.Section("continent design frontier", FrontierChecks.DesignsKeepTheirWayOpen);
 Check.Section("rock model and influence rules", InfluenceChecks.Rules);
 Check.Section("design areas' rock and dryness on a continent", InfluenceChecks.Continent);
+Check.Section("the range network and its peaks", PeakChecks.Design);
+Check.Section("ancient tower peaks on the golden continent", PeakChecks.Continent);
 Check.Section("canyon profile", CanyonChecks.Profile);
 Check.Section("canyon layer in the walked ground", CanyonChecks.Walked);
 Check.Section("ruin canyon profile", CanyonChecks.RuinProfile);
@@ -195,7 +197,7 @@ return Check.Finish("WorldMap");
 partial class Program
 {
     /// <summary>Region tile (0, 0) of the <see cref="ContinentSeed"/> continent (geography version 17, #11184); only geography changes update it.</summary>
-    private const ulong RegionTileGolden = 0xf95adff7fa78a086UL;
+    private const ulong RegionTileGolden = 0x951effccd23b122fUL;
     /// <summary>
     /// A tile builds in about 1.5 s in Release on an idle machine; this wall-clock bound leaves room for a
     /// heavily shared runner (5.6 s was seen at a load average of 40) while still catching a regression.
@@ -462,5 +464,5 @@ partial class Program
 
     private const ulong ContinentSeed = 12345;
     /// <summary>Map fingerprint of the 390 km continent for <see cref="ContinentSeed"/> (geography version 17, #11184); only geography changes update it.</summary>
-    private const ulong ContinentGolden = 0xf3983901fdff0502UL;
+    private const ulong ContinentGolden = 0x9bd13cc7d6155019UL;
 }

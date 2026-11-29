@@ -214,7 +214,7 @@ internal static class CanyonChecks
     }
 
     /// <summary>
-    /// The golden continent's buried cities (#11248, Patch 2026-11-29): four to six, far apart and clear of the towns, each in
+    /// The golden continent's buried cities (#11248, Patch 2026-11-29; up to twelve on the doubled continent, #11255): far apart and clear of the towns, each in
     /// raised level country on a river; their captured rivers run on their canyons' floors; their dry fissures are shallower
     /// than the river's canyon at the centre; and through the walked ground a city's wall shows rock, masonry and fill in order.
     /// </summary>
@@ -223,7 +223,7 @@ internal static class CanyonChecks
         (TerrainConfiguration configuration, WorldMap map, MapRegions regions) = Golden.Value;
         MapDrainage drainage = regions.Drainage;
         IReadOnlyList<BuriedCity> cities = drainage.RuinPlan.Cities;
-        Check.That(cities.Count is >= 4 and <= RuinCanyonRule.Cities, $"four to six buried cities on the golden continent ({cities.Count})");
+        Check.That(cities.Count is >= 8 and <= RuinCanyonRule.Cities, $"eight to twelve buried cities on the golden continent ({cities.Count})");
         double closest = double.PositiveInfinity;
         for (int a = 0; a < cities.Count; a++)
             for (int b = a + 1; b < cities.Count; b++)

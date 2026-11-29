@@ -25,7 +25,7 @@
 //                                        the frame the runtime draws now, with the inspection overlays it shows
 //                                        (craft.creature.labels): what an offline snapshot render cannot carry
 //   cavewalk --from <mouth> --to <mouth> [--resume <stall.json>] [--back 4] [--limit 600] [--stuck 25]
-//            [--out <dir>] [--world 19:390000]
+//            [--out <dir>] [--world 19:551000]
 //                                        walk a planned cave system from one mouth to another on held input in
 //                                        real time, the product steering the view along the walker's way (#11219);
 //                                        a walk that makes no progress for --stuck seconds writes a stall record,
@@ -344,7 +344,7 @@ function sameWay(recorded, now) {
 }
 
 async function cavewalk(argv) {
-  const o = options(argv, { from: 4, to: 3, resume: '', back: 4, limit: 600, stuck: 25, out: '', world: '19:390000' });
+  const o = options(argv, { from: 4, to: 3, resume: '', back: 4, limit: 600, stuck: 25, out: '', world: '19:551000' });
   const record = o.resume ? JSON.parse((await import('node:fs')).readFileSync(o.resume, 'utf8')) : null;
   const [from, to] = record ? [record.from, record.to] : [o.from, o.to];
   const started = Date.now();

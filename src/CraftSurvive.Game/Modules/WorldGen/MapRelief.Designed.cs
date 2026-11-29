@@ -28,8 +28,9 @@ internal sealed partial class MapRelief
     /// <param name="gains">Each belt's calibration gain (1 at first); see <see cref="MapSimulation"/>.</param>
     /// <param name="areaGains">Each area's calibration gain (1 at first; unused for an area without a height).</param>
     /// <param name="passGains">Each pass's calibration gain on its depth (1 at first).</param>
+    /// <param name="peakGains">Each peak's calibration gain (1 at first).</param>
     internal static MapRelief Designed(MapGrid grid, ulong seed, ReliefRecipe r, ContinentDesign design, IReadOnlyList<double> gains,
-        IReadOnlyList<double> areaGains, IReadOnlyList<double> passGains)
+        IReadOnlyList<double> areaGains, IReadOnlyList<double> passGains, IReadOnlyList<double> peakGains)
     {
         double l = MapScale.For(grid).Lengths;
         double warpWavelength = r.WarpWavelength * l, warpDistance = r.WarpDistance * l;
@@ -50,8 +51,8 @@ internal sealed partial class MapRelief
 
             double ridges = MapNoise.Ridged(seed ^ BeltSalt, u / design.RidgeWavelength, v / design.RidgeWavelength, r.BeltOctaves, r.BeltPersistence);
             // Each belt is broken by the ridged noise as far as it is rugged; its smooth crest still sets the harder rock.
-            double belts = design.Crest(u, v, gains, passGains, ridges) / highest;
-            double share = design.Crest(u, v, gains, passGains) / highest;
+            double belts = design.Crest(u, v, gains, passGains, ridges, peakGains) / highest;
+            double share = design.Crest(u, v, gains, passGains, peakGains: peakGains) / highest;
             double upland = r.UplandUplift * (0.5 + 0.5 * MapNoise.Fbm(seed ^ UplandSalt, wx / uplandWavelength, wz / uplandWavelength, 3, r.FractalPersistence));
             double areas = design.AreaUplift(u, v, areaGains, highest, ridges);
             relief.Uplift[i] = Math.Max(0, ((r.PlainUplift + upland) * (1 + design.AreaLift(u, v))) + (r.BeltUplift * Math.Max(belts, areas)));

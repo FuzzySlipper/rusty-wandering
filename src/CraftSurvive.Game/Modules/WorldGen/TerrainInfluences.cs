@@ -29,6 +29,7 @@ internal static class TerrainInfluences
 {
     internal const string Coast = "Coast and bounds";
     internal const string Ranges = "Ranges";
+    internal const string PeaksGroup = "Peaks";
     internal const string Passes = "Passes";
     internal const string Areas = "Areas";
     internal const string RockGroup = "Rock";
@@ -75,18 +76,34 @@ internal static class TerrainInfluences
         {
             int index = b;
             DesignBelt belt = design.Belts[b];
-            all.Add(new($"belt:{b}", Ranges, belt.Name, "Lifts the land toward its crest under its cross-section, broken by ridged noise as far as it is rugged; its rock is harder. Calibrated by re-running erosion until its crest line stands as asked.",
+            all.Add(new($"belt:{b}", Ranges, belt.Name, "Lifts the land toward its crest under its cross-section, broken by ridged noise as far as it is rugged; its rock is harder. Where it meets another range or a peak their uplift blends, so one runs into the next. Calibrated by re-running erosion until its crest line stands as asked.",
                 [S("Crest", string.Join(" → ", belt.Points.Select(point => M(point[2])))), S("Half-width", N(belt.HalfWidth)),
                  S("Sharpness", N(belt.Sharpness)), S("Ruggedness", N(belt.Ruggedness))],
                 p => BeltProfile(belt, p.U, p.V),
                 s => s with { Design = s.Design! with { Belts = [.. s.Design.Belts.Where((_, k) => k != index)] } }));
         }
 
+        for (int k = 0; k < design.Peaks.Count; k++)
+        {
+            int index = k;
+            DesignPeak peak = design.Peaks[k];
+            bool tower = peak.AskedKind == DesignPeakKind.AncientTower;
+            all.Add(new($"peak:{k}", PeaksGroup, peak.Name, tower
+                    ? "An ancient tower peak (#11255): a mountain over a buried ancient tower, standing apart from the ranges' highest ground over gentler land; its crown is the tower's top. Calibrated until its summit stands as asked."
+                    : "A summit standing above its range's crest line, blending into the range about it. Calibrated until its summit stands as asked.",
+                [S("Kind", peak.Kind), S("At", $"{N(peak.At[0])}, {N(peak.At[1])}"), S("Summit", M(peak.Height)), S("Radius", N(peak.Radius)),
+                 S("Flank", N(peak.Flank)), S("Ruggedness", N(peak.Ruggedness))],
+                p => peak.Profile(p.U, p.V),
+                s => s with { Design = s.Design! with { Peaks = [.. s.Design.Peaks.Where((_, j) => j != index)] } }));
+        }
+
         for (int k = 0; k < design.Passes.Count; k++)
         {
             int index = k;
             DesignPass pass = design.Passes[k];
-            all.Add(new($"pass:{k}", Passes, pass.Name, "Notches its range's crest by a share, right across the range, and softens the rock there so erosion helps carve the way.",
+            all.Add(new($"pass:{k}", Passes, pass.Name, pass.Gorge
+                    ? "A gorge: notches its range right through, close to river level, and softens the rock, so a river leaves the high country through it."
+                    : "Notches its range's crest by a share, right across the range, and softens the rock there so erosion helps carve the way.",
                 [S("At", $"{N(pass.At[0])}, {N(pass.At[1])}"), S("Radius", N(pass.Radius)), S("Depth", Pct(pass.Depth)), S("Softer rock", N(Lithology.PassSoftRock))],
                 p => design.PassNear(pass, p.U, p.V),
                 s => s with { Design = s.Design! with { Passes = [.. s.Design.Passes.Where((_, j) => j != index)] } }));

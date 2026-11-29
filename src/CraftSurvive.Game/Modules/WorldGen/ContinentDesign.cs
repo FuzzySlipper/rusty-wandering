@@ -5,8 +5,8 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
 /// A continent drawn by hand, which generation fills in (#9815, Den design/frontier-peninsula). It
-/// sketches the big shapes: where land is, the range belts with their crest heights, the passes
-/// through them, basins and uplands, and reserved sites. The recipe's noise adds detail and
+/// sketches the big shapes: where land is, the ranges with their crest heights, the peaks on and
+/// beside them, the passes through them, basins and uplands, and reserved sites. The recipe's noise adds detail and
 /// variation and the simulation erodes, drains and weathers the result, so a seed varies the designed
 /// continent rather than replacing it.
 /// <para>
@@ -68,7 +68,14 @@ internal sealed record ContinentDesign
     /// <summary>Which way is cold and which way the wind blows, as compass bearings in degrees (0 north, 90 east).</summary>
     public DesignClimate? Climate { get; init; }
 
+    /// <summary>
+    /// The ranges, as a network (#11255): each belt is a line with crest heights, and where belts meet their
+    /// cross-sections blend (<see cref="JunctionBlend"/>), so one range runs into the next.
+    /// </summary>
     public IReadOnlyList<DesignBelt> Belts { get; init; } = [];
+
+    /// <summary>Peaks (#11255): summits standing above a range's crest line, and the ancient tower peaks standing apart.</summary>
+    public IReadOnlyList<DesignPeak> Peaks { get; init; } = [];
 
     public IReadOnlyList<DesignPass> Passes { get; init; } = [];
 
@@ -79,8 +86,16 @@ internal sealed record ContinentDesign
     /// <summary>Lakes the design asks for (#9876): a basin carved at each, which fills or finds its own level.</summary>
     public IReadOnlyList<DesignLake> Lakes { get; init; } = [];
 
-    /// <summary>The highest crest any belt asks for, in metres.</summary>
-    internal double HighestCrest => Belts.SelectMany(belt => belt.Points).Select(point => point.Length > 2 ? point[2] : 0).DefaultIfEmpty(0).Max();
+    /// <summary>The highest crest any belt or peak asks for, in metres.</summary>
+    internal double HighestCrest => Math.Max(
+        Belts.SelectMany(belt => belt.Points).Select(point => point.Length > 2 ? point[2] : 0).DefaultIfEmpty(0).Max(),
+        Peaks.Select(peak => peak.Height).DefaultIfEmpty(0).Max());
+
+    /// <summary>
+    /// Where two ranges or peaks meet, their uplift blends within this share of the higher's (#11255): the crotch
+    /// between them fills, so a junction is a knot of high ground rather than two ridges crossing.
+    /// </summary>
+    internal const double JunctionBlend = 0.3;
 
     internal static JsonSerializerOptions Json { get; } = new()
     {
@@ -120,6 +135,14 @@ internal sealed record ContinentDesign
         {
             if (belt.Points.Count < 2 || belt.Points.Any(p => p.Length < 3)) throw new InvalidDataException($"Belt '{belt.Name}' needs two or more [x, z, crest metres] points.");
             if (belt.HalfWidth <= 0) throw new InvalidDataException($"Belt '{belt.Name}' needs a positive half-width.");
+        }
+
+        foreach (DesignPeak peak in Peaks)
+        {
+            if (peak.At.Length < 2 || peak.Height <= 0 || peak.Radius <= 0) throw new InvalidDataException($"Peak '{peak.Name}' needs [x, z], a positive height and a positive radius.");
+            if (!Enum.TryParse<DesignPeakKind>(peak.Kind, ignoreCase: false, out _))
+                throw new InvalidDataException($"Peak '{peak.Name}' is of kind '{peak.Kind}': it must be one of {string.Join(", ", Enum.GetNames<DesignPeakKind>())}.");
+            if (peak.Flank <= 0) throw new InvalidDataException($"Peak '{peak.Name}' needs a positive flank.");
         }
 
         foreach (DesignArea area in Areas)
@@ -166,11 +189,14 @@ internal sealed record ContinentDesign
 
     /// <summary>
     /// The designed crest at a point, in metres: each belt's crest (interpolated along it) under its
-    /// cross-section, the highest belt wins; dipped where a pass crosses.
+    /// cross-section, and each peak's summit under its profile, blended where they meet
+    /// (<see cref="JunctionBlend"/>); dipped where a pass crosses.
     /// </summary>
     /// <param name="gains">Each belt's calibration gain (none: 1).</param>
     /// <param name="passGains">Each pass's calibration gain on its depth (none: 1; 0 leaves the pass out).</param>
-    internal double Crest(double x, double z, IReadOnlyList<double>? gains = null, IReadOnlyList<double>? passGains = null, double ridges = 1)
+    /// <param name="peakGains">Each peak's calibration gain (none: 1).</param>
+    internal double Crest(double x, double z, IReadOnlyList<double>? gains = null, IReadOnlyList<double>? passGains = null, double ridges = 1,
+        IReadOnlyList<double>? peakGains = null)
     {
         double crest = 0;
         for (int b = 0; b < Belts.Count; b++)
@@ -180,12 +206,33 @@ internal sealed record ContinentDesign
             if (distance >= belt.HalfWidth) continue;
             double across = distance / belt.HalfWidth;
             double rugged = 1 - belt.Ruggedness + (belt.Ruggedness * ridges);
-            crest = Math.Max(crest, height * (gains?[b] ?? 1) * Math.Pow(1 - (across * across), belt.Sharpness) * rugged);
+            crest = Blend(crest, height * (gains?[b] ?? 1) * Math.Pow(1 - (across * across), belt.Sharpness) * rugged);
+        }
+
+        for (int k = 0; k < Peaks.Count; k++)
+        {
+            DesignPeak peak = Peaks[k];
+            double profile = peak.Profile(x, z);
+            if (profile <= 0) continue;
+            double rugged = 1 - peak.Ruggedness + (peak.Ruggedness * ridges);
+            crest = Blend(crest, peak.Height * (peakGains?[k] ?? 1) * profile * rugged);
         }
 
         for (int p = 0; p < Passes.Count; p++) crest *= 1 - Math.Min(DeepestPass, Passes[p].Depth * (passGains?[p] ?? 1) * PassNear(Passes[p], x, z));
         return crest;
     }
+
+    /// <summary>A smooth maximum: the higher of two uplifts, raised where they are close, so ranges meeting fill their crotch.</summary>
+    internal static double Blend(double a, double b)
+    {
+        double k = JunctionBlend * Math.Max(a, b);
+        if (k <= 0) return Math.Max(a, b);
+        double h = Math.Max(k - Math.Abs(a - b), 0) / k;
+        return Math.Max(a, b) + (h * h * k / 4);
+    }
+
+    /// <summary>The ancient tower peaks (#11255): the peaks whose crown is an Ancient tower's top.</summary>
+    internal IEnumerable<DesignPeak> AncientTowers => Peaks.Where(peak => peak.AskedKind == DesignPeakKind.AncientTower);
 
     /// <summary>A pass never takes more than this share of its belt's crest, however it is calibrated.</summary>
     private const double DeepestPass = 0.95;
@@ -206,6 +253,8 @@ internal sealed record ContinentDesign
             (double distance, _) = belt.Nearest(x, z);
             if (distance < belt.HalfWidth) profile = Math.Max(profile, 1 - (distance / belt.HalfWidth));
         }
+
+        foreach (DesignPeak peak in Peaks) profile = Math.Max(profile, peak.Profile(x, z));
 
         return (crest, profile);
     }
@@ -356,6 +405,51 @@ internal sealed record DesignBelt
     }
 }
 
+/// <summary>The kinds of peak a design may ask for (#11255). Append only.</summary>
+internal enum DesignPeakKind
+{
+    /// <summary>A summit on a range: its natural highest ground, standing above the crest line.</summary>
+    Range,
+
+    /// <summary>
+    /// A mountain built over a buried ancient tower: it stands apart from the ranges' highest ground, over gentler land,
+    /// and its crown is the tower's exposed top (#11254 builds the interior).
+    /// </summary>
+    AncientTower,
+}
+
+/// <summary>
+/// A peak (#11255): a summit of a height (metres) at a point, its uplift easing out over its radius (map units). Its
+/// flanks are concave by <see cref="Flank"/> (1 a smooth hill, more a cone rising steeply from broad, gentle skirts),
+/// broken by ridged noise as far as it is rugged. Calibrated like a belt, by its summit.
+/// </summary>
+internal sealed record DesignPeak
+{
+    public string Name { get; init; } = "";
+
+    public string Kind { get; init; } = nameof(DesignPeakKind.Range);
+
+    public double[] At { get; init; } = [0, 0];
+
+    public double Height { get; init; }
+
+    public double Radius { get; init; } = 0.04;
+
+    public double Flank { get; init; } = 1;
+
+    public double Ruggedness { get; init; } = 0.6;
+
+    internal DesignPeakKind AskedKind => Enum.Parse<DesignPeakKind>(Kind);
+
+    /// <summary>The peak's uplift profile at a point: 1 at its summit, easing to 0 at its radius.</summary>
+    internal double Profile(double x, double z)
+    {
+        double dx = x - At[0], dz = z - At[1];
+        double s = Math.Sqrt((dx * dx) + (dz * dz)) / Radius;
+        return s >= 1 ? 0 : Math.Pow(1 - WorldMap.Smooth(s), Flank);
+    }
+}
+
 /// <summary>A pass: where a belt's crest dips by a share (<see cref="Depth"/>, 0 to 1) over a radius.</summary>
 internal sealed record DesignPass
 {
@@ -366,6 +460,12 @@ internal sealed record DesignPass
     public double Radius { get; init; } = 0.02;
 
     public double Depth { get; init; } = 0.6;
+
+    /// <summary>
+    /// A gorge (#11255): a water gap right through its range, where a river leaves high country, rather than a way over the
+    /// range toward the frontier. It notches and softens the range as a pass does.
+    /// </summary>
+    public bool Gorge { get; init; }
 
     /// <summary>The saddle the pass asks for: its belt's crest there, less its depth, in metres.</summary>
     internal double Saddle(ContinentDesign design) => design.Crest(At[0], At[1], passGains: [.. design.Passes.Select(_ => 0.0)]) * (1 - Depth);

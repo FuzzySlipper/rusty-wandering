@@ -141,6 +141,13 @@ if (command == "pinch")
     return 0;
 }
 
+if (command == "shared-mouth-cell")
+{
+    // Candidates for the check's shared-mouth cell after a regeneration: shared-mouth-cell [X Z REACH] in world metres.
+    double[] near = [.. args.Skip(1).TakeWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).Select(a => double.Parse(a, CultureInfo.InvariantCulture))];
+    return UndergroundExport.FindSharedMouthCells(near.Length > 0 ? near[0] : 0, near.Length > 1 ? near[1] : 0, near.Length > 2 ? near[2] : 40_000, Console.WriteLine);
+}
+
 if (command == "check")
 {
     // The cave view's reach on synthetic caves (#11125 R11125-2): two round chambers joined by a throat, which a body passes

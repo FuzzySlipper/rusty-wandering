@@ -46,8 +46,8 @@ internal static class RuinCanyonRule
     internal const double LeastCapturedFlow = 0.3;
     internal const double LevelProbeMetres = 1500, LevelRelief = 100;
     internal const double CitySpacingMetres = 60_000, TownClearanceMetres = 12_000;
-    /// <summary>How many cities a continent holds at most (Patch: about four to six at the current scale).</summary>
-    internal const int Cities = 6;
+    /// <summary>How many cities a continent holds at most (Patch, #11255: above ten on the doubled continent).</summary>
+    internal const int Cities = 12;
     /// <summary>A design site of this kind pins a buried city on the nearest river big enough, within <see cref="PinReachMetres"/>.</summary>
     internal const string PinnedKind = "BuriedCity";
     internal const double PinReachMetres = 5_000;

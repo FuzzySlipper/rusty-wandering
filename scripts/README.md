@@ -179,11 +179,11 @@ When a walk keeps failing at the same place, do not walk there again from the st
 up close. The planned-system walk and its stall handling are one lane command:
 
 ```sh
-node scripts/live.mjs cavewalk --from 4 --to 3                       # M4 to M3 of ug:fine:-2:-8:3 on held input
+node scripts/live.mjs cavewalk --from 4 --to 3                       # M4 to M3 of ug:fine:7:-5:28 on held input
 node scripts/live.mjs cavewalk --resume <dir>/stall.json --back 4    # again from 4 m before that stall
 ```
 
-- `cavewalk` makes the golden-seed world (`--world 19:390000`) if it is not the one restored, holds the planned
+- `cavewalk` makes the golden-seed world (`--world 19:551000`) if it is not the one restored, holds the planned
   system, lays the walker's way (`craft.cave.plan way:<from>:<to>`) and walks it on held input in real time, with the
   product steering the view (`craft.cave.steer in`). It jumps at a lip and takes hold to climb when stopped, as a
   player would.

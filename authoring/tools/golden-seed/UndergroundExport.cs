@@ -684,18 +684,47 @@ internal static class UndergroundExport
     }
 
     private const ulong GoldenSeed = 19;
-    private const int GoldenSize = 390_000;
-    private const long SharedCellX = 260, SharedCellZ = 418;
-    private const string SharedSystemId = "ug:fine:4:7:3";
+    /// <summary>A steep alpine tile of the golden world: the northern chain's crest by the north-west massif (#11255).</summary>
+    private static readonly (int X, int Z) SteepTile = (-7, -3);
+    private const int GoldenSize = MapScale.DefaultContinentalSize;
+    // A cell of the regenerated golden world holding two mouths of one system, each into its own box: `golden-seed shared-mouth-cell`
+    // lists candidates when a regeneration moves it.
+    private const long SharedCellX = -638, SharedCellZ = -284;
+    private const string SharedSystemId = "ug:fine:-10:-4:2";
+
+    /// <summary>
+    /// Landmark cells within a reach of a point (world metres) holding two or more planned mouths of one fine system, each into
+    /// its own box: candidates for <see cref="CheckSharedMouthCell"/>'s cell after a regeneration.
+    /// </summary>
+    internal static int FindSharedMouthCells(double x, double z, double reach, Action<string> log)
+    {
+        TerrainConfiguration configuration = new(GoldenSeed, GoldenSize);
+        TerrainRecipe recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(configuration));
+        int found = 0;
+        foreach (PlannedUnderground.Placed placed in recipe.Underground.SystemsNear(x, z, reach).Where(p => p.System.Id.StartsWith("ug:fine:", StringComparison.Ordinal)))
+        {
+            foreach (IGrouping<(long X, long Z), UndergroundMouth> cell in placed.System.Mouths.GroupBy(m =>
+                (GridMath.FloorDivide((long)Math.Floor(m.WorldX), PoiConstants.CellSize), GridMath.FloorDivide((long)Math.Floor(m.WorldZ), PoiConstants.CellSize))))
+            {
+                if (cell.Select(m => m.BoxIndex).Distinct().Count() < 2) continue;
+                found++;
+                log(FormattableString.Invariant($"cell ({cell.Key.X}, {cell.Key.Z}): {cell.Count()} mouths of {placed.System.Id} into boxes [{string.Join(", ", cell.Select(m => m.BoxIndex))}]"));
+            }
+        }
+
+        log($"{found} candidate cells");
+        return 0;
+    }
 
     /// <summary>Deterministic &amp; geometric sanity check for <see cref="UndergroundPlan"/> run by <c>golden-seed check</c>.</summary>
     internal static bool CheckPlan(Action<string> report)
     {
-        TerrainConfiguration cfg = new(19UL, 390_000);
+        TerrainConfiguration cfg = new(GoldenSeed, GoldenSize);
         WorldMap map = WorldMapGenerator.Generate(cfg);
         bool ok = true;
-        // A lowland tile, a steep alpine one and a dry one (#11209 R11209-2, round 3).
-        (int X, int Z)[] sampleTiles = [(0, 0), (-5, -1), (-6, 1)];
+        // A lowland tile, a steep alpine one and a dry one (#11209 R11209-2, round 3): on the 551 km golden world (#11255), the
+        // western lowland, the northern chain's crest by the massif and the southern desert.
+        (int X, int Z)[] sampleTiles = [(-9, 4), SteepTile, (3, 5)];
         foreach (UndergroundCoarseness preset in UndergroundPlan.Presets)
         {
             int totalSys = 0, totalBoxes = 0, totalLinks = 0, shafts = 0, stacked = 0;
@@ -739,7 +768,7 @@ internal static class UndergroundExport
             bool held = sameAll && boundedAll && geometryAll && buriedAll && shafts > 0;
             ok &= held;
             report(FormattableString.Invariant(
-                $"{(held ? "ok" : "FAILED")}: underground plan {preset.Name} (3 tiles incl. steep -5,-1) -> {totalSys} systems ({stacked} stacked), {totalBoxes} boxes, {totalLinks} links ({shafts} shafts), deterministic={sameAll}, bounded={boundedAll}, geometry={geometryAll}, buried={buriedAll}{(firstError is not null ? $" ({firstError})" : "")}"));
+                $"{(held ? "ok" : "FAILED")}: underground plan {preset.Name} (3 tiles incl. steep {SteepTile.X},{SteepTile.Z}) -> {totalSys} systems ({stacked} stacked), {totalBoxes} boxes, {totalLinks} links ({shafts} shafts), deterministic={sameAll}, bounded={boundedAll}, geometry={geometryAll}, buried={buriedAll}{(firstError is not null ? $" ({firstError})" : "")}"));
         }
 
         ok &= CheckOrderIndependence(map, report);
@@ -754,7 +783,7 @@ internal static class UndergroundExport
     private static bool CheckOrderIndependence(WorldMap map, Action<string> report)
     {
         UndergroundCoarseness preset = UndergroundPlan.Presets[0];
-        (int X, int Z) tile = (-5, -1);
+        (int X, int Z) tile = SteepTile;
         UndergroundPlanner inOrder = new(map, preset);
         Dictionary<string, string> first = inOrder.BuildTile(tile.X, tile.Z).Systems.ToDictionary(s => s.Id, s => SerializeSystemFull(s).ToJsonString());
         UndergroundPlanner reversed = new(map, preset);

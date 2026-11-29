@@ -44,8 +44,8 @@ internal static class FrontierChecks
         FrontierReport reach = DesignTopology.Reach(map.Grid, i => map.Fields.Elevation[i] >= GenerationConstants.WaterLevel, design, bound.Sites);
         Check.That(reach.Holds, $"the expedition reaches the passes and the towns and none of the mainland's country: {reach}");
 
-        // The frontier: the passes are walked to, a little past them is not, nor is the mainland.
-        foreach (DesignPass pass in design.Passes)
+        // The frontier: the passes are walked to, a little past them is not, nor is the mainland. A gorge leads to the sea, not the frontier.
+        foreach (DesignPass pass in design.Passes.Where(pass => !pass.Gorge))
         {
             double x = pass.At[0] * map.Radius, z = pass.At[1] * map.Radius;
             Check.That(bound.At(x, z) == BoundSide.Open, $"{pass.Name}'s saddle is inside the bounds");

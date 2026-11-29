@@ -238,6 +238,12 @@ internal static class InfluenceExport
                 ["canyonCountry"] = "canyon-country.u8",
             },
             ["canyons"] = canyons,
+            // The ancient tower peaks' crowns (#11255): where #11254's tower interiors stand.
+            ["ancientTowers"] = new JsonArray([.. AncientTowers.Find(map, source.Design).Select(crown => (JsonNode)new JsonObject
+            {
+                ["index"] = crown.Index, ["name"] = crown.Name, ["x"] = Math.Round(crown.X), ["z"] = Math.Round(crown.Z),
+                ["elevation"] = Math.Round(crown.Elevation, 1), ["baseRadiusMetres"] = Math.Round(crown.BaseRadiusMetres),
+            })]),
             ["changedMetres"] = ChangedMetres,
             ["rules"] = ruleNodes,
             ["exportedAt"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssK", CultureInfo.InvariantCulture),
