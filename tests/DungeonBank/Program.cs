@@ -12,6 +12,57 @@ using CraftSurvive.Game.Tests;
 // them, from the way in to the spring and back, and from every main-route point on, walking, stepping a cell, dropping one way
 // and climbing pitches of at most 8 m onto ledges, with no edits. "nocarve" generates them without the walker carve, for the
 // before-and-after comparison: reach, and the complexity the cave keeps (chambers, rifts, open volume) and what the carve edited.
+// standing: the walker's diagnostic (ExplainStanding, #11226) says "stands" exactly where Standing holds, on small floors:
+// rock, one barely open cell on rock (footing), and a stack of two barely open cells (no footing). Exits 1 on a disagreement.
+if (args is ["standing"])
+{
+    const int Size = 7, Feet = 3, Rock = 0;
+    int failures = 0;
+    void Floor(string name, int barelyCells, int feetY, bool stands)
+    {
+        bool[] solid = new bool[Size * Size * Size], rock = new bool[Size * Size * Size];
+        for (int z = 0; z < Size; z++)
+        for (int x = 0; x < Size; x++)
+        {
+            for (int y = Rock; y <= Rock + barelyCells; y++)
+            {
+                int i = (((z * Size) + y) * Size) + x;
+                solid[i] = true;
+                rock[i] = y == Rock;
+            }
+        }
+
+        CaveWalker walker = new(Size, Size, Size, solid, rock: rock);
+        bool standing = walker.Standing(Feet, feetY, Feet);
+        string explained = walker.ExplainStanding(Feet, feetY, Feet);
+        if (standing != stands || (explained == "stands") != stands)
+        {
+            failures++;
+            Console.WriteLine($"FAIL {name}: Standing {standing}, explained \"{explained}\", expected {(stands ? "stands" : "does not stand")}");
+        }
+        else
+        {
+            Console.WriteLine($"ok   {name}: {explained}");
+        }
+
+        for (int z = 0; z < Size; z++)
+        for (int y = 0; y < Size; y++)
+        for (int x = 0; x < Size; x++)
+        {
+            if (walker.Standing(x, y, z) != (walker.ExplainStanding(x, y, z) == "stands"))
+            {
+                failures++;
+                Console.WriteLine($"FAIL {name}: Standing and ExplainStanding disagree at ({x},{y},{z}): {walker.ExplainStanding(x, y, z)}");
+            }
+        }
+    }
+
+    Floor("rock floor", barelyCells: 0, feetY: Rock + 1, stands: true);
+    Floor("one barely open cell on rock", barelyCells: 1, feetY: Rock + 2, stands: true);
+    Floor("two barely open cells stacked on rock", barelyCells: 2, feetY: Rock + 3, stands: false);
+    return failures == 0 ? 0 : 1;
+}
+
 if (args is ["walkers", string walkerCount, ..])
 {
     int count = int.Parse(walkerCount, System.Globalization.CultureInfo.InvariantCulture);

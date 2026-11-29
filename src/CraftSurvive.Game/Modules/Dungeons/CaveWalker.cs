@@ -401,15 +401,24 @@ internal sealed class CaveWalker
 
     /// <summary>
     /// Diagnostics (#11226): why a body stands at a cell or not, condition by condition (<see cref="Standing"/>): its two
-    /// cells open, rock under its feet that is more than a post, its head not pinched.
+    /// cells open, footing under its feet (<see cref="Footing"/>: rock, or a barely open cell on rock) that is more than a post,
+    /// its head not pinched. "stands" exactly where <see cref="Standing"/> holds.
     /// </summary>
     internal string ExplainStanding(int x, int y, int z)
     {
         List<string> fails = [];
         if (Solid(x, y, z)) fails.Add("feet cell solid");
         if (Solid(x, y + 1, z)) fails.Add("head cell solid");
-        if (!Solid(x, y - 1, z)) fails.Add("no floor under");
-        else if (!Broad(x, y - 1, z)) fails.Add("floor a lone post");
+        if (!Solid(x, y - 1, z))
+        {
+            fails.Add("no floor under");
+        }
+        else
+        {
+            if (!Footing(x, y - 1, z)) fails.Add("floor barely open with no rock under it (a stack of barely open cells, no footing)");
+            if (!Broad(x, y - 1, z)) fails.Add("floor a lone post");
+        }
+
         if (Pinch(x, y + 1, z) is (int, int, int) p) fails.Add($"head pinched at {p}");
         return fails.Count == 0 ? "stands" : string.Join(", ", fails);
     }
