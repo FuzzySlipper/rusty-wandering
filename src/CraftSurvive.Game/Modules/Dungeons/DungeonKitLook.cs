@@ -19,8 +19,12 @@ internal sealed class DungeonKitLook : IDisposable
     /// <summary>Kit stone is matte.</summary>
     private const float Roughness = 0.9f;
 
-    /// <summary>The kit's collision asset and instance ids, clear of the rock's.</summary>
-    private const ulong AssetBase = 0x4000UL, InstanceBase = 0x10_0000UL;
+    /// <summary>
+    /// The kit's collision asset and instance ids: a range of their own in the walking session's composition (#11230), above
+    /// the built pieces' and remnants' (PieceColliders), lake ice, deadwood, places and crossings, so no other owner's count
+    /// can grow into it; each dressed kit then numbers after what the composition already holds.
+    /// </summary>
+    private const ulong AssetBase = 0x8000_0000UL, InstanceBase = 0x8000_0000UL;
 
     internal const string ShaderPath = "shaders/kit-stone.wgsl";
 

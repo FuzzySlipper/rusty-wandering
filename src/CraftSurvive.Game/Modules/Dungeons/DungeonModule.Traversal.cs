@@ -745,8 +745,8 @@ internal sealed partial class DungeonModule
         line($"static collision: {s.Assets.Length} assets ({duplicateAssets} ids given twice or more), {s.Instances.Length} instances ({duplicateInstances} ids given twice or more); within {SpotRadiusCells} m: {(near.Count == 0 ? "none" : string.Join(", ", near.Take(12)))}");
         if (duplicateAssets > 0 || duplicateInstances > 0)
         {
-            disagree.Add($"the walking session's static collision names {duplicateAssets} asset ids and {duplicateInstances} instance ids more than once (each dressed cave's kit numbers its own from the same base): which geometry the Engine keeps for a shared id is not the product's choice");
-            if (near.Count > 0) verdict ??= "shape: dressing colliders stand here, and their ids clash between dressed caves";
+            disagree.Add($"the walking session's static collision names {duplicateAssets} asset ids and {duplicateInstances} instance ids more than once (two owners, or two dressed caves' kits, numbered from one base): which geometry the Engine keeps for a shared id is not the product's choice");
+            if (near.Count > 0) verdict ??= "shape: static colliders stand here, and their ids clash";
         }
     }
 

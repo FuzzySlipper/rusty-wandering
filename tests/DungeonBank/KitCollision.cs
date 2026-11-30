@@ -12,7 +12,7 @@ namespace CraftSurvive.Game.Tests;
 /// </summary>
 internal static class KitCollision
 {
-    private const ulong AssetBase = 0x4000UL, InstanceBase = 0x10_0000UL;
+    private const ulong AssetBase = 0x8000_0000UL, InstanceBase = 0x8000_0000UL;
 
     internal static void Admit(IEngineContext engine, SpatialSession session, IReadOnlyList<KitPlacement> placements)
     {
