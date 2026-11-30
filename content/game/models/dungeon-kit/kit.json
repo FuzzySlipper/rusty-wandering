@@ -141,6 +141,22 @@
       "name": "ledge-4",
       "model": "models/dungeon-kit/ledge-4.prop-mesh.json",
       "emissionMap": "textures/dungeon-kit/emission/ledge-4.png"
+    },
+    {
+      "name": "tower-cache",
+      "model": "models/dungeon-kit/tower-cache.prop-mesh.json",
+      "collider": "models/dungeon-kit/tower-cache.collider.json",
+      "made": "Provisional (#11254, its look not yet settled): the buried ancient towers' sealed Ancient container, made by authoring/tools/generators/make-tower-cache.py."
+    },
+    {
+      "name": "tower-cache-seal",
+      "model": "models/dungeon-kit/tower-cache-seal.prop-mesh.json",
+      "emission": [
+        1.0,
+        0.58,
+        0.16
+      ],
+      "made": "Provisional (#11254): the cache's seal insert, glowing amber; made by authoring/tools/generators/make-tower-cache.py."
     }
   ]
 }

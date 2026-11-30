@@ -1,5 +1,8 @@
 using CraftSurvive.Game.Modules.Content;
+using System.Numerics;
 using CraftSurvive.Game.Modules.Dungeons;
+using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
@@ -7,7 +10,7 @@ using CraftSurvive.Game.Tests;
 /// <summary>
 /// The buried ancient towers' interiors (#11254; wiki Combat and delving, "Buried ancient towers are a vertical underground"):
 /// a column of cave boxes on each crown from the summit to a ground floor 15-30 m below the land about the mountain, walkable
-/// down by stairs, shafts and drops, with a drop only where the gate leads back, a cache and a gate on the ground floor.
+/// down by stairs, shafts and drops and back up by stairs and shafts (the gate is sealed), a cache and a gate on the ground floor.
 /// </summary>
 internal static class TowerChecks
 {
@@ -154,7 +157,7 @@ internal static class TowerChecks
         {
             for (int s = 0; s < TowerLayout.ShaftCells.Length; s++)
             {
-                (int x, int z) = Mid(TowerLayout.ShaftCells[s]);
+                (int x, int z) = ((TowerLayout.ShaftCells[s].X * TowerLayout.Cell) + 2, (TowerLayout.ShaftCells[s].Z * TowerLayout.Cell) + 2);
                 bool linked = tower.Links.Any(l => l.Upper == k && l.Kind == TowerLinkKind.Shaft && l.Shaft == s);
                 bool open = At(built[k], x, 0, z) == BlockId.Air && At(built[k - 1], x, size - 1, z) == BlockId.Air;
                 shafts &= linked == open;
@@ -175,7 +178,204 @@ internal static class TowerChecks
             $"{tower.Id}'s ground floor holds the cache's vault and the gate's doorway, sealed behind ({tower.Gate.Face})");
         (int cx, int cz) = Mid((4, 6));
         Check.That(At(built[^1], cx, size - 1, cz) == BlockId.Air && Authored(built[^1], cx, size - 1, cz), $"{tower.Id}'s crown is breached up through the summit");
+        // The cache (#11254): one sealed Ancient container in the ground floor's vault, where the plan puts it, its seal with it.
+        IReadOnlyList<KitPlacement> groundKit = ground.Candidate.Layout.Kit;
+        KitPlacement[] caches = [.. groundKit.Where(k => k.Piece == KitPiece.TowerCache)], seals = [.. groundKit.Where(k => k.Piece == KitPiece.TowerCacheSeal)];
+        Vector3 cacheAt = caches.Length == 1 ? caches[0].Origin : new Vector3(float.NaN);
+        PlacedModule? vaultModule = ground.Candidate.Layout.RuinVault;
+        Check.That(caches.Length == 1 && seals.Length == 1 && seals[0].Origin == cacheAt
+            && Math.Abs(tower.OriginX + cacheAt.X - tower.Cache.X) < 1e-3 && Math.Abs(tower.OriginZ + cacheAt.Z - tower.Cache.Z) < 1e-3
+            && Math.Abs(tower.Tiers[0].OriginY + cacheAt.Y + 1 - tower.Cache.Y) < 1e-3 && tower.Cache.Rarity == CacheRarity.Highest
+            && vaultModule is not null && (int)(cacheAt.X / TowerLayout.Cell) == vaultModule.X && (int)(cacheAt.Z / TowerLayout.Cell) == vaultModule.Z,
+            $"{tower.Id}'s ground floor holds its cache, a sealed Ancient container of the highest rarity, in the vault where the plan puts it ({tower.Cache.X:F1}, {tower.Cache.Y:F1}, {tower.Cache.Z:F1})");
+        Check.That(built.Skip(1).All(b => b.Candidate.Layout.Kit.All(k => k.Piece is not (KitPiece.TowerCache or KitPiece.TowerCacheSeal))),
+            $"{tower.Id} has its cache on the ground floor only");
+        string kitManifest = File.ReadAllText(Path.Combine(Repository(), "content/game/models/dungeon-kit/kit.json"));
+        Check.That(new[] { KitPiece.TowerCache, KitPiece.TowerCacheSeal }.All(piece => kitManifest.Contains($"\"name\": \"{DungeonKit.Name(piece)}\"", StringComparison.Ordinal)
+            && File.Exists(Path.Combine(Repository(), $"content/game/models/dungeon-kit/{DungeonKit.Name(piece)}.prop-mesh.json"))),
+            "the kit draws the cache and its seal from its manifest");
+
+        ShaftsClimb(tower, built);
+
         Check.That(built.All(b => b.Candidate.Layout.RuinSize is not null && b.Candidate.Layout.RuinMouth is not null && b.Candidate.Layout.Kit.Count > 0),
             $"each tier is a ruin to its life and dressed by the kit ({built.Sum(b => b.Candidate.Layout.Kit.Count)} kit pieces in {built.Length} tiers)");
+    }
+
+    /// <summary>
+    /// The way back up through the tiers whose stairs are gone (#11254 R11254-2): every run of collapsed and choked tiers,
+    /// stacked with the tier below and the tier above it, is climbed from the lower tier's top storey to the upper tier's
+    /// lowest, and back down, by a body that walks, falls (no fall hurts) and climbs any face at most a full stamina bar
+    /// between rests (<see cref="PlayerStamina.ClimbReachMetres"/>, a starting character's), stepping off onto any floor it
+    /// reaches. A shaft blocked partway, or a stretch of it with no rest within a bar's reach, must fail the climb.
+    /// </summary>
+    private static void ShaftsClimb(TowerInterior tower, TowerTiers.Built[] built)
+    {
+        int reach = (int)Math.Floor(PlayerStamina.ClimbReachMetres(CharacterRules.Derive(CharacterAttributes.Starting, CharacterRules.MinimumLevel).MaximumStamina));
+        int size = CavePlacement.SizeY;
+        bool Failed(TowerTier t) => t.State is TowerTierState.Collapsed or TowerTierState.Choked;
+        List<(int From, int To)> runs = [];
+        for (int k = 0; k < tower.Tiers.Count; k++)
+        {
+            if (!Failed(tower.Tiers[k])) continue;
+            int end = k;
+            while (end + 1 < tower.Tiers.Count && Failed(tower.Tiers[end + 1])) end++;
+            runs.Add((Math.Max(0, k - 1), Math.Min(tower.Tiers.Count - 1, end + 1)));
+            k = end;
+        }
+
+        (int rx, int rz) = ((TowerLayout.Ring[1].X * TowerLayout.Cell) + (TowerLayout.Cell / 2), (TowerLayout.Ring[1].Z * TowerLayout.Cell) + (TowerLayout.Cell / 2));
+        DungeonVolume Stack(int from, int to)
+        {
+            DungeonVolume stacked = new(CavePlacement.BoxChunksX, CavePlacement.BoxChunksY * (to - from + 1), CavePlacement.BoxChunksZ, BlockId.Stone);
+            for (int t = from; t <= to; t++)
+            {
+                TowerTiers.Built b = built[t];
+                for (int z = 0; z < CavePlacement.SizeZ; z++)
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < CavePlacement.SizeX; x++)
+                {
+                    if (b.Authored[(((z * size) + y) * CavePlacement.SizeX) + x]) stacked.Set(x, y + ((t - from) * size), z, b.Candidate.Walkable.At(x, y, z));
+                }
+            }
+
+            return stacked;
+        }
+
+        int climbed = 0;
+        (DungeonVolume Volume, DungeonCell Low, DungeonCell High, int From)? sample = null;
+        foreach ((int from, int to) in runs)
+        {
+            DungeonVolume stacked = Stack(from, to);
+            DungeonCell low = new(rx, TowerTiers.Walked(TowerInteriors.StoreysPerTier - 1), rz), high = new(rx, ((to - from) * size) + TowerTiers.Walked(0), rz);
+            bool up = Climb(stacked, low, reach).Contains(high), down = Climb(stacked, high, reach).Contains(low);
+            climbed++;
+            Check.That(up && down, $"{tower.Id}: tiers {from + 1}-{to - 1} ({string.Join(", ", tower.Tiers.Skip(from + 1).Take(to - from - 1).Select(t => t.State))}) are climbed through, from tier {from} up to tier {to} (up {up}) and back down (down {down})");
+            if (sample is null && tower.Tiers[from + 1].State == TowerTierState.Choked) sample = (stacked, low, high, from);
+        }
+
+        Check.That(climbed > 0, $"{tower.Id}: every run of collapsed and choked tiers is climbed through ({climbed} runs, a rest every {reach} m at most)");
+
+        // The negative cases, on the first run through a choked tier: both shafts blocked partway up it, or their rests and
+        // doorways gone over a stretch longer than a bar's reach, and the way up fails.
+        if (sample is (DungeonVolume volume, DungeonCell low2, DungeonCell high2, int first))
+        {
+            int middle = size + (size / 2);
+            DungeonVolume blocked = Copy(volume), unrested = Copy(volume);
+            for (int shaft = 0; shaft < TowerLayout.ShaftCells.Length; shaft++)
+            {
+                (int sx, int sz) = TowerLayout.ShaftCells[shaft];
+                int x0 = sx * TowerLayout.Cell, z0 = sz * TowerLayout.Cell;
+                blocked.Fill(new DungeonCell(x0, middle, z0), new DungeonCell(x0 + TowerLayout.Cell - 1, middle + 1, z0 + TowerLayout.Cell - 1), BlockId.Stone);
+                // The rung stack's notches filled over two and a half storeys: its faces stand on, with no rest on them.
+                foreach ((int x, int z) in TowerTiers.Chimney(shaft))
+                {
+                    unrested.Fill(new DungeonCell(x, middle - 7, z), new DungeonCell(x, middle + 8, z), BlockId.Stone);
+                }
+            }
+
+            Check.That(!Climb(blocked, low2, reach).Contains(high2), $"{tower.Id}: shafts blocked partway up choked tier {first + 1} cut the way up");
+            Check.That(!Climb(unrested, low2, reach).Contains(high2), $"{tower.Id}: shafts with no rest over a stretch longer than a bar's reach ({reach} m) cut the way up");
+        }
+    }
+
+    private static DungeonVolume Copy(DungeonVolume volume)
+    {
+        DungeonVolume copy = new(volume.ChunksX, volume.ChunksY, volume.ChunksZ, BlockId.Air);
+        for (int z = 0; z < volume.SizeZ; z++)
+        for (int y = 0; y < volume.SizeY; y++)
+        for (int x = 0; x < volume.SizeX; x++)
+        {
+            copy.Set(x, y, z, volume.At(x, y, z));
+        }
+
+        return copy;
+    }
+
+    /// <summary>
+    /// Where a body gets from a standing place: walking (level, a step up, a short step down), falling off any edge to what
+    /// is below, and climbing as the game climbs (<c>PlayerClimb</c>): a vertical rail up the face in front, from the feet to
+    /// the top of the face's run, stepping forward onto its top, at most <paramref name="reach"/> cells (a bar of stamina,
+    /// which comes back only standing); and back down any such rail.
+    /// </summary>
+    private static HashSet<DungeonCell> Climb(DungeonVolume volume, DungeonCell start, int reach)
+    {
+        bool Air(int x, int y, int z) => volume.Contains(x, y, z) && volume.At(x, y, z) == BlockId.Air;
+        bool Solid(int x, int y, int z) => volume.Contains(x, y, z) && volume.At(x, y, z) != BlockId.Air;
+        bool Stand(int x, int y, int z) => DungeonWalk.Standable(volume, x, y, z);
+        (int X, int Z)[] around = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        HashSet<DungeonCell> seen = [start];
+        Queue<DungeonCell> queue = new([start]);
+        void Reach(int x, int y, int z)
+        {
+            if (seen.Add(new DungeonCell(x, y, z))) queue.Enqueue(new DungeonCell(x, y, z));
+        }
+
+        List<DungeonCell> UpFrom(DungeonCell c)
+        {
+            List<DungeonCell> tops = [];
+            foreach ((int dx, int dz) in around)
+            {
+                int wx = c.X + dx, wz = c.Z + dz;
+                if (!Solid(wx, c.Y + 1, wz)) continue;
+                int top = c.Y + 1;
+                while (top + 1 <= c.Y + PlayerClimb.MaximumRailCells && Solid(wx, top + 1, wz)) top++;
+                int feet = top + 1;
+                if (feet - c.Y > reach) continue;
+                bool clear = true;
+                for (int y = c.Y; y <= feet + 1 && clear; y++) clear = Air(c.X, y, c.Z);
+                if (clear && Stand(wx, feet, wz)) tops.Add(new DungeonCell(wx, feet, wz));
+            }
+
+            return tops;
+        }
+
+        while (queue.Count > 0)
+        {
+            DungeonCell c = queue.Dequeue();
+            foreach ((int dx, int dz) in around)
+            {
+                int nx = c.X + dx, nz = c.Z + dz;
+                for (int dy = 1; dy >= -3; dy--)
+                {
+                    int ny = c.Y + dy, over = Math.Max(c.Y, ny);
+                    if (Stand(nx, ny, nz) && Air(nx, over, nz) && Air(nx, over + 1, nz) && (dy < 1 || Air(c.X, c.Y + 2, c.Z)))
+                    {
+                        Reach(nx, ny, nz);
+                        break;
+                    }
+                }
+
+                if (Air(nx, c.Y, nz) && Air(nx, c.Y + 1, nz) && !Stand(nx, c.Y, nz))
+                {
+                    int y = c.Y - 1;
+                    while (y > 0 && Air(nx, y, nz) && !Stand(nx, y, nz)) y--;
+                    if (Stand(nx, y, nz)) Reach(nx, y, nz);
+                }
+            }
+
+            // Up a face: the rail in front of a standing body, from its feet to the top of the face's run, stepping onto the top;
+            // at most a bar's reach between rests, the body's own column clear to its head the whole way (PlayerClimb).
+            foreach (DungeonCell above in UpFrom(c)) Reach(above.X, above.Y, above.Z);
+
+            // Down the same rails: from a standing place, back down any rail whose top it is.
+            foreach ((int dx, int dz) in around)
+            {
+                for (int h = 1; h <= reach; h++)
+                {
+                    DungeonCell below = new(c.X - dx, c.Y - h, c.Z - dz);
+                    if (Stand(below.X, below.Y, below.Z) && UpFrom(below).Contains(c)) Reach(below.X, below.Y, below.Z);
+                }
+            }
+        }
+
+        return seen;
+    }
+
+    private static string Repository()
+    {
+        DirectoryInfo? at = new(AppContext.BaseDirectory);
+        while (at is not null && !File.Exists(Path.Combine(at.FullName, "Directory.Build.props"))) at = at.Parent;
+        while (at is not null && !Directory.Exists(Path.Combine(at.FullName, "content", "game"))) at = at.Parent;
+        return at?.FullName ?? throw new DirectoryNotFoundException("the repository root above the test");
     }
 }

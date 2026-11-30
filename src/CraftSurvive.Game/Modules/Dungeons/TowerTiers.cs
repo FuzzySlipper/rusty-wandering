@@ -32,6 +32,12 @@ internal static class TowerTiers
     private static readonly (int X, int Z)[] SpiralRing = [(2, 5), (3, 5), (4, 5), (5, 5), (5, 4), (5, 3), (5, 2), (4, 2), (3, 2), (2, 2), (2, 3), (2, 4)];
     private const int SpiralStart = 2;
 
+    /// <summary>
+    /// The rest between tiers in a lift shaft: a niche whose floor stands midway between a tier's top storey and the next
+    /// tier's lowest (10 m apart), so no climb between rests is longer than a storey and a bit.
+    /// </summary>
+    internal static int SeamRestFeet => (Walked(TopStorey) + Walked(0) + SizeY) / 2;
+
     /// <summary>The ring cell the crown's breach opens down into, from the summit.</summary>
     private static readonly (int X, int Z) CrownBreach = (4, 6);
 
@@ -241,6 +247,8 @@ internal static class TowerTiers
                 if (collapsed && s > heapStorey && s < standingFrom) continue;
                 Door(volume, Author, TowerLayout.ShaftCells[shaft], TowerLayout.ShaftDoors[shaft], s);
             }
+
+            Rungs(volume, Author, index, shaft, lo, hi, top == SizeY - 1, Linked(index, TowerLinkKind.Shaft, shaft), bottom, top);
         }
 
         // The winding stair between tiers, in the odd flight's cell: up from this tier's top storey, or on from the one below.
@@ -270,6 +278,13 @@ internal static class TowerTiers
         (IReadOnlyList<KitPlacement> kit, DungeonVolume drawn, IReadOnlyList<Vector3> relics) = DungeonKit.Fit(volume, placed, lights, seed);
         DungeonMoisture moisture = DungeonMoisture.Compute(volume, placed, seed);
         kit = [.. kit.Select(p => p with { Wet = moisture.At(DungeonKit.Probe(p)) })];
+        if (tier.Role == TowerTierRole.Ground)
+        {
+            // The cache: a sealed Ancient container in the vault's middle, its seal toward the vault's door (#11254).
+            Vector3 cache = CacheOrigin(tower);
+            kit = [.. kit, new KitPlacement(KitPiece.TowerCache, cache, 0f, Vector2.One, Vector2.Zero),
+                new KitPlacement(KitPiece.TowerCacheSeal, cache, 0f, Vector2.One, Vector2.Zero)];
+        }
         (int mx, int mz) = TowerLayout.Ring[1];
         int mouthStorey = collapsed ? heapStorey : lo;
         Vector3 mouth = new((mx * Cell) + (Cell / 2f), Walked(mouthStorey), (mz * Cell) + (Cell / 2f));
@@ -295,6 +310,78 @@ internal static class TowerTiers
             [.. placed.Select(m => ModularDungeon.Floor(m, 0, 0))], vault is PlacedModule v ? ModularDungeon.Floor(v, 0, 0) : arrival);
         string readout = $"{tower.Id} tier {index} ({tier.Role}, {tier.State}): storeys {lo}-{hi}, {placed.Count} modules, {kit.Count} kit pieces";
         return new Built(new DungeonCandidate(0, seed, layout, plan, new DungeonVerdict(true, readout, 0), drawn), authored, readout);
+    }
+
+    /// <summary>
+    /// Where the cache's kit piece stands in the ground floor's tier (layout metres: its vault cell's middle, at the bottom of
+    /// the ground floor's slab, the kit's frame), which is the plan's cache (<see cref="TowerInterior.Cache"/>) less the box's corner.
+    /// </summary>
+    internal static Vector3 CacheOrigin(TowerInterior tower)
+    {
+        (int vx, int vz) = TowerLayout.VaultCell(tower.GroundStorey);
+        return new Vector3((vx * Cell) + (Cell / 2f), SlabY(tower.GroundStorey), (vz * Cell) + (Cell / 2f));
+    }
+
+    /// <summary>
+    /// A shaft's maintenance rungs (#11254): a stone stack 2 m square in the corner of its well by the ring's doorway, with a
+    /// notch for a body on every storey and at every seam between tiers. Climbing is a vertical rail up the face in front,
+    /// stepping onto its top (<c>PlayerClimb</c>), and a rest is only on the ground (<c>PlayerStamina</c>), so each notch is the
+    /// top of the face climbed from the one below: the notches go round the stack's four columns, one column a rest, each
+    /// column open from its notch's floor up past the next notch's head. Rests stand a storey apart, 6 m (5 m about a seam),
+    /// within a starting body's bar of stamina; the notch on every fourth rest opens onto the doorway's sill.
+    /// </summary>
+    private static void Rungs(DungeonVolume volume, Action<int, int, int, int, int, int> author, int tier, int shaft, int lo, int hi,
+        bool up, bool down, int bottom, int top)
+    {
+        (int X, int Z)[] stack = Chimney(shaft);
+        foreach ((int x, int z) in stack)
+        {
+            author(x, bottom, z, x, top, z);
+            volume.Fill(new DungeonCell(x, bottom, z), new DungeonCell(x, top, z), BlockId.Stone);
+        }
+
+        void Window(int rest, int feet, int nextFeet)
+        {
+            (int x, int z) = stack[rest % stack.Length];
+            int from = Math.Max(0, feet), to = Math.Min(SizeY - 1, nextFeet + 1);
+            if (from > to) return;
+            volume.Fill(new DungeonCell(x, from, z), new DungeonCell(x, to, z), BlockId.Air);
+        }
+
+        for (int s = lo; s <= hi; s++)
+        {
+            int next = s < hi ? Walked(s + 1) : s == TopStorey && up ? SeamRestFeet : Walked(s) + 1;
+            Window(Rest(tier, s), Walked(s), next);
+        }
+
+        // The seam's rest, from the top storey's on into the tier above; the tier above carves its part over its own floor.
+        if (up)
+        {
+            Window(Rest(tier, TowerInteriors.StoreysPerTier), SeamRestFeet, Walked(0) + SizeY);
+        }
+
+        if (down)
+        {
+            Window(Rest(tier - 1, TowerInteriors.StoreysPerTier), SeamRestFeet - SizeY, Walked(0));
+        }
+    }
+
+    /// <summary>A rest's place in a shaft's round of notches: eleven a tier (its ten storeys and its seam), counted from the ground floor's tier.</summary>
+    private static int Rest(int tier, int storey) => (tier * (TowerInteriors.StoreysPerTier + 1)) + storey;
+
+    /// <summary>
+    /// A shaft's rung stack, box-local cells in the order its notches go round: the first two by the doorway's side of the
+    /// well (the second beside the doorway's sill), the last two across the well from it.
+    /// </summary>
+    internal static (int X, int Z)[] Chimney(int shaft)
+    {
+        (int sx, int sz) = TowerLayout.ShaftCells[shaft];
+        (int dx, int dz) = (Math.Sign(TowerLayout.ShaftDoors[shaft].X - sx), Math.Sign(TowerLayout.ShaftDoors[shaft].Z - sz));
+        // In the shaft's cell: "toward" runs to the doorway (5 the well's cell beside it), "across" along the doorway's wall.
+        (int X, int Z) Local(int toward, int across) => dx != 0
+            ? ((sx * Cell) + (dx > 0 ? toward : Cell - 1 - toward), (sz * Cell) + across)
+            : ((sx * Cell) + across, (sz * Cell) + (dz > 0 ? toward : Cell - 1 - toward));
+        return [Local(4, 4), Local(5, 4), Local(5, 5), Local(4, 5)];
     }
 
     /// <summary>Every pair of placed sockets that face each other across a cell boundary, as the kit's hand-placed dungeons join them.</summary>

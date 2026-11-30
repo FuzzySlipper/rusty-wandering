@@ -77,6 +77,15 @@ internal enum KitPiece
 
     /// <summary>A ledge 4 m deep (a gallery's balcony).</summary>
     Ledge4,
+
+    /// <summary>
+    /// A buried ancient tower's cache (#11254): a sealed Ancient container on the ground floor's vault, an oval ceramic vessel
+    /// clasped by ribs on a plinth, its front to -z. Provisional: its look is not settled.
+    /// </summary>
+    TowerCache,
+
+    /// <summary>The cache's seal insert, drawn in its own emissive material (amber).</summary>
+    TowerCacheSeal,
 }
 
 /// <summary>
@@ -623,7 +632,7 @@ internal static class DungeonKit
     /// </summary>
     internal static bool Collides(KitPiece piece) => piece is not (KitPiece.Floor or KitPiece.FloorHeaved or KitPiece.Vault or KitPiece.Stair
         or KitPiece.Sphere or KitPiece.SphereGreat or KitPiece.Relic or KitPiece.RelicGlow or KitPiece.BreachRubble or KitPiece.RubbleSlope or KitPiece.RubbleHeap
-        or KitPiece.Ledge1 or KitPiece.Ledge2 or KitPiece.Ledge4);
+        or KitPiece.Ledge1 or KitPiece.Ledge2 or KitPiece.Ledge4 or KitPiece.TowerCacheSeal);
 
     /// <summary>
     /// The piece whose shape a piece collides as: an alcove or roundel wall as the plain wall, a broken rib as the whole
@@ -705,6 +714,8 @@ internal static class DungeonKit
         KitPiece.Ledge1 => "ledge-1",
         KitPiece.Ledge2 => "ledge-2",
         KitPiece.Ledge4 => "ledge-4",
+        KitPiece.TowerCache => "tower-cache",
+        KitPiece.TowerCacheSeal => "tower-cache-seal",
         _ => "corner",
     };
 

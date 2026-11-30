@@ -153,7 +153,12 @@ internal sealed partial class DungeonModule
                 }
             }
 
-            text.Append(')');
+            // The cache (#11254): the plan's sealed Ancient container and its rarity, and whether the ground floor's tier holds it.
+            TowerCache cache = tower.Cache;
+            bool placedCache = underCaves.TryGetValue(placed.Tiers[0].Key, out UnderCave? ground) && ground.Ready is UndergroundCave groundReady
+                && groundReady.Layout.Kit.Any(k => k.Piece == KitPiece.TowerCache);
+            text.Append(CultureInfo.InvariantCulture,
+                $" cache=sealed rarity={cache.Rarity} at {cache.X:F1},{cache.Y:F1},{cache.Z:F1} {(placedCache ? "placed" : "not built")})");
         }
 
         return text.ToString();
