@@ -52,11 +52,21 @@ export function decodeReliefTile(buffer: ArrayBuffer, side: number): Float32Arra
  * walls mirror this in GLSL (ReliefScene rasterAt).
  */
 export function renderedRaster(heights: Float32Array, pixels: number, radius: number, water: number, x: number, z: number): number {
-  const gx = Math.min(Math.max(((x + radius) / (2 * radius)) * pixels - 0.5, 0), pixels - 1);
-  const gz = Math.min(Math.max(((z + radius) / (2 * radius)) * pixels - 0.5, 0), pixels - 1);
-  const bx = Math.min(Math.floor(gx), pixels - 2), bz = Math.min(Math.floor(gz), pixels - 2);
-  const fx = gx - bx, fz = gz - bz;
-  const at = (column: number, row: number) => Math.max(heights[row * pixels + column], water);
+  const gx = ((x + radius) / (2 * radius)) * pixels - 0.5, gz = ((z + radius) / (2 * radius)) * pixels - 0.5;
+  return renderedGrid(heights, pixels, 1, water, gx, gz);
+}
+
+/**
+ * A heightfield's height as a grid over it draws it: a vertex every `every` samples (each clamped to the water), each
+ * cell two flat triangles split from its south-west corner to its north-east, as both the continent's PlaneGeometry and
+ * a walked tile's grid (ReliefScene walkedGeometry) are drawn. `gx`, `gz` are in samples from the north-west corner.
+ */
+export function renderedGrid(heights: Float32Array, side: number, every: number, water: number, gx: number, gz: number): number {
+  const cells = Math.round((side - 1) / every);
+  const cx = Math.min(Math.max(gx / every, 0), cells), cz = Math.min(Math.max(gz / every, 0), cells);
+  const bx = Math.min(Math.floor(cx), cells - 1), bz = Math.min(Math.floor(cz), cells - 1);
+  const fx = cx - bx, fz = cz - bz;
+  const at = (column: number, row: number) => Math.max(heights[row * every * side + column * every], water);
   const h00 = at(bx, bz), h10 = at(bx + 1, bz), h01 = at(bx, bz + 1), h11 = at(bx + 1, bz + 1);
   return fx + fz <= 1 ? h00 + fx * (h10 - h00) + fz * (h01 - h00) : h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GRID_ORIGIN, SQUARES, SQUARE_METRES } from '../atlas/gridRef';
-import { renderedRaster } from '../relief/grounds';
+import { renderedGrid, renderedRaster } from '../relief/grounds';
 
 /**
  * The continent in relief (#11263): a fixed grid displaced in the shader by a float height texture, so switching the
@@ -55,6 +55,8 @@ const LABEL_STRIDES: Array<[number, number]> = [
 /** A pick marches the ray this many times at most before giving up, then halves its last step this many times. */
 const PICK_STEPS = 400;
 const PICK_REFINES = 12;
+/** The view counts as settled (#11265 R11265-2) once nothing has been drawn for this long (ms). */
+const VIEW_SETTLED_MS = 150;
 /** The camera must rest this long (ms) before the walked tiles it needs are worked out again. */
 const WALKED_SETTLE_MS = 200;
 
@@ -119,6 +121,8 @@ export interface ReliefSceneHandle {
   pick: (clientX: number, clientY: number) => { x: number; z: number } | null;
   /** Look at a point (world metres) from km away. */
   flyTo: (x: number, z: number, km: number) => void;
+  /** Called once the view has settled after anything changed what is drawn: the camera, the ground, a tile arriving. */
+  onSettled: (listener: (() => void) | null) => void;
   view: () => ReliefView;
   dispose: () => void;
 }
@@ -324,6 +328,8 @@ interface WalkedTile {
   failed: boolean;
   pending: boolean;
   heights: Float32Array | null;
+  /** The grid it is drawn with: cells a side. */
+  segments: number;
 }
 
 export function mountRelief(container: HTMLElement, radius: number, waterLevel: number, start: ReliefView | null): ReliefSceneHandle {
@@ -400,6 +406,8 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
   const redraw = () => {
     dirty = true;
   };
+  let settledListener: (() => void) | null = null;
+  let settledTimer = 0;
   /** Keep the orbit's pivot on the ground: at 6x a 5 km summit stands 30 km high, and a pivot at sea level hides it. */
   const seatTarget = () => {
     if (!rasterHeights) return;
@@ -450,6 +458,7 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
   const useGrid = (tile: WalkedTile, segments: number) => {
     if (!tile.mesh || !tile.material || !walked) return;
     tile.mesh.geometry = geometryFor(segments);
+    tile.segments = segments;
     tile.material.uniforms.normalStep.value = (walked.side - 1) / segments;
     tile.material.uniforms.gridCell.value = walked.spacing / segments;
   };
@@ -483,7 +492,7 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
         const fromCamera = Math.hypot(tile.x * spacingKm - camera.position.x, camera.position.y, tile.z * spacingKm - camera.position.z);
         const segments = WALKED_LEVELS.find(([within]) => fromCamera < within)![1];
         wanted.set(tile.key, segments);
-        if (!tiles.has(tile.key)) tiles.set(tile.key, { key: tile.key, x: tile.x, z: tile.z, texture: null, mesh: null, material: null, failed: false, pending: false, heights: null });
+        if (!tiles.has(tile.key)) tiles.set(tile.key, { key: tile.key, x: tile.x, z: tile.z, texture: null, mesh: null, material: null, failed: false, pending: false, heights: null, segments: 0 });
       }
     }
 
@@ -602,18 +611,18 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
   }
 
   // ---- what lies under a point of the page: the ray marched down to the ground drawn there ----
-  /** The ground's height (m) as drawn: a walked tile's where one is drawn, else the raster's. */
+  /**
+   * The ground's height (m) as drawn (R11265-1): where a walked tile is drawn, its grid at its current level (a vertex every
+   * so many samples, two triangles a cell), else the raster's triangles.
+   */
   function groundAt(x: number, z: number): number {
     if (walked) {
       const tx = Math.floor(x / walked.spacing + 0.5), tz = Math.floor(z / walked.spacing + 0.5);
       const tile = tiles.get(`${tx}_${tz}`);
-      if (tile?.heights && tile.mesh?.visible) {
+      if (tile?.heights && tile.mesh?.visible && tile.segments > 0) {
         const step = walked.spacing / (walked.side - 1);
-        const gx = Math.min(Math.max((x - (tx * walked.spacing - walked.spacing / 2)) / step, 0), walked.side - 1);
-        const gz = Math.min(Math.max((z - (tz * walked.spacing - walked.spacing / 2)) / step, 0), walked.side - 1);
-        const ix = Math.min(Math.floor(gx), walked.side - 2), iz = Math.min(Math.floor(gz), walked.side - 2);
-        const fx = gx - ix, fz = gz - iz, at = (c: number, r: number) => Math.max(tile.heights![r * walked!.side + c], waterLevel);
-        return (at(ix, iz) * (1 - fx) + at(ix + 1, iz) * fx) * (1 - fz) + (at(ix, iz + 1) * (1 - fx) + at(ix + 1, iz + 1) * fx) * fz;
+        const gx = (x - (tx * walked.spacing - walked.spacing / 2)) / step, gz = (z - (tz * walked.spacing - walked.spacing / 2)) / step;
+        return renderedGrid(tile.heights, walked.side, (walked.side - 1) / tile.segments, waterLevel, gx, gz);
       }
     }
     return rasterHeights ? renderedRaster(rasterHeights, rasterPixels, radius, waterLevel, x, z) : waterLevel;
@@ -670,6 +679,8 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
     dirty = false;
     renderer.render(scene, camera);
     placeLabels();
+    window.clearTimeout(settledTimer);
+    settledTimer = window.setTimeout(() => settledListener?.(), VIEW_SETTLED_MS);
   });
 
   return {
@@ -784,6 +795,9 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
       redraw();
       scheduleWalked();
     },
+    onSettled(listener) {
+      settledListener = listener;
+    },
     setSeamMarked(marked) {
       shared.seamMarked.value = marked ? 1 : 0;
       redraw();
@@ -793,6 +807,8 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
     },
     dispose() {
       generation++;
+      settledListener = null;
+      window.clearTimeout(settledTimer);
       window.clearTimeout(settleTimer);
       renderer.setAnimationLoop(null);
       observer.disconnect();

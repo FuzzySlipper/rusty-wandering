@@ -56,12 +56,10 @@ const RIVER_COLOUR = 'rgba(120, 200, 255, 0.85)';
 const RIVER_WIDTH = 1.6;
 const CANYON_WIDTH = 3;
 const CANYON_COLOURS: Record<string, string> = { Natural: 'rgba(255, 120, 60, 0.95)', Ruin: 'rgba(220, 90, 255, 0.95)' };
-/** The view's place in the address is rewritten this long after the camera stops. */
-const VIEW_SETTLE_MS = 400;
 /** A reference is given to a cell about this many times smaller than the camera's distance (#11265): 1.6 km at 100 km. */
 const REFERENCE_SHARE = 20;
-/** Going to a reference views its cell from this many times its side, and never nearer than this (km). */
-const GOTO_DISTANCE_PER_CELL = 12;
+/** Going to a reference views its cell from as far as reads it back at its own precision, never nearer than this (km). */
+const GOTO_DISTANCE_PER_CELL = REFERENCE_SHARE;
 const GOTO_NEAREST_KM = 1.5;
 /** A press that moves no farther than this (px) is a click, which copies the reference under it. */
 const CLICK_PIXELS = 4;
@@ -153,24 +151,6 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
       setScene(null);
     };
   }, [world]);
-
-  // Keep the address on the camera, so a view can be linked or reopened in the atlas.
-  useEffect(() => {
-    const element = host.current;
-    if (!scene || !element) return;
-    let timer = 0;
-    const settle = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => history.replaceState(null, '', reliefUrl(scene.view())), VIEW_SETTLE_MS);
-    };
-    element.addEventListener('pointerup', settle);
-    element.addEventListener('wheel', settle, { passive: true });
-    return () => {
-      window.clearTimeout(timer);
-      element.removeEventListener('pointerup', settle);
-      element.removeEventListener('wheel', settle);
-    };
-  }, [scene]);
 
   // The ground, its drape and its lines, as the controls ask.
   useEffect(() => {
@@ -274,17 +254,26 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
   useEffect(() => scene?.setGridShown(gridShown), [scene, gridShown]);
 
   // The grid reference under the pointer and at the view's centre, to the precision the camera's distance suits (#11265);
-  // a click copies the one under the pointer.
+  // a click copies the one under the pointer. Whenever the view settles after anything changed what is drawn (a drag, a
+  // wheel, Go, damping running out, a walked tile arriving: R11265-2), the centre, the pointer where it rests and the
+  // address (so a view can be linked) are read again.
   useEffect(() => {
     const element = host.current;
     if (!scene || !element) return;
     let frame = 0, press: { x: number; y: number } | null = null, copiedTimer = 0;
+    let resting: { x: number; y: number } | null = null;
     const readCentre = () => {
       const rect = element.getBoundingClientRect();
       const ground = scene.pick(rect.left + rect.width / 2, rect.top + rect.height / 2);
       setCentre(ground ? { ...ground, km: scene.view().km } : null);
     };
+    scene.onSettled(() => {
+      readCentre();
+      if (resting) setPointer(scene.pick(resting.x, resting.y));
+      history.replaceState(null, '', reliefUrl(scene.view()));
+    });
     const move = (event: PointerEvent) => {
+      resting = { x: event.clientX, y: event.clientY };
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         setPointer(scene.pick(event.clientX, event.clientY));
@@ -304,22 +293,22 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
       window.clearTimeout(copiedTimer);
       copiedTimer = window.setTimeout(() => setCopied(null), COPIED_MS);
     };
-    const leave = () => setPointer(null);
+    const leave = () => {
+      resting = null;
+      setPointer(null);
+    };
     element.addEventListener('pointermove', move);
     element.addEventListener('pointerdown', down);
     element.addEventListener('pointerup', up);
     element.addEventListener('pointerleave', leave);
-    element.addEventListener('wheel', readCentre, { passive: true });
-    const first = window.setTimeout(readCentre, VIEW_SETTLE_MS);
     return () => {
+      scene.onSettled(null);
       cancelAnimationFrame(frame);
       window.clearTimeout(copiedTimer);
-      window.clearTimeout(first);
       element.removeEventListener('pointermove', move);
       element.removeEventListener('pointerdown', down);
       element.removeEventListener('pointerup', up);
       element.removeEventListener('pointerleave', leave);
-      element.removeEventListener('wheel', readCentre);
     };
   }, [scene]);
 
@@ -329,7 +318,6 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
     setTargetError(null);
     const { x, z } = cellCentre(cell);
     scene?.flyTo(x, z, Math.max(GOTO_NEAREST_KM, (cellMetres(cell.digits) * GOTO_DISTANCE_PER_CELL) / 1000));
-    window.setTimeout(() => scene && history.replaceState(null, '', reliefUrl(scene.view())), VIEW_SETTLE_MS);
   };
   const digits = digitsFor(((centre?.km ?? scene?.view().km ?? 1000) * 1000) / REFERENCE_SHARE);
   const pointerRef = pointer ? gridRef(pointer.x, pointer.z, digits) : null;

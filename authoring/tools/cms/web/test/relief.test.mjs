@@ -1,7 +1,7 @@
 // The relief view's grounds and change drapes (#11263): run with `pnpm run test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { RELIEF_OFF_MAP, decodeReliefTile, rasterSpan, renderedRaster, ruleEffect, switchedOff } from '../src/relief/grounds.ts';
+import { RELIEF_OFF_MAP, decodeReliefTile, rasterSpan, renderedGrid, renderedRaster, ruleEffect, switchedOff } from '../src/relief/grounds.ts';
 import { GRID_ORIGIN, SQUARE_METRES, cellAt, cellCentre, cellMetres, digitsFor, formatCell, gridRef, parseGridRef } from '../src/atlas/gridRef.ts';
 import { RAISED_COLOUR, LOWERED_COLOUR, UNCHANGED, changeDrapeOf } from '../src/relief/drapes.ts';
 
@@ -128,4 +128,23 @@ test("a reference's digits follow the size of cell wanted", () => {
   assert.equal(digitsFor(17), 3);
   assert.equal(digitsFor(1), 4);
   assert.equal(cellMetres(2), 163.84);
+});
+
+test("a pick reads a walked tile's ground as its grid draws it at its level: two flat triangles a cell, over the grid's own vertices", () => {
+  // One cell with only its south-east corner raised: drawn, its centre is 0, where a bilinear read says 100.
+  const quad = new Float32Array([0, 0, 0, 400]);
+  assert.equal(renderedGrid(quad, 2, 1, -1e9, 0.5, 0.5), 0);
+  assert.equal(renderedGrid(quad, 2, 1, -1e9, 0.75, 0.75), 200);
+  // A 5-sample side drawn with a vertex every 2 samples: the middle sample's own height is not on the drawn surface.
+  const side = 5;
+  const heights = new Float32Array(side * side);
+  heights[1 * side + 1] = 900; // a spike between the coarse grid's vertices
+  heights[2 * side + 2] = 80;
+  // Every sample drawn, the spike stands; a vertex every 2 samples, it falls between the vertices and is not drawn.
+  assert.equal(renderedGrid(heights, side, 1, -1e9, 1, 1), 900);
+  assert.equal(renderedGrid(heights, side, 2, -1e9, 1, 1), 0);
+  // In the coarse cell's south-east triangle the surface leans from the 80 m vertex at (2,2) toward the 0 m ones.
+  assert.equal(renderedGrid(heights, side, 2, -1e9, 1.5, 1.5), 40);
+  // Vertices below the water are drawn at the water.
+  assert.equal(renderedGrid(new Float32Array([-50, -50, -50, -50]), 2, 1, 2, 0.3, 0.6), 2);
 });
