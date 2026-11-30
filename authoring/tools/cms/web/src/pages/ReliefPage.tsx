@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { apiRequest } from '../api';
 import { atlasUrl, influencesUrl, reliefUrl } from '../router';
+import { cellCentre, cellMetres, digitsFor, gridRef, parseGridRef } from '../atlas/gridRef';
 import type { GoldenOverview } from '../types';
 import { Empty } from '../components/ui';
 import { useSessionState } from '../useSessionState';
@@ -57,6 +58,14 @@ const CANYON_WIDTH = 3;
 const CANYON_COLOURS: Record<string, string> = { Natural: 'rgba(255, 120, 60, 0.95)', Ruin: 'rgba(220, 90, 255, 0.95)' };
 /** The view's place in the address is rewritten this long after the camera stops. */
 const VIEW_SETTLE_MS = 400;
+/** A reference is given to a cell about this many times smaller than the camera's distance (#11265): 1.6 km at 100 km. */
+const REFERENCE_SHARE = 20;
+/** Going to a reference views its cell from this many times its side, and never nearer than this (km). */
+const GOTO_DISTANCE_PER_CELL = 12;
+const GOTO_NEAREST_KM = 1.5;
+/** A press that moves no farther than this (px) is a click, which copies the reference under it. */
+const CLICK_PIXELS = 4;
+const COPIED_MS = 1500;
 
 // Rasters and JSON are read once a session: switching back and forth reuses them.
 const cache = new Map<string, Promise<unknown>>();
@@ -91,6 +100,12 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
   const [walkedOn, setWalkedOn] = useSessionState('relief-walked', true);
   const [seamMarked, setSeamMarked] = useSessionState('relief-seam-marked', true);
   const [walkedStatus, setWalkedStatus] = useState<WalkedStatus | null>(null);
+  const [gridShown, setGridShown] = useSessionState('relief-grid', true);
+  const [pointer, setPointer] = useState<{ x: number; z: number } | null>(null);
+  const [centre, setCentre] = useState<{ x: number; z: number; km: number } | null>(null);
+  const [target, setTarget] = useState('');
+  const [targetError, setTargetError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<ReliefSceneHandle | null>(null);
 
@@ -256,6 +271,69 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
 
   useEffect(() => scene?.setExaggeration(exaggeration), [scene, exaggeration]);
   useEffect(() => scene?.setSeamMarked(seamMarked), [scene, seamMarked]);
+  useEffect(() => scene?.setGridShown(gridShown), [scene, gridShown]);
+
+  // The grid reference under the pointer and at the view's centre, to the precision the camera's distance suits (#11265);
+  // a click copies the one under the pointer.
+  useEffect(() => {
+    const element = host.current;
+    if (!scene || !element) return;
+    let frame = 0, press: { x: number; y: number } | null = null, copiedTimer = 0;
+    const readCentre = () => {
+      const rect = element.getBoundingClientRect();
+      const ground = scene.pick(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      setCentre(ground ? { ...ground, km: scene.view().km } : null);
+    };
+    const move = (event: PointerEvent) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        setPointer(scene.pick(event.clientX, event.clientY));
+        readCentre();
+      });
+    };
+    const down = (event: PointerEvent) => {
+      press = { x: event.clientX, y: event.clientY };
+    };
+    const up = (event: PointerEvent) => {
+      if (!press || Math.hypot(event.clientX - press.x, event.clientY - press.y) > CLICK_PIXELS) return;
+      const ground = scene.pick(event.clientX, event.clientY);
+      const reference = ground && gridRef(ground.x, ground.z, digitsFor((scene.view().km * 1000) / REFERENCE_SHARE));
+      if (!reference) return;
+      void navigator.clipboard?.writeText(reference);
+      setCopied(reference);
+      window.clearTimeout(copiedTimer);
+      copiedTimer = window.setTimeout(() => setCopied(null), COPIED_MS);
+    };
+    const leave = () => setPointer(null);
+    element.addEventListener('pointermove', move);
+    element.addEventListener('pointerdown', down);
+    element.addEventListener('pointerup', up);
+    element.addEventListener('pointerleave', leave);
+    element.addEventListener('wheel', readCentre, { passive: true });
+    const first = window.setTimeout(readCentre, VIEW_SETTLE_MS);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(copiedTimer);
+      window.clearTimeout(first);
+      element.removeEventListener('pointermove', move);
+      element.removeEventListener('pointerdown', down);
+      element.removeEventListener('pointerup', up);
+      element.removeEventListener('pointerleave', leave);
+      element.removeEventListener('wheel', readCentre);
+    };
+  }, [scene]);
+
+  const goTo = () => {
+    const cell = parseGridRef(target);
+    if (typeof cell === 'string') return setTargetError(cell);
+    setTargetError(null);
+    const { x, z } = cellCentre(cell);
+    scene?.flyTo(x, z, Math.max(GOTO_NEAREST_KM, (cellMetres(cell.digits) * GOTO_DISTANCE_PER_CELL) / 1000));
+    window.setTimeout(() => scene && history.replaceState(null, '', reliefUrl(scene.view())), VIEW_SETTLE_MS);
+  };
+  const digits = digitsFor(((centre?.km ?? scene?.view().km ?? 1000) * 1000) / REFERENCE_SHARE);
+  const pointerRef = pointer ? gridRef(pointer.x, pointer.z, digits) : null;
+  const centreRef = centre ? gridRef(centre.x, centre.z, digits) : null;
 
   // The walked relief near the camera: the game's own ground, so it is drawn over the game's continent only.
   const walkedManifest = relief?.available && relief.manifest?.format === WALKED_FORMAT ? relief.manifest : null;
@@ -396,6 +474,9 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
               {rule.name} switched off changes {rule.off.changedKm2.toLocaleString()} km², by {rule.off.meanChangeMetres} m on average.
             </small>
           ) : null}
+          <label class="toggle">
+            <input type="checkbox" checked={gridShown} onChange={event => setGridShown((event.currentTarget as HTMLInputElement).checked)} /> Grid squares (16 km, then tenths)
+          </label>
           {walkedManifest ? (
             <>
               <label class="toggle">
@@ -428,7 +509,30 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
           ) : null}
           <small>{status}</small>
         </aside>
-        <div class="relief-canvas" ref={host} />
+        <div class="relief-main">
+          <div class="relief-readout">
+            <span>
+              Pointer <code>{pointerRef ?? '-'}</code>
+            </span>
+            <span>
+              Centre <code>{centreRef ?? '-'}</code>
+            </span>
+            <span class="muted">cells of {Math.round(cellMetres(digits)).toLocaleString()} m · click to copy</span>
+            {copied ? <span>Copied {copied}</span> : null}
+            <form
+              class="relief-goto"
+              onSubmit={event => {
+                event.preventDefault();
+                goTo();
+              }}
+            >
+              <input placeholder="5,2-192,325" value={target} onInput={event => setTarget((event.currentTarget as HTMLInputElement).value)} />
+              <button type="submit">Go</button>
+            </form>
+            {targetError ? <span class="warning-text">{targetError}</span> : null}
+          </div>
+          <div class="relief-canvas" ref={host} />
+        </div>
       </div>
     </div>
   );

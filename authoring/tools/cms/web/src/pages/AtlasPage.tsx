@@ -15,6 +15,7 @@ import type {
 } from '../types';
 import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
 import { placeCellOf } from '../atlas/placeKeys';
+import { digitsFor, gridRef } from '../atlas/gridRef';
 import { BASE_MODES, loadContinent, paintContinent, paintWindow, sampleAt, type BaseMode, type ContinentRaster, type Legend } from '../atlas/layers';
 import { Empty, FactList, JsonView } from '../components/ui';
 import { ReviewPanel } from '../components/ReviewControls';
@@ -47,6 +48,7 @@ const DEFAULT_TOGGLES: AtlasToggles = {
   crossings: false,
   walkedRivers: true,
   labels: true,
+  grid: false,
   allCaves: false,
   underground: true,
   undergroundMultiOnly: false,
@@ -58,6 +60,9 @@ const RELIEF_DISTANCE_PER_SPAN = 1;
 /** The atlas canvas's height, less than the window's by its heading (as the first camera assumes). */
 const ATLAS_HEADROOM_PIXELS = 200;
 const ATLAS_LEAST_PIXELS = 600;
+
+/** The readout's grid reference names a cell about this many pixels across (#11265). */
+const ATLAS_REFERENCE_PIXELS = 20;
 
 /** Region tiles kept loaded at once: a view at the detail zoom shows a few; panning keeps the nearest. */
 const MOST_TILES = 48;
@@ -505,6 +510,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
           <Toggle label="Towns" value={toggles.towns} onChange={value => setToggle('towns', value)} />
           <Toggle label="Representative sites" value={toggles.sites} onChange={value => setToggle('sites', value)} />
           <Toggle label="Labels" value={toggles.labels} onChange={value => setToggle('labels', value)} />
+          <Toggle label="Grid squares" value={toggles.grid} onChange={value => setToggle('grid', value)} />
           <h3>Underground plan (#11209)</h3>
           {ugOverview?.available && ugOverview.manifest ? (
             <>
@@ -647,7 +653,8 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
             {hover ? (
               <>
                 <span>
-                  x {Math.round(hover.x)} · z {Math.round(hover.z)}
+                  <code>{gridRef(hover.x, hover.z, digitsFor((camera?.metresPerPixel ?? 1) * ATLAS_REFERENCE_PIXELS)) ?? 'off the grid'}</code> · x {Math.round(hover.x)} · z{' '}
+                  {Math.round(hover.z)}
                 </span>
                 {sample ? (
                   <span>

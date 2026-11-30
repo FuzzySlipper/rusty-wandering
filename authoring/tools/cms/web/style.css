@@ -179,7 +179,14 @@ pre.json { max-height: 480px; font-size: .8rem; }
 .relief .atlas-controls > * { min-width: 0; }
 .relief .atlas-controls select { width: 100%; }
 .relief .atlas-controls small { overflow-wrap: anywhere; }
-.relief-canvas { height: calc(100vh - 150px); min-height: 480px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.relief-canvas { position: relative; height: calc(100vh - 150px); min-height: 480px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.relief-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.relief-label { position: absolute; left: 0; top: 0; padding: 0 4px; border-radius: 3px; background: #101412b0; color: #fff3d6; font: 600 .78rem/1.4 system-ui, sans-serif; white-space: nowrap; }
+.relief-main { display: grid; gap: 8px; min-width: 0; }
+.relief-readout { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; font-size: .9rem; }
+.relief-readout code { font-size: .95rem; }
+.relief-goto { display: flex; gap: 6px; }
+.relief-goto input { width: 9.5em; }
 .cave-3d-canvas { height: min(70vh, 620px); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .influence-rules > div { display: grid; gap: 4px; }
 .influence-rule { display: flex; justify-content: space-between; gap: 8px; text-align: left; min-height: 30px; padding: 4px 9px; }

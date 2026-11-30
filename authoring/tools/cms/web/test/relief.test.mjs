@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RELIEF_OFF_MAP, decodeReliefTile, rasterSpan, renderedRaster, ruleEffect, switchedOff } from '../src/relief/grounds.ts';
+import { GRID_ORIGIN, SQUARE_METRES, cellAt, cellCentre, cellMetres, digitsFor, formatCell, gridRef, parseGridRef } from '../src/atlas/gridRef.ts';
 import { RAISED_COLOUR, LOWERED_COLOUR, UNCHANGED, changeDrapeOf } from '../src/relief/drapes.ts';
 
 // Four pixels: an unchanged highland, a lowered range, a raised basin and an unchanged shore.
@@ -91,4 +92,40 @@ test('a seam wall spanning the raster over each stretch to its neighbours covers
     }
   }
   assert.ok(worstGap <= 1e-3, `the wall leaves a ${worstGap} m gap`);
+});
+
+// Grid references (#11265).
+test('a grid reference names the square and, digit by digit, the cell inside it that holds the point', () => {
+  // The north-west corner of square 0,0 is (-286720, -286720); square 5,2 begins 5 and 2 squares east and south of it.
+  const x = GRID_ORIGIN + 5 * SQUARE_METRES + 0.1925 * SQUARE_METRES, z = GRID_ORIGIN + 2 * SQUARE_METRES + 0.3251 * SQUARE_METRES;
+  assert.equal(gridRef(x, z, 0), '5,2');
+  assert.equal(gridRef(x, z, 1), '5,2-1,3');
+  assert.equal(gridRef(x, z, 2), '5,2-19,32');
+  assert.equal(gridRef(x, z, 3), '5,2-192,325');
+  assert.equal(gridRef(GRID_ORIGIN + 1, GRID_ORIGIN + 70000, 3), '0,4-000,272');
+  // The world's origin is the middle of square 17,17; off the grid there is no reference.
+  assert.equal(gridRef(0, 0, 1), '17,17-5,5');
+  assert.equal(gridRef(GRID_ORIGIN - 1, 0, 1), null);
+});
+
+test('a reference reads back to its cell, whose centre gives the same reference at any precision up to its own', () => {
+  const cell = parseGridRef(' 5,2 - 192,325 ');
+  assert.deepEqual(cell, { column: 5, row: 2, digits: 3, east: 192, south: 325 });
+  const { x, z } = cellCentre(cell);
+  for (let digits = 0; digits <= 3; digits++) assert.equal(gridRef(x, z, digits), formatCell({ ...cellAt(x, z, digits) }));
+  assert.equal(gridRef(x, z, 3), '5,2-192,325');
+  assert.deepEqual(parseGridRef('17,17'), { column: 17, row: 17, digits: 0, east: 0, south: 0 });
+  assert.equal(typeof parseGridRef('35,2'), 'string');
+  assert.equal(typeof parseGridRef('5,2-19,325'), 'string');
+  assert.equal(typeof parseGridRef('x marks the spot'), 'string');
+});
+
+test("a reference's digits follow the size of cell wanted", () => {
+  assert.equal(digitsFor(20_000), 0);
+  assert.equal(digitsFor(16_384), 0);
+  assert.equal(digitsFor(2_000), 1);
+  assert.equal(digitsFor(164), 2);
+  assert.equal(digitsFor(17), 3);
+  assert.equal(digitsFor(1), 4);
+  assert.equal(cellMetres(2), 163.84);
 });

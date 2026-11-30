@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GRID_ORIGIN, SQUARES, SQUARE_METRES } from '../atlas/gridRef';
+import { renderedRaster } from '../relief/grounds';
 
 /**
  * The continent in relief (#11263): a fixed grid displaced in the shader by a float height texture, so switching the
@@ -44,6 +46,15 @@ const WALKED_LEVELS: Array<[number, number]> = [
   [50, 128],
   [Infinity, 64],
 ];
+/** Grid squares are labelled every this many squares as the camera draws away (km): every one when near. */
+const LABEL_STRIDES: Array<[number, number]> = [
+  [300, 1],
+  [700, 5],
+  [Infinity, 0],
+];
+/** A pick marches the ray this many times at most before giving up, then halves its last step this many times. */
+const PICK_STEPS = 400;
+const PICK_REFINES = 12;
 /** The camera must rest this long (ms) before the walked tiles it needs are worked out again. */
 const WALKED_SETTLE_MS = 200;
 
@@ -102,6 +113,12 @@ export interface ReliefSceneHandle {
   /** The walked relief to draw near the camera, or null for the raster alone. */
   setWalked: (source: WalkedSource | null, onStatus?: (status: WalkedStatus) => void) => void;
   setSeamMarked: (marked: boolean) => void;
+  /** The grid references' squares (#11265): lines that grow finer as the camera nears, and the squares' names. */
+  setGridShown: (shown: boolean) => void;
+  /** The ground (world metres) under a point of the page, or null off the ground. */
+  pick: (clientX: number, clientY: number) => { x: number; z: number } | null;
+  /** Look at a point (world metres) from km away. */
+  flyTo: (x: number, z: number, km: number) => void;
   view: () => ReliefView;
   dispose: () => void;
 }
@@ -116,7 +133,25 @@ const commonHead = `
   }`;
 
 const fragmentHead = `
-  uniform sampler2D drapeTex; uniform sampler2D overlayTex; uniform int bands; uniform float normalStep;
+  uniform sampler2D drapeTex; uniform sampler2D overlayTex; uniform int bands; uniform float normalStep; uniform float gridShown;
+  // The grid references' lines (#11265): squares, then each tenth, hundredth and thousandth of one, each drawn a pixel or
+  // so wide where its lines stand far enough apart on screen and fading out before they crowd.
+  vec3 gridLines(vec3 col, vec2 worldMetres) {
+    if (gridShown < 0.5) return col;
+    vec2 g = (worldMetres - ${GRID_ORIGIN.toFixed(1)}) / ${SQUARE_METRES.toFixed(1)};
+    if (g.x < 0.0 || g.y < 0.0 || g.x > ${SQUARES.toFixed(1)} || g.y > ${SQUARES.toFixed(1)}) return col;
+    float scale = 1.0;
+    for (int k = 0; k < 4; k++) {
+      vec2 c = g * scale;
+      vec2 width = max(fwidth(c), vec2(1e-6));
+      vec2 away = abs(fract(c - 0.5) - 0.5) / width;
+      float line = 1.0 - min(min(away.x, away.y) / 1.2, 1.0);
+      float room = 1.0 - smoothstep(0.06, 0.2, max(width.x, width.y));
+      col = mix(col, vec3(1.0, 0.95, 0.82), line * room * (k == 0 ? 0.85 : 0.5));
+      scale *= 10.0;
+    }
+    return col;
+  }
   vec3 heightBands(float h) {
     if (h <= water) return vec3(${SEA_COLOUR.join(', ')});
     float t = clamp(h / ${BANDS_TOP_METRES.toFixed(1)}, 0.0, 1.0);
@@ -134,7 +169,7 @@ const fragmentHead = `
     vec2 world = (worldMetres + radius) / (2.0 * radius);
     vec3 col = bands == 1 ? heightBands(h) : texture2D(drapeTex, world).rgb;
     vec4 over = texture2D(overlayTex, world);
-    return mix(col * light, over.rgb, over.a);
+    return gridLines(mix(col * light, over.rgb, over.a), worldMetres);
   }`;
 
 /** The continent's grid: cut away wherever a walked tile is drawn. */
@@ -288,6 +323,7 @@ interface WalkedTile {
   material: THREE.ShaderMaterial | null;
   failed: boolean;
   pending: boolean;
+  heights: Float32Array | null;
 }
 
 export function mountRelief(container: HTMLElement, radius: number, waterLevel: number, start: ReliefView | null): ReliefSceneHandle {
@@ -337,6 +373,7 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
     rasterTex: { value: blank as THREE.Texture },
     rasterN: { value: 1 },
     seamMarked: { value: 1 },
+    gridShown: { value: 1 },
   };
   const material = new THREE.ShaderMaterial({
     vertexShader: continentVertex,
@@ -446,7 +483,7 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
         const fromCamera = Math.hypot(tile.x * spacingKm - camera.position.x, camera.position.y, tile.z * spacingKm - camera.position.z);
         const segments = WALKED_LEVELS.find(([within]) => fromCamera < within)![1];
         wanted.set(tile.key, segments);
-        if (!tiles.has(tile.key)) tiles.set(tile.key, { key: tile.key, x: tile.x, z: tile.z, texture: null, mesh: null, material: null, failed: false, pending: false });
+        if (!tiles.has(tile.key)) tiles.set(tile.key, { key: tile.key, x: tile.x, z: tile.z, texture: null, mesh: null, material: null, failed: false, pending: false, heights: null });
       }
     }
 
@@ -496,6 +533,7 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
         .then(heights => {
           if (asked !== generation || !tiles.has(key)) return;
           tile.texture = floatTexture(heights, source.side);
+          tile.heights = heights;
           tile.material = new THREE.ShaderMaterial({
             vertexShader: walkedVertex,
             fragmentShader: walkedFragment,
@@ -534,6 +572,83 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
     settleTimer = window.setTimeout(updateWalked, WALKED_SETTLE_MS);
   };
 
+  // ---- the grid squares' names: a label at each square's centre, on the ground ----
+  const labels = document.createElement('div');
+  labels.className = 'relief-labels';
+  container.appendChild(labels);
+  let labelsShown = true;
+  const pool: HTMLSpanElement[] = [];
+  const projected = new THREE.Vector3();
+  function placeLabels() {
+    let used = 0;
+    const distance = camera.position.distanceTo(controls.target);
+    const stride = labelsShown ? LABEL_STRIDES.find(([within]) => distance < within)![1] : 0;
+    const width = renderer.domElement.clientWidth, height = renderer.domElement.clientHeight;
+    if (stride > 0) {
+      for (let row = 0; row < SQUARES; row += stride)
+        for (let column = 0; column < SQUARES; column += stride) {
+          const x = GRID_ORIGIN + (column + 0.5) * SQUARE_METRES, z = GRID_ORIGIN + (row + 0.5) * SQUARE_METRES;
+          if (Math.abs(x) > radius || Math.abs(z) > radius) continue;
+          projected.set(x * KM, groundAt(x, z) * shared.exag.value * KM, z * KM).project(camera);
+          if (projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) continue;
+          const label = pool[used] ?? labels.appendChild(Object.assign(document.createElement('span'), { className: 'relief-label' }));
+          pool[used++] = label;
+          label.textContent = `${column},${row}`;
+          label.style.transform = `translate(${((projected.x + 1) / 2) * width}px, ${((1 - projected.y) / 2) * height}px) translate(-50%, -50%)`;
+          label.style.display = '';
+        }
+    }
+    for (let i = used; i < pool.length; i++) pool[i].style.display = 'none';
+  }
+
+  // ---- what lies under a point of the page: the ray marched down to the ground drawn there ----
+  /** The ground's height (m) as drawn: a walked tile's where one is drawn, else the raster's. */
+  function groundAt(x: number, z: number): number {
+    if (walked) {
+      const tx = Math.floor(x / walked.spacing + 0.5), tz = Math.floor(z / walked.spacing + 0.5);
+      const tile = tiles.get(`${tx}_${tz}`);
+      if (tile?.heights && tile.mesh?.visible) {
+        const step = walked.spacing / (walked.side - 1);
+        const gx = Math.min(Math.max((x - (tx * walked.spacing - walked.spacing / 2)) / step, 0), walked.side - 1);
+        const gz = Math.min(Math.max((z - (tz * walked.spacing - walked.spacing / 2)) / step, 0), walked.side - 1);
+        const ix = Math.min(Math.floor(gx), walked.side - 2), iz = Math.min(Math.floor(gz), walked.side - 2);
+        const fx = gx - ix, fz = gz - iz, at = (c: number, r: number) => Math.max(tile.heights![r * walked!.side + c], waterLevel);
+        return (at(ix, iz) * (1 - fx) + at(ix + 1, iz) * fx) * (1 - fz) + (at(ix, iz + 1) * (1 - fx) + at(ix + 1, iz + 1) * fx) * fz;
+      }
+    }
+    return rasterHeights ? renderedRaster(rasterHeights, rasterPixels, radius, waterLevel, x, z) : waterLevel;
+  }
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  function pick(clientX: number, clientY: number): { x: number; z: number } | null {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    const { origin, direction } = raycaster.ray;
+    const exag = shared.exag.value * KM;
+    const above = (t: number) => origin.y + direction.y * t - groundAt((origin.x + direction.x * t) / KM, (origin.z + direction.z * t) / KM) * exag;
+    let t = 0, previous = 0;
+    for (let i = 0; i < PICK_STEPS; i++) {
+      const gap = above(t);
+      if (gap <= 0) {
+        // Halve back between the last point above the ground and this one below it.
+        let low = previous, high = t;
+        for (let j = 0; j < PICK_REFINES; j++) {
+          const middle = (low + high) / 2;
+          if (above(middle) > 0) low = middle;
+          else high = middle;
+        }
+        const x = (origin.x + direction.x * high) / KM, z = (origin.z + direction.z * high) / KM;
+        return Math.abs(x) <= radius && Math.abs(z) <= radius ? { x, z } : null;
+      }
+      previous = t;
+      // Step by a share of the height above the ground along the ray, never less than 10 m nor more than 20 km.
+      t += Math.min(20, Math.max(0.01, (gap / Math.max(-direction.y, 0.05)) * 0.5));
+      if (direction.y >= 0 && origin.y + direction.y * t > 60) return null;
+    }
+    return null;
+  }
+
   const resize = () => {
     const width = container.clientWidth || 800, height = container.clientHeight || 600;
     renderer.setSize(width, height);
@@ -554,6 +669,7 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
     if (!dirty) return;
     dirty = false;
     renderer.render(scene, camera);
+    placeLabels();
   });
 
   return {
@@ -653,6 +769,20 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
       if (source) updateWalked();
       else reportWalked();
       redraw();
+    },
+    setGridShown(shown) {
+      shared.gridShown.value = shown ? 1 : 0;
+      labelsShown = shown;
+      redraw();
+    },
+    pick,
+    flyTo(x, z, km) {
+      const ground = groundAt(x, z) * shared.exag.value * KM;
+      controls.target.set(x * KM, ground, z * KM);
+      camera.position.set(x * KM - km * 0.35, ground + km * 0.75, z * KM + km * 0.6);
+      controls.update();
+      redraw();
+      scheduleWalked();
     },
     setSeamMarked(marked) {
       shared.seamMarked.value = marked ? 1 : 0;

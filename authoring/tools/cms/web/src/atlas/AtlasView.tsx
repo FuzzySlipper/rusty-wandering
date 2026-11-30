@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
+import { GRID_ORIGIN, SQUARES, SQUARE_METRES } from './gridRef';
 import type {
   CanyonCensus,
   GoldenCaveRow,
@@ -46,6 +47,8 @@ export interface AtlasToggles {
   crossings: boolean;
   walkedRivers: boolean;
   labels: boolean;
+  /** The grid references' squares (#11265), named, with their tenths when close. */
+  grid: boolean;
   allCaves: boolean;
   underground: boolean;
   undergroundMultiOnly: boolean;
@@ -72,6 +75,11 @@ const UNDERGROUND_STYLES = ['ActiveRiver', 'Relict', 'Hypogene', 'Ice'];
 // Hillside, sinkhole, resurgence, cliff (#11209 round 3).
 const MOUTH_KIND_COLOURS = ['#ff8a5c', '#ffd166', '#4de0c9', '#ff5cf0'];
 const PICK_PIXELS = 9;
+/** Grid lines: a square's tenths are drawn once they stand this many pixels apart; names once a square is this wide. */
+const GRID_TENTH_PIXELS = 24;
+const GRID_NAME_PIXELS = 34;
+const GRID_COLOUR = 'rgba(255, 243, 214, 0.55)';
+const GRID_TENTH_COLOUR = 'rgba(255, 243, 214, 0.22)';
 /** The canyon census's cases (#11247): green is sound, red has no way up or out. */
 export const CENSUS_COLOURS: Record<string, string> = {
   'rim-bridge': '#5ce08a',
@@ -436,6 +444,38 @@ export function AtlasView({
           context.fillText(town.name, p.sx + 10, p.sy);
           context.font = '12px system-ui, sans-serif';
         }
+      }
+    }
+    if (toggles.grid) {
+      // The grid references' squares (#11265): each square's edges, its tenths when they have room, and its name.
+      const squarePixels = SQUARE_METRES / c.metresPerPixel;
+      const corner = toScreen(GRID_ORIGIN, GRID_ORIGIN);
+      const tenths = squarePixels / 10 >= GRID_TENTH_PIXELS;
+      const steps = tenths ? SQUARES * 10 : SQUARES;
+      const stepPixels = squarePixels * (SQUARES / steps);
+      const span = SQUARES * squarePixels;
+      for (let k = 0; k <= steps; k++) {
+        const along = k * stepPixels;
+        const square = !tenths || k % 10 === 0;
+        if (corner.sx + along < 0 && corner.sy + along < 0) continue;
+        context.strokeStyle = square ? GRID_COLOUR : GRID_TENTH_COLOUR;
+        context.lineWidth = square ? 1.2 : 1;
+        context.beginPath();
+        context.moveTo(corner.sx + along, Math.max(corner.sy, 0));
+        context.lineTo(corner.sx + along, Math.min(corner.sy + span, height));
+        context.moveTo(Math.max(corner.sx, 0), corner.sy + along);
+        context.lineTo(Math.min(corner.sx + span, width), corner.sy + along);
+        context.stroke();
+      }
+      if (squarePixels >= GRID_NAME_PIXELS) {
+        context.font = '600 12px system-ui, sans-serif';
+        context.fillStyle = 'rgba(255, 243, 214, 0.85)';
+        for (let row = 0; row < SQUARES; row++)
+          for (let column = 0; column < SQUARES; column++) {
+            const x = corner.sx + column * squarePixels + 4, y = corner.sy + row * squarePixels + 14;
+            if (x < -40 || y < -20 || x > width || y > height) continue;
+            context.fillText(`${column},${row}`, x, y);
+          }
       }
     }
     if (selected) {

@@ -150,6 +150,14 @@ look, not the game's, and uses only what the exports already hold.
 - **On top:** the map rivers, the canyons and the ancient tower crowns.
 - **Controls:** vertical exaggeration goes up to 30×, and T swaps the game's design with what it is compared to.
 - **Links:** the address follows the camera (`#relief/X,Z,KM`), so a view can be linked.
+- **Grid references:** the continent is cut into squares, one region tile (16,384 m) each, numbered 0-34 from the
+  west and from the north: `5,2`. A place inside a square adds its position across it as digits, east then south. The
+  digit count sets the precision: `5,2-1,3` is a 1.6 km cell, `5,2-19,32` a 164 m cell, `5,2-192,325` a 16 m cell.
+  - **In the relief view:** the grid is drawn, finer as the camera nears, with the squares named. The reference under
+    the pointer and at the centre is read at a precision that suits the zoom; a click copies it, and "Go" flies to a
+    reference.
+  - **In the atlas:** "Grid squares" draws the squares, and the readout shows the reference.
+  - **In code:** `web/src/atlas/gridRef.ts`.
 - **Walked ground:** near the camera, over the game's continent, the view draws the walked ground from `relief/`. That
   layer comes from its own command, so the regular export stays lean and the layer can be rerun alone:
 
