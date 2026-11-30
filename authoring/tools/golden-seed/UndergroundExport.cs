@@ -688,9 +688,9 @@ internal static class UndergroundExport
     private static readonly (int X, int Z) SteepTile = (-7, -3);
     private const int GoldenSize = MapScale.DefaultContinentalSize;
     // A cell of the regenerated golden world holding two mouths of one system, each into its own box: `golden-seed shared-mouth-cell`
-    // lists candidates when a regeneration moves it.
-    private const long SharedCellX = -638, SharedCellZ = -284;
-    private const string SharedSystemId = "ug:fine:-10:-4:2";
+    // lists candidates when a regeneration moves it (generator 59's valleys, #11271, moved it from (-638, -284) of ug:fine:-10:-4:2).
+    private const long SharedCellX = -700, SharedCellZ = -331;
+    private const string SharedSystemId = "ug:fine:-11:-5:10";
 
     /// <summary>
     /// Landmark cells within a reach of a point (world metres) holding two or more planned mouths of one fine system, each into
