@@ -112,6 +112,10 @@ internal sealed class PartyTravel
         // once more would set the party back to its nearest lattice node, over and over (#9879). Past the water,
         // ashore again, the walk on is refined as any other (R9879-4).
         if (leg < Route.RefinedLegs && Route.RefinedLegs < Route.LegHours.Length && Route.Afloat(Route.RefinedLegs)) return false;
+        // Nor does a route refined all the way to its end (#11270): its last legs are already the region's own, and
+        // refining them again from where the party stands would set it back to the region node behind it, over and over,
+        // within a cell of its destination.
+        if (Route.RefinedLegs >= Route.LegHours.Length) return false;
         if (TravelRouter.RefineHead(cost, Remaining(Route)) is not TravelRoute refined)
         {
             // A tile still building is retried on the next leg; the route is followed meanwhile.

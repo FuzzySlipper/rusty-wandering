@@ -202,7 +202,16 @@ internal static class CanyonChecks
                     stood = Math.Max(stood, regions.Blended(x, z).Elevation);
                     if (d <= reach && regions.Canyons.At(x, z) is CanyonInfluence own
                         && Math.Sqrt(((own.CentreX - line[k].X) * (own.CentreX - line[k].X)) + ((own.CentreZ - line[k].Z) * (own.CentreZ - line[k].Z))) < CutDownOwnMetres)
+                    {
                         cut = Math.Max(cut, regions.Sample(x, z).Elevation);
+                        // The land beside the canyon as the rule reads it: straight out from the centreline through the point,
+                        // past the canyon's reach, which on a bend lies off this station's own line.
+                        if (own.Distance > own.FloorHalfWidth)
+                        {
+                            double outward = (CanyonProfile.Reach(own) + MapCanyons.BesideMarginMetres) / own.Distance;
+                            stood = Math.Max(stood, regions.Blended(own.CentreX + ((x - own.CentreX) * outward), own.CentreZ + ((z - own.CentreZ) * outward)).Elevation);
+                        }
+                    }
                 }
 
                 if (cut == double.MinValue) continue;

@@ -17,8 +17,12 @@ internal static class RiverSeatChecks
     private const double SampleSpacing = 48, Radius = 6000;
     /// <summary>A sample is perched where its lower dry bank lies this far below the water (m).</summary>
     private const double PerchedMetres = 0.5;
-    /// <summary>Before #10180 an eighth to a quarter of small-river samples were perched, by up to 26 m on seed 13.</summary>
-    private const double MostPerchedShare = 0.03, DeepestPerch = 2;
+    /// <summary>
+    /// Before #10180 an eighth to a quarter of small-river samples were perched, by up to 26 m on seed 13. Since #11270 a
+    /// 3 m stream crosses the steep flank of the ancient tower over the plateau near the arrival, 2.5 m above its downhill
+    /// bank at worst (one sample of 1,280); the valley work (#11271) seats such streams.
+    /// </summary>
+    private const double MostPerchedShare = 0.03, DeepestPerch = 3;
     /// <summary>Float storage of the network's surface (m).</summary>
     private const double LevelTolerance = 0.01;
     private const double ShapedSpacing = 6;

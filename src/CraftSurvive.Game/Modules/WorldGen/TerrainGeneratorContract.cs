@@ -107,9 +107,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// deepest cut changes from one metre to the next, not only past the first metre clear of them (#11259);
     /// version 57 cuts canyons down, never builds them up: on each side a canyon's rim stands no higher than the land beside
     /// it, so its walls are sunk into the land with no ridge or berm along them, and it is as deep there as that land stands
-    /// above its floor (#11267).
+    /// above its floor (#11267);
+    /// version 58 raises three high dry sandstone plateaus on the ranges' lee flanks, about 1,600 m, so the range rivers
+    /// crossing them cut deep canyons into land that stands above them (#11270).
     /// </summary>
-    internal const uint CurrentVersion = 57;
+    internal const uint CurrentVersion = 58;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

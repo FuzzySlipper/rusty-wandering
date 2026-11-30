@@ -133,7 +133,13 @@
     { "Name": "The eastern spine's rainy crest", "At": [0.35, -0.05], "Radius": 0.042, "Dryness": -1 },
     { "Name": "The eastern spine's rainy crest, south", "At": [0.31, 0.25], "Radius": 0.042, "Dryness": -1 },
     { "Name": "The southern sierra's rainy crest, west", "At": [0.0, 0.58], "Radius": 0.042, "Dryness": -1 },
-    { "Name": "The southern sierra's rainy crest", "At": [0.18, 0.52], "Radius": 0.042, "Dryness": -1 }
+    { "Name": "The southern sierra's rainy crest", "At": [0.18, 0.52], "Radius": 0.042, "Dryness": -1 },
+    // High dry plateaus on the ranges' lee flanks (#11270, Patch's choice on deeper canyons): level, dry sandstone tablelands
+    // about 1,600 m high, 800-900 m above the dry country, set against a range so the range's rivers must cross them on
+    // their way out and cut canyons as deep as the land stands above them. A free-standing plateau is routed round.
+    { "Name": "The spine's eastern tableland, north", "At": [0.48, -0.35], "Radius": 0.09, "Height": 1600, "Ruggedness": 0.05, "Rock": "Sandstone", "Dryness": 0.3, "Landform": "Plateau" },
+    { "Name": "The spine's eastern tableland, south", "At": [0.48, 0.15], "Radius": 0.09, "Height": 1600, "Ruggedness": 0.05, "Rock": "Sandstone", "Dryness": 0.3, "Landform": "Plateau" },
+    { "Name": "The tableland above the southern gorge", "At": [0.20, 0.30], "Radius": 0.09, "Height": 1600, "Ruggedness": 0.05, "Rock": "Sandstone", "Dryness": 0.3, "Landform": "Plateau" }
   ],
   "Sites": [
     // The towns follow the rivers up from the start's sea port (#9875, Settlements); the neck keeps only its hold.
