@@ -246,6 +246,7 @@ internal static class TowerTiers
             {
                 if (collapsed && s > heapStorey && s < standingFrom) continue;
                 Door(volume, Author, TowerLayout.ShaftCells[shaft], TowerLayout.ShaftDoors[shaft], s);
+                Landing(volume, Author, shaft, s);
             }
 
             Rungs(volume, Author, index, shaft, lo, hi, top == SizeY - 1, Linked(index, TowerLinkKind.Shaft, shaft), bottom, top);
@@ -328,7 +329,8 @@ internal static class TowerTiers
     /// stepping onto its top (<c>PlayerClimb</c>), and a rest is only on the ground (<c>PlayerStamina</c>), so each notch is the
     /// top of the face climbed from the one below: the notches go round the stack's four columns, one column a rest, each
     /// column open from its notch's floor up past the next notch's head. Rests stand a storey apart, 6 m (5 m about a seam),
-    /// within a starting body's bar of stamina; the notch on every fourth rest opens onto the doorway's sill.
+    /// within a starting body's bar of stamina; on every storey with a doorway, that storey's notch reaches its sill by the
+    /// doorway's <see cref="Landing(int)"/>.
     /// </summary>
     private static void Rungs(DungeonVolume volume, Action<int, int, int, int, int, int> author, int tier, int shaft, int lo, int hi,
         bool up, bool down, int bottom, int top)
@@ -373,15 +375,51 @@ internal static class TowerTiers
     /// A shaft's rung stack, box-local cells in the order its notches go round: the first two by the doorway's side of the
     /// well (the second beside the doorway's sill), the last two across the well from it.
     /// </summary>
-    internal static (int X, int Z)[] Chimney(int shaft)
+    internal static (int X, int Z)[] Chimney(int shaft) =>
+        [ShaftLocal(shaft, 4, 4), ShaftLocal(shaft, 5, 4), ShaftLocal(shaft, 5, 5), ShaftLocal(shaft, 4, 5)];
+
+    /// <summary>
+    /// The landing by a shaft's doorway on a storey (#11254), box-local cells: whichever of the rung stack's columns holds
+    /// that storey's notch, a way from it onto the doorway's sill. The column beside the sill steps straight onto it; the
+    /// stack's inner column onto a ledge of two stones along the doorway's wall in the well (<c>Ledge</c>, their tops at the
+    /// storey's floor); its two far columns into a passage cut in the shaft cell's walls behind the stack and round onto the sill
+    /// (<c>Passage</c>, the doorway's height). A collapse keeps doorways only on its heap and its last floors, so without these
+    /// a climber whose notch there stands in the wrong column could not leave the shaft.
+    /// </summary>
+    internal static ((int X, int Z)[] Ledge, (int X, int Z)[] Passage) Landing(int shaft) =>
+        ([ShaftLocal(shaft, 4, 3), ShaftLocal(shaft, 5, 3)],
+         [ShaftLocal(shaft, 4, 6), ShaftLocal(shaft, 5, 6), ShaftLocal(shaft, 6, 6), ShaftLocal(shaft, 6, 5)]);
+
+    /// <summary>
+    /// A box-local cell in a shaft's cell: <paramref name="toward"/> runs to its doorway (5 the well's last, 6 the wall the
+    /// doorway goes through), <paramref name="across"/> along the doorway's wall (the doorway at 3-4).
+    /// </summary>
+    private static (int X, int Z) ShaftLocal(int shaft, int toward, int across)
     {
         (int sx, int sz) = TowerLayout.ShaftCells[shaft];
         (int dx, int dz) = (Math.Sign(TowerLayout.ShaftDoors[shaft].X - sx), Math.Sign(TowerLayout.ShaftDoors[shaft].Z - sz));
-        // In the shaft's cell: "toward" runs to the doorway (5 the well's cell beside it), "across" along the doorway's wall.
-        (int X, int Z) Local(int toward, int across) => dx != 0
+        return dx != 0
             ? ((sx * Cell) + (dx > 0 ? toward : Cell - 1 - toward), (sz * Cell) + across)
             : ((sx * Cell) + across, (sz * Cell) + (dz > 0 ? toward : Cell - 1 - toward));
-        return [Local(4, 4), Local(5, 4), Local(5, 5), Local(4, 5)];
+    }
+
+    /// <summary>Lays a shaft's <see cref="Landing(int)"/> on a storey: the ledge's stones under its floor, the passage cut to the doorway's height.</summary>
+    private static void Landing(DungeonVolume volume, Action<int, int, int, int, int, int> author, int shaft, int storey)
+    {
+        int floor = Walked(storey);
+        ((int X, int Z)[] ledge, (int X, int Z)[] passage) = Landing(shaft);
+        foreach ((int x, int z) in ledge)
+        {
+            author(x, floor - 1, z, x, floor - 1, z);
+            volume.Set(x, floor - 1, z, BlockId.Cobblestone);
+        }
+
+        foreach ((int x, int z) in passage)
+        {
+            author(x, floor - 1, z, x, floor + DoorHeight - 1, z);
+            if (volume.At(x, floor - 1, z) == BlockId.Air) volume.Set(x, floor - 1, z, BlockId.Cobblestone);
+            for (int y = floor; y < floor + DoorHeight; y++) volume.Set(x, y, z, BlockId.Air);
+        }
     }
 
     /// <summary>Every pair of placed sockets that face each other across a cell boundary, as the kit's hand-placed dungeons join them.</summary>

@@ -223,30 +223,11 @@ internal static class TowerChecks
             k = end;
         }
 
-        (int rx, int rz) = ((TowerLayout.Ring[1].X * TowerLayout.Cell) + (TowerLayout.Cell / 2), (TowerLayout.Ring[1].Z * TowerLayout.Cell) + (TowerLayout.Cell / 2));
-        DungeonVolume Stack(int from, int to)
-        {
-            DungeonVolume stacked = new(CavePlacement.BoxChunksX, CavePlacement.BoxChunksY * (to - from + 1), CavePlacement.BoxChunksZ, BlockId.Stone);
-            for (int t = from; t <= to; t++)
-            {
-                TowerTiers.Built b = built[t];
-                for (int z = 0; z < CavePlacement.SizeZ; z++)
-                for (int y = 0; y < size; y++)
-                for (int x = 0; x < CavePlacement.SizeX; x++)
-                {
-                    if (b.Authored[(((z * size) + y) * CavePlacement.SizeX) + x]) stacked.Set(x, y + ((t - from) * size), z, b.Candidate.Walkable.At(x, y, z));
-                }
-            }
-
-            return stacked;
-        }
-
         int climbed = 0;
         (DungeonVolume Volume, DungeonCell Low, DungeonCell High, int From)? sample = null;
         foreach ((int from, int to) in runs)
         {
-            DungeonVolume stacked = Stack(from, to);
-            DungeonCell low = new(rx, TowerTiers.Walked(TowerInteriors.StoreysPerTier - 1), rz), high = new(rx, ((to - from) * size) + TowerTiers.Walked(0), rz);
+            (DungeonVolume stacked, DungeonCell low, DungeonCell high) = Stack(built, from, to);
             bool up = Climb(stacked, low, reach).Contains(high), down = Climb(stacked, high, reach).Contains(low);
             climbed++;
             Check.That(up && down, $"{tower.Id}: tiers {from + 1}-{to - 1} ({string.Join(", ", tower.Tiers.Skip(from + 1).Take(to - from - 1).Select(t => t.State))}) are climbed through, from tier {from} up to tier {to} (up {up}) and back down (down {down})");
@@ -271,11 +252,86 @@ internal static class TowerChecks
                 {
                     unrested.Fill(new DungeonCell(x, middle - 7, z), new DungeonCell(x, middle + 8, z), BlockId.Stone);
                 }
+
+                // And the landings by its doorways over that stretch, which are rests too: the ledges gone, the passages filled.
+                ((int X, int Z)[] ledge, (int X, int Z)[] passage) = TowerTiers.Landing(shaft);
+                foreach ((int x, int z) in ledge) unrested.Fill(new DungeonCell(x, middle - 7, z), new DungeonCell(x, middle + 8, z), BlockId.Air);
+                foreach ((int x, int z) in passage) unrested.Fill(new DungeonCell(x, middle - 7, z), new DungeonCell(x, middle + 8, z), BlockId.Stone);
             }
 
             Check.That(!Climb(blocked, low2, reach).Contains(high2), $"{tower.Id}: shafts blocked partway up choked tier {first + 1} cut the way up");
             Check.That(!Climb(unrested, low2, reach).Contains(high2), $"{tower.Id}: shafts with no rest over a stretch longer than a bar's reach ({reach} m) cut the way up");
         }
+
+        ShaftChange(tower, reach);
+    }
+
+    /// <summary>
+    /// A change of shaft inside a collapsed tier (#11254; generator 60's tower:1, tiers 65-66): the way up comes in by one shaft
+    /// and leaves by the other, so the climber steps out of the first onto the tier's heap through its doorway there and walks
+    /// to the second. A collapse keeps doorways only on its heap and its last standing floors, and the rung stack's notches go
+    /// round its four columns a storey each, so every column must reach the doorway: the pattern is laid on four tiers at four
+    /// heights in the column (the heap storey's notch in each column once), each way round the two shafts.
+    /// </summary>
+    private static void ShaftChange(TowerInterior tower, int reach)
+    {
+        const int Run = 4;
+        int first = Enumerable.Range(1, tower.Tiers.Count - Run - 4).FirstOrDefault(k => tower.Tiers.Skip(k).Take(Run + 3).All(t => t.Role == TowerTierRole.Storeys));
+        if (first == 0)
+        {
+            Check.That(false, $"{tower.Id} has seven storey tiers in a row to lay a shaft change on");
+            return;
+        }
+
+        static TowerTier As(TowerTier t, TowerTierState state, int standing, double fill) =>
+            t with { State = state, FloorsStanding = standing, FillShare = fill, BreachFace = null };
+        static TowerLink Shaft(int upper, int shaft) => new(upper, TowerLinkKind.Shaft, shaft, TowerInteriors.Shafts[shaft].U, TowerInteriors.Shafts[shaft].V);
+        int passed = 0, runs = 0;
+        List<string> failed = [];
+        for (int phase = 0; phase < Run; phase++)
+        for (int other = 0; other < 2; other++)
+        {
+            int k = first + phase, entry = other, exit = 1 - other;
+            TowerTier[] tiers = [.. tower.Tiers];
+            tiers[k] = As(tiers[k], TowerTierState.Intact, TowerInteriors.StoreysPerTier, 0);
+            tiers[k + 1] = As(tiers[k + 1], TowerTierState.Choked, TowerInteriors.StoreysPerTier, 0.26);
+            tiers[k + 2] = As(tiers[k + 2], TowerTierState.Collapsed, 1, 0.22);
+            tiers[k + 3] = As(tiers[k + 3], TowerTierState.Intact, TowerInteriors.StoreysPerTier, 0);
+            TowerInterior laid = tower with
+            {
+                Tiers = tiers,
+                Links = [.. tower.Links.Where(l => l.Upper < k + 1 || l.Upper > k + 3), Shaft(k + 1, exit), Shaft(k + 2, entry), Shaft(k + 3, exit),
+                    new TowerLink(k + 3, TowerLinkKind.Drop, -1, TowerInteriors.StairU, TowerInteriors.StairV)],
+            };
+            TowerTiers.Built[] built = [.. Enumerable.Range(k, Run).Select(i => TowerTiers.Build(laid, i))];
+            (DungeonVolume stacked, DungeonCell low, DungeonCell high) = Stack(built, 0, Run - 1);
+            bool up = Climb(stacked, low, reach).Contains(high), down = Climb(stacked, high, reach).Contains(low);
+            runs++;
+            if (up && down) passed++;
+            else failed.Add($"tiers {k}-{k + 3} in by shaft {entry} out by {exit} (up {up}, down {down})");
+        }
+
+        Check.That(passed == runs, $"{tower.Id}: a change of shaft inside a collapsed tier over a choked one is climbed up and back down, whichever rung column holds the heap's notch ({passed}/{runs}{(failed.Count > 0 ? "; " + string.Join("; ", failed) : "")})");
+    }
+
+    /// <summary>Tiers <paramref name="from"/> to <paramref name="to"/> stacked in one volume, with the ring room's spot on the lowest one's top storey and on the highest one's lowest.</summary>
+    private static (DungeonVolume Stacked, DungeonCell Low, DungeonCell High) Stack(IReadOnlyList<TowerTiers.Built> built, int from, int to)
+    {
+        int size = CavePlacement.SizeY;
+        DungeonVolume stacked = new(CavePlacement.BoxChunksX, CavePlacement.BoxChunksY * (to - from + 1), CavePlacement.BoxChunksZ, BlockId.Stone);
+        for (int t = from; t <= to; t++)
+        {
+            TowerTiers.Built b = built[t];
+            for (int z = 0; z < CavePlacement.SizeZ; z++)
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < CavePlacement.SizeX; x++)
+            {
+                if (b.Authored[(((z * size) + y) * CavePlacement.SizeX) + x]) stacked.Set(x, y + ((t - from) * size), z, b.Candidate.Walkable.At(x, y, z));
+            }
+        }
+
+        (int rx, int rz) = ((TowerLayout.Ring[1].X * TowerLayout.Cell) + (TowerLayout.Cell / 2), (TowerLayout.Ring[1].Z * TowerLayout.Cell) + (TowerLayout.Cell / 2));
+        return (stacked, new DungeonCell(rx, TowerTiers.Walked(TowerInteriors.StoreysPerTier - 1), rz), new DungeonCell(rx, ((to - from) * size) + TowerTiers.Walked(0), rz));
     }
 
     private static DungeonVolume Copy(DungeonVolume volume)
