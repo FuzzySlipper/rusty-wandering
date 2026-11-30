@@ -743,6 +743,14 @@ internal sealed partial class DungeonModule
         }
 
         line($"static collision: {s.Assets.Length} assets ({duplicateAssets} ids given twice or more), {s.Instances.Length} instances ({duplicateInstances} ids given twice or more); within {SpotRadiusCells} m: {(near.Count == 0 ? "none" : string.Join(", ", near.Take(12)))}");
+        // The nearest dressed kit piece anywhere (#11230 R11230-1), so a spot at a kit piece can be found to dump: its feet point
+        // just beside it is given as a spot (x,y,z,heading) for craft.cave.dump.
+        if (s.Instances.Where(i => i.Id >= DungeonKitLook.InstanceBase).Select(i => (i.Id, i.Asset, At: terrain.Frame.ToWorld(i.Transform.Translation)))
+            .OrderBy(k => Vector3.Distance(k.At, feet)).FirstOrDefault() is { Id: > 0 } kit)
+        {
+            line(string.Create(CultureInfo.InvariantCulture,
+                $"nearest kit piece: 0x{kit.Id:X}/0x{kit.Asset:X} at {kit.At.X:F2},{kit.At.Y:F2},{kit.At.Z:F2} ({Vector3.Distance(kit.At, feet):F1} m); spot {kit.At.X:F2},{kit.At.Y:F2},{kit.At.Z:F2},0"));
+        }
         if (duplicateAssets > 0 || duplicateInstances > 0)
         {
             disagree.Add($"the walking session's static collision names {duplicateAssets} asset ids and {duplicateInstances} instance ids more than once (two owners, or two dressed caves' kits, numbered from one base): which geometry the Engine keeps for a shared id is not the product's choice");

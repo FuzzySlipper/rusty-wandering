@@ -24,7 +24,7 @@ internal sealed class DungeonKitLook : IDisposable
     /// the built pieces' and remnants' (PieceColliders), lake ice, deadwood, places and crossings, so no other owner's count
     /// can grow into it; each dressed kit then numbers after what the composition already holds.
     /// </summary>
-    private const ulong AssetBase = 0x8000_0000UL, InstanceBase = 0x8000_0000UL;
+    internal const ulong AssetBase = 0x8000_0000UL, InstanceBase = 0x8000_0000UL;
 
     internal const string ShaderPath = "shaders/kit-stone.wgsl";
 
