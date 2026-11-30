@@ -104,9 +104,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// design's ranges as one network whose ranges blend where they meet, adds range summits and seven ancient tower peaks
     /// standing apart, opens a gorge through the southern sierra, and lets up to twelve buried cities stand (#11255);
     /// version 56 sets a rim-to-rim canyon bridge's abutments back past every deep canyon's walls, where canyons overlap and the
-    /// deepest cut changes from one metre to the next, not only past the first metre clear of them (#11259).
+    /// deepest cut changes from one metre to the next, not only past the first metre clear of them (#11259);
+    /// version 57 cuts canyons down, never builds them up: on each side a canyon's rim stands no higher than the land beside
+    /// it, so its walls are sunk into the land with no ridge or berm along them, and it is as deep there as that land stands
+    /// above its floor (#11267).
     /// </summary>
-    internal const uint CurrentVersion = 56;
+    internal const uint CurrentVersion = 57;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

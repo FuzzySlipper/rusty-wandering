@@ -21,13 +21,15 @@ internal static class CanyonCensus
 
     internal enum Standing { None, Apron, Rim, Wall, Floor }
 
-    /// <summary>Where a point stands against the canyons, and the canyon there.</summary>
-    internal static (Standing Standing, CanyonInfluence? Canyon) Classify(MapCanyons canyons, double x, double z)
+    /// <summary>Where a point stands against the canyons, and the canyon there as the walked ground cuts it (held to the land beside it).</summary>
+    internal static (Standing Standing, CanyonInfluence? Canyon) Classify(MapRegions regions, double x, double z)
     {
-        if (canyons.At(x, z) is not CanyonInfluence canyon) return (Standing.None, null);
+        if (regions.CanyonAt(x, z) is not CanyonInfluence canyon) return (Standing.None, null);
         double wallEnd = CanyonProfile.WallEnd(canyon);
+        // A side of a canyon held low by its land (#11267) may be one climbable ledge: that is its rim, as the crossings read it.
         Standing standing = canyon.Distance <= canyon.FloorHalfWidth ? Standing.Floor
-            : canyon.Distance < wallEnd ? Standing.Wall
+            : canyon.Distance < wallEnd && canyon.Depth > CrossingDistribution.ClimbableCanyonDepthMetres ? Standing.Wall
+            : canyon.Distance < wallEnd ? Standing.Rim
             : canyon.Distance < wallEnd + RimBandMetres ? Standing.Rim
             : Standing.Apron;
         return (standing, canyon);
@@ -49,7 +51,7 @@ internal static class CanyonCensus
         foreach (Settlement settlement in Settlements.For(map))
         {
             TownGround ground = settlement.Ground;
-            (Standing seat, CanyonInfluence? seatCanyon) = Classify(canyons, ground.X, ground.Z);
+            (Standing seat, CanyonInfluence? seatCanyon) = Classify(regions, ground.X, ground.Z);
             Standing worst = Standing.None;
             int floor = 0, wall = 0, cells = 0;
             for (double dz = -TownGround.ReachMetres; dz <= TownGround.ReachMetres; dz += PadStepMetres)
@@ -58,7 +60,7 @@ internal static class CanyonCensus
                 double x = ground.X + dx, z = ground.Z + dz;
                 if (ground.Weight(x, z) <= 0) continue;
                 cells++;
-                Standing here = Classify(canyons, x, z).Standing;
+                Standing here = Classify(regions, x, z).Standing;
                 if (here > worst) worst = here;
                 if (here == Standing.Floor) floor++;
                 if (here == Standing.Wall) wall++;
@@ -75,7 +77,7 @@ internal static class CanyonCensus
 
         foreach (PlacedSite site in FrontierBound.For(map)?.Sites ?? [])
         {
-            (Standing seat, _) = Classify(canyons, site.X, site.Z);
+            (Standing seat, _) = Classify(regions, site.X, site.Z);
             settlements.Add(new JsonObject { ["name"] = site.Name, ["kind"] = site.Kind, ["x"] = Math.Round(site.X), ["z"] = Math.Round(site.Z), ["seat"] = seat.ToString(), ["worst"] = seat.ToString() });
             log($"  site {site.Kind} {site.Name}: {seat}");
         }
@@ -109,8 +111,8 @@ internal static class CanyonCensus
         {
             if (recipe.Crossings.SiteAt(key.Item1, key.Item2) is not CrossingSite site) return;
             double midX = (site.FromX + site.ToX) / 2.0, midZ = (site.FromZ + site.ToZ) / 2.0;
-            (Standing mid, CanyonInfluence? canyon) = Classify(canyons, midX, midZ);
-            Standing near = Classify(canyons, site.FromX, site.FromZ).Standing, far = Classify(canyons, site.ToX, site.ToZ).Standing;
+            (Standing mid, CanyonInfluence? canyon) = Classify(regions, midX, midZ);
+            Standing near = Classify(regions, site.FromX, site.FromZ).Standing, far = Classify(regions, site.ToX, site.ToZ).Standing;
             if (mid == Standing.None && near == Standing.None && far == Standing.None) return;
             found.Add(new JsonObject
             {

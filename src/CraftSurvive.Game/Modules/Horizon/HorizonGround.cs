@@ -108,8 +108,9 @@ internal sealed class HorizonGround : IHeightfieldSampler
 
             MapSample sample = regional ? regions!.Sample(x, z) : map.Sample(x, z);
             if (filtered) sample = Filtered(x, z, sample);
-            // The region ring's samples carry the canyons already; the outer rings cut them in as the walked ground does (#11227).
-            if (!regional && canyons.Any) sample = canyons.Cut(sample, x, z);
+            // The region ring's samples carry the canyons already; the outer rings cut them in as the walked ground does (#11227),
+            // each rim held to the land beside it as this ring has it.
+            if (!regional && canyons.Any) sample = canyons.Cut(sample, x, z, filtered ? FilteredLand : MapLand);
             ground[at] = sample;
             samples.SetHeight(i, j, (float)(Top(sample, now) - Sink(x, z, now)));
         }
@@ -151,9 +152,16 @@ internal sealed class HorizonGround : IHeightfieldSampler
         bool regional = continental && away < RegionReachMetres && regions is not null && regions.Ready(x, z, x, z);
         MapSample sample = regional ? regions!.Sample(x, z) : map.Sample(x, z);
         if (continental && eroded is not null && !regional && away < MidReachMetres) sample = Filtered(x, z, sample);
-        if (!regional && regions?.CanyonsIfBuilt is { Any: true } canyons) sample = canyons.Cut(sample, x, z);
+        if (!regional && regions?.CanyonsIfBuilt is { Any: true } canyons)
+            sample = canyons.Cut(sample, x, z, continental && eroded is not null && away < MidReachMetres ? FilteredLand : MapLand);
         return Top(sample, now) - Sink(x, z, now);
     }
+
+    /// <summary>The map's ground beside a canyon, as an outer ring draws it before canyons; off the map, no land.</summary>
+    private double MapLand(double x, double z) => map.Contains(x, z) ? map.Sample(x, z).Elevation : double.NaN;
+
+    /// <summary>The filtered map's ground beside a canyon, as a mid ring draws it before canyons; off the map, no land.</summary>
+    private double FilteredLand(double x, double z) => map.Contains(x, z) ? Filtered(x, z, map.Sample(x, z)).Elevation : double.NaN;
 
     /// <summary>The map with the erosion filter cut in, colder where it lifts the ground.</summary>
     private MapSample Filtered(double x, double z, MapSample sample)

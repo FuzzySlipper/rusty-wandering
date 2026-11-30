@@ -191,7 +191,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         return new CrossingContext(settlementDistance, BeyondFrontier: false, InNeck: inNeck, OpenSea: false);
     }
 
-    CanyonInfluence? ITerrainColumns.CanyonAt(double x, double z) => regions is null ? null : regions.Canyons.At(x, z);
+    CanyonInfluence? ITerrainColumns.CanyonAt(double x, double z) => regions is null ? null : regions.CanyonAt(x, z);
 
     IReadOnlyList<RiverCrossingCandidate>? ITerrainColumns.RiverCandidatesInCell(long cellX, long cellZ)
     {

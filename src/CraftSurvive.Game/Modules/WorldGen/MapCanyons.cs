@@ -51,8 +51,13 @@ internal static class CanyonSources
     internal static CanyonSourceSetting Of(CanyonSource source) => All[(int)source];
 }
 
-/// <summary>The canyon whose cut reaches a point: how far its centreline is, and its floor, depth, floor half-width, rock and burial cover there.</summary>
-internal readonly record struct CanyonInfluence(double Distance, double Floor, double Depth, double FloorHalfWidth, RockKind Rock, double Cover = 0);
+/// <summary>
+/// The canyon whose cut reaches a point: how far its centreline is, and its floor, depth, floor half-width, rock and burial cover
+/// there, and the centreline's nearest point (<paramref name="CentreX"/>, <paramref name="CentreZ"/>), which says which side of
+/// the canyon the point lies on (<see cref="MapCanyons.Beside"/>).
+/// </summary>
+internal readonly record struct CanyonInfluence(double Distance, double Floor, double Depth, double FloorHalfWidth, RockKind Rock, double Cover = 0,
+    double CentreX = 0, double CentreZ = 0);
 
 /// <summary>
 /// The canyons of a continent (#11227), resolved per point after the region tiles, as the rivers are: the layer the
@@ -61,15 +66,23 @@ internal readonly record struct CanyonInfluence(double Distance, double Floor, d
 /// <para>
 /// Its cross-section (<see cref="CanyonProfile"/>): a level floor about the river, then walls that climb to the rim in
 /// steps of the rock's bedding, each step a near-vertical cliff and a bench; massive rock is one cliff. Beyond the rim
-/// the ground is raised to an apron falling gently away from it, so the plateau runs level to the edge instead of
-/// sloping into the valley the region tiles eroded; where the ground stands higher than the rim, the wall goes on up
-/// into it. Walls are bare stone with no walked noise, so dual contouring meets a clean step.
+/// the valley the region tiles eroded is filled to an apron falling gently away from it, so the land runs level to the edge
+/// instead of sloping into the canyon; where the ground stands higher than the rim, the wall goes on up into it. Walls are
+/// bare stone with no walked noise, so dual contouring meets a clean step.
+/// </para>
+/// <para>
+/// A canyon is cut down, never built up: on each side its rim stands no higher than the land beside it there, the ground
+/// just past its reach on that side (<see cref="Beside"/>). The fill only makes the eroded valley level with that land, so the
+/// canyon is a furrow sunk into the land, with no ridge or berm along it, and it is as deep on each side as that side's land
+/// stands above its floor.
 /// </para>
 /// </summary>
 internal sealed class MapCanyons
 {
     /// <summary>The spatial index's cell, metres.</summary>
     private const double IndexCell = 512;
+    /// <summary>The land beside a canyon is read this far past its reach, clear of its apron.</summary>
+    internal const double BesideMarginMetres = 50;
 
     private readonly IReadOnlyList<Canyon> canyons;
     private readonly Dictionary<long, List<(int Canyon, int Segment)>> index = [];
@@ -117,7 +130,8 @@ internal sealed class MapCanyons
             double t = lengthSquared > 0 ? Math.Clamp((((x - a.X) * dx) + ((z - a.Z) * dz)) / lengthSquared, 0, 1) : 0;
             double distance = Math.Sqrt(Square(x - a.X - (dx * t)) + Square(z - a.Z - (dz * t)));
             CanyonInfluence here = new(distance, a.Floor + ((b.Floor - a.Floor) * t), a.Depth + ((b.Depth - a.Depth) * t),
-                a.FloorHalfWidth + ((b.FloorHalfWidth - a.FloorHalfWidth) * t), t < 0.5 ? a.Rock : b.Rock, a.Cover + ((b.Cover - a.Cover) * t));
+                a.FloorHalfWidth + ((b.FloorHalfWidth - a.FloorHalfWidth) * t), t < 0.5 ? a.Rock : b.Rock, a.Cover + ((b.Cover - a.Cover) * t),
+                a.X + (dx * t), a.Z + (dz * t));
             if (here.Depth <= 0 || distance > CanyonProfile.Reach(here)) continue;
             double level = here.Floor + CanyonProfile.Rise(here, distance);
             if (level >= lowest) continue;
@@ -128,8 +142,38 @@ internal sealed class MapCanyons
         return best;
     }
 
-    /// <summary>A sample with the canyon's cut applied (<see cref="CanyonProfile"/>), or the sample as it was where no canyon reaches.</summary>
-    internal MapSample Cut(MapSample sample, double x, double z) => At(x, z) is CanyonInfluence canyon ? CanyonProfile.Cut(sample, canyon) : sample;
+    /// <summary>
+    /// The canyon at a point with its depth there no more than the land beside it allows (<see cref="Beside"/>), as the ground
+    /// is cut: what anything placed against the walked walls and rims should read.
+    /// </summary>
+    internal CanyonInfluence? At(double x, double z, Func<double, double, double> landAt) =>
+        At(x, z) is CanyonInfluence canyon ? Beside(canyon, x, z, landAt) : null;
+
+    /// <summary>
+    /// A sample with the canyon's cut applied (<see cref="CanyonProfile"/>), its rim held to the land beside it as
+    /// <paramref name="landAt"/> (the reader's own ground, before canyons) has it, or the sample as it was where no canyon reaches.
+    /// </summary>
+    internal MapSample Cut(MapSample sample, double x, double z, Func<double, double, double> landAt) =>
+        At(x, z, landAt) is CanyonInfluence canyon ? CanyonProfile.Cut(sample, canyon) : sample;
+
+    /// <summary>
+    /// A canyon held to the land beside it: on the side of the centreline a point lies on, the canyon's rim stands no higher
+    /// than the ground (as <paramref name="landAt"/> has it, before canyons) <see cref="BesideMarginMetres"/> past the canyon's
+    /// reach, straight out from the centreline through the point. So the cut never raises the ground above the land beside
+    /// it, only levels the eroded valley with it, and a canyon is as deep on each side as its land stands above the floor. A
+    /// ruin canyon loses the depth from its burial fill, so its city's old ground stays where it lay. Points on the floor,
+    /// which has no side, keep the canyon's depth; so does a side whose land lies off the map (<see cref="double.NaN"/>).
+    /// </summary>
+    internal static CanyonInfluence Beside(CanyonInfluence canyon, double x, double z, Func<double, double, double> landAt)
+    {
+        if (canyon.Distance <= canyon.FloorHalfWidth || canyon.Depth <= 0) return canyon;
+        double outward = (CanyonProfile.Reach(canyon) + BesideMarginMetres) / canyon.Distance;
+        double land = landAt(canyon.CentreX + ((x - canyon.CentreX) * outward), canyon.CentreZ + ((z - canyon.CentreZ) * outward));
+        if (double.IsNaN(land)) return canyon;
+        double depth = Math.Clamp(land - canyon.Floor, 0, canyon.Depth);
+        if (depth >= canyon.Depth) return canyon;
+        return canyon with { Depth = depth, Cover = Math.Max(0, canyon.Cover - (canyon.Depth - depth)) };
+    }
 
     private static long Cell(double v) => (long)Math.Floor(v / IndexCell);
     private static long Key(long x, long z) => unchecked((x << 32) ^ (z & 0xFFFF_FFFFL));
@@ -278,7 +322,8 @@ internal static class CanyonProfile
 
     /// <summary>
     /// A sample with a canyon's cut: the ground below the rim follows the profile; beyond it the ground is raised to the
-    /// apron falling from the rim (never lowered), and where it stands above the rim the wall goes on up into it.
+    /// apron falling from the rim (never lowered), and where it stands above the rim the wall goes on up into it. The canyon
+    /// comes held to the land beside it (<see cref="MapCanyons.Beside"/>), so the apron only levels the valley with that land.
     /// Cliffs are bare stone with no walked relief. A bench is no rock of its own (#11246), as the floor is not: its level top
     /// takes the ground its climate gives, and the walked ground's slope rule leaves its lips, steep, bare stone. (The rock
     /// sampled before the cut is the eroded valley side's, steep, and would make every bench stone.) The floor is soil, quiet.

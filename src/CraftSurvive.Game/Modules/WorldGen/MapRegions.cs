@@ -241,12 +241,22 @@ internal sealed class MapRegions
     internal MapSample Sample(double x, double z)
     {
         MapSample blended = Blended(x, z);
-        // A canyon is cut after the tiles and before the river, as the river is drawn after the tiles (#11227).
+        // A canyon is cut after the tiles and before the river, as the river is drawn after the tiles (#11227), its rim held
+        // to the tiles' land beside it, so it is cut down into the land and never built up above it.
         MapCanyons canyons = Canyons;
-        if (canyons.Any) blended = canyons.Cut(blended, x, z);
+        if (canyons.Any) blended = canyons.Cut(blended, x, z, LandBeside);
         // Every tile shapes the network's reaches identically, so the owning tile's share answers for all.
         return Tile(TileAt(x, z)).Rivers.Nearest(x, z) is RiverInfluence river ? WorldMap.Channel(blended, river) : blended;
     }
+
+    /// <summary>
+    /// The canyon at a world position as the walked ground cuts it: its depth there held to the land beside it
+    /// (<see cref="MapCanyons.Beside"/>), so what stands on its rims and walls meets the ground.
+    /// </summary>
+    internal CanyonInfluence? CanyonAt(double x, double z) => Canyons.At(x, z, LandBeside);
+
+    /// <summary>The tiles' ground at a point beside a canyon, before canyons and rivers; off the map, no land.</summary>
+    private double LandBeside(double x, double z) => continent.Contains(x, z) ? Blended(x, z).Elevation : double.NaN;
 
     /// <summary>The tiles' blended geography at a world position, before the network's rivers are drawn over it.</summary>
     internal MapSample Blended(double x, double z)

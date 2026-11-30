@@ -34,6 +34,10 @@ internal static class CanyonChecks
     private const double RemnantBandSlack = 2, RemnantBandRise = 4;
     /// <summary>At least this share of remnant walls and rubble must stand where they belong (a union of cuts can move a spot's ground a little).</summary>
     private const double RemnantShare = 0.9;
+    /// <summary>The cut-down check reads a canyon this far apart along it, across it at this step, and allows this much over the land.</summary>
+    private const double CutDownStationMetres = 250, CutDownStepMetres = 8, CutDownSlack = 0.5;
+    /// <summary>A sample is the station's own canyon's where the cut deciding it is centred this near the station.</summary>
+    private const double CutDownOwnMetres = 60;
 
     internal static void Profile()
     {
@@ -129,6 +133,10 @@ internal static class CanyonChecks
                 if (a.Depth < WalkedDepth) continue;
                 double length = Math.Sqrt(((b.X - a.X) * (b.X - a.X)) + ((b.Z - a.Z) * (b.Z - a.Z)));
                 (double ax, double az) = (-(b.Z - a.Z) / length, (b.X - a.X) / length);
+                // Walk up the side whose land stands higher: each side's rim is held to its own land beside it.
+                double SideDepth(double sx, double sz) => regions.CanyonAt(a.X + (sx * (a.FloorHalfWidth + 1)), a.Z + (sz * (a.FloorHalfWidth + 1)))?.Depth ?? 0;
+                if (SideDepth(-ax, -az) > SideDepth(ax, az)) (ax, az) = (-ax, -az);
+                if (SideDepth(ax, az) < WalkedDepth) continue;
                 double walk = CanyonProfile.WallEnd(new CanyonInfluence(0, a.Floor, a.Depth, a.FloorHalfWidth, a.Rock)) + 2;
                 // ...and where no other canyon's cut (a side canyon, a neighbouring reach) lies lower than this one's across the walk.
                 bool clear = true;
@@ -149,7 +157,7 @@ internal static class CanyonChecks
         Check.That(straight is not null, $"a canyon at least {WalkedDepth} m deep has a straight stretch to walk across");
         if (straight is not { } chosen) return;
         CanyonPoint at = chosen.At;
-        CanyonInfluence here = regions.Canyons.At(at.X, at.Z)!.Value;
+        CanyonInfluence here = regions.CanyonAt(at.X + (chosen.AcrossX * (at.FloorHalfWidth + 1)), at.Z + (chosen.AcrossZ * (at.FloorHalfWidth + 1)))!.Value;
         double wallEnd = CanyonProfile.WallEnd(here);
         double floorGround = recipe.ContinuousHeightAt((long)Math.Floor(at.X + (chosen.AcrossX * (here.FloorHalfWidth - 2))), (long)Math.Floor(at.Z + (chosen.AcrossZ * (here.FloorHalfWidth - 2))));
         Check.That(Math.Abs(floorGround - at.Floor) < FloorTolerance, $"the walked floor stands at the canyon's floor ({floorGround:F1} m on a floor at {at.Floor:F1} m)");
@@ -168,6 +176,44 @@ internal static class CanyonChecks
         Check.That(rimGround - floorGround >= here.Depth * WallDropShare, $"the walked ground climbs {rimGround - floorGround:F0} m of a {here.Depth:F0} m canyon from floor to rim over {wallEnd - here.FloorHalfWidth:F0} m");
         Check.That(steepest >= LeastCliffSlope && wallColumns > 0, $"the walls rise up to {steepest:F1} m between neighbouring walked columns ({wallColumns} wall columns)");
         Console.WriteLine(FormattableString.Invariant($"canyon on reach {chosen.Canyon.Canyon.Reach} at {at.X:F0},{at.Z:F0}: depth {here.Depth:F0} m, floor {floorGround:F1} m, rim {rimGround:F1} m, steepest {steepest:F1} m/m, wall run {wallEnd - here.FloorHalfWidth:F0} m; {checkedPoints} river points on their floors"));
+
+        // Cut down, never built up: across the walked canyon, every station and both sides, the ground its own cut shapes stands no
+        // higher than the highest of the ground that stood there and the land just past the canyon's reach. (Where another
+        // canyon's cut lies lower, that canyon shapes the ground, held to its own land beside it.)
+        int stations = 0, raised = 0;
+        double worstRaise = 0;
+        CanyonPoint[] line = chosen.Canyon.Canyon.Points;
+        double run = CutDownStationMetres;
+        for (int k = 1; k + 1 < line.Length; k++)
+        {
+            run += Math.Sqrt(((line[k].X - line[k - 1].X) * (line[k].X - line[k - 1].X)) + ((line[k].Z - line[k - 1].Z) * (line[k].Z - line[k - 1].Z)));
+            if (run < CutDownStationMetres || line[k].Depth <= 0) continue;
+            run = 0;
+            double dx = line[k + 1].X - line[k - 1].X, dz = line[k + 1].Z - line[k - 1].Z, length = Math.Sqrt((dx * dx) + (dz * dz));
+            if (length <= 0) continue;
+            double reach = CanyonProfile.Reach(line[k]);
+            foreach (int side in (int[])[1, -1])
+            {
+                double nx = -dz / length * side, nz = dx / length * side, stood = double.MinValue, cut = double.MinValue;
+                for (double d = 0; d <= reach + MapCanyons.BesideMarginMetres; d += CutDownStepMetres)
+                {
+                    double x = line[k].X + (nx * d), z = line[k].Z + (nz * d);
+                    if (!map.Contains(x, z)) break;
+                    stood = Math.Max(stood, regions.Blended(x, z).Elevation);
+                    if (d <= reach && regions.Canyons.At(x, z) is CanyonInfluence own
+                        && Math.Sqrt(((own.CentreX - line[k].X) * (own.CentreX - line[k].X)) + ((own.CentreZ - line[k].Z) * (own.CentreZ - line[k].Z))) < CutDownOwnMetres)
+                        cut = Math.Max(cut, regions.Sample(x, z).Elevation);
+                }
+
+                if (cut == double.MinValue) continue;
+                stations++;
+                if (cut > stood + CutDownSlack) raised++;
+                worstRaise = Math.Max(worstRaise, cut - stood);
+            }
+        }
+
+        Check.That(stations > 0 && raised == 0,
+            $"the walked canyon is cut down into its land, never built above it ({raised} of {stations} station sides raised, worst {worstRaise:F1} m above what stood there)");
     }
 
     /// <summary>

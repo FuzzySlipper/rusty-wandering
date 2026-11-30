@@ -210,7 +210,6 @@ internal sealed class CrossingPlacement
         // Across the canyon: its river runs along its floor, so across the river is across the canyon.
         double nx = -candidate.DownZ / downLen;
         double nz = candidate.DownX / downLen;
-        double rim = canyon.Floor + canyon.Depth;
         if (!FindRim(candidate.CentreX, candidate.CentreZ, -nx, -nz, out double nearRun)
             || !FindRim(candidate.CentreX, candidate.CentreZ, nx, nz, out double farRun)
             || nearRun + farRun > CrossingDistribution.CanyonMaximumSpanMetres)
@@ -229,8 +228,8 @@ internal sealed class CrossingPlacement
         (long nearSurface, long nearWater) = columns.WaterAt(nearX, nearZ);
         (long farSurface, long farWater) = columns.WaterAt(farX, farZ);
         if (nearSurface <= nearWater || farSurface <= farWater
-            || Math.Abs(nearSurface - rim) > CrossingDistribution.CanyonRimToleranceMetres
-            || Math.Abs(farSurface - rim) > CrossingDistribution.CanyonRimToleranceMetres
+            || Math.Abs(nearSurface - RimOn(nearX, nearZ, canyon)) > CrossingDistribution.CanyonRimToleranceMetres
+            || Math.Abs(farSurface - RimOn(farX, farZ, canyon)) > CrossingDistribution.CanyonRimToleranceMetres
             || Math.Abs(nearSurface - farSurface) > CrossingDistribution.MaximumBankHeightDifference)
         {
             return null;
@@ -240,6 +239,13 @@ internal sealed class CrossingPlacement
         bool alongX = Math.Abs(farX - nearX) >= Math.Abs(farZ - nearZ);
         return new CrossingSite(cellX, cellZ, nearX, nearZ, farX, farZ, deckY, alongX, CrossingStyle.CanyonBridge, nearSurface, farSurface);
     }
+
+    /// <summary>
+    /// A canyon's rim on the side of it a bank lies: the canyon there as the walked ground cuts it, held to the land beside it on
+    /// that side, so each side has its own rim; the canyon at the river where nothing reaches the bank.
+    /// </summary>
+    private double RimOn(long x, long z, in CanyonInfluence river) =>
+        columns.CanyonAt(x, z) is CanyonInfluence side ? side.Floor + side.Depth : river.Floor + river.Depth;
 
     /// <summary>
     /// How far from a canyon river's point, in one direction, the rim ground starts: the first metre past which no deep canyon's
