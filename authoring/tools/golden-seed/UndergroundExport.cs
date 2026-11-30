@@ -664,9 +664,9 @@ internal static class UndergroundExport
     }
 
     /// <summary>
-    /// Two plan mouths in one landmark cell (#11220 R11220-1): on the golden seed at generator 51 (#11227 regenerated it;
-    /// at 50 it was cell (73, -100) of ug:fine:1:-2:2), cell (260, 418) holds mouths 0 and 1 of ug:fine:4:7:3, opening
-    /// into boxes 2 and 5. Both must be cave-mouth sites of their own (distinct ids, both among the
+    /// Two plan mouths in one landmark cell (#11220 R11220-1): on the golden seed at generator 61, cell (-700, -331) holds
+    /// two mouths of ug:fine:-11:-5:11, opening into boxes 1 and 4. A generator bump can move the plan under the cell;
+    /// `golden-seed shared-mouth-cell -163000 -72600 25000` lists candidates. Both must be cave-mouth sites of their own (distinct ids, both among the
     /// sites the cell's neighbourhood collects) and each must resolve to its own planned box.
     /// </summary>
     internal static bool CheckSharedMouthCell(Action<string> log)
@@ -694,7 +694,7 @@ internal static class UndergroundExport
     // A cell of the regenerated golden world holding two mouths of one system, each into its own box: `golden-seed shared-mouth-cell`
     // lists candidates when a regeneration moves it (generator 59's valleys, #11271, moved it from (-638, -284) of ug:fine:-10:-4:2).
     private const long SharedCellX = -700, SharedCellZ = -331;
-    private const string SharedSystemId = "ug:fine:-11:-5:10";
+    private const string SharedSystemId = "ug:fine:-11:-5:11";
 
     /// <summary>
     /// Landmark cells within a reach of a point (world metres) holding two or more planned mouths of one fine system, each into
