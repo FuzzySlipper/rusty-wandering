@@ -259,6 +259,9 @@ internal sealed class PlayerController : IDisposable
             playerLocal = rebaser.Rebase(terrain.Session, playerGlobal, playerLocal);
         }
 
+        // The spawn is the first place recovery comes back to: left at zero, a spawn that starts a little inside the ground
+        // (its collision not built yet when it was read) was "recovered" to the world's origin, under the land (#11274).
+        lastClearLocal = playerLocal;
         motion = PlayerBody.AtRest(playerLocal);
         climbHeld = false;
         camera.Create(EyePosition(), look, updateCount);
