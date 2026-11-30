@@ -25,6 +25,11 @@ internal sealed class PlannedUnderground
     /// <summary>A system and its boxes as placements, in box order.</summary>
     internal sealed record Placed(UndergroundSystem System, IReadOnlyList<CavePlacement> Boxes);
 
+    /// <summary>A buried ancient tower (#11254) and its tiers as placements, ground floor's first.</summary>
+    internal sealed record PlacedTower(TowerInterior Tower, IReadOnlyList<CavePlacement> Tiers);
+
+    private readonly Lazy<IReadOnlyList<PlacedTower>> towers;
+
     /// <summary>A mouth as the landmark lattice sees it: its system, its index, and where it opens.</summary>
     internal readonly record struct Mouth(string SystemId, int Index, UndergroundMouth Opening);
 
@@ -32,7 +37,12 @@ internal sealed class PlannedUnderground
     {
         planner = new UndergroundPlanner(map, UndergroundPlan.Preset(Level), walkedGround);
         systemReach = UndergroundPlan.ReachMetres(planner.Coarseness) + TendrilMarginMetres;
+        towers = new(() => [.. TowerInteriors.Plan(map, walkedGround)
+            .Select(t => new PlacedTower(t, [.. t.Tiers.Select(tier => CavePlacement.ForTower(t, tier))]))]);
     }
+
+    /// <summary>The world's buried ancient towers (#11254) on the walked ground, planned once, on first asking.</summary>
+    internal IReadOnlyList<PlacedTower> Towers => towers.Value;
 
     /// <summary>The planner the systems come from (debug readouts and the authoring tools).</summary>
     internal UndergroundPlanner Planner => planner;
@@ -60,6 +70,12 @@ internal sealed class PlannedUnderground
             {
                 if (box.BoxTouches(xMin, xMax, zMin, zMax) || box.TendrilTouches(xMin, xMax, zMin, zMax)) found.Add(box);
             }
+        }
+
+        // A buried ancient tower's tiers stand in its column, top to bottom (#11254).
+        foreach (PlacedTower tower in Towers)
+        {
+            if (tower.Tiers[0].BoxTouches(xMin, xMax, zMin, zMax)) found.AddRange(tower.Tiers);
         }
 
         return found;

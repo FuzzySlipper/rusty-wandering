@@ -55,7 +55,7 @@ internal enum TowerLinkKind : byte
     /// <summary>A dead lift shaft, climbed down or up by its maintenance rungs with rest ledges.</summary>
     Shaft,
 
-    /// <summary>A fall down a failed stair well onto the fallen floors below: one way.</summary>
+    /// <summary>A fall down the stair well onto the fallen floors of a collapsed tier below: one way.</summary>
     Drop,
 }
 
@@ -124,6 +124,9 @@ internal sealed record TowerInterior(AncientTowerCrown Crown, ulong Seed, double
 {
     internal string Id => $"tower:{Crown.Index}";
 
+    /// <summary>The ground floor's storey in tier 0 (its walked floor is <see cref="GroundFloorY"/>).</summary>
+    internal int GroundStorey => (int)Math.Round((GroundFloorY - Tiers[0].OriginY - TowerInteriors.StoreyBaseMetres) / TowerInteriors.StoreyMetres);
+
     internal double CentreX => OriginX + (TowerInteriors.ColumnMetres * 0.5);
 
     internal double CentreZ => OriginZ + (TowerInteriors.ColumnMetres * 0.5);
@@ -133,6 +136,52 @@ internal sealed record TowerInterior(AncientTowerCrown Crown, ulong Seed, double
 
     /// <summary>How far the ground floor lies below the land about the mountain.</summary>
     internal double BuriedMetres => LandY - GroundFloorY;
+}
+
+/// <summary>
+/// Where things stand in a tier, on the ruin kit's lattice of 8 m cells (<c>ModuleCanvas.CellSize</c>; a box is 12 by 12 cells
+/// and ten storeys, #11254): the stair core of two cells in the middle, a ring of rooms about it, a lift shaft off the ring
+/// either side, the gate in the ring's outer wall and the cache's vault in the core on the ground floor. Pure numbers, shared
+/// by the plan and the tier's builder.
+/// </summary>
+internal static class TowerLayout
+{
+    /// <summary>A lattice cell's width, in metres (the ruin kit's).</summary>
+    internal const int Cell = 8;
+
+    /// <summary>
+    /// The stair core: a flight on the even storeys (in from the ring cell south of it, out to the one north of it a storey up)
+    /// and one on the odd storeys beside it, turned (in from the north, out to the south). Between tiers, the odd flight's cell
+    /// holds the winding stair from the top storey of the tier below to the lowest of the tier above.
+    /// </summary>
+    internal static readonly (int X, int Z) StairEven = (5, 6), StairOdd = (6, 6);
+
+    /// <summary>The ring of rooms about the core, in order round it.</summary>
+    internal static readonly (int X, int Z)[] Ring = [(4, 5), (5, 5), (6, 5), (7, 5), (7, 6), (7, 7), (6, 7), (5, 7), (4, 7), (4, 6)];
+
+    /// <summary>The ring cells the stairs and shafts open into: a breach's fill never takes them.</summary>
+    internal static readonly (int X, int Z)[] Kept = [(5, 5), (6, 5), (5, 7), (6, 7), (4, 5), (7, 6)];
+
+    /// <summary>The lift shafts' cells, and the ring cell each opens into on every storey.</summary>
+    internal static readonly (int X, int Z)[] ShaftCells = [(3, 5), (8, 6)], ShaftDoors = [(4, 5), (7, 6)];
+
+    /// <summary>The ring cell whose outer wall holds the gate on a face.</summary>
+    internal static (int X, int Z) GateCell(UndergroundFace face) => face switch
+    {
+        UndergroundFace.PosX => (7, 7),
+        UndergroundFace.NegX => (4, 7),
+        UndergroundFace.PosZ => (5, 7),
+        _ => (6, 5),
+    };
+
+    /// <summary>
+    /// The core cell the ground floor's vault (the cache) stands in: the one the stair leaving the ground floor does not take
+    /// (the even flight leaves an even storey, the odd flight an odd one).
+    /// </summary>
+    internal static (int X, int Z) VaultCell(int groundStorey) => groundStorey % 2 == 0 ? StairOdd : StairEven;
+
+    /// <summary>A cell's middle, box-local metres.</summary>
+    internal static (double U, double V) Middle((int X, int Z) cell) => ((cell.X * Cell) + (Cell * 0.5), (cell.Z * Cell) + (Cell * 0.5));
 }
 
 /// <summary>
@@ -162,8 +211,11 @@ internal static class TowerInteriors
     /// <summary>The ruin kit's storey (<c>ModuleCanvas.StoreyHeight</c>): a tier's floors stand this far apart.</summary>
     internal const double StoreyMetres = 6;
 
-    /// <summary>The ruin kit's lowest storey stands this far above its volume's floor (<c>ModularDungeon.BaseY</c>, one 0.5 m voxel).</summary>
-    internal const double StoreyBaseMetres = 0.5;
+    /// <summary>
+    /// The ruin kit's lowest storey is walked this far above its box's floor: its slab stands on the box's solid lowest layer
+    /// (<c>ModularDungeon.BaseY</c>, one 1 m voxel) and is walked on the voxel row over it.
+    /// </summary>
+    internal const double StoreyBaseMetres = 2;
 
     /// <summary>Storeys in a tier: as many as the kit fits in a box (storeys 0 to 9 in a 64 m box).</summary>
     internal const int StoreysPerTier = 10;
@@ -177,11 +229,11 @@ internal static class TowerInteriors
     /// <summary>A tall hall every this many tiers, counted down from the crown.</summary>
     internal const int LobbyEvery = 8;
 
-    /// <summary>The tower's lift shafts, at box-local (U, V): two dead lifts either side of the stair core.</summary>
-    internal static readonly (double U, double V)[] Shafts = [(28, 48), (68, 48)];
+    /// <summary>The tower's lift shafts, at box-local (U, V): two dead lifts either side of the stair core (<see cref="TowerLayout.ShaftCells"/>).</summary>
+    internal static readonly (double U, double V)[] Shafts = [.. TowerLayout.ShaftCells.Select(TowerLayout.Middle)];
 
-    /// <summary>The stair core's well, box-local: the middle of the column.</summary>
-    internal const double StairU = 48, StairV = 48;
+    /// <summary>The stair core's well, box-local: the middle of its two cells (<see cref="TowerLayout.StairEven"/>, <see cref="TowerLayout.StairOdd"/>).</summary>
+    internal const double StairU = 6 * TowerLayout.Cell, StairV = (6 * TowerLayout.Cell) + (TowerLayout.Cell / 2);
 
     /// <summary>The chances a storeys tier is breached, collapsed or choked, at the crown and at the ground floor (between, by depth).</summary>
     private const double BreachedAtTop = 0.15, BreachedAtFoot = 0.35;
@@ -262,8 +314,11 @@ internal static class TowerInteriors
         // The gate faces the mountain's lowest flank, the way an underworld passage would most likely run out (#11260).
         UndergroundFace gateFace = FaceToward(lowX - crown.X, lowZ - crown.Z);
         (int gx, int gz) = PlannedCaves.Outward(gateFace);
-        TowerGate gate = new(centreX + (gx * ColumnMetres * 0.5), groundFloor, centreZ + (gz * ColumnMetres * 0.5), gateFace);
-        TowerCache cache = new(centreX, groundFloor, centreZ, CacheRarity.Highest, CavePlacement.Mix(seed ^ 0xCAC4E));
+        (int gateX, int gateZ) = TowerLayout.GateCell(gateFace);
+        (double gateU, double gateV) = TowerLayout.Middle((gateX, gateZ));
+        TowerGate gate = new(originX + gateU + (gx * TowerLayout.Cell * 0.5), groundFloor, originZ + gateV + (gz * TowerLayout.Cell * 0.5), gateFace);
+        (double cacheU, double cacheV) = TowerLayout.Middle(TowerLayout.VaultCell(storey));
+        TowerCache cache = new(originX + cacheU, groundFloor, originZ + cacheV, CacheRarity.Highest, CavePlacement.Mix(seed ^ 0xCAC4E));
         return new TowerInterior(crown, seed, originX, originZ, summit, land, groundFloor, tiers, links, cache, gate);
     }
 
@@ -323,8 +378,8 @@ internal static class TowerInteriors
                 if (random.NextDouble() >= ShaftJammed) links.Add(new TowerLink(k, TowerLinkKind.Shaft, s, Shafts[s].U, Shafts[s].V));
             }
 
-            // A failed stair well drops onto the fallen floors below.
-            if (!stair && (upper.State == TowerTierState.Collapsed || lower.State == TowerTierState.Collapsed))
+            // A stair well over a collapsed tier drops onto its fallen floors.
+            if (!stair && lower.State == TowerTierState.Collapsed)
             {
                 links.Add(new TowerLink(k, TowerLinkKind.Drop, -1, StairU, StairV));
             }

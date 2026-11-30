@@ -28,6 +28,9 @@ public sealed class DungeonDebugModule : IDebugCommandModule
     [DebugCommand("craft.cave.plan", Description = "Assisted, for the planned-system walk (#11219): status; goto:<mouth> stands the player outside that mouth of the planned system (first moving to its region so it is built); goto:box:<box> stands them on the floor of any of its boxes (#11226, held as craft.cave.resume holds); routes:<box> lists a box's required routes; way:<entry>:<exit> lays the way between two side mouths through its boxes, which craft.cave.steer then follows on held input.")]
     public string CavePlan(string command) => dungeons.Plan(command);
 
+    [DebugCommand("craft.tower", Description = "Assisted, for the buried ancient towers (#11254): status reports each tower and, near one, its tiers asked, ready, admitted and dressed; goto:<tower>[:<tier>] stands the player on the crown's highest storey (or a tier's lowest), ground:<tower> on its ground floor, held as craft.cave.resume holds until the tier is admitted and dressed; free lets go of that hold.")]
+    public string Tower(string command = "status") => dungeons.Tower(command);
+
     [DebugCommand("craft.cave.steer", Description = "Assisted, for a walk on the player's own input (#10889): in turns the view each update toward the chosen cave's way a few metres on (down the tendril, then the main route), out back toward the mouth, off stops; held keys do the walking through the ordinary controller.")]
     public string CaveSteer(string mode) => dungeons.CaveSteer(mode);
 

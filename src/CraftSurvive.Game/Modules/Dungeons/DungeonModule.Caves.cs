@@ -93,6 +93,7 @@ internal sealed partial class DungeonModule
         {
             FollowPlannedSystems();
             AskForPlannedBoxes();
+            AskForTowerTiers();
             ReleaseFarCaves();
             nextCaveSearchStep = step.Step + EntranceSearchIntervalSteps;
         }
@@ -126,6 +127,12 @@ internal sealed partial class DungeonModule
     /// <param name="afresh">Generated now whatever the store or the generator keeps, and not stored (#10924).</param>
     private UnderCave Ask(CavePlacement cave, bool afresh = false)
     {
+        // A buried ancient tower's tier is built from its plan, not generated as a cave (#11254).
+        if (cave.Tower is TowerBox tower)
+        {
+            return AskTower(cave, tower);
+        }
+
         // Every cave is a planned box (#11220): the plan's seed, setting and ports, the same the authoring tools generate it with.
         (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedGeneration(cave);
         seed = seedOverride ?? seed;
@@ -230,7 +237,7 @@ internal sealed partial class DungeonModule
         Vector3 feet = player.WorldFeetPosition;
         foreach (UnderCave cave in underCaves.Values.ToArray())
         {
-            if (Distance(cave.Cave, feet) <= CaveReleaseMetres)
+            if (!FarToRelease(cave.Cave, feet))
             {
                 continue;
             }
@@ -382,6 +389,7 @@ internal sealed partial class DungeonModule
     /// <summary>A cave's name in readouts: its mouth for a landmark cave, its system and box for a planned one.</summary>
     private static string CaveName(CavePlacement cave) => cave.Planned is PlannedBox p
         ? string.Create(CultureInfo.InvariantCulture, $"{p.System.Id} box {p.Box.Index}")
+        : cave.Tower is TowerBox t ? string.Create(CultureInfo.InvariantCulture, $"{t.Tower.Id} tier {t.Tier.Index}")
         : string.Create(CultureInfo.InvariantCulture, $"under the mouth at {cave.Site.X},{cave.Site.Z}");
 
     private Deferral dressingDeferral;

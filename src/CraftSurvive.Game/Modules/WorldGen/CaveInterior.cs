@@ -31,4 +31,10 @@ internal sealed class CaveInterior
     internal float[] Densities { get; }
 
     internal int Index(int i, int j, int k) => (((k * SizeY) + j) * SizeX) + i;
+
+    /// <summary>
+    /// A voxel the interior leaves to the overworld (#11254): a buried ancient tower's tier holds only its own walls, rooms,
+    /// stairs and shafts, and the mountain (or the sky over the summit) stands wherever else its box reaches.
+    /// </summary>
+    internal const ushort PassThrough = ushort.MaxValue;
 }
