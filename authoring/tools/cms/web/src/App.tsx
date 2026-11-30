@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiRequest } from './api';
-import { activeSection, atlasUrl, influencesUrl, listingUrl, parseHash, searchUrl, towersUrl, traversalUrl, undergroundUrl, type Route } from './router';
+import { activeSection, atlasUrl, influencesUrl, listingUrl, parseHash, reliefUrl, searchUrl, towersUrl, traversalUrl, undergroundUrl, type Route } from './router';
 import { useApp } from './state';
 import { Empty } from './components/ui';
 import { OverviewPage } from './pages/OverviewPage';
@@ -13,6 +13,7 @@ import { CavePage, CavesPage } from './pages/CavesPage';
 import { SystemPage, UndergroundPage } from './pages/UndergroundPage';
 import { TraversalPage, TraversalSpotPage } from './pages/TraversalPage';
 import { InfluencesPage } from './pages/InfluencesPage';
+import { ReliefPage } from './pages/ReliefPage';
 import { TowerPage, TowersPage } from './pages/TowersPage';
 
 interface GitStatus {
@@ -42,6 +43,8 @@ function renderRoute(route: Route) {
       return <UndergroundPage />;
     case 'influences':
       return <InfluencesPage />;
+    case 'relief':
+      return <ReliefPage initialView={route.view} />;
     case 'towers':
       return <TowersPage />;
     case 'tower':
@@ -75,7 +78,7 @@ export function App() {
   }, [route.page]);
 
   const section = activeSection(route);
-  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences';
+  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences' || route.page === 'relief';
   return (
     <div class={`shell${atlas ? ' wide' : ''}`}>
       <aside class="sidebar">
@@ -92,6 +95,9 @@ export function App() {
           </a>
           <a href={atlasUrl()} aria-current={section === 'atlas' ? 'page' : undefined}>
             Golden-seed atlas
+          </a>
+          <a href={reliefUrl()} aria-current={section === 'relief' ? 'page' : undefined}>
+            Relief (3D)
           </a>
           <a href={influencesUrl()} aria-current={section === 'influences' ? 'page' : undefined}>
             Terrain influences

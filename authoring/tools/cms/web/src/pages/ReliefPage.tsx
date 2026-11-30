@@ -1,0 +1,353 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { apiRequest } from '../api';
+import { atlasUrl, influencesUrl, reliefUrl } from '../router';
+import type { GoldenOverview } from '../types';
+import { Empty } from '../components/ui';
+import { useSessionState } from '../useSessionState';
+import { CHANGE_FULL_METRES, LOWERED_COLOUR, RAISED_COLOUR, biomeDrape, changeDrape, footprintDrape, rockDrape, type Drape } from '../relief/drapes';
+import type { ReliefLine, ReliefSceneHandle, ReliefView } from '../viewer/ReliefScene';
+
+/** The parts of an influences export (#11227) the relief view reads. */
+interface InfluenceExport {
+  available: boolean;
+  export?: string;
+  exports?: string[];
+  mediaBase?: string;
+  manifest?: {
+    world: { design: string | null; proposal?: boolean; rockKinds: Array<{ name: string; colour: string }> };
+    pixels: number;
+    metresPerPixel: number;
+    base: { elevation: string; biome: string; water: string; rock: string };
+    canyons?: { file?: string };
+    ancientTowers?: Array<{ x: number; z: number; elevation: number }>;
+    rules: Array<{
+      id: string;
+      group: string;
+      name: string;
+      layers: { weight?: string };
+      off?: { layers?: { elevation: string; biome: string }; changedKm2?: number; meanChangeMetres?: number };
+    }>;
+  };
+}
+
+type Ground = 'game' | 'base' | 'off' | 'proposal';
+type DrapeMode = 'biome' | 'height' | 'rock' | 'footprint' | 'rule-effect' | 'proposal-change';
+
+const GAME_EXPORT = 'influences';
+const DEFAULT_EXAGGERATION = 6;
+const MAX_EXAGGERATION = 30;
+const DEFAULT_RULE = 'belt:0';
+const RIVER_COLOUR = 'rgba(120, 200, 255, 0.85)';
+const RIVER_WIDTH = 1.6;
+const CANYON_WIDTH = 3;
+const CANYON_COLOURS: Record<string, string> = { Natural: 'rgba(255, 120, 60, 0.95)', Ruin: 'rgba(220, 90, 255, 0.95)' };
+/** The view's place in the address is rewritten this long after the camera stops. */
+const VIEW_SETTLE_MS = 400;
+
+// Rasters and JSON are read once a session: switching back and forth reuses them.
+const cache = new Map<string, Promise<unknown>>();
+function once<T>(key: string, load: () => Promise<T>): Promise<T> {
+  if (!cache.has(key)) cache.set(key, load().catch(error => (cache.delete(key), Promise.reject(error))));
+  return cache.get(key) as Promise<T>;
+}
+const bytes = (url: string) =>
+  once(url, async () => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${url}: ${response.status}`);
+    return response.arrayBuffer();
+  });
+const floats = async (url: string) => new Float32Array(await bytes(url));
+const octets = async (url: string) => new Uint8Array(await bytes(url));
+const influences = (name: string) => once(`influences:${name}`, () => apiRequest<InfluenceExport>(`/api/golden/influences?export=${encodeURIComponent(name)}`));
+
+export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
+  const [overview, setOverview] = useState<GoldenOverview | null>(null);
+  const [game, setGame] = useState<InfluenceExport | null>(null);
+  const [proposal, setProposal] = useState<InfluenceExport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [ground, setGround] = useSessionState<Ground>('relief-ground', 'game');
+  const [alternative, setAlternative] = useSessionState<'off' | 'proposal'>('relief-alternative', 'off');
+  const [ruleId, setRuleId] = useSessionState('relief-rule', DEFAULT_RULE);
+  const [proposalName, setProposalName] = useSessionState<string | null>('relief-proposal', null);
+  const [drapeMode, setDrapeMode] = useSessionState<DrapeMode>('relief-drape', 'biome');
+  const [exaggeration, setExaggeration] = useSessionState('relief-exaggeration', DEFAULT_EXAGGERATION);
+  const [lines, setLines] = useSessionState('relief-lines', { rivers: true, canyons: true, crowns: true });
+  const [status, setStatus] = useState('');
+  const host = useRef<HTMLDivElement>(null);
+  const [scene, setScene] = useState<ReliefSceneHandle | null>(null);
+
+  useEffect(() => {
+    Promise.all([apiRequest<GoldenOverview>('/api/golden'), influences(GAME_EXPORT)])
+      .then(([found, design]) => {
+        setOverview(found);
+        setGame(design);
+      })
+      .catch(err => setError(err instanceof Error ? err.message : String(err)));
+  }, []);
+
+  const proposals = (game?.exports ?? []).filter(name => name !== GAME_EXPORT);
+  const chosenProposal = proposalName && proposals.includes(proposalName) ? proposalName : (proposals[0] ?? null);
+  useEffect(() => {
+    if (!chosenProposal) return setProposal(null);
+    influences(chosenProposal).then(setProposal).catch(err => setError(err instanceof Error ? err.message : String(err)));
+  }, [chosenProposal]);
+
+  const world = overview?.manifest?.world;
+  const manifest = game?.manifest;
+  const rules = manifest?.rules.filter(rule => rule.off?.layers || rule.layers.weight) ?? [];
+  const rule = rules.find(item => item.id === ruleId) ?? rules[0];
+  // The ground falls back to the game's design when what it asks for is missing.
+  const shown: Ground = ground === 'off' && !rule?.off?.layers ? 'base' : ground === 'proposal' && !proposal?.manifest ? 'base' : ground;
+
+  // three.js loads as its own chunk the first time the view opens.
+  useEffect(() => {
+    if (!world || !host.current) return;
+    let cancelled = false;
+    let mounted: ReliefSceneHandle | null = null;
+    void import('../viewer/ReliefScene')
+      .then(module => {
+        if (cancelled || !host.current) return;
+        mounted = module.mountRelief(host.current, world.radius, world.waterLevel, initialView ?? null);
+        setScene(mounted);
+      })
+      .catch(err => setError(err instanceof Error ? err.message : String(err)));
+    return () => {
+      cancelled = true;
+      mounted?.dispose();
+      setScene(null);
+    };
+  }, [world]);
+
+  // Keep the address on the camera, so a view can be linked or reopened in the atlas.
+  useEffect(() => {
+    const element = host.current;
+    if (!scene || !element) return;
+    let timer = 0;
+    const settle = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => history.replaceState(null, '', reliefUrl(scene.view())), VIEW_SETTLE_MS);
+    };
+    element.addEventListener('pointerup', settle);
+    element.addEventListener('wheel', settle, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      element.removeEventListener('pointerup', settle);
+      element.removeEventListener('wheel', settle);
+    };
+  }, [scene]);
+
+  // The ground, its drape and its lines, as the controls ask.
+  useEffect(() => {
+    if (!scene || !overview?.manifest || !game?.manifest || !world) return;
+    const golden = overview.mediaBase ?? '/media/golden/';
+    const gameBase = game.mediaBase!;
+    const design = shown === 'proposal' ? proposal! : game;
+    const designBase = design.mediaBase!;
+    const designManifest = design.manifest!;
+    const colours = world.biomeColours ?? [];
+    const waterColours = { lake: world.mapColours?.lake ?? '#335f74', river: world.mapColours?.river ?? '#3f7378' };
+    const rockColours = designManifest.world.rockKinds.map(kind => kind.colour);
+    let cancelled = false;
+
+    async function heights(which: Ground): Promise<Float32Array> {
+      if (which === 'game') return floats(`${golden}continent/elevation.f32`);
+      if (which === 'off') return floats(`${gameBase}${rule!.off!.layers!.elevation}`);
+      if (which === 'proposal') return floats(`${proposal!.mediaBase}${proposal!.manifest!.base.elevation}`);
+      return floats(`${gameBase}${game!.manifest!.base.elevation}`);
+    }
+
+    async function drape(): Promise<{ drape: Drape | null; note: string }> {
+      switch (drapeMode) {
+        case 'height':
+          return { drape: null, note: 'Height bands, a contour every 100 m.' };
+        case 'rock':
+          return { drape: rockDrape(await octets(`${designBase}rock.u8`), rockColours), note: 'Rock kinds of the design shown.' };
+        case 'footprint': {
+          const designRule = designManifest.rules.find(item => item.id === rule?.id);
+          if (!designRule?.layers.weight) return { drape: null, note: `${rule?.name ?? 'This rule'} has no footprint here; height bands instead.` };
+          const biome = await octets(`${golden}continent/biome.u8`);
+          return { drape: footprintDrape(await octets(`${designBase}${designRule.layers.weight}`), biome, colours), note: `Where ${designRule.name} acts, in orange.` };
+        }
+        case 'rule-effect': {
+          if (!rule?.off?.layers) return { drape: null, note: `${rule?.name ?? 'This rule'} has no switched-off export; height bands instead.` };
+          const [on, off] = await Promise.all([heights('base'), heights('off')]);
+          return { drape: changeDrape(on, off), note: `What ${rule.name} does: where it raises the ground and where it lowers it.` };
+        }
+        case 'proposal-change': {
+          if (!proposal?.manifest) return { drape: null, note: 'No proposal is exported; height bands instead.' };
+          const [proposed, current] = await Promise.all([heights('proposal'), heights('base')]);
+          return { drape: changeDrape(proposed, current), note: `How ${proposal.export} differs from the game's design.` };
+        }
+        default: {
+          if (shown === 'game') {
+            const [biome, water] = await Promise.all([octets(`${golden}continent/biome.u8`), octets(`${golden}continent/water.u8`)]);
+            return { drape: biomeDrape(biome, water, colours, waterColours), note: 'Biomes, lakes and rivers.' };
+          }
+          if (shown === 'off') return { drape: biomeDrape(await octets(`${gameBase}${rule!.off!.layers!.biome}`), null, colours, waterColours), note: 'Biomes with the rule switched off.' };
+          const [biome, water] = await Promise.all([octets(`${designBase}${designManifest.base.biome}`), octets(`${designBase}${designManifest.base.water}`)]);
+          return { drape: biomeDrape(biome, water, colours, waterColours), note: 'Biomes, lakes and rivers of the design shown.' };
+        }
+      }
+    }
+
+    async function overlay(): Promise<ReliefLine[]> {
+      const drawn: ReliefLine[] = [];
+      // The map rivers are the game's: drawn over the game's own ground only.
+      if (lines.rivers && (shown === 'game' || shown === 'base')) {
+        const rivers = await once('rivers', () => apiRequest<{ reaches: number[][] }>('/api/golden/rivers'));
+        for (const reach of rivers.reaches) {
+          const points: number[] = [];
+          for (let i = 0; i < reach.length; i += 3) points.push(reach[i], reach[i + 1]);
+          drawn.push({ points, colour: RIVER_COLOUR, width: RIVER_WIDTH });
+        }
+      }
+      const canyonFile = designManifest.canyons?.file;
+      if (lines.canyons && canyonFile && shown !== 'off') {
+        const canyons = await once(`${designBase}${canyonFile}`, () =>
+          fetch(`${designBase}${canyonFile}`).then(response => response.json() as Promise<{ canyons: Array<{ source: string; points: Array<[number, number, number]> }> }>),
+        );
+        for (const canyon of canyons.canyons)
+          drawn.push({ points: canyon.points.flatMap(([x, z]) => [x, z]), colour: CANYON_COLOURS[canyon.source] ?? CANYON_COLOURS.Natural, width: CANYON_WIDTH });
+      }
+      return drawn;
+    }
+
+    setStatus('Loading…');
+    Promise.all([heights(shown), drape(), overlay()])
+      .then(([found, draped, drawn]) => {
+        if (cancelled) return;
+        scene.setGround({ heights: found, pixels: Math.round(Math.sqrt(found.length)) });
+        scene.setDrape(draped.drape);
+        scene.setLines(drawn);
+        scene.setCrowns(lines.crowns ? (designManifest.ancientTowers ?? []) : []);
+        const pixels = Math.round(Math.sqrt(found.length));
+        setStatus(`${pixels}² heights, ${Math.round((world.radius * 2) / pixels)} m apart. ${draped.note}`);
+      })
+      .catch(err => !cancelled && setError(err instanceof Error ? err.message : String(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [scene, overview, game, proposal, shown, rule?.id, drapeMode, lines]);
+
+  useEffect(() => scene?.setExaggeration(exaggeration), [scene, exaggeration]);
+
+  // T swaps the game's design with the alternative being compared: the rule switched off, or the proposal.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 't' && event.key !== 'T') return;
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) return;
+      setGround(shown === 'base' || shown === 'game' ? alternative : 'base');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shown, alternative]);
+
+  if (error) return <Empty>{error}</Empty>;
+  if (overview && !overview.available) return <Empty>No golden-seed export yet: run {overview.command}.</Empty>;
+  if (game && !game.available) return <Empty>No influences export yet: run {(game as { command?: string }).command ?? 'golden-seed influences'}.</Empty>;
+
+  const chooseGround = (next: Ground) => {
+    if (next === 'off' || next === 'proposal') setAlternative(next);
+    setGround(next);
+  };
+  const groups = [...new Set(rules.map(item => item.group))];
+  return (
+    <div class="relief">
+      <header class="atlas-heading">
+        <h1>Relief</h1>
+        <p class="muted">
+          The golden seed's continent in 3D, to judge design changes: not the game's look. Drag to orbit, right-drag to pan, wheel to zoom; <kbd>T</kbd> swaps
+          the game's design with what it is compared to. <a href={atlasUrl()}>Back to the atlas</a> · <a href={influencesUrl()}>Terrain influences</a>
+        </p>
+      </header>
+      <div class="atlas-body">
+        <aside class="atlas-controls panel">
+          <label>
+            Ground
+            <select value={shown} onChange={event => chooseGround((event.currentTarget as HTMLSelectElement).value as Ground)}>
+              <option value="game">The game's continent (1024², 538 m)</option>
+              <option value="base">The game's design at the influences' 512²</option>
+              <option value="off">With a rule switched off (512²)</option>
+              <option value="proposal" disabled={!proposals.length}>
+                A proposed design (512²){proposals.length ? '' : ': none exported'}
+              </option>
+            </select>
+          </label>
+          <label>
+            Rule
+            <select value={rule?.id} onChange={event => setRuleId((event.currentTarget as HTMLSelectElement).value)}>
+              {groups.map(group => (
+                <optgroup key={group} label={group}>
+                  {rules
+                    .filter(item => item.group === group)
+                    .map(item => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                        {item.off?.layers ? '' : ' (footprint only)'}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          {proposals.length ? (
+            <label>
+              Proposal
+              <select value={chosenProposal ?? ''} onChange={event => setProposalName((event.currentTarget as HTMLSelectElement).value)}>
+                {proposals.map(name => (
+                  <option key={name} value={name}>
+                    {name.replace(/^influences-/, '')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <small>
+              No proposal exported. <code>golden-seed influences --design FILE</code> writes one beside the game's.
+            </small>
+          )}
+          <label>
+            Drape
+            <select value={drapeMode} onChange={event => setDrapeMode((event.currentTarget as HTMLSelectElement).value as DrapeMode)}>
+              <option value="biome">Biomes</option>
+              <option value="height">Height bands</option>
+              <option value="rock">Rock kinds</option>
+              <option value="footprint">The rule's footprint</option>
+              <option value="rule-effect">The rule's effect (on − off)</option>
+              <option value="proposal-change" disabled={!proposals.length}>
+                The proposal's change (proposal − game)
+              </option>
+            </select>
+          </label>
+          {drapeMode === 'rule-effect' || drapeMode === 'proposal-change' ? (
+            <div class="legend-ramp">
+              <i style={{ background: `linear-gradient(90deg, ${LOWERED_COLOUR}, #464646, ${RAISED_COLOUR})` }} />
+              <span>lowered</span>
+              <span>raised (full at {CHANGE_FULL_METRES} m)</span>
+            </div>
+          ) : null}
+          <label>
+            Vertical exaggeration: {exaggeration}×
+            <input type="range" min={1} max={MAX_EXAGGERATION} step={0.5} value={exaggeration} onInput={event => setExaggeration(Number((event.currentTarget as HTMLInputElement).value))} />
+          </label>
+          <label class="toggle">
+            <input type="checkbox" checked={lines.rivers} onChange={event => setLines({ ...lines, rivers: (event.currentTarget as HTMLInputElement).checked })} /> Map rivers (the game's)
+          </label>
+          <label class="toggle">
+            <input type="checkbox" checked={lines.canyons} onChange={event => setLines({ ...lines, canyons: (event.currentTarget as HTMLInputElement).checked })} /> Canyons (natural orange, ruin violet)
+          </label>
+          <label class="toggle">
+            <input type="checkbox" checked={lines.crowns} onChange={event => setLines({ ...lines, crowns: (event.currentTarget as HTMLInputElement).checked })} /> Ancient tower crowns
+          </label>
+          {rule?.off?.changedKm2 !== undefined ? (
+            <small>
+              {rule.name} switched off changes {rule.off.changedKm2.toLocaleString()} km², by {rule.off.meanChangeMetres} m on average.
+            </small>
+          ) : null}
+          <small>{status}</small>
+        </aside>
+        <div class="relief-canvas" ref={host} />
+      </div>
+    </div>
+  );
+}

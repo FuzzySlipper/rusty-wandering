@@ -176,6 +176,10 @@ pre.json { max-height: 480px; font-size: .8rem; }
 .cave-3d-controls { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 8px; }
 .cave-3d-controls label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: .86rem; }
 .cave-3d-controls input[type="range"] { min-height: 0; width: 140px; accent-color: var(--accent); }
+.relief .atlas-controls > * { min-width: 0; }
+.relief .atlas-controls select { width: 100%; }
+.relief .atlas-controls small { overflow-wrap: anywhere; }
+.relief-canvas { height: calc(100vh - 150px); min-height: 480px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .cave-3d-canvas { height: min(70vh, 620px); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .influence-rules > div { display: grid; gap: 4px; }
 .influence-rule { display: flex; justify-content: space-between; gap: 8px; text-align: left; min-height: 30px; padding: 4px 9px; }

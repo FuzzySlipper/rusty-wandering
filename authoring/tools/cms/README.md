@@ -25,7 +25,9 @@ A page is a component under `web/src/pages/` with a hash route in `web/src/route
 `web/src/App.tsx`. The atlas draws the export on a 2D canvas (`web/src/atlas/`), loading the region tiles about the view once it is close
 enough to show places; the cave pages are `web/src/pages/CavesPage.tsx`, their 3D view `web/src/viewer/CaveScene.ts` (its own chunk, with the
 model viewer's three.js, pinned to an exact version); the 3D view loads three.js as its
-own chunk (`web/src/viewer/`). The atlas's canyon census overlay reads `canyon-census.json` from the export folder, which
+own chunk (`web/src/viewer/`). The relief page (`web/src/pages/ReliefPage.tsx`) reads the export's rasters straight from
+`/media/golden/` and drapes them (`web/src/relief/drapes.ts`) over a grid its scene (`web/src/viewer/ReliefScene.ts`)
+displaces in the shader, so switching the ground swaps one float texture; it needs no server route of its own. The atlas's canyon census overlay reads `canyon-census.json` from the export folder, which
 `golden-seed canyon-census` writes there in a minute without a full export: each crossing and town pad a canyon reaches,
 coloured by where it stands against it. To test against scratch data, pass `--repo`, `--reviews` and `--golden`, and `--exporter` for a scratch build of the
 exporter.

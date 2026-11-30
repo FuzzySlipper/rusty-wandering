@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { apiRequest } from '../api';
-import { atlasUrl, caveUrl, systemUrl, undergroundUrl } from '../router';
+import { atlasUrl, caveUrl, reliefUrl, systemUrl, undergroundUrl } from '../router';
 import type {
   CanyonCensus,
   GoldenCaveRow,
@@ -52,6 +52,12 @@ const DEFAULT_TOGGLES: AtlasToggles = {
   undergroundMultiOnly: false,
   undergroundMouths: true,
 };
+
+/** The relief view (#11263) opens this many times the atlas view's height away, so it frames about what the atlas showed. */
+const RELIEF_DISTANCE_PER_SPAN = 1;
+/** The atlas canvas's height, less than the window's by its heading (as the first camera assumes). */
+const ATLAS_HEADROOM_PIXELS = 200;
+const ATLAS_LEAST_PIXELS = 600;
 
 /** Region tiles kept loaded at once: a view at the detail zoom shows a few; panning keeps the nearest. */
 const MOST_TILES = 48;
@@ -417,6 +423,14 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
             {world.generatorVersion} · fingerprint <code>{world.fingerprint}</code> · exported {manifest.exportedAt} from{' '}
             <code>{manifest.source.commit.slice(0, 10)}</code>
             {manifest.source.dirty ? ' (with uncommitted changes)' : ''}
+            {camera ? (
+              <>
+                {' · '}
+                <a href={reliefUrl({ x: camera.x, z: camera.z, km: (camera.metresPerPixel * Math.max(ATLAS_LEAST_PIXELS, window.innerHeight - ATLAS_HEADROOM_PIXELS) * RELIEF_DISTANCE_PER_SPAN) / 1000 })}>
+                  This view in 3D relief
+                </a>
+              </>
+            ) : null}
           </p>
           {drift?.generatorCommitsSince ? (
             <p class="warning">

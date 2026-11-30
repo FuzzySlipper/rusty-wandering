@@ -68,6 +68,8 @@ runs it as a den-serve service). It reads files in place and writes nothing in g
 - **Marks, ratings and notes** on any record or atlas element, kept in `authoring/assets/cms/reviews.sqlite3`. A
   rating goes stale when the record's files change.
 - **Golden-seed atlas**: the export below, in layers.
+- **Relief (3D)**: the continent in relief from the same export, for judging design changes (its own look, not the
+  game's). See [Relief](#relief) below.
 - **Traversal spots**: where a live cave walk stalled (`authoring/assets/traversal-spots/`, written by
   `node scripts/live.mjs cavewalk`; see `scripts/README.md`): each spot's report and its 17 m cube in 3D.
 
@@ -135,6 +137,20 @@ it is adopted. Canyons have a source each, natural and ruin, each with its own s
 canyons apart, natural in yellow to red and ruin in pale blue to violet, with a census by region for natural canyons and
 by buried city for ruin canyons, each city ringed and listed with its depth and cover. It also shows canyon country,
 which of the natural rule's conditions each place meets. A design pins a buried city with a site of kind `BuriedCity`.
+
+### Relief
+
+The CMS's relief view (`#relief`, or "This view in 3D relief" on the atlas) shows the continent in 3D. It has its own
+look, not the game's, and uses only what the exports already hold.
+
+- **Ground:** the export's continent raster (1024²), the influences export's design (512²), the same with any rule
+  switched off, or a proposed design (`influences-NAME`).
+- **Drapes:** biomes, height bands, rock kinds, a rule's footprint, a rule's effect, or a proposal's change against the
+  game's design.
+- **On top:** the map rivers, the canyons and the ancient tower crowns.
+- **Controls:** vertical exaggeration goes up to 30×, and T swaps the game's design with what it is compared to.
+- **Links:** the address follows the camera (`#relief/X,Z,KM`), so a view can be linked.
+- **Not yet shown:** walked-detail ground between the town windows; the export has none.
 
 ### Buried ancient towers
 

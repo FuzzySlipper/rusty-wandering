@@ -5,6 +5,7 @@ export type Route =
   | { page: 'provenance' }
   | { page: 'search'; term: string }
   | { page: 'atlas'; ref?: string }
+  | { page: 'relief'; view?: { x: number; z: number; km: number } }
   | { page: 'caves' }
   | { page: 'cave'; id: string }
   | { page: 'underground' }
@@ -26,6 +27,9 @@ export const undergroundUrl = (): string => '#underground';
 export const traversalUrl = (name?: string): string => (name ? `#traversal/${encode(name)}` : '#traversal');
 export const towersUrl = (index?: number): string => (index === undefined ? '#towers' : `#towers/${index}`);
 export const influencesUrl = (): string => '#influences';
+/** The relief view (#11263), looking at x, z (world metres) from km away. */
+export const reliefUrl = (view?: { x: number; z: number; km: number }): string =>
+  view ? `#relief/${Math.round(view.x)},${Math.round(view.z)},${Math.round(view.km)}` : '#relief';
 export const systemUrl = (level: string, id: string): string => `#system/${encode(level)}/${encode(id)}`;
 
 export function parseHash(hash: string): Route {
@@ -53,6 +57,10 @@ export function parseHash(hash: string): Route {
       return tail ? { page: 'spot', name: tail } : { page: 'traversal' };
     case 'influences':
       return { page: 'influences' };
+    case 'relief': {
+      const [x, z, km] = tail.split(',').map(Number);
+      return { page: 'relief', view: [x, z, km].every(Number.isFinite) && km > 0 ? { x, z, km } : undefined };
+    }
     case 'towers':
       return tail ? { page: 'tower', index: Number(tail) } : { page: 'towers' };
     case 'system': {
