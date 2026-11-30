@@ -115,9 +115,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// rock giving way along big rivers, and snowmelt floods cut harder below cold country (#11271);
     /// version 60 lets caves meet canyons: a canyon within reach whose floor lies lower is a planned system's base level, its
     /// levels stepping down to it with the spring on its floor; boxes near a canyon are read every 8 m and stop short of its
-    /// wall, and a level's mouth that comes out on the wall is a cliff mouth, its passage carved through the rim (#11249).
+    /// wall, and a level's mouth that comes out on the wall is a cliff mouth, its passage carved through the rim (#11249);
+    /// version 61 gives more of the land's rain back to the air, so rain carries further inland: a continent's interior is a
+    /// mix of forest, grass and dry basins rather than desert, while the country behind a range stays dry (#11274).
     /// </summary>
-    internal const uint CurrentVersion = 60;
+    internal const uint CurrentVersion = 61;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

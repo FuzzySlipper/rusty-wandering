@@ -6,6 +6,9 @@ namespace CraftSurvive.Game.Tests;
 
 internal static class RegionalTerrainChecks
 {
+    /// <summary>Relief clamped at the local limit lands a rounding step past it (12.000000000000014 m on seed 1 since #11274).</summary>
+    private const double ClampRounding = 1e-9;
+
     internal static void Run()
     {
         MapSample[] families = [new(20, 0.7, 0.1, 0.6, 0.5, 0), new(20, 0.6, 0.6, 0.6, 0.5, 0), new(20, 0.1, 0.5, 0.6, 0.5, 0)];
@@ -63,7 +66,7 @@ internal static class RegionalTerrainChecks
                 MapSample sample = map.Sample(x, z);
                 double height = recipe.ContinuousHeightAt(x, z);
                 checksum += height;
-                Check.That(Math.Abs(height - sample.Elevation) <= WorldMap.LocalReliefLimit
+                Check.That(Math.Abs(height - sample.Elevation) <= WorldMap.LocalReliefLimit + ClampRounding
                     || sample.Elevation + WorldMap.LocalReliefLimit < GenerationConstants.MinimumTerrainHeight, "generated local patch stays anchored to erosion map");
                 if (sample.Detail == 0 || sample.Protection == 1)
                     Check.That(height == sample.Elevation, "actual protected and drained terrain is unchanged");

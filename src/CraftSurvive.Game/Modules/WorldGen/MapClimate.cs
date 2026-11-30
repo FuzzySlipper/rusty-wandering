@@ -19,7 +19,12 @@ internal sealed class MapClimate
     private const double SeaRecharge = 0.35;
     private const double PlainRainPerKilometre = 0.07;
     private const double OrographicRain = 4.0;
-    private const double Recycling = 0.25;
+    /// <summary>
+    /// The share of the rain land gives back to the air, so rain carries on inland past the first wet country. At a quarter,
+    /// a continent's heart ended desert well beyond any rain shadow; at 0.45 its interior is a mix of forest, grass and dry
+    /// basins, while the country behind a range stays dry (#11274, Patch 2026-11-30).
+    /// </summary>
+    private const double Recycling = 0.45;
     private const double MarchStep = 0.5;
     /// <summary>Rain is spread over a few hundred metres, so environments form regions rather than speckle.</summary>
     private const double RainSpread = 200;
