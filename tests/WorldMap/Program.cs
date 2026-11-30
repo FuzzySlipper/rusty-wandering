@@ -166,6 +166,7 @@ Check.Section("design areas' rock and dryness on a continent", InfluenceChecks.C
 Check.Section("the range network and its peaks", PeakChecks.Design);
 Check.Section("ancient tower peaks on the golden continent", PeakChecks.Continent);
 Check.Section("buried ancient tower interiors", TowerChecks.Rules);
+Check.Section("grid references", GridReferenceChecks.Run);
 Check.Section("buried ancient tower interiors on the golden continent", TowerChecks.Continent);
 Check.Section("buried ancient tower tiers built from the ruin kit", TowerChecks.Tiers);
 Check.Section("canyon profile", CanyonChecks.Profile);

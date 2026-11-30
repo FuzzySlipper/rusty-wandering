@@ -597,6 +597,18 @@ internal sealed class PlayerController : IDisposable
         return entityWorld.Get(playerEntity, RuntimeComponent);
     }
 
+    /// <summary>Moves the live player onto the ground of a column, if a standing body fits there (#11266, a grid reference's cell).</summary>
+    internal PlayerRuntimeComponent? TeleportToGround(double x, double z)
+    {
+        EnsureStarted();
+        if (landscapeSpace is not null) ReturnFromSeparateSpace();
+        PlayerWorldPosition onGround = StandingAt(x, terrain.GroundAt(x, z), z);
+        if (!Fits(onGround)) return null;
+        away = null;
+        Place(onGround);
+        return entityWorld.Get(playerEntity, RuntimeComponent);
+    }
+
     /// <summary>
     /// Moves the live player exactly where asked if a standing body fits there, and nowhere otherwise (no fall back to the
     /// column's ground): for walks through caves under the world (#10889), whose ground far above is not where they are.

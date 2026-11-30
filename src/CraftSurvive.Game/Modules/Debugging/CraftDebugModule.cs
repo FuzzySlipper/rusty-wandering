@@ -44,6 +44,41 @@ public sealed class CraftDebugModule : IDebugCommandModule
             ? FormattableString.Invariant($"player={state.X:F3},{state.Y:F3},{state.Z:F3}")
             : FormattableString.Invariant($"refused: a standing body fits neither at {x:F3},{y:F3},{z:F3} nor on the ground below it");
 
+    private GridReference Grid => GridReference.For(terrain.Recipe.Configuration);
+
+    [DebugCommand("craft.player.where", Description = "The player's grid reference (#11266: 16 km squares numbered from the north-west, then east,south digits, 5,2-192,325 a 16 m cell) and world position.")]
+    public string Where()
+    {
+        System.Numerics.Vector3 feet = player.WorldFeetPosition;
+        return FormattableString.Invariant(
+            $"grid={Grid.Reference(feet.X, feet.Z, GridReference.ReadoutDigits) ?? "off-grid"} feet={feet.X:F2},{feet.Y:F2},{feet.Z:F2}");
+    }
+
+    [DebugCommand("craft.player.goto", Description = "Assisted (#11266): stands the live player on the ground at the middle of a grid reference's cell (5,2 or 5,2-192,325).")]
+    public string GoTo(string reference)
+    {
+        GridReference grid = Grid;
+        if (!grid.TryParse(reference, out GridCell cell, out string error)) return $"refused: {error}";
+        (double x, double z) = grid.Centre(cell);
+        if (player.Bound?.Invoke(x, z) is { } side && side != BoundSide.Open)
+            return FormattableString.Invariant($"refused: {GridReference.Format(cell)} lies past the world's bounds ({side})");
+        return player.TeleportToGround(x, z) is PlayerRuntimeComponent state
+            ? FormattableString.Invariant($"grid={GridReference.Format(cell)} player={state.X:F3},{state.Y:F3},{state.Z:F3}")
+            : FormattableString.Invariant($"refused: a standing body does not fit on the ground at {GridReference.Format(cell)} ({x:F1},{z:F1})");
+    }
+
+    [DebugCommand("craft.grid.ref", Description = "A world point's grid reference (#11266) at a number of digits (0 the 16 km square, 3 a 16 m cell, at most 4).")]
+    public string GridRef(double x, double z, int digits) =>
+        digits is < 0 or > GridReference.MostDigits ? $"refused: digits run 0 to {GridReference.MostDigits}"
+        : Grid.Reference(x, z, digits) is string reference ? FormattableString.Invariant($"grid={reference} cell={GridReference.CellMetres(digits):F2}m")
+        : "refused: off the grid";
+
+    [DebugCommand("craft.grid.at", Description = "A grid reference's cell (#11266): its middle in world metres and its side.")]
+    public string GridAt(string reference) =>
+        Grid.TryParse(reference, out GridCell cell, out string error)
+            ? FormattableString.Invariant($"grid={GridReference.Format(cell)} centre={Grid.Centre(cell).X:F2},{Grid.Centre(cell).Z:F2} cell={GridReference.CellMetres(cell.Digits):F2}m")
+            : $"refused: {error}";
+
     [DebugCommand("craft.player.look", Description = "Assisted: turns the live view by degrees of yaw and pitch through the player's own look rules, for aimed captures.")]
     public string LookBy(double yawDegrees, double pitchDegrees)
     {

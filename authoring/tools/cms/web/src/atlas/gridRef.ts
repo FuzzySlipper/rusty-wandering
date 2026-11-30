@@ -6,6 +6,9 @@
  * as a decimal fraction, east then south, the number of digits giving the precision (as a military grid reference does):
  * `5,2-1,3` is a 1.6 km cell, `5,2-19,32` a 164 m cell, `5,2-192,325` a 16 m cell. A reference names the cell that holds
  * the point (digits are cut, not rounded), so a shorter reference is the cell around a longer one's.
+ *
+ * The game's debug tools name places the same way (src/CraftSurvive.Game/Modules/WorldGen/GridReference.cs, #11266), which
+ * derives its squares from the world's size; the constants here are the default 551 km continent's, the golden seed's.
  */
 
 /** A square's side: one region tile (MapRegions.TileSpacing). */
