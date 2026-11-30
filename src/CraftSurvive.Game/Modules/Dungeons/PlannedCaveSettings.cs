@@ -58,11 +58,9 @@ internal static class PlannedCaveSettings
         {
             UndergroundLink l = system.Links[i];
             UndergroundBox a = system.Boxes[l.FromBox], b = system.Boxes[l.ToBox];
-            bool vertical = l.Kind == UndergroundLinkKind.Shaft;
-            float va = vertical ? l.FaceV : l.WorldY - (float)a.OriginY;
-            float vb = vertical ? l.FaceV : l.WorldY - (float)b.OriginY;
-            ports[l.FromBox].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)l.FromFace, l.FaceU, va, l.RadiusMetres, l.WaterLevelWorldY - (float)a.OriginY, l.SeamSeed, LinkLabel(i, l.FromBox, l.ToBox)));
-            ports[l.ToBox].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)l.ToFace, l.FaceU, vb, l.RadiusMetres, l.WaterLevelWorldY - (float)b.OriginY, l.SeamSeed, LinkLabel(i, l.ToBox, l.FromBox)));
+            (float ua, float va, float ub, float vb) = l.Local(a, b);
+            ports[l.FromBox].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)l.FromFace, ua, va, l.RadiusMetres, l.WaterLevelWorldY - (float)a.OriginY, l.SeamSeed, LinkLabel(i, l.FromBox, l.ToBox)));
+            ports[l.ToBox].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)l.ToFace, ub, vb, l.RadiusMetres, l.WaterLevelWorldY - (float)b.OriginY, l.SeamSeed, LinkLabel(i, l.ToBox, l.FromBox)));
         }
 
         for (int i = 0; i < system.Mouths.Count; i++)

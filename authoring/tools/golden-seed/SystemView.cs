@@ -56,9 +56,8 @@ internal static class SystemView
         {
             UndergroundLink l = system.Links[i];
             bool vertical = l.Kind == UndergroundLinkKind.Shaft;
-            float localVA = vertical ? l.FaceV : l.WorldY - (float)boxes[l.FromBox].OriginY;
-            float localVB = vertical ? l.FaceV : l.WorldY - (float)boxes[l.ToBox].OriginY;
-            links.Add(new PlannedLink(i, l.FromBox, l.ToBox, (KarstCave.BoxFace)l.FromFace, (KarstCave.BoxFace)l.ToFace, l.FaceU, localVA, localVB,
+            (float localUA, float localVA, float localUB, float localVB) = l.Local(system.Boxes[l.FromBox], system.Boxes[l.ToBox]);
+            links.Add(new PlannedLink(i, l.FromBox, l.ToBox, (KarstCave.BoxFace)l.FromFace, (KarstCave.BoxFace)l.ToFace, localUA, localUB, localVA, localVB,
                 l.WorldX, l.WorldY, l.WorldZ, l.RadiusMetres, l.WaterLevelWorldY, l.Kind.ToString(), vertical));
         }
 
@@ -568,7 +567,7 @@ internal static class SystemView
             if ((du * du) + (dv * dv) > r * r) continue;
             samples++;
             Vector3 pA = SeamPoint(link.FromFace, boxA.Box, link.FaceU + du, link.LocalVA + dv);
-            Vector3 pB = SeamPoint(link.ToFace, boxB.Box, link.FaceU + du, link.LocalVB + dv);
+            Vector3 pB = SeamPoint(link.ToFace, boxB.Box, link.FaceUB + du, link.LocalVB + dv);
             bool a = shapeA(pA) >= 0f;
             bool b = shapeB(pB) >= 0f;
             if (a) openA++;
@@ -780,7 +779,26 @@ internal static class SystemView
         internal sealed record Box(int Index, int MetreX, int MetreY, int MetreZ, int X, int Y, int Z, bool[] Open, float[] Clearance);
 
         internal List<Box> Boxes { get; } = [];
-        private readonly Dictionary<(int, int, int), int> byLattice = [];
+        // Each box under every lattice cell it overlaps: a level moved up to a canyon's wall (#11249) stands off the lattice.
+        private readonly Dictionary<(int, int, int), List<int>> byLattice = [];
+        private readonly List<(int X, int Y, int Z)> boxMetres = [];
+        private int sizeMetresX, sizeMetresY, sizeMetresZ;
+
+        /// <summary>The box (its place in <see cref="Boxes"/>) holding a point in system metres, or -1.</summary>
+        private int OwnerAt(double x, double y, double z)
+        {
+            if (!byLattice.TryGetValue(((int)Math.Floor(x / sizeMetresX), (int)Math.Floor(y / sizeMetresY), (int)Math.Floor(z / sizeMetresZ)), out List<int>? near)) return -1;
+            foreach (int i in near)
+            {
+                (int mx, int my, int mz) = boxMetres[i];
+                if (x >= mx && x < mx + sizeMetresX && y >= my && y < my + sizeMetresY && z >= mz && z < mz + sizeMetresZ) return i;
+            }
+
+            return -1;
+        }
+
+        /// <summary>The box holding a sample, given in samples across the system.</summary>
+        private int OwnerOfSample(int sx, int sy, int sz) => OwnerAt((sx + 0.5) * Step, (sy + 0.5) * Step, (sz + 0.5) * Step);
         private int cellsX, cellsY, cellsZ;
 
         internal static FineGrid Build(List<(PlannedBox Box, Func<Vector3, float> Shape)> boxes, double minX, double minY, double minZ, float step)
@@ -803,7 +821,15 @@ internal static class SystemView
 
                 (int mx, int my, int mz) = ((int)Math.Round(b.OriginX - minX), (int)Math.Round(b.OriginY - minY), (int)Math.Round(b.OriginZ - minZ));
                 offsets.Add((mx, my, mz));
-                grid.byLattice[(FloorDiv(mx, (int)b.SizeX), FloorDiv(my, (int)b.SizeY), FloorDiv(mz, (int)b.SizeZ))] = i;
+                grid.boxMetres.Add((mx, my, mz));
+                (grid.sizeMetresX, grid.sizeMetresY, grid.sizeMetresZ) = ((int)b.SizeX, (int)b.SizeY, (int)b.SizeZ);
+                for (int cz = FloorDiv(mz, (int)b.SizeZ); cz <= FloorDiv(mz + (int)b.SizeZ - 1, (int)b.SizeZ); cz++)
+                for (int cy = FloorDiv(my, (int)b.SizeY); cy <= FloorDiv(my + (int)b.SizeY - 1, (int)b.SizeY); cy++)
+                for (int cx = FloorDiv(mx, (int)b.SizeX); cx <= FloorDiv(mx + (int)b.SizeX - 1, (int)b.SizeX); cx++)
+                {
+                    if (!grid.byLattice.TryGetValue((cx, cy, cz), out List<int>? list)) grid.byLattice[(cx, cy, cz)] = list = [];
+                    list.Add(i);
+                }
             }
 
             int px = grid.cellsX + (2 * Pad), py = grid.cellsY + (2 * Pad), pz = grid.cellsZ + (2 * Pad);
@@ -819,7 +845,7 @@ internal static class SystemView
                     {
                         // The sample's place in the system, then the box that holds it.
                         float sx = mx + ((x - Pad + 0.5f) * Step), sy = my + ((y - Pad + 0.5f) * Step), sz = mz + ((z - Pad + 0.5f) * Step);
-                        int owner = grid.byLattice.GetValueOrDefault(((int)MathF.Floor(sx / sizeX), (int)MathF.Floor(sy / sizeY), (int)MathF.Floor(sz / sizeZ)), -1);
+                        int owner = grid.OwnerAt(sx, sy, sz);
                         float v = -2f;
                         if (owner >= 0)
                         {
@@ -857,7 +883,7 @@ internal static class SystemView
         /// <summary>The box (its place in <see cref="Boxes"/>) and sample at a sample's coordinates across the system, or -1.</summary>
         private (int Box, int Cell) At(int sx, int sy, int sz)
         {
-            int nb = byLattice.GetValueOrDefault((FloorDiv(sx, cellsX), FloorDiv(sy, cellsY), FloorDiv(sz, cellsZ)), -1);
+            int nb = OwnerOfSample(sx, sy, sz);
             if (nb < 0) return (-1, -1);
             Box b = Boxes[nb];
             int x = sx - (int)Math.Round(b.MetreX / Step), y = sy - (int)Math.Round(b.MetreY / Step), z = sz - (int)Math.Round(b.MetreZ / Step);
@@ -943,7 +969,7 @@ internal static class SystemView
                     {
                         // Across a face: into the box on the other side, if there is one.
                         int sx = (int)Math.Round(b.MetreX / Step) + nx, sy = (int)Math.Round(b.MetreY / Step) + ny, sz = (int)Math.Round(b.MetreZ / Step) + nz;
-                        nb = byLattice.GetValueOrDefault((FloorDiv(sx, cellsX), FloorDiv(sy, cellsY), FloorDiv(sz, cellsZ)), -1);
+                        nb = OwnerOfSample(sx, sy, sz);
                         if (nb < 0) continue;
                         Box other = Boxes[nb];
                         nx = sx - (int)Math.Round(other.MetreX / Step);
@@ -966,7 +992,7 @@ internal static class SystemView
     }
 
     private sealed record PlannedBox(int Index, double OriginX, double OriginY, double OriginZ, int ChunksX, int ChunksY, int ChunksZ, float SizeX, float SizeY, float SizeZ, float Depth, float WaterLocalY, ulong Seed);
-    private sealed record PlannedLink(int Index, int From, int To, KarstCave.BoxFace FromFace, KarstCave.BoxFace ToFace, float FaceU, float LocalVA, float LocalVB, float WorldX, float WorldY, float WorldZ, float Radius, float WaterWorldY, string Kind, bool Vertical);
+    private sealed record PlannedLink(int Index, int From, int To, KarstCave.BoxFace FromFace, KarstCave.BoxFace ToFace, float FaceU, float FaceUB, float LocalVA, float LocalVB, float WorldX, float WorldY, float WorldZ, float Radius, float WaterWorldY, string Kind, bool Vertical);
     private sealed record PlannedMouth(int Index, int Box, KarstCave.BoxFace Face, string Kind, KarstCave.BoundaryPort? Port, float Tendril);
     private sealed record GeneratedBox(PlannedBox Box, DungeonLayout Layout, string Verdict, KarstCave.Report Report, double GenerateMs);
     private sealed record SeamMetrics(double OpenShareA, double OpenShareB, double Overlap, bool ConnectedBothSides, bool ReachedStand, bool ReachedCrawl, bool ReachedTight);

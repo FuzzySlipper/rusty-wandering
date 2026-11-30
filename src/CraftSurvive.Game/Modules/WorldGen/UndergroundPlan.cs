@@ -178,7 +178,17 @@ internal sealed record UndergroundLink(
     float RadiusMetres,
     float WaterLevelWorldY,
     UndergroundLinkKind Kind,
-    ulong SeamSeed);
+    ulong SeamSeed)
+{
+    /// <summary>
+    /// The port in each box's own frame: on a side face, the offset along the face and the height above that box's floor (the
+    /// boxes of one level share the lattice); on a shaft, each box's local x and z. A level moved up to a canyon's wall (#11249)
+    /// stands off the one above it by whole metres, so the upper box's x and z are the shaft's offset by that difference.
+    /// </summary>
+    internal (float UFrom, float VFrom, float UTo, float VTo) Local(UndergroundBox from, UndergroundBox to) => Kind == UndergroundLinkKind.Shaft
+        ? (FaceU, FaceV, FaceU + (float)(from.OriginX - to.OriginX), FaceV + (float)(from.OriginZ - to.OriginZ))
+        : (FaceU, WorldY - (float)from.OriginY, FaceU, WorldY - (float)to.OriginY);
+}
 
 /// <summary>
 /// A surface opening belonging to a planned cave system (round 3: where a level meets the ground). The port is on
@@ -371,8 +381,10 @@ internal static class UndergroundPlan
     /// <summary>A tendril this short through ground this steep is a cliff: the box face opens directly.</summary>
     private const float CliffTendrilMetres = 8f;
     private const float CliffSlope = 1.0f;
-    /// <summary>How finely a footprint a canyon's cut reaches is read for its wall (#11249).</summary>
-    private const double WallReadMetres = 8.0;
+    /// <summary>How finely a footprint a canyon's cut reaches is read for its wall (#11249): 4 m, as 8 m passed over side gullies.</summary>
+    private const double WallReadMetres = 4.0;
+    /// <summary>How far a level moved up to a canyon's wall steps at a time, and how far it may stand off the levels its shafts join (#11249).</summary>
+    private const double WallStepMetres = 2.0, MostShaftOffsetMetres = 64.0;
     private const double SinkholeChance = 0.4;
     private const double SideMouthKeepChance = 0.85;
 
@@ -775,7 +787,14 @@ internal static class UndergroundPlan
         (double Min, double Centre, double Front) Footprint(int gx, int gz, int frontDx, int frontDz)
         {
             if (footprints.TryGetValue((gx, gz, frontDx, frontDz), out var known)) return known;
-            double ox = origin0X + (gx * bx), oz = origin0Z + (gz * bz);
+            var result = FootprintAt(origin0X + (gx * bx), origin0Z + (gz * bz), frontDx, frontDz);
+            footprints[(gx, gz, frontDx, frontDz)] = result;
+            return result;
+        }
+
+        // The same over a footprint at any origin (a level moved up to a canyon's wall, #11249 R11249-1).
+        (double Min, double Centre, double Front) FootprintAt(double ox, double oz, int frontDx, int frontDz)
+        {
             double min = double.MaxValue, front = double.MaxValue;
             double centre = ground(ox + (bx * 0.5), oz + (bz * 0.5));
             for (int iz = 0; iz <= 2; iz++)
@@ -790,9 +809,7 @@ internal static class UndergroundPlan
                 else min = Math.Min(min, g);
             }
 
-            var result = (min, centre, front == double.MaxValue ? min : front);
-            footprints[(gx, gz, frontDx, frontDz)] = result;
-            return result;
+            return (min, centre, front == double.MaxValue ? min : front);
         }
 
         bool Usable(int gx, int gz)
@@ -869,10 +886,11 @@ internal static class UndergroundPlan
         // side of a cliff that curves across it, so where a canyon's cut reaches the footprint it is read every few metres, and
         // the ground anywhere over it must stand above the box's top by the face's cover. A mouth opens through the wall
         // instead, from a box that stays inside it.
-        bool BreaksWall(int gx, int gz, double top)
+        bool BreaksWall(int gx, int gz, double top) => BreaksWallAt(origin0X + (gx * bx), origin0Z + (gz * bz), top);
+
+        bool BreaksWallAt(double ox, double oz, double top)
         {
             if (cut is null) return false;
-            double ox = origin0X + (gx * bx), oz = origin0Z + (gz * bz);
             bool reached = false;
             for (int iz = 0; iz <= 2 && !reached; iz++)
             for (int ix = 0; ix <= 2 && !reached; ix++)
@@ -981,6 +999,63 @@ internal static class UndergroundPlan
         }
 
         int count = cellsList.Count;
+
+        // A level whose mouth comes out on a canyon's wall is moved forward along the axis until its front face meets the wall
+        // (#11249 R11249-1): as far as each of its boxes stays buried and clear of the wall, and its shafts still reach the
+        // levels above and below. Its face then opens on the cliff through no more than the face's cover. Only such levels
+        // move; every other level keeps the lattice.
+        double[] levelShift = new double[levels];
+        float[] levelPortV = new float[levels];
+        Array.Fill(levelPortV, by - MouthPortBelowTop);
+        double PortU(int k) => PortHorizontalMarginMetres + (Unit(Mix(systemSeed, (ulong)(0x500 + k)), 1) * ((alongX ? bz : bx) - (2f * PortHorizontalMarginMetres)));
+        bool KeepsMouth(int k) => metSlope[k] && (k == 0 || Unit(systemSeed, (ulong)(90 + k)) < SideMouthKeepChance);
+        if (cut is not null)
+        {
+            for (int k = levels - 1; k >= 0; k--)
+            {
+                if (!KeepsMouth(k) || k == 0 && reachesBase) continue;
+                double fx = origin0X + (last[k] * sx * bx) + (sx > 0 ? bx : sx < 0 ? 0 : PortU(k));
+                double fz = origin0Z + (last[k] * sz * bz) + (sz > 0 ? bz : sz < 0 ? 0 : PortU(k));
+                (float reach, double wx, double wz, _, _) = Tendril(ground, fx, fz, sx, sz, LevelY(k) + by - MouthPortBelowTop, MaxTendrilMetres);
+                if (reach <= CliffTendrilMetres || reach > MaxTendrilMetres || cut.At(wx, wz) is not CanyonInfluence wall || wall.Distance > CanyonProfile.WallEnd(wall)) continue;
+                int[] members = [.. Enumerable.Range(0, count).Where(i => cellsList[i].GY == k)];
+                bool Holds(double shift)
+                {
+                    foreach (int i in members)
+                    {
+                        double ox = origin0X + (cellsList[i].GX * bx) + (sx * shift), oz = origin0Z + (cellsList[i].GZ * bz) + (sz * shift);
+                        (double min, _, double front) = FootprintAt(ox, oz, sx, sz);
+                        double topY = LevelY(k) + by;
+                        if (min < topY + BoxCoverMetres || front < topY + FaceCoverMetres || BreaksWallAt(ox, oz, topY)) return false;
+                    }
+
+                    return (k + 1 >= levels || Math.Abs(shift - levelShift[k + 1]) <= MostShaftOffsetMetres)
+                        && (k == 0 || Math.Abs(shift - levelShift[k - 1]) <= MostShaftOffsetMetres);
+                }
+
+                // Of the places the level may stand, the face and the port height on it whose opening is shortest: a port in the
+                // cliff band just below the face's cover opens straight onto the air, where a bench between them would not.
+                double bestShift = 0, bestV = by - MouthPortBelowTop, shortest = reach;
+                for (double shift = 0; shift < reach && (shift == 0 || Holds(shift)); shift += WallStepMetres)
+                {
+                    double sfx = fx + (sx * shift), sfz = fz + (sz * shift);
+                    for (float v = by - PortVerticalMarginMetres; v >= PortVerticalMarginMetres; v -= (float)WallStepMetres)
+                    {
+                        float opening = Tendril(ground, sfx, sfz, sx, sz, LevelY(k) + v, MaxTendrilMetres).Metres;
+                        if (opening < shortest - 0.5f)
+                        {
+                            (bestShift, bestV, shortest) = (shift, v, opening);
+                        }
+                    }
+                }
+
+                levelShift[k] = bestShift;
+                levelPortV[k] = (float)bestV;
+            }
+        }
+
+        double OriginXOf(int i) => origin0X + (cellsList[i].GX * bx) + (sx * levelShift[cellsList[i].GY]);
+        double OriginZOf(int i) => origin0Z + (cellsList[i].GZ * bz) + (sz * levelShift[cellsList[i].GY]);
         UndergroundStyle style = StyleFor(anchorSample, reachesBase);
         double[] boxGround = new double[count];
         double[] boxGroundMin = new double[count];
@@ -994,7 +1069,7 @@ internal static class UndergroundPlan
         for (int i = 0; i < count; i++)
         {
             (int gx, int gy, int gz) = cellsList[i];
-            (double min, double centre, _) = Footprint(gx, gz, 0, 0);
+            (double min, double centre, _) = levelShift[gy] == 0 ? Footprint(gx, gz, 0, 0) : FootprintAt(OriginXOf(i), OriginZOf(i), 0, 0);
             boxGround[i] = centre;
             boxGroundMin[i] = min;
             boxOriginY[i] = LevelY(gy);
@@ -1010,14 +1085,18 @@ internal static class UndergroundPlan
         {
             var edge = rawEdges[e];
             ulong edgeSeed = Mix(systemSeed ^ LinkSalt, (ulong)(edge.From * 64 + edge.To));
-            double fromOriginX = origin0X + (cellsList[edge.From].GX * bx);
-            double fromOriginZ = origin0Z + (cellsList[edge.From].GZ * bz);
+            double fromOriginX = OriginXOf(edge.From);
+            double fromOriginZ = OriginZOf(edge.From);
             float waterWorldY = MathF.Round((boxOriginY[edge.From] + boxWaterLocalY[edge.From] + boxOriginY[edge.To] + boxWaterLocalY[edge.To]) * 0.5f, 1);
 
             if (edge.OutFace is UndergroundFace.PosY)
             {
-                float u = MathF.Round(PortHorizontalMarginMetres + ((float)Unit(edgeSeed, 1) * (bx - (2f * PortHorizontalMarginMetres))), 1);
-                float v = MathF.Round(PortHorizontalMarginMetres + ((float)Unit(edgeSeed, 2) * (bz - (2f * PortHorizontalMarginMetres))), 1);
+                // Inside both boxes' footprints: a level moved up to a wall overlaps the one above by less than a whole box.
+                float dx = (float)(OriginXOf(edge.To) - fromOriginX), dz = (float)(OriginZOf(edge.To) - fromOriginZ);
+                float ux0 = PortHorizontalMarginMetres + MathF.Max(0f, dx), ux1 = bx - PortHorizontalMarginMetres + MathF.Min(0f, dx);
+                float vz0 = PortHorizontalMarginMetres + MathF.Max(0f, dz), vz1 = bz - PortHorizontalMarginMetres + MathF.Min(0f, dz);
+                float u = MathF.Round(ux0 + ((float)Unit(edgeSeed, 1) * (ux1 - ux0)), 1);
+                float v = MathF.Round(vz0 + ((float)Unit(edgeSeed, 2) * (vz1 - vz0)), 1);
                 float radius = MathF.Round(ShaftRadiusMin + ((float)Unit(edgeSeed, 3) * (ShaftRadiusMax - ShaftRadiusMin)), 2);
                 links.Add(new UndergroundLink(edge.From, edge.To, edge.OutFace, edge.InFace, u, v,
                     (float)(fromOriginX + u), boxOriginY[edge.From] + by, (float)(fromOriginZ + v), radius, waterWorldY, UndergroundLinkKind.Shaft, edgeSeed));
@@ -1065,11 +1144,11 @@ internal static class UndergroundPlan
             int box = indexOf[(last[k] * sx, k, last[k] * sz)];
             // Only the level at the base level carries the system's water out: a resurgence.
             bool resurgence = k == 0 && reachesBase;
-            double ox = origin0X + (cellsList[box].GX * bx), oz = origin0Z + (cellsList[box].GZ * bz);
+            double ox = OriginXOf(box), oz = OriginZOf(box);
             ulong ms = Mix(systemSeed, (ulong)(0x500 + k));
             float faceSpan = alongX ? bz : bx;
             float u = MathF.Round(PortHorizontalMarginMetres + ((float)Unit(ms, 1) * (faceSpan - (2f * PortHorizontalMarginMetres))), 1);
-            float v = resurgence ? MathF.Round(Math.Clamp((float)baseY - boxOriginY[box] + 2f, PortVerticalMarginMetres, by - MouthPortBelowTop), 1) : by - MouthPortBelowTop;
+            float v = resurgence ? MathF.Round(Math.Clamp((float)baseY - boxOriginY[box] + 2f, PortVerticalMarginMetres, by - MouthPortBelowTop), 1) : levelPortV[k];
             float portY = boxOriginY[box] + v;
             double faceX = sx > 0 ? ox + bx : sx < 0 ? ox : ox + u;
             double faceZ = sz > 0 ? oz + bz : sz < 0 ? oz : oz + u;
@@ -1092,7 +1171,7 @@ internal static class UndergroundPlan
             ulong ms = Mix(systemSeed, 0x5FFUL);
             float u = MathF.Round(PortHorizontalMarginMetres + ((float)Unit(ms, 1) * (bx - (2f * PortHorizontalMarginMetres))), 1);
             float v = MathF.Round(PortHorizontalMarginMetres + ((float)Unit(ms, 2) * (bz - (2f * PortHorizontalMarginMetres))), 1);
-            double wx = origin0X + (cellsList[topBox].GX * bx) + u, wz = origin0Z + (cellsList[topBox].GZ * bz) + v;
+            double wx = OriginXOf(topBox) + u, wz = OriginZOf(topBox) + v;
             double g = ground(wx, wz);
             float topY = boxOriginY[topBox] + by;
             mouths.Add(new UndergroundMouth(topBox, UndergroundFace.PosY, u, v, topY, Math.Round(wx, 1), Math.Round(g, 1), Math.Round(wz, 1),
@@ -1133,8 +1212,8 @@ internal static class UndergroundPlan
         float maxDepth = 0f;
         for (int i = 0; i < count; i++)
         {
-            double ox = origin0X + (cellsList[i].GX * bx);
-            double oz = origin0Z + (cellsList[i].GZ * bz);
+            double ox = OriginXOf(i);
+            double oz = OriginZOf(i);
             maxDepth = MathF.Max(maxDepth, (float)(boxGround[i] - boxOriginY[i]));
             (IReadOnlyList<UndergroundRoom> rooms, IReadOnlyList<UndergroundConduit> conduits) =
                 coarseness.SubChambersPerBox > 0

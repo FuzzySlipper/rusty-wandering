@@ -117,9 +117,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// levels stepping down to it with the spring on its floor; boxes near a canyon are read every 8 m and stop short of its
     /// wall, and a level's mouth that comes out on the wall is a cliff mouth, its passage carved through the rim (#11249);
     /// version 61 gives more of the land's rain back to the air, so rain carries further inland: a continent's interior is a
-    /// mix of forest, grass and dry basins rather than desert, while the country behind a range stays dry (#11274).
+    /// mix of forest, grass and dry basins rather than desert, while the country behind a range stays dry (#11274);
+    /// version 62 moves a planned level whose mouth comes out on a canyon's wall forward to the wall, its port at the height
+    /// whose opening is shortest, so its face opens on the cliff where the wall's cliff band allows; the wall is read every 4 m
+    /// (#11249).
     /// </summary>
-    internal const uint CurrentVersion = 61;
+    internal const uint CurrentVersion = 62;
 
     private const string GenerationScope = "craftsurvive.terrain";
 
