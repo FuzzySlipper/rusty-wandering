@@ -46,9 +46,26 @@ internal static class PlannedCaveSettings
             SpringAt = SpringAt(system, boxIndex, ports),
             // Every route walkable for a body with weight (#10908), a one-box system's with no ports too.
             WalkerCarve = true,
+            // The system's style weighs what the cave draws (#11234), and an ice system freezes near the cold.
+            Style = system.Style switch
+            {
+                UndergroundStyle.ActiveRiver => KarstCave.CaveStyle.ActiveRiver,
+                UndergroundStyle.Relict => KarstCave.CaveStyle.Relict,
+                UndergroundStyle.Hypogene => KarstCave.CaveStyle.Hypogene,
+                _ => KarstCave.CaveStyle.Ice,
+            },
+            Frozen = Frozen(system, boxIndex),
         };
         return (box.BoxSeed, new CaveSetting(system.Temperature, system.Moisture, box.DepthBelowSurface), settings);
     }
+
+    /// <summary>
+    /// Whether a box of an ice system holds frozen water (#11234): a cold trap, as real ice caves are. The cold air sinks in and
+    /// stays in its top level and in the boxes its mouths open from; deeper levels away from the mouths are ordinary rock.
+    /// </summary>
+    internal static bool Frozen(UndergroundSystem system, int boxIndex) =>
+        system.Style == UndergroundStyle.Ice
+        && (system.Boxes[boxIndex].GridY == system.Boxes.Max(b => b.GridY) || system.Mouths.Any(m => m.BoxIndex == boxIndex));
 
     /// <summary>Every box's ports: each link's on both its boxes, each side mouth's on its own.</summary>
     internal static Dictionary<int, List<KarstCave.BoundaryPort>> PortsByBox(UndergroundSystem system)

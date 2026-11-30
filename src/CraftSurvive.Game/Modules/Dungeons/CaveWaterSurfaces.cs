@@ -50,7 +50,7 @@ internal sealed class CaveWaterSurfaces : IDisposable
 
     private readonly IEngineContext engine;
     private RenderResource? foam, ripples, flatNormal;
-    private Material? material, luminous;
+    private Material? material, luminous, ice;
 
     /// <summary>How strongly a luminous pool's water glows (#10129), in its glow's colour.</summary>
     private const float LuminousGlow = 0.35f;
@@ -64,7 +64,7 @@ internal sealed class CaveWaterSurfaces : IDisposable
         {
             // Built off the update when the cave was generated (#10889) or kept with a stored cave (#10888), or here.
             CaveWaterGeometry built = CaveWaterGeometry.Of(zone) ?? Build(zone, CaveWaterShore.Columns(zone, shape), shape);
-            Material look = zone.Luminous ? Luminous() : Material();
+            Material look = zone.Frozen ? Ice() : zone.Luminous ? Luminous() : Material();
             yield return new MeshResourceCreateRequest(built.Positions, built.Normals, built.Uvs, built.Colours, built.Indices,
                 new[] { new MeshGroup(0, 0, (uint)built.Indices.Length) }, new[] { new MeshMaterialBinding(0, look) });
         }
@@ -83,6 +83,13 @@ internal sealed class CaveWaterSurfaces : IDisposable
 
     /// <summary>The water look glowing from within, for a luminous pool (#10129): the water is the source the eye traces its light to.</summary>
     private Material Luminous() => luminous ??= World.EngineClock.Time(() => engine.Graphics.CreateMaterial(Request(CaveEcology.PoolGlow, LuminousGlow)));
+
+    /// <summary>
+    /// Frozen still water (#11234): the overworld's lake ice look (<see cref="Water.WaterSurfaces.IceColour"/>), pale, matte and
+    /// opaque, so an ice cave's pools read as the same ice as a frozen lake's.
+    /// </summary>
+    private Material Ice() => ice ??= World.EngineClock.Time(() => engine.Graphics.CreateMaterial(
+        new MaterialRequest(Water.WaterSurfaces.IceColour, default(RenderResourceReference), Water.WaterSurfaces.IceRoughness, new Color(1f, 1f, 1f, 1f), Vector3.Zero, 0f, false)));
 
     private MaterialRequest Request(Vector3 glow, float glowIntensity)
     {
@@ -160,6 +167,7 @@ internal sealed class CaveWaterSurfaces : IDisposable
     {
         material?.Dispose();
         luminous?.Dispose();
+        ice?.Dispose();
         material = luminous = null;
         foam?.Dispose();
         ripples?.Dispose();

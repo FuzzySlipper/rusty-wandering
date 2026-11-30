@@ -120,9 +120,13 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// mix of forest, grass and dry basins rather than desert, while the country behind a range stays dry (#11274);
     /// version 62 moves a planned level whose mouth comes out on a canyon's wall forward to the wall, its port at the height
     /// whose opening is shortest, so its face opens on the cliff where the wall's cliff band allows; the wall is read every 4 m
-    /// (#11249).
+    /// (#11249);
+    /// version 63 lets a planned system's style shape its caves: active-river caves run every sink through more flowing eras,
+    /// relict caves are drained (their water table lower) and the most decorated, hypogene caves always open with spongework and
+    /// never with a vadose canyon, and an ice system's top level and mouth boxes hold frozen water and ice-glazed formations
+    /// (#11234).
     /// </summary>
-    internal const uint CurrentVersion = 62;
+    internal const uint CurrentVersion = 63;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

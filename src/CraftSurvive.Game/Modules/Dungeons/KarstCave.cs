@@ -141,6 +141,15 @@ internal static class KarstCave
         /// </summary>
         internal bool WalkerCarve { get; init; }
 
+        /// <summary>
+        /// What the climate made of the planned system the box belongs to (#11234), null for a cave of no system: weights on
+        /// the eras, sinks and formations the cave draws (<see cref="StyleOf"/>), so the same seed and style give the same cave.
+        /// </summary>
+        internal CaveStyle? Style { get; init; }
+
+        /// <summary>An ice system's box near the cold (#11234): its still water frozen and its formations ice.</summary>
+        internal bool Frozen { get; init; }
+
         /// <summary>A community's study count: how many of it the cave grows, 0 for the choice by region and depth.</summary>
         internal int Count(CaveCommunity community) => community switch
         {
@@ -156,7 +165,7 @@ internal static class KarstCave
 
         /// <summary>The settings that shape a cave, for a generated cave's key.</summary>
         internal string Key => string.Create(CultureInfo.InvariantCulture,
-            $"{ChunksX}x{ChunksY}x{ChunksZ}-{string.Join(".", Enum.GetValues<CaveCommunity>().Select(Count))}{(NoCommunities ? "-none" : string.Empty)}{(CarvedFormations ? "-carved" : string.Empty)}{(NoLightGrowth ? "-unlit" : string.Empty)}{(NoRuin ? "-noruin" : string.Empty)}{(NoRuinDetail ? "-nodetail" : string.Empty)}{(Underground ? "-under" : string.Empty)}{(WayIn is Vector2 w ? $"-in{w.X:F1},{w.Y:F1}" : string.Empty)}{(WaterTableTarget is float wt ? $"-wt{wt:F1}" : string.Empty)}{(BoundaryPorts is { Count: > 0 } ports ? $"-p{ports.Count}" : string.Empty)}{(SpringAt is Vector2 sp ? $"-sp{sp.X:F1},{sp.Y:F1}" : string.Empty)}{(WalkerCarve || BoundaryPorts is { Count: > 0 } ? "-walk" : string.Empty)}");
+            $"{ChunksX}x{ChunksY}x{ChunksZ}-{string.Join(".", Enum.GetValues<CaveCommunity>().Select(Count))}{(NoCommunities ? "-none" : string.Empty)}{(CarvedFormations ? "-carved" : string.Empty)}{(NoLightGrowth ? "-unlit" : string.Empty)}{(NoRuin ? "-noruin" : string.Empty)}{(NoRuinDetail ? "-nodetail" : string.Empty)}{(Underground ? "-under" : string.Empty)}{(WayIn is Vector2 w ? $"-in{w.X:F1},{w.Y:F1}" : string.Empty)}{(WaterTableTarget is float wt ? $"-wt{wt:F1}" : string.Empty)}{(BoundaryPorts is { Count: > 0 } ports ? $"-p{ports.Count}" : string.Empty)}{(SpringAt is Vector2 sp ? $"-sp{sp.X:F1},{sp.Y:F1}" : string.Empty)}{(WalkerCarve || BoundaryPorts is { Count: > 0 } ? "-walk" : string.Empty)}{(Style is CaveStyle st ? $"-st{(int)st}" : string.Empty)}{(Frozen ? "-ice" : string.Empty)}");
     }
 
     /// <summary>The settings the caves generated next take (studies and the bank set them).</summary>
@@ -4469,6 +4478,7 @@ private static int MostBarrensPieces => Area(400);
             VoxelSize = voxelSize,
             SkyOpen = cave.SkyOpen,
             GreatHall = cave.GreatHall is not null,
+            Frozen = run.Frozen,
             // The Engine holds at most 64 fog volumes in a view; the eddies keep some (MistBudget).
             Mist = [.. (cave.GreatHall is Hall mistHall ? [HallMist(mistHall)] : Array.Empty<MistVolume>())
                 .Concat(cave.WaterZones.Where(z => z.Kind == WaterZoneKind.MistSump).SelectMany(SumpMist)).Take(MostMistVolumes)],
@@ -4544,7 +4554,7 @@ private static int MostBarrensPieces => Area(400);
 
         // The cave's history: a few eras drawn without repeats, in the order they happen, the water table falling from
         // one to the next. A cave always has an era of flowing water.
-        Era[] eras = DrawEras(random, centrepiece);
+        Era[] eras = DrawEras(random, centrepiece, seed);
         // A chasm's place is chosen before the water runs, so no sink opens over it.
         (Vector2 Centre, float Radius)? chasmAt = null;
         if (eras.Contains(Era.Chasm))
@@ -5101,7 +5111,19 @@ private static int MostBarrensPieces => Area(400);
         Mark("waterzones");
         waterZones.AddRange(PerchedWater(open, routePaths, finalTable, waterZones));
         Mark("perched");
-        Luminous(waterZones, ecology, sinks, skyOpen, seed);
+        // In an ice system's box near the cold (#11234) the still water is frozen, and nothing glows in it.
+        if (run.Frozen)
+        {
+            for (int i = 0; i < waterZones.Count; i++)
+            {
+                if (waterZones[i].Kind is WaterZoneKind.Lake or WaterZoneKind.Pool) waterZones[i] = waterZones[i] with { Frozen = true };
+            }
+        }
+        else
+        {
+            Luminous(waterZones, ecology, sinks, skyOpen, seed);
+        }
+
         Mark("luminous");
         // A vent orchard whose seep lies under the water grows nothing (Generate drops its growth there), nor glows.
         foreach ((Vector3 seepAt, float _) in orchards.Where(o => waterZones.Any(zone => zone.BedUnder(o.Seep) is not null && zone.Surface > o.Seep.Y)))
@@ -5256,7 +5278,7 @@ private static int MostBarrensPieces => Area(400);
     }
 
     /// <summary>A cave's eras: between the fewest and most, no kind twice, in the order they happen, at least one flowing.</summary>
-    private static Era[] DrawEras(DungeonRandom random, Centrepiece? centrepiece)
+    private static Era[] DrawEras(DungeonRandom random, Centrepiece? centrepiece, ulong seed)
     {
         List<Era> pool = [.. Enum.GetValues<Era>().Where(era => era is not (Era.GreatHall or Era.Chasm))];
         int count = FewestEras + (int)(random.Next() % (ulong)(MostEras - FewestEras + 1));
@@ -5271,6 +5293,12 @@ private static int MostBarrensPieces => Area(400);
         if (!drawn.Any(Flows))
         {
             drawn[0] = Chance(random, 0.5f) ? Era.Phreatic : Era.VadoseCanyons;
+        }
+
+        // A planned system's style weighs the draw (#11234), on a stream of its own so a cave of no style draws as it did.
+        if (StyleOf(run.Style) is StyleWeights weights)
+        {
+            Weigh(drawn, weights, new DungeonRandom(seed ^ StyleSalt));
         }
 
         // A centrepiece - a great hall or a chasm - is rare, drawn apart from the rest; a study may ask for one or rule both out.
@@ -5304,6 +5332,102 @@ private static int MostBarrensPieces => Area(400);
         return [.. ordered];
     }
 
+    /// <summary>
+    /// What a planned system's style weighs in its caves (#11234; wiki: Combat and delving, "Climate decides the style"): the
+    /// eras it always has, never has, and draws more readily; which of its sinks run; and how much more its drier passages
+    /// are decorated.
+    /// </summary>
+    internal sealed record StyleWeights(Era[] Always, Era[] Never, Era[] Favoured, float FavouredChance, SinksRunning Sinks, float Decoration);
+
+    /// <summary>
+    /// What the climate made of a planned system's caves (#11234), as the generator takes it: the plan's style
+    /// (WorldGen's UndergroundStyle), mapped by PlannedCaveSettings, so the generator stands apart from the plan.
+    /// </summary>
+    internal enum CaveStyle
+    {
+        ActiveRiver,
+        Relict,
+        Hypogene,
+        Ice,
+    }
+
+    /// <summary>Which of a cave's sinks feed its flowing eras.</summary>
+    internal enum SinksRunning
+    {
+        /// <summary>As chance has it (<see cref="SinkActiveChance"/>).</summary>
+        ByChance,
+
+        /// <summary>Every sink: a wet country's water still runs in at them all.</summary>
+        All,
+
+    }
+
+    private const ulong StyleSalt = 0x51E7_11234UL;
+
+    /// <summary>A relict cave's decoration against an ordinary cave's: drained for an age, its passages kept growing formations.</summary>
+    private const float RelictDecoration = 2.2f;
+
+    /// <summary>An ice cave's: as old and drained as a relict one under the cold, its formations partly ice.</summary>
+    private const float IceDecoration = 1.4f;
+
+    /// <summary>A hypogene cave's: its spongework crusted with what the rising water left, and with no vadose canyon cutting it.</summary>
+    private const float HypogeneDecoration = 1.8f;
+
+    /// <summary>How often a style's favoured era joins a draw that lacks it.</summary>
+    private const float FavouredEraChance = 0.5f;
+
+    /// <summary>The weights of a style; null for a cave of no planned system.</summary>
+    internal static StyleWeights? StyleOf(CaveStyle? style) => style switch
+    {
+        // Wet ground: streams still run, through tubes, canyons and flood mazes.
+        CaveStyle.ActiveRiver => new([], [], [Era.Phreatic, Era.VadoseCanyons, Era.FloodMaze], FavouredEraChance, SinksRunning.All, 1f),
+        // Dry ground at its base level: drained long ago, silted and fallen in, and the most decorated.
+        CaveStyle.Relict => new([], [], [Era.Infill, Era.Breakdown], FavouredEraChance, SinksRunning.ByChance, RelictDecoration),
+        // Dry ground far above its base level: water rose from below (spongework first), no stream fell through it. Its sinks
+        // run as chance has it: with only the fewest its passages halved (#11234 census), so the spongework carries the style.
+        CaveStyle.Hypogene => new([Era.Hypogene], [Era.VadoseCanyons], [Era.FloodMaze], FavouredEraChance, SinksRunning.ByChance, HypogeneDecoration),
+        // Cold ground: an old drained cave under the cold, its still water frozen near the cold (Settings.Frozen).
+        CaveStyle.Ice => new([], [], [Era.Infill, Era.Breakdown], FavouredEraChance, SinksRunning.ByChance, IceDecoration),
+        _ => null,
+    };
+
+    /// <summary>
+    /// A draw weighed by a style: its never-eras out, its always-eras in, each favoured era in by chance, a flowing era kept,
+    /// and the draw held to the most eras by letting go of eras the style does not ask for.
+    /// </summary>
+    private static void Weigh(List<Era> drawn, StyleWeights weights, DungeonRandom styled)
+    {
+        drawn.RemoveAll(weights.Never.Contains);
+        foreach (Era era in weights.Always.Where(era => !drawn.Contains(era)))
+        {
+            drawn.Add(era);
+        }
+
+        foreach (Era era in weights.Favoured)
+        {
+            if (!drawn.Contains(era) && Chance(styled, weights.FavouredChance))
+            {
+                drawn.Add(era);
+            }
+        }
+
+        if (!drawn.Any(Flows))
+        {
+            drawn.Add(Era.Phreatic);
+        }
+
+        while (drawn.Count > MostEras)
+        {
+            List<Era> spare = [.. drawn.Where(era => !Flows(era) && !weights.Always.Contains(era) && !weights.Favoured.Contains(era))];
+            if (spare.Count == 0)
+            {
+                break;
+            }
+
+            drawn.Remove(spare[(int)(styled.Next() % (ulong)spare.Count)]);
+        }
+    }
+
     /// <summary>Eras that act on passages an earlier era opened.</summary>
     private static bool NeedsPassages(Era era) => era is Era.FloodMaze or Era.Infill or Era.JointRifts or Era.Breakdown or Era.Chasm or Era.GreatHall or Era.Tiankeng;
 
@@ -5322,6 +5446,14 @@ private static int MostBarrensPieces => Area(400);
         for (int i = 0; i < FewestActiveSinks; i++)
         {
             active[i] = true;
+        }
+
+        // A style may run every sink (#11234); the draws are made either way.
+        switch (StyleOf(run.Style)?.Sinks)
+        {
+            case SinksRunning.All:
+                Array.Fill(active, true);
+                break;
         }
 
         int springCell = GridIndex(spring);
@@ -5809,13 +5941,16 @@ private static int MostBarrensPieces => Area(400);
         List<Vector3> sites = [];
         List<Vector2> hung = [], stood = [];
         int count = 0;
-        for (int i = 0; i < joint.Length && sites.Count < MostFormations && placed.Count < MostFormationPieces; i++)
+        // A style's decoration (#11234) makes a formation likelier at each site and lets more of them grow.
+        float decoration = StyleOf(run.Style)?.Decoration ?? 1f;
+        int mostSites = (int)(MostFormations * decoration), mostPieces = (int)(MostFormationPieces * decoration);
+        for (int i = 0; i < joint.Length && sites.Count < mostSites && placed.Count < mostPieces; i++)
         {
             Vector3 c = GridCentre(i);
             // Older, drier passages are more decorated: the chance grows with the eras since the passage was opened.
             int sample = FieldIndex(Math.Clamp((int)(c.X / FieldStep), 0, FieldX - 1), Math.Clamp((int)(c.Y / FieldStep), 0, FieldY - 1), Math.Clamp((int)(c.Z / FieldStep), 0, FieldZ - 1));
             float dry = formed[sample] == Unformed ? 0f : Math.Clamp((eras - 1 - formed[sample]) / (float)DecoratedAfterEras, 0f, 1f);
-            if (!joint[i] || c.Y <= finalTable || Trilinear(open, c) <= 0f || !Chance(random, FormationChance * (YoungDecoration + ((1f - YoungDecoration) * dry))))
+            if (!joint[i] || c.Y <= finalTable || Trilinear(open, c) <= 0f || !Chance(random, MathF.Min(1f, FormationChance * decoration * (YoungDecoration + ((1f - YoungDecoration) * dry)))))
             {
                 continue;
             }
@@ -5863,7 +5998,7 @@ private static int MostBarrensPieces => Area(400);
             int strung = random.Range(ClusterLeast, ClusterMost) + (int)((grand - 1f) * ClusterGrandeur);
             float line = ClusterLine * grand;
             Vector2 along = new(MathF.Cos(pick * MathF.PI), MathF.Sin(pick * MathF.PI)), across = new(-along.Y, along.X);
-            for (int k = 0; k < strung && placed.Count < MostFormationPieces; k++)
+            for (int k = 0; k < strung && placed.Count < mostPieces; k++)
             {
                 Vector2 off = (along * Between(random, -0.5f, 0.5f) * line) + (across * Between(random, -ClusterWidth, ClusterWidth));
                 Vector3 drop = new(at.X + off.X, at.Y, at.Z + off.Y);
@@ -5906,7 +6041,7 @@ private static int MostBarrensPieces => Area(400);
 
             // The field round the cluster: small stalagmites where drops splashed and dripped off its tips.
             int field = (int)(strung * FieldShare);
-            for (int k = 0; k < field && placed.Count < MostFormationPieces; k++)
+            for (int k = 0; k < field && placed.Count < mostPieces; k++)
             {
                 Vector2 off = (along * Between(random, -0.6f, 0.6f) * line) + (across * Between(random, -ClusterWidth * 2f, ClusterWidth * 2f));
                 Vector3 spot = new(at.X + off.X, at.Y, at.Z + off.Y);

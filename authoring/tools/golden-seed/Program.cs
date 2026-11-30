@@ -142,6 +142,14 @@ if (command == "formations")
     JsonObject formationConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
     TerrainConfiguration formationConfiguration = new(formationConfig["seed"]!.GetValue<ulong>(), formationConfig["size"]!.GetValue<int>());
     TerrainRecipe formationRecipe = formationConfiguration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(formationConfiguration));
+    // --styles N: what each style makes of its caves (#11234), N boxes a style.
+    if (options.TryGetValue("styles", out string? perStyle))
+    {
+        // --style NAME takes one style alone.
+        return FormationCensus.RunStyles(formationRecipe, Path.Combine(output, "underground", "fine", "summary.json.gz"), int.Parse(perStyle, CultureInfo.InvariantCulture), Console.WriteLine,
+            options.GetValueOrDefault("style"));
+    }
+
     int singleCount = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 4;
     int multiCount = args.Length > 2 ? int.Parse(args[2], CultureInfo.InvariantCulture) : 2;
     return FormationCensus.Run(formationRecipe, Path.Combine(output, "underground", "fine", "summary.json.gz"), singleCount, multiCount, Console.WriteLine);

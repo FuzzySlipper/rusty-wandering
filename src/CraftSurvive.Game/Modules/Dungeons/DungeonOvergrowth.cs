@@ -54,6 +54,10 @@ internal sealed class DungeonOvergrowth : IDisposable
     /// <summary>Wet leaves are a little less matte than the stone.</summary>
     private const float Roughness = 0.75f;
 
+    /// <summary>A frozen space's formations (#11234): the stone glazed with ice, paler and colder (linear), and smoother.</summary>
+    private static readonly Color IceGlaze = new(0.8f, 0.9f, 1f, 1f);
+    private const float IceGlazeRoughness = 0.4f;
+
     /// <summary>As the kit's textures: 512 texels across (32 texels/m over the 16 m an atlas spans); the giant vents' are 1024 (overgrowth_paint.sh).</summary>
     private const float TextureTexels = 512f, GiantTextureTexels = 1024f;
 
@@ -62,6 +66,7 @@ internal sealed class DungeonOvergrowth : IDisposable
 
 
     private readonly IEngineContext engine;
+    private readonly bool frozen;
     private readonly RenderResource shader;
 
     /// <summary>Whether the stone shader is this owner's to release, or shared by the dungeon module (#10889: opened once, not for every cave).</summary>
@@ -74,8 +79,10 @@ internal sealed class DungeonOvergrowth : IDisposable
     private readonly List<(OvergrowthKind Kind, Transform Place)> placed = [];
 
     /// <remarks>Built over several <see cref="Advance"/> calls, a kind's mesh at a time (#10889); <see cref="Finish"/> builds the rest at once.</remarks>
-    internal DungeonOvergrowth(IEngineContext engine, ProductContent content, IReadOnlyList<OvergrowthPlacement> placements, RenderResource? sharedShader = null)
+    /// <param name="frozen">An ice system's frozen space (#11234): its formations are glazed with ice.</param>
+    internal DungeonOvergrowth(IEngineContext engine, ProductContent content, IReadOnlyList<OvergrowthPlacement> placements, RenderResource? sharedShader = null, bool frozen = false)
     {
+        this.frozen = frozen;
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(content);
         ownsShader = sharedShader is null;
@@ -116,7 +123,8 @@ internal sealed class DungeonOvergrowth : IDisposable
             (MeshResourceCreateRequest model, string[] parts) = Model(content, ModelPath(kind));
             float texels = kind is OvergrowthKind.VentGiant or OvergrowthKind.VentGiantCluster or OvergrowthKind.GroveHanger or OvergrowthKind.FunnelGiant or OvergrowthKind.RibbonArch or OvergrowthKind.RibbonArchWide or OvergrowthKind.VeilFan or OvergrowthKind.VeilFanGreat or OvergrowthKind.CushionGreat or OvergrowthKind.IvoryBulbGreat ? GiantTextureTexels : TextureTexels;
             bool glows = kind is OvergrowthKind.SteppeTuft or OvergrowthKind.SteppeTuftLarge or OvergrowthKind.SteppeSpire or OvergrowthKind.GroveHanger or OvergrowthKind.GroveHangerSmall;
-            MeshMaterialBinding[] bindings = [.. parts.Select((texture, slot) => new MeshMaterialBinding((uint)slot, Material(texture, texels, glows ? Emission(texture) : null, Sways(kind))))];
+            bool glazed = frozen && OvergrowthPlacement.Formation(kind);
+            MeshMaterialBinding[] bindings = [.. parts.Select((texture, slot) => new MeshMaterialBinding((uint)slot, Material(texture, texels, glows ? Emission(texture) : null, Sways(kind), glazed)))];
             MeshResource mesh = World.EngineClock.Time(() => engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(model.Positions, model.Normals, model.Uvs, model.Colors,
                 model.Indices, model.Groups, bindings)));
             kinds[kind] = (mesh, World.EngineClock.Time(() => engine.Graphics.CreateMeshAppearance(mesh)));
@@ -285,7 +293,7 @@ internal sealed class DungeonOvergrowth : IDisposable
     /// </summary>
     private const float TipGlow = 1.2f;
 
-    private Material Material(string path, float texels, string? emissionPath = null, Sway? sway = null)
+    private Material Material(string path, float texels, string? emissionPath = null, Sway? sway = null, bool glazed = false)
     {
         // The Engine decodes, mips and uploads the texture on the update thread: its time is counted as the Engine's (#10907).
         RenderResource texture = World.EngineClock.Time(() => engine.Graphics.OpenResource(new RenderResourceRequest(path, TextureFilter.NearestMipmapped, TextureWrap.Repeat))).Handle;
@@ -299,7 +307,7 @@ internal sealed class DungeonOvergrowth : IDisposable
 
         DungeonKitLook.Look look = DungeonKitLook.Look.Default;
         Color white = new(1f, 1f, 1f, 1f);
-        Material material = World.EngineClock.Time(() => engine.Graphics.CreateMaterial(new MaterialRequest(white, texture, Roughness, white, emission is null ? Vector3.Zero : Vector3.One,
+        Material material = World.EngineClock.Time(() => engine.Graphics.CreateMaterial(new MaterialRequest(glazed ? IceGlaze : white, texture, glazed ? IceGlazeRoughness : Roughness, white, emission is null ? Vector3.Zero : Vector3.One,
             emission is null ? 0f : TipGlow, false)
         {
             EmissionMap = emission is null ? default(RenderResourceReference) : emission,

@@ -407,6 +407,11 @@ internal static class UndergroundPlan
     private const float WaterTableMinRatio = 0.18f;
     private const float WaterTableMaxRatio = 0.55f;
     private const float DrainedTableShare = 0.12f;
+    /// <summary>
+    /// The lowest a drained system's water table stands in a box (#11234), as a share of its height: a relict or hypogene cave's
+    /// water lies well below its passages, leaving only the lowest pools; ice and active-river caves keep <see cref="WaterTableMinRatio"/>.
+    /// </summary>
+    private const float DrainedTableMinRatio = 0.1f;
 
     // Big-space placement probabilities per box.
     private const double LakeChanceBase = 0.22;
@@ -1074,7 +1079,8 @@ internal static class UndergroundPlan
             boxGroundMin[i] = min;
             boxOriginY[i] = LevelY(gy);
             boxDepth[i] = (float)Math.Max(0.0, centre - (boxOriginY[i] + (by * 0.5)));
-            float localWaterY = Math.Clamp(worldWater - boxOriginY[i], by * WaterTableMinRatio, by * WaterTableMaxRatio);
+            float least = style is UndergroundStyle.Relict or UndergroundStyle.Hypogene ? DrainedTableMinRatio : WaterTableMinRatio;
+            float localWaterY = Math.Clamp(worldWater - boxOriginY[i], by * least, by * WaterTableMaxRatio);
             boxWaterLocalY[i] = MathF.Round(localWaterY, 1);
             boxSeeds[i] = Mix(systemSeed, (ulong)(0x100 + i));
         }

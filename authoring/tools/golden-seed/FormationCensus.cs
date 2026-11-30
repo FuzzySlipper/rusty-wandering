@@ -66,6 +66,66 @@ internal static class FormationCensus
         return 0;
     }
 
+    /// <summary>
+    /// What a system's style makes of its caves (#11234): a spread of each style's boxes (half from single-box systems, half from
+    /// multi-box ones, one box a system), each generated as the walking session generates it, with its formations, live water
+    /// (the 1 m cells of its lakes and pools; mist sumps apart), eras, chambers, conduits and sinks that ran; then each style's
+    /// means and how often each era appears.
+    /// </summary>
+    internal static int RunStyles(TerrainRecipe recipe, string summaryFile, int perStyle, Action<string> say, string? only = null)
+    {
+        JsonArray systems;
+        using (GZipStream gz = new(File.OpenRead(summaryFile), CompressionMode.Decompress))
+        {
+            systems = JsonNode.Parse(gz)!["systems"]!.AsArray();
+        }
+
+        say("id\tstyle\tboxes\tbox\tlevel\ttable\tformations\tliveWater\tmistSump\teras\tchambers\tconduits\tkit");
+        List<string> summary = [];
+        for (int style = 0; style < Styles.Length; style++)
+        {
+            if (only is not null && !string.Equals(only, Styles[style], StringComparison.OrdinalIgnoreCase)) continue;
+            List<string> single = [], multi = [];
+            foreach (JsonNode? s in systems)
+            {
+                if (s!["st"]!.GetValue<int>() != style) continue;
+                (s["boxes"]!.AsArray().Count == 1 ? single : multi).Add(s["id"]!.GetValue<string>());
+            }
+
+            List<(long Formations, long Water, long Mist, string[] Eras, long Chambers, long Conduits)> rows = [];
+            foreach (string id in Spread(single, perStyle / 2).Concat(Spread(multi, perStyle - (perStyle / 2))))
+            {
+                if (recipe.Underground.System(id) is not PlannedUnderground.Placed placed) continue;
+                UndergroundSystem system = placed.System;
+                // One box a system, the same one each run: the system's seed picks it.
+                int b = (int)(system.Seed % (ulong)system.Boxes.Count);
+                (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings());
+                var generated = KarstCave.Generate(seed, 1d, null, setting, settings);
+                string verdict = generated.Verdict.Reason;
+                string[] eras = Regex.Match(verdict, @"eras (\S+)") is { Success: true } e ? e.Groups[1].Value.Split('+') : [];
+                IReadOnlyList<WaterZone> zones = generated.Layout.WaterZones ?? [];
+                long water = zones.Where(z => z.Kind is WaterZoneKind.Lake or WaterZoneKind.Pool).Sum(z => (long)z.Cells.Count);
+                long mist = zones.Where(z => z.Kind == WaterZoneKind.MistSump).Sum(z => (long)z.Cells.Count);
+                long formations = Count(verdict, "formations"), chambers = Count(verdict, "chambers"), conduits = Count(verdict, "conduits");
+                rows.Add((formations, water, mist, eras, chambers, conduits));
+                say(string.Join('\t', id, Styles[style], system.Boxes.Count, b, system.Boxes[b].GridY,
+                    settings.WaterTableTarget?.ToString("F1", CultureInfo.InvariantCulture) ?? "-", formations, water, mist, string.Join('+', eras), chambers, conduits,
+                    generated.Layout.Kit.Count));
+            }
+
+            if (rows.Count == 0) continue;
+            string mix = string.Join(" ", Enum.GetNames<KarstCave.Era>()
+                .Select(era => (era, share: rows.Count(r => r.Eras.Contains(era)) / (double)rows.Count))
+                .Where(x => x.share > 0).Select(x => FormattableString.Invariant($"{x.era} {x.share:P0}")));
+            summary.Add(FormattableString.Invariant(
+                $"{Styles[style]}: {rows.Count} boxes; formations {rows.Average(r => r.Formations):F0}; live water {rows.Average(r => r.Water):F0} m3 (boxes with any {rows.Count(r => r.Water > 0)}); mist sump {rows.Average(r => r.Mist):F0} m3; chambers {rows.Average(r => r.Chambers):F1}; conduits {rows.Average(r => r.Conduits):F0}; eras {rows.Average(r => r.Eras.Length):F1} a box: {mix}"));
+        }
+
+        say("");
+        foreach (string line in summary) say(line);
+        return 0;
+    }
+
     private static IEnumerable<string> Spread(List<string> ids, int take) =>
         ids.Count == 0 || take == 0 ? [] : Enumerable.Range(0, Math.Min(take, ids.Count)).Select(i => ids[(int)((long)i * ids.Count / Math.Min(take, ids.Count))]);
 

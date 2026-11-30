@@ -21,6 +21,9 @@ internal sealed class CaveMossCards : IDisposable
     /// </summary>
     private static readonly Color Tint = new(0.62f, 0.66f, 0.48f, 1f);
 
+    /// <summary>In a frozen space (#11234) the cards are hoarfrost: the same shapes, pale and cold (linear).</summary>
+    private static readonly Color FrostTint = new(0.78f, 0.84f, 0.9f, 1f);
+
     /// <summary>The cards are alpha-cut where the painted atlas's alpha falls below this, as the places' cards are.</summary>
     private const float AlphaCutoff = 0.5f;
 
@@ -28,7 +31,13 @@ internal sealed class CaveMossCards : IDisposable
     private readonly List<RenderResource> textures = [];
     private readonly List<Material> materials = [];
 
-    internal CaveMossCards(IEngineContext engine) => this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+    internal CaveMossCards(IEngineContext engine, bool frozen = false)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.frozen = frozen;
+    }
+
+    private readonly bool frozen;
 
     /// <summary>A card material: the painted atlas, alpha-cut, in the cave's tint.</summary>
     private readonly Dictionary<string, Material> made = [];
@@ -43,7 +52,7 @@ internal sealed class CaveMossCards : IDisposable
 
         RenderResource texture = World.EngineClock.Time(() => engine.Graphics.OpenResource(new RenderResourceRequest(path, TextureFilter.NearestMipmapped, TextureWrap.Repeat))).Handle;
         textures.Add(texture);
-        Material material = World.EngineClock.Time(() => engine.Graphics.CreateMaterial(new MaterialRequest(Tint, texture, Roughness, new Color(1f, 1f, 1f, 1f), Vector3.Zero, 0f, false)
+        Material material = World.EngineClock.Time(() => engine.Graphics.CreateMaterial(new MaterialRequest(frozen ? FrostTint : Tint, texture, Roughness, new Color(1f, 1f, 1f, 1f), Vector3.Zero, 0f, false)
             with { AlphaMode = MaterialAlphaMode.Mask, AlphaCutoff = AlphaCutoff }));
         materials.Add(material);
         made[path] = material;

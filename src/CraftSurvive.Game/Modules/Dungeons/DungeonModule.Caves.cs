@@ -349,7 +349,7 @@ internal sealed partial class DungeonModule
     /// <summary>The ruins' kits of every built dressing collide with the walking session's other pieces, placed in world metres.</summary>
     private void ComposeCaveCollision()
     {
-        DressedCave[] colliding = [.. dressings.Values.Where(d => d.Dressing.Built && d.Dressing.KitCount > 0)];
+        DressedCave[] colliding = [.. dressings.Values.Where(d => d.Dressing.Built && d.Dressing.Collides)];
         terrain.CaveCollision = colliding.Length == 0 ? null : (assets, vertices, triangles, instances) =>
         {
             foreach (DressedCave d in colliding)
@@ -457,7 +457,8 @@ internal sealed partial class DungeonModule
     /// </summary>
     private static Func<Vector3, (float Surface, float Bed)?>? StillWater(IReadOnlyList<WaterZone> zones, CavePlacement cave, WorldFrame frame)
     {
-        WaterZone[] still = [.. zones.Where(z => z.Kind is WaterZoneKind.Lake or WaterZoneKind.Pool)];
+        // Frozen water (#11234) is ice, walked on by its collision (CaveDressing.AddCollision), not swum in.
+        WaterZone[] still = [.. zones.Where(z => z.Kind is WaterZoneKind.Lake or WaterZoneKind.Pool && !z.Frozen)];
         if (still.Length == 0)
         {
             return null;

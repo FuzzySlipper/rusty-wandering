@@ -45,6 +45,9 @@ internal sealed record DungeonLayout(string Name, DungeonVolume Volume, Vector3 
     /// <summary>Whether a natural space has a great hall, whose air carries a haze of its lights (#10094).</summary>
     internal bool GreatHall { get; init; }
 
+    /// <summary>Whether an ice system's cold froze the space (#11234): its still water is ice, its formations glazed, its moss hoarfrost.</summary>
+    internal bool Frozen { get; init; }
+
     /// <summary>A chasm's opening through the bottom of the space (#10094): its middle at the bottom, in layout metres, and its radius; null for none.</summary>
     internal (Vector3 Centre, float Radius)? Abyss { get; init; }
 

@@ -28,7 +28,7 @@ internal static class CaveCodec
     private const uint Magic = 0x4556_4143; // "CAVE"
 
     /// <summary>The layout of the bytes; a change to it (or to what a cave holds) changes this, and older records are misses.</summary>
-    internal const int Format = 3;
+    internal const int Format = 4;
 
     internal static byte[] Encode(UndergroundCave cave)
     {
@@ -121,6 +121,7 @@ internal static class CaveCodec
         }
 
         List(w, layout.Communities, (w, c) => w.Write((int)c));
+        w.Write(layout.Frozen);
         List(w, layout.WaterZones, (w, z) =>
         {
             w.Write((int)z.Kind);
@@ -130,6 +131,7 @@ internal static class CaveCodec
             List(w, z.Mouths, V);
             List(w, z.Path, V);
             w.Write(z.Luminous);
+            w.Write(z.Frozen);
             // The lake's finished surface: the cave's shape that made it is not kept.
             CaveWaterGeometry? surface = CaveWaterGeometry.Of(z);
             w.Write(surface is not null);
@@ -180,12 +182,13 @@ internal static class CaveCodec
         List<Waterfall> falls = List(r, r => new Waterfall(V(r), V(r), r.ReadSingle(), r.ReadBoolean(), r.ReadSingle(), r.ReadSingle()));
         (Vector3 Centre, float Radius)? abyss = r.ReadBoolean() ? (V(r), r.ReadSingle()) : null;
         List<CaveCommunity> communities = List(r, r => (CaveCommunity)r.ReadInt32());
+        bool frozen = r.ReadBoolean();
         List<WaterZone> zones = List(r, r =>
         {
             WaterZoneKind kind = (WaterZoneKind)r.ReadInt32();
             float surface = r.ReadSingle();
             HashSet<int> cells = [.. List(r, r => r.ReadInt32())];
-            WaterZone zone = new(kind, surface, cells, List(r, V2), List(r, V), List(r, V), r.ReadBoolean());
+            WaterZone zone = new(kind, surface, cells, List(r, V2), List(r, V), List(r, V), r.ReadBoolean(), r.ReadBoolean());
             if (r.ReadBoolean())
             {
                 CaveWaterGeometry.Keep(zone, new CaveWaterGeometry([.. List(r, V)], [.. List(r, V)], [.. List(r, V2)],
@@ -224,6 +227,7 @@ internal static class CaveCodec
             Waterfalls = falls,
             Abyss = abyss,
             Communities = communities,
+            Frozen = frozen,
             WaterZones = zones,
             FungalPockets = pockets,
             RuinSize = ruinSize,

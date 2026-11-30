@@ -104,7 +104,7 @@ internal sealed class CaveDressing : IDisposable
                 {
                     // The wall overgrowth (#10096): drawn only; vent trunks collide where nothing else holds the static collision.
                     long grownStarted = Stopwatch.GetTimestamp();
-                    overgrowth = new DungeonOvergrowth(engine, terrain.Content, layout.Overgrowth, stoneShader);
+                    overgrowth = new DungeonOvergrowth(engine, terrain.Content, layout.Overgrowth, stoneShader, layout.Frozen);
                     Readout = string.Create(CultureInfo.InvariantCulture,
                         $"{Readout} overgrowth={overgrowth.Count} ({overgrowth.Counts}; built {Stopwatch.GetElapsedTime(grownStarted).TotalMilliseconds:F0} ms)");
                 }
@@ -113,7 +113,7 @@ internal sealed class CaveDressing : IDisposable
             {
                 if (layout.MossCards.Count > 0)
                 {
-                    mossCards = new CaveMossCards(engine);
+                    mossCards = new CaveMossCards(engine, layout.Frozen);
                     if (mossCards.Request(layout.MossCards) is MeshResourceCreateRequest request)
                     {
                         Add(request);
@@ -324,8 +324,44 @@ internal sealed class CaveDressing : IDisposable
     /// The kit's collision added to a shared composition (the walking session's, #10889), each instance placed by a
     /// transform from the separate space's frame into world metres.
     /// </summary>
-    internal void AddCollision(List<StaticMeshAsset> assets, List<Vector3> vertices, List<Triangle> triangles, List<StaticMeshInstance> instances, Transform place) =>
+    internal void AddCollision(List<StaticMeshAsset> assets, List<Vector3> vertices, List<Triangle> triangles, List<StaticMeshInstance> instances, Transform place)
+    {
         kit?.AddCollision(assets, vertices, triangles, instances, transform => Compose(place, transform));
+        // Frozen water (#11234) is walked on: its surfaces as one asset, numbered as the kits' are after what the composition holds.
+        WaterZone[] frozen = [.. layout.WaterZones.Where(z => z.Frozen)];
+        if (frozen.Length == 0)
+        {
+            return;
+        }
+
+        uint firstVertex = (uint)vertices.Count, firstTriangle = (uint)triangles.Count;
+        foreach (WaterZone zone in frozen)
+        {
+            if (CaveWaterGeometry.Of(zone) is not CaveWaterGeometry surface)
+            {
+                continue;
+            }
+
+            uint from = (uint)(vertices.Count - firstVertex);
+            vertices.AddRange(surface.Positions);
+            for (int i = 0; i + 2 < surface.Indices.Length; i += 3)
+            {
+                triangles.Add(new Triangle(from + surface.Indices[i], from + surface.Indices[i + 1], from + surface.Indices[i + 2]));
+            }
+        }
+
+        if (vertices.Count == firstVertex)
+        {
+            return;
+        }
+
+        ulong asset = DungeonKitLook.AssetBase + (ulong)assets.Count;
+        assets.Add(new StaticMeshAsset(asset, firstVertex, (uint)vertices.Count - firstVertex, firstTriangle, (uint)triangles.Count - firstTriangle));
+        instances.Add(new StaticMeshInstance(DungeonKitLook.InstanceBase + (ulong)instances.Count, asset, place));
+    }
+
+    /// <summary>Whether the dressing adds anything to the walking session's collision: a kit, or frozen water.</summary>
+    internal bool Collides => KitCount > 0 || layout.WaterZones.Any(z => z.Frozen);
 
     /// <summary>A transform applied after another: the dressing's place after a piece's own.</summary>
     internal static Transform Compose(Transform outer, Transform inner) => new(
