@@ -1,7 +1,7 @@
 // The relief view's grounds and change drapes (#11263): run with `pnpm run test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ruleEffect, switchedOff } from '../src/relief/grounds.ts';
+import { RELIEF_OFF_MAP, decodeReliefTile, ruleEffect, switchedOff } from '../src/relief/grounds.ts';
 import { RAISED_COLOUR, LOWERED_COLOUR, UNCHANGED, changeDrapeOf } from '../src/relief/drapes.ts';
 
 // Four pixels: an unchanged highland, a lowered range, a raised basin and an unchanged shore.
@@ -34,4 +34,21 @@ test('an unchanged pixel drapes grey; a range the rule raised drapes in the rais
 
 test('a difference raster of another size is refused', () => {
   assert.throws(() => switchedOff(ground, new Float32Array(9)));
+});
+
+test('a walked relief tile decodes its rows of differences, wrapping in int16, and keeps off-map samples', () => {
+  // The exporter's own check case (ReliefExport.CheckEncoding): steep steps, the int16 extremes and off-map samples.
+  const heights = [-32768, -32768, 1200, 1180, 32767, -300, -32768, 4, 0, 0, 0, 0, 5200, -12, 32767, -32768];
+  const deltas = new Int16Array(16);
+  for (let row = 0; row < 4; row++) {
+    let previous = 0;
+    for (let column = 0; column < 4; column++) {
+      const value = heights[row * 4 + column];
+      deltas[row * 4 + column] = value - previous;
+      previous = value;
+    }
+  }
+  assert.deepEqual([...decodeReliefTile(deltas.buffer, 4)], heights);
+  assert.equal(RELIEF_OFF_MAP, -32768);
+  assert.throws(() => decodeReliefTile(new Int16Array(9).buffer, 4));
 });

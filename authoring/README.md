@@ -150,7 +150,19 @@ look, not the game's, and uses only what the exports already hold.
 - **On top:** the map rivers, the canyons and the ancient tower crowns.
 - **Controls:** vertical exaggeration goes up to 30×, and T swaps the game's design with what it is compared to.
 - **Links:** the address follows the camera (`#relief/X,Z,KM`), so a view can be linked.
-- **Not yet shown:** walked-detail ground between the town windows; the export has none.
+- **Walked ground:** near the camera, over the game's continent, the view draws the walked ground from `relief/`. That
+  layer comes from its own command, so the regular export stays lean and the layer can be rerun alone:
+
+  ```bash
+  dotnet run --project authoring/tools/golden-seed -c Release -- relief
+  ```
+
+  It samples the walking ground every 32 m (`--step`) over every region tile with land. It takes about half an hour and
+  up to 10 GB of memory, mostly sampling; the region tiles are built as the export builds them.
+  - **Seam:** the walked ground stands on average 3-32 m below the 538 m raster. Where a walked tile meets the raster, a
+    wall joins the two, marked in violet unless "Mark the seam" is off. The seam is shown, not blended.
+  - **Level of detail:** tiles nearer the camera use a finer grid, from every sample down to every eighth.
+  - **Staleness:** the page warns when the relief was baked from another generator than the export.
 
 ### Buried ancient towers
 

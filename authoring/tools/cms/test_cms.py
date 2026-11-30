@@ -162,7 +162,7 @@ class InfluenceTests(unittest.TestCase):
 class ServerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        root = scratch_repo(Path(self.temp.name))
+        root = self.root = scratch_repo(Path(self.temp.name))
         golden_export(root)
         workspace = Workspace(Library(repo=root), ReviewStore(root / "reviews.sqlite3"))
         self.server = make_server("127.0.0.1", 0, workspace)
@@ -218,6 +218,26 @@ class ServerTests(unittest.TestCase):
             self.get("/api/golden/tiles/5/5")
         self.assertEqual(missing.exception.code, 404)
         missing.exception.close()
+
+    def test_walked_relief_offers_its_command_until_baked_then_sends_tiles_compressed(self):
+        import gzip
+        self.assertFalse(json.loads(self.get("/api/golden/relief")[1])["available"])
+        folder = self.root / "authoring/assets/golden-seed/relief"
+        write(folder / "manifest.json", {"format": 1, "step": 32, "side": 2, "folder": "32", "tiles": [[0, 0]],
+                                         "source": {"map": "m1", "terrain": "t1", "commit": None}})
+        write(folder / "32/0_0.i16.gz", gzip.compress(b"\x01\x00\x02\x00\x03\x00\x04\x00"))
+        relief = json.loads(self.get("/api/golden/relief")[1])
+        self.assertTrue(relief["available"])
+        self.assertEqual(relief["manifest"]["step"], 32)
+        request = urllib.request.Request(self.base + "/api/golden/relief/0/0", headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(request) as response:
+            self.assertEqual(response.headers["Content-Encoding"], "gzip")
+            self.assertEqual(len(gzip.decompress(response.read())), 8)
+        for path in ("/api/golden/relief/3/3", "/api/golden/relief/x/0"):
+            with self.assertRaises(urllib.error.HTTPError) as missing:
+                self.get(path)
+            self.assertEqual(missing.exception.code, 404)
+            missing.exception.close()
 
     def test_a_cave_needs_a_mouth_id_and_the_built_exporter(self):
         for path, code in (("/api/golden/caves/not-a-cave", 404), ("/api/golden/caves/poi:-3:4", 503)):

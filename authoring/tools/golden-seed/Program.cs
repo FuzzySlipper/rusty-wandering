@@ -22,6 +22,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- pinch poi:CX:CZ [--summary] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -32,6 +33,8 @@ using Rusty.Engine;
 // pinch is a diagnostic: which stage of the generator closed a cave's route (see Pinch.cs).
 // canyon-census reads every crossing and town pad a canyon reaches against its cross-section and writes canyon-census.json into
 // the export folder for the CMS atlas (see CanyonCensus.cs).
+// relief samples the walking ground every --step metres (32 by default) over every region tile with land and writes relief/
+// into the export folder for the CMS relief view (see ReliefExport.cs); it is its own command so the export stays lean.
 
 const int RasterRows = 256;
 // Region tiles kept built while exporting (#11126; about 30 MB each): the tiles are made a row at a time, each reaching into its
@@ -99,6 +102,30 @@ if (command == "towers")
     MapRegions.For(towerMap).Capacity = RegionTilesKept;
     TerrainRecipe towerRecipe = towerConfiguration.CreateRecipe(EngineTerrainDraws.Shared, towerMap);
     return TowerExport.Run(towerMap, (x, z) => towerRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), output, Console.WriteLine);
+}
+
+if (command == "relief")
+{
+    // The walked relief (#11264): the walking ground's height over every region tile with land, for the CMS relief view.
+    JsonObject reliefConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration reliefConfiguration = new(reliefConfig["seed"]!.GetValue<ulong>(), reliefConfig["size"]!.GetValue<int>());
+    int reliefWorkers = int.Parse(options.GetValueOrDefault("workers", Math.Max(1, Environment.ProcessorCount - 2).ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+    int reliefStep = int.Parse(options.GetValueOrDefault("step", ReliefExport.DefaultStep.ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+    Stopwatch reliefClock = Stopwatch.StartNew();
+    WorldMap reliefMap = WorldMapGenerator.Generate(reliefConfiguration);
+    MapRegions.For(reliefMap).Capacity = RegionTilesKept;
+    TerrainRecipe reliefRecipe = reliefConfiguration.CreateRecipe(EngineTerrainDraws.Shared, reliefMap);
+    ulong reliefTerrain = TerrainGenerationFingerprint.Compute(reliefConfiguration.CreateRecipe(EngineTerrainDraws.Shared, reliefMap), TerrainGenerationFingerprint.Startup);
+    Console.WriteLine($"relief: map {reliefMap.Fingerprint:x16}, terrain {reliefTerrain:x16}, generated in {reliefClock.Elapsed.TotalSeconds:F1} s");
+    // What made the relief, so the CMS can say when it is from another generator than the export beside it.
+    JsonObject reliefSource = new()
+    {
+        ["seed"] = reliefConfiguration.Seed, ["size"] = reliefConfiguration.Size, ["generatorVersion"] = reliefConfiguration.GeneratorVersion,
+        ["map"] = reliefMap.Fingerprint.ToString("x16", CultureInfo.InvariantCulture), ["terrain"] = reliefTerrain.ToString("x16", CultureInfo.InvariantCulture),
+        ["commit"] = Git(repo, "rev-parse HEAD"), ["enginePair"] = EnginePair(repo), ["exportedAt"] = DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+    };
+    long reliefRadius = reliefConfiguration.Size / 2;
+    return ReliefExport.Run(reliefMap, reliefRecipe, reliefStep, output, reliefWorkers, (tx, tz) => AllSea(reliefMap, tx, tz, reliefRadius), reliefSource, Console.WriteLine);
 }
 
 if (command == "formations")
@@ -170,7 +197,8 @@ if (command == "check")
     bool underground = UndergroundExport.CheckPlan(Console.WriteLine);
     bool seams = SystemView.CheckSeamMetrics(Console.WriteLine);
     bool sharedMouths = UndergroundExport.CheckSharedMouthCell(Console.WriteLine);
-    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths ? 0 : 1;
+    bool relief = ReliefExport.CheckEncoding(Console.WriteLine);
+    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths && relief ? 0 : 1;
 }
 
 if (command == "column")

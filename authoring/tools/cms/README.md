@@ -30,7 +30,10 @@ own chunk (`web/src/viewer/`). The relief page (`web/src/pages/ReliefPage.tsx`) 
 `/media/golden/` and drapes them (`web/src/relief/drapes.ts`) over a grid its scene (`web/src/viewer/ReliefScene.ts`)
 displaces in the shader, so switching the ground swaps one float texture; it needs no server route of its own. A rule's
 `off.elevation` raster is a difference, not a height, so the switched-off ground is the game's design moved by it
-(`web/src/relief/grounds.ts`, tested by `run test`). The atlas's canyon census overlay reads `canyon-census.json` from the export folder, which
+(`web/src/relief/grounds.ts`, tested by `run test`). The walked relief (`relief/`, from `golden-seed relief`) is served a
+region tile at a time by `/api/golden/relief/X/Z` as the gzip file it is; the scene loads the tiles near the camera, gives
+nearer ones finer grids, cuts the raster away under them through a one-texel-a-tile mask, and joins each tile's edge to
+the raster with a wall. The atlas's canyon census overlay reads `canyon-census.json` from the export folder, which
 `golden-seed canyon-census` writes there in a minute without a full export: each crossing and town pad a canyon reaches,
 coloured by where it stands against it. To test against scratch data, pass `--repo`, `--reviews` and `--golden`, and `--exporter` for a scratch build of the
 exporter.

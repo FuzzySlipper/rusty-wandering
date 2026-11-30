@@ -5,8 +5,8 @@ import type { GoldenOverview } from '../types';
 import { Empty } from '../components/ui';
 import { useSessionState } from '../useSessionState';
 import { CHANGE_FULL_METRES, LOWERED_COLOUR, RAISED_COLOUR, biomeDrape, changeDrape, changeDrapeOf, footprintDrape, rockDrape, type Drape } from '../relief/drapes';
-import { ruleEffect, switchedOff } from '../relief/grounds';
-import type { ReliefLine, ReliefSceneHandle, ReliefView } from '../viewer/ReliefScene';
+import { decodeReliefTile, ruleEffect, switchedOff } from '../relief/grounds';
+import type { ReliefLine, ReliefSceneHandle, ReliefView, WalkedStatus } from '../viewer/ReliefScene';
 
 /** The parts of an influences export (#11227) the relief view reads. */
 interface InfluenceExport {
@@ -31,11 +31,24 @@ interface InfluenceExport {
   };
 }
 
+/** The walked relief (#11264) as the CMS serves it: golden-seed relief's manifest, and whether it matches the export. */
+interface WalkedRelief {
+  available: boolean;
+  command: string;
+  matchesExport?: boolean | null;
+  manifest?: { format: number; step: number; spacing: number; side: number; tiles: Array<[number, number]>; bytes: number; seconds: { total: number } };
+}
+
+/** The walked relief encoding the view reads (golden-seed ReliefExport's manifest format). */
+const WALKED_FORMAT = 1;
+
 type Ground = 'game' | 'base' | 'off' | 'proposal';
 type DrapeMode = 'biome' | 'height' | 'rock' | 'footprint' | 'rule-effect' | 'proposal-change';
 
 const GAME_EXPORT = 'influences';
 const DEFAULT_EXAGGERATION = 6;
+/** The seam wall's colour in the scene (ReliefScene SEAM_COLOUR), for its swatch. */
+const SEAM_SWATCH = '#c770c9';
 const MAX_EXAGGERATION = 30;
 const DEFAULT_RULE = 'belt:0';
 const RIVER_COLOUR = 'rgba(120, 200, 255, 0.85)';
@@ -74,6 +87,10 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
   const [exaggeration, setExaggeration] = useSessionState('relief-exaggeration', DEFAULT_EXAGGERATION);
   const [lines, setLines] = useSessionState('relief-lines', { rivers: true, canyons: true, crowns: true });
   const [status, setStatus] = useState('');
+  const [relief, setRelief] = useState<WalkedRelief | null>(null);
+  const [walkedOn, setWalkedOn] = useSessionState('relief-walked', true);
+  const [seamMarked, setSeamMarked] = useSessionState('relief-seam-marked', true);
+  const [walkedStatus, setWalkedStatus] = useState<WalkedStatus | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<ReliefSceneHandle | null>(null);
 
@@ -84,6 +101,9 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
         setGame(design);
       })
       .catch(err => setError(err instanceof Error ? err.message : String(err)));
+    apiRequest<WalkedRelief>('/api/golden/relief')
+      .then(setRelief)
+      .catch(() => setRelief(null));
   }, []);
 
   const proposals = (game?.exports ?? []).filter(name => name !== GAME_EXPORT);
@@ -235,6 +255,33 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
   }, [scene, overview, game, proposal, shown, rule?.id, drapeMode, lines]);
 
   useEffect(() => scene?.setExaggeration(exaggeration), [scene, exaggeration]);
+  useEffect(() => scene?.setSeamMarked(seamMarked), [scene, seamMarked]);
+
+  // The walked relief near the camera: the game's own ground, so it is drawn over the game's continent only.
+  const walkedManifest = relief?.available && relief.manifest?.format === WALKED_FORMAT ? relief.manifest : null;
+  const walkedShown = Boolean(walkedManifest && walkedOn && shown === 'game');
+  useEffect(() => {
+    if (!scene) return;
+    if (!walkedShown || !walkedManifest) {
+      scene.setWalked(null);
+      setWalkedStatus(null);
+      return;
+    }
+    const { side, spacing, tiles } = walkedManifest;
+    scene.setWalked(
+      {
+        spacing,
+        side,
+        tiles,
+        load: async (x, z) => {
+          const response = await fetch(`/api/golden/relief/${x}/${z}`);
+          if (!response.ok) throw new Error(`relief tile ${x},${z}: ${response.status}`);
+          return decodeReliefTile(await response.arrayBuffer(), side);
+        },
+      },
+      setWalkedStatus,
+    );
+  }, [scene, walkedShown, walkedManifest]);
 
   // T swaps the game's design with the alternative being compared: the rule switched off, or the proposal.
   useEffect(() => {
@@ -347,6 +394,36 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
           {rule?.off?.changedKm2 !== undefined ? (
             <small>
               {rule.name} switched off changes {rule.off.changedKm2.toLocaleString()} km², by {rule.off.meanChangeMetres} m on average.
+            </small>
+          ) : null}
+          {walkedManifest ? (
+            <>
+              <label class="toggle">
+                <input type="checkbox" checked={walkedOn} onChange={event => setWalkedOn((event.currentTarget as HTMLInputElement).checked)} /> Walked ground near the camera ({walkedManifest.step} m)
+              </label>
+              <label class="toggle">
+                <input type="checkbox" checked={seamMarked} onChange={event => setSeamMarked((event.currentTarget as HTMLInputElement).checked)} />{' '}
+                <i style={{ background: SEAM_SWATCH }} /> Mark the seam
+              </label>
+              <small>
+                {shown !== 'game'
+                  ? 'The walked ground is the game\'s: it shows over the game\'s continent only.'
+                  : walkedOn
+                    ? walkedStatus && walkedStatus.drawn + walkedStatus.loading > 0
+                      ? `${walkedStatus.drawn} walked tile${walkedStatus.drawn === 1 ? '' : 's'} of 16 km drawn${walkedStatus.loading ? `, ${walkedStatus.loading} loading` : ''}${walkedStatus.failed ? `, ${walkedStatus.failed} failed` : ''}. `
+                      : 'Come within about 140 km of the ground for the walked tiles. '
+                    : ''}
+                {walkedOn && shown === 'game'
+                  ? 'The seam is shown, not blended: the walked ground stands on average 3-32 m below the 538 m raster, and a wall joins the two where they meet.'
+                  : ''}
+              </small>
+              {relief?.matchesExport === false ? (
+                <small class="warning-text">The walked relief was baked from another generator than this export: rerun both to compare them.</small>
+              ) : null}
+            </>
+          ) : relief && !relief.available ? (
+            <small>
+              No walked relief baked: <code>{relief.command}</code> writes it (about half an hour).
             </small>
           ) : null}
           <small>{status}</small>

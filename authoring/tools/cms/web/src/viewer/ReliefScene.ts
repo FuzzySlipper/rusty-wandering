@@ -4,6 +4,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 /**
  * The continent in relief (#11263): a fixed grid displaced in the shader by a float height texture, so switching the
  * ground (the game's raster, an influence rule switched off, a proposal) swaps one texture. Scene units are kilometres.
+ *
+ * Near the camera the walked relief (#11264) replaces the raster a region tile at a time: each tile is its own grid over
+ * its own height texture, finer the nearer it is, and the raster is cut away under every tile drawn (a mask texture, one
+ * texel a tile). The walked ground stands on average 3-32 m below the raster, so where a walked tile meets the raster a
+ * wall bridges the two heights: the seam is shown, not blended, and is marked in its own colour unless asked not to be.
  */
 
 const KM = 1 / 1000;
@@ -17,6 +22,30 @@ const CONTOUR_METRES = 100;
 const BANDS_TOP_METRES = 5000;
 const CROWN_PIN_KM = 4;
 const CROWN_COLOUR = 0xffd166;
+/** The seam wall's colour where a walked tile meets the raster. */
+const SEAM_COLOUR = [0.78, 0.44, 0.79];
+/** A skirt reaches this far below a walked tile's edge (m, before exaggeration), closing cracks between tiles of two levels. */
+const SKIRT_METRES = 6;
+
+/** Walked tiles are drawn only while the camera is nearer the ground than this (km): farther, a 538 m pixel is small enough. */
+const WALKED_NEAREST_VIEW_KM = 140;
+/** Tiles are wanted out to this many times the camera's distance from what it looks at, within these bounds (km). */
+const WALKED_REACH_PER_DISTANCE = 1.6;
+const WALKED_LEAST_REACH_KM = 20;
+const WALKED_MOST_REACH_KM = 100;
+/** The most walked tiles drawn at once, and kept loaded (each holds a 513² float texture, about 1 MB). */
+const WALKED_MOST_DRAWN = 48;
+const WALKED_MOST_KEPT = 80;
+const WALKED_LOADS_AT_ONCE = 6;
+/** A tile's grid by its distance from the camera (km): the finest is every sample. */
+const WALKED_LEVELS: Array<[number, number]> = [
+  [12, 512],
+  [25, 256],
+  [50, 128],
+  [Infinity, 64],
+];
+/** The camera must rest this long (ms) before the walked tiles it needs are worked out again. */
+const WALKED_SETTLE_MS = 200;
 
 export interface ReliefGround {
   heights: Float32Array;
@@ -49,6 +78,20 @@ export interface ReliefView {
   km: number;
 }
 
+/** The walked relief's tiles (#11264): which there are, how big, and how to load one as heights (side², north-west first). */
+export interface WalkedSource {
+  spacing: number;
+  side: number;
+  tiles: Array<[number, number]>;
+  load: (x: number, z: number) => Promise<Float32Array>;
+}
+
+export interface WalkedStatus {
+  drawn: number;
+  loading: number;
+  failed: number;
+}
+
 export interface ReliefSceneHandle {
   setGround: (ground: ReliefGround) => void;
   /** A drape, or null for height bands drawn from the ground itself. */
@@ -56,12 +99,46 @@ export interface ReliefSceneHandle {
   setLines: (lines: ReliefLine[]) => void;
   setCrowns: (crowns: ReliefCrown[]) => void;
   setExaggeration: (exaggeration: number) => void;
+  /** The walked relief to draw near the camera, or null for the raster alone. */
+  setWalked: (source: WalkedSource | null, onStatus?: (status: WalkedStatus) => void) => void;
+  setSeamMarked: (marked: boolean) => void;
   view: () => ReliefView;
   dispose: () => void;
 }
 
-const vertexShader = `
-  uniform sampler2D heightTex; uniform float n; uniform float exag; uniform float water;
+const commonHead = `
+  uniform sampler2D heightTex; uniform float n; uniform float spacing; uniform float exag; uniform float water; uniform float radius;
+  uniform sampler2D maskTex; uniform float maskLow; uniform float maskCount; uniform float tileSpacing;
+  float walkedAt(vec2 world) {
+    vec2 tile = floor(world / tileSpacing + 0.5) - maskLow;
+    if (tile.x < 0.0 || tile.y < 0.0 || tile.x >= maskCount || tile.y >= maskCount) return 0.0;
+    return texture2D(maskTex, (tile + 0.5) / maskCount).r;
+  }`;
+
+const fragmentHead = `
+  uniform sampler2D drapeTex; uniform sampler2D overlayTex; uniform int bands; uniform float normalStep;
+  vec3 heightBands(float h) {
+    if (h <= water) return vec3(${SEA_COLOUR.join(', ')});
+    float t = clamp(h / ${BANDS_TOP_METRES.toFixed(1)}, 0.0, 1.0);
+    vec3 a = vec3(0.33, 0.47, 0.25), b = vec3(0.72, 0.62, 0.42), c = vec3(0.55, 0.47, 0.42), d = vec3(0.95, 0.95, 0.93);
+    vec3 col = t < 0.2 ? mix(a, b, t / 0.2) : t < 0.6 ? mix(b, c, (t - 0.2) / 0.4) : mix(c, d, (t - 0.6) / 0.4);
+    return col * (abs(fract(h / ${CONTOUR_METRES.toFixed(1)}) - 0.5) > 0.47 ? 0.85 : 1.0);
+  }
+  vec3 shade(vec2 tex, vec2 worldMetres, float h) {
+    // Slopes read over the grid's own cell, so a coarse grid far off is not speckled by detail it does not draw.
+    float t = normalStep / n;
+    float hl = max(texture2D(heightTex, tex - vec2(t, 0.0)).r, water), hr = max(texture2D(heightTex, tex + vec2(t, 0.0)).r, water);
+    float hu = max(texture2D(heightTex, tex - vec2(0.0, t)).r, water), hd = max(texture2D(heightTex, tex + vec2(0.0, t)).r, water);
+    vec3 normal = normalize(vec3(-(hr - hl) * exag / (2.0 * spacing * normalStep), 1.0, -(hd - hu) * exag / (2.0 * spacing * normalStep)));
+    float light = 0.35 + 0.75 * max(dot(normal, normalize(vec3(-0.6, 0.75, -0.45))), 0.0);
+    vec2 world = (worldMetres + radius) / (2.0 * radius);
+    vec3 col = bands == 1 ? heightBands(h) : texture2D(drapeTex, world).rgb;
+    vec4 over = texture2D(overlayTex, world);
+    return mix(col * light, over.rgb, over.a);
+  }`;
+
+/** The continent's grid: cut away wherever a walked tile is drawn. */
+const continentVertex = `${commonHead}
   varying vec2 vTex; varying vec3 vWorld; varying float vHeight;
   void main() {
     vTex = vec2(uv.x, 1.0 - uv.y) * (n - 1.0) / n + 0.5 / n;
@@ -73,29 +150,120 @@ const vertexShader = `
     vWorld = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
   }`;
-
-const fragmentShader = `
-  uniform sampler2D heightTex; uniform sampler2D drapeTex; uniform sampler2D overlayTex;
-  uniform float n; uniform float spacing; uniform float exag; uniform float water; uniform float radius; uniform int bands;
+const continentFragment = `${commonHead}${fragmentHead}
   varying vec2 vTex; varying vec3 vWorld; varying float vHeight;
-  vec3 heightBands(float h) {
-    if (h <= water) return vec3(${SEA_COLOUR.join(', ')});
-    float t = clamp(h / ${BANDS_TOP_METRES.toFixed(1)}, 0.0, 1.0);
-    vec3 a = vec3(0.33, 0.47, 0.25), b = vec3(0.72, 0.62, 0.42), c = vec3(0.55, 0.47, 0.42), d = vec3(0.95, 0.95, 0.93);
-    vec3 col = t < 0.2 ? mix(a, b, t / 0.2) : t < 0.6 ? mix(b, c, (t - 0.2) / 0.4) : mix(c, d, (t - 0.6) / 0.4);
-    return col * (abs(fract(h / ${CONTOUR_METRES.toFixed(1)}) - 0.5) > 0.47 ? 0.85 : 1.0);
+  void main() {
+    vec2 world = vWorld.xz / ${KM};
+    if (walkedAt(world) > 0.5) discard;
+    gl_FragColor = vec4(shade(vTex, world, vHeight), 1.0);
+  }`;
+
+/**
+ * A walked tile: its own heights, and a skirt about its edge. Where the neighbour is the raster, the skirt is a wall from
+ * the tile's edge to the raster's surface there (read from the continent's heights, interpolated as its grid draws it).
+ */
+const walkedVertex = `${commonHead}
+  uniform sampler2D rasterTex; uniform float rasterN;
+  attribute vec2 tex; attribute float skirt; attribute vec2 outward;
+  varying vec2 vTex; varying vec3 vWorld; varying float vHeight; varying float vSeam; varying float vSkirt;
+  float rasterAt(vec2 world) {
+    vec2 at = (world + radius) / (2.0 * radius) * rasterN - 0.5;
+    vec2 base = floor(at), f = at - base;
+    float h00 = texture2D(rasterTex, (base + 0.5) / rasterN).r, h10 = texture2D(rasterTex, (base + vec2(1.5, 0.5)) / rasterN).r;
+    float h01 = texture2D(rasterTex, (base + vec2(0.5, 1.5)) / rasterN).r, h11 = texture2D(rasterTex, (base + 1.5) / rasterN).r;
+    return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
   }
   void main() {
-    float t = 1.0 / n;
-    float hl = max(texture2D(heightTex, vTex - vec2(t, 0.0)).r, water), hr = max(texture2D(heightTex, vTex + vec2(t, 0.0)).r, water);
-    float hu = max(texture2D(heightTex, vTex - vec2(0.0, t)).r, water), hd = max(texture2D(heightTex, vTex + vec2(0.0, t)).r, water);
-    vec3 normal = normalize(vec3(-(hr - hl) * exag / (2.0 * spacing), 1.0, -(hd - hu) * exag / (2.0 * spacing)));
-    float light = 0.35 + 0.75 * max(dot(normal, normalize(vec3(-0.6, 0.75, -0.45))), 0.0);
-    vec2 world = (vWorld.xz / ${KM} + radius) / (2.0 * radius);
-    vec3 col = bands == 1 ? heightBands(vHeight) : texture2D(drapeTex, world).rgb;
-    vec4 over = texture2D(overlayTex, world);
-    gl_FragColor = vec4(mix(col * light, over.rgb, over.a), 1.0);
+    vTex = tex * (n - 1.0) / n + 0.5 / n;
+    float h = max(texture2D(heightTex, vTex).r, water);
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vec2 world = w.xz / ${KM};
+    vSeam = 0.0;
+    vSkirt = skirt > 0.5 ? 1.0 : 0.0;
+    float y = h;
+    if (skirt > 0.5) {
+      bool rasterBeside = walkedAt(world + outward * 2.0) < 0.5;
+      float r = max(rasterAt(world), water);
+      float top = rasterBeside ? max(h, r) : h;
+      float bottom = (rasterBeside ? min(h, r) : h) - ${SKIRT_METRES.toFixed(1)};
+      y = skirt < 1.5 ? top : bottom;
+      vSeam = rasterBeside ? 1.0 : 0.0;
+    }
+    vHeight = h;
+    w.y = y * exag * ${KM};
+    vWorld = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
   }`;
+const walkedFragment = `${commonHead}${fragmentHead}
+  uniform float seamMarked;
+  varying vec2 vTex; varying vec3 vWorld; varying float vHeight; varying float vSeam; varying float vSkirt;
+  void main() {
+    vec2 world = vWorld.xz / ${KM};
+    vec3 col = shade(vTex, world, vHeight);
+    if (vSkirt > 0.5) col *= 0.7;
+    if (vSeam > 0.5 && seamMarked > 0.5) col = vec3(${SEAM_COLOUR.join(', ')});
+    gl_FragColor = vec4(col, 1.0);
+  }`;
+
+/** A walked tile's grid of `segments`² cells over `sideKm`, with a skirt strip along each of its four edges. */
+function walkedGeometry(segments: number, sideKm: number): THREE.BufferGeometry {
+  const positions: number[] = [], texes: number[] = [], skirts: number[] = [], outwards: number[] = [], indices: number[] = [];
+  const vertex = (i: number, j: number, skirt: number, ox: number, oz: number) => {
+    positions.push((i / segments - 0.5) * sideKm, 0, (j / segments - 0.5) * sideKm);
+    texes.push(i / segments, j / segments);
+    skirts.push(skirt);
+    outwards.push(ox, oz);
+    return positions.length / 3 - 1;
+  };
+  for (let j = 0; j <= segments; j++) for (let i = 0; i <= segments; i++) vertex(i, j, 0, 0, 0);
+  const row = segments + 1;
+  for (let j = 0; j < segments; j++)
+    for (let i = 0; i < segments; i++) {
+      const a = j * row + i;
+      indices.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+    }
+  // North (j = 0), east (i = segments), south (j = segments), west (i = 0): each edge's top and bottom.
+  const edges: Array<[(k: number) => [number, number], number, number]> = [
+    [k => [k, 0], 0, -1],
+    [k => [segments, k], 1, 0],
+    [k => [k, segments], 0, 1],
+    [k => [0, k], -1, 0],
+  ];
+  for (const [at, ox, oz] of edges) {
+    let previous: [number, number] | null = null;
+    for (let k = 0; k <= segments; k++) {
+      const [i, j] = at(k);
+      const pair: [number, number] = [vertex(i, j, 1, ox, oz), vertex(i, j, 2, ox, oz)];
+      if (previous) indices.push(previous[0], previous[1], pair[0], pair[0], previous[1], pair[1]);
+      previous = pair;
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('tex', new THREE.Float32BufferAttribute(texes, 2));
+  geometry.setAttribute('skirt', new THREE.Float32BufferAttribute(skirts, 1));
+  geometry.setAttribute('outward', new THREE.Float32BufferAttribute(outwards, 2));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
+function floatTexture(data: Float32Array, pixels: number): THREE.DataTexture {
+  const texture = new THREE.DataTexture(data, pixels, pixels, THREE.RedFormat, THREE.FloatType);
+  texture.magFilter = texture.minFilter = THREE.NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+interface WalkedTile {
+  key: string;
+  x: number;
+  z: number;
+  texture: THREE.DataTexture | null;
+  mesh: THREE.Mesh | null;
+  material: THREE.ShaderMaterial | null;
+  failed: boolean;
+  pending: boolean;
+}
 
 export function mountRelief(container: HTMLElement, radius: number, waterLevel: number, start: ReliefView | null): ReliefSceneHandle {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -123,29 +291,45 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
   overlayCanvas.width = overlayCanvas.height = OVERLAY_PIXELS;
   const overlay = new THREE.CanvasTexture(overlayCanvas);
   overlay.flipY = false;
+  // One texel a region tile: 1 where its walked tile is drawn and the raster is cut away.
+  let mask = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat);
+  mask.needsUpdate = true;
+  let maskData = new Uint8Array(1);
+  let maskLow = 0, maskCount = 1;
+
+  // Uniforms every grid shares, by reference: the walked tiles follow the continent's drape, overlay and exaggeration.
+  const shared = {
+    drapeTex: { value: blank as THREE.Texture },
+    overlayTex: { value: overlay as THREE.Texture },
+    exag: { value: 6 },
+    water: { value: waterLevel },
+    radius: { value: radius },
+    bands: { value: 0 },
+    maskTex: { value: mask as THREE.Texture },
+    maskLow: { value: 0 },
+    maskCount: { value: 1 },
+    tileSpacing: { value: 1 },
+    rasterTex: { value: blank as THREE.Texture },
+    rasterN: { value: 1 },
+    seamMarked: { value: 1 },
+  };
   const material = new THREE.ShaderMaterial({
-    vertexShader,
-    fragmentShader,
-    uniforms: {
-      heightTex: { value: blank },
-      drapeTex: { value: blank },
-      overlayTex: { value: overlay },
-      n: { value: 1 },
-      spacing: { value: 1 },
-      exag: { value: 6 },
-      water: { value: waterLevel },
-      radius: { value: radius },
-      bands: { value: 0 },
-    },
+    vertexShader: continentVertex,
+    fragmentShader: continentFragment,
+    uniforms: { ...shared, heightTex: { value: blank }, n: { value: 1 }, spacing: { value: 1 }, normalStep: { value: 1 } },
   });
   const terrain = new THREE.Mesh(new THREE.BufferGeometry(), material);
   terrain.frustumCulled = false;
   scene.add(terrain);
   const crowns = new THREE.Group();
   scene.add(crowns);
+  const walkedGroup = new THREE.Group();
+  scene.add(walkedGroup);
   const pinGeometry = new THREE.CylinderGeometry(0.4, 0.4, 1, 8);
   const pinMaterial = new THREE.MeshBasicMaterial({ color: CROWN_COLOUR });
   let crownData: ReliefCrown[] = [];
+  let rasterHeights: Float32Array | null = null;
+  let rasterPixels = 0;
   let heightTexture: THREE.DataTexture | null = null;
   let drapeTexture: THREE.DataTexture | null = null;
   let gridPixels = 0;
@@ -154,14 +338,171 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
   const redraw = () => {
     dirty = true;
   };
+  /** Keep the orbit's pivot on the ground: at 6x a 5 km summit stands 30 km high, and a pivot at sea level hides it. */
+  const seatTarget = () => {
+    if (!rasterHeights) return;
+    const column = Math.floor(((controls.target.x / KM + radius) / (radius * 2)) * rasterPixels);
+    const row = Math.floor(((controls.target.z / KM + radius) / (radius * 2)) * rasterPixels);
+    if (column < 0 || row < 0 || column >= rasterPixels || row >= rasterPixels) return;
+    const ground = Math.max(rasterHeights[row * rasterPixels + column], waterLevel) * shared.exag.value * KM;
+    const rise = ground - controls.target.y;
+    controls.target.y += rise;
+    camera.position.y += rise;
+    controls.update();
+  };
   const placeCrowns = () => {
-    const exag = material.uniforms.exag.value as number;
+    const exag = shared.exag.value;
     crowns.children.forEach((pin, i) => {
       const top = crownData[i].elevation * exag * KM + CROWN_PIN_KM;
       pin.scale.set(1, top, 1);
       pin.position.set(crownData[i].x * KM, top / 2, crownData[i].z * KM);
     });
   };
+
+  // ---- the walked relief near the camera ----
+  let walked: WalkedSource | null = null;
+  let walkedStatus: ((status: WalkedStatus) => void) | undefined;
+  const tiles = new Map<string, WalkedTile>();
+  const geometries = new Map<number, THREE.BufferGeometry>();
+  let loading = 0;
+  let generation = 0;
+  let settleTimer = 0;
+
+  const reportWalked = () => {
+    let drawn = 0, failed = 0;
+    for (const tile of tiles.values()) {
+      if (tile.mesh?.visible) drawn++;
+      if (tile.failed) failed++;
+    }
+    walkedStatus?.({ drawn, loading, failed });
+  };
+  const geometryFor = (segments: number) => {
+    let geometry = geometries.get(segments);
+    if (!geometry) {
+      geometry = walkedGeometry(segments, walked!.spacing * KM);
+      geometries.set(segments, geometry);
+    }
+    return geometry;
+  };
+  const dropTile = (tile: WalkedTile) => {
+    if (tile.mesh) walkedGroup.remove(tile.mesh);
+    tile.material?.dispose();
+    tile.texture?.dispose();
+    tiles.delete(tile.key);
+  };
+  const clearWalked = () => {
+    for (const tile of [...tiles.values()]) dropTile(tile);
+    maskData.fill(0);
+    mask.needsUpdate = true;
+  };
+
+  /** Which walked tiles the view needs, nearest first, and each one's grid. */
+  function updateWalked() {
+    if (!walked) return;
+    const target = controls.target;
+    const distance = camera.position.distanceTo(target);
+    const wanted = new Map<string, number>();
+    if (distance <= WALKED_NEAREST_VIEW_KM) {
+      const reach = Math.min(WALKED_MOST_REACH_KM, Math.max(WALKED_LEAST_REACH_KM, distance * WALKED_REACH_PER_DISTANCE));
+      const spacingKm = walked.spacing * KM;
+      const near = walked.tiles
+        .map(([x, z]) => ({ key: `${x}_${z}`, x, z, ground: Math.hypot(x * spacingKm - target.x, z * spacingKm - target.z) }))
+        .filter(tile => tile.ground <= reach + spacingKm * 0.71)
+        .sort((a, b) => a.ground - b.ground)
+        .slice(0, WALKED_MOST_DRAWN);
+      for (const tile of near) {
+        const fromCamera = Math.hypot(tile.x * spacingKm - camera.position.x, camera.position.y, tile.z * spacingKm - camera.position.z);
+        const segments = WALKED_LEVELS.find(([within]) => fromCamera < within)![1];
+        wanted.set(tile.key, segments);
+        if (!tiles.has(tile.key)) tiles.set(tile.key, { key: tile.key, x: tile.x, z: tile.z, texture: null, mesh: null, material: null, failed: false, pending: false });
+      }
+    }
+
+    // Drawn tiles take their grid; unwanted ones hide, and the farthest beyond what is kept are let go.
+    for (const tile of tiles.values()) {
+      const segments = wanted.get(tile.key);
+      if (tile.mesh) {
+        tile.mesh.visible = segments !== undefined;
+        if (segments !== undefined && tile.mesh.geometry !== geometryFor(segments)) {
+          tile.mesh.geometry = geometryFor(segments);
+          tile.material!.uniforms.normalStep.value = (walked.side - 1) / segments;
+        }
+      }
+    }
+    if (tiles.size > WALKED_MOST_KEPT) {
+      const spacingKm = walked.spacing * KM;
+      const away = (tile: WalkedTile) => Math.hypot(tile.x * spacingKm - target.x, tile.z * spacingKm - target.z);
+      const spare = [...tiles.values()].filter(tile => !wanted.has(tile.key) && tile.texture).sort((a, b) => away(b) - away(a));
+      for (const tile of spare.slice(0, tiles.size - WALKED_MOST_KEPT)) dropTile(tile);
+    }
+    // A tile no longer wanted and not yet loaded is forgotten; a load still under way is dropped when it lands.
+    for (const tile of [...tiles.values()]) if (!wanted.has(tile.key) && !tile.texture && !tile.failed && !tile.pending) tiles.delete(tile.key);
+    writeMask();
+    loadWanted([...wanted.keys()]);
+    reportWalked();
+    redraw();
+  }
+
+  function writeMask() {
+    maskData.fill(0);
+    for (const tile of tiles.values()) {
+      if (!tile.mesh?.visible) continue;
+      const i = tile.x - maskLow, j = tile.z - maskLow;
+      if (i >= 0 && j >= 0 && i < maskCount && j < maskCount) maskData[j * maskCount + i] = 255;
+    }
+    mask.needsUpdate = true;
+  }
+
+  function loadWanted(keys: string[]) {
+    const source = walked!;
+    const asked = generation;
+    for (const key of keys) {
+      if (loading >= WALKED_LOADS_AT_ONCE) return;
+      const tile = tiles.get(key)!;
+      if (tile.texture || tile.failed || tile.pending) continue;
+      tile.pending = true;
+      loading++;
+      source
+        .load(tile.x, tile.z)
+        .then(heights => {
+          if (asked !== generation || !tiles.has(key)) return;
+          tile.texture = floatTexture(heights, source.side);
+          tile.material = new THREE.ShaderMaterial({
+            vertexShader: walkedVertex,
+            fragmentShader: walkedFragment,
+            side: THREE.DoubleSide,
+            uniforms: {
+              ...shared,
+              heightTex: { value: tile.texture },
+              n: { value: source.side },
+              spacing: { value: source.spacing / (source.side - 1) },
+              normalStep: { value: 1 },
+            },
+          });
+          tile.mesh = new THREE.Mesh(geometryFor(WALKED_LEVELS[WALKED_LEVELS.length - 1][1]), tile.material);
+          tile.mesh.position.set(tile.x * source.spacing * KM, 0, tile.z * source.spacing * KM);
+          tile.mesh.frustumCulled = false;
+          tile.mesh.visible = false;
+          walkedGroup.add(tile.mesh);
+        })
+        .catch(() => {
+          tile.failed = true;
+        })
+        .finally(() => {
+          tile.pending = false;
+          if (asked !== generation) return;
+          loading--;
+          updateWalked();
+        });
+    }
+  }
+
+  const scheduleWalked = () => {
+    if (!walked) return;
+    window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(updateWalked, WALKED_SETTLE_MS);
+  };
+
   const resize = () => {
     const width = container.clientWidth || 800, height = container.clientHeight || 600;
     renderer.setSize(width, height);
@@ -172,7 +513,10 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
   const observer = new ResizeObserver(resize);
   observer.observe(container);
   resize();
-  controls.addEventListener('change', redraw);
+  controls.addEventListener('change', () => {
+    redraw();
+    scheduleWalked();
+  });
   // Drawn on change only: a still view costs nothing, and a software-GL screenshot can catch it.
   renderer.setAnimationLoop(() => {
     if (controls.update()) dirty = true;
@@ -192,18 +536,21 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
         terrain.geometry = geometry;
         gridPixels = ground.pixels;
       }
-      const texture = new THREE.DataTexture(ground.heights, ground.pixels, ground.pixels, THREE.RedFormat, THREE.FloatType);
-      texture.magFilter = texture.minFilter = THREE.NearestFilter;
-      texture.needsUpdate = true;
+      const texture = floatTexture(ground.heights, ground.pixels);
       heightTexture?.dispose();
       heightTexture = texture;
       material.uniforms.heightTex.value = texture;
       material.uniforms.n.value = ground.pixels;
       material.uniforms.spacing.value = spacing;
+      shared.rasterTex.value = texture;
+      shared.rasterN.value = ground.pixels;
+      rasterHeights = ground.heights;
+      rasterPixels = ground.pixels;
+      seatTarget();
       redraw();
     },
     setDrape(drape) {
-      material.uniforms.bands.value = drape ? 0 : 1;
+      shared.bands.value = drape ? 0 : 1;
       drapeTexture?.dispose();
       drapeTexture = null;
       if (drape) {
@@ -211,7 +558,7 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
         drapeTexture.magFilter = THREE.LinearFilter;
         drapeTexture.needsUpdate = true;
       }
-      material.uniforms.drapeTex.value = drapeTexture ?? blank;
+      shared.drapeTex.value = drapeTexture ?? blank;
       redraw();
     },
     setLines(lines) {
@@ -241,22 +588,62 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
       redraw();
     },
     setExaggeration(exaggeration) {
-      material.uniforms.exag.value = exaggeration;
+      shared.exag.value = exaggeration;
       placeCrowns();
+      seatTarget();
+      redraw();
+    },
+    setWalked(source, onStatus) {
+      generation++;
+      loading = 0;
+      clearWalked();
+      for (const geometry of geometries.values()) geometry.dispose();
+      geometries.clear();
+      walked = source;
+      walkedStatus = onStatus;
+      if (source?.tiles.length) {
+        const xs = source.tiles.map(([x]) => x), zs = source.tiles.map(([, z]) => z);
+        maskLow = Math.min(...xs, ...zs);
+        maskCount = Math.max(...xs, ...zs) - maskLow + 1;
+      } else {
+        maskLow = 0;
+        maskCount = 1;
+      }
+      mask.dispose();
+      maskData = new Uint8Array(maskCount * maskCount);
+      mask = new THREE.DataTexture(maskData, maskCount, maskCount, THREE.RedFormat);
+      // A row is maskCount bytes, rarely a multiple of four: read it unpadded.
+      mask.unpackAlignment = 1;
+      mask.needsUpdate = true;
+      shared.maskTex.value = mask;
+      shared.maskLow.value = maskLow;
+      shared.maskCount.value = maskCount;
+      shared.tileSpacing.value = source?.spacing ?? 1;
+      if (source) updateWalked();
+      else reportWalked();
+      redraw();
+    },
+    setSeamMarked(marked) {
+      shared.seamMarked.value = marked ? 1 : 0;
       redraw();
     },
     view() {
       return { x: controls.target.x / KM, z: controls.target.z / KM, km: camera.position.distanceTo(controls.target) };
     },
     dispose() {
+      generation++;
+      window.clearTimeout(settleTimer);
       renderer.setAnimationLoop(null);
       observer.disconnect();
       controls.dispose();
+      clearWalked();
+      for (const geometry of geometries.values()) geometry.dispose();
       terrain.geometry.dispose();
       material.dispose();
       heightTexture?.dispose();
       drapeTexture?.dispose();
       overlay.dispose();
+      mask.dispose();
       blank.dispose();
       pinGeometry.dispose();
       pinMaterial.dispose();
