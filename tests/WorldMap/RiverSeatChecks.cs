@@ -5,7 +5,10 @@ using CraftSurvive.Game.Tests;
 /// Small rivers sit in the land (#10180), on the default continent. The walked network's water stands no
 /// higher than an open lake's level over its bed, and never rises downstream. Around the arrival, a small
 /// river's banks stand at its water rather than below it: a dry bank a few metres out is rarely lower than
-/// the surface (an embankment), and never by much.
+/// the surface (an embankment), and never by much. A bank in the channel or banks of a stream that meets this one at
+/// its confluence is that stream's, not an embankment: two steep torrents converging on one junction may run a few
+/// metres apart above it, the steeper on the spur over the other (seed 12345's reaches 2774 and 2008 at generator 60,
+/// 4–5 m apart in height for the last ~60 m before their junction, #11274).
 /// </summary>
 internal static class RiverSeatChecks
 {
@@ -75,6 +78,8 @@ internal static class RiverSeatChecks
                 foreach (int side in (int[])[-1, 1])
                 {
                     double bx = p.X - (tz / tl * side * (p.HalfWidth + BankProbe)), bz = p.Z + (tx / tl * side * (p.HalfWidth + BankProbe));
+                    if (regions.RiverNear(bx, bz) is { } other && other.Reach != r && other.Distance < other.HalfWidth + other.Bank
+                        && AtConfluence(drainage.Network, r, other.Reach)) continue;
                     MapSample beside = regions.Sample(bx, bz);
                     // A bank under a lake at the river's level is the lake's own water, not an embankment.
                     double held = beside.InLake && beside.LakeSurface >= centre.RiverSurface - PerchedMetres ? beside.LakeSurface : double.NegativeInfinity;
@@ -89,5 +94,12 @@ internal static class RiverSeatChecks
         Console.WriteLine($"river seats: {samples} small-river samples within {Radius / 1000:F0} km, perched {perched} ({share:P1}), deepest {deepest:F1} m; open-lake nodes {lakeNodes}");
         Check.That(samples > 500 && share <= MostPerchedShare && deepest <= DeepestPerch,
             $"small rivers sit in the land, not on embankments ({share:P1} perched, deepest {deepest:F1} m, of {samples})");
+    }
+
+    /// <summary>Whether two reaches meet at one confluence: one runs into the other, or both into the same reach.</summary>
+    private static bool AtConfluence(WaterNetwork network, int a, int b)
+    {
+        int downA = network.Reaches[a].Downstream, downB = network.Reaches[b].Downstream;
+        return downA == b || downB == a || (downA >= 0 && downA == downB);
     }
 }
