@@ -534,6 +534,8 @@ export interface UndergroundLevelReport {
     conduits: number;
     fromRegionalFloor?: number;
     reachesBaseLevel?: number;
+    /** Systems whose base level is a canyon's floor (#11249). */
+    canyonBase?: number;
     floorClampedAtWorldFloor?: number;
     rejectedForOverlap?: number;
     overlapPairs?: number;
@@ -687,6 +689,8 @@ export interface UndergroundSystemDetail {
   relief?: number;
   levels?: number;
   reachesBaseLevel?: boolean;
+  /** Whether the base level is a canyon's floor (#11249): the system drains to a canyon cutting its rock. */
+  canyonBase?: boolean;
   fromRegionalFloor?: boolean;
   floorY?: number;
   topY?: number;

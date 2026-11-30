@@ -79,18 +79,21 @@ if (command == "underground")
     Console.WriteLine($"underground plan export: seed={ugConfiguration.Seed} size={ugConfiguration.Size} levels={string.Join(",", presets.Select(p => p.Name))} ground={groundName}");
     WorldMap ugMap = WorldMapGenerator.Generate(ugConfiguration);
     Func<double, double, double>? ugGround = null;
+    Func<MapCanyons>? ugCanyons = null;
     if (groundName == "walked")
     {
         if (ugMap.Scale.Continental) MapRegions.For(ugMap).Capacity = RegionTilesKept;
         TerrainRecipe ugRecipe = ugConfiguration.CreateRecipe(EngineTerrainDraws.Shared, ugMap);
         ugGround = (x, z) => ugRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
+        // The canyons the walked ground is cut by, which systems meet (#11249), as the game's plan has them.
+        if (ugRecipe.Regions is MapRegions ugRegions) ugCanyons = () => ugRegions.Canyons;
     }
     else if (groundName != "broad")
     {
         throw new ArgumentException("--ground is walked or broad.");
     }
 
-    return UndergroundExport.Run(ugMap, ugPixels, output, presets, ugWorkers, ugGround, groundName, Console.WriteLine);
+    return UndergroundExport.Run(ugMap, ugPixels, output, presets, ugWorkers, ugGround, groundName, Console.WriteLine, ugCanyons);
 }
 
 if (command == "towers")
@@ -157,6 +160,17 @@ if (command == "influences")
     // --quick skips generating the continent without each rule (settings, footprints and canyons only).
     return InfluenceExport.Run(influenceConfiguration, proposal, influencePixels, Path.Combine(output, influenceFolder), influenceWorkers, Git(repo, "rev-parse HEAD"), Console.WriteLine,
         options.ContainsKey("quick"));
+}
+
+if (command == "live-golden")
+{
+    // The default world's live generator fingerprint (TerrainGenerationGoldens.Live), as a host computes it with the Engine's
+    // keyed draws: the row a generator bump records, without serving the product.
+    TerrainConfiguration liveConfiguration = TerrainConfiguration.Default;
+    ulong live = TerrainGenerationFingerprint.Compute(liveConfiguration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(liveConfiguration)),
+        TerrainGenerationFingerprint.Startup);
+    Console.WriteLine(FormattableString.Invariant($"[{TerrainGeneratorContract.CurrentVersion}] = 0x{live:x16}UL,"));
+    return 0;
 }
 
 if (command == "canyon-census")
@@ -601,7 +615,8 @@ int SystemCommand(string level, string id)
         TerrainConfiguration configuration = new(config["seed"]!.GetValue<ulong>(), config["size"]!.GetValue<int>());
         WorldMap map = WorldMapGenerator.Generate(configuration);
         TerrainRecipe recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, map);
-        UndergroundPlanner planner = new(map, preset, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)));
+        UndergroundPlanner planner = new(map, preset, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)),
+            recipe.Regions is MapRegions regions ? () => regions.Canyons : null);
         UndergroundSystem system = (planner.Site(id) is UndergroundSite site ? planner.SystemAt(site) : null)
             ?? throw new ArgumentException($"The plan has no system '{id}'.");
         WriteGzip(file, SystemView.Make(system, level, measureStep));

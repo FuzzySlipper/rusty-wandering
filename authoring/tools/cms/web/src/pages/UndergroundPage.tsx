@@ -223,6 +223,7 @@ export function UndergroundPage() {
             'Links by kind': pairs(c.linkKinds),
             'Styles (climate)': pairs(c.styles),
             'Reach their base level': c.reachesBaseLevel !== undefined ? `${c.reachesBaseLevel.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
+            'Drain to a canyon floor': c.canyonBase !== undefined ? `${c.canyonBase.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
             'Placed by the regional floor': c.fromRegionalFloor,
             'Lowest floor held by the world floor (y = −74)': c.floorClampedAtWorldFloor,
             'Kept out by box overlap (in tile) / overlapping pairs left': `${c.rejectedForOverlap ?? '—'} / ${c.overlapPairs ?? '—'}`,
@@ -414,7 +415,7 @@ function SystemSection({ system }: { system: UndergroundSystemDetail }) {
           <>
             <line x1={0} x2={width} y1={Y(system.baseLevelY)} y2={Y(system.baseLevelY)} stroke="#3b8fd6" stroke-dasharray="6 4" />
             <text x={6} y={Y(system.baseLevelY) - 4} fill="#7fb8e8" font-size="11">
-              base level {system.baseLevelY} m
+              {system.canyonBase ? 'base level: canyon floor' : 'base level'} {system.baseLevelY} m
             </text>
           </>
         ) : null}
@@ -673,7 +674,7 @@ export function SystemPage({ level, id }: { level: string; id: string }) {
             'Ground elevation': `${system.ground} m`,
             Style: system.style,
             Levels: system.levels,
-            'Base level / relief': system.baseLevelY !== undefined ? `${system.baseLevelY} m / ${system.relief} m${system.reachesBaseLevel ? '' : ' (levels stop above it)'}` : undefined,
+            'Base level / relief': system.baseLevelY !== undefined ? `${system.baseLevelY} m${system.canyonBase ? ' (a canyon floor)' : ''} / ${system.relief} m${system.reachesBaseLevel ? '' : ' (levels stop above it)'}` : undefined,
             'Box floors / tops (world Y)': system.floorY !== undefined ? `${system.floorY} m to ${system.topY} m (span ${((system.topY ?? 0) - system.floorY).toFixed(0)} m)` : undefined,
             'Deepest floor below ground': `${system.maxDepth} m`,
             'Placed by the regional floor': system.fromRegionalFloor,

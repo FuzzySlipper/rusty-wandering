@@ -143,6 +143,35 @@ internal sealed class MapCanyons
     }
 
     /// <summary>
+    /// The canyon whose centreline passes nearest a point within <paramref name="radius"/> (#11249: a cave system's base level
+    /// where its rock meets a canyon), with the floor and depth at that nearest centreline point; null where none does.
+    /// </summary>
+    internal CanyonInfluence? Nearest(double x, double z, double radius)
+    {
+        CanyonInfluence? best = null;
+        HashSet<(int, int)> seen = [];
+        for (long cz = Cell(z - radius); cz <= Cell(z + radius); cz++)
+        for (long cx = Cell(x - radius); cx <= Cell(x + radius); cx++)
+        {
+            if (!index.TryGetValue(Key(cx, cz), out List<(int Canyon, int Segment)>? list)) continue;
+            foreach ((int c, int s) in list)
+            {
+                if (!seen.Add((c, s))) continue;
+                CanyonPoint a = canyons[c].Points[s], b = canyons[c].Points[s + 1];
+                double dx = b.X - a.X, dz = b.Z - a.Z, lengthSquared = (dx * dx) + (dz * dz);
+                double t = lengthSquared > 0 ? Math.Clamp((((x - a.X) * dx) + ((z - a.Z) * dz)) / lengthSquared, 0, 1) : 0;
+                double distance = Math.Sqrt(Square(x - a.X - (dx * t)) + Square(z - a.Z - (dz * t)));
+                double depth = a.Depth + ((b.Depth - a.Depth) * t);
+                if (depth <= 0 || distance > radius || (best is CanyonInfluence known && known.Distance <= distance)) continue;
+                best = new CanyonInfluence(distance, a.Floor + ((b.Floor - a.Floor) * t), depth, a.FloorHalfWidth + ((b.FloorHalfWidth - a.FloorHalfWidth) * t),
+                    t < 0.5 ? a.Rock : b.Rock, a.Cover + ((b.Cover - a.Cover) * t), a.X + (dx * t), a.Z + (dz * t));
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
     /// The canyon at a point with its depth there no more than the land beside it allows (<see cref="Beside"/>), as the ground
     /// is cut: what anything placed against the walked walls and rims should read.
     /// </summary>

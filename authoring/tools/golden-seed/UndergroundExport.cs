@@ -58,7 +58,8 @@ internal static class UndergroundExport
         int workers,
         Func<double, double, double>? groundAt,
         string groundName,
-        Action<string> log)
+        Action<string> log,
+        Func<MapCanyons>? canyons = null)
     {
         string ugRoot = Path.Combine(outputRoot, "underground");
         Directory.CreateDirectory(ugRoot);
@@ -81,7 +82,7 @@ internal static class UndergroundExport
         JsonArray levelManifests = [];
         foreach (UndergroundCoarseness preset in presets)
         {
-            levelManifests.Add(ExportLevel(map, tiles, tileHalf, ugRoot, preset, workers, groundAt, towns, land, log));
+            levelManifests.Add(ExportLevel(map, tiles, tileHalf, ugRoot, preset, workers, groundAt, towns, land, log, canyons));
         }
 
         JsonObject manifest = new()
@@ -124,7 +125,8 @@ internal static class UndergroundExport
         Func<double, double, double>? groundAt,
         IReadOnlyList<(string Name, double X, double Z)> towns,
         LandShares land,
-        Action<string> log)
+        Action<string> log,
+        Func<MapCanyons>? canyons = null)
     {
         string levelDir = Path.Combine(ugRoot, preset.Name);
         string tilesDir = Path.Combine(levelDir, "tiles");
@@ -146,7 +148,7 @@ internal static class UndergroundExport
         Stopwatch generateWall = Stopwatch.StartNew();
         int side = (tileHalf * 2) + 1;
         // One planner for the level: tiles share their neighbours' skeletons and uncut systems (#11219).
-        UndergroundPlanner planner = new(map, preset, groundAt);
+        UndergroundPlanner planner = new(map, preset, groundAt, canyons);
         for (int row = 0; row < side; row++)
         {
             Parallel.For(row * side, (row + 1) * side, new ParallelOptions { MaxDegreeOfParallelism = workers }, i =>
@@ -461,6 +463,7 @@ internal static class UndergroundExport
             ["relief"] = s.ReliefMetres,
             ["levels"] = s.Levels,
             ["reachesBaseLevel"] = s.ReachesBaseLevel,
+            ["canyonBase"] = s.CanyonBase,
             ["fromRegionalFloor"] = s.FromRegionalFloor,
             ["floorY"] = Math.Round(s.FloorY, 1),
             ["topY"] = Math.Round(s.TopY, 1),
@@ -523,6 +526,7 @@ internal static class UndergroundExport
             ["st"] = (int)s.Style,
             ["lv"] = s.Levels,
             ["f"] = s.FromRegionalFloor ? 1 : 0,
+            ["cb"] = s.CanyonBase ? 1 : 0,
             ["boxes"] = boxes,
             ["links"] = links,
             ["mouths"] = mouths,
@@ -868,6 +872,7 @@ internal static class UndergroundExport
         internal int Conduits;
         internal int FromFloor;
         internal int ReachesBase;
+        internal int CanyonBase;
         internal int RejectedForOverlap;
         internal int CutForOverlap;
         internal int OverlapPairs;
@@ -897,6 +902,7 @@ internal static class UndergroundExport
             Shafts += s.Links.Count(l => l.Kind == UndergroundLinkKind.Shaft);
             if (s.FromRegionalFloor) FromFloor++;
             if (s.ReachesBaseLevel) ReachesBase++;
+            if (s.CanyonBase) CanyonBase++;
             if (s.FloorY <= -GenerationConstants.TerrainDepth + 6.01) FloorClamped++;
             Increment(boxesHistogram, s.Boxes.Count);
             Increment(levelsHistogram, s.Levels);
@@ -1032,6 +1038,7 @@ internal static class UndergroundExport
                 ["conduits"] = Conduits,
                 ["fromRegionalFloor"] = FromFloor,
                 ["reachesBaseLevel"] = ReachesBase,
+                ["canyonBase"] = CanyonBase,
                 ["floorClampedAtWorldFloor"] = FloorClamped,
                 ["rejectedForOverlap"] = RejectedForOverlap,
                 ["cutForOverlap"] = CutForOverlap,

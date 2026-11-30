@@ -6,7 +6,8 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// A planned cave system's boxes as the overworld holds them (#11219): one <see cref="CavePlacement"/> per box, with a tendril
 /// for each mouth that has one. A hillside or resurgence mouth's tendril runs from just outside where it comes out, level with
 /// its port, into the box past the face (where the box's own port passage meets it); a sinkhole's falls straight down from the
-/// ground to the box's way in under its roof; a cliff mouth has none, its face open on the air.
+/// ground to the box's way in under its roof. A cliff mouth's (#11249) runs through the cliff the same way, the few metres of
+/// rock between the box's face and the air.
 /// </summary>
 internal static class PlannedCaves
 {
@@ -41,7 +42,7 @@ internal static class PlannedCaves
             PlannedBox planned = new(system, box);
             ulong salt = CavePlacement.Mix(system.Seed ^ ((ulong)box.Index * 0x9E37_79B9_7F4A_7C15UL));
             List<CaveTendril> tendrils = [];
-            foreach (UndergroundMouth mouth in system.Mouths.Where(m => m.BoxIndex == box.Index && m.Kind != UndergroundMouthKind.Cliff))
+            foreach (UndergroundMouth mouth in system.Mouths.Where(m => m.BoxIndex == box.Index))
             {
                 tendrils.Add(mouth.Face == UndergroundFace.PosY ? Sinkhole(box, mouth, salt) : Hillside(box, mouth, salt ^ (ulong)(mouth.Level + 1)));
             }

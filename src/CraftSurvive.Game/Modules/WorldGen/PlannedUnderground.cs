@@ -33,9 +33,10 @@ internal sealed class PlannedUnderground
     /// <summary>A mouth as the landmark lattice sees it: its system, its index, and where it opens.</summary>
     internal readonly record struct Mouth(string SystemId, int Index, UndergroundMouth Opening);
 
-    internal PlannedUnderground(WorldMap map, Func<double, double, double> walkedGround)
+    /// <param name="canyons">The continent's canyons (#11249), which cave systems meet; null where the world has none.</param>
+    internal PlannedUnderground(WorldMap map, Func<double, double, double> walkedGround, Func<MapCanyons>? canyons = null)
     {
-        planner = new UndergroundPlanner(map, UndergroundPlan.Preset(Level), walkedGround);
+        planner = new UndergroundPlanner(map, UndergroundPlan.Preset(Level), walkedGround, canyons);
         systemReach = UndergroundPlan.ReachMetres(planner.Coarseness) + TendrilMarginMetres;
         towers = new(() => [.. TowerInteriors.Plan(map, walkedGround)
             .Select(t => new PlacedTower(t, [.. t.Tiers.Select(tier => CavePlacement.ForTower(t, tier))]))]);
@@ -138,10 +139,10 @@ internal sealed class PlannedUnderground
 
     /// <summary>
     /// Which way a mouth's landmark faces into the hill, as the landmark lattice's aspect (0 +x, 1 -x, 2 +z, 3 -z), or -1 for a
-    /// mouth with no face on a slope (a sinkhole opens upward; a cliff mouth is the box's own face).
+    /// mouth with no face on a slope (a sinkhole opens upward). A cliff mouth faces into its cliff as a hillside one into its hill.
     /// </summary>
     internal static long AspectOf(UndergroundMouth mouth) =>
-        mouth.Kind is UndergroundMouthKind.Sinkhole or UndergroundMouthKind.Cliff ? -1 : mouth.Face switch
+        mouth.Kind is UndergroundMouthKind.Sinkhole ? -1 : mouth.Face switch
         {
             UndergroundFace.PosX => 1,
             UndergroundFace.NegX => 0,

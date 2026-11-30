@@ -248,6 +248,9 @@ internal sealed record UndergroundSystem(
     /// <summary>The local base level (world Y): the lowest ground the system's water can reach nearby, its valley floor or spring.</summary>
     internal float BaseLevelY { get; init; }
 
+    /// <summary>Whether the base level is a canyon's floor (#11249): the system drains to a canyon that cuts its rock.</summary>
+    internal bool CanyonBase { get; init; }
+
     /// <summary>How far the anchor's ground stands above the base level.</summary>
     internal float ReliefMetres { get; init; }
 
@@ -368,6 +371,8 @@ internal static class UndergroundPlan
     /// <summary>A tendril this short through ground this steep is a cliff: the box face opens directly.</summary>
     private const float CliffTendrilMetres = 8f;
     private const float CliffSlope = 1.0f;
+    /// <summary>How finely a footprint a canyon's cut reaches is read for its wall (#11249).</summary>
+    private const double WallReadMetres = 8.0;
     private const double SinkholeChance = 0.4;
     private const double SideMouthKeepChance = 0.85;
 
@@ -704,8 +709,9 @@ internal static class UndergroundPlan
         (coarseness.MaxBoxesPerSystem + 1) * Math.Max(coarseness.BoxMetresX, coarseness.BoxMetresZ) + BoxApartMetres;
 
     /// <summary>Builds one site's system, uncut (the planner caches it and cuts it back).</summary>
-    internal static UndergroundSystem BuildSite(UndergroundSite site, WorldMap continent, FrontierBound? bound, Func<double, double, double> ground, UndergroundCoarseness coarseness) =>
-        BuildSystem(site.Id, site.TileX, site.TileZ, site.Seed, site.Candidate, continent, bound, ground, coarseness) with { FromRegionalFloor = site.FromFloor };
+    internal static UndergroundSystem BuildSite(UndergroundSite site, WorldMap continent, FrontierBound? bound, Func<double, double, double> ground, UndergroundCoarseness coarseness,
+        MapCanyons? canyons = null) =>
+        BuildSystem(site.Id, site.TileX, site.TileZ, site.Seed, site.Candidate, continent, bound, ground, coarseness, canyons) with { FromRegionalFloor = site.FromFloor };
 
     internal static bool Overlaps(UndergroundBox a, UndergroundBox b) =>
         a.OriginX < b.OriginX + (b.ChunksX * 16) + BoxApartMetres && b.OriginX < a.OriginX + (a.ChunksX * 16) + BoxApartMetres
@@ -748,9 +754,11 @@ internal static class UndergroundPlan
         WorldMap continent,
         FrontierBound? bound,
         Func<double, double, double> ground,
-        UndergroundCoarseness coarseness)
+        UndergroundCoarseness coarseness,
+        MapCanyons? canyons)
     {
         int bx = coarseness.BoxMetresX, by = coarseness.BoxMetresY, bz = coarseness.BoxMetresZ;
+        MapCanyons? cut = canyons is { Any: true } ? canyons : null;
         MapSample anchorSample = site.Sample;
         double discharge = Math.Max(0.0, continent.Grid.Bilinear(continent.Fields.Discharge, site.X, site.Z));
         double hardness = Math.Clamp(continent.HardnessAt(site.X, site.Z), 0.0, 1.0);
@@ -797,6 +805,21 @@ internal static class UndergroundPlan
 
         double g0 = Footprint(0, 0, 0, 0).Min;
         (double baseY, double dirX, double dirZ, double baseDistance) = BaseLevel(continent, ground, site.X, site.Z, Footprint(0, 0, 0, 0).Centre);
+        // A canyon within reach whose floor lies lower is the base level (#11249): the system's water drains to its floor, and
+        // its levels step down toward it. The probes may pass either side of a narrow canyon; its centreline does not miss.
+        bool canyonBase = false;
+        if (cut?.Nearest(site.X, site.Z, BaseProbeRadii[^1]) is CanyonInfluence canyon && canyon.Distance > 0)
+        {
+            double floor = Math.Max(GenerationConstants.WaterLevel, canyon.Floor);
+            if (floor < baseY - (canyon.Distance * 0.01))
+            {
+                baseY = floor;
+                dirX = (canyon.CentreX - site.X) / canyon.Distance;
+                dirZ = (canyon.CentreZ - site.Z) / canyon.Distance;
+                baseDistance = canyon.Distance;
+                canyonBase = true;
+            }
+        }
 
         // The main axis: the lattice axis nearest the way down to the base level. Levels step along it toward the valley.
         bool alongX = Math.Abs(dirX) >= Math.Abs(dirZ);
@@ -839,7 +862,32 @@ internal static class UndergroundPlan
             if (!Usable(gx, gz)) return false;
             (double min, _, double front) = Footprint(gx, gz, sx, sz);
             double top = LevelY(k) + by;
-            return min >= top + BoxCoverMetres && front >= top + FaceCoverMetres;
+            return min >= top + BoxCoverMetres && front >= top + FaceCoverMetres && !BreaksWall(gx, gz, top);
+        }
+
+        // Whether a box near a canyon would break through its wall (#11249): the nine samples of the footprint can pass either
+        // side of a cliff that curves across it, so where a canyon's cut reaches the footprint it is read every few metres, and
+        // the ground anywhere over it must stand above the box's top by the face's cover. A mouth opens through the wall
+        // instead, from a box that stays inside it.
+        bool BreaksWall(int gx, int gz, double top)
+        {
+            if (cut is null) return false;
+            double ox = origin0X + (gx * bx), oz = origin0Z + (gz * bz);
+            bool reached = false;
+            for (int iz = 0; iz <= 2 && !reached; iz++)
+            for (int ix = 0; ix <= 2 && !reached; ix++)
+            {
+                reached = cut.At(ox + (ix * bx * 0.5), oz + (iz * bz * 0.5)) is not null;
+            }
+
+            if (!reached) return false;
+            for (double pz = oz; pz <= oz + bz; pz += WallReadMetres)
+            for (double px = ox; px <= ox + bx; px += WallReadMetres)
+            {
+                if (cut.At(px, pz) is not null && ground(px, pz) < top + FaceCoverMetres) return true;
+            }
+
+            return false;
         }
 
         // The levels as a staircase down toward the valley (top first): each level starts under the front box of the level
@@ -926,7 +974,7 @@ internal static class UndergroundPlan
             int gx = (c * sx) + (sz * side), gz = (c * sz) + (sx * side);
             if (indexOf.ContainsKey((gx, k, gz)) || !Usable(gx, gz)) continue;
             (double min, _, _) = Footprint(gx, gz, 0, 0);
-            if (min < LevelY(k) + by + BoxCoverMetres) continue;
+            if (min < LevelY(k) + by + BoxCoverMetres || BreaksWall(gx, gz, LevelY(k) + by)) continue;
             var step = Neighbours.First(n => n.Dx == sz * side && n.Dz == sx * side);
             int from = indexOf[(c * sx, k, c * sz)];
             rawEdges.Add((from, Add(gx, k, gz), step.OutFace, step.InFace));
@@ -1028,9 +1076,12 @@ internal static class UndergroundPlan
             float most = resurgence ? MaxResurgenceTendrilMetres : MaxTendrilMetres;
             (float tendril, double outX, double outZ, double outY, float slope) = Tendril(ground, faceX, faceZ, sx, sz, portY, most);
             if (tendril > most) continue;
-            UndergroundMouthKind kind = tendril <= CliffTendrilMetres && slope >= CliffSlope
-                ? UndergroundMouthKind.Cliff
-                : resurgence ? UndergroundMouthKind.Resurgence : UndergroundMouthKind.Hillside;
+            // A tendril that comes out on a canyon's wall is a cliff mouth (#11249): an opening in the cliff, as is one through a
+            // few metres of any cliff. A resurgence stays the spring at the wall's foot.
+            bool onWall = cut?.At(outX, outZ) is CanyonInfluence wall && wall.Distance <= CanyonProfile.WallEnd(wall) && SlopeAt(ground, outX, outZ) >= CliffSlope;
+            UndergroundMouthKind kind = resurgence ? UndergroundMouthKind.Resurgence
+                : (tendril <= CliffTendrilMetres && slope >= CliffSlope) || onWall ? UndergroundMouthKind.Cliff
+                : UndergroundMouthKind.Hillside;
             mouths.Add(new UndergroundMouth(box, forward, u, v, portY, Math.Round(outX, 1), Math.Round(outY, 1), Math.Round(outZ, 1),
                 MathF.Round(tendril, 1), MathF.Round(slope, 2), k, kind));
         }
@@ -1132,6 +1183,7 @@ internal static class UndergroundPlan
             bigSpaces)
         {
             Style = style,
+            CanyonBase = canyonBase,
             BaseLevelY = (float)Math.Round(baseY, 1),
             ReliefMetres = (float)Math.Round(Math.Max(0.0, g0 - baseY), 1),
             Levels = levels,
@@ -1341,13 +1393,17 @@ internal sealed class UndergroundPlanner
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<UndergroundSystem>> uncut = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<(UndergroundSystem? System, bool Cut)>> built = new();
 
-    internal UndergroundPlanner(WorldMap continent, UndergroundCoarseness coarseness, Func<double, double, double>? groundAt = null)
+    internal UndergroundPlanner(WorldMap continent, UndergroundCoarseness coarseness, Func<double, double, double>? groundAt = null, Func<MapCanyons>? canyonsAt = null)
     {
         this.continent = continent ?? throw new ArgumentNullException(nameof(continent));
         Coarseness = coarseness ?? throw new ArgumentNullException(nameof(coarseness));
         ground = groundAt ?? ((x, z) => continent.Broad(x, z).Elevation);
         bound = FrontierBound.For(continent);
+        canyons = canyonsAt is null ? null : new Lazy<MapCanyons>(canyonsAt, LazyThreadSafetyMode.ExecutionAndPublication);
     }
+
+    /// <summary>The continent's canyons (#11249), which systems meet; null where the world has none.</summary>
+    private readonly Lazy<MapCanyons>? canyons;
 
     internal UndergroundCoarseness Coarseness { get; }
 
@@ -1387,7 +1443,7 @@ internal sealed class UndergroundPlanner
     }
 
     private UndergroundSystem Uncut(UndergroundSite site) =>
-        uncut.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem>(() => UndergroundPlan.BuildSite(site, continent, bound, ground, Coarseness))).Value;
+        uncut.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem>(() => UndergroundPlan.BuildSite(site, continent, bound, ground, Coarseness, canyons?.Value))).Value;
 
     /// <summary>A site's system, cut back against its higher-ranked neighbours; null when its head box would overlap one.</summary>
     internal UndergroundSystem? SystemAt(UndergroundSite site) => Build(site).System;
