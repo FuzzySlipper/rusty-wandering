@@ -37,6 +37,7 @@ internal static class TerrainInfluences
     internal const string Water = "Water";
     internal const string Landforms = "Landforms";
     internal const string Walked = "Walked detail";
+    internal const string ValleysGroup = "Valleys";
 
     internal static IReadOnlyList<TerrainInfluence> For(InfluenceSource source)
     {
@@ -48,6 +49,7 @@ internal static class TerrainInfluences
         AddClimate(all, design);
         AddWater(all, recipe);
         AddLandforms(all, design);
+        AddValleys(all, recipe);
         AddWalked(all);
         return all;
     }
@@ -219,6 +221,47 @@ internal static class TerrainInfluences
              S("Pattern", $"{RuinCanyonRule.LeastArms} to {RuinCanyonRule.MostArms} arms from the pit, along the avenues inside {N(RuinCanyonRule.CoreShare)} of the radius, branching outside"),
              S("Hotbed", "ruins ×3, dungeon entrances ×2, landmarks ×2.5 denser inside a city")],
             p => p.Map.Scale.Continental && MapRegions.For(p.Map).Drainage.BuriedCityAt(p.X, p.Z) is not null ? 1 : 0));
+    }
+
+    /// <summary>
+    /// The valley rules (#11271; Patch chose options A and D on board thread den-01M8NHX29RKBT4426PJRGZGPPJ, 2026-11-30): each
+    /// its own switch, so how much each deepens the valleys can be seen apart. A continent only; a regional world reads none.
+    /// </summary>
+    private static void AddValleys(List<TerrainInfluence> all, MapRecipe recipe)
+    {
+        ValleyRecipe valleys = recipe.Valleys;
+        all.Add(new("valley-incision", ValleysGroup, "Valley incision", "The walked rivers may cut below the continent as far as their catchment and the land's relief about them allow, and each opens a valley up to the land on side slopes that steepen with the country's ruggedness, so a deep river lies in a valley, not a slot.",
+            [S("Strength", N(valleys.Incision)), S("Relief", $"{Pct(ValleyRules.ReliefShare)} of the land's relief within {M(ValleyRules.ReliefReachMetres)}, whole from {N(ValleyRules.ReliefFullKm2)} km² of catchment"),
+             S("Big rivers", $"{M(ValleyRules.RiverMetres)} at {N(ValleyRules.RiverReferenceKm2)} km², × catchment^{N(ValleyRules.RiverExponent)}"), S("Deepest", M(ValleyRules.DeepestMetres)),
+             S("Side slopes", $"{N(ValleyRules.GentlestSide)} to {N(ValleyRules.SteepestSide)} rise per run, steeper in rugged country"), S("Canyons", "a canyon's reach keeps the canyon layer's walls")],
+            p => p.Sample.Elevation >= GenerationConstants.WaterLevel ? Math.Clamp(ValleyRules.ReliefShare * LandRelief(p) / FullValleyMetres, 0, 1) : 0,
+            s => s with { Recipe = s.Recipe with { Valleys = s.Recipe.Valleys with { Incision = 0 } } }));
+        all.Add(new("valley-erosion", ValleysGroup, "Valley erosion on the continent", "More of the continent's erosion runs at its full kilometre lattice, and hard rock gives way along big rivers while the ridges keep their resistance, so range valleys cut deep and the crest calibration still holds the crests.",
+            [S("Steps at 1 km", $"{valleys.RefineSteps} (a regional world's {recipe.Simulation.RefineSteps})"), S("Hard rock lifted", $"{Pct(valleys.ValleyRock)} of its resistance"),
+             S("Along rivers of", $"{N(ValleyRules.SoftFromKm2)} to {N(ValleyRules.SoftFullKm2)} km²")],
+            p => p.Sample.Elevation >= GenerationConstants.WaterLevel ? Math.Clamp(p.Map.HardnessAt(p.X, p.Z), 0, 1) : 0,
+            s => s with { Recipe = s.Recipe with { Valleys = s.Recipe.Valleys with { RefineSteps = s.Recipe.Simulation.RefineSteps, ValleyRock = 0 } } }));
+        all.Add(new("snowmelt", ValleysGroup, "Snowmelt floods", "Where a catchment's precipitation falls as snow, the spring melt gathers the year's water into floods that cut harder: erosion weighs that rain more, on the continent and in the walked drainage. The rivers' flow, the water the game routes, is unchanged.",
+            [S("Strength", N(valleys.Snowmelt)), S("All snow", $"{Pct(ValleyRules.MeltBoost)} more cutting at mean temperature ≤ {N(ValleyRules.AllSnowTemperature)}, none from {N(ValleyRules.NoSnowTemperature)}")],
+            p => p.Sample.Elevation >= GenerationConstants.WaterLevel ? ValleyRules.SnowShare(p.Sample.Temperature) : 0,
+            s => s with { Recipe = s.Recipe with { Valleys = s.Recipe.Valleys with { Snowmelt = 0 } } }));
+    }
+
+    /// <summary>A valley footprint is whole where the land's relief lets a river cut this deep.</summary>
+    private const double FullValleyMetres = 400;
+
+    /// <summary>The continent's relief about a point: highest minus lowest of it and four points <see cref="ValleyRules.ReliefReachMetres"/> away.</summary>
+    private static double LandRelief(InfluencePoint p)
+    {
+        double reach = ValleyRules.ReliefReachMetres, high = p.Sample.Elevation, low = high;
+        foreach ((double dx, double dz) in ((double, double)[])[(reach, 0), (-reach, 0), (0, reach), (0, -reach)])
+        {
+            double e = p.Map.Broad(p.X + dx, p.Z + dz).Elevation;
+            high = Math.Max(high, e);
+            low = Math.Min(low, e);
+        }
+
+        return high - low;
     }
 
     private static void AddWalked(List<TerrainInfluence> all)

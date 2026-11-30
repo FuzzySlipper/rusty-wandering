@@ -109,9 +109,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// it, so its walls are sunk into the land with no ridge or berm along them, and it is as deep there as that land stands
     /// above its floor (#11267);
     /// version 58 raises three high dry sandstone plateaus on the ranges' lee flanks, about 1,600 m, so the range rivers
-    /// crossing them cut deep canyons into land that stands above them (#11270).
+    /// crossing them cut deep canyons into land that stands above them (#11270);
+    /// version 59 opens river valleys on a continent: its walked rivers may cut below it as far as their catchment and the
+    /// land's relief allow, each in a valley whose sides rise to the land, more of its erosion runs at a kilometre with hard
+    /// rock giving way along big rivers, and snowmelt floods cut harder below cold country (#11271).
     /// </summary>
-    internal const uint CurrentVersion = 58;
+    internal const uint CurrentVersion = 59;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

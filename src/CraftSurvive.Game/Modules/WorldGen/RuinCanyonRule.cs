@@ -236,11 +236,14 @@ internal static class RuinCanyonRule
         IReadOnlyList<Reach> reaches = drainage.Network.Reaches;
         double centreFloor = drainage.ElevationAt(city.Node) - city.Lowered;
         Dictionary<int, bool[]> marks = [];
-        void Lower(int r, int k, double metres)
+        // A river inside the city is captured even where it needs no lowering (#11271): one already lying as deep below the
+        // land as the city asks still runs through its fissures and cuts its canyon. Downstream, only lowered nodes count.
+        void Lower(int r, int k, double metres, bool inCity = false)
         {
-            if (metres <= 0) return;
+            if (metres <= 0 && !inCity) return;
             if (!marks.TryGetValue(r, out bool[]? mark)) marks[r] = mark = new bool[reaches[r].Nodes.Length];
             mark[k] = true;
+            if (metres <= 0) return;
             int node = reaches[r].Nodes[k];
             lowerings[node] = Math.Max(lowerings.GetValueOrDefault(node), metres);
         }
@@ -250,7 +253,7 @@ internal static class RuinCanyonRule
             int r = city.Reach, k = city.Node == reaches[r].Nodes[0] ? 0 : Array.IndexOf(reaches[r].Nodes, city.Node);
             double along = 0;
             int previous = city.Node;
-            Lower(r, k, city.Lowered);
+            Lower(r, k, city.Lowered, inCity: true);
             for (int guard = 0; r >= 0 && guard <= reaches.Count; guard++)
             {
                 int[] nodes = reaches[r].Nodes;
@@ -280,7 +283,7 @@ internal static class RuinCanyonRule
                 int node = reach.Nodes[k];
                 double d = Hypot(grid.X(node) - city.X, grid.Z(node) - city.Z);
                 if (d >= city.Radius) continue;
-                Lower(r, k, city.Lowered * WorldMap.Smooth(1 - (d / city.Radius)));
+                Lower(r, k, city.Lowered * WorldMap.Smooth(1 - (d / city.Radius)), inCity: true);
             }
         }
 

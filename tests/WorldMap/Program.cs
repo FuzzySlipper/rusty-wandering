@@ -201,7 +201,7 @@ return Check.Finish("WorldMap");
 partial class Program
 {
     /// <summary>Region tile (0, 0) of the <see cref="ContinentSeed"/> continent (geography version 17, #11184); only geography changes update it.</summary>
-    private const ulong RegionTileGolden = 0x1f253563070ad56fUL;
+    private const ulong RegionTileGolden = 0x03b1822075923b7cUL;
     /// <summary>
     /// A tile builds in about 1.5 s in Release on an idle machine; this wall-clock bound leaves room for a
     /// heavily shared runner (5.6 s was seen at a load average of 40) while still catching a regression.
@@ -233,9 +233,12 @@ partial class Program
 
         double seamX = MapRegions.TileSpacing / 2, seam = 0, inside = 0;
         int agreed = 0, disagreed = 0;
+        // A canyon's walls are cut per sample after the tiles blend (#11227), steep by design and the same from either tile.
+        bool Canyon(double x, double z) => regions.Sample(x, z).CanyonDepth > 0;
         for (double z = -SeamProbeMetres; z < SeamProbeMetres; z += 1)
         {
-            seam = Math.Max(seam, Math.Abs(regions.Sample(seamX + 1, z).Elevation - regions.Sample(seamX, z).Elevation));
+            if (!Canyon(seamX, z) && !Canyon(seamX + 1, z))
+                seam = Math.Max(seam, Math.Abs(regions.Sample(seamX + 1, z).Elevation - regions.Sample(seamX, z).Elevation));
             inside = Math.Max(inside, Math.Abs(regions.Sample(1, z).Elevation - regions.Sample(0, z).Elevation));
             RiverInfluence? a = origin.Rivers.Nearest(seamX, z), b = east.Rivers.Nearest(seamX, z);
             if (a is null && b is null) continue;
@@ -244,7 +247,7 @@ partial class Program
         // Across the blend; a river's channel and banks are steep by design (realistic widths since generator 30), not a seam.
         bool Bank(double x, double z) => regions.RiverNear(x, z) is RiverInfluence river && river.Distance <= river.HalfWidth + river.Bank;
         for (double x = seamX - MapRegions.BlendHalfWidth; x <= seamX + MapRegions.BlendHalfWidth; x += 1)
-            if (!Bank(x, 0) && !Bank(x + 1, 0))
+            if (!Bank(x, 0) && !Bank(x + 1, 0) && !Canyon(x, 0) && !Canyon(x + 1, 0))
                 seam = Math.Max(seam, Math.Abs(regions.Sample(x + 1, 0).Elevation - regions.Sample(x, 0).Elevation));
         Console.WriteLine($"regions: seam max step {seam:F2} m/m, inside {inside:F2} m/m; seam river samples agreed={agreed} disagreed={disagreed}");
         Check.That(seam <= Math.Max(inside, 1) * SeamStepAllowance, "neighbouring tiles meet without a step");
@@ -468,5 +471,5 @@ partial class Program
 
     private const ulong ContinentSeed = 12345;
     /// <summary>Map fingerprint of the 390 km continent for <see cref="ContinentSeed"/> (geography version 17, #11184); only geography changes update it.</summary>
-    private const ulong ContinentGolden = 0x199e10f0b35b5180UL;
+    private const ulong ContinentGolden = 0xc9f5fcf31e02b1c9UL;
 }

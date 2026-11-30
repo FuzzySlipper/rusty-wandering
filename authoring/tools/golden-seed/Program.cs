@@ -22,7 +22,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- pinch poi:CX:CZ [--summary] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
-//   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N] [--tiles X:Z,X:Z]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -125,7 +125,12 @@ if (command == "relief")
         ["commit"] = Git(repo, "rev-parse HEAD"), ["enginePair"] = EnginePair(repo), ["exportedAt"] = DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture),
     };
     long reliefRadius = reliefConfiguration.Size / 2;
-    return ReliefExport.Run(reliefMap, reliefRecipe, reliefStep, output, reliefWorkers, (tx, tz) => AllSea(reliefMap, tx, tz, reliefRadius), reliefSource, Console.WriteLine);
+    // --tiles X:Z,X:Z bakes only those tiles (#11271: a quick census of a few regions while tuning).
+    HashSet<(int X, int Z)>? onlyTiles = options.TryGetValue("tiles", out string? tileList)
+        ? [.. tileList.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(pair => pair.Split(':')).Select(pair => (int.Parse(pair[0], CultureInfo.InvariantCulture), int.Parse(pair[1], CultureInfo.InvariantCulture)))]
+        : null;
+    return ReliefExport.Run(reliefMap, reliefRecipe, reliefStep, output, reliefWorkers,
+        (tx, tz) => AllSea(reliefMap, tx, tz, reliefRadius) || (onlyTiles is not null && !onlyTiles.Contains((tx, tz))), reliefSource, Console.WriteLine);
 }
 
 if (command == "formations")

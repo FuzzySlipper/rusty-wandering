@@ -26,13 +26,17 @@ internal sealed class MapDrainage
     private readonly ulong seed;
 
     /// <param name="design">The design canyons are placed under; the continent's own unless a tool generated it from another.</param>
-    internal MapDrainage(WorldMap continent, ContinentDesign? design = null)
+    /// <param name="valleys">The valley rules (#11271); the default recipe's unless a tool switches one off.</param>
+    internal MapDrainage(WorldMap continent, ContinentDesign? design = null, ValleyRecipe? valleys = null)
     {
+        Valleys = valleys ??= MapRecipe.Default.Valleys;
         int segments = (int)Math.Round(continent.Radius * 2 / Spacing);
         Grid = new MapGrid(segments, continent.Radius * 2 / segments, continent.Radius);
         seed = continent.Configuration.Contract.GeographyNoiseSeed ^ ReachSalt;
         int count = Grid.Count, octaves = RegionRelief.ResolvedOctaves(Grid.Spacing);
         double[] height = new double[count], surface = new double[count], incision = new double[count], hardness = new double[count], rain = new double[count];
+        double[] eroding = new double[count];
+        double snowmelt = valleys.Snowmelt;
         bool[] sea = new bool[count], outlet = new bool[count];
         MapGrid grid = Grid, coarse = continent.Grid;
         // A closed lake is a sink here as on the continent (#9876): its water goes no farther.
@@ -51,14 +55,43 @@ internal sealed class MapDrainage
             outlet[i] = sea[i] || grid.IsEdge(i) || (closed.Count > 0 && closed.Contains(coarse.Nearest(x, z)));
             hardness[i] = Math.Clamp(continent.HardnessAt(x, z), 0, 1);
             rain[i] = RegionRelief.Rain(broad);
+            // Snowmelt (#11271): a cold catchment's melt floods cut harder; erosion only, the routed flow is the rain's.
+            eroding[i] = rain[i] * ValleyRules.MeltWeight(broad.Temperature, snowmelt);
         });
         // The relief before erosion: where the network's ground ends up above it, its routing filled a closed hollow.
         double[] relief0 = (double[])height.Clone();
         MapRelief relief = MapRelief.FromHeights(Grid, height, hardness, sea, outlet);
-        MapErosion.Evolve(relief, _ => rain, ErosionSteps, ErosionSteps);
+        double cellKm2 = Grid.Spacing * Grid.Spacing / 1e6;
+        MapFlow eroded = MapErosion.Evolve(relief, _ => eroding, ErosionSteps, ErosionSteps, valleyRock: valleys.ValleyRock, cellKm2: cellKm2);
         double[] h = relief.Height;
+        // Valley incision (#11271): a river may stand as far below the continent as its catchment and the land's relief
+        // about it allow, beyond the region relief's own ruggedness; the region tiles open its valley sides.
+        double[]? sideSlope = null;
+        if (valleys.Incision > 0)
+        {
+            double[] landRelief = ValleyRules.Relief(Grid, surface, (int)Math.Round(ValleyRules.ReliefReachMetres / Grid.Spacing));
+            sideSlope = new double[count];
+            for (int i = 0; i < count; i++)
+            {
+                sideSlope[i] = ValleyRules.SideSlope(incision[i]) * ValleyRules.DrainageSideShare;
+                incision[i] = Math.Max(incision[i], ValleyRules.AllowedDepth(landRelief[i], eroded.Discharge[i] * cellKm2, valleys.Incision));
+            }
+        }
+
         for (int i = 0; i < count; i++)
             if (!outlet[i]) h[i] = Math.Clamp(RegionRelief.LimitIncision(h[i], surface[i], incision[i]), GenerationConstants.MinimumTerrainHeight, continent.Scale.MaximumElevation - 1);
+        // A river cut deep opens a valley (#11271), and whatever runs within it runs down its side: every node stands no higher
+        // than the valley a river node's ground and the side slope make, a little gentler than the region tiles' sides, so a
+        // tributary beside a deep trunk comes down into its valley rather than standing on the land the tiles open.
+        if (sideSlope is not null)
+        {
+            double[] seeds = new double[count];
+            for (int i = 0; i < count; i++)
+                seeds[i] = !outlet[i] && eroded.Discharge[i] * cellKm2 >= ValleyRules.SeedKm2 ? h[i] : double.NaN;
+            double[] envelope = ValleyRules.Envelope(Grid, seeds, sideSlope);
+            for (int i = 0; i < count; i++)
+                if (!outlet[i] && envelope[i] < h[i]) h[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, envelope[i]);
+        }
         MapFlow.Fill(Grid, h, outlet, MapFlow.FillGradient);
         // Routed over the heights as stored, so the paths are the stored surface's.
         double[] routed = h.Select(v => (double)(float)v).ToArray();
@@ -130,7 +163,11 @@ internal sealed class MapDrainage
         PlacedCanyons = plans.Count > 0 ? CanyonRule.Resolve(continent, this, placedUnder, plans) : [];
         PlacedRuinCanyons = ruins.Cities.Count > 0 ? RuinCanyonRule.Resolve(continent, this, placedUnder, ruins, ruin.Strength) : [];
         Canyons = new MapCanyons([.. PlacedCanyons.Concat(PlacedRuinCanyons).Select(canyon => canyon.Canyon)]);
+        CanyonReaches = [.. Canyons.Canyons.Select(canyon => canyon.Reach).Where(reach => reach >= 0)];
     }
+
+    /// <summary>The network reaches a canyon follows (#11271): their valleys are the canyon layer's, not the region tiles' valley sides.</summary>
+    internal HashSet<int> CanyonReaches { get; }
 
     /// <summary>
     /// The network's water stands at a lake's own level over its bed (#10180). The network fills an open
@@ -215,6 +252,9 @@ internal sealed class MapDrainage
     }
 
     internal MapGrid Grid { get; }
+
+    /// <summary>The valley rules this drainage and the region tiles graded to it follow (#11271).</summary>
+    internal ValleyRecipe Valleys { get; }
 
     /// <summary>The plan the natural canyons were placed from (#11227): which nodes each re-graded, and by how much.</summary>
     internal IReadOnlyList<CanyonPlan> CanyonPlans { get; }

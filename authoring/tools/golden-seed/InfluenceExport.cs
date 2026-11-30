@@ -136,6 +136,10 @@ internal static class InfluenceExport
             kinds[kind.Name] = Math.Round(Enumerable.Range(0, count).Count(i => Land(i) && rock[i] == (byte)kind.Kind) * pixelKm2);
         byId["rock"]["kindKm2"] = kinds;
 
+        // The walked drainage as it is (#11271), for the rules that reach the walked rivers: built once, on first need.
+        Lazy<MapDrainage?> baseDrainage = new(() => !map.Scale.Continental ? null
+            : design is null ? MapRegions.For(map).Drainage : new MapDrainage(map, source.Design), LazyThreadSafetyMode.ExecutionAndPublication);
+
         // Each switchable rule: the continent again without it, and what changed.
         ConcurrentDictionary<string, JsonObject> offs = [];
         Parallel.ForEach(rules.Where(rule => rule.Without is not null && !quick), new ParallelOptions { MaxDegreeOfParallelism = ParallelRuns }, rule =>
@@ -157,6 +161,11 @@ internal static class InfluenceExport
                     dTemperature[i] = (float)sample.Temperature - temperature[i];
                     biomeOff[i] = (byte)WorldMap.Biome(sample with { LakeSurface = variant.LakeLevelAt(x, z) });
                 }
+
+                // A valley rule (#11271) acts on the walked rivers too, below what the kilometre continent shows: where its river
+                // network's ground stands higher without it, that rise is the pixel's change (the most a river node in it rose).
+                bool rivers = baseDrainage.Value is not null && without.Recipe.Valleys != source.Recipe.Valleys;
+                if (rivers) RiverRise(baseDrainage.Value!, new MapDrainage(variant, without.Design, without.Recipe.Valleys), pixels, radius, dElevation);
 
                 string stem = Safe(rule.Id);
                 Write(work, $"{stem}.off.elevation.f32", dElevation);
@@ -198,6 +207,7 @@ internal static class InfluenceExport
                 off["biomeChangedKm2"] = Math.Round(biomeChanged);
                 off["meanMoistureChange"] = land > 0 ? Math.Round(moistureAbs / land, 4) : 0;
                 off["fingerprint"] = variant.Fingerprint.ToString("x16", CultureInfo.InvariantCulture);
+                if (rivers) off["walkedRivers"] = true;
             }
             catch (Exception failure) when (failure is InvalidOperationException or ArgumentException)
             {
@@ -265,6 +275,30 @@ internal static class InfluenceExport
     /// depths, and a census per source by region: the design area weighing most over a canyon's middle, else its biome.
     /// A source the generator does not build yet is listed with its setting and no canyons.
     /// </summary>
+    /// <summary>
+    /// Raises each pixel's change to the most any walked-drainage river node in it rose without the rule (#11271): a valley rule
+    /// cuts the walked rivers below the continent, which the continent's own difference cannot show. Only nodes the network
+    /// routes a river along count; hillsides between rivers barely move.
+    /// </summary>
+    private static void RiverRise(MapDrainage game, MapDrainage off, int pixels, double radius, float[] change)
+    {
+        MapGrid grid = game.Grid;
+        if (off.Grid != grid) return;
+        double cell = radius * 2 / pixels;
+        float[] rise = new float[change.Length];
+        Array.Fill(rise, float.NegativeInfinity);
+        foreach (Reach reach in game.Network.Reaches)
+        foreach (int node in reach.Nodes)
+        {
+            int px = Math.Clamp((int)((grid.X(node) + radius) / cell), 0, pixels - 1), pz = Math.Clamp((int)((grid.Z(node) + radius) / cell), 0, pixels - 1);
+            int i = (pz * pixels) + px;
+            rise[i] = Math.Max(rise[i], off.ElevationAt(node) - game.ElevationAt(node));
+        }
+
+        for (int i = 0; i < change.Length; i++)
+            if (rise[i] > change[i]) change[i] = rise[i];
+    }
+
     private static JsonObject Canyons(WorldMap map, ContinentDesign? design, string work, Action<string> log)
     {
         Stopwatch clock = Stopwatch.StartNew();

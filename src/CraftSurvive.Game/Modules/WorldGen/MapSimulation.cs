@@ -140,18 +140,46 @@ internal static class MapSimulation
     }
 
     /// <summary>Erosion over a starting relief: most of it on the coarse lattice, a short refinement on the full one.</summary>
+    /// <param name="melt">
+    /// For a continent's snowmelt (#11271): the metres a simulation unit of height stands for and the shore and peak the
+    /// heights are measured from, so the climate can say where the catchment falls as snow; null leaves the rain as it is.
+    /// A designed continent learns its scale from its first calibration round, so its later rounds carry the melt.
+    /// </param>
     private static MapRelief Evolve(TerrainConfiguration configuration, MapRecipe recipe, ulong seed, MapGrid grid, MapGrid coarse,
-        MapClimate climate, MapRelief relief, ContinentDesign? design)
+        MapClimate climate, MapRelief relief, ContinentDesign? design, (double Scale, double Shore, double Peak)? melt = null)
     {
         SimulationRecipe tuning = recipe.Simulation;
-        MapErosion.Evolve(relief, h => climate.Rainfall(coarse, h, relief.Sea), tuning.CoarseSteps, tuning.CoarseClimateInterval);
+        // A continent's valleys (#11271): more of its erosion at the full lattice, and hard rock giving way along big rivers.
+        ValleyRecipe valleys = recipe.Valleys;
+        bool continental = MapScale.For(grid).Continental;
+        double valleyRock = continental ? valleys.ValleyRock : 0;
+        int refineSteps = continental ? valleys.RefineSteps : tuning.RefineSteps;
+        double snowmelt = continental && melt is not null ? valleys.Snowmelt : 0;
+        MapErosion.Evolve(relief, h => Melted(coarse, climate.Rainfall(coarse, h, relief.Sea), h), tuning.CoarseSteps, tuning.CoarseClimateInterval,
+            valleyRock: valleyRock, cellKm2: Km2(coarse));
         if (coarse == grid) return relief;
         MapRelief refined = design is null
             ? MapRelief.Refine(relief, grid, seed, recipe.Relief)
             : MapRelief.RefineDesigned(relief, grid, seed, recipe.Relief, design);
-        MapErosion.Evolve(refined, h => climate.Rainfall(grid, h, refined.Sea), tuning.RefineSteps, tuning.RefineSteps);
+        MapErosion.Evolve(refined, h => Melted(grid, climate.Rainfall(grid, h, refined.Sea), h), refineSteps, refineSteps,
+            valleyRock: valleyRock, cellKm2: Km2(grid));
         return refined;
+
+        // Rain that falls as snow erodes harder, for erosion only: the saved discharge is routed from the plain rain.
+        double[] Melted(MapGrid lattice, double[] rain, double[] h)
+        {
+            if (snowmelt <= 0 || melt is not { } m) return rain;
+            for (int i = 0; i < lattice.Count; i++)
+            {
+                double metres = m.Shore + (Math.Max(0, h[i]) * m.Scale);
+                rain[i] *= ValleyRules.MeltWeight(climate.Temperature(lattice.X(i), lattice.Z(i), lattice.Radius, metres, m.Peak), snowmelt);
+            }
+
+            return rain;
+        }
     }
+
+    private static double Km2(MapGrid lattice) => lattice.Spacing * lattice.Spacing / 1e6;
 
     /// <summary>
     /// A designed continent, eroded and calibrated (#9815). Its lowland is scaled so its hills reach the
@@ -205,7 +233,8 @@ internal static class MapSimulation
         double scale = 1;
         for (int round = 0; round < CalibrationRounds; round++)
         {
-            relief = Evolve(configuration, recipe, seed, grid, coarse, climate, MapRelief.Designed(coarse, seed, recipe.Relief, design, gains, areaGains, passGains, peakGains), design);
+            relief = Evolve(configuration, recipe, seed, grid, coarse, climate, MapRelief.Designed(coarse, seed, recipe.Relief, design, gains, areaGains, passGains, peakGains), design,
+                round > 0 ? (scale, shore, peak) : null);
             double[] h = relief.Height;
             double[] low = [.. Enumerable.Range(0, grid.Count).Where(i => lowland[i] && !relief.Sea[i]).Select(i => Math.Max(0, h[i]))];
             double cap = low.Length > 0 ? Math.Max(MapRelief.Quantile(low, LowlandQuantile), 1e-6) : 1;

@@ -379,15 +379,31 @@ internal static class CanyonChecks
             CanyonPoint first = canyon.Canyon.Points[0], last = canyon.Canyon.Points[^1];
             int from = Array.FindIndex(shaped, p => p.X == first.X && p.Z == first.Z), to = Array.FindIndex(shaped, p => p.X == last.X && p.Z == last.Z);
             if (from < 0 || to < from) { offFloor++; worstOff = double.PositiveInfinity; continue; }
-            foreach (RiverPoint river in shaped[from..(to + 1)])
+            // Each canyon point is one of the river's own shaped points, in order: the stretch between two holds the river between them.
+            CanyonPoint[] points = canyon.Canyon.Points;
+            int[] at = new int[points.Length];
+            for (int j = 0, k = from; j < points.Length; j++)
             {
+                while (k <= to && (shaped[k].X != points[j].X || shaped[k].Z != points[j].Z)) k++;
+                at[j] = k;
+            }
+
+            for (int k = from, j = 0; k <= to; k++)
+            {
+                RiverPoint river = shaped[k];
                 // Against the centreline's nearest point: the ground is the union of every segment's cut, but whether this river
                 // runs on this canyon's floor is a question of the floor beside it.
-                if (Nearest(canyon.Canyon.Points, river.X, river.Z) is not CanyonInfluence cut || cut.Depth <= 0) continue;
+                if (Nearest(points, river.X, river.Z) is not CanyonInfluence cut || cut.Depth <= 0) continue;
                 checkedPoints++;
                 double outside = cut.Distance + river.HalfWidth - cut.FloorHalfWidth;
                 if (outside > OnFloorSlack) { offFloor++; worstOff = Math.Max(worstOff, outside); }
-                double floorGap = Math.Abs(cut.Floor - (river.Surface + WorldMap.BankFreeboard));
+                // The floor along the river's own stretch of the centreline, not a nearer stretch where a tight meander comes
+                // back on itself down a steep reach (#11271: 0.12 m away and 0.6 m lower on seed 19).
+                while (j + 2 < points.Length && at[j + 1] <= k) j++;
+                CanyonPoint a = points[j], b = points[Math.Min(j + 1, points.Length - 1)];
+                double dx = b.X - a.X, dz = b.Z - a.Z, lengthSquared = (dx * dx) + (dz * dz);
+                double t = lengthSquared > 0 ? Math.Clamp((((river.X - a.X) * dx) + ((river.Z - a.Z) * dz)) / lengthSquared, 0, 1) : 0;
+                double floorGap = Math.Abs(a.Floor + ((b.Floor - a.Floor) * t) - (river.Surface + WorldMap.BankFreeboard));
                 if (floorGap > FloorSlack) { floorOff++; worstFloor = Math.Max(worstFloor, floorGap); }
             }
         }

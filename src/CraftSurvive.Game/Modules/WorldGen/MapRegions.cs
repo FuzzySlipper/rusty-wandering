@@ -389,6 +389,21 @@ internal sealed record RegionTile(WorldMap Map, MapRivers Rivers)
     /// <summary>Beyond the tile's extent, how far a river's banks may reach into it.</summary>
     private const double RiverReachMetres = 128;
 
+    /// <summary>Whether a point lies in a canyon's reach or within <see cref="CanyonClearance"/> of it (#11271).</summary>
+    private static bool NearCanyon(MapCanyons canyons, double x, double z)
+    {
+        if (canyons.At(x, z) is not null) return true;
+        foreach ((double dx, double dz) in CanyonProbes)
+            if (canyons.At(x + dx, z + dz) is not null) return true;
+        return false;
+    }
+
+    /// <summary>How far past a canyon's reach the valley sides keep off (m): past where its rims read the land beside it.</summary>
+    private const double CanyonClearance = 96;
+    private static readonly (double, double)[] CanyonProbes =
+        [(CanyonClearance, 0), (-CanyonClearance, 0), (0, CanyonClearance), (0, -CanyonClearance),
+         (CanyonClearance * 0.7, CanyonClearance * 0.7), (-CanyonClearance * 0.7, CanyonClearance * 0.7), (CanyonClearance * 0.7, -CanyonClearance * 0.7), (-CanyonClearance * 0.7, -CanyonClearance * 0.7)];
+
     internal static RegionTile Build(WorldMap continent, MapDrainage drainage, TerrainConfiguration configuration, MapScale scale, (double X, double Z) centre)
     {
         MapGrid grid = MapRegions.TileGrid;
@@ -398,6 +413,14 @@ internal sealed record RegionTile(WorldMap Map, MapRivers Rivers)
         double[] height = new double[count], surface = new double[count], incision = new double[count], hardness = new double[count], rain = new double[count];
         float[] temperature = new float[count], moisture = new float[count];
         bool[] sea = new bool[count], outlet = new bool[count];
+        // Valley sides (#11271): each river's held surface seeds the valley envelope, except a canyon's, whose walls the canyon
+        // layer cuts and whose land beside must stay the land's.
+        ValleyRecipe valleys = drainage.Valleys;
+        bool opening = valleys.Incision > 0;
+        double[] valleySeed = new double[count], bankGuard = new double[count];
+        bool[] byCanyon = new bool[count], guarded = new bool[count];
+        Array.Fill(valleySeed, double.NaN);
+        Array.Fill(bankGuard, double.NegativeInfinity);
         Parallel.For(0, count, i =>
         {
             double x = centre.X + grid.X(i), z = centre.Z + grid.Z(i);
@@ -420,19 +443,46 @@ internal sealed record RegionTile(WorldMap Map, MapRivers Rivers)
                 // At the water surface exactly: lower would leave ground below a river its banks then wall in.
                 height[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, river.Surface);
                 outlet[i] = true;
+                if (opening && !drainage.CanyonReaches.Contains(river.Reach)) valleySeed[i] = height[i];
             }
             // A small stream's banks end inside the hold, where Nearest no longer sees it: it holds as far out (#10180).
             else if (rivers.Closest(x, z, RiverHoldMetres) is { } stream)
             {
                 height[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, stream.Surface);
                 outlet[i] = true;
+                if (opening && drainage.Canyons.At(x, z) is null) valleySeed[i] = height[i];
             }
+            // Near a river the ground stands at least at its water (#11271): a stream running down the side of a deeper river's
+            // valley keeps its downhill bank at its surface, as a stream cut into a slope does, not on an embankment.
+            else if (opening && rivers.Closest(x, z, ValleyRules.BankGuardMetres) is { } near)
+            {
+                bankGuard[i] = near.Surface;
+                guarded[i] = true;
+            }
+            // The land beside a canyon is what holds its rims (#11267): no valley side lowers it, nor the canyon's own reach.
+            if (opening && drainage.Canyons.Any) byCanyon[i] = NearCanyon(drainage.Canyons, x, z);
             outlet[i] |= sea[i] || grid.IsEdge(i);
             hardness[i] = Math.Clamp(continent.HardnessAt(x, z), 0, 1);
             rain[i] = RegionRelief.Rain(broad);
             temperature[i] = (float)Math.Clamp(broad.Temperature, 0, 1);
             moisture[i] = (float)Math.Clamp(broad.Moisture, 0, 1);
         });
+
+        // A river below the land lies in a valley, not a slot (#11271): no ground stands above the envelope its surface and
+        // the region's side slope make, and the tile's erosion may cut its ruggedness below that envelope as below the land.
+        if (opening)
+        {
+            double[] slope = new double[count];
+            for (int i = 0; i < count; i++) slope[i] = ValleyRules.SideSlope(incision[i]);
+            double[] envelope = ValleyRules.Envelope(grid, valleySeed, slope);
+            for (int i = 0; i < count; i++)
+            {
+                double floor = Math.Max(envelope[i], bankGuard[i]);
+                if (outlet[i] || byCanyon[i] || floor >= surface[i] && floor >= height[i]) continue;
+                height[i] = Math.Min(height[i], floor);
+                surface[i] = Math.Min(surface[i], floor);
+            }
+        }
 
         MapRelief relief = MapRelief.FromHeights(grid, height, hardness, sea, outlet);
         MapFlow.Workspace flowWorkspace = new(grid);
@@ -442,12 +492,16 @@ internal sealed record RegionTile(WorldMap Map, MapRivers Rivers)
         {
             if (outlet[i]) continue;
             h[i] = RegionRelief.LimitIncision(h[i], surface[i], incision[i]);
+            if (guarded[i] && h[i] < bankGuard[i]) h[i] = bankGuard[i];
             // The network's rivers cross its filled hollows at their spill, so the tile's ground rises to that floor (#10180).
             (double floor, double share) = drainage.Aggraded(centre.X + grid.X(i), centre.Z + grid.Z(i));
             if (floor > h[i]) h[i] += share * (floor - h[i]);
             h[i] = Math.Clamp(h[i], GenerationConstants.MinimumTerrainHeight, scale.MaximumElevation - 1);
         }
         MapErosion.Relax(grid, h, outlet, TalusSlope, TalusIterations);
+        // The talus may have slid a river's guarded bank below its water again (#11271).
+        for (int i = 0; i < count; i++)
+            if (guarded[i] && !outlet[i] && h[i] < bankGuard[i]) h[i] = bankGuard[i];
 
         MapFlow.Fill(grid, h, outlet, MapFlow.FillGradient, flowWorkspace);
         // Every node within the map's bounds (#11125): the outlets above keep their own height, and a sea node's refined relief

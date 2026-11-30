@@ -15,6 +15,39 @@ internal sealed record MapRecipe
     public SimulationRecipe Simulation { get; init; } = new();
 
     public LakesRecipe Lakes { get; init; } = new();
+
+    public ValleyRecipe Valleys { get; init; } = new();
+}
+
+/// <summary>
+/// River valleys on a continent (#11271; Patch chose options A and D on board thread den-01M8NHX29RKBT4426PJRGZGPPJ,
+/// 2026-11-30). A regional world never reads these, so its output does not change. Each part is a switchable terrain
+/// influence; 0 (or the regional step count) takes it out. See <see cref="ValleyRules"/>.
+/// </summary>
+internal sealed record ValleyRecipe
+{
+    /// <summary>
+    /// Valley incision (A, walked): how far the walked drainage's rivers may cut below the continent, as a share of the
+    /// depth their discharge and the land's relief allow; region tiles then open a valley from each river up to the land.
+    /// 0 keeps the old cap (the region relief's ruggedness alone) and no valley sides.
+    /// </summary>
+    public double Incision { get; init; } = 1;
+
+    /// <summary>Continental erosion at the full kilometre lattice (A): steps after the coarse run (the regional recipe's are fewer).</summary>
+    public int RefineSteps { get; init; } = 30;
+
+    /// <summary>
+    /// Softer rock along big rivers (A): the share of a hard rock's resistance to erosion lifted where a river's catchment
+    /// is large, so range valleys cut while the ridges, where little water runs, keep their resistance (and the crest
+    /// calibration still holds the crests). 0 takes it out.
+    /// </summary>
+    public double ValleyRock { get; init; } = 0.6;
+
+    /// <summary>
+    /// Snowmelt (D): how much more a river cuts per unit of catchment that falls as snow, as the spring melt concentrates the
+    /// year's water into floods. Erosion only: the rivers' flow, the water the game routes, is unchanged. 0 takes it out.
+    /// </summary>
+    public double Snowmelt { get; init; } = 1;
 }
 
 /// <summary>

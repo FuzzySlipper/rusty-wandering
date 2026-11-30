@@ -194,7 +194,12 @@ internal static class MapErosion
     private const double SimulationFill = 1e-4;
     private const int ParallelThreshold = 65_536;
 
-    internal static MapFlow Evolve(MapRelief relief, Func<double[], double[]> rainfall, int steps, int climateInterval, MapFlow.Workspace? workspace = null)
+    /// <param name="valleyRock">
+    /// The share of hard rock's resistance lifted along big rivers (#11271, <see cref="ValleyRules.ValleyShare"/>); 0 for none.
+    /// </param>
+    /// <param name="cellKm2">A node's area in square kilometres, so discharge reads as catchment; needed when <paramref name="valleyRock"/> is above 0.</param>
+    internal static MapFlow Evolve(MapRelief relief, Func<double[], double[]> rainfall, int steps, int climateInterval, MapFlow.Workspace? workspace = null,
+        double valleyRock = 0, double cellKm2 = 0)
     {
         MapGrid grid = relief.Grid;
         double[] h = relief.Height;
@@ -218,7 +223,9 @@ internal static class MapErosion
                 int i = order[n];
                 if (outlet[i]) continue;
                 int r = receiver[i];
-                double k = BaseErodibility * (1 - HardRockResistance * hardness[i]);
+                double resistance = HardRockResistance * hardness[i];
+                if (valleyRock > 0) resistance *= 1 - (valleyRock * ValleyRules.ValleyShare(discharge[i] * cellKm2));
+                double k = BaseErodibility * (1 - resistance);
                 double f = k * Math.Sqrt(discharge[i]) / distance[i];
                 // A weighted mean of the uplifted node and its receiver: never below the receiver.
                 h[i] = (h[i] + uplift[i] + f * h[r]) / (1 + f);
