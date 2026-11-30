@@ -98,12 +98,15 @@ internal enum CacheRarity : byte
 }
 
 /// <summary>
-/// The one-way gate on the ground floor (#11254): in the outer wall on <see cref="Face"/>, worked from inside only, open for good
-/// once worked. Beyond it lies the way into the underworld: the nearest natural cave box (<see cref="TargetSystemId"/>) at the
-/// ground floor's height, <see cref="TargetDistance"/> metres away (none within <see cref="TowerInteriors.GateSearchMetres"/>).
+/// The gate on the ground floor (#11254): in the outer wall on <see cref="Face"/>, facing the mountain's lowest flank. It is to be
+/// worked from inside only and lead one way into the underworld, but the underworld it opens onto is not built yet (#11260), so
+/// it stands <b>sealed</b> (Patch 2026-11-29): a blank shell with nothing behind it.
 /// </summary>
-internal sealed record TowerGate(double X, double Y, double Z, UndergroundFace Face, string? TargetSystemId, int TargetBox, double TargetX,
-    double TargetY, double TargetZ, double TargetDistance);
+internal sealed record TowerGate(double X, double Y, double Z, UndergroundFace Face)
+{
+    /// <summary>Whether the gate leads anywhere: never, until the underworld (#11260) gives it somewhere to open onto.</summary>
+    internal bool Sealed => true;
+}
 
 /// <summary>
 /// A buried ancient tower's interior (#11254; design: wiki Combat and delving, "Buried ancient towers are a vertical underground"):
@@ -138,15 +141,18 @@ internal sealed record TowerInterior(AncientTowerCrown Crown, ulong Seed, double
 /// </summary>
 internal sealed record TowerWalk(bool GroundReached, int TiersReached, int Drops, int ShaftCrossings, int StairCrossings, bool ClimbsBack)
 {
-    /// <summary>Walkable by the rules: the ground floor reached, every tier on the way, and a drop only where the gate leads back.</summary>
+    /// <summary>
+    /// Walkable by the rules: the ground floor reached, every tier on the way, and the crown reached again from the ground floor
+    /// (the gate is sealed, so a drop is only ever a shortcut beside a way that climbs).
+    /// </summary>
     internal bool Passes(TowerInterior tower) =>
-        GroundReached && TiersReached == tower.Tiers.Count && (ClimbsBack || tower.Gate.TargetSystemId is not null);
+        GroundReached && TiersReached == tower.Tiers.Count && (ClimbsBack || !tower.Gate.Sealed);
 }
 
 /// <summary>
 /// Plans the buried ancient towers' interiors on the crowns #11255 placed (#11254). Pure and Engine-free: it reads the continent
-/// map, a caller's ground function (the walked ground in the game and the authoring tools; the continent's smooth ground when
-/// none is given) and the natural underground plan for the gate's target. Deterministic per world seed and tower.
+/// map and a caller's ground function (the walked ground in the game and the authoring tools; the continent's smooth ground when
+/// none is given). Deterministic per world seed and tower.
 /// </summary>
 internal static class TowerInteriors
 {
@@ -188,35 +194,26 @@ internal static class TowerInteriors
     /// <summary>How much fill a breached, collapsed and choked tier holds (share of its volume), least and most.</summary>
     private static readonly (double Least, double Most) BreachedFill = (0.1, 0.35), CollapsedFill = (0.2, 0.5), ChokedFill = (0.15, 0.3);
 
-    /// <summary>How far the gate's target is looked for: the nearest natural cave box at the ground floor's height.</summary>
-    internal const double GateSearchMetres = 30_000;
-
-    /// <summary>A target box spans the ground floor when it holds this far above it (a body's height, the way through at the floor).</summary>
-    private const double GateHeadroomMetres = 8;
-
     private static readonly ConditionalWeakTable<WorldMap, IReadOnlyList<TowerInterior>> Planned = [];
 
     /// <summary>The world's towers on its continent's smooth ground, planned once per map (the game and tools pass their walked ground to <see cref="Plan"/>).</summary>
-    internal static IReadOnlyList<TowerInterior> For(WorldMap map) => Planned.GetValue(map, static m => Plan(m, null, null));
+    internal static IReadOnlyList<TowerInterior> For(WorldMap map) => Planned.GetValue(map, static m => Plan(m, null));
 
-    /// <summary>
-    /// Plans every tower on a map: <paramref name="groundAt"/> gives the summit's ground (the continent's smooth ground when null);
-    /// <paramref name="underground"/> the natural systems the gate looks for its target among (none when null).
-    /// </summary>
-    internal static IReadOnlyList<TowerInterior> Plan(WorldMap map, Func<double, double, double>? groundAt, UndergroundPlanner? underground)
+    /// <summary>Plans every tower on a map: <paramref name="groundAt"/> gives the summit's ground (the continent's smooth ground when null).</summary>
+    internal static IReadOnlyList<TowerInterior> Plan(WorldMap map, Func<double, double, double>? groundAt)
     {
         Func<double, double, double> ground = groundAt ?? ((x, z) => map.Sample(x, z).Elevation);
-        return [.. AncientTowers.Crowns(map).Select(crown => PlanTower(map, crown, ground, underground))];
+        return [.. AncientTowers.Crowns(map).Select(crown => PlanTower(map, crown, ground))];
     }
 
-    internal static TowerInterior PlanTower(WorldMap map, AncientTowerCrown crown, Func<double, double, double> ground, UndergroundPlanner? underground)
+    internal static TowerInterior PlanTower(WorldMap map, AncientTowerCrown crown, Func<double, double, double> ground)
     {
         ulong seed = CavePlacement.Mix(map.Configuration.Seed ^ (0x70E3_A11C_1E57_0000UL + (ulong)crown.Index));
         Random random = new((int)(seed & 0x7FFF_FFFF));
         double originX = Snap(crown.X - (ColumnMetres * 0.5)), originZ = Snap(crown.Z - (ColumnMetres * 0.5));
         double centreX = originX + (ColumnMetres * 0.5), centreZ = originZ + (ColumnMetres * 0.5);
         double summit = ground(centreX, centreZ);
-        double land = LandAbout(map, crown);
+        (double land, double lowX, double lowZ) = LandAbout(map, crown);
 
         // The ground floor: tier 0's storey nearest the tower's drawn depth, 15-30 m below the land. The depth is drawn half a
         // storey inside the band, so the storey grid's rounding keeps it in the band.
@@ -262,12 +259,10 @@ internal static class TowerInteriors
         }
 
         List<TowerLink> links = Links(tiers, random);
-        UndergroundFace gateFace;
-        (string? Id, int Box, double X, double Y, double Z, double D) target = Target(underground, centreX, centreZ, groundFloor);
-        gateFace = target.Id is null ? UndergroundFace.PosX : FaceToward(target.X - centreX, target.Z - centreZ);
+        // The gate faces the mountain's lowest flank, the way an underworld passage would most likely run out (#11260).
+        UndergroundFace gateFace = FaceToward(lowX - crown.X, lowZ - crown.Z);
         (int gx, int gz) = PlannedCaves.Outward(gateFace);
-        TowerGate gate = new(centreX + (gx * ColumnMetres * 0.5), groundFloor, centreZ + (gz * ColumnMetres * 0.5), gateFace, target.Id, target.Box,
-            target.X, target.Y, target.Z, target.D);
+        TowerGate gate = new(centreX + (gx * ColumnMetres * 0.5), groundFloor, centreZ + (gz * ColumnMetres * 0.5), gateFace);
         TowerCache cache = new(centreX, groundFloor, centreZ, CacheRarity.Highest, CavePlacement.Mix(seed ^ 0xCAC4E));
         return new TowerInterior(crown, seed, originX, originZ, summit, land, groundFloor, tiers, links, cache, gate);
     }
@@ -334,8 +329,9 @@ internal static class TowerInteriors
                 links.Add(new TowerLink(k, TowerLinkKind.Drop, -1, StairU, StairV));
             }
 
-            // Never a tier with no way down: a choked stair and both shafts jammed opens the nearer shaft.
-            if (!links.Any(l => l.Upper == k)) links.Add(new TowerLink(k, TowerLinkKind.Shaft, 0, Shafts[0].U, Shafts[0].V));
+            // Never a tier without a way that climbs: the gate is sealed, so where the stair is gone and both shafts jammed (a
+            // drop the only way down, or none) the nearer shaft stays open.
+            if (!links.Any(l => l.Upper == k && l.TwoWay)) links.Add(new TowerLink(k, TowerLinkKind.Shaft, 0, Shafts[0].U, Shafts[0].V));
         }
 
         return links;
@@ -350,40 +346,43 @@ internal static class TowerInteriors
         return roll < collapsed + choked + breached ? TowerTierState.Breached : TowerTierState.Intact;
     }
 
-    private static (string? Id, int Box, double X, double Y, double Z, double D) Target(UndergroundPlanner? underground, double x, double z, double floor)
+    /// <summary>Natural cave boxes that reach into a tower's column: none may (the tower's interior is its own).</summary>
+    internal static int NaturalBoxesInColumn(TowerInterior tower, UndergroundPlanner underground)
     {
-        if (underground is null) return (null, -1, 0, 0, 0, 0);
-        (string? Id, int Box, double X, double Y, double Z, double D) best = (null, -1, 0, 0, 0, double.MaxValue);
-        foreach (UndergroundSite site in underground.SitesNear(x, z, GateSearchMetres).OrderBy(s => s.Id, StringComparer.Ordinal))
+        int found = 0;
+        double x0 = tower.OriginX, x1 = tower.OriginX + TowerInteriors.ColumnMetres, z0 = tower.OriginZ, z1 = tower.OriginZ + TowerInteriors.ColumnMetres;
+        double y0 = tower.Tiers[0].OriginY, y1 = tower.Tiers[^1].TopY;
+        foreach (UndergroundSite site in underground.SitesNear(tower.CentreX, tower.CentreZ, UndergroundPlan.ReachMetres(underground.Coarseness) + TowerInteriors.ColumnMetres))
         {
             if (underground.SystemAt(site) is not UndergroundSystem system) continue;
-            foreach (UndergroundBox box in system.Boxes)
-            {
-                if (box.OriginY > floor || box.TopY < floor + GateHeadroomMetres) continue;
-                double bx = box.OriginX + (CavePlacement.SizeX * 0.5), bz = box.OriginZ + (CavePlacement.SizeZ * 0.5);
-                double d = Math.Sqrt(((bx - x) * (bx - x)) + ((bz - z) * (bz - z)));
-                if (d <= GateSearchMetres && d < best.D) best = (system.Id, box.Index, bx, floor, bz, d);
-            }
+            found += system.Boxes.Count(b => b.OriginX < x1 && b.OriginX + (b.ChunksX * 16) > x0 && b.OriginZ < z1 && b.OriginZ + (b.ChunksZ * 16) > z0
+                && b.OriginY < y1 && b.TopY > y0);
         }
 
-        return best.Id is null ? (null, -1, 0, 0, 0, 0) : best;
+        return found;
     }
 
     private static UndergroundFace FaceToward(double dx, double dz) =>
         Math.Abs(dx) >= Math.Abs(dz) ? (dx >= 0 ? UndergroundFace.PosX : UndergroundFace.NegX) : (dz >= 0 ? UndergroundFace.PosZ : UndergroundFace.NegZ);
 
-    /// <summary>The land about a tower's mountain: the median continent ground on a ring at its peak's base radius.</summary>
-    internal static double LandAbout(WorldMap map, AncientTowerCrown crown)
+    /// <summary>
+    /// The land about a tower's mountain: the median continent ground on a ring at its peak's base radius, and the ring's lowest
+    /// point (the mountain's lowest flank).
+    /// </summary>
+    internal static (double Land, double LowX, double LowZ) LandAbout(WorldMap map, AncientTowerCrown crown)
     {
         double[] ring = new double[LandRingPoints];
+        (double Y, double X, double Z) low = (double.MaxValue, crown.X, crown.Z);
         for (int k = 0; k < LandRingPoints; k++)
         {
             double a = k * Math.PI * 2 / LandRingPoints;
-            ring[k] = map.Sample(crown.X + (Math.Cos(a) * crown.BaseRadiusMetres), crown.Z + (Math.Sin(a) * crown.BaseRadiusMetres)).Elevation;
+            double x = crown.X + (Math.Cos(a) * crown.BaseRadiusMetres), z = crown.Z + (Math.Sin(a) * crown.BaseRadiusMetres);
+            ring[k] = map.Sample(x, z).Elevation;
+            if (ring[k] < low.Y) low = (ring[k], x, z);
         }
 
         Array.Sort(ring);
-        return (ring[(LandRingPoints / 2) - 1] + ring[LandRingPoints / 2]) * 0.5;
+        return ((ring[(LandRingPoints / 2) - 1] + ring[LandRingPoints / 2]) * 0.5, low.X, low.Z);
     }
 
     private static double Snap(double metres) => Math.Floor(metres / TerrainConstants.ChunkEdgeLength) * TerrainConstants.ChunkEdgeLength;

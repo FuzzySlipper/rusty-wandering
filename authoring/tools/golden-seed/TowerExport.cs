@@ -7,31 +7,28 @@ namespace GoldenSeed;
 
 /// <summary>
 /// The buried ancient towers' interiors (#11254) for the census and the CMS: each tower's plan on the walked ground (its tiers,
-/// ways down, cache and gate), its walk check, and the mountain's section along the gate's heading out to the gate's target,
+/// ways down, cache and gate), its walk check, and the mountain's section along the gate's heading,
 /// written as towers.json into the export folder.
 /// </summary>
 internal static class TowerExport
 {
-    /// <summary>The section runs this far behind the tower (away from the gate) and this far past the gate's target.</summary>
-    private const double SectionBehindMetres = 20_000, SectionPastMetres = 4_000;
+    /// <summary>The section runs this far behind the tower (away from the gate's face) and this far out past it.</summary>
+    private const double SectionBehindMetres = 20_000, SectionOutMetres = 20_000;
 
     /// <summary>The section is sampled this often along its line, on the continent's smooth ground.</summary>
     private const double SectionStepMetres = 100;
 
-    /// <summary>With no target, the section runs this far out past the tower.</summary>
-    private const double SectionNoTargetMetres = 20_000;
-
     internal static int Run(WorldMap map, Func<double, double, double> walkedGround, string output, Action<string> log)
     {
         UndergroundPlanner underground = new(map, UndergroundPlan.Preset(PlannedUnderground.Level), walkedGround);
-        IReadOnlyList<TowerInterior> towers = TowerInteriors.Plan(map, walkedGround, underground);
+        IReadOnlyList<TowerInterior> towers = TowerInteriors.Plan(map, walkedGround);
         JsonArray rows = [];
         bool passes = true;
         foreach (TowerInterior tower in towers)
         {
             TowerWalk walk = TowerInteriors.Walk(tower);
             passes &= walk.Passes(tower);
-            int naturalInColumn = NaturalBoxesInColumn(tower, underground);
+            int naturalInColumn = TowerInteriors.NaturalBoxesInColumn(tower, underground);
             passes &= naturalInColumn == 0;
             Dictionary<TowerTierState, int> states = tower.Tiers.GroupBy(t => t.State).ToDictionary(g => g.Key, g => g.Count());
             int shaftLinks = tower.Links.Count(l => l.Kind == TowerLinkKind.Shaft), stairLinks = tower.Links.Count(l => l.Kind == TowerLinkKind.Stair);
@@ -40,7 +37,7 @@ internal static class TowerExport
                 $"{tower.Id} {tower.Crown.Name}: summit {tower.SummitY:F0} m, ground floor {tower.GroundFloorY:F0} m ({tower.BuriedMetres:F0} m below the land at {tower.LandY:F0} m), descent {tower.DescentMetres:F0} m in {tower.Tiers.Count} tiers ({tower.Tiers.Count * TowerInteriors.StoreysPerTier} storeys); "
                 + $"tiers {string.Join(", ", states.OrderBy(p => p.Key).Select(p => $"{p.Key.ToString().ToLowerInvariant()} {p.Value}"))}; lobbies {tower.Tiers.Count(t => t.Role == TowerTierRole.Lobby)}; "
                 + $"ways down: {stairLinks} stair, {shaftLinks} shaft, {dropLinks} drop; cheapest descent {walk.StairCrossings} stair, {walk.ShaftCrossings} shaft, {walk.Drops} drop; climbs back {(walk.ClimbsBack ? "yes" : "no")}; "
-                + $"gate {tower.Gate.Face} to {(tower.Gate.TargetSystemId is null ? "nothing" : $"{tower.Gate.TargetSystemId} box {tower.Gate.TargetBox} at {tower.Gate.TargetDistance:F0} m")}; natural boxes in the column {naturalInColumn}; walk {(walk.Passes(tower) ? "passes" : "FAILS")}"));
+                + $"gate {tower.Gate.Face}, {(tower.Gate.Sealed ? "sealed" : "open")}; natural boxes in the column {naturalInColumn}; walk {(walk.Passes(tower) ? "passes" : "FAILS")}"));
             rows.Add(Tower(tower, walk, naturalInColumn, map));
         }
 
@@ -60,27 +57,11 @@ internal static class TowerExport
         return passes ? 0 : 1;
     }
 
-    /// <summary>Natural cave boxes that reach into a tower's column: none may (the tower's interior is its own).</summary>
-    internal static int NaturalBoxesInColumn(TowerInterior tower, UndergroundPlanner underground)
-    {
-        int found = 0;
-        double x0 = tower.OriginX, x1 = tower.OriginX + TowerInteriors.ColumnMetres, z0 = tower.OriginZ, z1 = tower.OriginZ + TowerInteriors.ColumnMetres;
-        double y0 = tower.Tiers[0].OriginY, y1 = tower.Tiers[^1].TopY;
-        foreach (UndergroundSite site in underground.SitesNear(tower.CentreX, tower.CentreZ, UndergroundPlan.ReachMetres(underground.Coarseness) + TowerInteriors.ColumnMetres))
-        {
-            if (underground.SystemAt(site) is not UndergroundSystem system) continue;
-            found += system.Boxes.Count(b => b.OriginX < x1 && b.OriginX + (b.ChunksX * 16) > x0 && b.OriginZ < z1 && b.OriginZ + (b.ChunksZ * 16) > z0
-                && b.OriginY < y1 && b.TopY > y0);
-        }
-
-        return found;
-    }
-
     private static JsonObject Tower(TowerInterior tower, TowerWalk walk, int naturalInColumn, WorldMap map)
     {
         TowerGate gate = tower.Gate;
         (int nx, int nz) = PlannedCaves.Outward(gate.Face);
-        double reach = gate.TargetSystemId is null ? SectionNoTargetMetres : gate.TargetDistance + SectionPastMetres;
+        double reach = SectionOutMetres;
         JsonArray section = [];
         for (double s = -SectionBehindMetres; s <= reach; s += SectionStepMetres)
         {
@@ -126,10 +107,7 @@ internal static class TowerExport
                 ["y"] = gate.Y,
                 ["z"] = gate.Z,
                 ["face"] = gate.Face.ToString(),
-                ["targetSystem"] = gate.TargetSystemId,
-                ["targetBox"] = gate.TargetBox,
-                ["target"] = gate.TargetSystemId is null ? null : new JsonArray(Math.Round(gate.TargetX), Math.Round(gate.TargetY), Math.Round(gate.TargetZ)),
-                ["targetDistance"] = Math.Round(gate.TargetDistance),
+                ["sealed"] = gate.Sealed,
             },
             ["walk"] = new JsonObject
             {

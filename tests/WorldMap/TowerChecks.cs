@@ -28,10 +28,10 @@ internal static class TowerChecks
         TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
         WorldMap map = WorldMapGenerator.Generate(configuration);
         UndergroundPlanner underground = new(map, UndergroundPlan.Preset(PlannedUnderground.Level));
-        IReadOnlyList<TowerInterior> towers = TowerInteriors.Plan(map, null, underground);
+        IReadOnlyList<TowerInterior> towers = TowerInteriors.Plan(map, null);
         Check.That(towers.Count == AncientTowers.Crowns(map).Count && towers.Count > 0, $"every crown has its interior ({towers.Count})");
         Check.That(ReferenceEquals(TowerInteriors.For(map), TowerInteriors.For(map)), "a map's towers are planned once");
-        IReadOnlyList<TowerInterior> again = TowerInteriors.Plan(map, null, underground);
+        IReadOnlyList<TowerInterior> again = TowerInteriors.Plan(map, null);
         foreach (TowerInterior tower in towers)
         {
             TowerInterior twin = again[tower.Crown.Index];
@@ -55,20 +55,20 @@ internal static class TowerChecks
                 $"{tower.Id}'s tiers stack box on box, chunk-aligned");
             TowerWalk walk = TowerInteriors.Walk(tower);
             Check.That(walk.Passes(tower), $"{tower.Id} is walked down from the crown to the ground floor ({walk})");
-            Check.That(tower.Links.Where(l => l.Kind == TowerLinkKind.Drop).All(l => tower.Gate.TargetSystemId is not null),
-                $"{tower.Id} drops one way only where its gate leads back");
-            Check.That(tower.Gate.TargetSystemId is not null && tower.Gate.Y == tower.GroundFloorY && tower.Cache.Y == tower.GroundFloorY && tower.Cache.Rarity == CacheRarity.Highest,
-                $"{tower.Id}'s ground floor holds its cache and its gate toward {tower.Gate.TargetSystemId} ({tower.Gate.TargetDistance:F0} m)");
+            Check.That(walk.ClimbsBack && Enumerable.Range(1, tower.Tiers.Count - 1).All(k => tower.Links.Any(l => l.Upper == k && l.TwoWay)),
+                $"{tower.Id} climbs back from the ground floor to the crown: every tier has a way that climbs beside any drop");
+            Check.That(tower.Gate.Sealed && tower.Gate.Y == tower.GroundFloorY && tower.Cache.Y == tower.GroundFloorY && tower.Cache.Rarity == CacheRarity.Highest,
+                $"{tower.Id}'s ground floor holds its cache and its sealed gate on {tower.Gate.Face}");
+            Check.That(TowerInteriors.NaturalBoxesInColumn(tower, underground) == 0, $"{tower.Id}'s column holds no natural cave box");
         }
 
-        // The walk check refuses a stack whose only way down is a drop when the gate leads nowhere.
+        // The walk check refuses a stack whose only way down a tier is a drop: the gate is sealed, so nothing leads back.
         TowerInterior first = towers[0];
         TowerInterior stranded = first with
         {
             Links = [.. first.Links.Where(l => l.Upper != 1), new TowerLink(1, TowerLinkKind.Drop, -1, TowerInteriors.StairU, TowerInteriors.StairV)],
-            Gate = first.Gate with { TargetSystemId = null },
         };
-        Check.That(!TowerInteriors.Walk(stranded).Passes(stranded), "a one-way drop with no gate's way back fails the walk");
+        Check.That(!TowerInteriors.Walk(stranded).Passes(stranded), "a one-way drop with no way that climbs beside it fails the walk");
         TowerInterior cut = first with { Links = [.. first.Links.Where(l => l.Upper != 2)] };
         Check.That(!TowerInteriors.Walk(cut).Passes(cut), "a tier with no way down fails the walk");
     }

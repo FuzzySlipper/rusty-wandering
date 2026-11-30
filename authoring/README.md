@@ -140,7 +140,7 @@ which of the natural rule's conditions each place meets. A design pins a buried 
 
 The CMS's Buried ancient towers page shows each tower's interior as planned (`WorldGen/TowerInteriors.cs`): its column
 of tiers from the crown down to the ground floor, what became of each tier, the stair, lift shafts and drops between
-them, the walk check, and the mountain in section along the gate's heading out to the natural cave the gate faces. It
+them, the walk check, and the mountain in section along the gate's heading (the gate stands sealed until the underworld, #11260). It
 reads `towers.json`, written into the export folder in about a minute, with the census on stdout:
 
 ```bash

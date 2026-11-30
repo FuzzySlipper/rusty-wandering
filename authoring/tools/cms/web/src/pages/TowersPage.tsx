@@ -37,7 +37,7 @@ interface Tower {
   tiers: TowerTier[];
   links: TowerLink[];
   cache: { x: number; y: number; z: number; rarity: string };
-  gate: { x: number; y: number; z: number; face: string; targetSystem: string | null; targetBox: number; target: [number, number, number] | null; targetDistance: number };
+  gate: { x: number; y: number; z: number; face: string; sealed: boolean };
   walk: { passes: boolean; groundReached: boolean; tiersReached: number; stairs: number; shafts: number; drops: number; climbsBack: boolean };
   naturalBoxesInColumn: number;
   section: { start: number; step: number; heading: [number, number]; ground: number[] };
@@ -93,7 +93,7 @@ export function TowersPage() {
           <>
             Each tower's interior as planned (#11254): a column of {doc.columnMetres} m cave boxes, one tier of {doc.storeysPerTier} storeys each{' '}
             {doc.tierMetres} m tall, from the crown on the summit down to a ground floor 15–30 m below the land about the mountain. The gate on
-            the ground floor faces the nearest natural cave box at its height. Written by <code>golden-seed towers</code> (seed {doc.seed}).
+            the ground floor faces the mountain's lowest flank and stands sealed until the underworld (#11260) exists. Written by <code>golden-seed towers</code> (seed {doc.seed}).
           </>
         }
       />
@@ -108,7 +108,7 @@ export function TowersPage() {
               <th>Tiers</th>
               <th>Breached / collapsed / choked</th>
               <th>Cheapest way down</th>
-              <th>Gate to</th>
+              <th>Gate</th>
               <th>Walk</th>
             </tr>
           </thead>
@@ -132,7 +132,7 @@ export function TowersPage() {
                 <td>
                   {tower.walk.stairs} stair, {tower.walk.shafts} shaft, {tower.walk.drops} drop
                 </td>
-                <td>{tower.gate.targetSystem ? `${tower.gate.targetSystem} at ${km(tower.gate.targetDistance)}` : 'nothing'}</td>
+                <td>{tower.gate.face}, {tower.gate.sealed ? 'sealed' : 'open'}</td>
                 <td>{tower.walk.passes ? 'passes' : 'FAILS'}</td>
               </tr>
             ))}
@@ -162,11 +162,9 @@ export function TowerPage({ index }: { index: number }) {
             'Ground floor': `${tower.groundFloorY.toFixed(0)} m, ${tower.buriedMetres.toFixed(0)} m under the land`,
             Descent: `${tower.descentMetres.toFixed(0)} m in ${tower.tiers.length} tiers (${tower.tiers.length * doc.storeysPerTier} storeys)`,
             'Cheapest way down': `${tower.walk.stairs} stair, ${tower.walk.shafts} shaft, ${tower.walk.drops} drop`,
-            'Climbs back up': tower.walk.climbsBack ? 'yes, by stairs and shafts' : 'no: the way back is the gate',
+            'Climbs back up': tower.walk.climbsBack ? 'yes, by stairs and shafts' : 'NO: a tier has only a drop',
             Cache: `sealed Ancient container, ${tower.cache.rarity} rarity, on the ground floor`,
-            Gate: tower.gate.targetSystem
-              ? `${tower.gate.face} face, to ${tower.gate.targetSystem} box ${tower.gate.targetBox}, ${km(tower.gate.targetDistance)} away`
-              : `${tower.gate.face} face, to nothing within reach`,
+            Gate: `${tower.gate.face} face, toward the mountain's lowest flank; ${tower.gate.sealed ? 'sealed until the underworld (#11260) gives it somewhere to open onto' : 'open'}`,
             'Natural boxes in the column': tower.naturalBoxesInColumn,
             Walk: tower.walk.passes ? 'passes' : 'FAILS',
           }}
@@ -176,7 +174,7 @@ export function TowerPage({ index }: { index: number }) {
         <h3>The mountain in section, along the gate's heading</h3>
         <p class="muted">
           The vertical is exaggerated (the factor is under the section). The continent's ground (brown), the land about the mountain (dashed), the tower's column from ground floor to crown, and the
-          gate's way out to its target box (gold).
+          sealed gate (gold) on the face the section runs out by.
         </p>
         <Section tower={tower} />
       </section>
@@ -220,22 +218,12 @@ function Section({ tower }: { tower: Tower }) {
   const exaggeration = ((height - 2 * pad) / (high - low)) / ((width - 2 * pad) / (end - start));
   const path = ground.map((y, k) => `${k === 0 ? 'M' : 'L'}${sx(start + k * step).toFixed(1)},${sy(y).toFixed(1)}`).join(' ');
   const columnHalf = Math.max(1.5, (sx(48) - sx(-48)) / 2);
-  const target = tower.gate.targetSystem ? tower.gate.targetDistance : null;
   return (
     <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', background: '#11161a' }}>
       <path d={`${path} L${sx(end)},${height - pad} L${sx(start)},${height - pad} Z`} fill="#5b4a37" stroke="#a7865c" />
       <line x1={pad} x2={width - pad} y1={sy(tower.landY)} y2={sy(tower.landY)} stroke="#cfc6b0" stroke-dasharray="6 4" />
       <rect x={sx(0) - columnHalf} y={sy(tower.summitY)} width={columnHalf * 2} height={sy(tower.groundFloorY) - sy(tower.summitY)} fill="#8fb3a6" />
       <circle cx={sx(0)} cy={sy(tower.groundFloorY)} r={4} fill="#f2d16b" />
-      {target !== null ? (
-        <>
-          <line x1={sx(0)} x2={sx(target)} y1={sy(tower.groundFloorY)} y2={sy(tower.gate.target![1])} stroke="#f2d16b" stroke-width={2} stroke-dasharray="8 5" />
-          <rect x={sx(target) - 4} y={sy(tower.gate.target![1]) - 4} width={8} height={8} fill="#f2d16b" />
-          <text x={sx(target)} y={sy(tower.gate.target![1]) + 18} fill="#f2d16b" font-size="12" text-anchor="middle">
-            {tower.gate.targetSystem} · {km(target)}
-          </text>
-        </>
-      ) : null}
       <text x={sx(0) + 8} y={sy(tower.summitY) - 6} fill="#e6e6e6" font-size="12">
         crown {tower.summitY.toFixed(0)} m
       </text>
