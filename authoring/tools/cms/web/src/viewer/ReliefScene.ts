@@ -159,19 +159,44 @@ const continentFragment = `${commonHead}${fragmentHead}
   }`;
 
 /**
- * A walked tile: its own heights, and a skirt about its edge. Where the neighbour is the raster, the skirt is a wall from
- * the tile's edge to the raster's surface there (read from the continent's heights, interpolated as its grid draws it).
+ * A walked tile: its own heights, and a skirt about its edge. Where the neighbour is the raster, the skirt is a wall that
+ * spans the tile's edge and the raster as its grid draws it (R11264-1): each wall vertex reaches the lowest and highest
+ * the drawn raster stands over the stretch out to its neighbouring vertices, so the straight wall between two vertices
+ * covers both surfaces however the raster's cells bend between them. rasterAt and rasterSpan mirror relief/grounds.ts
+ * renderedRaster and rasterSpan, which the CMS's tests check.
  */
 const walkedVertex = `${commonHead}
-  uniform sampler2D rasterTex; uniform float rasterN;
+  uniform sampler2D rasterTex; uniform float rasterN; uniform float gridCell;
   attribute vec2 tex; attribute float skirt; attribute vec2 outward;
   varying vec2 vTex; varying vec3 vWorld; varying float vHeight; varying float vSeam; varying float vSkirt;
+  float rasterCorner(vec2 pixel) { return max(texture2D(rasterTex, (pixel + 0.5) / rasterN).r, water); }
+  // Two flat triangles a cell, split from its south-west corner to its north-east (three.js PlaneGeometry), corners clamped to the water.
   float rasterAt(vec2 world) {
-    vec2 at = (world + radius) / (2.0 * radius) * rasterN - 0.5;
-    vec2 base = floor(at), f = at - base;
-    float h00 = texture2D(rasterTex, (base + 0.5) / rasterN).r, h10 = texture2D(rasterTex, (base + vec2(1.5, 0.5)) / rasterN).r;
-    float h01 = texture2D(rasterTex, (base + vec2(0.5, 1.5)) / rasterN).r, h11 = texture2D(rasterTex, (base + 1.5) / rasterN).r;
-    return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+    vec2 g = clamp((world + radius) / (2.0 * radius) * rasterN - 0.5, vec2(0.0), vec2(rasterN - 1.0));
+    vec2 base = min(floor(g), vec2(rasterN - 2.0));
+    vec2 f = g - base;
+    float h00 = rasterCorner(base), h10 = rasterCorner(base + vec2(1.0, 0.0));
+    float h01 = rasterCorner(base + vec2(0.0, 1.0)), h11 = rasterCorner(base + vec2(1.0, 1.0));
+    return f.x + f.y <= 1.0 ? h00 + f.x * (h10 - h00) + f.y * (h01 - h00) : h11 + (1.0 - f.x) * (h01 - h11) + (1.0 - f.y) * (h10 - h11);
+  }
+  // The drawn raster's lowest and highest along the edge, reach metres either side: at the stretch's ends and wherever it
+  // crosses a cell's edge or diagonal, between which the drawn raster is flat. A stretch never spans more than three cells.
+  vec2 rasterSpan(vec2 world, vec2 along, float reach) {
+    float cell = 2.0 * radius / rasterN;
+    vec2 g = (world + radius) / (2.0 * radius) * rasterN - 0.5;
+    float run = dot(g, along), across = dot(g, vec2(1.0) - along);
+    float acrossFraction = across - floor(across);
+    float lo = run - reach / cell, hi = run + reach / cell;
+    float h = rasterAt(world), low = h, high = h;
+    h = rasterAt(world - along * reach); low = min(low, h); high = max(high, h);
+    h = rasterAt(world + along * reach); low = min(low, h); high = max(high, h);
+    for (int k = 0; k < 4; k++) {
+      float edge = floor(lo) + float(k);
+      float diagonal = edge + 1.0 - acrossFraction;
+      if (edge > lo && edge < hi) { h = rasterAt(world + along * (edge - run) * cell); low = min(low, h); high = max(high, h); }
+      if (diagonal > lo && diagonal < hi) { h = rasterAt(world + along * (diagonal - run) * cell); low = min(low, h); high = max(high, h); }
+    }
+    return vec2(low, high);
   }
   void main() {
     vTex = tex * (n - 1.0) / n + 0.5 / n;
@@ -183,9 +208,9 @@ const walkedVertex = `${commonHead}
     float y = h;
     if (skirt > 0.5) {
       bool rasterBeside = walkedAt(world + outward * 2.0) < 0.5;
-      float r = max(rasterAt(world), water);
-      float top = rasterBeside ? max(h, r) : h;
-      float bottom = (rasterBeside ? min(h, r) : h) - ${SKIRT_METRES.toFixed(1)};
+      vec2 span = rasterBeside ? rasterSpan(world, vec2(abs(outward.y), abs(outward.x)), gridCell) : vec2(h);
+      float top = max(h, span.y);
+      float bottom = min(h, span.x) - ${SKIRT_METRES.toFixed(1)};
       y = skirt < 1.5 ? top : bottom;
       vSeam = rasterBeside ? 1.0 : 0.0;
     }
@@ -384,6 +409,13 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
     }
     return geometry;
   };
+  /** A tile's grid, with the cell its shading and its seam wall read over. */
+  const useGrid = (tile: WalkedTile, segments: number) => {
+    if (!tile.mesh || !tile.material || !walked) return;
+    tile.mesh.geometry = geometryFor(segments);
+    tile.material.uniforms.normalStep.value = (walked.side - 1) / segments;
+    tile.material.uniforms.gridCell.value = walked.spacing / segments;
+  };
   const dropTile = (tile: WalkedTile) => {
     if (tile.mesh) walkedGroup.remove(tile.mesh);
     tile.material?.dispose();
@@ -423,10 +455,7 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
       const segments = wanted.get(tile.key);
       if (tile.mesh) {
         tile.mesh.visible = segments !== undefined;
-        if (segments !== undefined && tile.mesh.geometry !== geometryFor(segments)) {
-          tile.mesh.geometry = geometryFor(segments);
-          tile.material!.uniforms.normalStep.value = (walked.side - 1) / segments;
-        }
+        if (segments !== undefined) useGrid(tile, segments);
       }
     }
     if (tiles.size > WALKED_MOST_KEPT) {
@@ -477,9 +506,11 @@ export function mountRelief(container: HTMLElement, radius: number, waterLevel: 
               n: { value: source.side },
               spacing: { value: source.spacing / (source.side - 1) },
               normalStep: { value: 1 },
+              gridCell: { value: 1 },
             },
           });
           tile.mesh = new THREE.Mesh(geometryFor(WALKED_LEVELS[WALKED_LEVELS.length - 1][1]), tile.material);
+          useGrid(tile, WALKED_LEVELS[WALKED_LEVELS.length - 1][1]);
           tile.mesh.position.set(tile.x * source.spacing * KM, 0, tile.z * source.spacing * KM);
           tile.mesh.frustumCulled = false;
           tile.mesh.visible = false;

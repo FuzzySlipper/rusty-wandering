@@ -43,3 +43,55 @@ export function decodeReliefTile(buffer: ArrayBuffer, side: number): Float32Arra
   }
   return heights;
 }
+
+/**
+ * The continent raster's height at a world point as its grid draws it (#11264 R11264-1): a vertex at each pixel's centre,
+ * each clamped to the water first, and each cell split into two flat triangles along the diagonal from its south-west to
+ * its north-east corner (three.js PlaneGeometry: rows run south, the triangles (a, b, d) and (b, c, d)). Not bilinear: a
+ * non-planar cell's two triangles part from the bilinear surface by up to a quarter of its twist. The relief scene's seam
+ * walls mirror this in GLSL (ReliefScene rasterAt).
+ */
+export function renderedRaster(heights: Float32Array, pixels: number, radius: number, water: number, x: number, z: number): number {
+  const gx = Math.min(Math.max(((x + radius) / (2 * radius)) * pixels - 0.5, 0), pixels - 1);
+  const gz = Math.min(Math.max(((z + radius) / (2 * radius)) * pixels - 0.5, 0), pixels - 1);
+  const bx = Math.min(Math.floor(gx), pixels - 2), bz = Math.min(Math.floor(gz), pixels - 2);
+  const fx = gx - bx, fz = gz - bz;
+  const at = (column: number, row: number) => Math.max(heights[row * pixels + column], water);
+  const h00 = at(bx, bz), h10 = at(bx + 1, bz), h01 = at(bx, bz + 1), h11 = at(bx + 1, bz + 1);
+  return fx + fz <= 1 ? h00 + fx * (h10 - h00) + fz * (h01 - h00) : h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
+}
+
+/**
+ * The lowest and highest the drawn raster stands along an axis-aligned stretch of a tile's edge, `reach` metres either
+ * side of (x, z) (#11264 R11264-1). The drawn raster is flat between the points where the stretch crosses a cell's edge or
+ * its diagonal, so its extremes lie at those crossings or at the stretch's ends; a seam wall whose every vertex spans these
+ * over the stretch out to its neighbours spans the raster everywhere between them, however the cells bend.
+ */
+export function rasterSpan(
+  heights: Float32Array,
+  pixels: number,
+  radius: number,
+  water: number,
+  x: number,
+  z: number,
+  alongX: boolean,
+  reach: number,
+): { low: number; high: number } {
+  const cell = (2 * radius) / pixels;
+  const grid = (v: number) => ((v + radius) / (2 * radius)) * pixels - 0.5;
+  const varying = grid(alongX ? x : z), fixed = grid(alongX ? z : x);
+  const fixedFraction = fixed - Math.floor(fixed);
+  const lo = varying - reach / cell, hi = varying + reach / cell;
+  const points = [lo, varying, hi];
+  for (let k = Math.floor(lo); k <= Math.floor(hi); k++) {
+    for (const crossing of [k, k + 1 - fixedFraction]) if (crossing > lo && crossing < hi) points.push(crossing);
+  }
+  let low = Infinity, high = -Infinity;
+  for (const g of points) {
+    const offset = (g - varying) * cell;
+    const h = renderedRaster(heights, pixels, radius, water, alongX ? x + offset : x, alongX ? z : z + offset);
+    low = Math.min(low, h);
+    high = Math.max(high, h);
+  }
+  return { low, high };
+}
