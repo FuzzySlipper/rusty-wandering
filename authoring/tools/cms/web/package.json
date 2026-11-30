@@ -5,7 +5,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "rm -rf dist && esbuild src/main.tsx --bundle --splitting --format=esm --target=es2022 --jsx=automatic --jsx-import-source=preact --minify --outdir=dist --entry-names=app",
-    "watch": "esbuild src/main.tsx --bundle --splitting --format=esm --target=es2022 --jsx=automatic --jsx-import-source=preact --sourcemap --watch --outdir=dist --entry-names=app"
+    "watch": "esbuild src/main.tsx --bundle --splitting --format=esm --target=es2022 --jsx=automatic --jsx-import-source=preact --sourcemap --watch --outdir=dist --entry-names=app",
+    "test": "esbuild test/relief.test.mjs --bundle --platform=node --format=esm --log-level=warning --outfile=node_modules/.cache/cms-tests/relief.test.mjs && node node_modules/.cache/cms-tests/relief.test.mjs"
   },
   "dependencies": {
     "preact": "10.26.4",

@@ -17,6 +17,7 @@ The web app is Preact and TypeScript under `web/src/`, bundled by esbuild into `
 ```bash
 pnpm --dir authoring/tools/cms/web install
 pnpm --dir authoring/tools/cms/web run check
+pnpm --dir authoring/tools/cms/web run test
 pnpm --dir authoring/tools/cms/web run build
 python3 -m unittest discover -s authoring/tools/cms
 ```
@@ -27,7 +28,9 @@ enough to show places; the cave pages are `web/src/pages/CavesPage.tsx`, their 3
 model viewer's three.js, pinned to an exact version); the 3D view loads three.js as its
 own chunk (`web/src/viewer/`). The relief page (`web/src/pages/ReliefPage.tsx`) reads the export's rasters straight from
 `/media/golden/` and drapes them (`web/src/relief/drapes.ts`) over a grid its scene (`web/src/viewer/ReliefScene.ts`)
-displaces in the shader, so switching the ground swaps one float texture; it needs no server route of its own. The atlas's canyon census overlay reads `canyon-census.json` from the export folder, which
+displaces in the shader, so switching the ground swaps one float texture; it needs no server route of its own. A rule's
+`off.elevation` raster is a difference, not a height, so the switched-off ground is the game's design moved by it
+(`web/src/relief/grounds.ts`, tested by `run test`). The atlas's canyon census overlay reads `canyon-census.json` from the export folder, which
 `golden-seed canyon-census` writes there in a minute without a full export: each crossing and town pad a canyon reaches,
 coloured by where it stands against it. To test against scratch data, pass `--repo`, `--reviews` and `--golden`, and `--exporter` for a scratch build of the
 exporter.

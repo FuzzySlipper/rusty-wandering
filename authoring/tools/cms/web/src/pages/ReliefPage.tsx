@@ -4,7 +4,8 @@ import { atlasUrl, influencesUrl, reliefUrl } from '../router';
 import type { GoldenOverview } from '../types';
 import { Empty } from '../components/ui';
 import { useSessionState } from '../useSessionState';
-import { CHANGE_FULL_METRES, LOWERED_COLOUR, RAISED_COLOUR, biomeDrape, changeDrape, footprintDrape, rockDrape, type Drape } from '../relief/drapes';
+import { CHANGE_FULL_METRES, LOWERED_COLOUR, RAISED_COLOUR, biomeDrape, changeDrape, changeDrapeOf, footprintDrape, rockDrape, type Drape } from '../relief/drapes';
+import { ruleEffect, switchedOff } from '../relief/grounds';
 import type { ReliefLine, ReliefSceneHandle, ReliefView } from '../viewer/ReliefScene';
 
 /** The parts of an influences export (#11227) the relief view reads. */
@@ -151,7 +152,11 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
 
     async function heights(which: Ground): Promise<Float32Array> {
       if (which === 'game') return floats(`${golden}continent/elevation.f32`);
-      if (which === 'off') return floats(`${gameBase}${rule!.off!.layers!.elevation}`);
+      if (which === 'off') {
+        // The off raster is a difference, not a height: the switched-off ground is the game's design moved by it.
+        const offFile = `${gameBase}${rule!.off!.layers!.elevation}`;
+        return once(`switched-off:${offFile}`, async () => switchedOff(await heights('base'), await floats(offFile)));
+      }
       if (which === 'proposal') return floats(`${proposal!.mediaBase}${proposal!.manifest!.base.elevation}`);
       return floats(`${gameBase}${game!.manifest!.base.elevation}`);
     }
@@ -170,8 +175,8 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
         }
         case 'rule-effect': {
           if (!rule?.off?.layers) return { drape: null, note: `${rule?.name ?? 'This rule'} has no switched-off export; height bands instead.` };
-          const [on, off] = await Promise.all([heights('base'), heights('off')]);
-          return { drape: changeDrape(on, off), note: `What ${rule.name} does: where it raises the ground and where it lowers it.` };
+          const offDifference = await floats(`${gameBase}${rule.off.layers.elevation}`);
+          return { drape: changeDrapeOf(ruleEffect(offDifference)), note: `What ${rule.name} does: where it raises the ground and where it lowers it.` };
         }
         case 'proposal-change': {
           if (!proposal?.manifest) return { drape: null, note: 'No proposal is exported; height bands instead.' };

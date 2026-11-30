@@ -144,7 +144,7 @@ The CMS's relief view (`#relief`, or "This view in 3D relief" on the atlas) show
 look, not the game's, and uses only what the exports already hold.
 
 - **Ground:** the export's continent raster (1024²), the influences export's design (512²), the same with any rule
-  switched off, or a proposed design (`influences-NAME`).
+  switched off (the design moved by the rule's off difference), or a proposed design (`influences-NAME`).
 - **Drapes:** biomes, height bands, rock kinds, a rule's footprint, a rule's effect, or a proposal's change against the
   game's design.
 - **On top:** the map rivers, the canyons and the ancient tower crowns.

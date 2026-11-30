@@ -11,7 +11,8 @@ export interface Drape {
 export const CHANGE_FULL_METRES = 1500;
 export const RAISED_COLOUR = '#eb6e3c';
 export const LOWERED_COLOUR = '#4696f0';
-const UNCHANGED = 70;
+/** The grey an unchanged pixel takes in a change drape. */
+export const UNCHANGED = 70;
 const FOOTPRINT_COLOUR: [number, number, number] = [255, 150, 40];
 const MISSING: [number, number, number] = [40, 40, 40];
 /** The export's water layer: 0 land, 1 sea, 2 lake, 3 river (manifest world.water). */
@@ -71,10 +72,17 @@ export function footprintDrape(weight: Uint8Array, biome: Uint8Array, colours: s
 
 /** How much higher `after` stands than `before`: raised warm, lowered blue, unchanged grey. */
 export function changeDrape(after: Float32Array, before: Float32Array): Drape {
-  const pixels = Math.round(Math.sqrt(after.length));
+  const change = new Float32Array(after.length);
+  for (let i = 0; i < after.length; i++) change[i] = after[i] - before[i];
+  return changeDrapeOf(change);
+}
+
+/** A change in metres per pixel: raised warm, lowered blue, unchanged grey. */
+export function changeDrapeOf(changes: Float32Array): Drape {
+  const pixels = Math.round(Math.sqrt(changes.length));
   const raised = hexRgb(RAISED_COLOUR), lowered = hexRgb(LOWERED_COLOUR);
   return fill(pixels, i => {
-    const change = after[i] - before[i];
+    const change = changes[i];
     const t = Math.min(1, Math.sqrt(Math.abs(change) / CHANGE_FULL_METRES));
     const to = change > 0 ? raised : lowered;
     return [UNCHANGED + (to[0] - UNCHANGED) * t, UNCHANGED + (to[1] - UNCHANGED) * t, UNCHANGED + (to[2] - UNCHANGED) * t];
