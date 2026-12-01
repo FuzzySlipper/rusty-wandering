@@ -37,7 +37,8 @@ interface Tower {
   tiers: TowerTier[];
   links: TowerLink[];
   cache: { x: number; y: number; z: number; rarity: string };
-  gate: { x: number; y: number; z: number; face: string; sealed: boolean };
+  gate: { x: number; y: number; z: number; face: string };
+  underway?: { system: string; box: number; lengthMetres: number } | null;
   walk: { passes: boolean; groundReached: boolean; tiersReached: number; stairs: number; shafts: number; drops: number; climbsBack: boolean };
   naturalBoxesInColumn: number;
   section: { start: number; step: number; heading: [number, number]; ground: number[] };
@@ -93,7 +94,7 @@ export function TowersPage() {
           <>
             Each tower's interior as planned (#11254): a column of {doc.columnMetres} m cave boxes, one tier of {doc.storeysPerTier} storeys each{' '}
             {doc.tierMetres} m tall, from the crown on the summit down to a ground floor 15–30 m below the land about the mountain. The gate on
-            the ground floor faces the mountain's lowest flank and stands sealed until the underworld (#11260) exists. Written by <code>golden-seed towers</code> (seed {doc.seed}).
+            the ground floor faces the mountain's lowest flank; where the tower has an underway (#11260) it opens from inside onto it, a one-way way out, and elsewhere it stays sealed. Written by <code>golden-seed towers</code> (seed {doc.seed}).
           </>
         }
       />
@@ -132,7 +133,7 @@ export function TowersPage() {
                 <td>
                   {tower.walk.stairs} stair, {tower.walk.shafts} shaft, {tower.walk.drops} drop
                 </td>
-                <td>{tower.gate.face}, {tower.gate.sealed ? 'sealed' : 'open'}</td>
+                <td>{tower.gate.face}, {tower.underway ? 'opens onto its underway' : 'sealed'}</td>
                 <td>{tower.walk.passes ? 'passes' : 'FAILS'}</td>
               </tr>
             ))}
@@ -164,7 +165,7 @@ export function TowerPage({ index }: { index: number }) {
             'Cheapest way down': `${tower.walk.stairs} stair, ${tower.walk.shafts} shaft, ${tower.walk.drops} drop`,
             'Climbs back up': tower.walk.climbsBack ? 'yes, by stairs and shafts' : 'NO: a tier has only a drop',
             Cache: `sealed Ancient container, ${tower.cache.rarity} rarity, on the ground floor`,
-            Gate: `${tower.gate.face} face, toward the mountain's lowest flank; ${tower.gate.sealed ? 'sealed until the underworld (#11260) gives it somewhere to open onto' : 'open'}`,
+            Gate: `${tower.gate.face} face, toward the mountain's lowest flank; ${tower.underway ? `opens from inside onto its underway, ${(tower.underway.lengthMetres / 1000).toFixed(1)} km to ${tower.underway.system} box ${tower.underway.box}` : 'sealed: no cave system within reach under cover'}`,
             'Natural boxes in the column': tower.naturalBoxesInColumn,
             Walk: tower.walk.passes ? 'passes' : 'FAILS',
           }}
@@ -174,7 +175,7 @@ export function TowerPage({ index }: { index: number }) {
         <h3>The mountain in section, along the gate's heading</h3>
         <p class="muted">
           The vertical is exaggerated (the factor is under the section). The continent's ground (brown), the land about the mountain (dashed), the tower's column from ground floor to crown, and the
-          sealed gate (gold) on the face the section runs out by.
+          gate (gold) on the face the section runs out by.
         </p>
         <Section tower={tower} />
       </section>

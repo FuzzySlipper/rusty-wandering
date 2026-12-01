@@ -39,9 +39,13 @@ internal sealed partial class DungeonModule
     {
         string key = string.Create(CultureInfo.InvariantCulture, $"tower-{box.Tower.Seed:x}-{box.Tier.Index}");
         var content = terrain.Content;
+        PlannedUnderground underground = Underground;
         Generator.Request(key, () =>
         {
-            UndergroundCave ready = TowerTiers.Prepare(box.Tower, box.Tier.Index, cave);
+            // The ground floor's gate leads out where the tower has an underway (#11260): waited for here, in the background.
+            bool leadsOut = box.Tier.Index == 0 && underground.Towers.FirstOrDefault(t => t.Tower.Crown.Index == box.Tower.Crown.Index) is { } placed
+                && underground.Underway(placed).Way is not null;
+            UndergroundCave ready = TowerTiers.Prepare(box.Tower, box.Tier.Index, cave, leadsOut);
             CaveDressing.Preload(content, ready.Layout);
             return ready;
         });

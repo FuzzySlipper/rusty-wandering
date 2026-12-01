@@ -35,6 +35,13 @@ internal static class OverlayChecks
             TerrainEditRequest rewrite = TerrainEditRequest.FromCells(
                 [entries[0].Address, entries[1].Address, entries[2].Address], TerrainEditKind.Clear, TerrainConstants.EmptyMaterial);
             Check.That(TerrainEditAdmission.Admit(rewrite, null, full) is TerrainEditAccepted, "rewriting held cells must not count against capacity");
+            // An unyielding cell (a tower gate's shell from outside, #11260) refuses the whole edit, dependents included, before the Engine.
+            VoxelAddress shellCell = new(-5, 40, 0);
+            TerrainEditRequest dig = TerrainEditRequest.FromCells([new VoxelAddress(-4, 40, 0)], TerrainEditKind.Clear, TerrainConstants.EmptyMaterial);
+            Check.That(TerrainEditAdmission.Admit(dig, null, null, _ => [new TerrainVoxelEdit(shellCell, TerrainConstants.EmptyMaterial)],
+                    edits => edits.Any(e => e.Address == shellCell) ? shellCell : null) is TerrainEditRejected { Reason: TerrainEditRejectionReason.Unyielding } refusal
+                && refusal.Address == shellCell && TerrainEditAdmission.Admit(dig, null, null, null, edits => edits.Any(e => e.Address == shellCell) ? shellCell : null) is TerrainEditAccepted,
+                "an edit that would change an unyielding cell, itself or through its dependents, is refused; one that does not is admitted");
 
             // The transaction the edit service runs: an edit past capacity never reaches the Engine step,
             // and a cell named twice is one cell to admission, the Engine and the overlay alike, so an

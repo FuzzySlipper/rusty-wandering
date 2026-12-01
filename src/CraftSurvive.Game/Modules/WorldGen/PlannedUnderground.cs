@@ -48,7 +48,10 @@ internal sealed class PlannedUnderground
 
     /// <summary>
     /// A tower's underway (#11260) and the placement that carries its passage on the tower's side (a tier no one admits, keyed
-    /// apart from the tower's own), planned once, on first asking: only when the ground near the tower is.
+    /// apart from the tower's own), planned once, on first asking, and waited for: every system within its reach is built with
+    /// it (<see cref="WithUnderways"/>), so no reader ever holds a target system without its port, whatever the order things are
+    /// asked in. Planning takes a few seconds, so the walking session starts every tower's at once in the background
+    /// (<see cref="PlanUnderwaysAhead"/>) and they are ready long before the player comes near.
     /// </summary>
     internal (TowerUnderway? Way, CavePlacement? Carrier) Underway(PlacedTower tower) =>
         underways.GetOrAdd(tower.Tower.Crown.Index, _ => new Lazy<(TowerUnderway?, CavePlacement?)>(() =>
@@ -59,43 +62,37 @@ internal sealed class PlannedUnderground
             return (way, CavePlacement.ForTower(tower.Tower, carrierTier, TowerUnderways.Tendrils(way, tower.Tower.Seed ^ 0x0DE4_7A11UL)));
         })).Value;
 
-    /// <summary>
-    /// A tower's underway if it is planned already, else null, setting it planning in the background (#11260): planning takes
-    /// seconds (the candidate systems on the walked ground), so no reader waits on it, the walking update least of all. When it
-    /// lands, its target system is built again with the underway's end, and <see cref="UnderwayRevision"/> moves so the cave
-    /// reader drops what it kept.
-    /// </summary>
-    internal (TowerUnderway? Way, CavePlacement? Carrier) UnderwayIfReady(PlacedTower tower)
-    {
-        int index = tower.Tower.Crown.Index;
-        if (underways.TryGetValue(index, out Lazy<(TowerUnderway?, CavePlacement?)>? known) && known.IsValueCreated) return known.Value;
-        if (underwaysStarted.TryAdd(index, 0))
-        {
-            Task.Run(() =>
-            {
-                (TowerUnderway? way, _) = Underway(tower);
-                if (way is not null) systems.TryRemove(way.SystemId, out _);
-                Interlocked.Increment(ref underwayRevision);
-            });
-        }
+    /// <summary>A tower's underway if it is planned already, without waiting: (false, null) until then.</summary>
+    internal (bool Planned, TowerUnderway? Way) UnderwayIfPlanned(PlacedTower tower) =>
+        underways.TryGetValue(tower.Tower.Crown.Index, out Lazy<(TowerUnderway?, CavePlacement?)>? known) && known.IsValueCreated
+            ? (true, known.Value.Item1) : (false, null);
 
-        return (null, null);
+    /// <summary>
+    /// Starts every tower's underway planning in the background, once (the walking session, as a world starts): each takes a few
+    /// seconds, and what asks for one first waits only for what is left of it.
+    /// </summary>
+    internal void PlanUnderwaysAhead()
+    {
+        if (Interlocked.Exchange(ref underwaysAhead, 1) != 0) return;
+        _ = Task.Run(() =>
+        {
+            foreach (PlacedTower tower in Towers)
+            {
+                _ = Task.Run(() => Underway(tower));
+            }
+        });
     }
 
-    /// <summary>Moves on each time an underway lands (#11260): the cave reader's kept lists are stale then.</summary>
-    internal int UnderwayRevision => Volatile.Read(ref underwayRevision);
-
-    private int underwayRevision;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> underwaysStarted = new();
+    private int underwaysAhead;
 
     /// <summary>The underway carrier's tier key: no tower has this many tiers.</summary>
     private const int UnderwayCarrierTier = 4_095;
     private const double UnderwayCarrierY = -1_000_000;
 
-    /// <summary>How far from a tower ground is asked before its underway is planned: its reach and the column.</summary>
+    /// <summary>How far from a tower a system or a column can be reached by its underway: its reach and the column.</summary>
     private const double UnderwayAskMetres = TowerUnderways.ReachMetres + 500;
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<(TowerUnderway?, CavePlacement?)>> underways = new();
+    private readonly ConcurrentDictionary<int, Lazy<(TowerUnderway?, CavePlacement?)>> underways = new();
     private readonly WorldMap map;
 
     /// <summary>The planner the systems come from (debug readouts and the authoring tools).</summary>
@@ -130,10 +127,10 @@ internal sealed class PlannedUnderground
         foreach (PlacedTower tower in Towers)
         {
             if (tower.Tiers[0].BoxTouches(xMin, xMax, zMin, zMax)) found.AddRange(tower.Tiers);
-            // Its underway (#11260), carried by a placement of its own; planned only once ground near the tower is asked for.
+            // Its underway (#11260), carried by a placement of its own, for ground within its reach.
             double cx = (xMin + xMax) * 0.5, cz = (zMin + zMax) * 0.5;
             if (Math.Abs(cx - tower.Tower.CentreX) <= UnderwayAskMetres && Math.Abs(cz - tower.Tower.CentreZ) <= UnderwayAskMetres
-                && UnderwayIfReady(tower).Carrier is CavePlacement carrier && carrier.TendrilTouches(xMin, xMax, zMin, zMax))
+                && Underway(tower).Carrier is CavePlacement carrier && carrier.TendrilTouches(xMin, xMax, zMin, zMax))
             {
                 found.Add(carrier);
             }
@@ -215,12 +212,15 @@ internal sealed class PlannedUnderground
         systems.GetOrAdd(site.Id, _ => new Lazy<Placed?>(() =>
             planner.SystemAt(site) is UndergroundSystem planned && WithUnderways(planned, site) is var system ? new Placed(system, PlannedCaves.Placements(system)) : null)).Value;
 
-    /// <summary>A system with the end of any tower's underway that comes into it (#11260): a port and a passage out to it.</summary>
+    /// <summary>
+    /// A system with the end of any tower's underway that comes into it (#11260): a port and a passage out to it. A system within
+    /// a tower's reach waits for its underway, so it is built once, whole.
+    /// </summary>
     private UndergroundSystem WithUnderways(UndergroundSystem system, UndergroundSite site)
     {
         UndergroundTrunkEnd[] ends = [.. Towers
             .Where(t => Math.Abs(site.X - t.Tower.CentreX) <= UnderwayAskMetres && Math.Abs(site.Z - t.Tower.CentreZ) <= UnderwayAskMetres)
-            .Select(t => UnderwayIfReady(t).Way)
+            .Select(t => Underway(t).Way)
             .OfType<TowerUnderway>()
             .Where(w => w.SystemId == system.Id)
             .Select(TowerUnderways.End)];

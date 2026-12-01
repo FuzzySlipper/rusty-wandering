@@ -63,8 +63,8 @@ internal static class TowerChecks
             Check.That(walk.Passes(tower), $"{tower.Id} is walked down from the crown to the ground floor ({walk})");
             Check.That(walk.ClimbsBack && Enumerable.Range(1, tower.Tiers.Count - 1).All(k => tower.Links.Any(l => l.Upper == k && l.TwoWay)),
                 $"{tower.Id} climbs back from the ground floor to the crown: every tier has a way that climbs beside any drop");
-            Check.That(tower.Gate.Sealed && tower.Gate.Y == tower.GroundFloorY && tower.Cache.Y == tower.GroundFloorY && tower.Cache.Rarity == CacheRarity.Highest,
-                $"{tower.Id}'s ground floor holds its cache and its sealed gate on {tower.Gate.Face}");
+            Check.That(tower.Gate.Y == tower.GroundFloorY && tower.Cache.Y == tower.GroundFloorY && tower.Cache.Rarity == CacheRarity.Highest,
+                $"{tower.Id}'s ground floor holds its cache and its gate on {tower.Gate.Face}");
             Check.That(TowerInteriors.NaturalBoxesInColumn(tower, underground) == 0, $"{tower.Id}'s column holds no natural cave box");
         }
 
@@ -176,6 +176,27 @@ internal static class TowerChecks
         int floor = TowerTiers.Walked(tower.GroundStorey);
         Check.That(ground.Candidate.Layout.RuinVault is not null && At(ground, wallX, floor, wallZ) == BlockId.Air && At(ground, wallX + ox, floor, wallZ + oz) == BlockId.Stone,
             $"{tower.Id}'s ground floor holds the cache's vault and the gate's doorway, sealed behind ({tower.Gate.Face})");
+        // The gate's shell (#11260): masonry in both builds; behind it rock where the tower has no underway, and the way out to
+        // the column's face where it has one; inside lies on the doorway's side of the shell, the way out outside it.
+        (IReadOnlyList<(int X, int Y, int Z)> shell, (int X, int Z) outward, _) = TowerTiers.GateShell(tower);
+        TowerTiers.Built leadsOut = TowerTiers.Build(tower, 0, gateLeadsOut: true);
+        Check.That(shell.Count > 0 && shell.All(c => At(ground, c.X, c.Y, c.Z) == BlockId.Stone && At(leadsOut, c.X, c.Y, c.Z) == BlockId.Stone),
+            $"{tower.Id}'s gate shell is masonry whether or not the tower has an underway ({shell.Count} cells)");
+        static bool InBox(int x, int z) => x >= 0 && z >= 0 && x < CavePlacement.SizeX && z < CavePlacement.SizeZ;
+        IEnumerable<(int X, int Y, int Z)> Behind((int X, int Y, int Z) c)
+        {
+            for (int x = c.X + outward.X, z = c.Z + outward.Z; InBox(x, z); x += outward.X, z += outward.Z) yield return (x, c.Y, z);
+        }
+
+        (int X, int Y, int Z)[] behind = [.. shell.SelectMany(Behind)];
+        Check.That(behind.Length > 0 && behind.All(c => At(leadsOut, c.X, c.Y, c.Z) == BlockId.Air && Authored(leadsOut, c.X, c.Y, c.Z)) && shell.All(c => At(ground, c.X + outward.X, c.Y, c.Z + outward.Z) == BlockId.Stone),
+            $"{tower.Id}'s gate has the way out behind its shell to the column's face only where it leads out ({behind.Length} cells)");
+        Vector3 World((int X, int Y, int Z) c) => new((float)(Math.Floor(tower.OriginX) + c.X + 0.5), (float)(Math.Floor(tower.Tiers[0].OriginY) + c.Y + 0.5),
+            (float)(Math.Floor(tower.OriginZ) + c.Z + 0.5));
+        (int X, int Y, int Z) doorway = (shell[0].X - outward.X, shell[0].Y, shell[0].Z - outward.Z);
+        Check.That(TowerGates.Inside(tower, World(doorway)) && !TowerGates.Inside(tower, World(shell[0])) && !TowerGates.Inside(tower, World(behind[0]))
+            && !TowerGates.Inside(tower, World(doorway) + new Vector3(0, CavePlacement.SizeY, 0)),
+            $"{tower.Id}: the doorway is inside the tower, the shell and the way out behind it outside, and the tier above not the ground floor");
         (int cx, int cz) = Mid((4, 6));
         Check.That(At(built[^1], cx, size - 1, cz) == BlockId.Air && Authored(built[^1], cx, size - 1, cz), $"{tower.Id}'s crown is breached up through the summit");
         // The cache (#11254): one sealed Ancient container in the ground floor's vault, where the plan puts it, its seal with it.

@@ -49,7 +49,8 @@ internal sealed class TerrainEditService(
     TerrainPresentation presentation,
     Action publishUi,
     Action<IReadOnlyList<TerrainVoxelEdit>> committed,
-    Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? dependents = null)
+    Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? dependents = null,
+    Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? unyielding = null)
 {
     private TerrainEditTiming? lastTiming;
 
@@ -90,7 +91,7 @@ internal sealed class TerrainEditService(
                 VoxelEditStatus.NoChanges => false,
                 _ => throw new InvalidOperationException($"Engine returned unsupported voxel edit status '{applyReceipt.Status}'."),
             };
-        }, committed, dependents);
+        }, committed, dependents, unyielding);
 
         switch (outcome)
         {

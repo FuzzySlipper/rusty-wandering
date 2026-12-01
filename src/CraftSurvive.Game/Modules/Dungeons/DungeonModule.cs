@@ -166,6 +166,8 @@ internal sealed partial class DungeonModule : IProductModule
     {
         // The cave kit's stone shader is opened with the world, behind its loading, not when the first cave is dressed (#10889).
         _ = StoneShader;
+        // The ancient towers' underways (#11260): planned in the background now, so the systems they reach never wait long.
+        terrain.Recipe.Underground.PlanUnderwaysAhead();
         Publish();
     }
 

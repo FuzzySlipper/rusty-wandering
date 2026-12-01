@@ -218,6 +218,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         dungeons = new DungeonModule(context.Engine, terrain, player, conditions, sky, ui);
         // An assisted hold (craft.tower, craft.cave.resume) waits on the walking update: it says so while that rests (#11291).
         dungeons.WalkingRests = WalkingRests;
+        // An ancient tower's gate (#11260): its shell opens from inside a tower with an underway, and from nowhere else.
+        TowerGates gates = new(() => terrain.Recipe.Underground, () => player.WorldFeetPosition);
+        terrain.GateDependents = gates.Dependents;
+        terrain.Unyielding = gates.Unyielding;
         // The caves under the world hold their own animals (#10876): wildlife places them from what each cave offers.
         wildlife.CavesNear = dungeons.CaveSitesNear;
         // Their ruins' doorways are what a mender there seals (#11097).

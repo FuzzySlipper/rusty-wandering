@@ -13,6 +13,7 @@ internal readonly record struct BuildFeedback(bool Accepted, string Message)
         TerrainWorldEditRejected { Rejection.Reason: TerrainEditRejectionReason.PlayerOverlap } => Refused("No room: you are standing there."),
         TerrainWorldEditRejected { Rejection.Reason: TerrainEditRejectionReason.WorldBounds } => Refused("That is outside the world."),
         TerrainWorldEditRejected { Rejection.Reason: TerrainEditRejectionReason.OverlayFull } => Refused("This world cannot hold any more changes."),
+        TerrainWorldEditRejected { Rejection.Reason: TerrainEditRejectionReason.Unyielding } => Refused("The Ancients' masonry does not yield from this side."),
         TerrainWorldEditCastMiss or TerrainWorldEditPickMiss => Refused("Nothing within reach."),
         _ => Refused("Cannot build there."),
     };

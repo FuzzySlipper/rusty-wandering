@@ -65,9 +65,10 @@ internal static class TowerTiers
     internal sealed record Built(DungeonCandidate Candidate, bool[] Authored, string Readout);
 
     /// <summary>A tier made ready for the walking session: prepared as a cave is, its unheld voxels passing through to the mountain.</summary>
-    internal static UndergroundCave Prepare(TowerInterior tower, int index, CavePlacement placement)
+    /// <param name="gateLeadsOut">Whether the tower has an underway (#11260): its gate's shell then has the way out behind it.</param>
+    internal static UndergroundCave Prepare(TowerInterior tower, int index, CavePlacement placement, bool gateLeadsOut = false)
     {
-        Built built = Build(tower, index);
+        Built built = Build(tower, index, gateLeadsOut);
         UndergroundCave cave = UnderCaves.Prepare(built.Candidate, placement);
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
@@ -79,7 +80,7 @@ internal static class TowerTiers
     }
 
     /// <summary>One tier's voxels, modules and kit.</summary>
-    internal static Built Build(TowerInterior tower, int index)
+    internal static Built Build(TowerInterior tower, int index, bool gateLeadsOut = false)
     {
         TowerTier tier = tower.Tiers[index];
         ulong seed = CavePlacement.Mix(tower.Seed ^ ((ulong)(index + 1) * 0x9E37_79B9_7F4A_7C15UL));
@@ -270,10 +271,11 @@ internal static class TowerTiers
             Inside(CrownBreach, CeilingY(hi), SizeY - 1, BlockId.Air);
         }
 
-        // The ground floor's gate: a doorway in the ring's outer wall with the sealed shell behind it (#11260 opens it).
+        // The ground floor's gate: a doorway in the ring's outer wall with the shell behind it, and behind that, where the tower
+        // has an underway, the way out to it (#11260); the shell opens from inside only (TowerGates).
         if (tier.Role == TowerTierRole.Ground)
         {
-            Gate(volume, Author, tower.Gate.Face, lo);
+            Gate(volume, Author, tower.Gate.Face, lo, gateLeadsOut);
         }
 
         (IReadOnlyList<KitPlacement> kit, DungeonVolume drawn, IReadOnlyList<Vector3> relics) = DungeonKit.Fit(volume, placed, lights, seed);
@@ -518,17 +520,12 @@ internal static class TowerTiers
     /// The gate on the ground floor: a doorway in the outer wall of its ring cell on the gate's face, with the sealed shell
     /// behind it (the tower's own stone, which the underworld of #11260 is to open).
     /// </summary>
-    private static void Gate(DungeonVolume volume, Action<int, int, int, int, int, int> author, UndergroundFace face, int storey)
+    private static void Gate(DungeonVolume volume, Action<int, int, int, int, int, int> author, UndergroundFace face, int storey, bool leadsOut)
     {
-        (int cx, int cz) = TowerLayout.GateCell(face);
         (int dx, int dz) = PlannedCaves.Outward(face);
         int floor = Walked(storey);
-        int centreX = (cx * Cell) + (Cell / 2), centreZ = (cz * Cell) + (Cell / 2);
-        int wallX = dx > 0 ? (cx * Cell) + Cell - 1 : dx < 0 ? cx * Cell : 0;
-        int wallZ = dz > 0 ? (cz * Cell) + Cell - 1 : dz < 0 ? cz * Cell : 0;
-        for (int across = -DoorHalf; across < DoorHalf; across++)
+        foreach ((int x, int z) in GateDoorway(face))
         {
-            int x = dx != 0 ? wallX : centreX + across, z = dz != 0 ? wallZ : centreZ + across;
             int bx = x + dx, bz = z + dz;
             author(Math.Min(x, bx), floor - 1, Math.Min(z, bz), Math.Max(x, bx), floor + DoorHeight, Math.Max(z, bz));
             for (int y = floor; y < floor + DoorHeight; y++)
@@ -537,16 +534,57 @@ internal static class TowerTiers
                 volume.Set(bx, y, bz, BlockId.Stone);
             }
 
-            // Behind the shell, the way out to the column's face, where the underway meets it (#11260): sealed from the
-            // ground floor by the shell, so the tower is still entered only from its crown.
+            // Behind the shell, the way out to the column's face, where the underway meets it (#11260): the shell stands between
+            // it and the ground floor until it is opened from inside, so the tower is entered only from its crown.
+            if (!leadsOut) continue;
             for (int cx2 = bx + dx, cz2 = bz + dz; cx2 >= 0 && cz2 >= 0 && cx2 < volume.SizeX && cz2 < volume.SizeZ; cx2 += dx, cz2 += dz)
             {
-                if (dx == 0 && dz == 0) break;
+                // The tower's own, its masonry lining a cell about the passage: the mountain's rock does not pass through here.
+                author(cx2 - Math.Abs(dz), floor - 1, cz2 - Math.Abs(dx), cx2 + Math.Abs(dz), floor + DoorHeight, cz2 + Math.Abs(dx));
                 for (int y = floor; y < floor + DoorHeight; y++)
                 {
                     volume.Set(cx2, y, cz2, BlockId.Air);
                 }
             }
         }
+    }
+
+    /// <summary>The gate's doorway in the ring's outer wall: its cells across, on the wall's inner face, in the tier's frame.</summary>
+    private static IEnumerable<(int X, int Z)> GateDoorway(UndergroundFace face)
+    {
+        (int cx, int cz) = TowerLayout.GateCell(face);
+        (int dx, int dz) = PlannedCaves.Outward(face);
+        int centreX = (cx * Cell) + (Cell / 2), centreZ = (cz * Cell) + (Cell / 2);
+        int wallX = dx > 0 ? (cx * Cell) + Cell - 1 : dx < 0 ? cx * Cell : 0;
+        int wallZ = dz > 0 ? (cz * Cell) + Cell - 1 : dz < 0 ? cz * Cell : 0;
+        for (int across = -DoorHalf; across < DoorHalf; across++)
+        {
+            yield return (dx != 0 ? wallX : centreX + across, dz != 0 ? wallZ : centreZ + across);
+        }
+    }
+
+    /// <summary>
+    /// The gate's shell (#11260): the cells sealing its doorway, in the ground floor tier's frame (add the column's corner and the
+    /// tier's floor for the world's), and the plane between the tower and outside: a point inside has its outward coordinate
+    /// below <c>Plane</c> along <c>Outward</c>.
+    /// </summary>
+    internal static (IReadOnlyList<(int X, int Y, int Z)> Cells, (int X, int Z) Outward, int Plane) GateShell(TowerInterior tower)
+    {
+        UndergroundFace face = tower.Gate.Face;
+        (int dx, int dz) = PlannedCaves.Outward(face);
+        int floor = Walked(tower.GroundStorey);
+        List<(int, int, int)> cells = [];
+        int plane = 0;
+        foreach ((int x, int z) in GateDoorway(face))
+        {
+            for (int y = floor; y < floor + DoorHeight; y++)
+            {
+                cells.Add((x + dx, y, z + dz));
+            }
+
+            plane = (dx * (x + dx)) + (dz * (z + dz));
+        }
+
+        return (cells, (dx, dz), plane);
     }
 }

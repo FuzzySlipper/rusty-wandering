@@ -22,14 +22,16 @@ internal static class TerrainEditTransaction
 {
     /// <param name="applyToEngine">Applies the admitted edits as one Engine transaction; returns whether anything changed.</param>
     /// <param name="dependents">Cells the edit takes with it (a felled tree's whole trunk core), admitted in the same transaction.</param>
+    /// <param name="unyielding">The first cell no edit may change from here, refusing the whole edit (a tower gate's shell, #11260).</param>
     internal static TerrainEditTransactionOutcome Run(TerrainEditRequest request, Func<VoxelAddress, bool>? playerOverlaps,
         TerrainOverlayState overlay, Func<TerrainEditAccepted, bool> applyToEngine,
         Action<IReadOnlyList<TerrainVoxelEdit>>? committed = null,
-        Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? dependents = null)
+        Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? dependents = null,
+        Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? unyielding = null)
     {
         ArgumentNullException.ThrowIfNull(overlay);
         ArgumentNullException.ThrowIfNull(applyToEngine);
-        TerrainEditAdmissionResult admission = TerrainEditAdmission.Admit(request, playerOverlaps, overlay, dependents);
+        TerrainEditAdmissionResult admission = TerrainEditAdmission.Admit(request, playerOverlaps, overlay, dependents, unyielding);
         if (admission is TerrainEditRejected rejected)
         {
             return new TerrainEditRefused(rejected);

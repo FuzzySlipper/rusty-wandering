@@ -86,8 +86,16 @@ internal sealed class TerrainWorld : IDisposable
         Water = new Water.WaterModel(recipe);
         waterSurfaces = new Water.WaterSurfaces(engine, frame, Water);
         edits = new TerrainEditService(engine, overlayStore, policy, streamer, presentation, ui.Publish,
-            committed => Edited?.Invoke(committed), requested => TreeFelling.Dependents(requested, recipe, MaterialAt));
+            committed => Edited?.Invoke(committed),
+            requested => GateDependents is { } gate ? [.. TreeFelling.Dependents(requested, recipe, MaterialAt), .. gate(requested)] : TreeFelling.Dependents(requested, recipe, MaterialAt),
+            requested => Unyielding?.Invoke(requested));
     }
+
+    /// <summary>Cells an edit takes with it beyond a felled tree's: an ancient tower's whole gate shell, opened from inside (#11260).</summary>
+    internal Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? GateDependents { get; set; }
+
+    /// <summary>The first cell of an edit no edit may change from where it is asked (a gate's shell from outside, #11260), or null.</summary>
+    internal Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? Unyielding { get; set; }
 
     /// <summary>Accepted final cell states, after the Engine and overlay agree on the edit.</summary>
     internal event Action<IReadOnlyList<TerrainVoxelEdit>>? Edited;

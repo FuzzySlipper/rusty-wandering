@@ -92,6 +92,7 @@
     <Compile Include="$(ProductModules)Dungeons/UnderCaves.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/CaveMaterials.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/TowerTiers.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)Dungeons/TowerGates.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Player/PlayerStamina.cs;$(ProductModules)Player/PlayerClimb.cs;$(ProductModules)Rpg/CharacterRules.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/ChunkNeighbours.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)World/MapPalette.cs" LinkBase="Product" />

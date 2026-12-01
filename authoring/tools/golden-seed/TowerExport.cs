@@ -19,7 +19,12 @@ internal static class TowerExport
     private const double SectionStepMetres = 100;
 
     /// <param name="plan">The game's underground plan (#11260): each tower's underway is planned as the walking session plans it.</param>
-    internal static int Run(WorldMap map, Func<double, double, double> walkedGround, string output, Action<string> log, PlannedUnderground? plan = null)
+    /// <param name="fresh">
+    /// A fresh plan of the same world (R11260-2): each underway's target system is asked of it before anything else, so the census
+    /// shows the target holds the underway's port whatever is asked first.
+    /// </param>
+    internal static int Run(WorldMap map, Func<double, double, double> walkedGround, string output, Action<string> log, PlannedUnderground? plan = null,
+        Func<PlannedUnderground>? fresh = null)
     {
         UndergroundPlanner underground = new(map, UndergroundPlan.Preset(PlannedUnderground.Level), walkedGround);
         IReadOnlyList<TowerInterior> towers = TowerInteriors.Plan(map, walkedGround);
@@ -38,7 +43,7 @@ internal static class TowerExport
                 $"{tower.Id} {tower.Crown.Name}: summit {tower.SummitY:F0} m, ground floor {tower.GroundFloorY:F0} m ({tower.BuriedMetres:F0} m below the land at {tower.LandY:F0} m), descent {tower.DescentMetres:F0} m in {tower.Tiers.Count} tiers ({tower.Tiers.Count * TowerInteriors.StoreysPerTier} storeys); "
                 + $"tiers {string.Join(", ", states.OrderBy(p => p.Key).Select(p => $"{p.Key.ToString().ToLowerInvariant()} {p.Value}"))}; lobbies {tower.Tiers.Count(t => t.Role == TowerTierRole.Lobby)}; "
                 + $"ways down: {stairLinks} stair, {shaftLinks} shaft, {dropLinks} drop; cheapest descent {walk.StairCrossings} stair, {walk.ShaftCrossings} shaft, {walk.Drops} drop; climbs back {(walk.ClimbsBack ? "yes" : "no")}; "
-                + $"gate {tower.Gate.Face}, {(tower.Gate.Sealed ? "sealed" : "open")}; natural boxes in the column {naturalInColumn}; walk {(walk.Passes(tower) ? "passes" : "FAILS")}"));
+                + $"gate {tower.Gate.Face}; natural boxes in the column {naturalInColumn}; walk {(walk.Passes(tower) ? "passes" : "FAILS")}"));
             JsonObject row = Tower(tower, walk, naturalInColumn, map);
             // The tower's underway (#11260): where it comes out, how long it is, and whether it reaches a network.
             if (plan?.Towers.FirstOrDefault(p => p.Tower.Crown.Index == tower.Crown.Index) is PlannedUnderground.PlacedTower placed)
@@ -61,6 +66,20 @@ internal static class TowerExport
                 log(way is null
                     ? $"  {tower.Id} underway: none within {TowerUnderways.ReachMetres / 1000:F0} km under cover ({underwayMs:F0} ms)"
                     : string.Create(CultureInfo.InvariantCulture, $"  {tower.Id} underway: {way.LengthMetres / 1000:F1} km to {way.SystemId} box {way.BoxIndex} ({(toNetwork ? "networked" : "on its own")}), from {way.Start.Y:F0} m to {way.Port.Y:F0} m ({underwayMs:F0} ms)"));
+                // Its target asked first of a fresh plan, before the underway itself (R11260-2): it still has the underway's port.
+                if (way is not null && fresh is not null)
+                {
+                    long askedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                    PlannedUnderground.Placed? targetFirst = fresh().System(way.SystemId);
+                    // The port (a trunk end from the tower) and its passage (a tendril), as many as the plan asked underway first has.
+                    int passages = plan.System(way.SystemId)?.Boxes[way.BoxIndex].Tendrils.Count ?? -1;
+                    bool ported = targetFirst is not null && targetFirst.System.Trunks.Any(t => t.OtherSystem == tower.Id && t.BoxIndex == way.BoxIndex)
+                        && targetFirst.Boxes[way.BoxIndex].Tendrils.Count == passages;
+                    passes &= ported;
+                    row["underway"]!["targetAskedFirstHasPort"] = ported;
+                    log(string.Create(CultureInfo.InvariantCulture,
+                        $"  {tower.Id} underway's target asked first of a fresh plan: {(ported ? "has its port and passage" : "MISSING its port")} ({System.Diagnostics.Stopwatch.GetElapsedTime(askedAt).TotalMilliseconds:F0} ms)"));
+                }
             }
 
             rows.Add(row);
@@ -132,7 +151,6 @@ internal static class TowerExport
                 ["y"] = gate.Y,
                 ["z"] = gate.Z,
                 ["face"] = gate.Face.ToString(),
-                ["sealed"] = gate.Sealed,
             },
             ["walk"] = new JsonObject
             {

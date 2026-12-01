@@ -396,7 +396,6 @@ internal sealed class CaveUnderground
     private readonly Func<PlannedUnderground> plan;
     private readonly SharedCache<(long X, long Z), CavePlacement[]> nearChunk = new(NearChunkCacheLimit);
     private const int NearChunkCacheLimit = 16_384;
-    private volatile int keptRevision;
 
     // The caves admitted so far, swapped whole so a reader on any thread sees one consistent set.
     private volatile IReadOnlyDictionary<(long X, long Z), CaveInterior> admitted = new Dictionary<(long X, long Z), CaveInterior>();
@@ -426,14 +425,6 @@ internal sealed class CaveUnderground
     /// <summary>The ways underground reaching into one chunk column, kept.</summary>
     internal CavePlacement[] NearChunkColumn(long chunkX, long chunkZ)
     {
-        // An underway landing (#11260) adds passages to columns already kept: what was kept goes.
-        int revision = Plan.UnderwayRevision;
-        if (revision != keptRevision)
-        {
-            nearChunk.Clear();
-            keptRevision = revision;
-        }
-
         if (nearChunk.TryGetValue((chunkX, chunkZ), out CavePlacement[]? known))
         {
             return known;

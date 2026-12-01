@@ -104,7 +104,8 @@ if (command == "towers")
     WorldMap towerMap = WorldMapGenerator.Generate(towerConfiguration);
     MapRegions.For(towerMap).Capacity = RegionTilesKept;
     TerrainRecipe towerRecipe = towerConfiguration.CreateRecipe(EngineTerrainDraws.Shared, towerMap);
-    return TowerExport.Run(towerMap, (x, z) => towerRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), output, Console.WriteLine, towerRecipe.Underground);
+    return TowerExport.Run(towerMap, (x, z) => towerRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), output, Console.WriteLine, towerRecipe.Underground,
+        () => towerConfiguration.CreateRecipe(EngineTerrainDraws.Shared, towerMap).Underground);
 }
 
 if (command == "relief")

@@ -127,9 +127,14 @@ internal static class TerrainEditAdmission
     /// (TreeFelling). They join the batch before any check, so the whole set is admitted, applied
     /// and recorded together or not at all; a cell the request names itself keeps the request's state.
     /// </param>
+    /// <param name="unyielding">
+    /// The first cell of the batch (dependents included) that no edit may change, or null: an ancient tower's gate shell, which
+    /// opens only from inside a tower with an underway (TowerGates, #11260).
+    /// </param>
     internal static TerrainEditAdmissionResult Admit(TerrainEditRequest request,
         Func<VoxelAddress, bool>? playerOverlaps = null, TerrainOverlayState? overlay = null,
-        Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? dependents = null)
+        Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? dependents = null,
+        Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? unyielding = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         TerrainVoxelEdit[] edits = TerrainBrushPolicy.Expand(request);
@@ -145,6 +150,11 @@ internal static class TerrainEditAdmission
             {
                 return new TerrainEditRejected(TerrainEditRejectionReason.WorldBounds, edit.Address);
             }
+        }
+
+        if (unyielding?.Invoke(edits) is VoxelAddress held)
+        {
+            return new TerrainEditRejected(TerrainEditRejectionReason.Unyielding, held);
         }
 
         if (request.Kind == TerrainEditKind.Set && playerOverlaps is not null)
@@ -183,4 +193,7 @@ internal enum TerrainEditRejectionReason
 
     /// <summary>The overlay already holds its maximum of player edits.</summary>
     OverlayFull,
+
+    /// <summary>A cell no edit changes from where it was asked: an ancient tower's gate shell from outside (#11260).</summary>
+    Unyielding,
 }

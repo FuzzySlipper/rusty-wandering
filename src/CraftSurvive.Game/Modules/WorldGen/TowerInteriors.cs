@@ -98,15 +98,11 @@ internal enum CacheRarity : byte
 }
 
 /// <summary>
-/// The gate on the ground floor (#11254): in the outer wall on <see cref="Face"/>, facing the mountain's lowest flank. It is to be
-/// worked from inside only and lead one way into the underworld, but the underworld it opens onto is not built yet (#11260), so
-/// it stands <b>sealed</b> (Patch 2026-11-29): a blank shell with nothing behind it.
+/// The gate on the ground floor (#11254): in the outer wall on <see cref="Face"/>, facing the mountain's lowest flank, a shell of
+/// the Ancients' masonry. Where the tower has an underway (#11260, <see cref="PlannedUnderground.Underway"/>), the way out runs
+/// behind the shell and the shell opens from inside only, a one-way way out (TowerGates); a tower with none keeps it sealed.
 /// </summary>
-internal sealed record TowerGate(double X, double Y, double Z, UndergroundFace Face)
-{
-    /// <summary>Whether the gate leads anywhere: never, until the underworld (#11260) gives it somewhere to open onto.</summary>
-    internal bool Sealed => true;
-}
+internal sealed record TowerGate(double X, double Y, double Z, UndergroundFace Face);
 
 /// <summary>
 /// A buried ancient tower's interior (#11254; design: wiki Combat and delving, "Buried ancient towers are a vertical underground"):
@@ -192,10 +188,10 @@ internal sealed record TowerWalk(bool GroundReached, int TiersReached, int Drops
 {
     /// <summary>
     /// Walkable by the rules: the ground floor reached, every tier on the way, and the crown reached again from the ground floor
-    /// (the gate is sealed, so a drop is only ever a shortcut beside a way that climbs).
+    /// (a tower may have no underway, its gate sealed, so a drop is only ever a shortcut beside a way that climbs).
     /// </summary>
     internal bool Passes(TowerInterior tower) =>
-        GroundReached && TiersReached == tower.Tiers.Count && (ClimbsBack || !tower.Gate.Sealed);
+        GroundReached && TiersReached == tower.Tiers.Count && ClimbsBack;
 }
 
 /// <summary>
