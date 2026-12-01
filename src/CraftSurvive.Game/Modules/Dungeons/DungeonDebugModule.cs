@@ -49,6 +49,9 @@ public sealed class DungeonDebugModule : IDebugCommandModule
     [DebugCommand("craft.cave.water", Description = "Assisted, for water and ice looks (#11276, #11277): list (the default) reads the dressed caves' lakes and pools - frozen or live, their surface and size, where they lie in the world; stand:<cave>:<zone>[:<share>] stands the player on a frozen one's ice at its edge, or at a live one's shore, facing across it, or that share of the way in (held as craft.cave.resume holds).")]
     public string CaveWater(string spec) => dungeons.CaveWater(spec);
 
+    [DebugCommand("craft.cave.livewater", Description = "Assisted, for living water's before and after (#11277): read (the default) says what each dressed cave holds and how many drops fell; drips:on|off lets the drips fall or not now; streamlook:<view>,<ripples>,<streaks>,<from> tunes the floor water live; trickles:on|off and streams:on|off run water down the formations and over the floors of caves dressed from now, or not.")]
+    public string CaveLiveWater(string spec) => dungeons.LiveWater(spec);
+
     [DebugCommand("craft.cave.why", Description = "Assisted, for traversal diagnostics (#11226): why a spot fails - here, along:<metres> or <x>,<y>,<z>,<heading> (feet, degrees) - the offline walker's expectation there (its move, standing cell, pitch, ledge) against the live controller (its climb rule from the expected stand and from the player, climbprobe along the heading and either side, a standing capsule, the collision floor and face, the static pieces), the disagreements, and a verdict: steering, model or shape.")]
     public string CaveWhy(string spec) => dungeons.Why(spec);
 

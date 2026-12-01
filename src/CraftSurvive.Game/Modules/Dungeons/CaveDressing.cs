@@ -26,6 +26,7 @@ internal sealed class CaveDressing : IDisposable
     private readonly Dictionary<EcologyKind, (Material Plain, Material Glowing)> sharedGrowthMaterials = [];
     private readonly List<Material> materials = [];
     private CaveWaterSurfaces? waterSurfaces;
+    private CaveStreams? streams;
     private CaveMossCards? mossCards;
     private DungeonKitLook? kit;
     private DungeonOvergrowth? overgrowth;
@@ -53,8 +54,9 @@ internal sealed class CaveDressing : IDisposable
     /// <remarks>Nothing is built yet: <see cref="Advance"/> builds it a part at a time, so a cave in the open world is dressed
     /// over a few updates rather than in one (#10889); a separate space behind its loading screen builds it all at once.</remarks>
     /// <param name="stoneShader">The kit stone shader the kit and overgrowth draw through, when one is kept open for every cave (#10889).</param>
+    /// <param name="water">How much live water the cave holds (#11277): where it runs, its formations run with water.</param>
     internal CaveDressing(IEngineContext engine, TerrainWorld terrain, DungeonLayout layout, bool kitDrawn, DungeonKitLook.Look kitLook, string? kitPaint,
-        RenderResource? stoneShader = null)
+        RenderResource? stoneShader = null, CaveLiveWater water = CaveLiveWater.None)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.layout = layout ?? throw new ArgumentNullException(nameof(layout));
@@ -76,6 +78,16 @@ internal sealed class CaveDressing : IDisposable
                     foreach (MeshResourceCreateRequest request in Waterfalls.SheetRequests())
                     {
                         Add(request);
+                    }
+                }
+
+                // Where the cave's streams still run (#11277), water runs over the floors they ran through.
+                if (water == CaveLiveWater.Running && CaveStreams.Shown && layout.StreamFloors.Count > 0)
+                {
+                    streams = new CaveStreams(engine);
+                    if (streams.Request(layout.StreamFloors) is MeshResourceCreateRequest running)
+                    {
+                        Add(running);
                     }
                 }
 
@@ -104,7 +116,8 @@ internal sealed class CaveDressing : IDisposable
                 {
                     // The wall overgrowth (#10096): drawn only; vent trunks collide where nothing else holds the static collision.
                     long grownStarted = Stopwatch.GetTimestamp();
-                    overgrowth = new DungeonOvergrowth(engine, terrain.Content, layout.Overgrowth, stoneShader, layout.Frozen ? terrain.Ice : null);
+                    overgrowth = new DungeonOvergrowth(engine, terrain.Content, layout.Overgrowth, stoneShader, layout.Frozen ? terrain.Ice : null,
+                        trickles: water == CaveLiveWater.Running && DungeonOvergrowth.TricklesShown);
                     Readout = string.Create(CultureInfo.InvariantCulture,
                         $"{Readout} overgrowth={overgrowth.Count} ({overgrowth.Counts}; built {Stopwatch.GetElapsedTime(grownStarted).TotalMilliseconds:F0} ms)");
                 }
@@ -424,6 +437,8 @@ internal sealed class CaveDressing : IDisposable
         Waterfalls?.Dispose();
         Waterfalls = null;
         waterSurfaces?.Dispose();
+        streams?.Dispose();
+        streams = null;
         waterSurfaces = null;
         mossCards?.Dispose();
         mossCards = null;

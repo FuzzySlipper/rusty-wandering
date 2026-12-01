@@ -27,6 +27,12 @@
 //   per metre it is pushed.
 // material.parameters[3]: w the traveller's eye height above their feet, metres (the view's camera is their eye).
 //
+// TRICKLE (a keyword, #11277): water running down a formation the water built (flowstone, drapery, a column) in a cave
+// whose streams still run. Thin rivulets, each a wet glossy line down the piece, carry beads of water down it, so the
+// lantern's highlight moves on them; between them the stone is damp. Only the surface changes. Under TRICKLE:
+// material.parameters[2]: x how fast the water runs down, metres a second; y the share of lanes that hold a rivulet (0..1);
+//   z lanes per metre across.
+//
 // Moss (#10092): the places' damp stain (surface-moss.wgsl) on the kit, from the same moss field, so a ruin underground
 // and one on the moors grow one pattern. The kit's grain is fixed below (its clump size and texels per metre: SurfaceMoss
 // .PlaceGrain, kept equal). The moisture is each placement's dampness from the dungeon's moisture volume, carried in its
@@ -39,6 +45,9 @@
 #import rusty::shade::standard_shade
 #ifdef SWAY
 #import rusty::types::Vertex
+#import rusty::view::frame
+#endif
+#ifdef TRICKLE
 #import rusty::view::frame
 #endif
 
@@ -204,8 +213,79 @@ fn shade(surface: Surface) -> vec4<f32> {
         s.normal = normalize(mix(n, normalize(base_n + facet.y * sideways), keep));
     }
 
+#ifdef TRICKLE
+    s = trickle(s);
+#endif
     return standard_shade(s);
 }
+
+#ifdef TRICKLE
+// Damp stone between the rivulets, and the rivulets themselves: darker (water on stone), glossy.
+const DAMP_DARKEN: f32 = 0.8;
+const DAMP_ROUGHNESS: f32 = 0.4;
+// A rivulet darkens the stone between its beads, and a bead (thicker water) darkens it most and shines most.
+const RIVULET_DARKEN: f32 = 0.5;
+const BEAD_DARKEN: f32 = 0.25;
+const RIVULET_ROUGHNESS: f32 = 0.1;
+const BEAD_ROUGHNESS: f32 = 0.06;
+// A rivulet wanders across as it runs down (metres of wander over metres of fall), and a bead is this long (metres).
+const RIVULET_WANDER: f32 = 0.18;
+const RIVULET_WANDER_METRES: f32 = 0.9;
+const BEAD_METRES: f32 = 0.4;
+// How much a bead swells the film: its ridge tilts the normal, so the highlight runs down with it.
+const BEAD_TILT: f32 = 1.2;
+// Faces turned up this far are flat tops (no film by the second), and down this far overhangs (no film by the second).
+const FLAT_TOP_FROM: f32 = 0.9;
+const FLAT_TOP_FULL: f32 = 0.98;
+const OVERHANG_FROM: f32 = -0.3;
+const OVERHANG_FULL: f32 = -0.6;
+// A rivulet's width, as a share of its lane.
+const RIVULET_NARROWEST: f32 = 0.4;
+const RIVULET_WIDEST: f32 = 0.8;
+
+fn trickle(surface: Surface) -> Surface {
+    var s = surface;
+    let run = material.parameters[2];
+    let p = surface.world_position;
+    let n = normalize(surface.normal);
+    // Water runs down walls and slopes; a flat top holds it still and an overhang drips rather than runs: those stay damp.
+    let faces = (1.0 - smoothstep(FLAT_TOP_FROM, FLAT_TOP_FULL, n.y)) * smoothstep(OVERHANG_FULL, OVERHANG_FROM, n.y);
+    if faces <= 0.0 {
+        s.base = vec4<f32>(s.base.rgb * DAMP_DARKEN, s.base.a);
+        s.roughness = min(s.roughness, DAMP_ROUGHNESS);
+        return s;
+    }
+    // Down the surface: the world's down, laid on it (never zero here: the face is not flat). Across it: its level line,
+    // which a face turned up or down still has, measured round the world's up so lanes never fold.
+    let down = normalize(vec3<f32>(0.0, -1.0, 0.0) + n * n.y);
+    let level = vec2<f32>(-n.z, n.x);
+    let across_dir = level / max(length(level), 0.001);
+    let along = dot(p.xz, across_dir);
+    let height = p.y;
+    // Each rivulet wanders a little as it falls.
+    let wander = (smooth_noise(vec2<f32>(along * 0.7, height / RIVULET_WANDER_METRES), 81u) - 0.5) * RIVULET_WANDER;
+    let lane = (along + wander) * run.z;
+    let lane_index = vec2<i32>(i32(floor(lane)), 0);
+    let within = abs(fract(lane) - 0.5) * 2.0;
+    // Some lanes hold a rivulet, of their own width.
+    let width = mix(RIVULET_NARROWEST, RIVULET_WIDEST, hash2(lane_index, 83u));
+    let held = step(hash2(lane_index, 85u), run.y);
+    let rivulet = (1.0 - smoothstep(width * 0.6, width, within)) * held;
+    // Beads running down it at the lane's own pace.
+    let pace = run.x * mix(0.6, 1.4, hash2(lane_index, 87u));
+    let bead_phase = fract((height + frame.time.x * pace) / BEAD_METRES + hash2(lane_index, 89u));
+    let bead = smoothstep(0.0, 0.25, bead_phase) * (1.0 - smoothstep(0.35, 0.6, bead_phase));
+    let wet = max(rivulet, 0.0);
+    let film = wet * faces;
+    let darken = mix(RIVULET_DARKEN, BEAD_DARKEN, bead);
+    s.base = vec4<f32>(s.base.rgb * mix(DAMP_DARKEN, darken, film), s.base.a);
+    s.roughness = mix(min(s.roughness, DAMP_ROUGHNESS), mix(RIVULET_ROUGHNESS, BEAD_ROUGHNESS, bead), film);
+    // The bead's ridge: up its leading slope, down its trailing one.
+    let slope = (smoothstep(0.0, 0.25, bead_phase) - smoothstep(0.35, 0.6, bead_phase)) * BEAD_TILT * film * bead;
+    s.normal = normalize(n + down * slope);
+    return s;
+}
+#endif
 
 #ifdef SWAY
 // The draft: a slow swing and a slower sway across it, each strap phased by where it hangs (a ribbon's x and z hardly change

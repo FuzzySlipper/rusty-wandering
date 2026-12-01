@@ -4063,6 +4063,9 @@ private static int MostBarrensPieces => Area(400);
         internal required float[] Open { get; init; }
         internal required float[] Clearance { get; init; }
         internal required float[] Flow { get; init; }
+
+        /// <summary>Each water cell's next cell toward the spring in the last flowing era (#11277), or -1: the way its stream ran.</summary>
+        internal int[] FlowNext { get; init; } = [];
         internal required float[] Drip { get; init; }
         internal required float[] Standing { get; init; }
         internal required Vector3[] SinkPoints { get; init; }
@@ -4501,6 +4504,8 @@ private static int MostBarrensPieces => Area(400);
             Modules = ruin?.Modules ?? [],
             Moisture = moisture,
             Drips = drips,
+            DripFalls = CaveDripFalls.Of(overgrowth, cave.WaterZones, shape),
+            StreamFloors = StreamFloors(cave, shape),
             Communities = cave.Communities,
             MainRoute = mainRoute,
             PortRoutes = cave.PortPaths,
@@ -4603,6 +4608,8 @@ private static int MostBarrensPieces => Area(400);
         Array.Fill(formed, Unformed);
         float[] conduit = new float[GridX * GridY * GridZ];
         float[] activeFlow = new float[conduit.Length];
+        int[] flowNext = new int[conduit.Length];
+        Array.Fill(flowNext, -1);
         List<Vector3> chambers = [], beddingRooms = [], mazes = [], rifts = [];
         List<(Vector3 At, float Share, int Era)> passages0 = [];
         Vector3? sponge = null;
@@ -4627,7 +4634,7 @@ private static int MostBarrensPieces => Area(400);
                 case Era.Phreatic:
                 case Era.VadoseCanyons:
                     spring = Planned(new Vector3((GridX - 2.5f) * GridCell, table - 2f, Between(random, 16f, (GridZ * GridCell) - 16f)));
-                    carved += Flow(eras[index], index, open, solubility, joint, parting, beds, conduit, activeFlow, sinks, discharge, spring, table,
+                    carved += Flow(eras[index], index, open, solubility, joint, parting, beds, conduit, activeFlow, flowNext, sinks, discharge, spring, table,
                         seed, random, chambers, beddingRooms, passages0);
                     Mark("flow");
                     break;
@@ -5152,6 +5159,7 @@ private static int MostBarrensPieces => Area(400);
             Open = open,
             Clearance = clearance,
             Flow = activeFlow,
+            FlowNext = flowNext,
             Drip = drip,
             Standing = standing,
             SinkPoints = sinks,
@@ -5444,7 +5452,7 @@ private static int MostBarrensPieces => Area(400);
     /// Returns how many conduits it opened.
     /// </summary>
     private static int Flow(Era era, int index, float[] open, float[] solubility, bool[] joint, bool[] parting, float[] beds, float[] conduit,
-        float[] activeFlow, Vector3[] sinks, float[] discharge, Vector3 spring, float table, ulong seed, DungeonRandom random,
+        float[] activeFlow, int[] flowNext, Vector3[] sinks, float[] discharge, Vector3 spring, float table, ulong seed, DungeonRandom random,
         List<Vector3> chambers, List<Vector3> beddingRooms, List<(Vector3 At, float Share, int Era)> passages)
     {
         float[] conduitBefore = (float[])conduit.Clone();
@@ -5488,6 +5496,18 @@ private static int MostBarrensPieces => Area(400);
 
         float mostFlow = edgeFlow.Values.DefaultIfEmpty(1f).Max();
         Array.Clear(activeFlow);
+        // The way each cell's water runs on (#11277): its strongest edge. Read only for the look, never for the shape.
+        Array.Fill(flowNext, -1);
+        Dictionary<int, float> strongest = [];
+        foreach (((int from, int to), float flow) in edgeFlow)
+        {
+            if (flow > strongest.GetValueOrDefault(from))
+            {
+                strongest[from] = flow;
+                flowNext[from] = to;
+            }
+        }
+
         Dictionary<int, (int Degree, float Flow)> nodes = [];
         int carved = 0;
         foreach (((int a, int b), float flow) in edgeFlow)
@@ -7468,6 +7488,89 @@ private static int MostBarrensPieces => Area(400);
     private static bool Chance(DungeonRandom random, float chance) => Between(random, 0f, 1f) < chance;
 
     private static float Between(DungeonRandom random, float low, float high) => low + ((high - low) * ((random.Next() >> 40) / (float)(1UL << 24)));
+
+    // Floors water runs over (#11277): a water cell carrying at least this share of the strongest stream; its floor sought
+    // this far under the cell's middle (and up to this far over it, when the middle is in rock); a floor sample further than
+    // this from the cell's floor is a wall's foot, not the floor.
+    private const float StreamLeastFlow = 0.1f, StreamFloorBelow = 3f, StreamFloorAbove = 2f, StreamWall = 0.7f, StreamSeek = 0.25f;
+    private const int StreamRefine = 3;
+
+    /// <summary>The floors the cave's last stream ran over (#11277), on the floor of each water cell it ran through, out of its still water.</summary>
+    private static IReadOnlyList<StreamFloor> StreamFloors(Result cave, Func<Vector3, float> shape)
+    {
+        List<StreamFloor> floors = [];
+        for (int a = 0; a < cave.Flow.Length && a < cave.FlowNext.Length; a++)
+        {
+            int b = cave.FlowNext[a];
+            if (cave.Flow[a] < StreamLeastFlow || b < 0)
+            {
+                continue;
+            }
+
+            Vector3 from = GridCentre(a), to = GridCentre(b);
+            Vector2 way = new(to.X - from.X, to.Z - from.Z);
+            // Water dropping straight down a shaft is a waterfall's, not a floor's.
+            if (way.LengthSquared() < 0.01f || StreamFloorAt(shape, from) is not float floor)
+            {
+                continue;
+            }
+
+            Vector3 onFloor = new(from.X, floor, from.Z);
+            if (cave.WaterZones.Any(z => z.Surface > floor && z.BedUnder(onFloor) is not null))
+            {
+                continue;
+            }
+
+            float[] heights = new float[StreamFloor.Samples * StreamFloor.Samples];
+            Vector3 corner = new(from.X - (GridCell * 0.5f), floor, from.Z - (GridCell * 0.5f));
+            for (int j = 0; j < StreamFloor.Samples; j++)
+            {
+                for (int i = 0; i < StreamFloor.Samples; i++)
+                {
+                    Vector3 at = corner + new Vector3(i * StreamFloor.Step, StreamWall, j * StreamFloor.Step);
+                    heights[(j * StreamFloor.Samples) + i] = StreamFloorAt(shape, at) is float h && MathF.Abs(h - floor) < StreamWall ? h : float.NaN;
+                }
+            }
+
+            floors.Add(new StreamFloor(corner, Vector2.Normalize(way), cave.Flow[a], heights));
+        }
+
+        return floors;
+    }
+
+    /// <summary>The floor's height under a point (out of rock first, if it is in it), or null where none lies within reach.</summary>
+    private static float? StreamFloorAt(Func<Vector3, float> shape, Vector3 p)
+    {
+        Vector3 at = p;
+        for (float up = 0f; shape(at) <= 0f; up += StreamSeek)
+        {
+            if (up > StreamFloorAbove)
+            {
+                return null;
+            }
+
+            at = p + new Vector3(0f, up, 0f);
+        }
+
+        for (float down = 0f; down <= StreamFloorBelow + (at.Y - p.Y); down += StreamSeek)
+        {
+            if (shape(at - new Vector3(0f, down, 0f)) <= 0f)
+            {
+                // Between the last open step and this closed one: halved until a few centimetres.
+                float open = at.Y - down + StreamSeek, closed = at.Y - down;
+                for (int half = 0; half < StreamRefine; half++)
+                {
+                    float middle = (open + closed) * 0.5f;
+                    if (shape(new Vector3(at.X, middle, at.Z)) > 0f) open = middle;
+                    else closed = middle;
+                }
+
+                return (open + closed) * 0.5f;
+            }
+        }
+
+        return null;
+    }
 
     private static int GridIndex(int x, int y, int z) => (((z * GridY) + y) * GridX) + x;
 

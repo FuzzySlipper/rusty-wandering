@@ -19,6 +19,22 @@ internal sealed class DungeonOvergrowth : IDisposable
     /// <summary>The kit stone shader's keyword for the swaying overgrowth (its displace stage).</summary>
     private const string SwayKeyword = "SWAY";
 
+    /// <summary>The kit stone shader's keyword for water running down a formation (#11277).</summary>
+    private const string TrickleKeyword = "TRICKLE";
+
+    /// <summary>
+    /// How water runs down a formation in a cave whose streams still run (kit-stone.wgsl's TRICKLE): how fast it runs down
+    /// (metres a second), the share of lanes that hold a rivulet, and lanes per metre across.
+    /// </summary>
+    private const float TrickleSpeed = 0.5f, TrickleCover = 0.75f, TrickleLanes = 4f;
+
+    /// <summary>Whether the caves dressed from now run with water down their formations (a study's before and after; on by default).</summary>
+    internal static bool TricklesShown { get; set; } = true;
+
+    /// <summary>The formations water builds by running down rock (#11277): the ones it still runs down where streams run.</summary>
+    private static bool Runs(OvergrowthKind kind) => kind is OvergrowthKind.Flowstone or OvergrowthKind.Drapery or OvergrowthKind.Column
+        or OvergrowthKind.StalagmiteTall or OvergrowthKind.Stalagmite;
+
     /// <summary>
     /// How a swaying kind moves (kit-stone.wgsl's SWAY): the draft's reach at its freest vertex, how near the traveller's
     /// body a vertex is pushed back to, and how much a pushed vertex rises (above 0) or presses down (below 0) per metre
@@ -71,6 +87,8 @@ internal sealed class DungeonOvergrowth : IDisposable
     private readonly IEngineContext engine;
     /// <summary>The ice's look when this is an ice system's frozen space (#11234): its formations are glazed with ice.</summary>
     private readonly Water.IceLook? ice;
+    private readonly bool trickles;
+    private RenderResource? trickleShader;
     private readonly RenderResource shader;
 
     /// <summary>Whether the stone shader is this owner's to release, or shared by the dungeon module (#10889: opened once, not for every cave).</summary>
@@ -84,9 +102,12 @@ internal sealed class DungeonOvergrowth : IDisposable
 
     /// <remarks>Built over several <see cref="Advance"/> calls, a kind's mesh at a time (#10889); <see cref="Finish"/> builds the rest at once.</remarks>
     /// <param name="ice">The ice's look in an ice system's frozen space (#11234, #11276): its formations are glazed with ice.</param>
-    internal DungeonOvergrowth(IEngineContext engine, ProductContent content, IReadOnlyList<OvergrowthPlacement> placements, RenderResource? sharedShader = null, Water.IceLook? ice = null)
+    /// <param name="trickles">A cave whose streams still run (#11277): water runs down its flowstone, drapery and columns.</param>
+    internal DungeonOvergrowth(IEngineContext engine, ProductContent content, IReadOnlyList<OvergrowthPlacement> placements, RenderResource? sharedShader = null, Water.IceLook? ice = null,
+        bool trickles = false)
     {
         this.ice = ice;
+        this.trickles = trickles;
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(content);
         ownsShader = sharedShader is null;
@@ -128,7 +149,7 @@ internal sealed class DungeonOvergrowth : IDisposable
             float texels = kind is OvergrowthKind.VentGiant or OvergrowthKind.VentGiantCluster or OvergrowthKind.GroveHanger or OvergrowthKind.FunnelGiant or OvergrowthKind.RibbonArch or OvergrowthKind.RibbonArchWide or OvergrowthKind.VeilFan or OvergrowthKind.VeilFanGreat or OvergrowthKind.CushionGreat or OvergrowthKind.IvoryBulbGreat ? GiantTextureTexels : TextureTexels;
             bool glows = kind is OvergrowthKind.SteppeTuft or OvergrowthKind.SteppeTuftLarge or OvergrowthKind.SteppeSpire or OvergrowthKind.GroveHanger or OvergrowthKind.GroveHangerSmall;
             bool glazed = ice is not null && OvergrowthPlacement.Formation(kind);
-            MeshMaterialBinding[] bindings = [.. parts.Select((texture, slot) => new MeshMaterialBinding((uint)slot, Material(texture, texels, glows ? Emission(texture) : null, Sways(kind), glazed)))];
+            MeshMaterialBinding[] bindings = [.. parts.Select((texture, slot) => new MeshMaterialBinding((uint)slot, Material(texture, texels, glows ? Emission(texture) : null, Sways(kind), glazed, trickles && Runs(kind))))];
             MeshResource mesh = World.EngineClock.Time(() => engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(model.Positions, model.Normals, model.Uvs, model.Colors,
                 model.Indices, model.Groups, bindings)));
             kinds[kind] = (mesh, World.EngineClock.Time(() => engine.Graphics.CreateMeshAppearance(mesh)));
@@ -297,7 +318,7 @@ internal sealed class DungeonOvergrowth : IDisposable
     /// </summary>
     private const float TipGlow = 1.2f;
 
-    private Material Material(string path, float texels, string? emissionPath = null, Sway? sway = null, bool glazed = false)
+    private Material Material(string path, float texels, string? emissionPath = null, Sway? sway = null, bool glazed = false, bool runs = false)
     {
         // The Engine decodes, mips and uploads the texture on the update thread: its time is counted as the Engine's (#10907).
         RenderResource texture = World.EngineClock.Time(() => engine.Graphics.OpenResource(new RenderResourceRequest(path, TextureFilter.NearestMipmapped, TextureWrap.Repeat))).Handle;
@@ -320,8 +341,9 @@ internal sealed class DungeonOvergrowth : IDisposable
                     new Vector4(look.CalmFrom, look.CalmFull, look.CalmMip, look.Calm), new Vector4(moves.Draft, moves.Reach, moves.Lift, MossStrength),
                     new Vector4(StainDepth, SideShare, LowestFacing, PlayerConstants.StandingEyeHeight), texture, default(RenderResourceReference),
                     moves.Draft + (moves.Reach * (1f + MathF.Abs(moves.Lift))))
-                : new MaterialShader(shader, new Vector4(texels, look.FacetStrength, look.FacetSteps, look.FacetCoherence),
-                    new Vector4(look.CalmFrom, look.CalmFull, look.CalmMip, look.Calm), new Vector4(0f, 0f, 0f, MossStrength),
+                : new MaterialShader(runs ? TrickleShader : shader, new Vector4(texels, look.FacetStrength, look.FacetSteps, look.FacetCoherence),
+                    new Vector4(look.CalmFrom, look.CalmFull, look.CalmMip, look.Calm),
+                    runs ? new Vector4(TrickleSpeed, TrickleCover, TrickleLanes, MossStrength) : new Vector4(0f, 0f, 0f, MossStrength),
                     new Vector4(StainDepth, SideShare, LowestFacing, 0f), texture, default(RenderResourceReference)),
         };
         // A glaze is the ice's (#11276): drawn as ice over this stone, or as this tint in the matte comparison.
@@ -329,6 +351,9 @@ internal sealed class DungeonOvergrowth : IDisposable
         materials.Add(material);
         return material;
     }
+
+    /// <summary>The kit stone shader under its TRICKLE keyword, opened when a running formation is first drawn.</summary>
+    private RenderResource TrickleShader => trickleShader ??= World.EngineClock.Time(() => engine.Graphics.OpenResource(new RenderResourceRequest(ShaderPath) { ShaderKeywords = TrickleKeyword })).Handle;
 
     /// <summary>The kit stone shader under its SWAY keyword, opened when a swaying kind is first drawn.</summary>
     private RenderResource SwayShader => swayShader ??= World.EngineClock.Time(() => engine.Graphics.OpenResource(new RenderResourceRequest(ShaderPath) { ShaderKeywords = SwayKeyword })).Handle;
@@ -433,5 +458,6 @@ internal sealed class DungeonOvergrowth : IDisposable
             shader.Dispose();
         }
         swayShader?.Dispose();
+        trickleShader?.Dispose();
     }
 }

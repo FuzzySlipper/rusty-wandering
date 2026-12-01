@@ -61,6 +61,9 @@ internal sealed partial class DungeonModule
         internal int FactsRevision { get; set; } = -1;
         internal Transform FactsPlace { get; set; }
         internal Vector3 FactsEye { get; set; } = new(float.NaN);
+
+        /// <summary>Where its stalactites drip (#11277), found when it was dressed.</summary>
+        internal CaveDrips.Site[] Drips { get; init; } = [];
     }
 
     private readonly Dictionary<(long X, long Z), DressedCave> dressings = [];
@@ -106,6 +109,7 @@ internal sealed partial class DungeonModule
         AdvanceDressing();
         long advanced = System.Diagnostics.Stopwatch.GetTimestamp();
         LightCave();
+        Drip(step);
         HoldResume();
         Steer();
         long done = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -286,7 +290,13 @@ internal sealed partial class DungeonModule
             }
 
             // Built a part an update (DressingAdvance), so dressing a cave never takes one update's whole frame.
-            dressings[cave.Cave.Key] = new DressedCave { Cave = cave, Dressing = new CaveDressing(engine, terrain, ready.Layout, kitDrawn: true, kitLook, kitPaint, StoneShader) };
+            CaveLiveWater water = CaveDrips.Of(ready.Layout, cave.Cave);
+            dressings[cave.Cave.Key] = new DressedCave
+            {
+                Cave = cave,
+                Dressing = new CaveDressing(engine, terrain, ready.Layout, kitDrawn: true, kitLook, kitPaint, StoneShader, water),
+                Drips = CaveDrips.Sites(ready.Layout, water),
+            };
             changed = true;
         }
 
@@ -410,6 +420,27 @@ internal sealed partial class DungeonModule
         Vector3 world = cave.ToWorld(layoutPoint);
         return terrain.Frame.ToLocal(world.X, world.Y, world.Z);
     };
+
+    /// <summary>The drips (#11277), made when a dressed cave first drips.</summary>
+    private CaveDrips? drips;
+
+    /// <summary>Whether the caves' drips fall (a study's before and after; on by default).</summary>
+    internal static bool DripsShown { get; set; } = true;
+
+    /// <summary>Lets the dressed caves' drips fall near the player's lantern this update.</summary>
+    private void Drip(ProductStep step)
+    {
+        if (!DripsShown || !dressings.Values.Any(d => d.Drips.Length > 0))
+        {
+            return;
+        }
+
+        drips ??= new CaveDrips(engine, engine.Graphics.OpenResource(new RenderResourceRequest(Feedback.Bursts.PuffContentPath)).Handle);
+        Vector3 feet = player.WorldFeetPosition;
+        Vector3 eye = terrain.Frame.ToLocal(feet.X, feet.Y + Player.PlayerConstants.StandingEyeHeight, feet.Z);
+        drips.Advance(step.AdmittedSteps * step.FixedDeltaSeconds,
+            dressings.Values.Where(d => d.Drips.Length > 0).Select(d => (d.Drips, LocalPoint(d.Cave.Cave))), eye);
+    }
 
     /// <summary>
     /// Lights the descent: the sky's share of daylight falls with depth, the lantern is carried once the player is a way
@@ -1051,6 +1082,12 @@ internal sealed partial class DungeonModule
     }
 
     /// <summary>Releases the shared shader after every dressing drawn through it is gone.</summary>
+    private void DisposeDrips()
+    {
+        drips?.Dispose();
+        drips = null;
+    }
+
     private void DisposeStoneShader()
     {
         stoneShader?.Dispose();

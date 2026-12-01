@@ -86,14 +86,22 @@ internal sealed partial class DungeonModule
             return Resume(string.Create(CultureInfo.InvariantCulture, $"at:{feet.X:F2},{feet.Y:F2},{feet.Z:F2},{heading:F0}"));
         }
 
-        if (words[0] == "formation" && words.Length == 3
+        if (words[0] == "formation" && words.Length is 3 or 4
             && int.TryParse(words[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int formationCave) && formationCave >= 0 && formationCave < caves.Length
             && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int rank))
         {
-            return StandAtFormation(caves[formationCave].Cave, rank);
+            OvergrowthKind? kind = words.Length == 4 && Enum.TryParse(words[3], true, out OvergrowthKind named) ? named : null;
+            return StandAtFormation(caves[formationCave].Cave, rank, kind);
         }
 
-        return "craft.cave.water list | stand:<cave>:<zone>[:<share inward>] | formation:<cave>:<rank> (numbers from the list)";
+        if (words[0] == "stream" && words.Length == 3
+            && int.TryParse(words[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int streamCave) && streamCave >= 0 && streamCave < caves.Length
+            && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int streamRank))
+        {
+            return StandOnStream(caves[streamCave].Cave, streamRank);
+        }
+
+        return "craft.cave.water list | stand:<cave>:<zone>[:<share inward>] | formation:<cave>:<rank>[:<kind>] | stream:<cave>:<rank> (numbers from the list)";
     }
 
     /// <summary>How far from a formation the player stands to look at it, and the bearings tried for room there.</summary>
@@ -101,11 +109,12 @@ internal sealed partial class DungeonModule
     private const int FormationBearings = 12;
 
     /// <summary>Stands the player a few metres from the cave's standing formation of that rank by size (0 the largest), facing it.</summary>
-    private string StandAtFormation(UnderCave cave, int rank)
+    private string StandAtFormation(UnderCave cave, int rank, OvergrowthKind? kind = null)
     {
         DungeonLayout layout = cave.Ready!.Layout;
         OvergrowthPlacement[] standing = [.. layout.Overgrowth
-            .Where(p => p.Kind is OvergrowthKind.Stalagmite or OvergrowthKind.StalagmiteTall or OvergrowthKind.Column or OvergrowthKind.Flowstone)
+            .Where(p => kind is OvergrowthKind only ? p.Kind == only
+                : p.Kind is OvergrowthKind.Stalagmite or OvergrowthKind.StalagmiteTall or OvergrowthKind.Column or OvergrowthKind.Flowstone)
             .OrderByDescending(p => p.Scale)];
         if (rank < 0 || rank >= standing.Length)
         {
@@ -114,12 +123,20 @@ internal sealed partial class DungeonModule
 
         OvergrowthPlacement piece = standing[rank];
         Func<Vector3, float>? shape = layout.Shape;
+        // Out from the face it grows on first (a wall's flowstone is seen from in front of it), then every bearing round it.
+        Vector2 facing = new(piece.Out.X, piece.Out.Z);
+        float outward = facing.LengthSquared() > 0.01f ? MathF.Atan2(facing.Y, facing.X) : 0f;
         for (int b = 0; b < FormationBearings; b++)
         {
-            float angle = b * MathF.Tau / FormationBearings;
+            float angle = outward + (b * MathF.Tau / FormationBearings);
             Vector3 at = piece.At + new Vector3(MathF.Cos(angle) * FormationStandBack, 0f, MathF.Sin(angle) * FormationStandBack);
-            Vector3 floor = layout.FloorUnder(at + (Vector3.UnitY * HeadroomSteps[^1]));
-            if (shape is not null && !HeadroomSteps.All(up => shape(floor + (Vector3.UnitY * up)) > 0f))
+            if (shape is null || CaveDripFalls.FloorBelow(shape, at + (Vector3.UnitY * HeadroomSteps[^1])) is not float floorY)
+            {
+                continue;
+            }
+
+            Vector3 floor = at with { Y = floorY };
+            if (!HeadroomSteps.All(up => shape(floor + (Vector3.UnitY * up)) > 0f))
             {
                 continue;
             }
@@ -127,10 +144,71 @@ internal sealed partial class DungeonModule
             Vector3 feet = cave.Cave.ToWorld(floor + (Vector3.UnitY * PoolStandAbove));
             Vector3 toward = cave.Cave.ToWorld(piece.At) - feet;
             float heading = (float)(Math.Atan2(toward.X, -toward.Z) * 180d / Math.PI);
-            return $"{piece.Kind} scale {piece.Scale:F2}: " + Resume(string.Create(CultureInfo.InvariantCulture, $"at:{feet.X:F2},{feet.Y:F2},{feet.Z:F2},{heading:F0}"));
+            Vector3 pieceAt = cave.Cave.ToWorld(piece.At);
+            return string.Create(CultureInfo.InvariantCulture, $"{piece.Kind} scale {piece.Scale:F2} at {pieceAt.X:F2},{pieceAt.Y:F2},{pieceAt.Z:F2}: ") + Resume(string.Create(CultureInfo.InvariantCulture, $"at:{feet.X:F2},{feet.Y:F2},{feet.Z:F2},{heading:F0}"));
         }
 
         return $"{piece.Kind}: no room to stand {FormationStandBack} m from it";
+    }
+
+    /// <summary>read: each dressed cave's live water and the drips so far; drips:on|off, trickles:on|off: the study switches.</summary>
+    internal string LiveWater(string spec)
+    {
+        string[] words = spec.Split([' ', ':'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // streamlook:<view>,<ripples>,<streaks>,<from> tunes the floor water's look live (a study's; blank keeps a value).
+        if (words.Length == 2 && words[0] == "streamlook")
+        {
+            float?[] v = [.. words[1].Split(',').Select(t => float.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) ? f : (float?)null)];
+            return CaveStreams.Tune(v.ElementAtOrDefault(0), v.ElementAtOrDefault(1), v.ElementAtOrDefault(2), v.ElementAtOrDefault(3));
+        }
+
+        if (words.Length == 2 && words[1] is "on" or "off")
+        {
+            bool on = words[1] == "on";
+            if (words[0] == "drips")
+            {
+                DripsShown = on;
+            }
+            else if (words[0] == "trickles")
+            {
+                DungeonOvergrowth.TricklesShown = on;
+            }
+            else if (words[0] == "streams")
+            {
+                CaveStreams.Shown = on;
+            }
+            else
+            {
+                return "craft.cave.livewater read | drips:on|off | trickles:on|off | streams:on|off";
+            }
+        }
+
+        StringBuilder text = new($"drips={(DripsShown ? "on" : "off")} trickles={(DungeonOvergrowth.TricklesShown ? "on" : "off")} streams={(CaveStreams.Shown ? "on" : "off")} {drips?.Readout ?? "drips: none yet"}");
+        foreach (DressedCave dressed in dressings.Values.Where(d => d.Cave.Ready is not null).OrderBy(d => d.Cave.Key, StringComparer.Ordinal))
+        {
+            string system = dressed.Cave.Cave.Planned is PlannedBox planned ? $"{planned.System.Id} box {planned.Box.Index} {planned.System.Style}" : "landmark";
+            text.Append(CultureInfo.InvariantCulture, $" | {system} {CaveDrips.Of(dressed.Cave.Ready!.Layout, dressed.Cave.Cave)} dripSites={dressed.Drips.Length} streamFloors={dressed.Cave.Ready!.Layout.StreamFloors.Count}");
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>Stands the player on the running floor of that rank by its flow (0 the strongest), facing the way it runs.</summary>
+    private string StandOnStream(UnderCave cave, int rank)
+    {
+        StreamFloor[] floors = [.. cave.Ready!.Layout.StreamFloors.OrderByDescending(f => f.Flow)];
+        if (rank < 0 || rank >= floors.Length)
+        {
+            return $"the cave has {floors.Length} running floors";
+        }
+
+        StreamFloor floor = floors[rank];
+        float middle = StreamFloor.Step * (StreamFloor.Samples - 1) * 0.5f;
+        float h = floor.Heights[(StreamFloor.Samples * StreamFloor.Samples) / 2];
+        Vector3 feet = cave.Cave.ToWorld(new Vector3(floor.Corner.X + middle, (float.IsNaN(h) ? floor.Corner.Y : h) + PoolStandAbove, floor.Corner.Z + middle));
+        Vector3 ahead = cave.Cave.ToWorld(new Vector3(floor.Corner.X + middle + floor.Way.X, floor.Corner.Y, floor.Corner.Z + middle + floor.Way.Y)) - cave.Cave.ToWorld(new Vector3(floor.Corner.X + middle, floor.Corner.Y, floor.Corner.Z + middle));
+        float heading = (float)(Math.Atan2(ahead.X, -ahead.Z) * 180d / Math.PI);
+        return string.Create(CultureInfo.InvariantCulture, $"flow {floor.Flow:F2}: ") + Resume(string.Create(CultureInfo.InvariantCulture, $"at:{feet.X:F2},{feet.Y:F2},{feet.Z:F2},{heading:F0}"));
     }
 
     private static Vector2 Centre(WaterZone zone) => zone.SurfaceColumns.Aggregate(Vector2.Zero, (sum, c) => sum + c) / zone.SurfaceColumns.Count;

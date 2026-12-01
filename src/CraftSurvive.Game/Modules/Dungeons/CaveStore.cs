@@ -28,7 +28,7 @@ internal static class CaveCodec
     private const uint Magic = 0x4556_4143; // "CAVE"
 
     /// <summary>The layout of the bytes; a change to it (or to what a cave holds) changes this, and older records are misses.</summary>
-    internal const int Format = 4;
+    internal const int Format = 5;
 
     internal static byte[] Encode(UndergroundCave cave)
     {
@@ -146,6 +146,9 @@ internal static class CaveCodec
         });
         // The damp dead ends the cave's fungi crowd: where its mouldbacks lie (#10876).
         List(w, layout.FungalPockets, V);
+        // Its living water (#11277): drips, and the floors its stream runs over.
+        List(w, layout.DripFalls, (w, d) => { V(w, d.Tip); w.Write(d.Fall); w.Write(d.OnWater); });
+        List(w, layout.StreamFloors, (w, f) => { V(w, f.Corner); V2(w, f.Way); w.Write(f.Flow); List(w, f.Heights, (w, h) => w.Write(h)); });
         // The ruin (#10955): its size, modules by shape, vault, mouth and the doorways whose frames stand.
         w.Write(layout.RuinSize.HasValue);
         if (layout.RuinSize is RuinSize size)
@@ -198,6 +201,8 @@ internal static class CaveCodec
             return zone;
         });
         List<Vector3> pockets = List(r, V);
+        List<DripFall> dripFalls = List(r, r => new DripFall(V(r), r.ReadSingle(), r.ReadBoolean()));
+        List<StreamFloor> streamFloors = List(r, r => new StreamFloor(V(r), V2(r), r.ReadSingle(), [.. List(r, r => r.ReadSingle())]));
         RuinSize? ruinSize = null;
         List<PlacedModule> modules = [];
         PlacedModule? ruinVault = null;
@@ -230,6 +235,8 @@ internal static class CaveCodec
             Frozen = frozen,
             WaterZones = zones,
             FungalPockets = pockets,
+            DripFalls = dripFalls,
+            StreamFloors = streamFloors,
             RuinSize = ruinSize,
             Modules = modules,
             RuinVault = ruinVault,

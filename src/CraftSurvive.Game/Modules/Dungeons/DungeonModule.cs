@@ -305,6 +305,7 @@ internal sealed partial class DungeonModule : IProductModule
         lantern = null;
         lanternLit = false;
         DisposeStoneShader();
+        DisposeDrips();
     }
 
     /// <summary>Starts loading the dungeon behind the entrance the player stands at.</summary>

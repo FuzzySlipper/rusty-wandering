@@ -63,6 +63,12 @@ internal sealed record DungeonLayout(string Name, DungeonVolume Volume, Vector3 
     /// <summary>A built dungeon's water marks (#10092), placed as projected decals while it is loaded.</summary>
     internal IReadOnlyList<DungeonDrips.Mark> Drips { get; init; } = [];
 
+    /// <summary>A natural cave's drips (#11277): where its stalactites and straws let drops fall, and how far.</summary>
+    internal IReadOnlyList<DripFall> DripFalls { get; init; } = [];
+
+    /// <summary>A natural cave's running floors (#11277): where its stream ran last, as water would run there still.</summary>
+    internal IReadOnlyList<StreamFloor> StreamFloors { get; init; } = [];
+
     /// <summary>A modular dungeon's placed modules, for readouts (where each stands).</summary>
     internal IReadOnlyList<PlacedModule> Modules { get; init; } = [];
 

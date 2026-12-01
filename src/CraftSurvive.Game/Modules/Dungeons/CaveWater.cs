@@ -18,6 +18,97 @@ internal enum WaterZoneKind
     MistSump,
 }
 
+/// <summary>A drip in a cave (#11277): the tip of a stalactite or straw a drop leaves, how far it falls, and whether onto still water.</summary>
+internal readonly record struct DripFall(Vector3 Tip, float Fall, bool OnWater);
+
+/// <summary>
+/// Where a cave's drops fall (#11277), found as it is generated (off the update): from the tip of each stalactite and straw
+/// to the floor under it, found through the cave's shape, or to a still pool's surface over that floor. CaveDrips lets them
+/// fall near the player.
+/// </summary>
+internal static class CaveDripFalls
+{
+    /// <summary>KarstCave's stalactite lengths (metres, at scale 1) and a straw's, so a drop leaves a piece's tip.</summary>
+    private const float StalactiteLength = 1.2f, StalactiteLongLength = 2.6f, StrawLength = 0.35f;
+
+    /// <summary>A drop falls at least this far; a tip nearer its floor drips onto a stalagmite's top, which this leaves out.</summary>
+    private const float LeastFall = 0.4f;
+
+    /// <summary>
+    /// Where a cave's drops fall (#11277), found as it is generated (off the update): from the tip of each stalactite and straw
+    /// to the floor under it, found through the cave's shape, or to a still pool's surface over that floor.
+    /// </summary>
+    internal static IReadOnlyList<DripFall> Of(IEnumerable<OvergrowthPlacement> overgrowth, IReadOnlyList<WaterZone> zones, Func<Vector3, float> shape)
+    {
+        WaterZone[] pools = [.. zones.Where(z => z.Kind is WaterZoneKind.Lake or WaterZoneKind.Pool)];
+        List<DripFall> falls = [];
+        foreach (OvergrowthPlacement piece in overgrowth)
+        {
+            float length = piece.Kind switch
+            {
+                OvergrowthKind.Stalactite => StalactiteLength,
+                OvergrowthKind.StalactiteLong => StalactiteLongLength,
+                OvergrowthKind.Straws => StrawLength,
+                _ => 0f,
+            };
+            if (length <= 0f || FloorBelow(shape, piece.At - new Vector3(0f, (length * piece.Scale) + (LeastFall * 0.5f), 0f)) is not float floor)
+            {
+                continue;
+            }
+
+            Vector3 tip = piece.At - new Vector3(0f, length * piece.Scale, 0f);
+            float lands = floor;
+            bool onWater = false;
+            foreach (WaterZone pool in pools)
+            {
+                if (pool.Surface > lands && pool.Surface < tip.Y && pool.BedUnder(tip with { Y = pool.Surface - 0.5f }) is not null)
+                {
+                    lands = pool.Surface;
+                    onWater = true;
+                }
+            }
+
+            if (tip.Y - lands >= LeastFall)
+            {
+                falls.Add(new DripFall(tip, tip.Y - lands, onWater));
+            }
+        }
+
+        return falls;
+    }
+
+    /// <summary>How finely, and how far at most, the floor under a point is sought through a cave's shape (metres).</summary>
+    private const float FloorStep = 0.25f, FloorSearch = 40f;
+
+    /// <summary>The floor under a point through a cave's shape (open above 0): where it first closes going down, or null within reach.</summary>
+    internal static float? FloorBelow(Func<Vector3, float> shape, Vector3 p)
+    {
+        for (float down = 0f; down <= FloorSearch; down += FloorStep)
+        {
+            if (shape(p - new Vector3(0f, down, 0f)) <= 0f)
+            {
+                return p.Y - down + (FloorStep * 0.5f);
+            }
+        }
+
+        return null;
+    }
+
+}
+
+/// <summary>
+/// A floor water runs over (#11277): one of the cave's 2 m water cells its last flowing era's stream ran through, on the
+/// passage floor there. <see cref="Corner"/> is the cell's low corner at its floor's height, <see cref="Way"/> the way the
+/// water runs (across the ground, unit), <see cref="Flow"/> its share of the cave's strongest stream (0..1), and
+/// <see cref="Heights"/> the floor's height at <see cref="Samples"/> by <see cref="Samples"/> points <see cref="Step"/> apart
+/// over the cell (x fastest; NaN where a wall stands instead), so the water lies on the floor.
+/// </summary>
+internal sealed record StreamFloor(Vector3 Corner, Vector2 Way, float Flow, float[] Heights)
+{
+    internal const int Samples = 5;
+    internal const float Step = 0.5f;
+}
+
 /// <summary>
 /// One flooded place of a cave, as the level data every later pass reads (enemy placement and respawning, lighting, sound,
 /// route checks), in layout metres: its kind, the height of its water's surface, the 1 m cells it fills, the columns of
