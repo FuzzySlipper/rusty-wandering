@@ -55,6 +55,8 @@ internal static class PlannedCaveSettings
                 _ => KarstCave.CaveStyle.Ice,
             },
             Frozen = Frozen(system, boxIndex),
+            // A monumental entrance (#11249): the box's ruin is seated at it, the hall behind the opening.
+            GateAt = Gate(system, boxIndex, ports),
         };
         return (box.BoxSeed, new CaveSetting(system.Temperature, system.Moisture, box.DepthBelowSurface), settings);
     }
@@ -66,6 +68,15 @@ internal static class PlannedCaveSettings
     internal static bool Frozen(UndergroundSystem system, int boxIndex) =>
         system.Style == UndergroundStyle.Ice
         && (system.Boxes[boxIndex].GridY == system.Boxes.Max(b => b.GridY) || system.Mouths.Any(m => m.BoxIndex == boxIndex));
+
+    /// <summary>Where a box's monumental entrance opens (its port's anchor, metres across the box), or null for none (#11249).</summary>
+    private static Vector3? Gate(UndergroundSystem system, int boxIndex, Dictionary<int, List<KarstCave.BoundaryPort>> ports)
+    {
+        int gate = system.Mouths.ToList().FindIndex(m => m.Monumental && m.BoxIndex == boxIndex);
+        if (gate < 0) return null;
+        UndergroundBox box = system.Boxes[boxIndex];
+        return ports[boxIndex].First(p => p.Label == MouthLabel(gate)).AnchorPoint(box.ChunksX * 16f, box.ChunksY * 16f, box.ChunksZ * 16f);
+    }
 
     /// <summary>Every box's ports: each link's on both its boxes, each side mouth's on its own.</summary>
     internal static Dictionary<int, List<KarstCave.BoundaryPort>> PortsByBox(UndergroundSystem system)
@@ -89,7 +100,8 @@ internal static class PlannedCaveSettings
             }
 
             UndergroundBox box = system.Boxes[m.BoxIndex];
-            ports[m.BoxIndex].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)m.Face, m.PortU, m.PortV, MouthPortRadius, box.WaterTableLocalY, box.BoxSeed ^ (ulong)(0xA0 + i), MouthLabel(i)));
+            float radius = m.Monumental ? UndergroundPlanner.PlannedGateRadius : MouthPortRadius;
+            ports[m.BoxIndex].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)m.Face, m.PortU, m.PortV, radius, box.WaterTableLocalY, box.BoxSeed ^ (ulong)(0xA0 + i), MouthLabel(i)));
         }
 
         return ports;

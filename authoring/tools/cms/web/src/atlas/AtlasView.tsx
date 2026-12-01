@@ -317,16 +317,20 @@ export function AtlasView({
             context.setLineDash([]);
           }
           if (toggles.undergroundMouths) {
-            for (const [mx, mz, kind] of sys.mouths) {
+            for (const mouth of sys.mouths) {
+              const [mx, mz, kind] = mouth;
+              // A monumental canyon entrance (#11249) carries a fifth element: a larger gold diamond.
+              const monumental = mouth.length > 4 && mouth[4] === 1;
+              const r = monumental ? 8 : 4;
               const p = toScreen(mx, mz);
-              context.fillStyle = MOUTH_KIND_COLOURS[kind] ?? '#ff8a5c';
+              context.fillStyle = monumental ? '#f2c14e' : (MOUTH_KIND_COLOURS[kind] ?? '#ff8a5c');
               context.strokeStyle = '#101412';
               context.lineWidth = 1;
               context.beginPath();
-              context.moveTo(p.sx, p.sy - 4);
-              context.lineTo(p.sx + 4, p.sy);
-              context.lineTo(p.sx, p.sy + 4);
-              context.lineTo(p.sx - 4, p.sy);
+              context.moveTo(p.sx, p.sy - r);
+              context.lineTo(p.sx + r, p.sy);
+              context.lineTo(p.sx, p.sy + r);
+              context.lineTo(p.sx - r, p.sy);
               context.closePath();
               context.fill();
               context.stroke();

@@ -224,6 +224,7 @@ export function UndergroundPage() {
             'Styles (climate)': pairs(c.styles),
             'Reach their base level': c.reachesBaseLevel !== undefined ? `${c.reachesBaseLevel.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
             'Drain to a canyon floor': c.canyonBase !== undefined ? `${c.canyonBase.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
+            'Monumental canyon entrances': c.monumentalEntrances !== undefined ? c.monumentalEntrances.toLocaleString() : undefined,
             'Placed by the regional floor': c.fromRegionalFloor,
             'Lowest floor held by the world floor (y = −74)': c.floorClampedAtWorldFloor,
             'Kept out by box overlap (in tile) / overlapping pairs left': `${c.rejectedForOverlap ?? '—'} / ${c.overlapPairs ?? '—'}`,
@@ -360,6 +361,9 @@ export function UndergroundPage() {
 
 const AXIS: Record<string, [number, number]> = { PosX: [0, 1], NegX: [0, -1], PosZ: [2, 1], NegZ: [2, -1] };
 const MOUTH_FILL: Record<string, string> = { Hillside: '#ff8a5c', Sinkhole: '#ffd166', Resurgence: '#4de0c9', Cliff: '#ff5cf0' };
+/** A monumental canyon entrance (#11249): the Ancients' gold. */
+const MONUMENTAL_FILL = '#f2c14e';
+const mouthLabel = (m: UndergroundMouth): string => (m.monumental ? `${m.kind} (monumental entrance)` : m.kind);
 
 /** A system's side-on section along its main axis (round 3): ground, base level, boxes by level, water, shafts and mouths. */
 function SystemSection({ system }: { system: UndergroundSystemDetail }) {
@@ -465,13 +469,13 @@ function SystemSection({ system }: { system: UndergroundSystemDetail }) {
         )}
         {system.mouths.map((m, i) => {
           const p = portAt(m);
-          const col = MOUTH_FILL[m.kind] ?? '#ff8a5c';
+          const col = m.monumental ? MONUMENTAL_FILL : (MOUTH_FILL[m.kind] ?? '#ff8a5c');
           return (
             <g key={i}>
               <line x1={X(along(p[axis]))} y1={Y(p[1])} x2={X(along(m.at[axis]))} y2={Y(m.at[1])} stroke={col} stroke-width="2" />
-              <circle cx={X(along(m.at[axis]))} cy={Y(m.at[1])} r={5} fill={col} stroke="#101412" />
+              <circle cx={X(along(m.at[axis]))} cy={Y(m.at[1])} r={m.monumental ? 9 : 5} fill={col} stroke="#101412" />
               <text x={X(along(m.at[axis])) + 7} y={Y(m.at[1]) - 6} fill={col} font-size="11">
-                {m.kind} L{m.level}
+                {mouthLabel(m)} L{m.level}
               </text>
             </g>
           );
@@ -710,7 +714,7 @@ export function SystemPage({ level, id }: { level: string; id: string }) {
                 {system.mouths.map((m, i) => (
                   <tr key={i}>
                     <td>M{i}</td>
-                    <td>{m.kind}</td>
+                    <td>{mouthLabel(m)}</td>
                     <td>
                       L{m.level} / #{m.box}
                     </td>

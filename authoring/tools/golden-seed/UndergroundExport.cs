@@ -280,6 +280,18 @@ internal static class UndergroundExport
                 ["summaryGzipMB"] = Math.Round(summaryGzipBytes / (1024.0 * 1024.0), 2),
             },
             ["census"] = censusJson,
+            // The canyons' gate points (#11249) by source, and how many a cliff mouth took.
+            ["canyonGates"] = new JsonObject
+            {
+                ["ruin"] = planner.Gates.Count(g => g.Source == CanyonSource.Ruin),
+                ["natural"] = planner.Gates.Count(g => g.Source != CanyonSource.Ruin),
+                ["ruinTaken"] = built.SelectMany(t => t.Systems).SelectMany(s => s.Mouths).Where(m => m.Monumental)
+                    .Count(m => planner.Gates.Any(g => g.Canyon == m.Canyon && g.Source == CanyonSource.Ruin)),
+                ["naturalTaken"] = built.SelectMany(t => t.Systems).SelectMany(s => s.Mouths).Where(m => m.Monumental)
+                    .Count(m => planner.Gates.Any(g => g.Canyon == m.Canyon && g.Source != CanyonSource.Ruin)),
+            },
+            // Each gate point with the nearest box of any system and how far it stands across (#11249).
+            ["gatePoints"] = GatePoints(planner.Gates, [.. built.SelectMany(t => t.Systems)]),
             ["sampleMultiSystems"] = samples,
         };
     }
@@ -434,6 +446,8 @@ internal static class UndergroundExport
                 ["slope"] = m.SlopeAtMouth,
                 ["level"] = m.Level,
                 ["kind"] = m.Kind.ToString(),
+                ["canyon"] = m.Canyon,
+                ["monumental"] = m.Monumental,
             });
         }
 
@@ -503,7 +517,8 @@ internal static class UndergroundExport
         }
 
         JsonArray mouths = [];
-        foreach (UndergroundMouth m in s.Mouths) mouths.Add(new JsonArray(m.WorldX, m.WorldZ, (int)m.Kind, m.Level));
+        // A monumental entrance (#11249) carries a fifth element, 1.
+        foreach (UndergroundMouth m in s.Mouths) mouths.Add(m.Monumental ? new JsonArray(m.WorldX, m.WorldZ, (int)m.Kind, m.Level, 1) : new JsonArray(m.WorldX, m.WorldZ, (int)m.Kind, m.Level));
 
         JsonArray big = [];
         foreach (UndergroundBigSpace bs in s.BigSpaces)
@@ -532,6 +547,39 @@ internal static class UndergroundExport
             ["mouths"] = mouths,
             ["big"] = big,
         };
+    }
+
+    /// <summary>Each gate point (#11249), with the nearest box of any system: how far across it stands, and its top.</summary>
+    private static JsonArray GatePoints(IReadOnlyList<CanyonGate> gates, IReadOnlyList<UndergroundSystem> systems)
+    {
+        JsonArray points = [];
+        foreach (CanyonGate g in gates)
+        {
+            UndergroundBox? nearest = null;
+            double best = double.MaxValue;
+            foreach (UndergroundBox b in systems.SelectMany(s => s.Boxes))
+            {
+                double dx = Math.Max(0, Math.Max(b.OriginX - g.X, g.X - (b.OriginX + (b.ChunksX * 16))));
+                double dz = Math.Max(0, Math.Max(b.OriginZ - g.Z, g.Z - (b.OriginZ + (b.ChunksZ * 16))));
+                double d = Math.Sqrt((dx * dx) + (dz * dz));
+                if (d < best)
+                {
+                    best = d;
+                    nearest = b;
+                }
+            }
+
+            JsonObject point = new() { ["canyon"] = g.Canyon, ["source"] = g.Source.ToString(), ["x"] = Math.Round(g.X), ["z"] = Math.Round(g.Z), ["depth"] = Math.Round(g.Depth) };
+            if (nearest is not null)
+            {
+                point["nearestBoxMetres"] = Math.Round(best);
+                point["nearestBoxTop"] = Math.Round(nearest.TopY);
+            }
+
+            points.Add(point);
+        }
+
+        return points;
     }
 
     private static void WriteSolubilityRaster(WorldMap map, int pixels, string path)
@@ -873,6 +921,7 @@ internal static class UndergroundExport
         internal int FromFloor;
         internal int ReachesBase;
         internal int CanyonBase;
+        internal int Monumental;
         internal int RejectedForOverlap;
         internal int CutForOverlap;
         internal int OverlapPairs;
@@ -912,6 +961,7 @@ internal static class UndergroundExport
             foreach (UndergroundMouth m in s.Mouths)
             {
                 Increment(mouthKinds, m.Kind.ToString());
+                if (m.Monumental) Monumental++;
                 if (m.Face != UndergroundFace.PosY)
                 {
                     tendrils.Add(m.TendrilMetres);
@@ -1039,6 +1089,7 @@ internal static class UndergroundExport
                 ["fromRegionalFloor"] = FromFloor,
                 ["reachesBaseLevel"] = ReachesBase,
                 ["canyonBase"] = CanyonBase,
+                ["monumentalEntrances"] = Monumental,
                 ["floorClampedAtWorldFloor"] = FloorClamped,
                 ["rejectedForOverlap"] = RejectedForOverlap,
                 ["cutForOverlap"] = CutForOverlap,

@@ -150,6 +150,12 @@ internal static class KarstCave
         /// <summary>An ice system's box near the cold (#11234): its still water frozen and its formations ice.</summary>
         internal bool Frozen { get; init; }
 
+        /// <summary>
+        /// Where a monumental entrance opens on the box (#11249, metres across it), or null: the cave's ruin is a large one,
+        /// seated as near it as a site allows, so a built hall stands behind the opening.
+        /// </summary>
+        internal Vector3? GateAt { get; init; }
+
         /// <summary>A community's study count: how many of it the cave grows, 0 for the choice by region and depth.</summary>
         internal int Count(CaveCommunity community) => community switch
         {
@@ -165,7 +171,7 @@ internal static class KarstCave
 
         /// <summary>The settings that shape a cave, for a generated cave's key.</summary>
         internal string Key => string.Create(CultureInfo.InvariantCulture,
-            $"{ChunksX}x{ChunksY}x{ChunksZ}-{string.Join(".", Enum.GetValues<CaveCommunity>().Select(Count))}{(NoCommunities ? "-none" : string.Empty)}{(CarvedFormations ? "-carved" : string.Empty)}{(NoLightGrowth ? "-unlit" : string.Empty)}{(NoRuin ? "-noruin" : string.Empty)}{(NoRuinDetail ? "-nodetail" : string.Empty)}{(Underground ? "-under" : string.Empty)}{(WayIn is Vector2 w ? $"-in{w.X:F1},{w.Y:F1}" : string.Empty)}{(WaterTableTarget is float wt ? $"-wt{wt:F1}" : string.Empty)}{(BoundaryPorts is { Count: > 0 } ports ? $"-p{ports.Count}" : string.Empty)}{(SpringAt is Vector2 sp ? $"-sp{sp.X:F1},{sp.Y:F1}" : string.Empty)}{(WalkerCarve || BoundaryPorts is { Count: > 0 } ? "-walk" : string.Empty)}{(Style is CaveStyle st ? $"-st{(int)st}" : string.Empty)}{(Frozen ? "-ice" : string.Empty)}");
+            $"{ChunksX}x{ChunksY}x{ChunksZ}-{string.Join(".", Enum.GetValues<CaveCommunity>().Select(Count))}{(NoCommunities ? "-none" : string.Empty)}{(CarvedFormations ? "-carved" : string.Empty)}{(NoLightGrowth ? "-unlit" : string.Empty)}{(NoRuin ? "-noruin" : string.Empty)}{(NoRuinDetail ? "-nodetail" : string.Empty)}{(Underground ? "-under" : string.Empty)}{(WayIn is Vector2 w ? $"-in{w.X:F1},{w.Y:F1}" : string.Empty)}{(WaterTableTarget is float wt ? $"-wt{wt:F1}" : string.Empty)}{(BoundaryPorts is { Count: > 0 } ports ? $"-p{ports.Count}" : string.Empty)}{(SpringAt is Vector2 sp ? $"-sp{sp.X:F1},{sp.Y:F1}" : string.Empty)}{(WalkerCarve || BoundaryPorts is { Count: > 0 } ? "-walk" : string.Empty)}{(Style is CaveStyle st ? $"-st{(int)st}" : string.Empty)}{(Frozen ? "-ice" : string.Empty)}{(GateAt is Vector3 g ? $"-gate{g.X:F0},{g.Y:F0},{g.Z:F0}" : string.Empty)}");
     }
 
     /// <summary>The settings the caves generated next take (studies and the bank set them).</summary>
@@ -4905,7 +4911,7 @@ private static int MostBarrensPieces => Area(400);
         Mark("passages");
         // The ruin fitted into the finished passages (#10097), chosen in the cave's field as it stands: everything placed after
         // is handed it as a map, and keeps clear of it.
-        CaveRuin? fitted = ruin && !run.NoRuin ? CaveRuins.Fit(p => Trilinear(open, p), mainRoute, routePaths.SelectMany(path => path).Select(FieldCentre), seed) : null;
+        CaveRuin? fitted = ruin && !run.NoRuin ? CaveRuins.Fit(p => Trilinear(open, p), mainRoute, routePaths.SelectMany(path => path).Select(FieldCentre), seed, run.GateAt) : null;
         Mark("ruin");
         // The dark's growth starts with the drip's formation pieces (#10305): the geological kit draws with the growth, those
         // whose rock the passages' widening cut away left out.

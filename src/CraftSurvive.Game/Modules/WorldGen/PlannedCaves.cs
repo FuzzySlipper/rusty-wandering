@@ -28,6 +28,9 @@ internal static class PlannedCaves
 
     private const float Step = 2f;
 
+    /// <summary>A monumental entrance's passage through the wall (#11249): its opening's size against a tendril's.</summary>
+    private const float GateTendrilScale = UndergroundPlanner.PlannedGateRadius / CavePlacement.TendrilHalfHeight;
+
     /// <summary>The system's boxes as placements, in box order.</summary>
     internal static IReadOnlyList<CavePlacement> Placements(UndergroundSystem system)
     {
@@ -44,7 +47,8 @@ internal static class PlannedCaves
             List<CaveTendril> tendrils = [];
             foreach (UndergroundMouth mouth in system.Mouths.Where(m => m.BoxIndex == box.Index))
             {
-                tendrils.Add(mouth.Face == UndergroundFace.PosY ? Sinkhole(box, mouth, salt) : Hillside(box, mouth, salt ^ (ulong)(mouth.Level + 1)));
+                tendrils.Add(mouth.Face == UndergroundFace.PosY ? Sinkhole(box, mouth, salt) : Hillside(box, mouth, salt ^ (ulong)(mouth.Level + 1),
+                    mouth.Monumental ? GateTendrilScale : 1f));
             }
 
             placements.Add(CavePlacement.ForPlanned(planned, tendrils));
@@ -76,12 +80,13 @@ internal static class PlannedCaves
         _ => (0, -1),
     };
 
-    private static CaveTendril Hillside(UndergroundBox box, UndergroundMouth mouth, ulong salt)
+    private static CaveTendril Hillside(UndergroundBox box, UndergroundMouth mouth, ulong salt, float scale)
     {
         (int nx, int nz) = Outward(mouth.Face);
         Vector3 port = PortWorld(box, mouth);
         // From just outside where it comes out, at the ground, to past the face at the port's height: in along -outward.
-        Vector3 start = new((float)mouth.WorldX + (nx * OutsideMetres), (float)mouth.WorldY + StartAboveGround, (float)mouth.WorldZ + (nz * OutsideMetres));
+        // A monumental entrance's passage runs level at its port's height, the opening's size, straight out through the wall.
+        Vector3 start = new((float)mouth.WorldX + (nx * OutsideMetres), scale > 1f ? port.Y : (float)mouth.WorldY + StartAboveGround, (float)mouth.WorldZ + (nz * OutsideMetres));
         Vector3 end = port - new Vector3(nx * IntoBoxMetres, 0f, nz * IntoBoxMetres);
         float run = MathF.Abs(((end.X - start.X) * -nx) + ((end.Z - start.Z) * -nz));
         float wander = (((salt & 0xFFFF) / 65535f * 2f) - 1f) * Wander;
@@ -96,7 +101,7 @@ internal static class PlannedCaves
             path[n] = straight + new Vector3(nz * aside, 0f, nx * aside);
         }
 
-        return new CaveTendril(path, -nx, -nz, salt);
+        return new CaveTendril(path, -nx, -nz, salt, scale);
     }
 
     private static CaveTendril Sinkhole(UndergroundBox box, UndergroundMouth mouth, ulong salt)

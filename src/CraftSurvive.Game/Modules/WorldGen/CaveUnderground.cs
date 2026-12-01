@@ -233,17 +233,22 @@ internal sealed class CaveTendril
     private readonly Vector3[] path;
     private readonly int forwardX, forwardZ;
     private readonly ulong salt;
+    private readonly float halfWidth, halfHeight, floorBelow;
 
     /// <param name="path">The centre line, a <see cref="CavePlacement"/>'s tendril step apart.</param>
     /// <param name="forwardX">The run's horizontal heading (a cardinal), or 0, 0 for a shaft, whose every segment is searched.</param>
     /// <param name="salt">The wall noise's salt.</param>
-    internal CaveTendril(Vector3[] path, int forwardX, int forwardZ, ulong salt)
+    /// <param name="scale">How many times a tendril's section it is: a monumental entrance's opening (#11249) is far larger.</param>
+    internal CaveTendril(Vector3[] path, int forwardX, int forwardZ, ulong salt, float scale = 1f)
     {
         this.path = path;
         this.forwardX = forwardX;
         this.forwardZ = forwardZ;
         this.salt = salt;
-        float reachX = CavePlacement.TendrilHalfWidth + 1f, reachY = CavePlacement.TendrilHalfHeight + 1f;
+        halfWidth = CavePlacement.TendrilHalfWidth * scale;
+        halfHeight = CavePlacement.TendrilHalfHeight * scale;
+        floorBelow = CavePlacement.TendrilFloorBelowCentre * scale;
+        float reachX = halfWidth + 1f, reachY = halfHeight + 1f;
         Minimum = ((long)MathF.Floor(path.Min(p => p.X) - reachX), (long)MathF.Floor(path.Min(p => p.Y) - reachY), (long)MathF.Floor(path.Min(p => p.Z) - reachX));
         Maximum = ((long)MathF.Ceiling(path.Max(p => p.X) + reachX), (long)MathF.Ceiling(path.Max(p => p.Y) + reachY), (long)MathF.Ceiling(path.Max(p => p.Z) + reachX));
     }
@@ -264,7 +269,6 @@ internal sealed class CaveTendril
             return float.NegativeInfinity;
         }
 
-        const float halfWidth = CavePlacement.TendrilHalfWidth, halfHeight = CavePlacement.TendrilHalfHeight;
         float squash = halfHeight / halfWidth;
         Vector3 scale = new(squash, 1f, squash);
         float nearest = float.PositiveInfinity;
@@ -307,7 +311,7 @@ internal sealed class CaveTendril
         float walls = open + (Roughness * (1f - floorward) * Noise(point * RoughnessFrequency));
         // A level floor across the section, following the slope: a round section's lower curve is too steep to stand on
         // where the walk climbs the inside of a bend (the controller's steep-slope solver gives up there, R10889-1).
-        return MathF.Min(walls, point.Y - (centreY - CavePlacement.TendrilFloorBelowCentre));
+        return MathF.Min(walls, point.Y - (centreY - floorBelow));
     }
 
     /// <summary>How far apart a run's path points are, in metres (the placement's tendril step).</summary>

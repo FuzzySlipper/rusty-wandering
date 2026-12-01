@@ -124,9 +124,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 63 lets a planned system's style shape its caves: active-river caves run every sink through more flowing eras,
     /// relict caves are drained (their water table lower) and the most decorated, hypogene caves always open with spongework and
     /// never with a vadose canyon, and an ice system's top level and mouth boxes hold frozen water and ice-glazed formations
-    /// (#11234).
+    /// (#11234);
+    /// version 64 gives canyons their monumental entrances: a natural canyon cut 150 m or more into limestone has a gate point
+    /// at each 20 km stretch's deepest, a ruin canyon one at its deepest, and the cliff mouth nearest a gate point within 1.5 km
+    /// opens as a 20 m Ancient entrance through the wall, the box's ruin seated behind it, a large one where it fits (#11249).
     /// </summary>
-    internal const uint CurrentVersion = 63;
+    internal const uint CurrentVersion = 64;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

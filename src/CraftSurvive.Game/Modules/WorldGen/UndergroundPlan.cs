@@ -208,7 +208,17 @@ internal sealed record UndergroundMouth(
     float TendrilMetres,
     float SlopeAtMouth,
     int Level,
-    UndergroundMouthKind Kind);
+    UndergroundMouthKind Kind)
+{
+    /// <summary>The canyon whose wall a cliff mouth comes out on (its index in the continent's MapCanyons, #11249), or -1.</summary>
+    internal int Canyon { get; init; } = -1;
+
+    /// <summary>
+    /// Whether the mouth is its canyon's monumental entrance (#11249): a large Ancient opening built into the wall, with a hall
+    /// of the ruin behind it before the natural cave begins (<see cref="CanyonGates"/>).
+    /// </summary>
+    internal bool Monumental { get; init; }
+}
 
 /// <summary>A major underground landmark (lake, fog space, cave-hosted ruin, or great hall) placed inside a box.</summary>
 internal sealed record UndergroundBigSpace(
@@ -1163,12 +1173,13 @@ internal static class UndergroundPlan
             if (tendril > most) continue;
             // A tendril that comes out on a canyon's wall is a cliff mouth (#11249): an opening in the cliff, as is one through a
             // few metres of any cliff. A resurgence stays the spring at the wall's foot.
-            bool onWall = cut?.At(outX, outZ) is CanyonInfluence wall && wall.Distance <= CanyonProfile.WallEnd(wall) && SlopeAt(ground, outX, outZ) >= CliffSlope;
+            CanyonInfluence? wallAt = cut?.At(outX, outZ);
+            bool onWall = wallAt is CanyonInfluence wall && wall.Distance <= CanyonProfile.WallEnd(wall) && SlopeAt(ground, outX, outZ) >= CliffSlope;
             UndergroundMouthKind kind = resurgence ? UndergroundMouthKind.Resurgence
                 : (tendril <= CliffTendrilMetres && slope >= CliffSlope) || onWall ? UndergroundMouthKind.Cliff
                 : UndergroundMouthKind.Hillside;
             mouths.Add(new UndergroundMouth(box, forward, u, v, portY, Math.Round(outX, 1), Math.Round(outY, 1), Math.Round(outZ, 1),
-                MathF.Round(tendril, 1), MathF.Round(slope, 2), k, kind));
+                MathF.Round(tendril, 1), MathF.Round(slope, 2), k, kind) { Canyon = kind == UndergroundMouthKind.Cliff && onWall ? wallAt!.Value.Canyon : -1 });
         }
 
         if (mouths.Count == 0 || Unit(systemSeed, 30) < SinkholeChance)
@@ -1485,10 +1496,25 @@ internal sealed class UndergroundPlanner
         ground = groundAt ?? ((x, z) => continent.Broad(x, z).Elevation);
         bound = FrontierBound.For(continent);
         canyons = canyonsAt is null ? null : new Lazy<MapCanyons>(canyonsAt, LazyThreadSafetyMode.ExecutionAndPublication);
+        gates = canyons is null ? null : new Lazy<IReadOnlyList<CanyonGate>>(() => CanyonGates.Of(canyons.Value), LazyThreadSafetyMode.ExecutionAndPublication);
     }
+
+    /// <summary>The canyons' gate points (#11249); empty where the world has no canyons.</summary>
+    internal IReadOnlyList<CanyonGate> Gates => gates?.Value ?? [];
 
     /// <summary>The continent's canyons (#11249), which systems meet; null where the world has none.</summary>
     private readonly Lazy<MapCanyons>? canyons;
+
+    /// <summary>The canyons' gate points (#11249), and for each the system and mouth that took it (null for none).</summary>
+    private readonly Lazy<IReadOnlyList<CanyonGate>>? gates;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<(string SystemId, int Mouth)?>> gateWinners = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<UndergroundSystem?>> gated = new();
+
+    /// <summary>A monumental mouth's port stands this far clear of its box's roof and floor, to take its opening (#11249).</summary>
+    private const float GatePortClearMetres = PlannedGateRadius + 2f;
+
+    /// <summary>A monumental entrance's opening, as a port's radius (#11249): 20 m across.</summary>
+    internal const float PlannedGateRadius = 10f;
 
     internal UndergroundCoarseness Coarseness { get; }
 
@@ -1530,8 +1556,66 @@ internal sealed class UndergroundPlanner
     private UndergroundSystem Uncut(UndergroundSite site) =>
         uncut.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem>(() => UndergroundPlan.BuildSite(site, continent, bound, ground, Coarseness, canyons?.Value))).Value;
 
-    /// <summary>A site's system, cut back against its higher-ranked neighbours; null when its head box would overlap one.</summary>
-    internal UndergroundSystem? SystemAt(UndergroundSite site) => Build(site).System;
+    /// <summary>
+    /// A site's system, cut back against its higher-ranked neighbours, with any canyon gate it took (#11249); null when its
+    /// head box would overlap one.
+    /// </summary>
+    internal UndergroundSystem? SystemAt(UndergroundSite site) =>
+        gated.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => Gated(Build(site).System))).Value;
+
+    /// <summary>
+    /// A system with the monumental entrances it took (#11249): a cliff mouth on a canyon's wall is its canyon's gate where,
+    /// of every system's cliff mouths on that canyon, it comes out nearest a gate point (within <see cref="CanyonGates.ReachMetres"/>).
+    /// Its port moves clear of the box's roof and floor to take the opening.
+    /// </summary>
+    private UndergroundSystem? Gated(UndergroundSystem? system)
+    {
+        if (system is null || gates is null || !system.Mouths.Any(m => m.Canyon >= 0)) return system;
+        IReadOnlyList<CanyonGate> all = gates.Value;
+        UndergroundMouth[] mouths = [.. system.Mouths];
+        bool changed = false;
+        for (int i = 0; i < mouths.Length; i++)
+        {
+            UndergroundMouth m = mouths[i];
+            if (m.Canyon < 0) continue;
+            for (int g = 0; g < all.Count; g++)
+            {
+                CanyonGate gate = all[g];
+                if (gate.Canyon != m.Canyon || Distance(gate, m) > CanyonGates.ReachMetres) continue;
+                if (Winner(g) is not (string id, int mouth) || id != system.Id || mouth != i) continue;
+                float by = system.Boxes[m.BoxIndex].ChunksY * 16f;
+                float v = Math.Clamp(m.PortV, GatePortClearMetres, by - GatePortClearMetres);
+                mouths[i] = m with { Monumental = true, PortV = v, PortWorldY = (float)system.Boxes[m.BoxIndex].OriginY + v };
+                changed = true;
+                break;
+            }
+        }
+
+        return changed ? system with { Mouths = mouths } : system;
+    }
+
+    /// <summary>Which system's cliff mouth on a gate's canyon comes out nearest it, within reach; ties go to the lower id and index.</summary>
+    private (string SystemId, int Mouth)? Winner(int gateIndex) =>
+        gateWinners.GetOrAdd(gateIndex, g => new Lazy<(string, int)?>(() =>
+        {
+            CanyonGate gate = gates!.Value[g];
+            (string SystemId, int Mouth, double Distance)? best = null;
+            foreach (UndergroundSite site in SitesNear(gate.X, gate.Z, CanyonGates.ReachMetres + UndergroundPlan.ReachMetres(Coarseness)).OrderBy(s => s.Id, StringComparer.Ordinal))
+            {
+                if (Build(site).System is not UndergroundSystem other) continue;
+                for (int i = 0; i < other.Mouths.Count; i++)
+                {
+                    UndergroundMouth m = other.Mouths[i];
+                    if (m.Canyon != gate.Canyon) continue;
+                    double d = Distance(gate, m);
+                    if (d <= CanyonGates.ReachMetres && (best is not { } known || d < known.Distance)) best = (other.Id, i, d);
+                }
+            }
+
+            return best is { } won ? (won.SystemId, won.Mouth) : null;
+        })).Value;
+
+    private static double Distance(CanyonGate gate, UndergroundMouth m) => Math.Sqrt(((gate.X - m.WorldX) * (gate.X - m.WorldX)) + ((gate.Z - m.WorldZ) * (gate.Z - m.WorldZ)));
 
     private (UndergroundSystem? System, bool Cut) Build(UndergroundSite site) =>
         built.GetOrAdd(site.Id, _ => new Lazy<(UndergroundSystem?, bool)>(() =>
@@ -1552,10 +1636,10 @@ internal sealed class UndergroundPlanner
         int dropped = 0, cut = 0;
         foreach (UndergroundSite site in skeleton.Sites)
         {
-            (UndergroundSystem? system, bool wasCut) = Build(site);
-            if (system is null) { dropped++; continue; }
+            (UndergroundSystem? built, bool wasCut) = Build(site);
+            if (built is null) { dropped++; continue; }
             if (wasCut) cut++;
-            systems.Add(system);
+            systems.Add(SystemAt(site)!);
         }
 
         return new UndergroundTilePlan(tileX, tileZ, Coarseness.Name, systems, skeleton.FieldGrid) { RejectedForOverlap = dropped, CutForOverlap = cut };

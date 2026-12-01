@@ -57,7 +57,7 @@ internal static class CanyonSources
 /// the canyon the point lies on (<see cref="MapCanyons.Beside"/>).
 /// </summary>
 internal readonly record struct CanyonInfluence(double Distance, double Floor, double Depth, double FloorHalfWidth, RockKind Rock, double Cover = 0,
-    double CentreX = 0, double CentreZ = 0);
+    double CentreX = 0, double CentreZ = 0, int Canyon = -1);
 
 /// <summary>
 /// The canyons of a continent (#11227), resolved per point after the region tiles, as the rivers are: the layer the
@@ -131,7 +131,7 @@ internal sealed class MapCanyons
             double distance = Math.Sqrt(Square(x - a.X - (dx * t)) + Square(z - a.Z - (dz * t)));
             CanyonInfluence here = new(distance, a.Floor + ((b.Floor - a.Floor) * t), a.Depth + ((b.Depth - a.Depth) * t),
                 a.FloorHalfWidth + ((b.FloorHalfWidth - a.FloorHalfWidth) * t), t < 0.5 ? a.Rock : b.Rock, a.Cover + ((b.Cover - a.Cover) * t),
-                a.X + (dx * t), a.Z + (dz * t));
+                a.X + (dx * t), a.Z + (dz * t), c);
             if (here.Depth <= 0 || distance > CanyonProfile.Reach(here)) continue;
             double level = here.Floor + CanyonProfile.Rise(here, distance);
             if (level >= lowest) continue;
@@ -164,7 +164,7 @@ internal sealed class MapCanyons
                 double depth = a.Depth + ((b.Depth - a.Depth) * t);
                 if (depth <= 0 || distance > radius || (best is CanyonInfluence known && known.Distance <= distance)) continue;
                 best = new CanyonInfluence(distance, a.Floor + ((b.Floor - a.Floor) * t), depth, a.FloorHalfWidth + ((b.FloorHalfWidth - a.FloorHalfWidth) * t),
-                    t < 0.5 ? a.Rock : b.Rock, a.Cover + ((b.Cover - a.Cover) * t), a.X + (dx * t), a.Z + (dz * t));
+                    t < 0.5 ? a.Rock : b.Rock, a.Cover + ((b.Cover - a.Cover) * t), a.X + (dx * t), a.Z + (dz * t), c);
             }
         }
 

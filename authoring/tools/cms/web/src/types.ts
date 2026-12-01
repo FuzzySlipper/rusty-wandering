@@ -536,6 +536,8 @@ export interface UndergroundLevelReport {
     reachesBaseLevel?: number;
     /** Systems whose base level is a canyon's floor (#11249). */
     canyonBase?: number;
+    /** Monumental canyon entrances (#11249). */
+    monumentalEntrances?: number;
     floorClampedAtWorldFloor?: number;
     rejectedForOverlap?: number;
     overlapPairs?: number;
@@ -592,7 +594,7 @@ export interface UndergroundSystemSummary {
   f?: number; // 1 if placed by its region's floor (round 3)
   boxes: Array<[number, number, number, number, number, number?]>; // originX, originZ, sizeX, sizeZ, depthBand, level
   links: Array<[number, number, number, number, number]>; // x0, z0, x1, z1, kind
-  mouths: Array<[number, number, number, number?]>; // x, z, kind, level
+  mouths: Array<[number, number, number, number?, number?]>; // x, z, kind, level, 1 for a monumental entrance (#11249)
   big: Array<[number, number, number]>; // x, z, kind
 }
 
@@ -654,6 +656,10 @@ export interface UndergroundMouth {
   slope: number;
   level: number;
   kind: string;
+  /** The canyon whose wall a cliff mouth comes out on, or -1 (#11249). */
+  canyon?: number;
+  /** Whether the mouth is its canyon's monumental entrance (#11249). */
+  monumental?: boolean;
 }
 
 export interface UndergroundBigSpace {

@@ -284,13 +284,20 @@ internal static class CaveRuins
     /// </summary>
     /// <param name="route">The main route's points, the breach set beside it.</param>
     /// <param name="passages">Every route's path, all of which stay passable.</param>
-    internal static CaveRuin? Fit(Func<Vector3, float> cave, IReadOnlyList<Vector3> route, IEnumerable<Vector3> passages, ulong seed)
+    /// <param name="gate">A monumental entrance's opening on the box (#11249), or null: the ruin is then a large one, at the site
+    /// nearest the opening, so its hall stands behind it.</param>
+    internal static CaveRuin? Fit(Func<Vector3, float> cave, IReadOnlyList<Vector3> route, IEnumerable<Vector3> passages, ulong seed, Vector3? gate = null)
     {
         DungeonRandom random = new(seed ^ 0x2017_0097UL);
         double roll = random.Unit();
-        RuinSize first = roll < ShellShare ? RuinSize.Shell : roll < ShellShare + WingShare ? RuinSize.Wing : RuinSize.Large;
+        RuinSize first = gate is not null ? RuinSize.Large : roll < ShellShare ? RuinSize.Shell : roll < ShellShare + WingShare ? RuinSize.Wing : RuinSize.Large;
         HashSet<(int X, int Y, int Z)> kept = KeptClear(passages);
         List<(PlacedModule Breach, double Score)> sites = [.. Sites(cave, route, random).Where(s => !s.Breach.Cells().Any(kept.Contains))];
+        if (gate is Vector3 at)
+        {
+            Vector3 Middle(PlacedModule m) => new((m.X + 0.5f) * ModuleCanvas.CellSize, (m.Y * ModuleCanvas.StoreyHeight) + ModularDungeon.BaseY, (m.Z + 0.5f) * ModuleCanvas.CellSize);
+            sites = [.. sites.OrderBy(s => Vector3.Distance(Middle(s.Breach), at))];
+        }
         for (RuinSize size = first; size >= RuinSize.Shell; size--)
         {
             (int least, int most, int descend, bool vault) = Rooms(size);
