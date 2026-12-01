@@ -90,16 +90,28 @@ pin() {
     sed -n 's|.*<RustyEnginePackageVersion>\([^<]*\)</RustyEnginePackageVersion>.*|\1|p' Directory.Build.props
 }
 
+# step runs its command as an `if` condition, where bash ignores set -e, even in a function it calls.
+# So a function that step runs and that runs several commands checks each one itself: this one runs
+# every lane and build, names each that failed, and fails if any did.
 managed_checks() {
-    local check
+    local check failed=()
     for check in tests/*/*.csproj; do
         echo "-- $check"
-        dotnet run --project "$check" -c Release
+        dotnet run --project "$check" -c Release || failed+=("$check")
     done
-    dotnet build authoring/tools/MapLab -c Release
-    dotnet build authoring/tools/golden-seed -c Release
-    # The cave view's reach on synthetic throats either side of a crawl (#11125).
-    dotnet authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll check
+    echo "-- MapLab"
+    dotnet build authoring/tools/MapLab -c Release || failed+=(MapLab)
+    echo "-- golden-seed"
+    # The check is the cave view's reach on synthetic throats either side of a crawl (#11125).
+    if dotnet build authoring/tools/golden-seed -c Release; then
+        dotnet authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll check || failed+=("golden-seed check")
+    else
+        failed+=("golden-seed build")
+    fi
+    if ((${#failed[@]})); then
+        printf 'FAILED managed check: %s\n' "${failed[@]}"
+        return 1
+    fi
 }
 
 # rusty dev refuses ports in the ephemeral range (32768 and up) and 30300-30450 is den-serve's, so

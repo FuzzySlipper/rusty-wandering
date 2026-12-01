@@ -181,7 +181,7 @@ host.Call(engine =>
             $"with no water laid over it the route goes straight across ({open.Outcome})");
 
         WaterAvoidance avoidance = new();
-        Check.That(avoidance.Apply(engine.Spatial, session, (0, 0), (Edge, Edge), (x, z) => River(x, z, ford: true), 1)
+        Check.That(avoidance.Apply(engine.Spatial, session, navigation.GridId, (0, 0), (Edge, Edge), (x, z) => River(x, z, ford: true), 1)
             && avoidance.Closed == (RiverTo - RiverFrom) * FordFrom && avoidance.Fords == (RiverTo - RiverFrom) * (Edge - FordFrom),
             $"the river's deep cells are closed and its ford's cells cost more ({avoidance.Readout()})");
         NavigationStepResult forded = Route(west, east);
@@ -190,9 +190,9 @@ host.Call(engine =>
         Check.That(Route(midstream, east).Outcome == NavigationPathOutcome.StartBlocked, "a creature standing in deep water has no route by the map");
 
         Publish();
-        Check.That(avoidance.Apply(engine.Spatial, session, (0, 0), (Edge, Edge), (x, z) => River(x, z, ford: false), 2)
+        Check.That(avoidance.Apply(engine.Spatial, session, navigation.GridId, (0, 0), (Edge, Edge), (x, z) => River(x, z, ford: false), 2)
             && Route(west, east).Outcome is not NavigationPathOutcome.Reached, "a river with no ford parts a creature from the far bank");
-        Check.That(avoidance.Apply(engine.Spatial, session, (0, 0), (Edge, Edge), (x, z) => River(x, z, ford: false) is ColumnWater frozen ? frozen with { Ice = true } : null, 2)
+        Check.That(avoidance.Apply(engine.Spatial, session, navigation.GridId, (0, 0), (Edge, Edge), (x, z) => River(x, z, ford: false) is ColumnWater frozen ? frozen with { Ice = true } : null, 2)
             && avoidance.Closed == 0 && Route(west, east).Outcome == NavigationPathOutcome.Reached, "a frozen river is ground");
     });
 
