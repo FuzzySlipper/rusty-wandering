@@ -596,6 +596,8 @@ export interface UndergroundSystemSummary {
   links: Array<[number, number, number, number, number]>; // x0, z0, x1, z1, kind
   mouths: Array<[number, number, number, number?, number?]>; // x, z, kind, level, 1 for a monumental entrance (#11249)
   big: Array<[number, number, number]>; // x, z, kind
+  net?: string | null; // the network it joined (#11260)
+  tr?: Array<[number, number, number, number]>; // each trunk end: port x, z to the trunk's middle x, z (#11260)
 }
 
 export interface UndergroundRoom {
@@ -697,6 +699,9 @@ export interface UndergroundSystemDetail {
   reachesBaseLevel?: boolean;
   /** Whether the base level is a canyon's floor (#11249): the system drains to a canyon cutting its rock. */
   canyonBase?: boolean;
+  /** The network the system joined (#11260), and its trunks to the others. */
+  networkId?: string | null;
+  trunks?: Array<{ id: string; other: string; box: number; face: string; portU: number; portV: number; length: number; from: number[]; to: number[] }>;
   fromRegionalFloor?: boolean;
   floorY?: number;
   topY?: number;

@@ -271,6 +271,12 @@ internal sealed record UndergroundSystem(
     /// <summary>Whether the base level is a canyon's floor (#11249): the system drains to a canyon that cuts its rock.</summary>
     internal bool CanyonBase { get; init; }
 
+    /// <summary>The network the system joined (#11260), or null for a system on its own.</summary>
+    internal string? NetworkId { get; init; }
+
+    /// <summary>The trunks joining the system to others in its network (#11260): one end each.</summary>
+    internal IReadOnlyList<UndergroundTrunkEnd> Trunks { get; init; } = [];
+
     /// <summary>How far the anchor's ground stands above the base level.</summary>
     internal float ReliefMetres { get; init; }
 
@@ -386,7 +392,7 @@ internal static class UndergroundPlan
     private const float MaxResurgenceTendrilMetres = 240f;
 
     /// <summary>How far any mouth's tendril runs from its box at most (a resurgence's), in metres.</summary>
-    internal const float LongestTendrilMetres = MaxResurgenceTendrilMetres;
+    internal const float LongestTendrilMetres = MaxResurgenceTendrilMetres > UndergroundNetworks.LongestHalfMetres ? MaxResurgenceTendrilMetres : UndergroundNetworks.LongestHalfMetres;
     private const float TendrilStepMetres = 2f;
     /// <summary>A tendril this short through ground this steep is a cliff: the box face opens directly.</summary>
     private const float CliffTendrilMetres = 8f;
@@ -1509,6 +1515,11 @@ internal sealed class UndergroundPlanner
     private readonly Lazy<IReadOnlyList<CanyonGate>>? gates;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<(string SystemId, int Mouth)?>> gateWinners = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<UndergroundSystem?>> gated = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<UndergroundSystem?>> networked = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(int X, int Z), Lazy<UndergroundNetworkTile>> networks = new();
+
+    /// <summary>A trunk's passage (#11260): its half-height, the tendril's scaled to the trunk's port.</summary>
+    internal const float TrunkHalfHeight = UndergroundNetworks.TrunkPortRadius;
 
     /// <summary>A monumental mouth's port stands this far clear of its box's roof and floor, to take its opening (#11249).</summary>
     private const float GatePortClearMetres = PlannedGateRadius + 2f;
@@ -1561,7 +1572,16 @@ internal sealed class UndergroundPlanner
     /// head box would overlap one.
     /// </summary>
     internal UndergroundSystem? SystemAt(UndergroundSite site) =>
+        networked.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => GatedAt(site) is UndergroundSystem system ? Network(site.TileX, site.TileZ).Apply(system) : null)).Value;
+
+    /// <summary>A site's system cut back and gated, before its network (#11249): what the networks are made from.</summary>
+    private UndergroundSystem? GatedAt(UndergroundSite site) =>
         gated.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => Gated(Build(site).System))).Value;
+
+    /// <summary>A region tile's networks (#11260), from its sites' gated systems, made once.</summary>
+    internal UndergroundNetworkTile Network(int tileX, int tileZ) =>
+        networks.GetOrAdd((tileX, tileZ), key => new Lazy<UndergroundNetworkTile>(() =>
+            UndergroundNetworks.Build(key.X, key.Z, [.. Skeleton(key.X, key.Z).Sites.Select(GatedAt).OfType<UndergroundSystem>()], continent, ground))).Value;
 
     /// <summary>
     /// A system with the monumental entrances it took (#11249): a cliff mouth on a canyon's wall is its canyon's gate where,

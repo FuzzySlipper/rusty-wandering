@@ -280,6 +280,8 @@ internal static class UndergroundExport
                 ["summaryGzipMB"] = Math.Round(summaryGzipBytes / (1024.0 * 1024.0), 2),
             },
             ["census"] = censusJson,
+            // The underworld's networks (#11260): their sizes, the trunks, what refused joins, and what the networks cost.
+            ["networks"] = NetworkCensus([.. tiles.Select(t => planner.Network(t.X, t.Z))], [.. built.SelectMany(t => t.Systems)]),
             // The canyons' gate points (#11249) by source, and how many a cliff mouth took.
             ["canyonGates"] = new JsonObject
             {
@@ -478,6 +480,14 @@ internal static class UndergroundExport
             ["levels"] = s.Levels,
             ["reachesBaseLevel"] = s.ReachesBaseLevel,
             ["canyonBase"] = s.CanyonBase,
+            ["networkId"] = s.NetworkId,
+            ["trunks"] = new JsonArray([.. s.Trunks.Select(t => (JsonNode)new JsonObject
+            {
+                ["id"] = t.TrunkId, ["other"] = t.OtherSystem, ["box"] = t.BoxIndex, ["face"] = t.Face.ToString(), ["portU"] = t.PortU, ["portV"] = t.PortV,
+                ["length"] = Math.Round(t.LengthMetres, 1),
+                ["from"] = new JsonArray(Math.Round(t.HalfPath[0].X, 1), Math.Round(t.HalfPath[0].Y, 1), Math.Round(t.HalfPath[0].Z, 1)),
+                ["to"] = new JsonArray(Math.Round(t.HalfPath[^1].X, 1), Math.Round(t.HalfPath[^1].Y, 1), Math.Round(t.HalfPath[^1].Z, 1)),
+            })]),
             ["fromRegionalFloor"] = s.FromRegionalFloor,
             ["floorY"] = Math.Round(s.FloorY, 1),
             ["topY"] = Math.Round(s.TopY, 1),
@@ -542,10 +552,34 @@ internal static class UndergroundExport
             ["lv"] = s.Levels,
             ["f"] = s.FromRegionalFloor ? 1 : 0,
             ["cb"] = s.CanyonBase ? 1 : 0,
+            // The system's network (#11260), and each trunk end as [x0, z0, x1, z1]: its port to the trunk's middle.
+            ["net"] = s.NetworkId,
+            ["tr"] = new JsonArray([.. s.Trunks.Select(t => (JsonNode)new JsonArray(Math.Round(t.HalfPath[0].X), Math.Round(t.HalfPath[0].Z), Math.Round(t.HalfPath[^1].X), Math.Round(t.HalfPath[^1].Z)))]),
             ["boxes"] = boxes,
             ["links"] = links,
             ["mouths"] = mouths,
             ["big"] = big,
+        };
+    }
+
+    /// <summary>The networks' census (#11260): how many, their sizes, the trunks' lengths, the refused joins by reason, and the cost.</summary>
+    private static JsonObject NetworkCensus(IReadOnlyList<UndergroundNetworkTile> tiles, IReadOnlyList<UndergroundSystem> systems)
+    {
+        int[] sizes = [.. systems.Where(s => s.NetworkId is not null).GroupBy(s => s.NetworkId).Select(g => g.Count()).OrderByDescending(n => n)];
+        float[] lengths = [.. tiles.SelectMany(t => t.TrunkLengths).Order()];
+        float At(double p) => lengths.Length == 0 ? 0 : lengths[Math.Min(lengths.Length - 1, (int)(lengths.Length * p))];
+        return new JsonObject
+        {
+            ["networks"] = sizes.Length,
+            ["systemsInNetworks"] = sizes.Sum(),
+            ["systems"] = systems.Count,
+            ["largest"] = sizes.Length == 0 ? 0 : sizes[0],
+            ["atCap"] = sizes.Count(n => n >= UndergroundNetworks.MostSystems),
+            ["sizes"] = new JsonObject([.. sizes.GroupBy(n => n).OrderBy(g => g.Key).Select(g => KeyValuePair.Create(g.Key.ToString(CultureInfo.InvariantCulture), (JsonNode?)g.Count()))]),
+            ["trunks"] = lengths.Length,
+            ["trunkMetres"] = new JsonObject { ["median"] = Math.Round(At(0.5)), ["p90"] = Math.Round(At(0.9)), ["max"] = lengths.Length == 0 ? 0 : Math.Round(lengths[^1]) },
+            ["refused"] = new JsonObject([.. Enum.GetValues<UndergroundJoinRefusal>().Select(r => KeyValuePair.Create(r.ToString(), (JsonNode?)tiles.Sum(t => t.Refused[r])))]),
+            ["tileMs"] = new JsonObject { ["mean"] = tiles.Count == 0 ? 0 : Math.Round(tiles.Average(t => t.Milliseconds), 1), ["max"] = tiles.Count == 0 ? 0 : Math.Round(tiles.Max(t => t.Milliseconds), 1) },
         };
     }
 

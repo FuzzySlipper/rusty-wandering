@@ -678,6 +678,9 @@ export function SystemPage({ level, id }: { level: string; id: string }) {
             'Ground elevation': `${system.ground} m`,
             Style: system.style,
             Levels: system.levels,
+            Network: system.networkId
+              ? `${system.networkId.replace('net:', '')} · trunks to ${(system.trunks ?? []).map(t => `${t.other} (${Math.round(t.length)} m)`).join(', ')}`
+              : undefined,
             'Base level / relief': system.baseLevelY !== undefined ? `${system.baseLevelY} m${system.canyonBase ? ' (a canyon floor)' : ''} / ${system.relief} m${system.reachesBaseLevel ? '' : ' (levels stop above it)'}` : undefined,
             'Box floors / tops (world Y)': system.floorY !== undefined ? `${system.floorY} m to ${system.topY} m (span ${((system.topY ?? 0) - system.floorY).toFixed(0)} m)` : undefined,
             'Deepest floor below ground': `${system.maxDepth} m`,

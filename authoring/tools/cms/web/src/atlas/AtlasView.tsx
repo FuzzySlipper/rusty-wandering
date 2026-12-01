@@ -316,6 +316,16 @@ export function AtlasView({
             context.stroke();
             context.setLineDash([]);
           }
+          // Trunks joining the system to its network (#11260): a pale line from its port to the trunk's middle.
+          for (const [x0, z0, x1, z1] of sys.tr ?? []) {
+            const a = toScreen(x0, z0), b = toScreen(x1, z1);
+            context.strokeStyle = 'rgba(214, 196, 255, 0.85)';
+            context.lineWidth = 2;
+            context.beginPath();
+            context.moveTo(a.sx, a.sy);
+            context.lineTo(b.sx, b.sy);
+            context.stroke();
+          }
           if (toggles.undergroundMouths) {
             for (const mouth of sys.mouths) {
               const [mx, mz, kind] = mouth;

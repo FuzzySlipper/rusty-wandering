@@ -17,6 +17,9 @@ internal static class PlannedCaveSettings
     /// <summary>The label a link's port goes by on a box (KarstCave reports its route under it).</summary>
     internal static string LinkLabel(int link, int from, int to) => $"L{link}:{from}->{to}";
 
+    /// <summary>The label a trunk's port goes by (#11260).</summary>
+    internal static string TrunkLabel(int trunk) => $"T{trunk}";
+
     /// <summary>The label a mouth's port goes by.</summary>
     internal static string MouthLabel(int mouth) => $"M{mouth}";
 
@@ -89,6 +92,14 @@ internal static class PlannedCaveSettings
             (float ua, float va, float ub, float vb) = l.Local(a, b);
             ports[l.FromBox].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)l.FromFace, ua, va, l.RadiusMetres, l.WaterLevelWorldY - (float)a.OriginY, l.SeamSeed, LinkLabel(i, l.FromBox, l.ToBox)));
             ports[l.ToBox].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)l.ToFace, ub, vb, l.RadiusMetres, l.WaterLevelWorldY - (float)b.OriginY, l.SeamSeed, LinkLabel(i, l.ToBox, l.FromBox)));
+        }
+
+        for (int i = 0; i < system.Trunks.Count; i++)
+        {
+            UndergroundTrunkEnd t = system.Trunks[i];
+            UndergroundBox box = system.Boxes[t.BoxIndex];
+            ports[t.BoxIndex].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)t.Face, t.PortU, t.PortV, UndergroundNetworks.TrunkPortRadius, box.WaterTableLocalY,
+                box.BoxSeed ^ (ulong)(0xC0 + i), TrunkLabel(i)));
         }
 
         for (int i = 0; i < system.Mouths.Count; i++)

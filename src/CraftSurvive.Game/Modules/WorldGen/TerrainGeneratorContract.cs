@@ -127,9 +127,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// (#11234);
     /// version 64 gives canyons their monumental entrances: a natural canyon cut 150 m or more into limestone has a gate point
     /// at each 20 km stretch's deepest, a ruin canyon one at its deepest, and the cliff mouth nearest a gate point within 1.5 km
-    /// opens as a 20 m Ancient entrance through the wall, the box's ruin seated behind it, a large one where it fits (#11249).
+    /// opens as a 20 m Ancient entrance through the wall, the box's ruin seated behind it, a large one where it fits (#11249);
+    /// version 65 joins nearby systems into networks of at most 20 within a region tile, nearest first: where their lowest
+    /// levels' boxes come within a kilometre at about one height, through limestone and under no lower valley, a trunk 4 to
+    /// 5 m across is carved between them, each system carving its half (#11260).
     /// </summary>
-    internal const uint CurrentVersion = 64;
+    internal const uint CurrentVersion = 65;
 
     private const string GenerationScope = "craftsurvive.terrain";
 
