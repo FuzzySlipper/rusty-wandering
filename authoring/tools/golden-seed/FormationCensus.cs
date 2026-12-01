@@ -80,7 +80,7 @@ internal static class FormationCensus
             systems = JsonNode.Parse(gz)!["systems"]!.AsArray();
         }
 
-        say("id\tstyle\tboxes\tbox\tlevel\ttable\tformations\tliveWater\tmistSump\teras\tchambers\tconduits\tkit");
+        say("id\tstyle\tboxes\tbox\tlevel\ttable\tformations\tliveWater\tfrozenWater\tmistSump\teras\tchambers\tconduits\tkit");
         List<string> summary = [];
         for (int style = 0; style < Styles.Length; style++)
         {
@@ -92,7 +92,7 @@ internal static class FormationCensus
                 (s["boxes"]!.AsArray().Count == 1 ? single : multi).Add(s["id"]!.GetValue<string>());
             }
 
-            List<(long Formations, long Water, long Mist, string[] Eras, long Chambers, long Conduits)> rows = [];
+            List<(long Formations, long Water, long Frozen, long Mist, string[] Eras, long Chambers, long Conduits)> rows = [];
             foreach (string id in Spread(single, perStyle / 2).Concat(Spread(multi, perStyle - (perStyle / 2))))
             {
                 if (recipe.Underground.System(id) is not PlannedUnderground.Placed placed) continue;
@@ -104,12 +104,14 @@ internal static class FormationCensus
                 string verdict = generated.Verdict.Reason;
                 string[] eras = Regex.Match(verdict, @"eras (\S+)") is { Success: true } e ? e.Groups[1].Value.Split('+') : [];
                 IReadOnlyList<WaterZone> zones = generated.Layout.WaterZones ?? [];
-                long water = zones.Where(z => z.Kind is WaterZoneKind.Lake or WaterZoneKind.Pool).Sum(z => (long)z.Cells.Count);
+                // Live water is still water that is not frozen (R11234-1): an ice box's frozen pools are ice, counted apart.
+                long water = zones.Where(z => z.Kind is WaterZoneKind.Lake or WaterZoneKind.Pool && !z.Frozen).Sum(z => (long)z.Cells.Count);
+                long frozen = zones.Where(z => z.Kind is WaterZoneKind.Lake or WaterZoneKind.Pool && z.Frozen).Sum(z => (long)z.Cells.Count);
                 long mist = zones.Where(z => z.Kind == WaterZoneKind.MistSump).Sum(z => (long)z.Cells.Count);
                 long formations = Count(verdict, "formations"), chambers = Count(verdict, "chambers"), conduits = Count(verdict, "conduits");
-                rows.Add((formations, water, mist, eras, chambers, conduits));
+                rows.Add((formations, water, frozen, mist, eras, chambers, conduits));
                 say(string.Join('\t', id, Styles[style], system.Boxes.Count, b, system.Boxes[b].GridY,
-                    settings.WaterTableTarget?.ToString("F1", CultureInfo.InvariantCulture) ?? "-", formations, water, mist, string.Join('+', eras), chambers, conduits,
+                    settings.WaterTableTarget?.ToString("F1", CultureInfo.InvariantCulture) ?? "-", formations, water, frozen, mist, string.Join('+', eras), chambers, conduits,
                     generated.Layout.Kit.Count));
             }
 
@@ -118,7 +120,7 @@ internal static class FormationCensus
                 .Select(era => (era, share: rows.Count(r => r.Eras.Contains(era)) / (double)rows.Count))
                 .Where(x => x.share > 0).Select(x => FormattableString.Invariant($"{x.era} {x.share:P0}")));
             summary.Add(FormattableString.Invariant(
-                $"{Styles[style]}: {rows.Count} boxes; formations {rows.Average(r => r.Formations):F0}; live water {rows.Average(r => r.Water):F0} m3 (boxes with any {rows.Count(r => r.Water > 0)}); mist sump {rows.Average(r => r.Mist):F0} m3; chambers {rows.Average(r => r.Chambers):F1}; conduits {rows.Average(r => r.Conduits):F0}; eras {rows.Average(r => r.Eras.Length):F1} a box: {mix}"));
+                $"{Styles[style]}: {rows.Count} boxes; formations {rows.Average(r => r.Formations):F0}; live water {rows.Average(r => r.Water):F0} m3 (boxes with any {rows.Count(r => r.Water > 0)}); frozen water {rows.Average(r => r.Frozen):F0} m3 (boxes with any {rows.Count(r => r.Frozen > 0)}); mist sump {rows.Average(r => r.Mist):F0} m3; chambers {rows.Average(r => r.Chambers):F1}; conduits {rows.Average(r => r.Conduits):F0}; eras {rows.Average(r => r.Eras.Length):F1} a box: {mix}"));
         }
 
         say("");
