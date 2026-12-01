@@ -216,6 +216,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         lamps = new LampLights(context.Engine, entities, player, frame);
         inventory = new InventoryModule(context.Engine, store, terrain.SaveIdentity, player, discovery, survival, ui, cues);
         dungeons = new DungeonModule(context.Engine, terrain, player, conditions, sky, ui);
+        // An assisted hold (craft.tower, craft.cave.resume) waits on the walking update: it says so while that rests (#11291).
+        dungeons.WalkingRests = WalkingRests;
         // The caves under the world hold their own animals (#10876): wildlife places them from what each cave offers.
         wildlife.CavesNear = dungeons.CaveSitesNear;
         // Their ruins' doorways are what a mender there seals (#11097).
@@ -447,6 +449,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         town.Present(update.Facts.HostElapsedSeconds);
         if (worldBuilt) feedback.SceneGain(town.OutdoorGain);
         bool watching = engine.CameraView.ReadSurface().Watching;
+        watched = watching;
         // The clock runs while someone watches and the game is not held under the menu (#9916).
         bool running = watching && !paused;
         if (!update.Facts.GameplayTimeSelected || (update.Facts.GameplayRate > 0) != running)
@@ -555,6 +558,20 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     /// <summary>How long the walking updates take (#10889), for the readout.</summary>
     private readonly UpdateTimes walkingUpdates = new();
+
+    /// <summary>Whether someone watched at the last update: the walking update rests while nobody does.</summary>
+    private bool watched = true;
+
+    /// <summary>
+    /// Why the walking update rests now, with the assisted command that lets it run, or null while it runs (#11291): a new world
+    /// opens on the map, and a hold set while it rests would otherwise wait in silence.
+    /// </summary>
+    private string? WalkingRests() =>
+        mapOpen ? "the map is open (craft.world.view close)"
+        : town.Open ? "a town is open"
+        : paused ? "the game is paused (craft.menu.pause off)"
+        : !watched ? "nobody is watching"
+        : null;
 
     /// <summary>The product's time in the Engine services <see cref="EngineClock"/> counts, as this walking update began (#10907).</summary>
     private long savesAtBegin;

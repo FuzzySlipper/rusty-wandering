@@ -93,7 +93,10 @@ internal sealed partial class DungeonModule
     }
 
     private string ResumeReadout() => string.Create(CultureInfo.InvariantCulture,
-        $"resume {resume!.Asked}: feet {resume.Feet.X:F2},{resume.Feet.Y:F2},{resume.Feet.Z:F2} heading {resume.HeadingDegrees:F0}; ready={resume.Placed} {(resume.Placed ? "" : "waiting: " + resume.Waiting)}; {SteerReadout()}");
+        $"resume {resume!.Asked}: feet {resume.Feet.X:F2},{resume.Feet.Y:F2},{resume.Feet.Z:F2} heading {resume.HeadingDegrees:F0}; ready={resume.Placed} {(resume.Placed ? "" : "waiting: " + resume.Waiting)}{(!resume.Placed && WalkingRests() is string rests ? $" (the walking update rests: {rests})" : "")}; {SteerReadout()}");
+
+    /// <summary>Why the walking update rests now, or null while it runs (#11291): the hold moves on only while it runs.</summary>
+    internal Func<string?> WalkingRests { get; set; } = () => null;
 
     /// <summary>
     /// Assisted (#11226): stands the player in any box of a held planned system, on the floor where its first route starts,
