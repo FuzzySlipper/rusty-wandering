@@ -81,7 +81,7 @@ internal sealed class CaveDressing : IDisposable
 
                 if (layout.WaterZones.Any(z => z.Kind is WaterZoneKind.Lake or WaterZoneKind.Pool))
                 {
-                    waterSurfaces = new CaveWaterSurfaces(engine);
+                    waterSurfaces = new CaveWaterSurfaces(engine, terrain.Ice);
                     foreach (MeshResourceCreateRequest request in waterSurfaces.Requests(layout.WaterZones, layout.Shape))
                     {
                         Add(request);
@@ -104,7 +104,7 @@ internal sealed class CaveDressing : IDisposable
                 {
                     // The wall overgrowth (#10096): drawn only; vent trunks collide where nothing else holds the static collision.
                     long grownStarted = Stopwatch.GetTimestamp();
-                    overgrowth = new DungeonOvergrowth(engine, terrain.Content, layout.Overgrowth, stoneShader, layout.Frozen);
+                    overgrowth = new DungeonOvergrowth(engine, terrain.Content, layout.Overgrowth, stoneShader, layout.Frozen ? terrain.Ice : null);
                     Readout = string.Create(CultureInfo.InvariantCulture,
                         $"{Readout} overgrowth={overgrowth.Count} ({overgrowth.Counts}; built {Stopwatch.GetElapsedTime(grownStarted).TotalMilliseconds:F0} ms)");
                 }

@@ -69,7 +69,8 @@ internal sealed class FarField : IDisposable
 
     /// <param name="walking">The walking session: the heightfield stands at the world's origin in its frame.</param>
     /// <param name="waters">The water owner: where its stage has frozen water or left a bed dry (#9878), the far field shows it.</param>
-    internal FarField(IEngineContext engine, ProductContent content, TerrainRecipe recipe, Func<SpatialSession> walking, Water.WaterModel waters)
+    /// <param name="ice">The ice's look (#11276): the far field's frozen water is its far material, which the look owns.</param>
+    internal FarField(IEngineContext engine, ProductContent content, TerrainRecipe recipe, Func<SpatialSession> walking, Water.WaterModel waters, Water.IceLook ice)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.walking = walking ?? throw new ArgumentNullException(nameof(walking));
@@ -78,13 +79,11 @@ internal sealed class FarField : IDisposable
         (sinkInner, sinkOuter) = FarGround.SinkBand(TerrainConstants.RequestedChunkRadius * TerrainConstants.ChunkEdgeLength);
         ground = new TerrainGroundMaterials(engine, content, TextureUnitMetres, GroundTextureSet.Walking);
         sampler = new Sampler(recipe, waters, (int)ground.Settings.TransitionCells);
-        Material? madeWater = null, madeIce = null;
+        Material? madeWater = null;
         RenderResource? madeShader = null;
         try
         {
             madeWater = engine.Graphics.CreateMaterial(new MaterialRequest(MapPalette.FarWater.Linear(), default, 1f, ColourSpace.White,
-                Vector3.Zero, 0f, false, MaterialAlphaMode.Opaque, 0f));
-            madeIce = engine.Graphics.CreateMaterial(new MaterialRequest(Water.WaterSurfaces.IceColour, default, Water.WaterSurfaces.IceRoughness, ColourSpace.White,
                 Vector3.Zero, 0f, false, MaterialAlphaMode.Opaque, 0f));
             madeShader = engine.Graphics.OpenResource(new RenderResourceRequest(CliffShaderPath)).Handle;
             // The rock layer's own map, tile and sharpness (FarGroundBlend's rock channel), sampled by the shader itself.
@@ -104,13 +103,12 @@ internal sealed class FarField : IDisposable
             sandstoneCliff = BeddedCliff(BlockId.BeddedSandstone);
             limestoneCliff = BeddedCliff(BlockId.BeddedLimestone);
             water = madeWater;
-            ice = madeIce;
+            this.ice = ice.Far;
             cliffShader = madeShader;
         }
         catch
         {
             madeWater?.Dispose();
-            madeIce?.Dispose();
             ground.Dispose();
             madeShader?.Dispose();
             throw;
@@ -191,7 +189,6 @@ internal sealed class FarField : IDisposable
     {
         Release();
         water.Dispose();
-        ice.Dispose();
         // The set disposes the cliff material it made; the shader goes after the material drawn through it.
         ground.Dispose();
         cliffShader.Dispose();

@@ -54,7 +54,10 @@ internal sealed class DungeonOvergrowth : IDisposable
     /// <summary>Wet leaves are a little less matte than the stone.</summary>
     private const float Roughness = 0.75f;
 
-    /// <summary>A frozen space's formations (#11234): the stone glazed with ice, paler and colder (linear), and smoother.</summary>
+    /// <summary>
+    /// A frozen space's formations in the matte look of #11234: the stone tinted paler and colder (linear), and smoother. The
+    /// ice's look (#11276) draws them as ice over the stone; this stays for its matte comparison.
+    /// </summary>
     private static readonly Color IceGlaze = new(0.8f, 0.9f, 1f, 1f);
     private const float IceGlazeRoughness = 0.4f;
 
@@ -66,7 +69,8 @@ internal sealed class DungeonOvergrowth : IDisposable
 
 
     private readonly IEngineContext engine;
-    private readonly bool frozen;
+    /// <summary>The ice's look when this is an ice system's frozen space (#11234): its formations are glazed with ice.</summary>
+    private readonly Water.IceLook? ice;
     private readonly RenderResource shader;
 
     /// <summary>Whether the stone shader is this owner's to release, or shared by the dungeon module (#10889: opened once, not for every cave).</summary>
@@ -79,10 +83,10 @@ internal sealed class DungeonOvergrowth : IDisposable
     private readonly List<(OvergrowthKind Kind, Transform Place)> placed = [];
 
     /// <remarks>Built over several <see cref="Advance"/> calls, a kind's mesh at a time (#10889); <see cref="Finish"/> builds the rest at once.</remarks>
-    /// <param name="frozen">An ice system's frozen space (#11234): its formations are glazed with ice.</param>
-    internal DungeonOvergrowth(IEngineContext engine, ProductContent content, IReadOnlyList<OvergrowthPlacement> placements, RenderResource? sharedShader = null, bool frozen = false)
+    /// <param name="ice">The ice's look in an ice system's frozen space (#11234, #11276): its formations are glazed with ice.</param>
+    internal DungeonOvergrowth(IEngineContext engine, ProductContent content, IReadOnlyList<OvergrowthPlacement> placements, RenderResource? sharedShader = null, Water.IceLook? ice = null)
     {
-        this.frozen = frozen;
+        this.ice = ice;
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(content);
         ownsShader = sharedShader is null;
@@ -123,7 +127,7 @@ internal sealed class DungeonOvergrowth : IDisposable
             (MeshResourceCreateRequest model, string[] parts) = Model(content, ModelPath(kind));
             float texels = kind is OvergrowthKind.VentGiant or OvergrowthKind.VentGiantCluster or OvergrowthKind.GroveHanger or OvergrowthKind.FunnelGiant or OvergrowthKind.RibbonArch or OvergrowthKind.RibbonArchWide or OvergrowthKind.VeilFan or OvergrowthKind.VeilFanGreat or OvergrowthKind.CushionGreat or OvergrowthKind.IvoryBulbGreat ? GiantTextureTexels : TextureTexels;
             bool glows = kind is OvergrowthKind.SteppeTuft or OvergrowthKind.SteppeTuftLarge or OvergrowthKind.SteppeSpire or OvergrowthKind.GroveHanger or OvergrowthKind.GroveHangerSmall;
-            bool glazed = frozen && OvergrowthPlacement.Formation(kind);
+            bool glazed = ice is not null && OvergrowthPlacement.Formation(kind);
             MeshMaterialBinding[] bindings = [.. parts.Select((texture, slot) => new MeshMaterialBinding((uint)slot, Material(texture, texels, glows ? Emission(texture) : null, Sways(kind), glazed)))];
             MeshResource mesh = World.EngineClock.Time(() => engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(model.Positions, model.Normals, model.Uvs, model.Colors,
                 model.Indices, model.Groups, bindings)));
@@ -307,7 +311,7 @@ internal sealed class DungeonOvergrowth : IDisposable
 
         DungeonKitLook.Look look = DungeonKitLook.Look.Default;
         Color white = new(1f, 1f, 1f, 1f);
-        Material material = World.EngineClock.Time(() => engine.Graphics.CreateMaterial(new MaterialRequest(glazed ? IceGlaze : white, texture, glazed ? IceGlazeRoughness : Roughness, white, emission is null ? Vector3.Zero : Vector3.One,
+        MaterialRequest request = new MaterialRequest(glazed ? IceGlaze : white, texture, glazed ? IceGlazeRoughness : Roughness, white, emission is null ? Vector3.Zero : Vector3.One,
             emission is null ? 0f : TipGlow, false)
         {
             EmissionMap = emission is null ? default(RenderResourceReference) : emission,
@@ -319,7 +323,9 @@ internal sealed class DungeonOvergrowth : IDisposable
                 : new MaterialShader(shader, new Vector4(texels, look.FacetStrength, look.FacetSteps, look.FacetCoherence),
                     new Vector4(look.CalmFrom, look.CalmFull, look.CalmMip, look.Calm), new Vector4(0f, 0f, 0f, MossStrength),
                     new Vector4(StainDepth, SideShare, LowestFacing, 0f), texture, default(RenderResourceReference)),
-        }));
+        };
+        // A glaze is the ice's (#11276): drawn as ice over this stone, or as this tint in the matte comparison.
+        Material material = glazed && ice is not null ? ice.Glaze(request, texels) : World.EngineClock.Time(() => engine.Graphics.CreateMaterial(request));
         materials.Add(material);
         return material;
     }
@@ -411,6 +417,7 @@ internal sealed class DungeonOvergrowth : IDisposable
         far.Clear();
         foreach (Material material in materials)
         {
+            ice?.Forget(material);
             material.Dispose();
         }
 

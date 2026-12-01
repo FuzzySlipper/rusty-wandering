@@ -36,10 +36,6 @@ internal sealed class WaterSurfaces : IDisposable
     /// <summary>While the player's own tile or one beside it is missing (a start, a teleport), an update may give it this much.</summary>
     private const double UrgentSampleBudgetMs = 24d;
 
-    /// <summary>The ice's look: a pale, cold blue (linear), matte, opaque; the far field's ice is the same (#9878).</summary>
-    internal static readonly Color IceColour = new(0.62f, 0.72f, 0.8f, 1);
-    internal const float IceRoughness = 0.45f;
-
     /// <summary>Two water tops closer than this (metres) draw the same.</summary>
     private const double TopResolution = 0.02;
 
@@ -52,7 +48,7 @@ internal sealed class WaterSurfaces : IDisposable
     private readonly List<Tile> retiring = [];
     private readonly HashSet<ulong> usedIds = [];
     private WaterVisualMaterial? visual;
-    private Material? iceMaterial;
+    private readonly IceLook ice;
     private readonly WaterFlowStudy flowStudy;
     private readonly StreamRibbons streams;
     /// <summary>Whether narrow streams are drawn as ribbons (#10191), or by the lattice alone for a comparison.</summary>
@@ -76,9 +72,11 @@ internal sealed class WaterSurfaces : IDisposable
     private sealed record Tile(ulong Id, MeshResource Mesh, Appearance Look, Vector3 Corner, int Quads, int IceQuads, Vector3[] IceVertices, Triangle[] IceTriangles,
         int RibbonQuads = 0, int CoveredCells = 0, int Strips = 0);
 
-    internal WaterSurfaces(IEngineContext engine, WorldFrame frame, WaterModel model)
+    /// <param name="ice">The ice's look (#11276), shared with the caves and the far field: frozen cells draw as its lake sheet.</param>
+    internal WaterSurfaces(IEngineContext engine, WorldFrame frame, WaterModel model, IceLook ice)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.ice = ice ?? throw new ArgumentNullException(nameof(ice));
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.model = model ?? throw new ArgumentNullException(nameof(model));
         flowStudy = new(engine, frame, model);
@@ -306,9 +304,7 @@ internal sealed class WaterSurfaces : IDisposable
         retiring.Clear();
         flowStudy.Dispose();
         visual?.Dispose();
-        iceMaterial?.Dispose();
         visual = null;
-        iceMaterial = null;
     }
 
     private static double Distance((long X, long Z) key, double x, double z)
@@ -496,9 +492,8 @@ internal sealed class WaterSurfaces : IDisposable
         Triangle[] iceTriangles = [];
         if (iceIndices.Count > 0)
         {
-            iceMaterial ??= engine.Graphics.CreateMaterial(new MaterialRequest(IceColour, default(RenderResourceReference), IceRoughness, white, Vector3.Zero, 0f, false));
             groups.Add(new(IceSlot, (uint)indices.Count, (uint)iceIndices.Count));
-            bindings.Add(new(IceSlot, iceMaterial));
+            bindings.Add(new(IceSlot, ice.LakeSheet));
             (iceVertices, iceTriangles) = Collision(positions, iceIndices);
         }
 

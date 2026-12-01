@@ -84,7 +84,8 @@ internal sealed class TerrainWorld : IDisposable
         crossings = new Places.CrossingMeshes(engine, frame, recipe.Crossings,
             (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + PlaceGroundTopFace);
         Water = new Water.WaterModel(recipe);
-        waterSurfaces = new Water.WaterSurfaces(engine, frame, Water);
+        Ice = new Water.IceLook(engine, frame);
+        waterSurfaces = new Water.WaterSurfaces(engine, frame, Water, Ice);
         edits = new TerrainEditService(engine, overlayStore, policy, streamer, presentation, ui.Publish,
             committed => Edited?.Invoke(committed),
             requested => GateDependents is { } gate ? [.. TreeFelling.Dependents(requested, recipe, MaterialAt), .. gate(requested)] : TreeFelling.Dependents(requested, recipe, MaterialAt),
@@ -168,6 +169,9 @@ internal sealed class TerrainWorld : IDisposable
 
     private readonly Water.WaterSurfaces waterSurfaces;
 
+    /// <summary>The ice's look (#11276): one family for the near water's ice, the far field's, a cave pool's and a formation's glaze.</summary>
+    internal Water.IceLook Ice { get; }
+
     /// <summary>The surface moss (#10044) the places and field stones grow, one style for all.</summary>
     internal SurfaceMoss Moss { get; }
 
@@ -217,6 +221,7 @@ internal sealed class TerrainWorld : IDisposable
     {
         waterSurfaces.Sea.Advance(seconds, gameHours, windChannel, flow, playerWorld.X, playerWorld.Z);
         waterSurfaces.FollowSea();
+        Ice.Follow();
     }
 
     /// <summary>How far the drawn waves stand over the water's rest level at a point now (#9902), given its sample.</summary>
@@ -418,7 +423,7 @@ internal sealed class TerrainWorld : IDisposable
             overlayStore.Restore();
             streamer.Synchronize(session, FixedResidencyCenter);
             presentation.Project(session);
-            farField = new FarField(engine, content, recipe, () => Session, Water) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres };
+            farField = new FarField(engine, content, recipe, () => Session, Water, Ice) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres };
             vegetationTiles = new VegetationTiles(engine, recipe, session, () => overlayStore.Overlay, lastCentre);
             vegetationTiles.Grow(presentation.ScatterKinds, (float)groundCoverMetres);
             treeTiles = new TreeTiles(engine, recipe, session, trees, MaterialAt, IsEdited, lastCentre);
@@ -473,6 +478,7 @@ internal sealed class TerrainWorld : IDisposable
         places.Dispose();
         crossings.Dispose();
         waterSurfaces.Dispose();
+        Ice.Dispose();
         study?.Dispose();
         waterStudy?.Dispose();
         presentation.Dispose();

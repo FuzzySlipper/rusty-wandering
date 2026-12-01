@@ -296,6 +296,9 @@ public sealed class CraftDebugModule : IDebugCommandModule
     [DebugCommand("craft.water.visual", Description = "Water appearance comparison: waves (the sea state's, #9902), flow (flat flowing water), velocity (red +X, green +Z, blue slow) or baseline (the Engine's water alone).")]
     public string WaterVisual(string mode) => terrain.WaterVisual(mode);
 
+    [DebugCommand("craft.water.ice", Description = "Ice look comparison (#11276): reflective (one ice for frozen lakes, cave pools and glazed formations, the default) or matte (#11234's pale opaque ice and tinted formations), switched in place; frost:<share> sets how much of a lake's ice is frosted (0..1).")]
+    public string WaterIce(string mode) => terrain.Ice.SetMode(mode);
+
     [DebugCommand("craft.water.ribbons", Description = "Assisted (#10191): draws narrow streams (under 4 m) as flow-aligned ribbons (on, the default) or by the 1 m lattice alone (off), for comparisons; the near water is built again.")]
     public string WaterRibbons(string state) => terrain.WaterRibbons(state switch
     {

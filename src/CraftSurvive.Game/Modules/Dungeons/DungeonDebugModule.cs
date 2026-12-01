@@ -46,6 +46,9 @@ public sealed class DungeonDebugModule : IDebugCommandModule
     [DebugCommand("craft.cave.resume", Description = "Assisted, for traversal diagnostics (#11226): along:<metres> resumes a walk that far along the laid way (craft.cave.plan way, or a landmark cave's), at:<x>,<y>,<z>,<heading> at a feet point facing a heading (degrees, 0 faces -z); the player is held there until its box is admitted and dressed and the chunks about it are resident, then placed and faced (ready=True); status reads it. Steering stops: craft.cave.steer in walks on.")]
     public string CaveResume(string spec) => dungeons.Resume(spec);
 
+    [DebugCommand("craft.cave.water", Description = "Assisted, for water and ice looks (#11276, #11277): list (the default) reads the dressed caves' lakes and pools - frozen or live, their surface and size, where they lie in the world; stand:<cave>:<zone>[:<share>] stands the player on a frozen one's ice at its edge, or at a live one's shore, facing across it, or that share of the way in (held as craft.cave.resume holds).")]
+    public string CaveWater(string spec) => dungeons.CaveWater(spec);
+
     [DebugCommand("craft.cave.why", Description = "Assisted, for traversal diagnostics (#11226): why a spot fails - here, along:<metres> or <x>,<y>,<z>,<heading> (feet, degrees) - the offline walker's expectation there (its move, standing cell, pitch, ledge) against the live controller (its climb rule from the expected stand and from the player, climbprobe along the heading and either side, a standing capsule, the collision floor and face, the static pieces), the disagreements, and a verdict: steering, model or shape.")]
     public string CaveWhy(string spec) => dungeons.Why(spec);
 
