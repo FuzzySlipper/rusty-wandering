@@ -536,6 +536,17 @@ internal static class TowerTiers
                 volume.Set(x, y, z, BlockId.Air);
                 volume.Set(bx, y, bz, BlockId.Stone);
             }
+
+            // Behind the shell, the way out to the column's face, where the underway meets it (#11260): sealed from the
+            // ground floor by the shell, so the tower is still entered only from its crown.
+            for (int cx2 = bx + dx, cz2 = bz + dz; cx2 >= 0 && cz2 >= 0 && cx2 < volume.SizeX && cz2 < volume.SizeZ; cx2 += dx, cz2 += dz)
+            {
+                if (dx == 0 && dz == 0) break;
+                for (int y = floor; y < floor + DoorHeight; y++)
+                {
+                    volume.Set(cx2, y, cz2, BlockId.Air);
+                }
+            }
         }
     }
 }

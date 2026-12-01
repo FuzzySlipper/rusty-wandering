@@ -206,11 +206,12 @@ internal sealed class CavePlacement
     /// A buried ancient tower's tier as a placement (#11254): axis-aligned, its corner the column's corner at the tier's floor,
     /// with no tendril. The site stands for the tier: its key is the tower's and the tier's, its place the column's middle.
     /// </summary>
-    internal static CavePlacement ForTower(TowerInterior tower, TowerTier tier)
+    /// <param name="tendrils">Passages the placement carries (an underway's, #11260); none for a tier.</param>
+    internal static CavePlacement ForTower(TowerInterior tower, TowerTier tier, IReadOnlyList<CaveTendril>? tendrils = null)
     {
         TowerBox box = new(tower, tier);
         PoiSite site = new(box.KeyX, box.KeyZ, PoiKind.CaveMouth, (long)Math.Floor(tower.CentreX), (long)Math.Floor(tower.CentreZ), (long)Math.Floor(tower.SummitY), 0, 0, 0);
-        return new CavePlacement(site, 1, 0, [], new Vector3((float)tower.OriginX, (float)tier.OriginY, (float)tower.OriginZ), tower: box);
+        return new CavePlacement(site, 1, 0, tendrils ?? [], new Vector3((float)tower.OriginX, (float)tier.OriginY, (float)tower.OriginZ), tower: box);
     }
 }
 
@@ -363,6 +364,7 @@ internal sealed class CaveUnderground
     private readonly Func<PlannedUnderground> plan;
     private readonly SharedCache<(long X, long Z), CavePlacement[]> nearChunk = new(NearChunkCacheLimit);
     private const int NearChunkCacheLimit = 16_384;
+    private volatile int keptRevision;
 
     // The caves admitted so far, swapped whole so a reader on any thread sees one consistent set.
     private volatile IReadOnlyDictionary<(long X, long Z), CaveInterior> admitted = new Dictionary<(long X, long Z), CaveInterior>();
@@ -392,6 +394,14 @@ internal sealed class CaveUnderground
     /// <summary>The ways underground reaching into one chunk column, kept.</summary>
     internal CavePlacement[] NearChunkColumn(long chunkX, long chunkZ)
     {
+        // An underway landing (#11260) adds passages to columns already kept: what was kept goes.
+        int revision = Plan.UnderwayRevision;
+        if (revision != keptRevision)
+        {
+            nearChunk.Clear();
+            keptRevision = revision;
+        }
+
         if (nearChunk.TryGetValue((chunkX, chunkZ), out CavePlacement[]? known))
         {
             return known;

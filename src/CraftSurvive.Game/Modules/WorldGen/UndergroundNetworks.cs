@@ -12,6 +12,12 @@ internal sealed record UndergroundTrunkEnd(string TrunkId, string OtherSystem, i
 {
     /// <summary>The trunk's path points' spacing along its main axis, as a tendril's.</summary>
     internal const float TrunkStepMetres = 2f;
+
+    /// <summary>Its port's radius on the box: a trunk's, or an underway's (#11260).</summary>
+    internal float Radius { get; init; } = UndergroundNetworks.TrunkPortRadius;
+
+    /// <summary>Its passage's section against a tendril's.</summary>
+    internal float Scale { get; init; } = UndergroundNetworks.TrunkPortRadius / CavePlacement.TendrilHalfHeight;
 }
 
 /// <summary>Why a pair of systems close enough to join did not (#11260), for the census.</summary>

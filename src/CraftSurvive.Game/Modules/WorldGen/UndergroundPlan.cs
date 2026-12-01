@@ -1574,6 +1574,9 @@ internal sealed class UndergroundPlanner
     internal UndergroundSystem? SystemAt(UndergroundSite site) =>
         networked.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => GatedAt(site) is UndergroundSystem system ? Network(site.TileX, site.TileZ).Apply(system) : null)).Value;
 
+    /// <summary>A site's system cut back against its neighbours only (no gates, no network): the cheapest whole system (#11260).</summary>
+    internal UndergroundSystem? CutSystemAt(UndergroundSite site) => Build(site).System;
+
     /// <summary>A site's system cut back and gated, before its network (#11249): what the networks are made from.</summary>
     private UndergroundSystem? GatedAt(UndergroundSite site) =>
         gated.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => Gated(Build(site).System))).Value;

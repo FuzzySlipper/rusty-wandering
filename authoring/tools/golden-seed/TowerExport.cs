@@ -18,7 +18,8 @@ internal static class TowerExport
     /// <summary>The section is sampled this often along its line, on the continent's smooth ground.</summary>
     private const double SectionStepMetres = 100;
 
-    internal static int Run(WorldMap map, Func<double, double, double> walkedGround, string output, Action<string> log)
+    /// <param name="plan">The game's underground plan (#11260): each tower's underway is planned as the walking session plans it.</param>
+    internal static int Run(WorldMap map, Func<double, double, double> walkedGround, string output, Action<string> log, PlannedUnderground? plan = null)
     {
         UndergroundPlanner underground = new(map, UndergroundPlan.Preset(PlannedUnderground.Level), walkedGround);
         IReadOnlyList<TowerInterior> towers = TowerInteriors.Plan(map, walkedGround);
@@ -38,7 +39,29 @@ internal static class TowerExport
                 + $"tiers {string.Join(", ", states.OrderBy(p => p.Key).Select(p => $"{p.Key.ToString().ToLowerInvariant()} {p.Value}"))}; lobbies {tower.Tiers.Count(t => t.Role == TowerTierRole.Lobby)}; "
                 + $"ways down: {stairLinks} stair, {shaftLinks} shaft, {dropLinks} drop; cheapest descent {walk.StairCrossings} stair, {walk.ShaftCrossings} shaft, {walk.Drops} drop; climbs back {(walk.ClimbsBack ? "yes" : "no")}; "
                 + $"gate {tower.Gate.Face}, {(tower.Gate.Sealed ? "sealed" : "open")}; natural boxes in the column {naturalInColumn}; walk {(walk.Passes(tower) ? "passes" : "FAILS")}"));
-            rows.Add(Tower(tower, walk, naturalInColumn, map));
+            JsonObject row = Tower(tower, walk, naturalInColumn, map);
+            // The tower's underway (#11260): where it comes out, how long it is, and whether it reaches a network.
+            if (plan?.Towers.FirstOrDefault(p => p.Tower.Crown.Index == tower.Crown.Index) is PlannedUnderground.PlacedTower placed)
+            {
+                long underwayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                TowerUnderway? way = plan.Underway(placed).Way;
+                double underwayMs = System.Diagnostics.Stopwatch.GetElapsedTime(underwayStarted).TotalMilliseconds;
+                row["underway"] = way is null ? null : new JsonObject
+                {
+                    ["system"] = way.SystemId, ["box"] = way.BoxIndex, ["face"] = way.Face.ToString(), ["toNetwork"] = way.ToNetwork,
+                    ["lengthMetres"] = way.LengthMetres,
+                    ["start"] = new JsonArray(Math.Round(way.Start.X), Math.Round(way.Start.Y), Math.Round(way.Start.Z)),
+                    ["exit"] = new JsonArray(Math.Round(way.Exit.X), Math.Round(way.Exit.Y), Math.Round(way.Exit.Z)),
+                    ["approach"] = new JsonArray(Math.Round(way.Approach.X), Math.Round(way.Approach.Y), Math.Round(way.Approach.Z)),
+                    ["port"] = new JsonArray(Math.Round(way.Port.X), Math.Round(way.Port.Y), Math.Round(way.Port.Z)),
+                    ["planMs"] = Math.Round(underwayMs),
+                };
+                log(way is null
+                    ? $"  {tower.Id} underway: none within {TowerUnderways.ReachMetres / 1000:F0} km under cover ({underwayMs:F0} ms)"
+                    : string.Create(CultureInfo.InvariantCulture, $"  {tower.Id} underway: {way.LengthMetres / 1000:F1} km to {way.SystemId} box {way.BoxIndex} ({(way.ToNetwork ? "networked" : "on its own")}), from {way.Start.Y:F0} m to {way.Port.Y:F0} m ({underwayMs:F0} ms)"));
+            }
+
+            rows.Add(row);
         }
 
         Directory.CreateDirectory(output);
