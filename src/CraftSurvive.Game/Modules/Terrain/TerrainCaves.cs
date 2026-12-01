@@ -31,6 +31,9 @@ internal sealed class TerrainCaves
     /// <summary>Under a share of this much of the way down the player's own storey is not kept (it is buried rock).</summary>
     private const double StoreyBelow = 0.25d;
 
+    /// <summary>How far above or below a tendril's bounds the feet still count as in its reach (a standing body's step).</summary>
+    private const long TendrilReachUpDown = 2;
+
     private readonly TerrainRecipe recipe;
     private readonly Dictionary<(long X, long Z), (CavePlacement Cave, HashSet<TerrainChunkAddress> Shell)> admitted = [];
     private readonly Dictionary<(long X, long Z), HashSet<TerrainChunkAddress>> tendrils = [];
@@ -98,8 +101,7 @@ internal sealed class TerrainCaves
         {
             bool inBox = feet.X >= cave.BoxMinimum.X && feet.X <= cave.BoxMaximum.X && feet.Z >= cave.BoxMinimum.Z && feet.Z <= cave.BoxMaximum.Z
                 && feet.Y >= cave.BoxMinimum.Y - 2 && feet.Y <= cave.BoxMaximum.Y + 2;
-            bool inTendril = feet.X >= cave.TendrilMinimum.X && feet.X <= cave.TendrilMaximum.X && feet.Z >= cave.TendrilMinimum.Z
-                && feet.Z <= cave.TendrilMaximum.Z && feet.Y >= cave.TendrilMinimum.Y - 2 && feet.Y <= cave.TendrilMaximum.Y + 2;
+            bool inTendril = cave.InTendrilReach(feet.X, feet.Y, feet.Z, 0, TendrilReachUpDown);
             if (inBox || inTendril)
             {
                 Within = cave;
@@ -185,15 +187,20 @@ internal sealed class TerrainCaves
             return known;
         }
 
+        // Each tendril within its own bounds (#11260): a long underway's pieces on a slant span kilometres together, so their
+        // union's every voxel would never be read through on the update.
         HashSet<TerrainChunkAddress> open = [];
-        (long X, long Y, long Z) min = cave.TendrilMinimum, max = cave.TendrilMaximum;
-        for (long x = min.X; x <= max.X; x++)
-        for (long y = min.Y; y <= max.Y; y++)
-        for (long z = min.Z; z <= max.Z; z++)
+        foreach (CaveTendril tendril in cave.Tendrils)
         {
-            if (cave.TendrilOpen(new System.Numerics.Vector3(x + 0.5f, y + 0.5f, z + 0.5f)) > 0f)
+            (long X, long Y, long Z) min = tendril.Minimum, max = tendril.Maximum;
+            for (long x = min.X; x <= max.X; x++)
+            for (long y = min.Y; y <= max.Y; y++)
+            for (long z = min.Z; z <= max.Z; z++)
             {
-                open.Add(new VoxelAddress(x, y, z).Chunk);
+                if (tendril.Open(new System.Numerics.Vector3(x + 0.5f, y + 0.5f, z + 0.5f)) > 0f)
+                {
+                    open.Add(new VoxelAddress(x, y, z).Chunk);
+                }
             }
         }
 

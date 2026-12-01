@@ -12,12 +12,18 @@ internal sealed record UndergroundTrunkEnd(string TrunkId, string OtherSystem, i
 {
     /// <summary>The trunk's path points' spacing along its main axis, as a tendril's.</summary>
     internal const float TrunkStepMetres = 2f;
+
+    /// <summary>Its port's radius on the box: a trunk's, or an underway's (#11260).</summary>
+    internal float Radius { get; init; } = UndergroundNetworks.TrunkPortRadius;
+
+    /// <summary>Its passage's section against a tendril's.</summary>
+    internal float Scale { get; init; } = UndergroundNetworks.TrunkPortRadius / CavePlacement.TendrilHalfHeight;
 }
 
 /// <summary>Why a pair of systems close enough to join did not (#11260), for the census.</summary>
 internal enum UndergroundJoinRefusal : byte
 {
-    /// <summary>Their lowest levels lie more than a box's height apart.</summary>
+    /// <summary>Their lowest levels lie more than <see cref="UndergroundNetworks.MostLevelsApart"/> boxes' height apart.</summary>
     Level,
 
     /// <summary>The trunk between them would climb or fall too steeply to walk.</summary>
@@ -59,6 +65,9 @@ internal static class UndergroundNetworks
     internal const double JoinMetres = 1_000;
     internal const int MostSystems = 20;
 
+    /// <summary>How many box heights apart two systems' lowest levels may lie and still join (Patch, 2026-12-01: two).</summary>
+    internal const int MostLevelsApart = 2;
+
     /// <summary>A trunk's port: this far above its box's floor, and its radius (a passage 4 to 5 m across).</summary>
     internal const float TrunkPortHeight = 12f, TrunkPortRadius = 2.2f;
 
@@ -89,7 +98,7 @@ internal static class UndergroundNetworks
         for (int b = a + 1; b < ordered.Length; b++)
         {
             if (Nearest(ordered[a], ordered[b], a, b) is not Candidate c) continue;
-            if (Math.Abs(c.BoxA.OriginY - c.BoxB.OriginY) > c.BoxA.ChunksY * 16)
+            if (Math.Abs(c.BoxA.OriginY - c.BoxB.OriginY) > MostLevelsApart * c.BoxA.ChunksY * 16)
             {
                 refused[UndergroundJoinRefusal.Level]++;
                 continue;

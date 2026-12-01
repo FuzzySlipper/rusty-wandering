@@ -258,8 +258,7 @@ internal sealed partial class DungeonModule
     {
         double Outside(double value, long minimum, long maximum) => value < minimum ? minimum - value : value > maximum + 1 ? value - maximum - 1 : 0d;
         double box = Math.Max(Outside(at.X, cave.BoxMinimum.X, cave.BoxMaximum.X), Outside(at.Z, cave.BoxMinimum.Z, cave.BoxMaximum.Z));
-        double tendril = Math.Max(Outside(at.X, cave.TendrilMinimum.X, cave.TendrilMaximum.X), Outside(at.Z, cave.TendrilMinimum.Z, cave.TendrilMaximum.Z));
-        return Math.Min(box, tendril);
+        return Math.Min(box, cave.TendrilOutside(at.X, at.Z));
     }
 
     /// <summary>

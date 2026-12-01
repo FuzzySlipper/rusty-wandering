@@ -98,7 +98,7 @@ internal static class PlannedCaveSettings
         {
             UndergroundTrunkEnd t = system.Trunks[i];
             UndergroundBox box = system.Boxes[t.BoxIndex];
-            ports[t.BoxIndex].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)t.Face, t.PortU, t.PortV, UndergroundNetworks.TrunkPortRadius, box.WaterTableLocalY,
+            ports[t.BoxIndex].Add(new KarstCave.BoundaryPort((KarstCave.BoxFace)t.Face, t.PortU, t.PortV, t.Radius, box.WaterTableLocalY,
                 box.BoxSeed ^ (ulong)(0xC0 + i), TrunkLabel(i)));
         }
 

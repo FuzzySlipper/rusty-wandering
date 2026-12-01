@@ -28,8 +28,6 @@ internal static class PlannedCaves
 
     private const float Step = 2f;
 
-    /// <summary>A trunk's passage against a tendril's section (#11260).</summary>
-    private const float TrunkTendrilScale = UndergroundPlanner.TrunkHalfHeight / CavePlacement.TendrilHalfHeight;
 
     /// <summary>A monumental entrance's passage through the wall (#11249): its opening's size against a tendril's.</summary>
     private const float GateTendrilScale = UndergroundPlanner.PlannedGateRadius / CavePlacement.TendrilHalfHeight;
@@ -60,7 +58,7 @@ internal static class PlannedCaves
                 UndergroundTrunkEnd trunk = system.Trunks[t];
                 if (trunk.BoxIndex != box.Index) continue;
                 (int nx, int nz) = Outward(trunk.Face);
-                tendrils.Add(new CaveTendril([.. trunk.HalfPath], nx, nz, CavePlacement.Mix(salt ^ (0x7700UL + (ulong)t)), TrunkTendrilScale));
+                tendrils.Add(new CaveTendril([.. trunk.HalfPath], nx, nz, CavePlacement.Mix(salt ^ (0x7700UL + (ulong)t)), trunk.Scale));
             }
 
             placements.Add(CavePlacement.ForPlanned(planned, tendrils));

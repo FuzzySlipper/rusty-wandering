@@ -104,7 +104,7 @@ if (command == "towers")
     WorldMap towerMap = WorldMapGenerator.Generate(towerConfiguration);
     MapRegions.For(towerMap).Capacity = RegionTilesKept;
     TerrainRecipe towerRecipe = towerConfiguration.CreateRecipe(EngineTerrainDraws.Shared, towerMap);
-    return TowerExport.Run(towerMap, (x, z) => towerRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), output, Console.WriteLine);
+    return TowerExport.Run(towerMap, (x, z) => towerRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), output, Console.WriteLine, towerRecipe.Underground);
 }
 
 if (command == "relief")
@@ -178,6 +178,28 @@ if (command == "live-golden")
     ulong live = TerrainGenerationFingerprint.Compute(liveConfiguration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(liveConfiguration)),
         TerrainGenerationFingerprint.Startup);
     Console.WriteLine(FormattableString.Invariant($"[{TerrainGeneratorContract.CurrentVersion}] = 0x{live:x16}UL,"));
+    return 0;
+}
+
+if (command == "network-cost")
+{
+    // What a region tile's networks cost on a fresh plan (#11260): the first system there, then its tile's network, cold.
+    JsonObject costConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration costConfiguration = new(costConfig["seed"]!.GetValue<ulong>(), costConfig["size"]!.GetValue<int>());
+    TerrainRecipe costRecipe = costConfiguration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(costConfiguration));
+    int ctx = int.Parse(args[1], CultureInfo.InvariantCulture), ctz = int.Parse(args[2], CultureInfo.InvariantCulture);
+    UndergroundPlanner costPlanner = costRecipe.Underground.Planner;
+    UndergroundSite first = costPlanner.Skeleton(ctx, ctz).Sites[0];
+    var single = System.Diagnostics.Stopwatch.StartNew();
+    _ = UndergroundPlan.BuildSite(first, costRecipe.Map, FrontierBound.For(costRecipe.Map), (x, z) => costRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), costPlanner.Coarseness,
+        costRecipe.Regions?.Canyons);
+    Console.WriteLine(FormattableString.Invariant($"one system cold {single.Elapsed.TotalMilliseconds:F0} ms"));
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var tile = costPlanner.Network(ctx, ctz);
+    Console.WriteLine(FormattableString.Invariant($"tile {ctx}:{ctz}: {costPlanner.Skeleton(ctx, ctz).Sites.Count} sites; network cold {watch.Elapsed.TotalMilliseconds:F0} ms (its own {tile.Milliseconds:F0} ms)"));
+    watch.Restart();
+    _ = costPlanner.SystemAt(first);
+    Console.WriteLine(FormattableString.Invariant($"then a system there {watch.Elapsed.TotalMilliseconds:F0} ms"));
     return 0;
 }
 

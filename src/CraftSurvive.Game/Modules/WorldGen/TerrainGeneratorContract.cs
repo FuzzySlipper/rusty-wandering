@@ -132,9 +132,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// levels' boxes come within a kilometre at about one height, through limestone and under no lower valley, a trunk 4 to
     /// 5 m across is carved between them, each system carving its half (#11260);
     /// version 66 gives a ruin canyon whose gate no cliff mouth takes a monumental passage, the opening's size, from its wall to
-    /// the nearest cave box within 500 m (#11249).
+    /// the nearest cave box within 500 m (#11249);
+    /// version 67 joins systems whose lowest levels lie up to two boxes' height apart, and runs an underway from an ancient
+    /// tower's buried gate to a cave system ahead of it under cover, a passage the trunks' size carved from the gate's corridor
+    /// to a port on the system's lowest level (#11260).
     /// </summary>
-    internal const uint CurrentVersion = 66;
+    internal const uint CurrentVersion = 67;
 
     private const string GenerationScope = "craftsurvive.terrain";
 
