@@ -392,7 +392,10 @@ internal static class UndergroundPlan
     private const float MaxResurgenceTendrilMetres = 240f;
 
     /// <summary>How far any mouth's tendril runs from its box at most (a resurgence's), in metres.</summary>
-    internal const float LongestTendrilMetres = MaxResurgenceTendrilMetres > UndergroundNetworks.LongestHalfMetres ? MaxResurgenceTendrilMetres : UndergroundNetworks.LongestHalfMetres;
+    internal const float LongestTendrilMetres = GatePassageMostMetres;
+
+    /// <summary>The longest a ruin canyon gate's passage runs (#11249): its reach, and the wall's run to the opening.</summary>
+    private const float GatePassageMostMetres = (float)CanyonGates.PassageReachMetres + 200f;
     private const float TendrilStepMetres = 2f;
     /// <summary>A tendril this short through ground this steep is a cliff: the box face opens directly.</summary>
     private const float CliffTendrilMetres = 8f;
@@ -735,6 +738,49 @@ internal static class UndergroundPlan
             ReachesBaseLevel = system.ReachesBaseLevel && boxes.Any(b => b.GridY == 0),
             CutForOverlap = true,
         };
+    }
+
+    /// <summary>
+    /// A ruin canyon gate's passage from a box (#11249): a port on the face toward the gate, as high as its opening clears the
+    /// canyon's floor; straight toward the gate until the ground falls below the opening's floor, which is where it comes out
+    /// in the wall; covered all the way until the wall. Null where the box stands too low, or the ground opens too soon or never.
+    /// </summary>
+    internal static UndergroundMouth? GatePassage(CanyonGate gate, UndergroundBox box, Func<double, double, double> ground)
+    {
+        float radius = UndergroundPlanner.PlannedGateRadius, sx = box.ChunksX * 16f, sy = box.ChunksY * 16f, sz = box.ChunksZ * 16f;
+        double cx = box.OriginX + (sx * 0.5), cz = box.OriginZ + (sz * 0.5);
+        bool alongX = Math.Abs(gate.X - cx) >= Math.Abs(gate.Z - cz);
+        int nx = alongX ? Math.Sign(gate.X - cx) : 0, nz = alongX ? 0 : Math.Sign(gate.Z - cz);
+        if (nx == 0 && nz == 0) return null;
+        UndergroundFace face = nx > 0 ? UndergroundFace.PosX : nx < 0 ? UndergroundFace.NegX : nz > 0 ? UndergroundFace.PosZ : UndergroundFace.NegZ;
+        float u = (float)Math.Round(alongX ? Math.Clamp(gate.Z - box.OriginZ, PortHorizontalMarginMetres + radius, sz - PortHorizontalMarginMetres - radius)
+            : Math.Clamp(gate.X - box.OriginX, PortHorizontalMarginMetres + radius, sx - PortHorizontalMarginMetres - radius), 1);
+        float least = radius + 2f, most = sy - radius - 2f;
+        float v = MathF.Round(Math.Clamp((float)(gate.Floor + radius + 1 - box.OriginY), least, most), 1);
+        float portY = (float)box.OriginY + v;
+        if (portY - radius < gate.Floor) return null;
+        double fx = nx > 0 ? box.OriginX + sx : nx < 0 ? box.OriginX : box.OriginX + u;
+        double fz = nz > 0 ? box.OriginZ + sz : nz < 0 ? box.OriginZ : box.OriginZ + u;
+        double run = Math.Sqrt(((gate.X - fx) * (gate.X - fx)) + ((gate.Z - fz) * (gate.Z - fz)));
+        if (run < 1) return null;
+        double ux = (gate.X - fx) / run, uz = (gate.Z - fz) / run;
+        double reach = GatePassageMostMetres;
+        for (double t = 0; t <= reach; t += TendrilStepMetres)
+        {
+            double x = fx + (ux * t), z = fz + (uz * t), g = ground(x, z);
+            if (g < portY - radius)
+            {
+                // Out in the wall: it needs the rock it came through, a passage too short for its own wall is no passage.
+                if (t < radius) return null;
+                return new UndergroundMouth(box.Index, face, u, v, portY, Math.Round(x, 1), Math.Round(g, 1), Math.Round(z, 1), MathF.Round((float)t, 1),
+                    MathF.Round((float)SlopeAt(ground, x, z), 2), box.GridY, UndergroundMouthKind.Cliff) { Canyon = gate.Canyon, Monumental = true };
+            }
+
+            // Short of the wall, the passage keeps its cover; the wall's last few metres fall away to the opening.
+            if (g < portY + radius + FaceCoverMetres && ground(x + (ux * radius * 3), z + (uz * radius * 3)) >= portY - radius) return null;
+        }
+
+        return null;
     }
 
     /// <summary>The farthest a system's boxes can lie from its anchor: its whole box budget in a line, plus the gap kept.</summary>
@@ -1590,11 +1636,25 @@ internal sealed class UndergroundPlanner
     /// </summary>
     private UndergroundSystem? Gated(UndergroundSystem? system)
     {
-        if (system is null || gates is null || !system.Mouths.Any(m => m.Canyon >= 0)) return system;
+        if (system is null || gates is null) return system;
         IReadOnlyList<CanyonGate> all = gates.Value;
-        UndergroundMouth[] mouths = [.. system.Mouths];
+        double near = CanyonGates.PassageReachMetres + UndergroundPlan.ReachMetres(Coarseness);
+        int[] ruinNear = [.. Enumerable.Range(0, all.Count).Where(g => all[g].Source == CanyonSource.Ruin
+            && Math.Abs(all[g].X - system.AnchorX) <= near && Math.Abs(all[g].Z - system.AnchorZ) <= near)];
+        if (!system.Mouths.Any(m => m.Canyon >= 0) && ruinNear.Length == 0) return system;
+        List<UndergroundMouth> mouths = [.. system.Mouths];
         bool changed = false;
-        for (int i = 0; i < mouths.Length; i++)
+        // A ruin canyon's gate with no cliff mouth to take it reaches the nearest box within reach by a passage (#11249).
+        foreach (int g in ruinNear)
+        {
+            if (Winner(g) is null && Passage(g) is (string id, UndergroundMouth passage) && id == system.Id)
+            {
+                mouths.Add(passage);
+                changed = true;
+            }
+        }
+
+        for (int i = 0; i < system.Mouths.Count; i++)
         {
             UndergroundMouth m = mouths[i];
             if (m.Canyon < 0) continue;
@@ -1611,8 +1671,41 @@ internal sealed class UndergroundPlanner
             }
         }
 
-        return changed ? system with { Mouths = mouths } : system;
+        return changed ? system with { Mouths = [.. mouths] } : system;
     }
+
+    /// <summary>
+    /// A ruin canyon gate's passage (#11249; Patch 2026-12-01, "3 both"), where no cliff mouth takes the gate: from a port on
+    /// the nearest box within <see cref="CanyonGates.PassageReachMetres"/> (any level whose opening clears the canyon's floor),
+    /// straight toward the gate to where it comes out in the wall, kept under cover until the wall. The mouth is monumental:
+    /// the opening's size all the way, the box's ruin seated behind its port. Null where no box can be reached so.
+    /// </summary>
+    private (string SystemId, UndergroundMouth Mouth)? Passage(int gateIndex) =>
+        passages.GetOrAdd(gateIndex, g => new Lazy<(string, UndergroundMouth)?>(() =>
+        {
+            CanyonGate gate = gates!.Value[g];
+            List<(double Gap, UndergroundSystem System, UndergroundBox Box)> boxes = [];
+            foreach (UndergroundSite site in SitesNear(gate.X, gate.Z, CanyonGates.PassageReachMetres + UndergroundPlan.ReachMetres(Coarseness)).OrderBy(s => s.Id, StringComparer.Ordinal))
+            {
+                if (Build(site).System is not UndergroundSystem other) continue;
+                foreach (UndergroundBox b in other.Boxes)
+                {
+                    double dx = Math.Max(0, Math.Max(b.OriginX - gate.X, gate.X - (b.OriginX + (b.ChunksX * 16))));
+                    double dz = Math.Max(0, Math.Max(b.OriginZ - gate.Z, gate.Z - (b.OriginZ + (b.ChunksZ * 16))));
+                    double gap = Math.Sqrt((dx * dx) + (dz * dz));
+                    if (gap > 0 && gap <= CanyonGates.PassageReachMetres) boxes.Add((gap, other, b));
+                }
+            }
+
+            foreach ((double _, UndergroundSystem other, UndergroundBox box) in boxes.OrderBy(b => b.Gap).ThenBy(b => b.System.Id, StringComparer.Ordinal).ThenBy(b => b.Box.Index))
+            {
+                if (UndergroundPlan.GatePassage(gate, box, ground) is UndergroundMouth mouth) return (other.Id, mouth);
+            }
+
+            return null;
+        })).Value;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<(string, UndergroundMouth)?>> passages = new();
 
     /// <summary>Which system's cliff mouth on a gate's canyon comes out nearest it, within reach; ties go to the lower id and index.</summary>
     private (string SystemId, int Mouth)? Winner(int gateIndex) =>

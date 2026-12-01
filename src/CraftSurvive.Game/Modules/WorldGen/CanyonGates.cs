@@ -7,7 +7,7 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// at that stretch's deepest. The cave system whose cliff mouth comes out nearest a gate point takes it
 /// (<see cref="UndergroundPlanner"/>).
 /// </summary>
-internal sealed record CanyonGate(int Canyon, CanyonSource Source, double X, double Z, double Depth);
+internal sealed record CanyonGate(int Canyon, CanyonSource Source, double X, double Z, double Depth, double Floor = 0);
 
 internal static class CanyonGates
 {
@@ -20,6 +20,12 @@ internal static class CanyonGates
     /// <summary>How far from a gate point a cliff mouth may come out and still take it.</summary>
     internal const double ReachMetres = 1_500;
 
+    /// <summary>
+    /// How far a ruin canyon's gate reaches for a cave system with no cliff mouth on its wall (Patch, 2026-12-01: "3 both"): a
+    /// passage of the opening's size is cut from the wall to the nearest box this near.
+    /// </summary>
+    internal const double PassageReachMetres = 500;
+
     /// <summary>Every canyon's gate points, ruin canyons first, in canyon order.</summary>
     internal static IReadOnlyList<CanyonGate> Of(MapCanyons canyons)
     {
@@ -31,7 +37,7 @@ internal static class CanyonGates
             if (canyon.Source == CanyonSource.Ruin)
             {
                 CanyonPoint deepest = canyon.Points.MaxBy(p => p.Depth);
-                if (deepest.Depth > 0) gates.Add(new CanyonGate(c, canyon.Source, deepest.X, deepest.Z, deepest.Depth));
+                if (deepest.Depth > 0) gates.Add(new CanyonGate(c, canyon.Source, deepest.X, deepest.Z, deepest.Depth, deepest.Floor));
                 continue;
             }
 
@@ -44,7 +50,7 @@ internal static class CanyonGates
                 if (i > 0) along += Math.Sqrt(Square(p.X - canyon.Points[i - 1].X) + Square(p.Z - canyon.Points[i - 1].Z));
                 if (along > stretchEnd)
                 {
-                    if (best is CanyonPoint chosen) gates.Add(new CanyonGate(c, canyon.Source, chosen.X, chosen.Z, chosen.Depth));
+                    if (best is CanyonPoint chosen) gates.Add(new CanyonGate(c, canyon.Source, chosen.X, chosen.Z, chosen.Depth, chosen.Floor));
                     best = null;
                     stretchEnd += NaturalStretchMetres;
                 }
@@ -52,7 +58,7 @@ internal static class CanyonGates
                 if (p.Rock == RockKind.Limestone && p.Depth >= LeastNaturalDepthMetres && (best is not CanyonPoint known || p.Depth > known.Depth)) best = p;
             }
 
-            if (best is CanyonPoint last) gates.Add(new CanyonGate(c, canyon.Source, last.X, last.Z, last.Depth));
+            if (best is CanyonPoint last) gates.Add(new CanyonGate(c, canyon.Source, last.X, last.Z, last.Depth, last.Floor));
         }
 
         return gates;
