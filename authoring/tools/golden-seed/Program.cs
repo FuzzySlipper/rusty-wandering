@@ -23,7 +23,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave-water [--out DIR] [--workers N] [--every N]
-//   dotnet run --project authoring/tools/golden-seed -c Release -- cover [boxes] [--start ROW] [--into METRES] [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- cover [boxes] [--start ROW] [--into METRES] [--trench METRES] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N] [--tiles X:Z,X:Z]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
@@ -172,7 +172,7 @@ if (command == "cover")
     TerrainRecipe coverRecipe = coverConfiguration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(coverConfiguration));
     return CoverCensus.Run(coverRecipe, Path.Combine(output, "underground", "fine", "summary.json.gz"), args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 8,
         int.Parse(options.GetValueOrDefault("start", "0"), CultureInfo.InvariantCulture), double.Parse(options.GetValueOrDefault("into", "0"), CultureInfo.InvariantCulture),
-        Console.WriteLine);
+        Console.WriteLine, double.Parse(options.GetValueOrDefault("trench", "0"), CultureInfo.InvariantCulture));
 }
 
 if (command == "influences")
@@ -310,7 +310,9 @@ if (command == "check")
     bool relief = ReliefExport.CheckEncoding(Console.WriteLine);
     // Every sink the drainage keeps leads into a cave (#11330 R11330-1).
     bool sinks = SinkChecks.Check(Console.WriteLine);
-    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths && relief && sinks ? 0 : 1;
+    // The caves' drawn beds are the world's strata (#11332 R11332-1).
+    bool beds = CoverCensus.CheckBeds(repo, Console.WriteLine);
+    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths && relief && sinks && beds ? 0 : 1;
 }
 
 if (command == "column")

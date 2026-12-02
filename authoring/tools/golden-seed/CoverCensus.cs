@@ -18,12 +18,19 @@ namespace GoldenSeed;
 /// </summary>
 internal static class CoverCensus
 {
+    /// <summary>A test trench's width (its Gaussian's scale), metres.</summary>
+    private const double TrenchWidthMetres = 12;
+
     /// <summary>The coarse probe that finds boxes the ground comes low over, metres apart.</summary>
     private const int ProbeMetres = 8;
 
 
     /// <param name="intoBox">A box is taken where its ceiling comes at least this far down into it somewhere (metres; 0 for anywhere).</param>
-    internal static int Run(TerrainRecipe recipe, string summaryFile, int boxes, int start, double intoBox, Action<string> say)
+    /// <param name="trench">
+    /// A test (#11332 R11332-2): metres of a valley cut across each box's middle (along x, a Gaussian 12 m wide), lowered from the
+    /// walked ground under it, so the seal has real air to cut in the blind box; 0 reads the world's own ground.
+    /// </param>
+    internal static int Run(TerrainRecipe recipe, string summaryFile, int boxes, int start, double intoBox, Action<string> say, double trench = 0)
     {
         JsonArray systems;
         using (GZipStream gz = new(File.OpenRead(summaryFile), CompressionMode.Decompress))
@@ -31,7 +38,7 @@ internal static class CoverCensus
             systems = JsonNode.Parse(gz)!["systems"]!.AsArray();
         }
 
-        Func<double, double, double> ground = recipe.Underground.Ground;
+        Func<double, double, double> world = recipe.Underground.Ground;
         say("id\tbox\tstyle\tlowestCeiling\tvariant\tair\tsealCut\tcutShare\toverburdenMs\tgenerateMs\tformations\tchambers\tconduits\twalkerFound\twalkerLegs\teras");
         int taken = 0, scanned = 0, boxesScanned = 0;
         // Systems in the summary's order, which is tile by tile, from a start row: neighbours share their region tiles.
@@ -46,6 +53,9 @@ internal static class CoverCensus
             if (++scanned % 20 == 0) Console.Error.WriteLine($"scanned {scanned} systems, {taken} boxes taken");
             foreach (UndergroundBox box in system.Boxes)
             {
+                double middleZ = box.OriginZ + (box.ChunksZ * 8.0);
+                Func<double, double, double> ground = trench <= 0 ? world
+                    : (x, z) => world(x, z) - (trench * Math.Exp(-((z - middleZ) / TrenchWidthMetres) * ((z - middleZ) / TrenchWidthMetres)));
                 boxesScanned++;
                 if (taken >= boxes || !LowOver(box, ground, intoBox)) continue;
                 taken++;
@@ -107,6 +117,29 @@ internal static class CoverCensus
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// The cave shader's world beds (#11332 R11332-1) are the generator's: cave-rock-detail.wgsl's formation, beds, salt and split
+    /// against CanyonStrata's and the limestone's bed thickness, and a box's partings at the strata's boundaries and their splits.
+    /// </summary>
+    internal static bool CheckBeds(string repo, Action<string> log)
+    {
+        string wgsl = File.ReadAllText(Path.Combine(repo, "content", "game", "shaders", "cave-rock-detail.wgsl"));
+        double Constant(string name) => double.Parse(Regex.Match(wgsl, $@"const {name}: (?:f32|i32) = ([-0-9.e]+);").Groups[1].Value, CultureInfo.InvariantCulture);
+        bool ok = Constant("FORMATION_METRES") == CanyonStrata.FormationMetres && Constant("FORMATION_BEDS") == CanyonStrata.BedsPerFormation
+            && Constant("STRATA_SALT") == CanyonStrata.Salt && Constant("SPLIT_METRES") == RockKinds.Of(RockKind.Limestone).BedMetres;
+        // A box's partings include every strata boundary within it.
+        const double originY = 300;
+        float[] partings = PlannedCaveSettings.Partings(originY, 64f);
+        foreach (CanyonStrata.Bed bed in CanyonStrata.Formation(CanyonStrata.FormationAt(originY)).Concat(CanyonStrata.Formation(CanyonStrata.FormationAt(originY) + 1)))
+        {
+            double at = bed.Bottom - originY;
+            if (at > 0 && at < 64 && !partings.Any(p => Math.Abs(p - at) < 1e-3)) ok = false;
+        }
+
+        log(ok ? "ok: the cave shader's world beds are CanyonStrata's, and a box's partings hold every strata boundary" : "FAIL: the cave shader's world beds or a box's partings disagree with CanyonStrata");
+        return ok;
     }
 
     /// <summary>Whether the ground comes within the overworld's roof of a box's top anywhere over it, on a coarse probe.</summary>

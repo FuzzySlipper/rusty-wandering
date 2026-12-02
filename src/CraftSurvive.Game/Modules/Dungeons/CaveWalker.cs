@@ -52,12 +52,29 @@ internal sealed class CaveWalker
     private readonly bool[] solid;
     private readonly bool[]? rock;
     private readonly int editMargin;
+    private readonly bool[]? sealedCells;
 
     /// <param name="solid">Per cell, x fastest then y then z, whether a body cannot be in it (rock, or not <see cref="OpenAtLeast"/> open); edits change it in place.</param>
     /// <param name="editMargin">How near the grid's faces an edit may be (the box's rind stays whole), in cells.</param>
     /// <param name="rock">Per cell, whether it is rock (the shape below zero): a face is climbed only on rock. Null where every solid cell is rock.</param>
-    internal CaveWalker(int sizeX, int sizeY, int sizeZ, bool[] solid, int editMargin = 2, bool[]? rock = null)
+    /// <param name="sealedCells">
+    /// Per cell, whether it is rock whatever is carved (#11332 R11332-2): a planned box's cells over its overburden's ceiling, which
+    /// the seal closes under the ground. They are solid rock to the walker and never dug, so no way it finds passes through them.
+    /// </param>
+    internal CaveWalker(int sizeX, int sizeY, int sizeZ, bool[] solid, int editMargin = 2, bool[]? rock = null, bool[]? sealedCells = null)
     {
+        if (sealedCells is not null)
+        {
+            if (sealedCells.Length != solid.Length) throw new ArgumentException("One sealed flag per cell.", nameof(sealedCells));
+            for (int i = 0; i < solid.Length; i++)
+            {
+                if (!sealedCells[i]) continue;
+                solid[i] = true;
+                if (rock is not null) rock[i] = true;
+            }
+        }
+
+        this.sealedCells = sealedCells;
         if (solid.Length != sizeX * sizeY * sizeZ || (rock is not null && rock.Length != solid.Length))
         {
             throw new ArgumentException("One solid (and rock) flag per cell.", nameof(solid));
@@ -112,7 +129,8 @@ internal sealed class CaveWalker
     }
 
     private bool Editable(int x, int y, int z) =>
-        x >= editMargin && z >= editMargin && y >= editMargin && x < sizeX - editMargin && z < sizeZ - editMargin && y < sizeY - editMargin;
+        x >= editMargin && z >= editMargin && y >= editMargin && x < sizeX - editMargin && z < sizeZ - editMargin && y < sizeY - editMargin
+        && !(sealedCells?[Index(x, y, z)] ?? false);
 
     /// <summary>Whether a body stands at a cell: its two cells open, rock under its feet.</summary>
     internal bool Standing(int x, int y, int z) => !Solid(x, y, z) && !Solid(x, y + 1, z) && Footing(x, y - 1, z) && Broad(x, y - 1, z) && Pinch(x, y + 1, z) is null;

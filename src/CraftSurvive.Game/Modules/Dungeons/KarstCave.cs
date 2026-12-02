@@ -392,10 +392,57 @@ internal static class KarstCave
                 for (int y = 0; y < FieldY; y++)
                 {
                     int index = FieldIndex(x, y, z);
-                    open[index] = MathF.Min(open[index], ceiling - FieldCentre(index).Y);
+                    Vector3 p = FieldCentre(index);
+                    if (p.Y > ceiling - FieldLimit && ThroughCover(p)) continue;
+                    open[index] = MathF.Min(open[index], ceiling - p.Y);
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// Where a planned box's way must pass its overburden's ceiling (#11332 R11332-2): a side port's passage from its face to its
+    /// anchor, and the way in under a sinkhole, which the overworld's tendrils carve on through the seal. Elsewhere the cap holds.
+    /// </summary>
+    private static bool ThroughCover(Vector3 p)
+    {
+        if (run.WayIn is Vector2 wayIn && Vector2.Distance(new Vector2(p.X, p.Z), wayIn) < WayInClearMetres) return true;
+        if (run.BoundaryPorts is not { Count: > 0 } ports) return false;
+        float sx = FieldX * FieldStep, sy = FieldY * FieldStep, sz = FieldZ * FieldStep;
+        foreach (BoundaryPort port in ports)
+        {
+            Vector3 face = port.FacePoint(sx, sy, sz), anchor = port.AnchorPoint(sx, sy, sz);
+            Vector3 along = anchor - face;
+            float t = Math.Clamp(Vector3.Dot(p - face, along) / MathF.Max(1e-4f, along.LengthSquared()), 0f, 1f);
+            if (Vector3.Distance(p, face + (along * t)) < MathF.Max(port.Radius, PortMinRadius) + PortClearMetres) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>How far round a sinkhole's way in, and a port's passage beyond its radius, the ceiling gives way (metres).</summary>
+    private const float WayInClearMetres = 3f, PortClearMetres = 1.5f;
+
+    /// <summary>
+    /// The running planned box's 1 m cells the seal closes (#11332 R11332-2): at or over its overburden's ceiling, save where a way
+    /// must pass it (<see cref="ThroughCover"/>); null for a cave generated blind. The walker treats them as rock it never digs.
+    /// </summary>
+    private static bool[]? SealedCells(int sx, int sy, int sz)
+    {
+        if (run.Overburden is not Overburden o) return null;
+        bool[] sealedCells = new bool[sx * sy * sz];
+        Parallel.For(0, sz, z =>
+        {
+            for (int x = 0; x < sx; x++)
+            {
+                float ceiling = o.CeilingAtColumn(x, z);
+                for (int y = Math.Max(0, (int)MathF.Floor(ceiling)); y < sy; y++)
+                {
+                    if (!ThroughCover(new Vector3(x + 0.5f, y + 0.5f, z + 0.5f))) sealedCells[(((z * sy) + y) * sx) + x] = true;
+                }
+            }
+        });
+        return sealedCells;
     }
     private const float SolubilityRoll = 0.3f;
 
@@ -4837,6 +4884,9 @@ private static int MostBarrensPieces => Area(400);
         {
             anchorTubes = CarveBoundaryPorts(open, boundaryPorts);
         }
+
+        // What the ports carved stays under the ceiling save where their passages pass it (#11332 R11332-2).
+        Cap(open);
         Mark("enclose");
 
         // The water's fields for later passes: the flow is the last flowing era's, the water still at work.
@@ -4989,6 +5039,14 @@ private static int MostBarrensPieces => Area(400);
             {
                 clearance = Clearance(Finished());
             }
+        }
+
+        // The widening and the connectors carve with no roof (#11332 R11332-2): closed again over the ceiling, and the walker carve
+        // below joins the ways under it, the cells over it sealed to its search.
+        if (run.Overburden is not null)
+        {
+            Cap(open);
+            clearance = Clearance(Finished());
         }
 
         // The routes made walkable for a body with weight (#10908): the walker carve, between every pair of required route ends,
@@ -6667,7 +6725,7 @@ private static int MostBarrensPieces => Area(400);
     {
         int sx = (int)(FieldX * FieldStep), sy = (int)(FieldY * FieldStep), sz = (int)(FieldZ * FieldStep);
         (bool[] solid, bool[] rock) = CaveWalker.Cells(sx, sy, sz, p => Trilinear(finished, p));
-        CaveWalker walker = new(sx, sy, sz, solid, editMargin: 1, rock: rock);
+        CaveWalker walker = new(sx, sy, sz, solid, editMargin: 1, rock: rock, sealedCells: SealedCells(sx, sy, sz));
         float sizeX = FieldX * FieldStep, sizeY = FieldY * FieldStep, sizeZ = FieldZ * FieldStep;
 
         // Where a route's end stands: its port's own rule, or the floor under the point.
@@ -6768,7 +6826,7 @@ private static int MostBarrensPieces => Area(400);
 
         int sx = (int)(FieldX * FieldStep), sy = (int)(FieldY * FieldStep), sz = (int)(FieldZ * FieldStep);
         (bool[] solid, bool[] rock) = CaveWalker.Cells(sx, sy, sz, shape);
-        CaveWalker walker = new(sx, sy, sz, solid, editMargin: 1, rock: rock);
+        CaveWalker walker = new(sx, sy, sz, solid, editMargin: 1, rock: rock, sealedCells: SealedCells(sx, sy, sz));
         Dictionary<(int, int, int), float> edits = [];
         Mend(walker, legs, edits);
         Corridors(walker, legs, edits);

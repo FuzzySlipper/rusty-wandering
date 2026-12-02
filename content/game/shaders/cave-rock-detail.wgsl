@@ -11,7 +11,9 @@
 // forms: the forms are the geometry's and the grain's), or 2 for the cave's ground materials (#10095): the colour is the
 // blended material maps' (each a calm, near-flat map; its alpha how dry it is), and the strata, mottling and speckle
 // only modulate it, so every material shows the same beds; y what to add to a world height for the layout's height,
-// zw the beds' dip along x and z (KarstCave.BedDip), so the strata bands follow the beds the water followed.
+// zw the beds' dip along x and z (KarstCave.BedDip), so the strata bands follow the beds the water followed. x 3 is the
+// same with the world's beds (#11332): the strata a canyon's wall shows at the same heights (CanyonStrata, bedded-rock.wgsl),
+// each split at the limestone's bed thickness, the partings a planned cave's water followed (PlannedCaveSettings.Partings).
 //
 // material.parameters[2]: x the size of a colour cell (metres, 0 none): the palette read once per cell, so each
 // cell is one flat colour (with facets of the same size, each facet a lit 3D pixel); y how many steps the facets'
@@ -181,7 +183,60 @@ const STRATA_PARTING: f32 = 0.6;
 const WET_ROUGHNESS: f32 = 0.3;
 const WET_DARKEN: f32 = 0.3;
 
+// The world's beds (#11332), laid as CanyonStrata and bedded-rock.wgsl lay them: formations FORMATION_METRES tall, each of
+// FORMATION_BEDS beds whose thickness and hardness come from the same hash and salt; within a bed, partings split it into beds
+// of about SPLIT_METRES (the limestone's thickness, RockKinds), as PlannedCaveSettings.Partings splits them.
+const FORMATION_METRES: f32 = 96.0;
+const FORMATION_BEDS: i32 = 6;
+const STRATA_SALT: i32 = 11288;
+const SPLIT_METRES: f32 = 4.0;
+// A bed's foot and a split's parting, metres either side of it, and how dark a split's is against a bed's foot.
+const WORLD_PARTING: f32 = 0.12;
+const SPLIT_PARTING: f32 = 0.55;
+
+fn raw_bed(formation: i32, bed: i32) -> f32 {
+    let h = hash3(vec3<i32>(formation, bed, STRATA_SALT));
+    return 0.25 + 1.75 * h * h;
+}
+
+// The bed holding a height: its bottom, its top and its hardness (0 soft, 1 hard).
+fn world_bed(y: f32) -> vec3<f32> {
+    let formation = i32(floor(y / FORMATION_METRES));
+    var total = 0.0;
+    for (var i = 0; i < FORMATION_BEDS; i++) { total += raw_bed(formation, i); }
+    var bottom = f32(formation) * FORMATION_METRES;
+    for (var i = 0; i < FORMATION_BEDS; i++) {
+        let top = select(bottom + FORMATION_METRES * raw_bed(formation, i) / total, f32(formation + 1) * FORMATION_METRES, i == FORMATION_BEDS - 1);
+        if (y < top) {
+            return vec3<f32>(bottom, top, step(0.45, hash3(vec3<i32>(formation, i, STRATA_SALT + 1))));
+        }
+        bottom = top;
+    }
+    return vec3<f32>(bottom, bottom + 1.0, 0.0);
+}
+
+fn world_strata(p: vec3<f32>, frame: vec4<f32>) -> f32 {
+    let height = p.y + frame.y;
+    let bed = world_bed(height);
+    // Hard beds stand lighter, soft ones darker; within a bed a faint band by its own hash.
+    var shade = mix(STRATA_LOW, STRATA_HIGH, 0.25 + 0.5 * bed.z + 0.25 * value_noise(vec3<f32>(bed.x * 0.37, 0.5, 0.5)));
+    let thickness = bed.y - bed.x;
+    let splits = max(1.0, round(thickness / SPLIT_METRES));
+    let split = thickness / splits;
+    let within = height - bed.x;
+    let near_split = min(fract(within / split), 1.0 - fract(within / split)) * split;
+    // The bed's foot, and the splits within it, fainter.
+    let foot = 1.0 - smoothstep(0.0, WORLD_PARTING, within);
+    let parted = 1.0 - smoothstep(0.0, WORLD_PARTING, near_split);
+    shade = mix(shade, STRATA_PARTING, max(foot, parted * SPLIT_PARTING));
+    shade = shade * (0.88 + 0.24 * value_noise(p * MOTTLE_FREQUENCY));
+    return shade * (0.94 + 0.12 * hash3(vec3<i32>(floor(p / SPECKLE))));
+}
+
 fn strata(p: vec3<f32>, frame: vec4<f32>) -> f32 {
+    if (material.parameters[1].x > 2.5) {
+        return world_strata(p, frame);
+    }
     let height = p.y + frame.y;
     let bed = height - frame.z * p.x - frame.w * p.z;
     let band = value_noise(vec3<f32>(bed * BED_FREQUENCY, 0.5, 0.5));

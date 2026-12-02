@@ -1129,6 +1129,12 @@ internal sealed partial class DungeonModule : IProductModule
     /// <summary>The cave shader's colouring mode for the layered materials: the blended maps' colour under the strata.</summary>
     internal const float LayeredColouring = 2f;
 
+    /// <summary>
+    /// The cave shader's colouring mode for the layered materials under the world (#11332): as <see cref="LayeredColouring"/>, with
+    /// the world's beds (the strata a canyon's wall shows, split as a planned box's partings are) in place of the cave's own.
+    /// </summary>
+    internal const float WorldBedsColouring = 3f;
+
     /// <summary>Colours the next dungeon's voxel rock from the cave's own palette (strata, mottling, wet floors) instead of the painted texture.</summary>
     internal string StudyRockPalette(bool palette)
     {
