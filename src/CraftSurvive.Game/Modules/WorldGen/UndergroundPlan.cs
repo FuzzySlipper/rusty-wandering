@@ -43,7 +43,27 @@ internal enum UndergroundSpringKind : byte
 /// <param name="Y">The water's height there: the river's surface, or the ground's.</param>
 /// <param name="Reach">The walked river it feeds (its reach in the water network), or -1.</param>
 /// <param name="Mouth">The system's resurgence mouth where the lowest level itself comes out here, or -1 for a spring with no way in.</param>
-internal sealed record UndergroundSpring(double X, double Y, double Z, UndergroundSpringKind Kind, int Reach, int Mouth);
+internal sealed record UndergroundSpring(double X, double Y, double Z, UndergroundSpringKind Kind, int Reach, int Mouth)
+{
+    /// <summary>
+    /// The short grotto the water comes out of (#11352), or null where the ground behind the spring is too low and flat to open
+    /// one, or where the lowest level comes out here itself (its own passage is the way).
+    /// </summary>
+    internal UndergroundGrotto? Grotto { get; init; }
+
+    /// <summary>
+    /// Where the spring's water runs on the ground (#11352), world metres: from the grotto's mouth (or the spring) down to its
+    /// river, or downhill from a spring on low ground. A look, drawn over the ground; empty where it runs nowhere.
+    /// </summary>
+    internal IReadOnlyList<(double X, double Z)> Runnel { get; init; } = [];
+}
+
+/// <summary>
+/// A spring's grotto (#11352): a short passage carved into the slope behind the spring, its floor at the water's height, ending
+/// blind (the sump the water rises from is implied). It runs from <see cref="FaceX"/>, <see cref="FaceZ"/>, where it opens on the
+/// slope, along <see cref="DirX"/>, <see cref="DirZ"/> into the hill for <see cref="Length"/> metres.
+/// </summary>
+internal sealed record UndergroundGrotto(double FaceX, double FaceZ, double DirX, double DirZ, float Length, float FloorY);
 
 /// <summary>
 /// Configurable coarseness preset for the continent-scale underground cave-system plan (#11209).
@@ -685,6 +705,77 @@ internal static class UndergroundPlan
         UndergroundBox[] boxes = [.. system.Boxes];
         boxes[chosen.Index] = chosen with { Opening = opening };
         return system with { Boxes = boxes };
+    }
+
+    // Springs on the ground (#11352): how far behind a spring the slope is looked for, how high over the water it must stand where
+    // the grotto opens and a few metres in (its roof's cover), how long the grotto runs in, and how far a runnel is followed down.
+    private const double GrottoSearchMetres = 30, GrottoStepMetres = 1;
+    private const double GrottoOpenRise = 3.2, GrottoCoverRise = 4.8, GrottoCoverIn = 4;
+    private const float GrottoLeastMetres = 7f, GrottoMostMetres = 11f;
+    private const double RunnelStepMetres = 1.5, RunnelMostMetres = 90, RunnelGradientProbe = 1.5;
+
+    /// <summary>
+    /// A system whose spring has its look on the ground (#11352): a grotto where the slope behind it rises high enough to open one
+    /// at the water's height, and the runnel its water takes to the river (or downhill, for a spring with no mapped stream). A
+    /// walk-in resurgence keeps its own passage and has only the runnel.
+    /// </summary>
+    internal static UndergroundSystem WithSpringLook(UndergroundSystem system, Func<double, double, double> ground, UndergroundWater? water)
+    {
+        if (system.Spring is not UndergroundSpring spring) return system;
+        // Away from the water: across from the river's channel for a spring on its bank, else up the slope.
+        (double ax, double az) = UpSlope(ground, spring.X, spring.Z);
+        RiverChannelPoint? channel = spring.Reach >= 0 ? water?.RunningWaterNear?.Invoke(spring.Reach, spring.X, spring.Z) : null;
+        if (channel is RiverChannelPoint c)
+        {
+            double dx = spring.X - c.X, dz = spring.Z - c.Z, d = Math.Sqrt((dx * dx) + (dz * dz));
+            if (d > 0.01) (ax, az) = (dx / d, dz / d);
+        }
+
+        UndergroundGrotto? grotto = null;
+        if (spring.Mouth < 0 && (ax != 0 || az != 0))
+        {
+            for (double t = 0; t <= GrottoSearchMetres && grotto is null; t += GrottoStepMetres)
+            {
+                double fx = spring.X + (ax * t), fz = spring.Z + (az * t);
+                if (ground(fx, fz) < spring.Y + GrottoOpenRise) continue;
+                if (ground(fx + (ax * GrottoCoverIn), fz + (az * GrottoCoverIn)) < spring.Y + GrottoCoverRise) break;
+                float length = GrottoLeastMetres + ((float)Unit(system.Seed, 0x5981_0001UL) * (GrottoMostMetres - GrottoLeastMetres));
+                grotto = new UndergroundGrotto(Math.Round(fx, 1), Math.Round(fz, 1), Math.Round(ax, 4), Math.Round(az, 4), MathF.Round(length, 1), (float)spring.Y);
+            }
+        }
+
+        // The runnel: from the grotto's mouth to the spring and on to its river's channel; for a spring with no river, downhill.
+        List<(double X, double Z)> runnel = [];
+        if (grotto is not null) runnel.Add((grotto.FaceX, grotto.FaceZ));
+        runnel.Add((spring.X, spring.Z));
+        if (channel is RiverChannelPoint to)
+        {
+            runnel.Add((Math.Round(to.X, 1), Math.Round(to.Z, 1)));
+        }
+        else if (spring.Kind == UndergroundSpringKind.Ground)
+        {
+            double x = spring.X, z = spring.Z;
+            for (double run = 0; run < RunnelMostMetres; run += RunnelStepMetres)
+            {
+                (double ux, double uz) = UpSlope(ground, x, z);
+                if (ux == 0 && uz == 0) break;
+                x -= ux * RunnelStepMetres;
+                z -= uz * RunnelStepMetres;
+                runnel.Add((Math.Round(x, 1), Math.Round(z, 1)));
+                if (water is not null && water.SurfaceAt(x, z) > ground(x, z)) break;
+            }
+        }
+
+        return system with { Spring = spring with { Grotto = grotto, Runnel = runnel.Count > 1 ? runnel : [] } };
+    }
+
+    /// <summary>The unit way up the ground's slope at a point (0, 0 where it is level).</summary>
+    private static (double X, double Z) UpSlope(Func<double, double, double> ground, double x, double z)
+    {
+        double gx = ground(x + RunnelGradientProbe, z) - ground(x - RunnelGradientProbe, z);
+        double gz = ground(x, z + RunnelGradientProbe) - ground(x, z - RunnelGradientProbe);
+        double g = Math.Sqrt((gx * gx) + (gz * gz));
+        return g < 1e-3 ? (0, 0) : (gx / g, gz / g);
     }
 
     /// <summary>How far a sink that seats no system looks for a cave box to run into (R11330-1), in metres.</summary>
@@ -2230,6 +2321,22 @@ internal sealed class UndergroundPlanner
         }
     }
 
+    /// <summary>The sites near a point whose tiles' skeletons are built already (#11352), without building any.</summary>
+    internal IEnumerable<UndergroundSite> SitesNearIfBuilt(double x, double z, double reach)
+    {
+        (int x0, int z0) = MapRegions.TileAt(x - reach, z - reach);
+        (int x1, int z1) = MapRegions.TileAt(x + reach, z + reach);
+        for (int tz = z0; tz <= z1; tz++)
+        for (int tx = x0; tx <= x1; tx++)
+        {
+            if (!skeletons.TryGetValue((tx, tz), out Lazy<UndergroundSkeleton>? known) || !known.IsValueCreated) continue;
+            foreach (UndergroundSite site in known.Value.Sites)
+            {
+                if (((site.X - x) * (site.X - x)) + ((site.Z - z) * (site.Z - z)) <= reach * reach) yield return site;
+            }
+        }
+    }
+
     /// <summary>A site by its system's id (ug:level:tx:tz:index), or null.</summary>
     internal UndergroundSite? Site(string id)
     {
@@ -2253,7 +2360,8 @@ internal sealed class UndergroundPlanner
     /// </summary>
     internal UndergroundSystem? SystemAt(UndergroundSite site) =>
         networked.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => GatedAt(site) is UndergroundSystem system
-            ? UndergroundPlan.WithOpening(UndergroundPlan.WithDolines(Network(site.TileX, site.TileZ).Apply(system), ground, canyons?.Value), ground, canyons?.Value, water?.Value) : null)).Value;
+            ? UndergroundPlan.WithSpringLook(UndergroundPlan.WithOpening(UndergroundPlan.WithDolines(Network(site.TileX, site.TileZ).Apply(system), ground, canyons?.Value),
+                ground, canyons?.Value, water?.Value), ground, water?.Value) : null)).Value;
 
     /// <summary>A site's system cut back against its neighbours only (no gates, no network): the cheapest whole system (#11260).</summary>
     internal UndergroundSystem? CutSystemAt(UndergroundSite site) => Build(site).System;

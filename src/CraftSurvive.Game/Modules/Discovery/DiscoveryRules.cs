@@ -48,6 +48,7 @@ internal static class DiscoveryRules
         PoiKind.CaveMouth => "Cave mouth",
         PoiKind.DungeonEntrance => "Dungeon entrance",
         PoiKind.VantagePoint => "Vantage point",
+        PoiKind.Spring => "Spring",
         _ => "A place",
     };
 

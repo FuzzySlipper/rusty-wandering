@@ -92,17 +92,20 @@ internal sealed class PoiPlacement
     private readonly ITerrainColumns columns;
     private readonly long radius;
     private readonly Func<long, long, IReadOnlyList<PlannedUnderground.Mouth>>? mouthsIn;
+    private readonly Func<long, long, IReadOnlyList<UndergroundSpring>>? springsIn;
     /// <summary>Each anchor cell's further plan mouths as sites of their own (#11220 R11220-1), read by the chunk workers too.</summary>
     private readonly SharedCache<(long X, long Z), PoiSite[]> extraMouths = new(PoiConstants.SiteCacheLimit);
     /// <summary>Each anchor cell's decision, read by the chunk workers too (#10907).</summary>
     private readonly SharedCache<(long X, long Z), PoiSite?> cells = new(PoiConstants.SiteCacheLimit);
 
     /// <param name="mouthsIn">The cave mouths the underground plan puts in an anchor cell (#11220), or null for a world with no plan.</param>
+    /// <param name="springsIn">The springs with a grotto the plan puts in an anchor cell (#11352), or null.</param>
     internal PoiPlacement(TerrainGeneratorContract contract, ITerrainDraws draws, ITerrainColumns columns, long radius,
-        Func<long, long, IReadOnlyList<PlannedUnderground.Mouth>>? mouthsIn = null)
+        Func<long, long, IReadOnlyList<PlannedUnderground.Mouth>>? mouthsIn = null, Func<long, long, IReadOnlyList<UndergroundSpring>>? springsIn = null)
     {
         this.contract = contract;
         this.mouthsIn = mouthsIn;
+        this.springsIn = springsIn;
         this.draws = draws ?? throw new ArgumentNullException(nameof(draws));
         this.columns = columns ?? throw new ArgumentNullException(nameof(columns));
         this.radius = radius;
@@ -156,6 +159,16 @@ internal sealed class PoiPlacement
                 if (MouthSite(PlannedUnderground.ExtraCellX(cellX, i), cellZ, mouths[i], TerrainGeneratorContract.PoiSeedVersion) is PoiSite extra)
                 {
                     found.Add(extra);
+                }
+            }
+
+            // A spring with a grotto (#11352) is a landmark of its own, under an extra key past any mouth's.
+            IReadOnlyList<UndergroundSpring> springs = springsIn?.Invoke(cellX, cellZ) ?? [];
+            for (int i = 0; i < springs.Count; i++)
+            {
+                if (SpringSite(PlannedUnderground.ExtraCellX(cellX, SpringKeyIndex + i), cellZ, springs[i]) is PoiSite spring)
+                {
+                    found.Add(spring);
                 }
             }
 
@@ -284,6 +297,21 @@ internal sealed class PoiPlacement
         long height = contract.DrawLong(draws, "poi.height", cellX, cellZ, minimum, minimum + range - 1, seedVersion);
         long variant = contract.DrawLong(draws, "poi.variant", cellX, cellZ, 0, PoiConstants.LastVariant, seedVersion);
         return new PoiSite(cellX, cellZ, kind, x, z, column.Surface, height, variant, aspect);
+    }
+
+    /// <summary>The first extra-key index a spring's landmark takes (#11352): past any cell's mouths.</summary>
+    private const int SpringKeyIndex = 1_024;
+
+    /// <summary>
+    /// A spring with a grotto as a landmark (#11352): at its rising, on the ground there, with no structure of its own (the grotto
+    /// is carved by the overworld). None where the ground there is under water or out of the world.
+    /// </summary>
+    private PoiSite? SpringSite(long keyX, long cellZ, UndergroundSpring spring)
+    {
+        long x = (long)Math.Floor(spring.X), z = (long)Math.Floor(spring.Z);
+        if (Math.Abs(x) > radius - PoiConstants.WorldMargin || Math.Abs(z) > radius - PoiConstants.WorldMargin) return null;
+        TerrainColumn column = columns.ColumnAt(x, z);
+        return column.Submerged ? null : new PoiSite(keyX, cellZ, PoiKind.Spring, x, z, column.Surface, 0, 0, 0);
     }
 
     /// <summary>

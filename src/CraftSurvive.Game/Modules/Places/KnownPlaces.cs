@@ -28,7 +28,7 @@ internal static class KnownPlaces
     private const string PlacePrefix = "poi:";
 
     /// <summary>The kinds of found place the map shows; the rest are walking landmarks.</summary>
-    internal static bool IsMapSite(PoiKind kind) => kind is PoiKind.DungeonEntrance or PoiKind.Ruin or PoiKind.VantagePoint;
+    internal static bool IsMapSite(PoiKind kind) => kind is PoiKind.DungeonEntrance or PoiKind.Ruin or PoiKind.VantagePoint or PoiKind.Spring;
 
     /// <param name="sled">Where the sled was left, when it is not with the party (#9473).</param>
     /// <param name="towns">The settlements where they stand (#9875); none on a world without them.</param>

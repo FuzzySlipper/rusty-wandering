@@ -226,6 +226,11 @@ internal static class ProductIds
 
     internal const ulong CrossingMeshLimit = 0x400UL;
 
+    /// <summary>The springs' water films in the near ground (#11352), one per spring, at most <see cref="SpringRunnelLimit"/>.</summary>
+    internal const ulong SpringRunnelBase = 0xA_8400UL;
+
+    internal const ulong SpringRunnelLimit = 0x100UL;
+
     /// <summary>The overgrown places' ivy blankets (#10044), one per piece standing, at most <see cref="PlaceMeshLimit"/>.</summary>
     internal const ulong PlaceBlanketBase = 0x9_C000UL;
 

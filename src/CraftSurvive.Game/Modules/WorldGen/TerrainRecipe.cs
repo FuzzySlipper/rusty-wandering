@@ -60,7 +60,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         underground = new(() => new PlannedUnderground(Map, (x, z) => BaseContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), regions is null ? null : () => regions.Canyons,
             regions is null ? null : () => regions.Drainage.RuinPlan.Cities, () => UndergroundWater, (x, z) => ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z))),
             LazyThreadSafetyMode.ExecutionAndPublication);
-        pois = new PoiPlacement(configuration.Contract, draws, this, radius, (cellX, cellZ) => Underground.MouthsIn(cellX, cellZ));
+        pois = new PoiPlacement(configuration.Contract, draws, this, radius, (cellX, cellZ) => Underground.MouthsIn(cellX, cellZ),
+            (cellX, cellZ) => Underground.SpringsIn(cellX, cellZ));
         crossings = new CrossingPlacement(configuration.Contract, draws, this, radius);
         caves = new CaveUnderground(() => Underground);
     }
@@ -707,6 +708,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
             if (Soils.DeepDesert(geography)) return (ushort)BlockId.Sand;
         }
         long depthFromSurface = top - address.Y;
+        // A spring's runnel (#11352) runs over a sand bed, as a stream's does, where no grass grows over its water.
+        if (depthFromSurface <= 1 && Underground.OnSpringBed(address.X, address.Z)) return (ushort)BlockId.Sand;
         if (depthFromSurface == 0 && slope <= GenerationConstants.TopsoilSlopeMaximum)
         {
             return (ushort)Topsoil(address.X, address.Z, geography);

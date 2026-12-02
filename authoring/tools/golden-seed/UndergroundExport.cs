@@ -565,7 +565,8 @@ internal static class UndergroundExport
             ["f"] = s.FromRegionalFloor ? 1 : 0,
             ["cb"] = s.CanyonBase ? 1 : 0,
             // The spring (#11330) as [x, z, kind, 1 where the lowest level comes out there], or null.
-            ["sp"] = s.Spring is UndergroundSpring rising ? new JsonArray(Math.Round(rising.X), Math.Round(rising.Z), (int)rising.Kind, rising.Mouth >= 0 ? 1 : 0) : null,
+            // and a fifth element, 1 where it rises from a grotto (#11352).
+            ["sp"] = s.Spring is UndergroundSpring rising ? new JsonArray(Math.Round(rising.X), Math.Round(rising.Z), (int)rising.Kind, rising.Mouth >= 0 ? 1 : 0, rising.Grotto is null ? 0 : 1) : null,
             // The karst on the surface (#11331): each doline as [x, z, radius], each collapse as [x, z, radius, floor].
             ["dl"] = new JsonArray([.. s.Mouths.Where(m => m.Doline is not null).Select(m => (JsonNode)new JsonArray(Math.Round(m.Doline!.X), Math.Round(m.Doline.Z), Math.Round(m.Doline.Radius, 1)))]),
             ["op"] = new JsonArray([.. s.Boxes.Where(b => b.Opening is not null).Select(b => (JsonNode)new JsonArray(Math.Round(b.Opening!.X), Math.Round(b.Opening.Z), Math.Round(b.Opening.Radius, 1), Math.Round(b.Opening.FloorY, 1)))]),

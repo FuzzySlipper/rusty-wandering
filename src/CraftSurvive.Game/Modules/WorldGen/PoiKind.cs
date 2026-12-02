@@ -28,4 +28,10 @@ internal enum PoiKind : ushort
 
     /// <summary>A platform on legs, on high ground: somewhere to look out from.</summary>
     VantagePoint = 5,
+
+    /// <summary>
+    /// A spring that rises from a grotto (#11352; Patch, 2026-12-03: a map mark for springs with a grotto only): the underground
+    /// plan's, never drawn by the landmark lattice. Its grotto is carved by the overworld; the site has no structure of its own.
+    /// </summary>
+    Spring = 6,
 }

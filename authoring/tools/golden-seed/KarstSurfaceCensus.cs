@@ -21,6 +21,8 @@ internal static class KarstSurfaceCensus
         bool Gate, bool Mouths, UndergroundOpening? Opening);
 
     /// <summary>A mouth that opens from above (a sinkhole or a swallet) and the doline the plan gave it, if any.</summary>
+    private sealed record Spring(string Id, UndergroundSpringKind Kind, bool WalkIn, bool Grotto, int Runnel);
+
     private sealed record Hole(string Id, UndergroundStyle Style, bool Swallet, UndergroundDoline? Doline, double Ground, double Bottom);
 
     internal static int Run(TerrainRecipe recipe, WorldMap map, string output, int workers, int every, Action<string> log)
@@ -36,6 +38,7 @@ internal static class KarstSurfaceCensus
         int half = (int)Math.Ceiling((map.Radius - (MapRegions.TileSpacing * 0.5)) / MapRegions.TileSpacing), side = (half * 2) + 1;
         List<Row> rows = [];
         List<Hole> holes = [];
+        List<Spring> springs = [];
         object gate = new();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         for (int row = 0; row < side; row++)
@@ -48,9 +51,11 @@ internal static class KarstSurfaceCensus
                 int tx = col - half;
                 List<Row> mine = [];
                 List<Hole> myHoles = [];
+                List<Spring> mySprings = [];
                 foreach (UndergroundSite site in planner.Skeleton(tx, tz).Sites)
                 {
                     if (planner.SystemAt(site) is not UndergroundSystem system) continue;
+                    if (system.Spring is UndergroundSpring sp) mySprings.Add(new Spring(system.Id, sp.Kind, sp.Mouth >= 0, sp.Grotto is not null, sp.Runnel.Count));
                     foreach (UndergroundMouth m in system.Mouths.Where(m => m.Face == UndergroundFace.PosY || m.Swallet))
                     {
                         myHoles.Add(new Hole(system.Id, system.Style, m.Swallet, m.Doline, ground(m.WorldX, m.WorldZ), m.WorldY));
@@ -67,6 +72,7 @@ internal static class KarstSurfaceCensus
                 {
                     rows.AddRange(mine);
                     holes.AddRange(myHoles);
+                    springs.AddRange(mySprings);
                 }
             });
             log(FormattableString.Invariant($"  row {row + 1}/{side}: {rows.Count} top boxes, {clock.Elapsed.TotalSeconds:F0} s"));
@@ -103,6 +109,13 @@ internal static class KarstSurfaceCensus
             log(FormattableString.Invariant($"  {(swallet ? "swallets" : "sinkholes")}: {kind.Length}, with a doline {with.Length}; radius median {(radii.Length > 0 ? radii[radii.Length / 2] : 0):F1} m (most {(radii.Length > 0 ? radii[^1] : 0):F1}), depth at the mouth median {(depths.Length > 0 ? depths[depths.Length / 2] : 0):F1} m (most {(depths.Length > 0 ? depths[^1] : 0):F1})"));
         }
 
+        // Springs' looks (#11352): grottos by kind, and the runnels drawn.
+        foreach (UndergroundSpringKind kind in Enum.GetValues<UndergroundSpringKind>())
+        {
+            Spring[] mine = [.. springs.Where(s => s.Kind == kind)];
+            log(FormattableString.Invariant($"  springs {kind}: {mine.Length}; walk-in {mine.Count(s => s.WalkIn)}, grotto {mine.Count(s => s.Grotto)}, none (low, flat bank) {mine.Count(s => !s.WalkIn && !s.Grotto)}; with a runnel {mine.Count(s => s.Runnel > 1)}"));
+        }
+
         foreach (UndergroundStyle style in Enum.GetValues<UndergroundStyle>())
         {
             Row[] opened = [.. rows.Where(r => r.Style == style && r.Opening is not null)];
@@ -130,6 +143,12 @@ internal static class KarstSurfaceCensus
         {
             string doline = m.Doline is UndergroundDoline d ? $"doline r{F1(d.Radius)} bottom {F1(d.Bottom)}" : "no doline";
             log($"mouth {m.Kind} box {m.BoxIndex} face {m.Face} at {F1(m.WorldX)},{F1(m.WorldY)},{F1(m.WorldZ)} swallet={m.Swallet} {doline}; ground before {F1(recipe.BaseContinuousHeightAt((long)Math.Floor(m.WorldX), (long)Math.Floor(m.WorldZ)))} after {F1(recipe.ContinuousHeightAt((long)Math.Floor(m.WorldX), (long)Math.Floor(m.WorldZ)))}");
+        }
+
+        if (system.Spring is UndergroundSpring sp)
+        {
+            string grotto = sp.Grotto is UndergroundGrotto g ? $"grotto at {F1(g.FaceX)},{F1(g.FaceZ)} toward {g.DirX:F2},{g.DirZ:F2} {F1(g.Length)} m, floor {F1(g.FloorY)}" : "no grotto";
+            log($"spring {sp.Kind} at {F1(sp.X)},{F1(sp.Y)},{F1(sp.Z)} mouth={sp.Mouth} {grotto}; runnel {sp.Runnel.Count} points{(sp.Runnel.Count > 0 ? $" to {F1(sp.Runnel[^1].X)},{F1(sp.Runnel[^1].Z)}" : "")}; ground there {F1(recipe.ContinuousHeightAt((long)Math.Floor(sp.X), (long)Math.Floor(sp.Z)))}");
         }
 
         foreach (UndergroundBox b in system.Boxes)

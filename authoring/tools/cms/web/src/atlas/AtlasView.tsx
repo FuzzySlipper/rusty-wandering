@@ -363,10 +363,11 @@ export function AtlasView({
               context.stroke();
             }
           }
-          // The spring (#11330): a blue drop where the system's water comes out, ringed where the lowest level comes out there.
+          // The spring (#11330): a blue drop where the system's water comes out, ringed where the lowest level comes out there;
+          // a teal one where it rises from a grotto (#11352).
           if (toggles.undergroundMouths && sys.sp) {
             const p = toScreen(sys.sp[0], sys.sp[1]);
-            context.fillStyle = '#4fb6ff';
+            context.fillStyle = sys.sp[4] === 1 ? '#3fe0c0' : '#4fb6ff';
             context.strokeStyle = sys.sp[3] === 1 ? '#ffffff' : '#101412';
             context.lineWidth = sys.sp[3] === 1 ? 2 : 1;
             context.beginPath();

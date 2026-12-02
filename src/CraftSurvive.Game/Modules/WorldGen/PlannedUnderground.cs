@@ -23,7 +23,8 @@ internal sealed class PlannedUnderground
     private readonly ConcurrentDictionary<string, Lazy<Placed?>> systems = new();
 
     /// <summary>A system and its boxes as placements, in box order.</summary>
-    internal sealed record Placed(UndergroundSystem System, IReadOnlyList<CavePlacement> Boxes);
+    /// <param name="Carriers">Placements that carry passages of the system's that no box holds (a spring's grotto, #11352): never asked for.</param>
+    internal sealed record Placed(UndergroundSystem System, IReadOnlyList<CavePlacement> Boxes, IReadOnlyList<CavePlacement> Carriers);
 
     /// <summary>A buried ancient tower (#11254) and its tiers as placements, ground floor's first.</summary>
     internal sealed record PlacedTower(TowerInterior Tower, IReadOnlyList<CavePlacement> Tiers);
@@ -147,8 +148,37 @@ internal sealed class PlannedUnderground
         return drop;
     }
 
-    /// <summary>The dolines and collapses reaching into a cell of the ground.</summary>
-    private sealed record KarstCell(UndergroundDoline[] Dolines, UndergroundOpening[] Openings);
+    /// <summary>
+    /// Whether a column lies on a spring's runnel (#11352): within its bed's half width of the way its water runs, from the
+    /// spring to its river. Its bed is sand, as a stream's is, where no grass grows over the water's film.
+    /// </summary>
+    internal bool OnSpringBed(double x, double z)
+    {
+        double px = x + 0.5, pz = z + 0.5;
+        foreach (UndergroundSpring spring in KarstAt(x, z).Springs)
+        {
+            // A spring with no grotto wells up in a small pool at its rising, on the same bed.
+            if (spring.Grotto is null && ((px - spring.X) * (px - spring.X)) + ((pz - spring.Z) * (pz - spring.Z)) <= SpringPoolRadius * SpringPoolRadius) return true;
+            // From the spring on: over its grotto the hill is untouched.
+            for (int i = spring.Grotto is null ? 0 : 1; i + 1 < spring.Runnel.Count; i++)
+            {
+                (double ax, double az) = spring.Runnel[i];
+                (double bx, double bz) = spring.Runnel[i + 1];
+                double dx = bx - ax, dz = bz - az, length2 = (dx * dx) + (dz * dz);
+                double t = length2 < 1e-9 ? 0 : Math.Clamp((((px - ax) * dx) + ((pz - az) * dz)) / length2, 0, 1);
+                double ex = px - (ax + (dx * t)), ez = pz - (az + (dz * t));
+                if ((ex * ex) + (ez * ez) <= SpringBedHalfWidth * SpringBedHalfWidth) return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>How far either side of a spring's runnel its bed reaches, and how far round a rise pool, metres.</summary>
+    private const double SpringBedHalfWidth = 1.0, SpringPoolRadius = 1.8;
+
+    /// <summary>The dolines, collapses and springs' runnels reaching into a cell of the ground.</summary>
+    private sealed record KarstCell(UndergroundDoline[] Dolines, UndergroundOpening[] Openings, UndergroundSpring[] Springs);
 
     private KarstCell KarstAt(double x, double z)
     {
@@ -168,8 +198,10 @@ internal sealed class PlannedUnderground
         bool Reaches(double x, double z, double reach) => x + reach >= x0 && x - reach <= x0 + KarstCellMetres && z + reach >= z0 && z - reach <= z0 + KarstCellMetres;
         List<UndergroundDoline> dolines = [];
         List<UndergroundOpening> openings = [];
+        List<UndergroundSpring> springs = [];
         foreach (Placed placed in SystemsNear(x0 + half, z0 + half, half + Math.Max(UndergroundPlan.DolineReachMetres, UndergroundPlan.OpeningReachMetres)))
         {
+            if (placed.System.Spring is UndergroundSpring spring && spring.Runnel.Any(p => Reaches(p.X, p.Z, SpringBedHalfWidth + KarstCellMetres))) springs.Add(spring);
 
             foreach (UndergroundMouth mouth in placed.System.Mouths)
             {
@@ -182,7 +214,7 @@ internal sealed class PlannedUnderground
             }
         }
 
-        return new KarstCell([.. dolines], [.. openings]);
+        return new KarstCell([.. dolines], [.. openings], [.. springs]);
     }
 
     /// <summary>The cells the karst is kept by, metres, and how many are kept.</summary>
@@ -205,6 +237,18 @@ internal sealed class PlannedUnderground
         }
     }
 
+    /// <summary>
+    /// The systems near a point that are built already (#11352), without building any: what the update may ask (a system takes
+    /// seconds to build, and the chunk workers build those near the player soon enough).
+    /// </summary>
+    internal IEnumerable<UndergroundSystem> SystemsNearIfBuilt(double x, double z, double reach)
+    {
+        foreach (UndergroundSite site in planner.SitesNearIfBuilt(x, z, reach + systemReach))
+        {
+            if (systems.TryGetValue(site.Id, out Lazy<Placed?>? known) && known.IsValueCreated && known.Value is Placed placed) yield return placed.System;
+        }
+    }
+
     /// <summary>The boxes whose box or tendril reaches into a region of columns.</summary>
     internal IReadOnlyList<CavePlacement> BoxesNear(long xMin, long xMax, long zMin, long zMax)
     {
@@ -217,6 +261,11 @@ internal sealed class PlannedUnderground
                 if (box.BoxTouches(xMin, xMax, zMin, zMax) || box.TendrilTouches(xMin, xMax, zMin, zMax)) found.Add(box);
             }
 
+            // A spring's grotto (#11352), carved where its tendril reaches.
+            foreach (CavePlacement carrier in placed.Carriers)
+            {
+                if (carrier.TendrilTouches(xMin, xMax, zMin, zMax)) found.Add(carrier);
+            }
         }
 
         // A ruin canyon's structures (#11286, #11287): the boxes of every structure of a city whose canyons reach the region.
@@ -263,6 +312,24 @@ internal sealed class PlannedUnderground
                 {
                     found.Add(new Mouth(placed.System.Id, i, m));
                 }
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>The springs with a grotto (#11352) whose rising lies in an anchor cell of the landmark lattice, by system.</summary>
+    internal IReadOnlyList<UndergroundSpring> SpringsIn(long cellX, long cellZ)
+    {
+        double centreX = (cellX + 0.5) * PoiConstants.CellSize, centreZ = (cellZ + 0.5) * PoiConstants.CellSize;
+        List<UndergroundSpring> found = [];
+        foreach (Placed placed in SystemsNear(centreX, centreZ, PoiConstants.CellSize))
+        {
+            if (placed.System.Spring is UndergroundSpring { Grotto: not null } spring
+                && GridMath.FloorDivide((long)Math.Floor(spring.X), PoiConstants.CellSize) == cellX
+                && GridMath.FloorDivide((long)Math.Floor(spring.Z), PoiConstants.CellSize) == cellZ)
+            {
+                found.Add(spring);
             }
         }
 
@@ -462,7 +529,9 @@ internal sealed class PlannedUnderground
 
     private Placed? Build(UndergroundSite site) =>
         systems.GetOrAdd(site.Id, _ => new Lazy<Placed?>(() =>
-            planner.SystemAt(site) is UndergroundSystem planned && WithUnderways(planned, site) is var system ? new Placed(system, PlannedCaves.Placements(system)) : null)).Value;
+            planner.SystemAt(site) is UndergroundSystem planned && WithUnderways(planned, site) is var system
+                ? new Placed(system, PlannedCaves.Placements(system), PlannedCaves.SpringCarrier(system) is CavePlacement spring ? [spring] : [])
+                : null)).Value;
 
     /// <summary>
     /// A system with the end of any tower's underway that comes into it (#11260): a port and a passage out to it. A system within
