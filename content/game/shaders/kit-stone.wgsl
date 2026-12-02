@@ -77,6 +77,26 @@ fn smooth_noise(p: vec2<f32>, salt: u32) -> f32 {
     return mix(a, b, u.y);
 }
 
+// --- Specular anti-aliasing (#11326; kept equal in ice.wgsl, cave-stream.wgsl and kit-stone.wgsl) ---
+// A glossy surface whose normal turns quickly across a pixel (ripples, beads, texel facets, a thin formation's curve) puts
+// its whole lantern highlight on single pixels, which flash on and off as the normal or the view moves; tone mapping
+// compresses such a peak but cannot spread it. So the highlight's lobe is widened by how far the normal turns across this
+// pixel, from its screen derivatives (Kaplanyan and Hoffman's geometric specular anti-aliasing, as Filament has it): the
+// peak spreads over the pixels it would have touched, and a surface whose normal turns slowly keeps its gloss.
+// How much of the normal's turn across a pixel counts as variance, and the most the lobe may widen (in alpha squared).
+const SPECULAR_AA_VARIANCE: f32 = 0.25;
+const SPECULAR_AA_MOST: f32 = 0.18;
+
+// The roughness to shade with for this normal (the final shading normal) and this roughness. Call it in uniform control flow.
+fn antialiased_roughness(normal: vec3<f32>, roughness: f32) -> f32 {
+    let across = dpdx(normal);
+    let down = dpdy(normal);
+    let widen = min(2.0 * SPECULAR_AA_VARIANCE * (dot(across, across) + dot(down, down)), SPECULAR_AA_MOST);
+    let alpha = roughness * roughness;
+    return sqrt(sqrt(clamp(alpha * alpha + widen, 0.0, 1.0)));
+}
+// --- end of specular anti-aliasing ---
+
 // --- The moss field (kept equal in surface-moss.wgsl, ivy-blanket.wgsl and SurfaceMoss.Field; the kit's grain fixed) ---
 // The kit's grain (SurfaceMoss.PlaceGrain): texels per metre, the lattice in texels (broad clumps across and down a side,
 // fine across and down), and the wrap period in metres every lattice divides.
@@ -214,8 +234,9 @@ fn shade(surface: Surface) -> vec4<f32> {
     }
 
 #ifdef TRICKLE
-    s = trickle(s);
+    s = trickle(s, normalize(surface.normal));
 #endif
+    s.roughness = antialiased_roughness(s.normal, s.roughness);
     return standard_shade(s);
 }
 
@@ -243,7 +264,8 @@ const OVERHANG_FULL: f32 = -0.6;
 const RIVULET_NARROWEST: f32 = 0.4;
 const RIVULET_WIDEST: f32 = 0.8;
 
-fn trickle(surface: Surface) -> Surface {
+// `unfaceted` is the piece's own normal, before the texel facets: the film of water fills the facets in.
+fn trickle(surface: Surface, unfaceted: vec3<f32>) -> Surface {
     var s = surface;
     let run = material.parameters[2];
     let p = surface.world_position;
@@ -280,9 +302,11 @@ fn trickle(surface: Surface) -> Surface {
     let darken = mix(RIVULET_DARKEN, BEAD_DARKEN, bead);
     s.base = vec4<f32>(s.base.rgb * mix(DAMP_DARKEN, darken, film), s.base.a);
     s.roughness = mix(min(s.roughness, DAMP_ROUGHNESS), mix(RIVULET_ROUGHNESS, BEAD_ROUGHNESS, bead), film);
-    // The bead's ridge: up its leading slope, down its trailing one.
+    // The bead's ridge: up its leading slope, down its trailing one, on the film's own surface, which lies smooth over the
+    // facets under it (#11326: a glossy film on each facet put a highlight on each, flashing as the light moved).
     let slope = (smoothstep(0.0, 0.25, bead_phase) - smoothstep(0.35, 0.6, bead_phase)) * BEAD_TILT * film * bead;
-    s.normal = normalize(n + down * slope);
+    let surface_n = normalize(mix(n, unfaceted, film));
+    s.normal = normalize(surface_n + down * slope);
     return s;
 }
 #endif

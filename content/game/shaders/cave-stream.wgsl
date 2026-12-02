@@ -48,6 +48,26 @@ fn noise(p: vec2<f32>) -> f32 {
         mix(hash2(i + vec2<i32>(0, 1), 7u), hash2(i + vec2<i32>(1, 1), 7u), u.x), u.y);
 }
 
+// --- Specular anti-aliasing (#11326; kept equal in ice.wgsl, cave-stream.wgsl and kit-stone.wgsl) ---
+// A glossy surface whose normal turns quickly across a pixel (ripples, beads, texel facets, a thin formation's curve) puts
+// its whole lantern highlight on single pixels, which flash on and off as the normal or the view moves; tone mapping
+// compresses such a peak but cannot spread it. So the highlight's lobe is widened by how far the normal turns across this
+// pixel, from its screen derivatives (Kaplanyan and Hoffman's geometric specular anti-aliasing, as Filament has it): the
+// peak spreads over the pixels it would have touched, and a surface whose normal turns slowly keeps its gloss.
+// How much of the normal's turn across a pixel counts as variance, and the most the lobe may widen (in alpha squared).
+const SPECULAR_AA_VARIANCE: f32 = 0.25;
+const SPECULAR_AA_MOST: f32 = 0.18;
+
+// The roughness to shade with for this normal (the final shading normal) and this roughness. Call it in uniform control flow.
+fn antialiased_roughness(normal: vec3<f32>, roughness: f32) -> f32 {
+    let across = dpdx(normal);
+    let down = dpdy(normal);
+    let widen = min(2.0 * SPECULAR_AA_VARIANCE * (dot(across, across) + dot(down, down)), SPECULAR_AA_MOST);
+    let alpha = roughness * roughness;
+    return sqrt(sqrt(clamp(alpha * alpha + widen, 0.0, 1.0)));
+}
+// --- end of specular anti-aliasing ---
+
 fn ripple(uv: vec2<f32>) -> vec2<f32> {
     return textureSample(product_map_b, product_sampler_b, uv).xy * 2.0 - 1.0;
 }
@@ -103,6 +123,6 @@ fn shade(surface: Surface) -> vec4<f32> {
     if view_mode == 4 { return standard_shade(surface); }
     let edge = surface.base.a;
     s.base = vec4<f32>(mix(s.base.rgb, STREAK_COLOUR * surface.tint.rgb, streak), max(s.base.a, streak * edge));
-    s.roughness = mix(s.roughness, STREAK_ROUGHNESS, streak);
+    s.roughness = antialiased_roughness(s.normal, mix(s.roughness, STREAK_ROUGHNESS, streak));
     return standard_shade(s);
 }

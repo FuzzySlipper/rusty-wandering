@@ -88,6 +88,26 @@ fn bubbles(p: vec2<f32>, cell: f32, salt: u32) -> f32 {
 }
 // --- end of the family ---
 
+// --- Specular anti-aliasing (#11326; kept equal in ice.wgsl, cave-stream.wgsl and kit-stone.wgsl) ---
+// A glossy surface whose normal turns quickly across a pixel (ripples, beads, texel facets, a thin formation's curve) puts
+// its whole lantern highlight on single pixels, which flash on and off as the normal or the view moves; tone mapping
+// compresses such a peak but cannot spread it. So the highlight's lobe is widened by how far the normal turns across this
+// pixel, from its screen derivatives (Kaplanyan and Hoffman's geometric specular anti-aliasing, as Filament has it): the
+// peak spreads over the pixels it would have touched, and a surface whose normal turns slowly keeps its gloss.
+// How much of the normal's turn across a pixel counts as variance, and the most the lobe may widen (in alpha squared).
+const SPECULAR_AA_VARIANCE: f32 = 0.25;
+const SPECULAR_AA_MOST: f32 = 0.18;
+
+// The roughness to shade with for this normal (the final shading normal) and this roughness. Call it in uniform control flow.
+fn antialiased_roughness(normal: vec3<f32>, roughness: f32) -> f32 {
+    let across = dpdx(normal);
+    let down = dpdy(normal);
+    let widen = min(2.0 * SPECULAR_AA_VARIANCE * (dot(across, across) + dot(down, down)), SPECULAR_AA_MOST);
+    let alpha = roughness * roughness;
+    return sqrt(sqrt(clamp(alpha * alpha + widen, 0.0, 1.0)));
+}
+// --- end of specular anti-aliasing ---
+
 #ifndef GLAZE
 // The sheet's cracks: the edges between flat plates of a Voronoi lattice `cell` metres across, `width` metres wide.
 fn cracks(p: vec2<f32>, cell: f32, width: f32, salt: u32) -> f32 {
@@ -202,6 +222,7 @@ fn shade(surface: Surface) -> vec4<f32> {
     // A gentle swell, so what the ice reflects wavers as it does on real ice.
     let slope = vec2<f32>(smooth_noise(p / SWELL_METRES, 51u), smooth_noise(p / SWELL_METRES, 53u)) * 2.0 - 1.0;
     s.normal = normalize(vec3<f32>(0.0, up, 0.0) + vec3<f32>(slope.x, 0.0, slope.y) * SWELL_SLOPE * (1.0 - frost));
+    s.roughness = antialiased_roughness(s.normal, s.roughness);
     return standard_shade(s);
 }
 #endif
@@ -248,7 +269,7 @@ fn shade(surface: Surface) -> vec4<f32> {
     s.base = vec4<f32>(rgb, surface.base.a);
     // A smooth skin: the stone's own texel facets are under it, so the surface normal is the piece's.
     s.normal = n;
-    s.roughness = mix(ICE_ROUGHNESS * 2.0, ICE_ROUGHNESS, thick);
+    s.roughness = antialiased_roughness(s.normal, mix(ICE_ROUGHNESS * 2.0, ICE_ROUGHNESS, thick));
     return standard_shade(s);
 }
 #endif
