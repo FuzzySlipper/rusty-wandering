@@ -224,6 +224,9 @@ export function UndergroundPage() {
             'Styles (climate)': pairs(c.styles),
             'Reach their base level': c.reachesBaseLevel !== undefined ? `${c.reachesBaseLevel.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
             'Drain to a canyon floor': c.canyonBase !== undefined ? `${c.canyonBase.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
+            'Base level read from a walked river': c.riverBase !== undefined ? `${c.riverBase.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
+            'Base level at a lake or the sea': c.standingWaterBase,
+            'With a spring': c.springs !== undefined ? `${c.springs.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
             'Monumental canyon entrances': c.monumentalEntrances !== undefined ? c.monumentalEntrances.toLocaleString() : undefined,
             'Placed by the regional floor': c.fromRegionalFloor,
             'Lowest floor held by the world floor (y = −74)': c.floorClampedAtWorldFloor,
@@ -682,6 +685,12 @@ export function SystemPage({ level, id }: { level: string; id: string }) {
               ? `${system.networkId.replace('net:', '')} · trunks to ${(system.trunks ?? []).map(t => `${t.other} (${Math.round(t.length)} m)`).join(', ')}`
               : undefined,
             'Base level / relief': system.baseLevelY !== undefined ? `${system.baseLevelY} m${system.canyonBase ? ' (a canyon floor)' : ''} / ${system.relief} m${system.reachesBaseLevel ? '' : ' (levels stop above it)'}` : undefined,
+            'Base level read from': system.baseAt
+              ? `${system.canyonBase ? 'a canyon floor' : (system.baseReach ?? -1) >= 0 ? `river reach ${system.baseReach}` : system.baseStandingWater ? 'standing water' : 'the ground'} at ${Math.round(system.baseAt[0])}, ${Math.round(system.baseAt[1])}`
+              : undefined,
+            Spring: system.spring
+              ? `${system.spring.kind} at ${Math.round(system.spring.at[0])}, ${Math.round(system.spring.at[2])} (${system.spring.at[1]} m)${system.spring.mouth >= 0 ? `, the way in at mouth ${system.spring.mouth}` : ', no way in'}`
+              : system.spring === null ? 'none' : undefined,
             'Box floors / tops (world Y)': system.floorY !== undefined ? `${system.floorY} m to ${system.topY} m (span ${((system.topY ?? 0) - system.floorY).toFixed(0)} m)` : undefined,
             'Deepest floor below ground': `${system.maxDepth} m`,
             'Placed by the regional floor': system.fromRegionalFloor,

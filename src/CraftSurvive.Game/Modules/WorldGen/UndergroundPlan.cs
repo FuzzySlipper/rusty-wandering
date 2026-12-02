@@ -3,6 +3,44 @@ using System.Numerics;
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
+/// What the underground plan reads of the walked world's water (#11330), so a system's base level is the water its valley
+/// really holds and not a guess from the ground's shape.
+/// </summary>
+/// <param name="SurfaceAt">The water standing over a world point (<see cref="WaterRules.Surface"/>): the sea's level at least, a river's surface in its channel, a lake's level over its basin.</param>
+/// <param name="RiversWithin">The walked drainage's river nodes within a radius of a world point; null where the world has no drainage network.</param>
+/// <param name="ChannelNear">The point of a reach's shaped channel nearest a world point, with the way it runs there; null with no network.</param>
+internal sealed record UndergroundWater(
+    Func<double, double, double> SurfaceAt,
+    Func<double, double, double, IEnumerable<RiverNode>>? RiversWithin,
+    Func<int, double, double, RiverChannelPoint?>? ChannelNear);
+
+/// <summary>A point on a walked river's shaped centreline (#11330): where, its surface and half width, and the unit way downstream.</summary>
+internal readonly record struct RiverChannelPoint(double X, double Z, double Surface, double HalfWidth, double DownX, double DownZ);
+
+/// <summary>Where a cave system's water comes out on the surface (#11330).</summary>
+internal enum UndergroundSpringKind : byte
+{
+    /// <summary>On the bank of the walked river the system drains to.</summary>
+    RiverBank = 0,
+    /// <summary>On low ground no mapped river runs over: a hillside or dry-valley spring at the base level.</summary>
+    Ground = 1,
+    /// <summary>On a canyon's floor, at its wall's foot.</summary>
+    CanyonFloor = 2,
+}
+
+/// <summary>
+/// A cave system's spring (#11330; Patch, 2026-12-02, board den-01M8TNFRNB337DJH22NB7YZH3R: springs as surface features): where
+/// the water of a system that reaches its base level and still runs comes out, at the base level, on the surface. The conduit
+/// from the lowest level to it is not carved or walked, as most real resurgences are sumps, unless the lowest level comes out
+/// there itself (<see cref="Mouth"/>).
+/// </summary>
+/// <param name="X">Where it rises, in world metres: on the river's bank on the system's side, or the low ground.</param>
+/// <param name="Y">The water's height there: the river's surface, or the ground's.</param>
+/// <param name="Reach">The walked river it feeds (its reach in the water network), or -1.</param>
+/// <param name="Mouth">The system's resurgence mouth where the lowest level itself comes out here, or -1 for a spring with no way in.</param>
+internal sealed record UndergroundSpring(double X, double Y, double Z, UndergroundSpringKind Kind, int Reach, int Mouth);
+
+/// <summary>
 /// Configurable coarseness preset for the continent-scale underground cave-system plan (#11209).
 /// The lattice is the site scan's spacing; box size, separation, system size and level count are set apart from it (round 2),
 /// so a level changes the plan's detail rather than how many caves there are.
@@ -271,6 +309,24 @@ internal sealed record UndergroundSystem(
     /// <summary>Whether the base level is a canyon's floor (#11249): the system drains to a canyon that cuts its rock.</summary>
     internal bool CanyonBase { get; init; }
 
+    /// <summary>
+    /// The walked river the base level was read from (#11330): its reach in the drainage's water network (for a canyon's floor,
+    /// the river that runs on it), or -1 where the base level is ground, a lake or the sea. The system's water drains to it.
+    /// </summary>
+    internal int BaseReach { get; init; } = -1;
+
+    /// <summary>Where the base level was found (#11330), in world metres: the river's node, the low ground, or the canyon's centreline.</summary>
+    internal double BaseX { get; init; }
+
+    /// <inheritdoc cref="BaseX"/>
+    internal double BaseZ { get; init; }
+
+    /// <summary>Whether the base level is water standing over lower ground (#11330): a lake's level or the sea's, not the bed under it.</summary>
+    internal bool BaseStandingWater { get; init; }
+
+    /// <summary>Where the system's water comes out on the surface (#11330), or null for a system that is drained, frozen or stops above its base level.</summary>
+    internal UndergroundSpring? Spring { get; init; }
+
     /// <summary>The network the system joined (#11260), or null for a system on its own.</summary>
     internal string? NetworkId { get; init; }
 
@@ -368,6 +424,8 @@ internal static class UndergroundPlan
     // Base level: the lowest ground the system's water reaches, searched on rings about the anchor.
     private static readonly double[] BaseProbeRadii = [192.0, 384.0, 640.0, 960.0, 1_400.0];
     private const int BaseProbeDirections = 12;
+    /// <summary>A farther base level must stand lower by this much for each metre of the way to it: the slope a stream falls.</summary>
+    private const double BaseFallPerMetre = 0.01;
     /// <summary>The base level (the stream) runs this far up the lowest level's box.</summary>
     private const float BaseLevelShareOfBox = 0.3f;
 
@@ -406,6 +464,16 @@ internal static class UndergroundPlan
     private const double WallStepMetres = 2.0, MostShaftOffsetMetres = 64.0;
     private const double SinkholeChance = 0.4;
     private const double SideMouthKeepChance = 0.85;
+    /// <summary>How far outside a river's channel its bank's spring rises (#11330), in metres.</summary>
+    private const double SpringBankMetres = 3;
+    /// <summary>How far past the channel a bank's spring looks for dry ground, and how much water over the ground still counts as dry.</summary>
+    private const double SpringBankSearchMetres = 60, SpringDryMetres = 0.3;
+    /// <summary>The steepest a side mouth's passage climbs from its port to the ground (#11330): a trunk's grade, walked both ways.</summary>
+    private const float SideMouthGrade = 0.25f;
+    /// <summary>How high over the ground a mouth's passage starts: where <see cref="PlannedCaves"/> lays its centre line.</summary>
+    private const float MouthStartAboveGround = PlannedCaves.StartAboveGround;
+    /// <summary>How far a side mouth's passage keeps from the system's other boxes, in metres.</summary>
+    private const double SideMouthClearMetres = 6;
 
     // Sections.
     private const float SectionStepMetres = 16f;
@@ -727,15 +795,25 @@ internal static class UndergroundPlan
             if (map[b.Index] >= 0) boxes.Add(b with { Index = boxes.Count });
         }
 
+        // The spring stays while the system still reaches its base level (#11330); its way in goes with its box.
+        bool reaches = system.ReachesBaseLevel && boxes.Any(b => b.GridY == 0);
+        UndergroundSpring? spring = reaches ? system.Spring : null;
+        if (spring is { Mouth: >= 0 })
+        {
+            int kept = map[system.Mouths[spring.Mouth].BoxIndex] >= 0 ? system.Mouths.Take(spring.Mouth).Count(m => map[m.BoxIndex] >= 0) : -1;
+            spring = spring with { Mouth = kept };
+        }
+
         return system with
         {
             Boxes = boxes,
             Links = [.. system.Links.Where(l => map[l.FromBox] >= 0 && map[l.ToBox] >= 0).Select(l => l with { FromBox = map[l.FromBox], ToBox = map[l.ToBox] })],
             Mouths = [.. system.Mouths.Where(m => map[m.BoxIndex] >= 0).Select(m => m with { BoxIndex = map[m.BoxIndex] })],
+            Spring = spring,
             BigSpaces = [.. system.BigSpaces.Where(b => map[b.BoxIndex] >= 0).Select(b => b with { BoxIndex = map[b.BoxIndex] })],
             MaxDepthMetres = boxes.Max(b => b.GroundElevation - (float)b.OriginY),
             Levels = boxes.Select(b => b.GridY).Distinct().Count(),
-            ReachesBaseLevel = system.ReachesBaseLevel && boxes.Any(b => b.GridY == 0),
+            ReachesBaseLevel = reaches,
             CutForOverlap = true,
         };
     }
@@ -789,18 +867,27 @@ internal static class UndergroundPlan
 
     /// <summary>Builds one site's system, uncut (the planner caches it and cuts it back).</summary>
     internal static UndergroundSystem BuildSite(UndergroundSite site, WorldMap continent, FrontierBound? bound, Func<double, double, double> ground, UndergroundCoarseness coarseness,
-        MapCanyons? canyons = null) =>
-        BuildSystem(site.Id, site.TileX, site.TileZ, site.Seed, site.Candidate, continent, bound, ground, coarseness, canyons) with { FromRegionalFloor = site.FromFloor };
+        MapCanyons? canyons = null, UndergroundWater? water = null) =>
+        BuildSystem(site.Id, site.TileX, site.TileZ, site.Seed, site.Candidate, continent, bound, ground, coarseness, canyons, water) with { FromRegionalFloor = site.FromFloor };
 
     internal static bool Overlaps(UndergroundBox a, UndergroundBox b) =>
         a.OriginX < b.OriginX + (b.ChunksX * 16) + BoxApartMetres && b.OriginX < a.OriginX + (a.ChunksX * 16) + BoxApartMetres
         && a.OriginZ < b.OriginZ + (b.ChunksZ * 16) + BoxApartMetres && b.OriginZ < a.OriginZ + (a.ChunksZ * 16) + BoxApartMetres
         && a.OriginY < b.TopY + BoxApartMetres && b.OriginY < a.TopY + BoxApartMetres;
 
-    /// <summary>The local base level about an anchor: the lowest ground within reach, and the way to it.</summary>
-    private static (double BaseY, double DirX, double DirZ, double Distance) BaseLevel(WorldMap continent, Func<double, double, double> ground, double x, double z, double here)
+    /// <summary>A base level found about an anchor: its height, where it lies, how far, and what it is.</summary>
+    private readonly record struct BaseFound(double BaseY, double X, double Z, double Distance, int Reach, bool StandingWater);
+
+    /// <summary>
+    /// The local base level about an anchor: the lowest water or ground within reach, and where it lies. The ground is probed
+    /// on rings; where the world's water is read (#11330) a probe under standing water counts at the water's surface, not its
+    /// bed, and every walked river node within the farthest ring counts at the river's surface, so a valley the probes pass
+    /// either side of is still found. Nearest first, and a farther place has to be lower by more than the slope a stream
+    /// falls over the way to it, so the nearest valley wins over a far one a little lower.
+    /// </summary>
+    private static BaseFound BaseLevel(WorldMap continent, Func<double, double, double> ground, UndergroundWater? water, double x, double z, double here)
     {
-        double lowest = here, dirX = 1, dirZ = 0, distance = 0;
+        List<BaseFound> candidates = [];
         foreach (double radius in BaseProbeRadii)
         {
             for (int d = 0; d < BaseProbeDirections; d++)
@@ -808,20 +895,28 @@ internal static class UndergroundPlan
                 double angle = d * (Math.PI * 2.0 / BaseProbeDirections);
                 double px = x + (Math.Cos(angle) * radius), pz = z + (Math.Sin(angle) * radius);
                 if (!continent.Contains(px, pz)) continue;
-                double g = ground(px, pz);
-                // A farther point has to be lower by more than the slope a stream falls, so the nearest valley wins over a far one
-                // a little lower.
-                if (g < lowest - (radius * 0.01))
-                {
-                    lowest = g;
-                    dirX = Math.Cos(angle);
-                    dirZ = Math.Sin(angle);
-                    distance = radius;
-                }
+                double g = ground(px, pz), standing = water?.SurfaceAt(px, pz) ?? double.NegativeInfinity;
+                candidates.Add(new BaseFound(Math.Max(g, standing), px, pz, radius, -1, standing > g));
             }
         }
 
-        return (Math.Max(GenerationConstants.WaterLevel, lowest), dirX, dirZ, distance);
+        if (water?.RiversWithin is not null)
+        {
+            // In the lattice's order, so equal distances fall the same way whatever the drainage's index returns first.
+            foreach (RiverNode node in water.RiversWithin(x, z, BaseProbeRadii[^1]).OrderBy(n => n.Node))
+            {
+                if (node.Distance > 0) candidates.Add(new BaseFound(node.Surface, node.X, node.Z, node.Distance, node.Reach, false));
+            }
+        }
+
+        BaseFound lowest = new(here, x, z, 0, -1, false);
+        // A stable sort: probes before river nodes at one distance, each in the order made.
+        foreach (BaseFound candidate in candidates.OrderBy(c => c.Distance))
+        {
+            if (candidate.BaseY < lowest.BaseY - (candidate.Distance * BaseFallPerMetre)) lowest = candidate;
+        }
+
+        return lowest.BaseY < GenerationConstants.WaterLevel ? lowest with { BaseY = GenerationConstants.WaterLevel, StandingWater = true } : lowest;
     }
 
     private static UndergroundSystem BuildSystem(
@@ -834,7 +929,8 @@ internal static class UndergroundPlan
         FrontierBound? bound,
         Func<double, double, double> ground,
         UndergroundCoarseness coarseness,
-        MapCanyons? canyons)
+        MapCanyons? canyons,
+        UndergroundWater? water)
     {
         int bx = coarseness.BoxMetresX, by = coarseness.BoxMetresY, bz = coarseness.BoxMetresZ;
         MapCanyons? cut = canyons is { Any: true } ? canyons : null;
@@ -888,19 +984,29 @@ internal static class UndergroundPlan
         }
 
         double g0 = Footprint(0, 0, 0, 0).Min;
-        (double baseY, double dirX, double dirZ, double baseDistance) = BaseLevel(continent, ground, site.X, site.Z, Footprint(0, 0, 0, 0).Centre);
+        BaseFound found = BaseLevel(continent, ground, water, site.X, site.Z, Footprint(0, 0, 0, 0).Centre);
+        double baseY = found.BaseY, baseX = found.X, baseZ = found.Z;
+        (double dirX, double dirZ) = found.Distance > 0 ? ((found.X - site.X) / found.Distance, (found.Z - site.Z) / found.Distance) : (1.0, 0.0);
+        int baseReach = found.Reach;
+        bool baseStanding = found.StandingWater;
         // A canyon within reach whose floor lies lower is the base level (#11249): the system's water drains to its floor, and
         // its levels step down toward it. The probes may pass either side of a narrow canyon; its centreline does not miss.
         bool canyonBase = false;
         if (cut?.Nearest(site.X, site.Z, BaseProbeRadii[^1]) is CanyonInfluence canyon && canyon.Distance > 0)
         {
             double floor = Math.Max(GenerationConstants.WaterLevel, canyon.Floor);
-            if (floor < baseY - (canyon.Distance * 0.01))
+            // The river on a canyon's floor is that canyon (#11330): a base level read from its reach is the canyon's floor where
+            // its centreline passes nearest, so the levels step toward the wall and not along the canyon to a node downstream.
+            bool itsRiver = baseReach >= 0 && cut!.Canyons[canyon.Canyon].Reach == baseReach;
+            if (itsRiver || floor < baseY - (canyon.Distance * BaseFallPerMetre))
             {
                 baseY = floor;
                 dirX = (canyon.CentreX - site.X) / canyon.Distance;
                 dirZ = (canyon.CentreZ - site.Z) / canyon.Distance;
-                baseDistance = canyon.Distance;
+                baseX = canyon.CentreX;
+                baseZ = canyon.CentreZ;
+                baseReach = cut!.Canyons[canyon.Canyon].Reach;
+                baseStanding = false;
                 canyonBase = true;
             }
         }
@@ -1234,6 +1340,51 @@ internal static class UndergroundPlan
                 MathF.Round(tendril, 1), MathF.Round(slope, 2), k, kind) { Canyon = kind == UndergroundMouthKind.Cliff && onWall ? wallAt!.Value.Canyon : -1 });
         }
 
+        // A level with no mouth looks to its boxes' other faces (#11330; Patch, 2026-12-02: more side mouths): from each face
+        // with no box of the level behind it, a passage out at the mouths' height, level or climbing no steeper than a trunk
+        // does, to where the ground comes down to meet it within a hillside tendril's reach. The shortest on the level is its
+        // mouth, a hillside's or a cliff's; it carries no water out, so it is never the resurgence.
+        for (int k = 0; k < levels; k++)
+        {
+            if (mouths.Any(m => m.Level == k) || Unit(systemSeed, (ulong)(0x5A0 + k)) >= SideMouthKeepChance) continue;
+            UndergroundMouth? best = null;
+            for (int i = 0; i < count; i++)
+            {
+                if (cellsList[i].GY != k) continue;
+                foreach ((int dx, int dz, UndergroundFace face, _) in Neighbours)
+                {
+                    if (indexOf.ContainsKey((cellsList[i].GX + dx, k, cellsList[i].GZ + dz))) continue;
+                    double ox = OriginXOf(i), oz = OriginZOf(i);
+                    float span = dx != 0 ? bz : bx;
+                    float u = MathF.Round(PortHorizontalMarginMetres + ((float)Unit(Mix(boxSeeds[i], (ulong)(0x5B0 + (int)face)), 1) * (span - (2f * PortHorizontalMarginMetres))), 1);
+                    float v = by - MouthPortBelowTop, portY = boxOriginY[i] + v;
+                    double faceX = dx > 0 ? ox + bx : dx < 0 ? ox : ox + u;
+                    double faceZ = dz > 0 ? oz + bz : dz < 0 ? oz : oz + u;
+                    (float run, double outX, double outZ, double outY, float slope) = Tendril(ground, faceX, faceZ, dx, dz, portY, MaxTendrilMetres, SideMouthGrade);
+                    if (run > MaxTendrilMetres || (best is not null && best.TendrilMetres <= run)) continue;
+                    // Clear of the system's other boxes: the passage climbs past the levels above it.
+                    double lowX = Math.Min(faceX, outX) - SideMouthClearMetres, highX = Math.Max(faceX, outX) + SideMouthClearMetres;
+                    double lowZ = Math.Min(faceZ, outZ) - SideMouthClearMetres, highZ = Math.Max(faceZ, outZ) + SideMouthClearMetres;
+                    double lowY = Math.Min(portY, outY) - SideMouthClearMetres, highY = Math.Max(portY, outY) + SideMouthClearMetres;
+                    bool crosses = false;
+                    for (int j = 0; j < count && !crosses; j++)
+                    {
+                        crosses = j != i && OriginXOf(j) < highX && OriginXOf(j) + bx > lowX && OriginZOf(j) < highZ && OriginZOf(j) + bz > lowZ
+                            && boxOriginY[j] < highY && boxOriginY[j] + by > lowY;
+                    }
+
+                    if (crosses) continue;
+                    CanyonInfluence? wallAt = cut?.At(outX, outZ);
+                    bool onWall = wallAt is CanyonInfluence wall && wall.Distance <= CanyonProfile.WallEnd(wall) && SlopeAt(ground, outX, outZ) >= CliffSlope;
+                    UndergroundMouthKind kind = (run <= CliffTendrilMetres && slope >= CliffSlope) || onWall ? UndergroundMouthKind.Cliff : UndergroundMouthKind.Hillside;
+                    best = new UndergroundMouth(i, face, u, v, portY, Math.Round(outX, 1), Math.Round(outY, 1), Math.Round(outZ, 1),
+                        MathF.Round(run, 1), MathF.Round(slope, 2), k, kind) { Canyon = kind == UndergroundMouthKind.Cliff && onWall ? wallAt!.Value.Canyon : -1 };
+                }
+            }
+
+            if (best is not null) mouths.Add(best);
+        }
+
         if (mouths.Count == 0 || Unit(systemSeed, 30) < SinkholeChance)
         {
             int topBox = indexOf[(first[top] * sx, top, first[top] * sz)];
@@ -1245,6 +1396,40 @@ internal static class UndergroundPlan
             float topY = boxOriginY[topBox] + by;
             mouths.Add(new UndergroundMouth(topBox, UndergroundFace.PosY, u, v, topY, Math.Round(wx, 1), Math.Round(g, 1), Math.Round(wz, 1),
                 MathF.Round((float)(g - topY), 1), (float)Math.Round(SlopeAt(ground, wx, wz), 2), levels - 1, UndergroundMouthKind.Sinkhole));
+        }
+
+        // The spring (#11330): a system that reaches its base level and still runs gives its water back to the surface there.
+        // Where the lowest level comes out itself, that mouth is the spring; else it rises on the bank of the river the base
+        // level was read from, on the system's side, or on the low ground where no mapped river runs. Under a lake or the
+        // sea it rises unseen.
+        UndergroundSpring? spring = null;
+        if (reachesBase && style == UndergroundStyle.ActiveRiver)
+        {
+            UndergroundSpringKind springKind = canyonBase ? UndergroundSpringKind.CanyonFloor : baseReach >= 0 ? UndergroundSpringKind.RiverBank : UndergroundSpringKind.Ground;
+            int walkIn = mouths.FindIndex(m => m.Kind == UndergroundMouthKind.Resurgence);
+            if (walkIn >= 0)
+            {
+                spring = new UndergroundSpring(mouths[walkIn].WorldX, mouths[walkIn].WorldY, mouths[walkIn].WorldZ, springKind, baseReach, walkIn);
+            }
+            else if (baseReach >= 0 && water?.ChannelNear?.Invoke(baseReach, baseX, baseZ) is RiverChannelPoint channel)
+            {
+                // Across the channel from its centreline, on the side the system lies.
+                double acrossX = -channel.DownZ, acrossZ = channel.DownX;
+                double side = ((site.X - channel.X) * acrossX) + ((site.Z - channel.Z) * acrossZ) >= 0 ? 1 : -1;
+                // On the first dry ground past the channel: a wide water (a lake's arm, a confluence) may stand over the bank.
+                for (double off = channel.HalfWidth + SpringBankMetres; off <= channel.HalfWidth + SpringBankSearchMetres && spring is null; off += SpringBankMetres)
+                {
+                    double bankX = channel.X + (acrossX * side * off), bankZ = channel.Z + (acrossZ * side * off);
+                    if (continent.Contains(bankX, bankZ) && water.SurfaceAt(bankX, bankZ) <= ground(bankX, bankZ) + SpringDryMetres)
+                    {
+                        spring = new UndergroundSpring(Math.Round(bankX, 1), Math.Round(channel.Surface, 1), Math.Round(bankZ, 1), springKind, baseReach, -1);
+                    }
+                }
+            }
+            else if (!baseStanding && baseReach < 0)
+            {
+                spring = new UndergroundSpring(Math.Round(baseX, 1), Math.Round(baseY, 1), Math.Round(baseZ, 1), springKind, -1, -1);
+            }
         }
 
         // Big-space markers (lakes, fog spaces, ruins inside natural caves, great halls).
@@ -1333,6 +1518,11 @@ internal static class UndergroundPlan
             Style = style,
             CanyonBase = canyonBase,
             BaseLevelY = (float)Math.Round(baseY, 1),
+            BaseReach = baseReach,
+            BaseX = Math.Round(baseX, 1),
+            BaseZ = Math.Round(baseZ, 1),
+            BaseStandingWater = baseStanding,
+            Spring = spring,
             ReliefMetres = (float)Math.Round(Math.Max(0.0, g0 - baseY), 1),
             Levels = levels,
             ReachesBaseLevel = reachesBase,
@@ -1344,14 +1534,16 @@ internal static class UndergroundPlan
     /// From a point on a box face, along the face's outward axis at a port's height: how far until the ground stands below the
     /// port (with headroom) - the tendril - where it comes out, and the mean slope the ground fell over it.
     /// </summary>
-    private static (float Metres, double X, double Z, double Y, float Slope) Tendril(Func<double, double, double> ground, double faceX, double faceZ, int sx, int sz, float portY, float most)
+    /// <param name="grade">How steeply the passage may climb from the port to the ground (#11330): 0 for a level one, which comes out only where the ground stands below the port.</param>
+    private static (float Metres, double X, double Z, double Y, float Slope) Tendril(Func<double, double, double> ground, double faceX, double faceZ, int sx, int sz, float portY, float most,
+        float grade = 0f)
     {
         double atFace = ground(faceX, faceZ);
         for (float s = 0f; s <= most + TendrilStepMetres; s += TendrilStepMetres)
         {
             double px = faceX + (sx * s), pz = faceZ + (sz * s);
             double g = ground(px, pz);
-            if (g <= portY + MouthHeadroomMetres)
+            if (g <= portY + MouthHeadroomMetres || g + MouthStartAboveGround - portY <= s * grade)
             {
                 float slope = (float)((atFace - g) / Math.Max(TendrilStepMetres, s));
                 return (s, px, pz, g, slope);
@@ -1541,8 +1733,11 @@ internal sealed class UndergroundPlanner
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<UndergroundSystem>> uncut = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<(UndergroundSystem? System, bool Cut)>> built = new();
 
-    internal UndergroundPlanner(WorldMap continent, UndergroundCoarseness coarseness, Func<double, double, double>? groundAt = null, Func<MapCanyons>? canyonsAt = null)
+    /// <param name="waterAt">The walked world's water (#11330), read when a system is first built; null plans from the ground alone.</param>
+    internal UndergroundPlanner(WorldMap continent, UndergroundCoarseness coarseness, Func<double, double, double>? groundAt = null, Func<MapCanyons>? canyonsAt = null,
+        Func<UndergroundWater>? waterAt = null)
     {
+        water = waterAt is null ? null : new Lazy<UndergroundWater>(waterAt, LazyThreadSafetyMode.ExecutionAndPublication);
         this.continent = continent ?? throw new ArgumentNullException(nameof(continent));
         Coarseness = coarseness ?? throw new ArgumentNullException(nameof(coarseness));
         ground = groundAt ?? ((x, z) => continent.Broad(x, z).Elevation);
@@ -1556,6 +1751,12 @@ internal sealed class UndergroundPlanner
 
     /// <summary>The continent's canyons (#11249), which systems meet; null where the world has none.</summary>
     private readonly Lazy<MapCanyons>? canyons;
+
+    /// <summary>The walked world's water (#11330), which base levels are read from; null where the plan has only the ground.</summary>
+    private readonly Lazy<UndergroundWater>? water;
+
+    /// <summary>The walked world's water the plan reads (#11330), or null.</summary>
+    internal UndergroundWater? Water => water?.Value;
 
     /// <summary>The canyons' gate points (#11249), and for each the system and mouth that took it (null for none).</summary>
     private readonly Lazy<IReadOnlyList<CanyonGate>>? gates;
@@ -1611,7 +1812,7 @@ internal sealed class UndergroundPlanner
     }
 
     private UndergroundSystem Uncut(UndergroundSite site) =>
-        uncut.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem>(() => UndergroundPlan.BuildSite(site, continent, bound, ground, Coarseness, canyons?.Value))).Value;
+        uncut.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem>(() => UndergroundPlan.BuildSite(site, continent, bound, ground, Coarseness, canyons?.Value, water?.Value))).Value;
 
     /// <summary>
     /// A site's system, cut back against its higher-ranked neighbours, with any canyon gate it took (#11249); null when its

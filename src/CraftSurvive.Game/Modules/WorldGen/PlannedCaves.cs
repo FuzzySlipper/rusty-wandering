@@ -18,7 +18,7 @@ internal static class PlannedCaves
     private const float OutsideMetres = 1f;
 
     /// <summary>How high over the ground a tendril's centre starts (as a landmark mouth's does).</summary>
-    private const float StartAboveGround = 1.4f;
+    internal const float StartAboveGround = 1.4f;
 
     /// <summary>How far under the box's roof a sinkhole ends: the karst generator's sinks lie there (<see cref="CavePlacement.SinkHeight"/>).</summary>
     private const float SinkBelowRoof = CavePlacement.SizeY - CavePlacement.SinkHeight;

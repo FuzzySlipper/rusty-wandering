@@ -536,6 +536,10 @@ export interface UndergroundLevelReport {
     reachesBaseLevel?: number;
     /** Systems whose base level is a canyon's floor (#11249). */
     canyonBase?: number;
+    /** Systems whose base level is a walked river's surface, a lake's or the sea's, and those with a spring (#11330). */
+    riverBase?: number;
+    standingWaterBase?: number;
+    springs?: number;
     /** Monumental canyon entrances (#11249). */
     monumentalEntrances?: number;
     floorClampedAtWorldFloor?: number;
@@ -594,6 +598,7 @@ export interface UndergroundSystemSummary {
   f?: number; // 1 if placed by its region's floor (round 3)
   boxes: Array<[number, number, number, number, number, number?]>; // originX, originZ, sizeX, sizeZ, depthBand, level
   links: Array<[number, number, number, number, number]>; // x0, z0, x1, z1, kind
+  sp?: [number, number, number, number] | null; // the spring (#11330): x, z, kind (0 river bank, 1 low ground, 2 canyon floor), 1 with a way in
   mouths: Array<[number, number, number, number?, number?]>; // x, z, kind, level, 1 for a monumental entrance (#11249)
   big: Array<[number, number, number]>; // x, z, kind
   net?: string | null; // the network it joined (#11260)
@@ -699,6 +704,12 @@ export interface UndergroundSystemDetail {
   reachesBaseLevel?: boolean;
   /** Whether the base level is a canyon's floor (#11249): the system drains to a canyon cutting its rock. */
   canyonBase?: boolean;
+  /** Where the base level was read (#11330): the walked river's reach (-1 for none), the place, and whether it is standing water. */
+  baseReach?: number;
+  baseAt?: [number, number];
+  baseStandingWater?: boolean;
+  /** The spring (#11330): where the system's water comes out, the river it feeds, and the mouth that is its way in (-1 for none). */
+  spring?: { at: [number, number, number]; kind: string; reach: number; mouth: number } | null;
   /** The network the system joined (#11260), and its trunks to the others. */
   networkId?: string | null;
   trunks?: Array<{ id: string; other: string; box: number; face: string; portU: number; portV: number; length: number; from: number[]; to: number[] }>;

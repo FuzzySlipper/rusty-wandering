@@ -59,7 +59,8 @@ internal static class UndergroundExport
         Func<double, double, double>? groundAt,
         string groundName,
         Action<string> log,
-        Func<MapCanyons>? canyons = null)
+        Func<MapCanyons>? canyons = null,
+        Func<UndergroundWater>? water = null)
     {
         string ugRoot = Path.Combine(outputRoot, "underground");
         Directory.CreateDirectory(ugRoot);
@@ -82,7 +83,7 @@ internal static class UndergroundExport
         JsonArray levelManifests = [];
         foreach (UndergroundCoarseness preset in presets)
         {
-            levelManifests.Add(ExportLevel(map, tiles, tileHalf, ugRoot, preset, workers, groundAt, towns, land, log, canyons));
+            levelManifests.Add(ExportLevel(map, tiles, tileHalf, ugRoot, preset, workers, groundAt, towns, land, log, canyons, water));
         }
 
         JsonObject manifest = new()
@@ -126,7 +127,8 @@ internal static class UndergroundExport
         IReadOnlyList<(string Name, double X, double Z)> towns,
         LandShares land,
         Action<string> log,
-        Func<MapCanyons>? canyons = null)
+        Func<MapCanyons>? canyons = null,
+        Func<UndergroundWater>? water = null)
     {
         string levelDir = Path.Combine(ugRoot, preset.Name);
         string tilesDir = Path.Combine(levelDir, "tiles");
@@ -148,7 +150,7 @@ internal static class UndergroundExport
         Stopwatch generateWall = Stopwatch.StartNew();
         int side = (tileHalf * 2) + 1;
         // One planner for the level: tiles share their neighbours' skeletons and uncut systems (#11219).
-        UndergroundPlanner planner = new(map, preset, groundAt, canyons);
+        UndergroundPlanner planner = new(map, preset, groundAt, canyons, water);
         for (int row = 0; row < side; row++)
         {
             Parallel.For(row * side, (row + 1) * side, new ParallelOptions { MaxDegreeOfParallelism = workers }, i =>
@@ -480,6 +482,14 @@ internal static class UndergroundExport
             ["levels"] = s.Levels,
             ["reachesBaseLevel"] = s.ReachesBaseLevel,
             ["canyonBase"] = s.CanyonBase,
+            // Where the base level was read (#11330): the walked river's reach (-1 for ground, standing water or a canyon), and the place.
+            ["baseReach"] = s.BaseReach,
+            ["baseAt"] = new JsonArray(s.BaseX, s.BaseZ),
+            ["baseStandingWater"] = s.BaseStandingWater,
+            // The spring (#11330): where the system's water comes out, its kind, the river it feeds and the mouth that is its way in.
+            ["spring"] = s.Spring is UndergroundSpring spring
+                ? new JsonObject { ["at"] = new JsonArray(spring.X, spring.Y, spring.Z), ["kind"] = spring.Kind.ToString(), ["reach"] = spring.Reach, ["mouth"] = spring.Mouth }
+                : null,
             ["networkId"] = s.NetworkId,
             ["trunks"] = new JsonArray([.. s.Trunks.Select(t => (JsonNode)new JsonObject
             {
@@ -552,6 +562,8 @@ internal static class UndergroundExport
             ["lv"] = s.Levels,
             ["f"] = s.FromRegionalFloor ? 1 : 0,
             ["cb"] = s.CanyonBase ? 1 : 0,
+            // The spring (#11330) as [x, z, kind, 1 where the lowest level comes out there], or null.
+            ["sp"] = s.Spring is UndergroundSpring rising ? new JsonArray(Math.Round(rising.X), Math.Round(rising.Z), (int)rising.Kind, rising.Mouth >= 0 ? 1 : 0) : null,
             // The system's network (#11260), and each trunk end as [x0, z0, x1, z1]: its port to the trunk's middle.
             ["net"] = s.NetworkId,
             ["tr"] = new JsonArray([.. s.Trunks.Select(t => (JsonNode)new JsonArray(Math.Round(t.HalfPath[0].X), Math.Round(t.HalfPath[0].Z), Math.Round(t.HalfPath[^1].X), Math.Round(t.HalfPath[^1].Z)))]),
@@ -955,6 +967,10 @@ internal static class UndergroundExport
         internal int FromFloor;
         internal int ReachesBase;
         internal int CanyonBase;
+        /// <summary>Systems whose base level is a walked river's surface, and a lake's or the sea's (#11330).</summary>
+        internal int RiverBase, StandingWaterBase;
+        /// <summary>Systems whose water comes out at a spring (#11330).</summary>
+        internal int Springs;
         internal int Monumental;
         internal int RejectedForOverlap;
         internal int CutForOverlap;
@@ -986,6 +1002,9 @@ internal static class UndergroundExport
             if (s.FromRegionalFloor) FromFloor++;
             if (s.ReachesBaseLevel) ReachesBase++;
             if (s.CanyonBase) CanyonBase++;
+            if (s.BaseReach >= 0) RiverBase++;
+            if (s.Spring is not null) Springs++;
+            if (s.BaseStandingWater) StandingWaterBase++;
             if (s.FloorY <= -GenerationConstants.TerrainDepth + 6.01) FloorClamped++;
             Increment(boxesHistogram, s.Boxes.Count);
             Increment(levelsHistogram, s.Levels);
@@ -1123,6 +1142,9 @@ internal static class UndergroundExport
                 ["fromRegionalFloor"] = FromFloor,
                 ["reachesBaseLevel"] = ReachesBase,
                 ["canyonBase"] = CanyonBase,
+                ["riverBase"] = RiverBase,
+                ["standingWaterBase"] = StandingWaterBase,
+                ["springs"] = Springs,
                 ["monumentalEntrances"] = Monumental,
                 ["floorClampedAtWorldFloor"] = FloorClamped,
                 ["rejectedForOverlap"] = RejectedForOverlap,

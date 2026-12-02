@@ -57,7 +57,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         }, LazyThreadSafetyMode.ExecutionAndPublication);
         // The canyons (#11249) only on a continent, whose regions cut them; read when a system is first built.
         underground = new(() => new PlannedUnderground(Map, (x, z) => ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), regions is null ? null : () => regions.Canyons,
-            regions is null ? null : () => regions.Drainage.RuinPlan.Cities),
+            regions is null ? null : () => regions.Drainage.RuinPlan.Cities, () => UndergroundWater),
             LazyThreadSafetyMode.ExecutionAndPublication);
         pois = new PoiPlacement(configuration.Contract, draws, this, radius, (cellX, cellZ) => Underground.MouthsIn(cellX, cellZ));
         crossings = new CrossingPlacement(configuration.Contract, draws, this, radius);
@@ -66,6 +66,15 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
     private readonly CaveUnderground caves;
     private readonly Lazy<PlannedUnderground> underground;
+
+    /// <summary>
+    /// The walked world's water as the underground plan reads it (#11330): the water standing over a point, and on a continent
+    /// the drainage's river nodes and its reaches' shaped channels. The authoring tools hand a planner of their own the same reading.
+    /// </summary>
+    internal UndergroundWater UndergroundWater => new(
+        (x, z) => WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)),
+        regions is null ? null : (x, z, reach) => regions.Drainage.RiverNodesWithin(x, z, reach),
+        regions is null ? null : (reach, x, z) => regions.Drainage.ChannelNear(reach, x, z));
 
     /// <summary>The world's natural caves, from the underground plan (#11220): its mouths and boxes.</summary>
     internal PlannedUnderground Underground => underground.Value;
@@ -795,7 +804,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
     internal long WaterTopAt(long x, long z) => ((ITerrainColumns)this).WaterAt(x, z).WaterTop;
 
     /// <summary>The water surface over a column, in fractional metres: the sea, a river's surface or a lake's level.</summary>
-    internal double WaterSurfaceAt(long x, long z) => Ground(x, z).WaterSurface;
+    internal double WaterSurfaceAt(long x, long z) => WaterRules.Surface(Geography(x, z));
 
     /// <summary>The half-extent of the finite world this recipe generates.</summary>
     internal long Radius => radius;

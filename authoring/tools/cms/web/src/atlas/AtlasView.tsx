@@ -326,6 +326,17 @@ export function AtlasView({
             context.lineTo(b.sx, b.sy);
             context.stroke();
           }
+          // The spring (#11330): a blue drop where the system's water comes out, ringed where the lowest level comes out there.
+          if (toggles.undergroundMouths && sys.sp) {
+            const p = toScreen(sys.sp[0], sys.sp[1]);
+            context.fillStyle = '#4fb6ff';
+            context.strokeStyle = sys.sp[3] === 1 ? '#ffffff' : '#101412';
+            context.lineWidth = sys.sp[3] === 1 ? 2 : 1;
+            context.beginPath();
+            context.arc(p.sx, p.sy, 4, 0, Math.PI * 2);
+            context.fill();
+            context.stroke();
+          }
           if (toggles.undergroundMouths) {
             for (const mouth of sys.mouths) {
               const [mx, mz, kind] = mouth;

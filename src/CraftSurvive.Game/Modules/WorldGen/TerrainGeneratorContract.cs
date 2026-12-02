@@ -146,9 +146,15 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// burial fill with Ancient buildings standing in it, built as structure boxes from the plan (#11286);
     /// version 70 lays out ripped-through megastructures within half a buried city's radius, its own draw of one to three: a
     /// market hall, house of healing, college or ward house buried whole down to the canyon's floor, its torn face weathered and
-    /// carved into the wall, walked from a grown-over talus as artificial caves of halls and rooms (#11287).
+    /// carved into the wall, walked from a grown-over talus as artificial caves of halls and rooms (#11287);
+    /// version 71 reads a cave system's base level from the walked world's water: every river node of the drainage within the
+    /// base level's reach counts at the river's surface beside the ground probes, a probe under a lake or the sea counts at
+    /// the water's surface and not its bed, and a base level read from a canyon's own river is that canyon's floor; gives a
+    /// level with no mouth a side mouth from any free face of its boxes, where a passage climbing no steeper than a trunk
+    /// meets the ground within a hillside tendril's reach; and gives a running system that reaches its base level a spring
+    /// in the plan, on its river's bank or the low ground (#11330).
     /// </summary>
-    internal const uint CurrentVersion = 70;
+    internal const uint CurrentVersion = 71;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

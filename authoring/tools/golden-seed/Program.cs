@@ -22,6 +22,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- pinch poi:CX:CZ [--summary] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- cave-water [--out DIR] [--workers N] [--every N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N] [--tiles X:Z,X:Z]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
@@ -33,6 +34,9 @@ using Rusty.Engine;
 // pinch is a diagnostic: which stage of the generator closed a cave's route (see Pinch.cs).
 // canyon-census reads every crossing and town pad a canyon reaches against its cross-section and writes canyon-census.json into
 // the export folder for the CMS atlas (see CanyonCensus.cs).
+// cave-water reads every planned cave system's base level, mouths and spring against the walked rivers and writes
+// cave-water.tsv, a row a system, into the export folder (see CaveWaterCensus.cs); --every N reads every Nth row and column
+// of region tiles for a quick look.
 // relief samples the walking ground every --step metres (32 by default) over every region tile with land and writes relief/
 // into the export folder for the CMS relief view (see ReliefExport.cs); it is its own command so the export stays lean.
 
@@ -80,6 +84,7 @@ if (command == "underground")
     WorldMap ugMap = WorldMapGenerator.Generate(ugConfiguration);
     Func<double, double, double>? ugGround = null;
     Func<MapCanyons>? ugCanyons = null;
+    Func<UndergroundWater>? ugWater = null;
     if (groundName == "walked")
     {
         if (ugMap.Scale.Continental) MapRegions.For(ugMap).Capacity = RegionTilesKept;
@@ -87,13 +92,15 @@ if (command == "underground")
         ugGround = (x, z) => ugRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
         // The canyons the walked ground is cut by, which systems meet (#11249), as the game's plan has them.
         if (ugRecipe.Regions is MapRegions ugRegions) ugCanyons = () => ugRegions.Canyons;
+        // The water base levels are read from (#11330), as the game's plan has it.
+        ugWater = () => ugRecipe.UndergroundWater;
     }
     else if (groundName != "broad")
     {
         throw new ArgumentException("--ground is walked or broad.");
     }
 
-    return UndergroundExport.Run(ugMap, ugPixels, output, presets, ugWorkers, ugGround, groundName, Console.WriteLine, ugCanyons);
+    return UndergroundExport.Run(ugMap, ugPixels, output, presets, ugWorkers, ugGround, groundName, Console.WriteLine, ugCanyons, ugWater);
 }
 
 if (command == "towers")
@@ -193,7 +200,7 @@ if (command == "network-cost")
     UndergroundSite first = costPlanner.Skeleton(ctx, ctz).Sites[0];
     var single = System.Diagnostics.Stopwatch.StartNew();
     _ = UndergroundPlan.BuildSite(first, costRecipe.Map, FrontierBound.For(costRecipe.Map), (x, z) => costRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), costPlanner.Coarseness,
-        costRecipe.Regions?.Canyons);
+        costRecipe.Regions?.Canyons, costRecipe.UndergroundWater);
     Console.WriteLine(FormattableString.Invariant($"one system cold {single.Elapsed.TotalMilliseconds:F0} ms"));
     var watch = System.Diagnostics.Stopwatch.StartNew();
     var tile = costPlanner.Network(ctx, ctz);
@@ -213,6 +220,27 @@ if (command == "canyon-census")
     MapRegions.For(censusMap).Capacity = RegionTilesKept;
     int censusWorkers = int.Parse(options.GetValueOrDefault("workers", Math.Max(1, Environment.ProcessorCount - 2).ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
     return CanyonCensus.Run(censusConfiguration.CreateRecipe(EngineTerrainDraws.Shared, censusMap), censusMap, output, censusWorkers, Console.WriteLine);
+}
+
+if (command == "cave-water")
+{
+    // The planned systems' water against the walked rivers (#11330): base levels and resurgences beside the river nodes near them.
+    JsonObject waterConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration waterConfiguration = new(waterConfig["seed"]!.GetValue<ulong>(), waterConfig["size"]!.GetValue<int>());
+    WorldMap waterMap = WorldMapGenerator.Generate(waterConfiguration);
+    MapRegions.For(waterMap).Capacity = RegionTilesKept;
+    int waterWorkers = int.Parse(options.GetValueOrDefault("workers", Math.Max(1, Environment.ProcessorCount - 2).ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+    // --every N reads every Nth row and column of region tiles: a ninth of the continent at 3, for a quick look.
+    int waterEvery = int.Parse(options.GetValueOrDefault("every", "1"), CultureInfo.InvariantCulture);
+    return CaveWaterCensus.Run(waterConfiguration.CreateRecipe(EngineTerrainDraws.Shared, waterMap), waterMap, output, waterWorkers, waterEvery, Console.WriteLine);
+}
+
+if (command == "karst-streams")
+{
+    // What a sinking-streams rule would do to the walked rivers (#11330), from the drainage alone; nothing is changed.
+    JsonObject karstConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration karstConfiguration = new(karstConfig["seed"]!.GetValue<ulong>(), karstConfig["size"]!.GetValue<int>());
+    return KarstStreamCensus.Run(WorldMapGenerator.Generate(karstConfiguration), Console.WriteLine);
 }
 
 if (command == "ruin-gates")

@@ -1,5 +1,8 @@
 namespace CraftSurvive.Game.Modules.WorldGen;
 
+/// <summary>A river node of the drainage near a point (#11330): its reach, lattice node, place, water surface and distance.</summary>
+internal readonly record struct RiverNode(int Reach, int Node, double X, double Z, double Surface, double Distance);
+
 /// <summary>
 /// A continent's drainage network (#9550): the one source of every river a walker meets. Region tiles
 /// are built independently, so they cannot agree where water from beyond them runs; this network
@@ -278,6 +281,9 @@ internal sealed class MapDrainage
     /// <summary>The same drainage as data (#9875): reaches with their flow and navigability, mouths, confluences and the floodplain.</summary>
     internal WaterNetwork Network { get; }
 
+    /// <summary>The mean flow through a lattice node (m3/s), from its rain-weighted catchment (#11330).</summary>
+    internal double FlowAt(int node) => WaterBudget.Flow(MapRivers.CatchmentSquareKilometres(Grid, discharge[node]));
+
     /// <summary>The drainage's filled ground height at a lattice node (metres).</summary>
     internal float ElevationAt(int node) => elevation[node];
     internal int ReachCount => paths.Count;
@@ -323,6 +329,49 @@ internal sealed class MapDrainage
         for (long cx = Cell(minX); cx <= Cell(maxX); cx++)
             if (index.TryGetValue(Key(cx, cz), out List<int>? list)) found.UnionWith(list);
         return found;
+    }
+
+    /// <summary>
+    /// The network's river nodes within a radius of a world point (#11330): each with its reach, its place on the lattice, the
+    /// water's surface there and how far it lies. A node's place is the lattice's, so the shaped channel may lie up to its
+    /// meander aside; what asks for a bank reads the shaped reach.
+    /// </summary>
+    internal IEnumerable<RiverNode> RiverNodesWithin(double x, double z, double radius)
+    {
+        double radiusSquared = radius * radius;
+        foreach (int reach in ReachesWithin(x - radius, z - radius, x + radius, z + radius))
+        {
+            foreach (int node in paths[reach])
+            {
+                double nx = Grid.X(node), nz = Grid.Z(node);
+                double squared = ((nx - x) * (nx - x)) + ((nz - z) * (nz - z));
+                if (squared <= radiusSquared) yield return new RiverNode(reach, node, nx, nz, elevation[node], Math.Sqrt(squared));
+            }
+        }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, RiverPoint[]> shapedKept = new();
+
+    /// <summary>
+    /// The point of a reach's shaped centreline nearest a world point (#11330), with the unit way downstream there (the way the
+    /// reach is traced, source to outlet); null for a reach too short to have a way. The shaped reaches asked for are kept.
+    /// </summary>
+    internal RiverChannelPoint? ChannelNear(int reach, double x, double z)
+    {
+        RiverPoint[] points = shapedKept.GetOrAdd(reach, Shaped);
+        if (points.Length < 2) return null;
+        int best = 0;
+        double bestSquared = double.MaxValue;
+        for (int i = 0; i < points.Length; i++)
+        {
+            double squared = ((points[i].X - x) * (points[i].X - x)) + ((points[i].Z - z) * (points[i].Z - z));
+            if (squared < bestSquared) (best, bestSquared) = (i, squared);
+        }
+
+        RiverPoint from = points[Math.Max(0, best - 1)], to = points[Math.Min(points.Length - 1, best + 1)];
+        double dx = to.X - from.X, dz = to.Z - from.Z, length = Math.Sqrt((dx * dx) + (dz * dz));
+        if (length <= 0) return null;
+        return new RiverChannelPoint(points[best].X, points[best].Z, points[best].Surface, points[best].HalfWidth, dx / length, dz / length);
     }
 
     /// <summary>One reach's centreline, shaped as region sampling draws it, in world metres.</summary>

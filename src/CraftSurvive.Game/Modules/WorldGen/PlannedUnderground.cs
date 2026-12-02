@@ -35,10 +35,11 @@ internal sealed class PlannedUnderground
 
     /// <param name="canyons">The continent's canyons (#11249), which cave systems meet; null where the world has none.</param>
     /// <param name="cities">The buried cities whose ruin canyons hold structures (#11286, #11287); null where the world has none.</param>
+    /// <param name="water">The walked world's water (#11330), which base levels are read from; null plans from the ground alone.</param>
     internal PlannedUnderground(WorldMap map, Func<double, double, double> walkedGround, Func<MapCanyons>? canyons = null,
-        Func<IReadOnlyList<BuriedCity>>? cities = null)
+        Func<IReadOnlyList<BuriedCity>>? cities = null, Func<UndergroundWater>? water = null)
     {
-        planner = new UndergroundPlanner(map, UndergroundPlan.Preset(Level), walkedGround, canyons);
+        planner = new UndergroundPlanner(map, UndergroundPlan.Preset(Level), walkedGround, canyons, water);
         this.map = map;
         ground = walkedGround;
         canyonsAt = canyons;

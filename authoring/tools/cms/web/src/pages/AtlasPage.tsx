@@ -526,7 +526,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
                 </select>
               </label>
               <Toggle label="Multi-box systems only" value={toggles.undergroundMultiOnly} onChange={value => setToggle('undergroundMultiOnly', value)} />
-              <Toggle label="Planned mouths (diamonds)" value={toggles.undergroundMouths} onChange={value => setToggle('undergroundMouths', value)} />
+              <Toggle label="Planned mouths (diamonds) and springs (blue dots)" value={toggles.undergroundMouths} onChange={value => setToggle('undergroundMouths', value)} />
               <ul class="legend">
                 <li>
                   <i style={{ background: '#4de0c9' }} /> Shallow (&lt;30 m)
