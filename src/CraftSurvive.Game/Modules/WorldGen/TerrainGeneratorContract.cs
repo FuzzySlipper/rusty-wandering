@@ -157,9 +157,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// second over limestone of 0.8 or more, for two nodes or more, its stream dwindles into its bed at a sink, the bed runs
     /// on dry and the water comes back at a rising; a cave system is seated at each sink with its sinkhole where the water
     /// gives out and runs whatever the climate, and a system that drains to a dry bed has its spring at the rising below
-    /// (#11330).
+    /// (#11330);
+    /// version 73 leads every sink into a cave: a stream sinks only where a system can be seated, the sinks that seat systems
+    /// are chosen once for the whole world, standing apart by the systems' separation, and each sink left unseated runs by a
+    /// passage from where its water gives out to a port on the nearest cave box (#11330 R11330-1).
     /// </summary>
-    internal const uint CurrentVersion = 72;
+    internal const uint CurrentVersion = 73;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

@@ -296,7 +296,9 @@ if (command == "check")
     bool seams = SystemView.CheckSeamMetrics(Console.WriteLine);
     bool sharedMouths = UndergroundExport.CheckSharedMouthCell(Console.WriteLine);
     bool relief = ReliefExport.CheckEncoding(Console.WriteLine);
-    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths && relief ? 0 : 1;
+    // Every sink the drainage keeps leads into a cave (#11330 R11330-1).
+    bool sinks = SinkChecks.Check(Console.WriteLine);
+    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths && relief && sinks ? 0 : 1;
 }
 
 if (command == "column")

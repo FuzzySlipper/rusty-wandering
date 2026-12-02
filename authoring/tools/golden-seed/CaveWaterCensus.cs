@@ -7,7 +7,9 @@ namespace GoldenSeed;
 /// <summary>
 /// How the planned cave systems' water stands against the walked rivers (#11330): for every system, its base level beside the
 /// river nodes within the base level's reach, and for every resurgence, where it comes out against the water there and the
-/// nearest river. Plan only. Writes cave-water.tsv (a row a system) into the export folder and logs the summary.
+/// nearest river; and, when the whole continent is read, every sink of the drainage beside the mouth that takes it
+/// (cave-sinks.tsv), failing where a sink has none (R11330-1). Plan only. Writes cave-water.tsv (a row a system) into the export
+/// folder and logs the summary.
 /// </summary>
 internal static class CaveWaterCensus
 {
@@ -61,13 +63,37 @@ internal static class CaveWaterCensus
             log(FormattableString.Invariant($"  row {row + 1}/{side}: {rows.Count} systems, {clock.Elapsed.TotalSeconds:F0} s"));
         }
 
+        // Every sink to the mouth that takes it (R11330-1), when the whole continent was read: a sink with none fails the census.
+        int unaccounted = 0;
+        if (every == 1)
+        {
+            int count = planner.Sinks.Count;
+            (bool Held, string What)[] accounts = new (bool, string)[count];
+            Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = workers }, i => accounts[i] = SinkChecks.Account(planner, i));
+            int own = accounts.Count(a => a.Held && a.What.Contains("own sinkhole", StringComparison.Ordinal));
+            double[] runs = [.. Enumerable.Range(0, count).Where(i => accounts[i].Held && planner.ConnectionOf(i)?.Passage is not null).Select(i => (double)planner.ConnectionOf(i)!.Passage!.TendrilMetres).OrderBy(m => m)];
+            unaccounted = accounts.Count(a => !a.Held);
+            log(FormattableString.Invariant($"  sinks: {count}; into their own system's sinkhole {own}, by a passage to the nearest box {runs.Length} (median {(runs.Length > 0 ? runs[runs.Length / 2] : 0):F0} m, longest {(runs.Length > 0 ? runs[^1] : 0):F0} m), unaccounted {unaccounted}"));
+            foreach (int i in Enumerable.Range(0, count).Where(i => !accounts[i].Held).Take(10))
+            {
+                log(FormattableString.Invariant($"    UNACCOUNTED sink {i} at ({planner.Sinks[i].X:F0}, {planner.Sinks[i].Z:F0}) {accounts[i].What}"));
+            }
+
+            using StreamWriter sinkTable = new(Path.Combine(Directory.CreateDirectory(output).FullName, "cave-sinks.tsv"));
+            sinkTable.WriteLine("sink\tx\tz\treach\theld\thow");
+            for (int i = 0; i < count; i++)
+            {
+                sinkTable.WriteLine(string.Join('\t', i, N(planner.Sinks[i].X), N(planner.Sinks[i].Z), planner.Sinks[i].Reach, accounts[i].Held ? 1 : 0, accounts[i].What));
+            }
+        }
+
         rows.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
         Directory.CreateDirectory(output);
         string path = Path.Combine(output, "cave-water.tsv");
         File.WriteAllText(path, Table(rows));
         Summarise(rows, map, log);
         log($"wrote {path}");
-        return 0;
+        return unaccounted == 0 ? 0 : 1;
     }
 
     private static Row Read(UndergroundSystem system, MapDrainage drainage, TerrainRecipe recipe)

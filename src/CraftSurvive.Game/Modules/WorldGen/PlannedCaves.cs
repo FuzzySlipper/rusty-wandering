@@ -48,8 +48,9 @@ internal static class PlannedCaves
             List<CaveTendril> tendrils = [];
             foreach (UndergroundMouth mouth in system.Mouths.Where(m => m.BoxIndex == box.Index))
             {
-                tendrils.Add(mouth.Face == UndergroundFace.PosY ? Sinkhole(box, mouth, salt) : Hillside(box, mouth, salt ^ (ulong)(mouth.Level + 1),
-                    mouth.Monumental ? GateTendrilScale : 1f));
+                tendrils.Add(mouth.Face == UndergroundFace.PosY ? Sinkhole(box, mouth, salt)
+                    : mouth.Swallet ? SinkPassage(box, mouth, salt ^ (0x5100UL + (ulong)mouth.Sink))
+                    : Hillside(box, mouth, salt ^ (ulong)(mouth.Level + 1), mouth.Monumental ? GateTendrilScale : 1f));
             }
 
             // Each trunk (#11260) carved from its port out to its middle, the other system carving the rest.
@@ -112,6 +113,34 @@ internal static class PlannedCaves
         }
 
         return new CaveTendril(path, -nx, -nz, salt, scale);
+    }
+
+    /// <summary>
+    /// A sink's passage to a side port (R11330-1): straight from the sink, at the ground, to past the face at the port's height.
+    /// The sink may stand anywhere about the box, so the run is stepped along whichever horizontal axis it covers more of; one
+    /// that falls almost straight down is a shaft.
+    /// </summary>
+    private static CaveTendril SinkPassage(UndergroundBox box, UndergroundMouth mouth, ulong salt)
+    {
+        (int nx, int nz) = Outward(mouth.Face);
+        Vector3 port = PortWorld(box, mouth);
+        Vector3 start = new((float)mouth.WorldX, (float)mouth.WorldY + StartAboveGround, (float)mouth.WorldZ);
+        Vector3 end = port - new Vector3(nx * IntoBoxMetres, 0f, nz * IntoBoxMetres);
+        float dx = end.X - start.X, dz = end.Z - start.Z;
+        bool alongX = MathF.Abs(dx) >= MathF.Abs(dz);
+        float run = alongX ? MathF.Abs(dx) : MathF.Abs(dz);
+        if (run < Step)
+        {
+            int down = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(end.Y - start.Y) / Step));
+            Vector3[] shaft = new Vector3[down + 1];
+            for (int n = 0; n <= down; n++) shaft[n] = Vector3.Lerp(start, end, (float)n / down);
+            return new CaveTendril(shaft, 0, 0, salt);
+        }
+
+        int steps = Math.Max(1, (int)MathF.Ceiling(run / Step));
+        Vector3[] path = new Vector3[steps + 1];
+        for (int n = 0; n <= steps; n++) path[n] = Vector3.Lerp(start, end, (float)n / steps);
+        return new CaveTendril(path, alongX ? Math.Sign(dx) : 0, alongX ? 0 : Math.Sign(dz), salt);
     }
 
     private static CaveTendril Sinkhole(UndergroundBox box, UndergroundMouth mouth, ulong salt)

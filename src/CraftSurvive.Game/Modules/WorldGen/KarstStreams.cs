@@ -68,8 +68,13 @@ internal static class KarstStreams
     /// <param name="surfaceAt">The water's surface at a lattice node.</param>
     /// <param name="strong">Whether a lattice node lies on strong limestone.</param>
     /// <param name="held">Whether a lattice node holds its water whatever its rock.</param>
+    /// <param name="seatable">
+    /// Whether a cave can take a stream at a place (R11330-1): a stream sinks only where the plan can seat a system, so no
+    /// stream disappears into ground that holds no cave. A stretch whose sink fails it keeps its water.
+    /// </param>
     internal static (bool[] Dry, IReadOnlyList<KarstStreamEnd> Sinks, IReadOnlyList<KarstStreamEnd> Risings) Find(
-        MapGrid grid, IReadOnlyList<int[]> paths, Func<int, double> flowAt, Func<int, double> surfaceAt, Func<int, bool> strong, Func<int, bool> held)
+        MapGrid grid, IReadOnlyList<int[]> paths, Func<int, double> flowAt, Func<int, double> surfaceAt, Func<int, bool> strong, Func<int, bool> held,
+        Func<double, double, bool> seatable)
     {
         bool[] dry = new bool[grid.Count];
         foreach (int[] path in paths)
@@ -91,6 +96,26 @@ internal static class KarstStreams
 
                 run = 0;
             }
+        }
+
+        // A sink no cave can take is no sink: its stretch runs wet again from there down, as far as it was dry on that reach.
+        // A node two reaches share may then make a new sink on the reach below, so the sinks are read again until all hold.
+        // Each round wets at least one node, so the rounds end.
+        while (true)
+        {
+            bool wetted = false;
+            foreach (int[] path in paths)
+            {
+                for (int k = 0; k + 1 < path.Length; k++)
+                {
+                    if (dry[path[k]] || !dry[path[k + 1]]) continue;
+                    if (seatable((grid.X(path[k]) + grid.X(path[k + 1])) * 0.5, (grid.Z(path[k]) + grid.Z(path[k + 1])) * 0.5)) continue;
+                    for (int j = k + 1; j < path.Length && dry[path[j]]; j++) dry[path[j]] = false;
+                    wetted = true;
+                }
+            }
+
+            if (!wetted) break;
         }
 
         // The ends are read once every reach is marked: a node two reaches share is dry for both.

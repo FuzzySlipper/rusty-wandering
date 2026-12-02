@@ -175,24 +175,15 @@ internal sealed class MapDrainage
         // A lake's node and one at the sea's level hold their water.
         ulong rockSeed = continent.Configuration.Contract.GeographyNoiseSeed;
         double radius = continent.Radius;
+        FrontierBound? bound = FrontierBound.For(continent);
         (dry, Sinks, Risings) = KarstStreams.Find(Grid, paths, FlowAt, node => elevation[node],
             node => Lithology.Solubility(rockSeed, placedUnder, radius, grid.X(node), grid.Z(node)) >= Lithology.StrongKarstThreshold,
-            node => sea[node] || elevation[node] <= GenerationConstants.WaterLevel || LakeAt(node) >= 0);
-        for (int e = 0; e < Sinks.Count; e++)
-        {
-            KarstStreamEnd sink = Sinks[e];
-            for (long cz = Cell(sink.Z - ShapeMargin); cz <= Cell(sink.Z + ShapeMargin); cz++)
-            for (long cx = Cell(sink.X - ShapeMargin); cx <= Cell(sink.X + ShapeMargin); cx++)
-            {
-                if (!sinkIndex.TryGetValue(Key(cx, cz), out List<int>? list)) sinkIndex[Key(cx, cz)] = list = [];
-                list.Add(e);
-            }
-        }
+            node => sea[node] || elevation[node] <= GenerationConstants.WaterLevel || LakeAt(node) >= 0,
+            (x, z) => UndergroundPlan.SinkSeatable(continent, bound, x, z));
     }
 
     /// <summary>The lattice nodes whose stream has sunk into limestone (#11330); null until the drainage is whole.</summary>
     private readonly bool[]? dry;
-    private readonly Dictionary<long, List<int>> sinkIndex = [];
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, RiverChannelPoint?> sinkPoints = new();
 
     /// <summary>Where streams go underground on strong limestone (#11330), in reach order.</summary>
@@ -429,20 +420,12 @@ internal sealed class MapDrainage
     }
 
     /// <summary>
-    /// The sinks whose water gives out within a rectangle of the world (#11330), each as the point of its reach's shaped
-    /// channel where the stream's water ends, in the sinks' order.
+    /// A sink as the point of its reach's shaped channel where the stream's water gives out (#11330), carrying its index in
+    /// <see cref="Sinks"/>. Where the shaping leaves no such crossing (a stretch too short to dry on the shaped line), the sink's
+    /// own place between its nodes stands for it, so every sink has a point.
     /// </summary>
-    internal IEnumerable<RiverChannelPoint> SinksWithin(double minX, double minZ, double maxX, double maxZ)
-    {
-        SortedSet<int> found = [];
-        for (long cz = Cell(minZ); cz <= Cell(maxZ); cz++)
-        for (long cx = Cell(minX); cx <= Cell(maxX); cx++)
-            if (sinkIndex.TryGetValue(Key(cx, cz), out List<int>? list)) found.UnionWith(list);
-        foreach (int e in found)
-        {
-            if (sinkPoints.GetOrAdd(e, SinkPoint) is RiverChannelPoint point && point.X >= minX && point.X < maxX && point.Z >= minZ && point.Z < maxZ) yield return point;
-        }
-    }
+    internal RiverChannelPoint SinkAt(int index) =>
+        sinkPoints.GetOrAdd(index, SinkPoint) ?? new RiverChannelPoint(Sinks[index].X, Sinks[index].Z, Sinks[index].Surface, 0, 1, 0, Sinks[index].Reach, index);
 
     /// <summary>Where a sink's water gives out on its shaped reach: the crossing of the water's end nearest the sink's place.</summary>
     private RiverChannelPoint? SinkPoint(int index)
@@ -458,7 +441,7 @@ internal sealed class MapDrainage
             if (squared < bestSquared) (best, bestSquared) = (i + 1, squared);
         }
 
-        return best < 0 ? null : ChannelPoint(sink.Reach, points, best);
+        return best < 0 ? null : ChannelPoint(sink.Reach, points, best) is RiverChannelPoint point ? point with { Sink = index } : null;
     }
 
     private static RiverChannelPoint? ChannelPoint(int reach, RiverPoint[] points, int at)
