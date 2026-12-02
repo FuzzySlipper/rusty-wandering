@@ -97,6 +97,7 @@ internal sealed partial class DungeonModule
             FollowPlannedSystems();
             AskForPlannedBoxes();
             AskForTowerTiers();
+            AskForStructureBoxes();
             ReleaseFarCaves();
             nextCaveSearchStep = step.Step + EntranceSearchIntervalSteps;
         }
@@ -135,6 +136,12 @@ internal sealed partial class DungeonModule
         if (cave.Tower is TowerBox tower)
         {
             return AskTower(cave, tower);
+        }
+
+        // A ruin canyon structure's box is built from its plan too (#11286, #11287).
+        if (cave.Structure is StructureBox structure)
+        {
+            return AskStructure(cave, structure);
         }
 
         // Every cave is a planned box (#11220): the plan's seed, setting and ports, the same the authoring tools generate it with.
@@ -399,6 +406,7 @@ internal sealed partial class DungeonModule
     private static string CaveName(CavePlacement cave) => cave.Planned is PlannedBox p
         ? string.Create(CultureInfo.InvariantCulture, $"{p.System.Id} box {p.Box.Index}")
         : cave.Tower is TowerBox t ? string.Create(CultureInfo.InvariantCulture, $"{t.Tower.Id} tier {t.Tier.Index}")
+        : cave.Structure is StructureBox s ? string.Create(CultureInfo.InvariantCulture, $"{s.Structure.Id} box {s.Box.Index} ({s.Box.Role})")
         : string.Create(CultureInfo.InvariantCulture, $"under the mouth at {cave.Site.X},{cave.Site.Z}");
 
     private Deferral dressingDeferral;

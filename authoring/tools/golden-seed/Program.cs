@@ -215,6 +215,26 @@ if (command == "canyon-census")
     return CanyonCensus.Run(censusConfiguration.CreateRecipe(EngineTerrainDraws.Shared, censusMap), censusMap, output, censusWorkers, Console.WriteLine);
 }
 
+if (command == "ruin-gates")
+{
+    // The ruin canyons' gate points (#11286, #11287): city, depth, cover and the cave that takes each, plan only.
+    JsonObject gatesConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration gatesConfiguration = new(gatesConfig["seed"]!.GetValue<ulong>(), gatesConfig["size"]!.GetValue<int>());
+    WorldMap gatesMap = WorldMapGenerator.Generate(gatesConfiguration);
+    MapRegions.For(gatesMap).Capacity = RegionTilesKept;
+    return RuinGateCensus.Run(gatesConfiguration.CreateRecipe(EngineTerrainDraws.Shared, gatesMap), gatesMap, output, Console.WriteLine);
+}
+
+if (command == "canyon-structures")
+{
+    // The ruin canyons' structures (#11286, #11287): laid out, built offline and walked, for the census and the CMS.
+    JsonObject structuresConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration structuresConfiguration = new(structuresConfig["seed"]!.GetValue<ulong>(), structuresConfig["size"]!.GetValue<int>());
+    WorldMap structuresMap = WorldMapGenerator.Generate(structuresConfiguration);
+    MapRegions.For(structuresMap).Capacity = RegionTilesKept;
+    return StructureCensus.Run(structuresConfiguration.CreateRecipe(EngineTerrainDraws.Shared, structuresMap), structuresMap, output, Console.WriteLine);
+}
+
 if (command == "system")
 {
     if (args.Length < 3) throw new ArgumentException("system needs <level> <systemId>, e.g. system medium ug:medium:0:0:0");

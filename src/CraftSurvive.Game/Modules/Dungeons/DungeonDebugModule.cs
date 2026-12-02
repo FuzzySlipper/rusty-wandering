@@ -31,6 +31,9 @@ public sealed class DungeonDebugModule : IDebugCommandModule
     [DebugCommand("craft.tower", Description = "Assisted, for the buried ancient towers (#11254): status reports each tower and, near one, its tiers asked, ready, admitted and dressed; goto:<tower>[:<tier>] stands the player on the crown's highest storey (or a tier's lowest), ground:<tower> on its ground floor, held as craft.cave.resume holds until the tier is admitted and dressed; free lets go of that hold.")]
     public string Tower(string command = "status") => dungeons.Tower(command);
 
+    [DebugCommand("craft.canyon.structure", Description = "Assisted, for the ruin canyons' structures (#11286, #11287): status lists those of the buried cities near the player (laying out a city's in the background on first asking) and, near one, its boxes asked, ready, admitted and dressed; all lists every structure in the world (it lays out every city's); goto:<id> stands the player on the canyon's floor before its way in, facing it; hall:<id> stands them in an excavation's hall, held as craft.cave.resume holds until its box is admitted and dressed; free lets go of that hold. An id is the number in excavation:N or megastructure:N.")]
+    public string CanyonStructure(string command = "status") => dungeons.CanyonStructureCommand(command);
+
     [DebugCommand("craft.cave.steer", Description = "Assisted, for a walk on the player's own input (#10889): in turns the view each update toward the chosen cave's way a few metres on (down the tendril, then the main route), out back toward the mouth, off stops; held keys do the walking through the ordinary controller.")]
     public string CaveSteer(string mode) => dungeons.CaveSteer(mode);
 

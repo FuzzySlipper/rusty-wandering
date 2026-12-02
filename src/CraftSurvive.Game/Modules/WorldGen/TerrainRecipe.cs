@@ -56,7 +56,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
             return [.. seats];
         }, LazyThreadSafetyMode.ExecutionAndPublication);
         // The canyons (#11249) only on a continent, whose regions cut them; read when a system is first built.
-        underground = new(() => new PlannedUnderground(Map, (x, z) => ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), regions is null ? null : () => regions.Canyons),
+        underground = new(() => new PlannedUnderground(Map, (x, z) => ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), regions is null ? null : () => regions.Canyons,
+            regions is null ? null : () => regions.Drainage.RuinPlan.Cities),
             LazyThreadSafetyMode.ExecutionAndPublication);
         pois = new PoiPlacement(configuration.Contract, draws, this, radius, (cellX, cellZ) => Underground.MouthsIn(cellX, cellZ));
         crossings = new CrossingPlacement(configuration.Contract, draws, this, radius);

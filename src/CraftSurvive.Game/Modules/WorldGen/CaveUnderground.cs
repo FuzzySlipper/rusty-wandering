@@ -29,9 +29,10 @@ internal sealed class CavePlacement
     internal const int RoofMetres = 6;
 
     private CavePlacement(PoiSite site, int forwardX, int forwardZ, IReadOnlyList<CaveTendril> tendrils, Vector3 corner, PlannedBox? planned = null,
-        TowerBox? tower = null)
+        TowerBox? tower = null, StructureBox? structure = null)
     {
         Tower = tower;
+        Structure = structure;
         Site = site;
         ForwardX = forwardX;
         ForwardZ = forwardZ;
@@ -68,6 +69,21 @@ internal sealed class CavePlacement
 
     /// <summary>Whether the box is a buried ancient tower's tier (#11254).</summary>
     internal bool IsTower => Tower is not null;
+
+    /// <summary>
+    /// The ruin canyon structure and box this placement holds (#11286, #11287), or null. Like a tower's tier, its box is not
+    /// sealed under the ground (it opens on a canyon's wall), and the ground stands wherever its interior passes through.
+    /// </summary>
+    internal StructureBox? Structure { get; }
+
+    /// <summary>Whether the box is a ruin canyon structure's (#11286, #11287).</summary>
+    internal bool IsStructure => Structure is not null;
+
+    /// <summary>
+    /// Whether the box is built from a plan rather than generated as a cave (a tower's tier or a canyon structure's box): built
+    /// each session, unsealed, passing through to the ground outside what it built, and asked for and let go in all three axes.
+    /// </summary>
+    internal bool IsBuilt => IsTower || IsStructure;
 
     internal PoiSite Site { get; }
 
@@ -245,6 +261,28 @@ internal sealed class CavePlacement
         PoiSite site = new(box.KeyX, box.KeyZ, PoiKind.CaveMouth, (long)Math.Floor(tower.CentreX), (long)Math.Floor(tower.CentreZ), (long)Math.Floor(tower.SummitY), 0, 0, 0);
         return new CavePlacement(site, 1, 0, tendrils ?? [], new Vector3((float)tower.OriginX, (float)tier.OriginY, (float)tower.OriginZ), tower: box);
     }
+    /// <summary>
+    /// A ruin canyon structure's box as a placement (#11286, #11287): its +x the structure's frame's (into the canyon's wall), its
+    /// corner the box plan's, with the tendrils that open it on the wall where the box is admitted or not.
+    /// </summary>
+    internal static CavePlacement ForStructure(CanyonStructure structure, StructureBoxPlan box, IReadOnlyList<CaveTendril>? tendrils = null)
+    {
+        StructureBox key = new(structure, box);
+        Vector3 corner = structure.Corner(box);
+        Vector3 middle = structure.Site.ToWorld(box.OffsetIn + (SizeX * 0.5), box.BaseY, box.OffsetAcross + (SizeZ * 0.5));
+        PoiSite site = new(key.KeyX, key.KeyZ, PoiKind.CaveMouth, (long)Math.Floor(middle.X), (long)Math.Floor(middle.Z), structure.Site.FootY, 0, 0, 0);
+        return new CavePlacement(site, structure.Site.InX, structure.Site.InZ, tendrils ?? [], corner, structure: key);
+    }
+}
+
+/// <summary>A ruin canyon structure's box at runtime (#11286, #11287): the structure, the box, and the key its placement goes by.</summary>
+internal sealed record StructureBox(CanyonStructure Structure, StructureBoxPlan Box)
+{
+    /// <summary>A placement key no landmark cell, planned system or tower reaches.</summary>
+    internal long KeyX => StructureKeyBase + Structure.Index;
+    internal long KeyZ => Box.Index;
+
+    private const long StructureKeyBase = 4L << 44;
 }
 
 /// <summary>A buried ancient tower's tier at runtime (#11254): the tower, the tier, and the key its placement goes by.</summary>
@@ -537,13 +575,13 @@ internal sealed class CaveUnderground
         {
             // A cave's voxel, under the seal that keeps its air off the overworld's ground (a tower's has none, #11254).
             long seal = surface - CavePlacement.RoofMetres;
-            if ((voxel.Y < seal || cave.IsTower) && caves.TryGetValue(cave.Key, out CaveInterior? interior) && cave.InBox(voxel.X, voxel.Y, voxel.Z, out int i, out int j, out int k)
+            if ((voxel.Y < seal || cave.IsBuilt) && caves.TryGetValue(cave.Key, out CaveInterior? interior) && cave.InBox(voxel.X, voxel.Y, voxel.Z, out int i, out int j, out int k)
                 && interior.Materials[interior.Index(i, j, k)] != CaveInterior.PassThrough)
             {
                 int index = interior.Index(i, j, k);
                 ushort inside = interior.Materials[index];
                 float magnitude = Math.Max(interior.Densities[index], MinimumMagnitude);
-                float sealed_ = cave.IsTower ? float.PositiveInfinity : seal - centre.Y;
+                float sealed_ = cave.IsBuilt ? float.PositiveInfinity : seal - centre.Y;
                 if (inside == TerrainConstants.EmptyMaterial && sealed_ < magnitude)
                 {
                     // Air near the seal closes into rock there: its open distance never reaches past the seal.
@@ -598,7 +636,7 @@ internal sealed class CaveUnderground
     {
         foreach (CavePlacement cave in near)
         {
-            if (cave.IsTower) return true;
+            if (cave.IsBuilt) return true;
         }
 
         return false;
@@ -650,12 +688,12 @@ internal sealed class CaveUnderground
             }
 
             // A tower's box holds its voxel above the seal too, and leaves the overworld where its interior passes through (#11254).
-            if (holding is null && (underSeal || cave.IsTower) && caves.TryGetValue(cave.Key, out CaveInterior? interior)
+            if (holding is null && (underSeal || cave.IsBuilt) && caves.TryGetValue(cave.Key, out CaveInterior? interior)
                 && cave.InBox(voxel.X, voxel.Y, voxel.Z, out int i, out int j, out int k) && interior.Materials[interior.Index(i, j, k)] != CaveInterior.PassThrough)
             {
                 holding = interior;
                 index = interior.Index(i, j, k);
-                tower = cave.IsTower;
+                tower = cave.IsBuilt;
             }
         }
 

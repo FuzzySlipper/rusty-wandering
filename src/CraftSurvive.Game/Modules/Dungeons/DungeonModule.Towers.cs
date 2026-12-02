@@ -34,6 +34,40 @@ internal sealed partial class DungeonModule
         }
     }
 
+    /// <summary>
+    /// The ruin canyon structures (#11286, #11287) near the player have their boxes asked for by how far the player is from each
+    /// in all three axes, as a tower's tiers are: the box the player is in and those beside it.
+    /// </summary>
+    private void AskForStructureBoxes()
+    {
+        Vector3 feet = player.WorldFeetPosition;
+        foreach (PlannedUnderground.PlacedStructure structure in Underground.StructuresNearIfLaid(feet.X, feet.Z, PrefetchMetres))
+        {
+            foreach (CavePlacement box in structure.Boxes.Where(b => !underCaves.ContainsKey(b.Key) && DistanceIn(b, feet) <= TowerAskMetres)
+                .OrderBy(b => DistanceIn(b, feet)))
+            {
+                Ask(box);
+            }
+        }
+    }
+
+    /// <summary>Asks for one structure box in the background: built from its plan, never stored (it is rebuilt each session).</summary>
+    private UnderCave AskStructure(CavePlacement cave, StructureBox box)
+    {
+        string key = string.Create(CultureInfo.InvariantCulture, $"structure-{box.Structure.Site.Seed:x}-{box.Box.Index}");
+        var content = terrain.Content;
+        Generator.Request(key, () =>
+        {
+            UndergroundCave ready = ExcavationBoxes.Prepare(box.Structure, box.Box.Index, cave);
+            CaveDressing.Preload(content, ready.Layout);
+            return ready;
+        });
+        UnderCave asked = new() { Cave = cave, Key = key, Seed = box.Structure.Site.Seed, FromStore = false, Afresh = true };
+        underCaves[cave.Key] = asked;
+        lastCave = string.Create(CultureInfo.InvariantCulture, $"asked for {box.Structure.Id} box {box.Box.Index}");
+        return asked;
+    }
+
     /// <summary>Asks for one tower tier in the background: built from its plan, prepared as a cave is, never stored (it is rebuilt each session).</summary>
     private UnderCave AskTower(CavePlacement cave, TowerBox box)
     {
@@ -61,7 +95,7 @@ internal sealed partial class DungeonModule
     /// </summary>
     private bool FarToRelease(CavePlacement cave, Vector3 feet)
     {
-        if (!cave.IsTower) return Distance(cave, feet) > CaveReleaseMetres;
+        if (!cave.IsBuilt) return Distance(cave, feet) > CaveReleaseMetres;
         if (resume is ResumeTarget waiting && !waiting.Placed
             && cave.InBox((long)MathF.Floor(waiting.Feet.X), (long)MathF.Floor(waiting.Feet.Y), (long)MathF.Floor(waiting.Feet.Z), out _, out _, out _))
         {
@@ -119,6 +153,75 @@ internal sealed partial class DungeonModule
 
         return "craft.tower status | goto:<tower>[:<tier>] | ground:<tower> | free";
     }
+
+    /// <summary>The ruin canyons' structures (#11286, #11287): status, all, goto:N, hall:N, free (<see cref="DungeonDebugModule.CanyonStructure"/>).</summary>
+    internal string CanyonStructureCommand(string command)
+    {
+        string[] words = command.Split([' ', ':', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Vector3 feet = player.WorldFeetPosition;
+        if (words.Length == 0 || words[0] == "status" || words[0] == "all")
+        {
+            IEnumerable<PlannedUnderground.PlacedStructure> listed = words.Length > 0 && words[0] == "all"
+                ? Underground.Structures : Underground.StructuresNearIfLaid(feet.X, feet.Z, PrefetchMetres * 4);
+            System.Text.StringBuilder text = new("structures:");
+            foreach (PlannedUnderground.PlacedStructure placed in listed)
+            {
+                CanyonStructure s = placed.Structure;
+                double across = placed.Boxes.Min(b => Distance(b, feet));
+                text.Append(CultureInfo.InvariantCulture,
+                    $" {s.Id} city {s.Site.City} at {s.Site.OriginX},{s.Site.FootY},{s.Site.OriginZ} in {s.Site.InX},{s.Site.InZ} rise {s.Site.Rise} m {across:F0}m across");
+                if (s.Excavation is ExcavationPlan e) text.Append(CultureInfo.InvariantCulture, $" (hall {e.HallHeight} m, {e.Buildings.Count} buildings)");
+                if (across > PrefetchMetres) continue;
+                int asked = placed.Boxes.Count(b => underCaves.ContainsKey(b.Key));
+                int ready = placed.Boxes.Count(b => underCaves.TryGetValue(b.Key, out UnderCave? c) && c.Ready is not null);
+                int admitted = placed.Boxes.Count(terrain.Caves.IsAdmitted);
+                int dressed = placed.Boxes.Count(b => dressings.ContainsKey(b.Key));
+                text.Append(CultureInfo.InvariantCulture, $" [boxes={placed.Boxes.Count} asked={asked} ready={ready} admitted={admitted} dressed={dressed}]");
+            }
+
+            return text.ToString();
+        }
+
+        if (words[0] == "free")
+        {
+            string held = resume is null ? "nothing held" : ResumeReadout();
+            resume = null;
+            return $"freed ({held})";
+        }
+
+        if ((words[0] == "goto" || words[0] == "hall") && words.Length >= 2
+            && int.TryParse(words[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+        {
+            // Its index names its city: only that city's structures are laid out (on the update, once).
+            BuriedCity? city = Underground.Cities.FirstOrDefault(c => c.Id == index / CanyonStructure.PerCityStride);
+            PlannedUnderground.PlacedStructure? found = city is null ? null : Underground.StructuresOf(city).FirstOrDefault(p => p.Structure.Index == index);
+            if (found is null) return $"no structure {index}: craft.canyon.structure all lists them";
+            CanyonStructureSite site = found.Structure.Site;
+            Vector3 spot;
+            float heading;
+            if (words[0] == "hall" && found.Structure.Boxes.FirstOrDefault(b => b.Role == StructureBoxRole.Hall) is StructureBoxPlan hall)
+            {
+                spot = site.ToWorld(hall.OffsetIn + 4, site.OldGroundY, 0.5);
+            }
+            else
+            {
+                spot = site.ToWorld(-StructureApproachStand, site.FootY + 1, 0.5);
+            }
+
+            // Facing into the wall: the frame's +x, as a resume's heading (degrees, 0 looking along -z).
+            heading = (float)(Math.Atan2(site.InX, -site.InZ) * 180d / Math.PI);
+            steer = 0;
+            resume = new ResumeTarget(spot, heading, found.Structure.Id);
+            AskAt(spot);
+            HoldResume();
+            return ResumeReadout();
+        }
+
+        return "craft.canyon.structure status | all | goto:<id> | hall:<id> | free";
+    }
+
+    /// <summary>Where goto stands the player: this far out on the canyon's floor before a structure's way in.</summary>
+    private const float StructureApproachStand = 14f;
 
     /// <summary>Where to stand in a tier: the ring room by the even flight's foot, on the tier's lowest walked storey (the crown's highest).</summary>
     private static Vector3 TowerSpot(TowerInterior tower, int index)

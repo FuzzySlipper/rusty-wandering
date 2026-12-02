@@ -140,9 +140,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// the foot, hard beds as cliffs, soft beds as slopes over a ledge, each bed's set-back wandering along the canyon, and a
     /// ruin canyon's fill bands of varied height; builds the walls of bedded sandstone or limestone, banded by those beds; and
     /// covers its ledges with bare rock, the beds' dust and sparse patches of the climate's ground instead of a strip of turf
-    /// (#11288).
+    /// (#11288);
+    /// version 69 lays out canyon excavations at ruin canyons' gates that open onto no cave, up to two a buried city out on its
+    /// arms: a made portal at the wall's foot carved into the wall, a dug passage to the old ground and a hall dug out of the
+    /// burial fill with Ancient buildings standing in it, built as structure boxes from the plan (#11286).
     /// </summary>
-    internal const uint CurrentVersion = 68;
+    internal const uint CurrentVersion = 69;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

@@ -34,10 +34,15 @@ internal sealed class PlannedUnderground
     internal readonly record struct Mouth(string SystemId, int Index, UndergroundMouth Opening);
 
     /// <param name="canyons">The continent's canyons (#11249), which cave systems meet; null where the world has none.</param>
-    internal PlannedUnderground(WorldMap map, Func<double, double, double> walkedGround, Func<MapCanyons>? canyons = null)
+    /// <param name="cities">The buried cities whose ruin canyons hold structures (#11286, #11287); null where the world has none.</param>
+    internal PlannedUnderground(WorldMap map, Func<double, double, double> walkedGround, Func<MapCanyons>? canyons = null,
+        Func<IReadOnlyList<BuriedCity>>? cities = null)
     {
         planner = new UndergroundPlanner(map, UndergroundPlan.Preset(Level), walkedGround, canyons);
         this.map = map;
+        ground = walkedGround;
+        canyonsAt = canyons;
+        this.cities = cities is null ? new Lazy<IReadOnlyList<BuriedCity>>(() => []) : new Lazy<IReadOnlyList<BuriedCity>>(cities, LazyThreadSafetyMode.ExecutionAndPublication);
         systemReach = UndergroundPlan.ReachMetres(planner.Coarseness) + TendrilMarginMetres;
         towers = new(() => [.. TowerInteriors.Plan(map, walkedGround)
             .Select(t => new PlacedTower(t, [.. t.Tiers.Select(tier => CavePlacement.ForTower(t, tier))]))]);
@@ -118,6 +123,15 @@ internal sealed class PlannedUnderground
         foreach (Placed placed in SystemsNear((xMin + xMax) * 0.5, (zMin + zMax) * 0.5, half))
         {
             foreach (CavePlacement box in placed.Boxes)
+            {
+                if (box.BoxTouches(xMin, xMax, zMin, zMax) || box.TendrilTouches(xMin, xMax, zMin, zMax)) found.Add(box);
+            }
+        }
+
+        // A ruin canyon's structures (#11286, #11287): the boxes of every structure of a city whose canyons reach the region.
+        foreach (PlacedStructure structure in StructuresNear((xMin + xMax) * 0.5, (zMin + zMax) * 0.5, half))
+        {
+            foreach (CavePlacement box in structure.Boxes)
             {
                 if (box.BoxTouches(xMin, xMax, zMin, zMax) || box.TendrilTouches(xMin, xMax, zMin, zMax)) found.Add(box);
             }
@@ -207,6 +221,116 @@ internal sealed class PlannedUnderground
             UndergroundFace.NegZ => 2,
             _ => -1,
         };
+
+    /// <summary>A ruin canyon's structure (#11286, #11287) and its boxes as placements, in box order.</summary>
+    internal sealed record PlacedStructure(CanyonStructure Structure, IReadOnlyList<CavePlacement> Boxes);
+
+    private readonly Func<double, double, double> ground;
+    private readonly Func<MapCanyons>? canyonsAt;
+    private readonly Lazy<IReadOnlyList<BuriedCity>> cities;
+    private readonly ConcurrentDictionary<int, Lazy<IReadOnlyList<PlacedStructure>>> structures = new();
+
+    /// <summary>A city's structures reach no further from its centre than this share of its radius, plus a structure's boxes.</summary>
+    private const double StructureCityReachShare = CanyonStructures.MostCentreShare;
+    private const double StructureBoxesReachMetres = 3 * CavePlacement.SizeX;
+
+    /// <summary>A structure keeps this far clear of every natural cave box and tower column.</summary>
+    private const double StructureClearMetres = 16;
+
+    /// <summary>The buried cities (#11248) whose structures this world has.</summary>
+    internal IReadOnlyList<BuriedCity> Cities => cities.Value;
+
+    /// <summary>Every structure in the world (the authoring tools and debug readouts: it lays out every city's).</summary>
+    internal IReadOnlyList<PlacedStructure> Structures => [.. Cities.SelectMany(StructuresOf)];
+
+    /// <summary>The structures of every city whose canyons could reach within a reach of a point.</summary>
+    internal IEnumerable<PlacedStructure> StructuresNear(double x, double z, double reach)
+    {
+        if (canyonsAt is null) yield break;
+        foreach (BuriedCity city in Cities)
+        {
+            double r = (city.Radius * StructureCityReachShare) + StructureBoxesReachMetres + reach;
+            if (Math.Abs(city.X - x) > r || Math.Abs(city.Z - z) > r) continue;
+            foreach (PlacedStructure structure in StructuresOf(city)) yield return structure;
+        }
+    }
+
+    /// <summary>
+    /// The structures of every city near a point that are laid out already, without waiting; a city not yet laid out starts
+    /// laying out in the background (the walking session asks from its update, which must never wait on a city's plan).
+    /// </summary>
+    internal IEnumerable<PlacedStructure> StructuresNearIfLaid(double x, double z, double reach)
+    {
+        if (canyonsAt is null) yield break;
+        foreach (BuriedCity city in Cities)
+        {
+            double r = (city.Radius * StructureCityReachShare) + StructureBoxesReachMetres + reach;
+            if (Math.Abs(city.X - x) > r || Math.Abs(city.Z - z) > r) continue;
+            if (structures.TryGetValue(city.Id, out Lazy<IReadOnlyList<PlacedStructure>>? known) && known.IsValueCreated)
+            {
+                foreach (PlacedStructure structure in known.Value) yield return structure;
+            }
+            else if (layingOut.TryAdd(city.Id, 0))
+            {
+                BuriedCity laying = city;
+                _ = Task.Run(() => StructuresOf(laying));
+            }
+        }
+    }
+
+    private readonly ConcurrentDictionary<int, byte> layingOut = new();
+
+    /// <summary>
+    /// A city's structures (#11286, #11287), laid out once, on first asking: from its own gates alone, so the same whatever is asked
+    /// first. A structure that would meet a natural cave's box or a tower's column is not laid out there.
+    /// </summary>
+    internal IReadOnlyList<PlacedStructure> StructuresOf(BuriedCity city) =>
+        structures.GetOrAdd(city.Id, cityId => new Lazy<IReadOnlyList<PlacedStructure>>(() =>
+        {
+            if (canyonsAt is null) return [];
+            MapCanyons canyons = canyonsAt();
+            List<PlacedStructure> placed = [];
+            bool Fits(CanyonStructureSite site)
+            {
+                if (Lay(site, (city.Id * CanyonStructure.PerCityStride) + placed.Count) is not PlacedStructure laid || !Clear(laid)) return false;
+                placed.Add(laid);
+                return true;
+            }
+
+            _ = CanyonStructures.SitesOf(city, planner.Gates, Cities, canyons, planner.GateCave, ground, Fits, map.Configuration.Seed);
+            return placed;
+        }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+    /// <summary>A site's structure laid out with its boxes as placements, or null where its kind does not fit there.</summary>
+    private PlacedStructure? Lay(CanyonStructureSite site, int index)
+    {
+        if (site.Kind != CanyonStructureKind.Excavation) return null;
+        if (Excavations.Lay(site, ground) is not (IReadOnlyList<StructureBoxPlan> boxes, ExcavationPlan plan)) return null;
+        CanyonStructure structure = new(index, site, boxes, plan);
+        return new PlacedStructure(structure, [.. boxes.Select(b => CavePlacement.ForStructure(structure, b, CanyonStructureTendrils.Of(structure, b)))]);
+    }
+
+    /// <summary>Whether a structure's boxes keep clear of every natural cave box and tower column about it.</summary>
+    private bool Clear(PlacedStructure laid)
+    {
+        foreach (CavePlacement box in laid.Boxes)
+        {
+            double cx = (box.BoxMinimum.X + box.BoxMaximum.X) * 0.5, cz = (box.BoxMinimum.Z + box.BoxMaximum.Z) * 0.5;
+            foreach (Placed system in SystemsNear(cx, cz, CavePlacement.SizeX))
+            {
+                if (system.Boxes.Any(other => Overlap(box, other))) return false;
+            }
+
+            if (Towers.Any(t => t.Tiers.Any(other => Overlap(box, other)))) return false;
+        }
+
+        return true;
+    }
+
+    private static bool Overlap(CavePlacement a, CavePlacement b) =>
+        a.BoxMinimum.X - StructureClearMetres <= b.BoxMaximum.X && b.BoxMinimum.X - StructureClearMetres <= a.BoxMaximum.X
+        && a.BoxMinimum.Y - StructureClearMetres <= b.BoxMaximum.Y && b.BoxMinimum.Y - StructureClearMetres <= a.BoxMaximum.Y
+        && a.BoxMinimum.Z - StructureClearMetres <= b.BoxMaximum.Z && b.BoxMinimum.Z - StructureClearMetres <= a.BoxMaximum.Z;
 
     private Placed? Build(UndergroundSite site) =>
         systems.GetOrAdd(site.Id, _ => new Lazy<Placed?>(() =>

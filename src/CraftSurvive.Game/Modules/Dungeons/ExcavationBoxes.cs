@@ -1,0 +1,561 @@
+using System.Numerics;
+using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.WorldGen;
+
+namespace CraftSurvive.Game.Modules.Dungeons;
+
+/// <summary>
+/// Builds an excavation's boxes (#11286) from its plan (<see cref="Excavations"/>), in the walking session's cave boxes, as a
+/// buried tower's tiers are built (<see cref="TowerTiers"/>): the structure holds only what it made (its portal, passage, hall,
+/// fill and buildings) and everywhere else passes through to the ground (<see cref="CaveInterior.PassThrough"/>).
+/// <list type="bullet">
+/// <item><b>The approach box:</b> the diggers' portal at the wall's foot, a dressed frame of cut stone with a timber lintel
+/// and a threshold, and the dug passage behind it, five metres square with a rounded roof and timber props, climbing by cut
+/// steps to the old ground.</item>
+/// <item><b>The hall box:</b> a broad vault dug out of the burial fill at the old ground, its floor the city's paving, its walls
+/// and roof the fill's earth and gravel beds, pillars of fill left standing, spoil heaps at its edges and the diggers' cold
+/// hearth by the way in; and the Ancient buildings standing in it, built from the ruin kit, the far one still half in the fill.</item>
+/// </list>
+/// </summary>
+internal static class ExcavationBoxes
+{
+    private const int Cell = ModuleCanvas.CellSize, Storey = ModuleCanvas.StoreyHeight;
+    private const int SizeX = CavePlacement.SizeX, SizeY = CavePlacement.SizeY, SizeZ = CavePlacement.SizeZ;
+
+    /// <summary>The passage runs along the box's middle across.</summary>
+    private const int Middle = SizeZ / 2;
+
+    /// <summary>The portal: its opening's width and height, the frame's thickness, and how far it stands out of the wall.</summary>
+    private const int PortalWidth = 7, PortalHeight = 7, FrameThickness = 2, FrameDepth = 4;
+
+    /// <summary>The passage's level run inside the portal before its steps begin, and the level run at its top before the hall.</summary>
+    private const int PassageLevelIn = 8, PassageLevelTop = 8;
+
+    /// <summary>Timber props stand this far apart along the passage, and along the hall's edge.</summary>
+    private const int PropSpacing = 8;
+
+    /// <summary>The hall's dug edge wanders this far in and out.</summary>
+    private const double HallWander = 3.0;
+
+    /// <summary>The hall's walls stand at least this tall before its vault curves over.</summary>
+    private const int HallWallHeight = 6;
+
+    /// <summary>The fill's gravel beds: one voxel of gravel every this many in its earth.</summary>
+    private const int FillBedEvery = 7;
+
+    /// <summary>The vault rises at least this far clear over a building's roof.</summary>
+    private const int ClearOverBuilding = 3;
+
+    /// <summary>Spoil heaps along the hall's edge, and their height.</summary>
+    private const int SpoilHeaps = 6;
+    private const double SpoilHeight = 3.0, SpoilRadius = 5.0;
+
+    /// <summary>The diggers' hearth: a ring of stones about a burnt floor, this far in from the hall's near edge.</summary>
+    private const int HearthIn = 10, HearthOff = 8, HearthRadius = 2;
+
+    /// <summary>The relic beside a building's doorway: this far out from its wall, and this far aside of the doorway.</summary>
+    private const float DoorRelicOut = 2f, DoorRelicAside = 2.5f;
+
+    /// <summary>A building's doorway onto the hall, as the kit's joins are: two wide and three tall.</summary>
+    private const int DoorHalf = 1, DoorHeight = 3;
+
+    /// <summary>
+    /// A box's voxels and which of them the structure holds (the rest pass through), with its layout for dressing, and its voxels
+    /// before the kit drew its walls as pieces (what a walk check reads: the kit's pieces collide where its walls stood).
+    /// </summary>
+    internal sealed record Built(DungeonCandidate Candidate, bool[] Authored, string Readout, DungeonVolume Voxels);
+
+    /// <summary>A box made ready for the walking session: prepared as a cave is, its unheld voxels passing through to the ground.</summary>
+    internal static UndergroundCave Prepare(CanyonStructure structure, int box, CavePlacement placement)
+    {
+        Built built = Build(structure, box);
+        UndergroundCave cave = UnderCaves.Prepare(built.Candidate, placement);
+        ushort[] materials = cave.Interior.Materials;
+        for (int at = 0; at < materials.Length; at++)
+        {
+            if (!built.Authored[at]) materials[at] = CaveInterior.PassThrough;
+        }
+
+        return cave;
+    }
+
+    /// <summary>One of an excavation's boxes: its voxels, modules and kit.</summary>
+    internal static Built Build(CanyonStructure structure, int box)
+    {
+        ExcavationPlan plan = structure.Excavation ?? throw new InvalidOperationException($"{structure.Id} is not an excavation.");
+        StructureBoxPlan boxPlan = structure.Boxes[box];
+        ulong seed = CavePlacement.Mix(structure.Site.Seed ^ ((ulong)(box + 1) * 0x9E37_79B9_7F4A_7C15UL));
+        Canvas canvas = new(seed);
+        return boxPlan.Role == StructureBoxRole.Approach ? Approach(structure, canvas) : Hall(structure, plan, canvas);
+    }
+
+    /// <summary>The volume a box is built in, and which voxels it has authored.</summary>
+    private sealed class Canvas(ulong seed)
+    {
+        internal DungeonVolume Volume { get; } = new(CavePlacement.BoxChunksX, CavePlacement.BoxChunksY, CavePlacement.BoxChunksZ, BlockId.Stone);
+        internal bool[] Authored { get; } = new bool[SizeX * SizeY * SizeZ];
+        internal DungeonRandom Random { get; } = new(seed);
+        internal ulong Seed => seed;
+
+        internal static bool Inside(int x, int y, int z) => x >= 0 && x < SizeX && y >= 0 && y < SizeY && z >= 0 && z < SizeZ;
+
+        internal bool IsAuthored(int x, int y, int z) => Inside(x, y, z) && Authored[(((z * SizeY) + y) * SizeX) + x];
+
+        internal BlockId At(int x, int y, int z) => Volume.At(x, y, z);
+
+        internal void Set(int x, int y, int z, BlockId block)
+        {
+            if (!Inside(x, y, z)) return;
+            Authored[(((z * SizeY) + y) * SizeX) + x] = true;
+            Volume.Set(x, y, z, block);
+        }
+
+        internal void Fill(int x0, int y0, int z0, int x1, int y1, int z1, BlockId block)
+        {
+            for (int z = Math.Max(0, z0); z <= Math.Min(SizeZ - 1, z1); z++)
+            for (int y = Math.Max(0, y0); y <= Math.Min(SizeY - 1, y1); y++)
+            for (int x = Math.Max(0, x0); x <= Math.Min(SizeX - 1, x1); x++)
+            {
+                Set(x, y, z, block);
+            }
+        }
+
+        /// <summary>Wraps every authored air voxel's unauthored neighbours in a shell: the structure's own wall against the ground.</summary>
+        internal void Shell(Func<int, int, int, BlockId> material)
+        {
+            List<(int, int, int)> shell = [];
+            for (int z = 0; z < SizeZ; z++)
+            for (int y = 0; y < SizeY; y++)
+            for (int x = 0; x < SizeX; x++)
+            {
+                if (!IsAuthored(x, y, z) || At(x, y, z) != BlockId.Air) continue;
+                foreach ((int dx, int dy, int dz) in Neighbours)
+                {
+                    int nx = x + dx, ny = y + dy, nz = z + dz;
+                    if (Inside(nx, ny, nz) && !IsAuthored(nx, ny, nz)) shell.Add((nx, ny, nz));
+                }
+            }
+
+            foreach ((int x, int y, int z) in shell)
+            {
+                if (!IsAuthored(x, y, z)) Set(x, y, z, material(x, y, z));
+            }
+        }
+
+        private static readonly (int, int, int)[] Neighbours = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
+    }
+
+    /// <summary>The approach: the portal at the wall's foot and the passage climbing behind it to the old ground.</summary>
+    private static Built Approach(CanyonStructure structure, Canvas canvas)
+    {
+        CanyonStructureSite site = structure.Site;
+        int foot = Excavations.ApproachOutsideMetres, floor0 = Excavations.PortalFloorLocal, rise = site.Rise;
+        int half = Excavations.PassageWidth / 2;
+        int z0 = Middle - half, z1 = Middle + half;
+        int climbFrom = foot + PassageLevelIn, climbTo = SizeX - PassageLevelTop;
+        int FloorAt(int x) => x <= climbFrom ? floor0 : x >= climbTo ? floor0 + rise
+            : floor0 + (int)Math.Floor(rise * (x - climbFrom) / (double)(climbTo - climbFrom));
+
+        // The passage: five square, its roof's upper corners rounded off, from just outside the portal to the box's far face.
+        for (int x = foot - FrameDepth; x < SizeX; x++)
+        {
+            int f = FloorAt(x);
+            canvas.Fill(x, f, z0, x, f + Excavations.PassageHeight - 2, z1, BlockId.Air);
+            canvas.Fill(x, f + Excavations.PassageHeight - 1, z0 + 1, x, f + Excavations.PassageHeight - 1, z1 - 1, BlockId.Air);
+            // Its floor: the cut steps of the rock, a voxel under each tread.
+            canvas.Fill(x, f - 1, z0, x, f - 1, z1, BlockId.Cobblestone);
+        }
+
+        // Props: a log post at each side and a plank cap across, every few metres past the portal.
+        for (int x = foot + FrameDepth + PropSpacing; x < SizeX - 2; x += PropSpacing)
+        {
+            int f = FloorAt(x);
+            canvas.Fill(x, f, z0, x, f + Excavations.PassageHeight - 2, z0, BlockId.Log);
+            canvas.Fill(x, f, z1, x, f + Excavations.PassageHeight - 2, z1, BlockId.Log);
+            canvas.Fill(x, f + Excavations.PassageHeight - 2, z0 + 1, x, f + Excavations.PassageHeight - 2, z1 - 1, BlockId.Planks);
+        }
+
+        // The passage's rock: cut stone against the ground, inside the wall only (out in the canyon's air the frame stands alone).
+        canvas.Shell((x, y, z) => x < foot + FrameDepth ? BlockId.Air : BlockId.Stone);
+        for (int z = 0; z < SizeZ; z++)
+        for (int y = 0; y < SizeY; y++)
+        for (int x = 0; x < foot + FrameDepth; x++)
+        {
+            // The shell's placeholder air outside the wall passes through again: only the frame stands out there.
+            if (canvas.IsAuthored(x, y, z) && canvas.At(x, y, z) == BlockId.Air && (z < z0 || z > z1 || y < floor0 - 1 || y > floor0 + Excavations.PassageHeight))
+            {
+                canvas.Authored[(((z * SizeY) + y) * SizeX) + x] = false;
+                canvas.Volume.Set(x, y, z, BlockId.Stone);
+            }
+        }
+
+        // The portal: a dressed frame about a squared opening, a timber lintel, a threshold slab and two cut steps up to it.
+        int pz0 = Middle - (PortalWidth / 2), pz1 = Middle + (PortalWidth / 2);
+        int fx0 = foot - FrameDepth, fx1 = foot - 1;
+        canvas.Fill(fx0, floor0 - 1, pz0 - FrameThickness, fx1, floor0 + PortalHeight + FrameThickness - 1, pz1 + FrameThickness, BlockId.Cobblestone);
+        canvas.Fill(fx0, floor0, pz0, fx1 + 1, floor0 + PortalHeight - 1, pz1, BlockId.Air);
+        canvas.Fill(fx0, floor0 + PortalHeight - 1, pz0, fx1, floor0 + PortalHeight - 1, pz1, BlockId.Log);
+        canvas.Fill(fx0, floor0 - 1, pz0, fx1 + 1, floor0 - 1, pz1, BlockId.Cobblestone);
+        canvas.Fill(fx0 - 2, floor0 - 2, pz0, fx0 - 1, floor0 - 2, pz1, BlockId.Cobblestone);
+        canvas.Fill(fx0 - 4, floor0 - 3, pz0, fx0 - 3, floor0 - 3, pz1, BlockId.Cobblestone);
+
+        Vector3 portal = new(foot - FrameDepth - 1, floor0, Middle + 0.5f);
+        Vector3 top = new(SizeX - 1, floor0 + rise, Middle + 0.5f);
+        DungeonLayout layout = new($"{structure.Id}-approach", canvas.Volume, portal, top, []);
+        string readout = $"{structure.Id} approach: portal at the wall's foot, passage climbing {rise} m to the old ground";
+        return Finish(canvas, layout, readout);
+    }
+
+    /// <summary>The hall: dug out of the fill at the old ground, its buildings standing in it.</summary>
+    private static Built Hall(CanyonStructure structure, ExcavationPlan plan, Canvas canvas)
+    {
+        int floor = Excavations.HallFloorLocal;
+        int reach = plan.HallReach;
+        double cx = reach / 2.0, rx = (reach / 2.0) + 2, cz = Middle, rz = Middle - 4;
+        double wanderA = canvas.Random.Unit() * Math.PI * 2, wanderB = canvas.Random.Unit() * Math.PI * 2;
+
+        // How far out toward the hall's edge a column lies (0 at its middle, 1 at its dug edge), its edge wandering a little.
+        double Edge(double x, double z)
+        {
+            double angle = Math.Atan2(z - cz, x - cx);
+            double wander = 1 + (HallWander / rz * (Math.Sin((3 * angle) + wanderA) + (0.5 * Math.Sin((7 * angle) + wanderB))));
+            double u = Math.Abs(x - cx) / (rx * wander), v = Math.Abs(z - cz) / (rz * wander);
+            return Math.Pow(Math.Pow(u, 4) + Math.Pow(v, 4), 0.25);
+        }
+
+        int Ceiling(double s) => floor + Math.Max(HallWallHeight, (int)Math.Round(plan.HallHeight * Math.Sqrt(Math.Max(0, 1 - Math.Pow(s, 6)))));
+
+        // The vault dug out of the fill, over the city's paving.
+        int[,] roof = new int[SizeX, SizeZ];
+        for (int z = 0; z < SizeZ; z++)
+        for (int x = 0; x < SizeX; x++)
+        {
+            double s = Edge(x + 0.5, z + 0.5);
+            roof[x, z] = s <= 1 ? Ceiling(s) : -1;
+        }
+
+        // Raised over the buildings, so their roofs stand clear (the diggers dug round their tops).
+        foreach (ExcavatedBuilding b in plan.Buildings)
+        {
+            int top = SlabY(b.Storeys) + ClearOverBuilding;
+            for (int z = (b.CellZ * Cell) - 2; z < ((b.CellZ + b.Depth) * Cell) + 2; z++)
+            for (int x = (b.CellX * Cell) - 2; x < Math.Min(reach, ((b.CellX + b.Width) * Cell) + 2); x++)
+            {
+                if (x >= 0 && x < SizeX && z >= 0 && z < SizeZ && roof[x, z] >= 0) roof[x, z] = Math.Max(roof[x, z], top);
+            }
+        }
+
+        // The arrival: the passage's last metres in from the box's near face, level with the hall's floor.
+        int half = Excavations.PassageWidth / 2;
+        for (int x = 0; x < Cell; x++)
+        for (int z = Middle - half; z <= Middle + half; z++)
+        {
+            roof[x, z] = Math.Max(roof[x, z], floor + Excavations.PassageHeight - 1);
+        }
+
+        for (int z = 0; z < SizeZ; z++)
+        for (int x = 0; x < SizeX; x++)
+        {
+            if (roof[x, z] < 0) continue;
+            canvas.Fill(x, floor, z, x, Math.Min(SizeY - 2, roof[x, z]), z, BlockId.Air);
+            canvas.Set(x, floor - 1, z, BlockId.Cobblestone);
+        }
+
+        // Pillars of fill left standing, flared at foot and head.
+        foreach (FillPillar pillar in plan.Pillars)
+        {
+            for (int z = (int)(pillar.Z - pillar.Radius - 3); z <= pillar.Z + pillar.Radius + 3; z++)
+            for (int x = (int)(pillar.X - pillar.Radius - 3); x <= pillar.X + pillar.Radius + 3; x++)
+            {
+                if (x < 0 || x >= SizeX || z < 0 || z >= SizeZ || roof[x, z] < 0) continue;
+                double d = Math.Sqrt(((x + 0.5 - pillar.X) * (x + 0.5 - pillar.X)) + ((z + 0.5 - pillar.Z) * (z + 0.5 - pillar.Z)));
+                for (int y = floor; y <= roof[x, z]; y++)
+                {
+                    double flare = Math.Max(0, 2.5 - Math.Min(y - floor, roof[x, z] - y)) * 1.2;
+                    if (d <= pillar.Radius + flare) canvas.Set(x, y, z, Fill(y));
+                }
+            }
+        }
+
+        // Spoil heaps along the edge, and the diggers' cold hearth by the way in.
+        for (int heap = 0; heap < SpoilHeaps; heap++)
+        {
+            double angle = canvas.Random.Unit() * Math.PI * 2;
+            double hx = cx + (Math.Cos(angle) * rx * 0.8), hz = cz + (Math.Sin(angle) * rz * 0.8);
+            if (hx < Cell * 2) continue;
+            for (int z = (int)(hz - SpoilRadius); z <= hz + SpoilRadius; z++)
+            for (int x = (int)(hx - SpoilRadius); x <= hx + SpoilRadius; x++)
+            {
+                if (x < 0 || x >= SizeX || z < 0 || z >= SizeZ || roof[x, z] < 0) continue;
+                double d = Math.Sqrt(((x + 0.5 - hx) * (x + 0.5 - hx)) + ((z + 0.5 - hz) * (z + 0.5 - hz)));
+                int height = (int)Math.Round(SpoilHeight * (1 - (d / SpoilRadius)));
+                if (height > 0) canvas.Fill(x, floor, z, x, floor + height - 1, z, (x + z) % 3 == 0 ? BlockId.Gravel : BlockId.Rubble);
+            }
+        }
+
+        for (int z = Middle + HearthOff - HearthRadius - 1; z <= Middle + HearthOff + HearthRadius + 1; z++)
+        for (int x = HearthIn - HearthRadius - 1; x <= HearthIn + HearthRadius + 1; x++)
+        {
+            double d = Math.Sqrt(((x - HearthIn) * (x - HearthIn)) + ((z - Middle - HearthOff) * (z - Middle - HearthOff)));
+            if (d <= HearthRadius) canvas.Set(x, floor - 1, z, BlockId.BurntGround);
+            else if (d <= HearthRadius + 1) canvas.Set(x, floor, z, BlockId.Cobblestone);
+        }
+
+        // The buildings, from the ruin kit.
+        List<PlacedModule> placed = [];
+        List<(int X, int Z, int Face)> doors = [];
+        PlacedModule? vault = null;
+        foreach (ExcavatedBuilding b in plan.Buildings)
+        {
+            (List<PlacedModule> modules, (int X, int Z, int Face)? door, PlacedModule? v) = BuildingModules(b, canvas.Random);
+            placed.AddRange(modules);
+            if (door is { } d) doors.Add(d);
+            vault ??= v;
+        }
+
+        List<(int X, int Y, int Z, ModuleFace Face, SocketKind Kind)> joins = Joins(placed);
+        (DungeonVolume building, IReadOnlyList<Vector3> lights, _) = ModularDungeon.StampRuin(placed, joins,
+            CavePlacement.BoxChunksX, CavePlacement.BoxChunksY, CavePlacement.BoxChunksZ, canvas.Random);
+        foreach (PlacedModule module in placed)
+        {
+            foreach ((int mx, int my, int mz) in module.Cells())
+            {
+                for (int z = mz * Cell; z < (mz + 1) * Cell; z++)
+                for (int y = SlabY(my); y < SlabY(my) + Storey; y++)
+                for (int x = mx * Cell; x < (mx + 1) * Cell; x++)
+                {
+                    canvas.Set(x, y, z, building.At(x, y, z));
+                }
+            }
+        }
+
+        // Each building's doorway onto the hall, through its outer wall on the ground storey.
+        foreach ((int dxCell, int dzCell, int face) in doors)
+        {
+            (int sx, int sz) = face switch { 0 => (1, 0), 1 => (-1, 0), 2 => (0, 1), _ => (0, -1) };
+            int centreX = (dxCell * Cell) + (Cell / 2), centreZ = (dzCell * Cell) + (Cell / 2), walked = Walked(0);
+            for (int through = (Cell / 2) - 2; through <= (Cell / 2) + 1; through++)
+            for (int across = -DoorHalf; across < DoorHalf; across++)
+            {
+                int x = sx != 0 ? centreX + (sx > 0 ? through : -through - 1) : centreX + across;
+                int z = sz != 0 ? centreZ + (sz > 0 ? through : -through - 1) : centreZ + across;
+                if (!Canvas.Inside(x, walked, z)) continue;
+                canvas.Set(x, walked - 1, z, BlockId.Cobblestone);
+                for (int y = walked; y < walked + DoorHeight; y++) canvas.Set(x, y, z, BlockId.Air);
+            }
+        }
+
+        // The hall's own walls and roof: the burial fill's earth in beds of gravel, against the ground.
+        canvas.Shell((x, y, z) => Fill(y));
+
+        (IReadOnlyList<KitPlacement> kit, DungeonVolume drawn, IReadOnlyList<Vector3> relics) = DungeonKit.Fit(canvas.Volume, placed, lights, canvas.Seed);
+        DungeonMoisture moisture = DungeonMoisture.Compute(canvas.Volume, placed, canvas.Seed);
+        kit = [.. kit.Select(p => p with { Wet = moisture.At(DungeonKit.Probe(p)) })];
+        // A relic still burning on the hall's floor beside each building's doorway: the hall's only light but the lantern's.
+        List<KitPlacement> withRelics = [.. kit];
+        // Its lights come first: a cave lights only its first few relics, and these are what show the hall.
+        List<Vector3> hallRelics = [];
+        foreach ((int dxCell, int dzCell, int face) in doors)
+        {
+            (int sx, int sz) = face switch { 0 => (1, 0), 1 => (-1, 0), 2 => (0, 1), _ => (0, -1) };
+            float out_ = (Cell / 2f) + DoorRelicOut;
+            // Beside the doorway, not in it: aside along the wall.
+            Vector3 at = new((dxCell * Cell) + (Cell / 2f) + (sx * out_) + (sz * DoorRelicAside), SlabY(0), (dzCell * Cell) + (Cell / 2f) + (sz * out_) + (sx * DoorRelicAside));
+            float turn = MathF.Atan2(-sx, -sz);
+            withRelics.Add(new KitPlacement(KitPiece.Relic, at, turn, Vector2.One, Vector2.Zero));
+            withRelics.Add(new KitPlacement(KitPiece.RelicGlow, at, turn, Vector2.One, Vector2.Zero));
+            hallRelics.Add(at + new Vector3(0f, DungeonKit.GlowHeight, 0f));
+        }
+
+        kit = withRelics;
+        relics = [.. hallRelics, .. relics];
+        Vector3 arrival = new(2f, floor, Middle + 0.5f);
+        (int mxDoor, int mzDoor, int faceDoor) = doors.Count > 0 ? doors[0] : (2, Middle / Cell, 1);
+        (int ox, int oz) = faceDoor switch { 0 => (1, 0), 1 => (-1, 0), 2 => (0, 1), _ => (0, -1) };
+        Vector3 mouth = new((mxDoor * Cell) + (Cell / 2f) + (ox * Cell), floor, (mzDoor * Cell) + (Cell / 2f) + (oz * Cell));
+        RuinSize size = plan.Buildings.Count >= 3 ? RuinSize.Large : RuinSize.Wing;
+        DungeonLayout layout = new($"{structure.Id}-hall", drawn, arrival, mouth, lights)
+        {
+            Kit = kit,
+            KitDrawn = drawn,
+            Relics = relics,
+            Modules = placed,
+            Moisture = moisture,
+            MossCards = KitMoss.Cards(kit, canvas.Seed),
+            Drips = DungeonDrips.Marks(canvas.Volume, moisture, kit, canvas.Seed),
+            RuinSize = size,
+            RuinMouth = mouth,
+            RuinVault = vault,
+            RuinDoorways = ModularDungeon.Doorways(joins),
+        };
+        string readout = $"{structure.Id} hall: {plan.HallHeight} m vault, {plan.Buildings.Count} buildings ({placed.Count} modules, {kit.Count} kit pieces), {plan.Pillars.Count} pillars, ruin life {size}";
+        return Finish(canvas, layout, readout, placed, vault);
+    }
+
+    /// <summary>A storey's slab and its walked floor, box-local voxels (the kit's, as a tower's tiers lay them).</summary>
+    internal static int SlabY(int storey) => (storey * Storey) + ModularDungeon.BaseY;
+
+    internal static int Walked(int storey) => SlabY(storey) + 1;
+
+    /// <summary>The fill's material at a height: earth, with a bed of gravel every few metres.</summary>
+    private static BlockId Fill(int y) => y % FillBedEvery == 3 ? BlockId.Gravel : BlockId.Dirt;
+
+    /// <summary>How many draws of a building's stairs, door and vault are tried before it settles for fewer storeys or no vault.</summary>
+    private const int BuildingDraws = 24;
+
+    /// <summary>
+    /// A building's modules: a room in every cell of every storey but where a stair stands (one per storey change, checked
+    /// against the kit's sockets so both its doors open into the building), the vault on the ground storey where it holds one,
+    /// and its doorway onto the hall. Drawn again until every cell of it is reached from the doorway through the kit's joins:
+    /// in a building two cells deep a stair or the vault can otherwise wall a storey in two.
+    /// </summary>
+    internal static (List<PlacedModule> Modules, (int X, int Z, int Face)? Door, PlacedModule? Vault) BuildingModules(ExcavatedBuilding b, DungeonRandom random)
+    {
+        for (int draw = 0; draw < BuildingDraws * 3; draw++)
+        {
+            // After a run of draws, settle for no vault, then for one storey fewer.
+            int storeys = draw < BuildingDraws * 2 ? b.Storeys : Math.Max(1, b.Storeys - 1);
+            bool vault = b.Vault && draw < BuildingDraws;
+            if (Draw(b, storeys, vault, random) is { } drawn && Connected(drawn.Modules, drawn.Door)) return drawn;
+        }
+
+        // A last resort that always connects: one storey of rooms, the door on its near side.
+        return Draw(b, 1, false, random) ?? ([], null, null);
+    }
+
+    private static (List<PlacedModule> Modules, (int X, int Z, int Face)? Door, PlacedModule? Vault)? Draw(ExcavatedBuilding b, int storeys, bool withVault, DungeonRandom random)
+    {
+        bool In(int x, int z) => x >= b.CellX && x < b.CellX + b.Width && z >= b.CellZ && z < b.CellZ + b.Depth;
+        List<(int X, int Z, int Turns)> stairs = [];
+        for (int s = 0; s < storeys - 1; s++)
+        {
+            List<(int X, int Z, int Turns)> options = [];
+            for (int x = b.CellX; x < b.CellX + b.Width; x++)
+            for (int z = b.CellZ; z < b.CellZ + b.Depth; z++)
+            for (int t = 0; t < 4; t++)
+            {
+                if (stairs.Any(o => Math.Abs(o.X - x) + Math.Abs(o.Z - z) <= 1)) continue;
+                PlacedModule stair = new(DungeonModules.Stair, t, x, s, z);
+                if (stair.Sockets().All(k => In(k.X + ModularDungeon.Step(k.Face).X, k.Z + ModularDungeon.Step(k.Face).Z))) options.Add((x, z, t));
+            }
+
+            if (options.Count == 0) return null;
+            stairs.Add(options[random.Range(0, options.Count - 1)]);
+        }
+
+        List<PlacedModule> modules = [];
+        HashSet<(int, int, int)> taken = [];
+        for (int s = 0; s < stairs.Count; s++)
+        {
+            PlacedModule stair = new(DungeonModules.Stair, stairs[s].Turns, stairs[s].X, s, stairs[s].Z);
+            modules.Add(stair);
+            foreach ((int, int, int) c in stair.Cells()) taken.Add(c);
+        }
+
+        // The door: a ground-storey cell on the outer wall toward the hall's way in (-x), else a side; never the half-dug one's back.
+        List<(int X, int Z, int Face)> doors = [];
+        for (int z = b.CellZ; z < b.CellZ + b.Depth; z++) doors.Add((b.CellX, z, 1));
+        for (int x = b.CellX; x < b.CellX + b.Width && !b.HalfDug; x++)
+        {
+            doors.Add((x, b.CellZ, 3));
+            doors.Add((x, b.CellZ + b.Depth - 1, 2));
+        }
+
+        doors.RemoveAll(d => taken.Contains((d.X, 0, d.Z)));
+        if (doors.Count == 0) return null;
+        // The near side first: a door on it whenever one is free.
+        List<(int X, int Z, int Face)> near = [.. doors.Where(d => d.Face == 1)];
+        (int X, int Z, int Face) door = near.Count > 0 ? near[random.Range(0, near.Count - 1)] : doors[random.Range(0, doors.Count - 1)];
+
+        // The vault: a ground-storey cell whose one door opens into a room of the building, not the door's cell.
+        PlacedModule? vault = null;
+        if (withVault)
+        {
+            List<PlacedModule> options = [];
+            for (int x = b.CellX; x < b.CellX + b.Width; x++)
+            for (int z = b.CellZ; z < b.CellZ + b.Depth; z++)
+            for (int t = 0; t < 4; t++)
+            {
+                if (taken.Contains((x, 0, z)) || (door.X == x && door.Z == z)) continue;
+                PlacedModule candidate = new(DungeonModules.Vault, t, x, 0, z);
+                (int X, int Y, int Z, ModuleFace Face, SocketKind Kind) socket = candidate.Sockets().Single();
+                (int sx, int sz) = ModularDungeon.Step(socket.Face);
+                int nx = x + sx, nz = z + sz;
+                if (In(nx, nz) && !taken.Contains((nx, 0, nz))) options.Add(candidate);
+            }
+
+            if (options.Count == 0) return null;
+            vault = options[random.Range(0, options.Count - 1)];
+            modules.Add(vault);
+            foreach ((int, int, int) c in vault.Cells()) taken.Add(c);
+        }
+
+        for (int s = 0; s < storeys; s++)
+        for (int x = b.CellX; x < b.CellX + b.Width; x++)
+        for (int z = b.CellZ; z < b.CellZ + b.Depth; z++)
+        {
+            if (taken.Contains((x, s, z))) continue;
+            modules.Add(new PlacedModule(DungeonModules.Room, 0, x, s, z));
+        }
+
+        return (modules, door, vault);
+    }
+
+    /// <summary>Whether every cell of a building's modules is reached from its doorway's cell through the kit's joins and its modules' own cells.</summary>
+    private static bool Connected(List<PlacedModule> modules, (int X, int Z, int Face)? door)
+    {
+        if (door is not { } d) return false;
+        Dictionary<(int, int, int), PlacedModule> at = [];
+        foreach (PlacedModule m in modules)
+        {
+            foreach ((int, int, int) c in m.Cells()) at[c] = m;
+        }
+
+        HashSet<(int X, int Y, int Z, ModuleFace Face)> sockets = [.. modules.SelectMany(m => m.Sockets()).Select(k => (k.X, k.Y, k.Z, k.Face))];
+        HashSet<(int, int, int)> seen = [(d.X, 0, d.Z)];
+        Queue<(int X, int Y, int Z)> open = new([(d.X, 0, d.Z)]);
+        while (open.Count > 0)
+        {
+            (int x, int y, int z) = open.Dequeue();
+            if (!at.TryGetValue((x, y, z), out PlacedModule? module)) continue;
+            List<(int, int, int)> next = [.. module.Cells()];
+            foreach (ModuleFace face in new[] { ModuleFace.North, ModuleFace.East, ModuleFace.South, ModuleFace.West })
+            {
+                (int sx, int sz) = ModularDungeon.Step(face);
+                if (sockets.Contains((x, y, z, face)) && sockets.Contains((x + sx, y, z + sz, ModularDungeon.Opposite(face)))) next.Add((x + sx, y, z + sz));
+            }
+
+            foreach ((int, int, int) c in next)
+            {
+                if (at.ContainsKey(c) && seen.Add(c)) open.Enqueue(c);
+            }
+        }
+
+        return at.Keys.All(seen.Contains);
+    }
+
+    /// <summary>Every pair of placed sockets that face each other across a cell boundary (as <see cref="TowerTiers"/> joins its modules).</summary>
+    internal static List<(int X, int Y, int Z, ModuleFace Face, SocketKind Kind)> Joins(IReadOnlyList<PlacedModule> placed)
+    {
+        List<(int X, int Y, int Z, ModuleFace Face, SocketKind Kind)> joins = [];
+        HashSet<(int X, int Y, int Z, ModuleFace Face, SocketKind Kind)> sockets = [.. placed.SelectMany(module => module.Sockets())];
+        foreach (var socket in sockets.OrderBy(s => (s.Y, s.Z, s.X, s.Face)))
+        {
+            (int dx, int dz) = ModularDungeon.Step(socket.Face);
+            var facing = (socket.X + dx, socket.Y, socket.Z + dz, ModularDungeon.Opposite(socket.Face), socket.Kind);
+            if (socket.Face is ModuleFace.North or ModuleFace.East && sockets.Contains(facing)) joins.Add(socket);
+        }
+
+        return joins;
+    }
+
+    private static Built Finish(Canvas canvas, DungeonLayout layout, string readout, IReadOnlyList<PlacedModule>? placed = null, PlacedModule? vault = null)
+    {
+        DungeonCell arrival = new((int)layout.Arrival.X, (int)layout.Arrival.Y, (int)layout.Arrival.Z);
+        IReadOnlyList<PlacedModule> modules = placed ?? [];
+        DungeonPlan plan = new(canvas.Seed, 0, DungeonMix.Balanced, 1, arrival, arrival,
+            [.. modules.Select(m => ModularDungeon.Floor(m, 0, 0))], vault is PlacedModule v ? ModularDungeon.Floor(v, 0, 0) : arrival);
+        DungeonVolume drawn = layout.KitDrawn ?? canvas.Volume;
+        return new Built(new DungeonCandidate(0, canvas.Seed, layout, plan, new DungeonVerdict(true, readout, 0), drawn), canvas.Authored, readout, canvas.Volume);
+    }
+}

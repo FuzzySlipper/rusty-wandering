@@ -148,7 +148,10 @@ internal static class DungeonKit
 
     // A relic stands this far out from its cell's middle towards a corner (clear of the middle the routes aim at and the
     // doors in the walls' middles), its glow this high over the floor.
-    private const float RelicOut = 1.6f, GlowHeight = 1.05f;
+    private const float RelicOut = 1.6f;
+
+    /// <summary>A relic's glow, and the light it gives, stands this high over its floor.</summary>
+    internal const float GlowHeight = 1.05f;
 
     // The stairs the kit draws: a module's name, and its voxel flight's foot corner in the module's canvas
     // (DungeonModules.Stair and Gallery, ModuleCanvas.StairsNorth).

@@ -1710,6 +1710,15 @@ internal sealed class UndergroundPlanner
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<(string, UndergroundMouth)?>> passages = new();
 
+    /// <summary>
+    /// The cave system that takes a gate point (#11249), if any: the one whose cliff mouth on its canyon comes out nearest it,
+    /// or, for a ruin canyon's gate none takes so, the one its passage reaches. Null where the gate opens onto no cave.
+    /// </summary>
+    internal string? GateCave(int gateIndex) =>
+        Winner(gateIndex) is (string id, int _) ? id
+        : gates is not null && gates.Value[gateIndex].Source == CanyonSource.Ruin && Passage(gateIndex) is (string passageId, UndergroundMouth _) ? passageId
+        : null;
+
     /// <summary>Which system's cliff mouth on a gate's canyon comes out nearest it, within reach; ties go to the lower id and index.</summary>
     private (string SystemId, int Mouth)? Winner(int gateIndex) =>
         gateWinners.GetOrAdd(gateIndex, g => new Lazy<(string, int)?>(() =>
