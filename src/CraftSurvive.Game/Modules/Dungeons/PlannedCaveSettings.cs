@@ -39,7 +39,7 @@ internal static class PlannedCaveSettings
     {
         (ulong seed, CaveSetting setting, KarstCave.Settings settings) = Switches(system, boxIndex, basis);
         // The ground over it and the beds it lies in (#11332).
-        return (seed, setting, settings with { Overburden = Overburden(system.Boxes[boxIndex], ground) });
+        return (seed, setting, settings with { Overburden = Overburden(system, system.Boxes[boxIndex], ground) });
     }
 
     /// <summary>
@@ -100,7 +100,7 @@ internal static class PlannedCaveSettings
     /// The beds are the world's strata (<see cref="CanyonStrata"/>, as a canyon's wall shows them at the same heights), each split
     /// into beds of the limestone's own thickness (every planned cave is in karst country), and lie level as the strata do.
     /// </summary>
-    internal static KarstCave.Overburden Overburden(UndergroundBox box, Func<double, double, double> ground)
+    internal static KarstCave.Overburden Overburden(UndergroundSystem system, UndergroundBox box, Func<double, double, double> ground)
     {
         int margin = OverburdenMarginMetres;
         int sideX = (box.ChunksX * 16) + (2 * margin), sideZ = (box.ChunksZ * 16) + (2 * margin);
@@ -115,7 +115,32 @@ internal static class PlannedCaveSettings
             }
         });
 
-        return new KarstCave.Overburden(margin, sideX, sideZ, ceiling, Partings(box.OriginY, box.ChunksY * 16f), BedDip);
+        return new KarstCave.Overburden(margin, sideX, sideZ, ceiling, Partings(box.OriginY, box.ChunksY * 16f), BedDip, Passes(system, box));
+    }
+
+    /// <summary>
+    /// Where the overworld's tendrils hold their air through the seal into a box (#11332 R11332-3): every segment of its placement's
+    /// tendrils (its mouths' and trunks', PlannedCaves) that comes within reach of it, in box metres, with each tendril's inner radius.
+    /// </summary>
+    internal static IReadOnlyList<(Vector3 A, Vector3 B, float Radius)> Passes(UndergroundSystem system, UndergroundBox box)
+    {
+        CavePlacement placement = PlannedCaves.Placements(system)[box.Index];
+        Vector3 origin = new((float)box.OriginX, (float)box.OriginY, (float)box.OriginZ);
+        Vector3 size = new(box.ChunksX * 16f, box.ChunksY * 16f, box.ChunksZ * 16f);
+        List<(Vector3, Vector3, float)> passes = [];
+        foreach (CaveTendril tendril in placement.Tendrils)
+        {
+            float radius = tendril.InnerRadius;
+            for (int i = 0; i + 1 < tendril.Path.Count; i++)
+            {
+                Vector3 a = tendril.Path[i] - origin, b = tendril.Path[i + 1] - origin;
+                Vector3 low = Vector3.Min(a, b) - new Vector3(radius), high = Vector3.Max(a, b) + new Vector3(radius);
+                if (high.X < 0 || high.Y < 0 || high.Z < 0 || low.X > size.X || low.Y > size.Y || low.Z > size.Z) continue;
+                passes.Add((a, b, radius));
+            }
+        }
+
+        return passes;
     }
 
     /// <summary>

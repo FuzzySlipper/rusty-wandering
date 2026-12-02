@@ -189,8 +189,25 @@ internal static class KarstCave
     /// at the same heights (CanyonStrata), each split at the rock's own bed thickness. <see cref="Dip"/> is the beds' slope along
     /// x and z (they lie level where the world's strata do).
     /// </summary>
-    internal sealed record Overburden(int Margin, int SideX, int SideZ, float[] Ceiling, float[] Beds, Vector2 Dip)
+    /// <param name="Passes">
+    /// Where the overworld's tendrils hold their air through the seal into the box (#11332 R11332-3): each a segment of a tendril's
+    /// centre line in box metres and the radius it is surely open within. Only there may a way pass over the ceiling.
+    /// </param>
+    internal sealed record Overburden(int Margin, int SideX, int SideZ, float[] Ceiling, float[] Beds, Vector2 Dip, IReadOnlyList<(Vector3 A, Vector3 B, float Radius)> Passes)
     {
+        /// <summary>Whether a point of the box lies where a tendril holds its air through the seal.</summary>
+        internal bool InPass(Vector3 p)
+        {
+            foreach ((Vector3 a, Vector3 b, float radius) in Passes)
+            {
+                Vector3 ab = b - a;
+                float t = Math.Clamp(Vector3.Dot(p - a, ab) / MathF.Max(1e-6f, ab.LengthSquared()), 0f, 1f);
+                if (Vector3.DistanceSquared(p, a + (ab * t)) < radius * radius) return true;
+            }
+
+            return false;
+        }
+
         /// <summary>The highest the air may reach at a column (box metres; whole metres from the box's corner), held at the edges.</summary>
         internal float CeilingAtColumn(int x, int z) =>
             Ceiling[(Math.Clamp(z + Margin, 0, SideZ - 1) * SideX) + Math.Clamp(x + Margin, 0, SideX - 1)];
@@ -238,6 +255,10 @@ internal static class KarstCave
                 foreach (float b in Beds) Add(b);
                 Add(Dip.X);
                 Add(Dip.Y);
+                foreach ((Vector3 a, Vector3 b, float radius) in Passes)
+                {
+                    Add(a.X); Add(a.Y); Add(a.Z); Add(b.X); Add(b.Y); Add(b.Z); Add(radius);
+                }
                 return hash.ToString("x16", CultureInfo.InvariantCulture);
             }
         }
@@ -305,7 +326,7 @@ internal static class KarstCave
         {
             if (depth++ == 0)
             {
-                run = settings ?? Next;
+                run = WithCoveredLinks(settings ?? Next);
                 Stages.Clear();
                 ShortestLog.Clear();
                 markAt = Stopwatch.GetTimestamp();
@@ -401,27 +422,57 @@ internal static class KarstCave
     }
 
     /// <summary>
-    /// Where a planned box's way must pass its overburden's ceiling (#11332 R11332-2): a side port's passage from its face to its
-    /// anchor, and the way in under a sinkhole, which the overworld's tendrils carve on through the seal. Elsewhere the cap holds.
+    /// Where a planned box's way may pass its overburden's ceiling (#11332 R11332-2, R11332-3): only inside an overworld tendril
+    /// that holds its air through the seal there (a mouth's or a trunk's, as the plan carves them). Elsewhere the cap holds, and
+    /// an internal link has no tendril: its port is kept under the cover instead (<see cref="UnderCover"/>).
     /// </summary>
-    private static bool ThroughCover(Vector3 p)
+    private static bool ThroughCover(Vector3 p) => run.Overburden is Overburden o && o.InPass(p);
+
+    /// <summary>How far under the ceiling an internal link's opening is kept, past its radius (metres).</summary>
+    private const float LinkUnderCoverMetres = 1.5f;
+
+    /// <summary>
+    /// A planned box's switches with its internal links kept under its overburden's ceiling (#11332 R11332-3): a link's port on a
+    /// side face whose opening would reach over the ceiling at its face moves down until it is under it. Both boxes a link joins
+    /// read the same columns either side of the face (their overburdens' margins hold the neighbour's), so they move it alike and
+    /// their openings still meet. Ports with a tendril (a mouth's, a trunk's) stay: the tendril holds their air.
+    /// </summary>
+    private static Settings WithCoveredLinks(Settings settings)
     {
-        if (run.WayIn is Vector2 wayIn && Vector2.Distance(new Vector2(p.X, p.Z), wayIn) < WayInClearMetres) return true;
-        if (run.BoundaryPorts is not { Count: > 0 } ports) return false;
-        float sx = FieldX * FieldStep, sy = FieldY * FieldStep, sz = FieldZ * FieldStep;
-        foreach (BoundaryPort port in ports)
+        if (settings.Overburden is not Overburden o || settings.BoundaryPorts is not { Count: > 0 } ports) return settings;
+        float sx = settings.ChunksX * 16f, sy = settings.ChunksY * 16f, sz = settings.ChunksZ * 16f;
+        List<BoundaryPort> moved = [.. ports];
+        bool changed = false;
+        for (int i = 0; i < moved.Count; i++)
         {
-            Vector3 face = port.FacePoint(sx, sy, sz), anchor = port.AnchorPoint(sx, sy, sz);
-            Vector3 along = anchor - face;
-            float t = Math.Clamp(Vector3.Dot(p - face, along) / MathF.Max(1e-4f, along.LengthSquared()), 0f, 1f);
-            if (Vector3.Distance(p, face + (along * t)) < MathF.Max(port.Radius, PortMinRadius) + PortClearMetres) return true;
+            BoundaryPort port = moved[i];
+            if (port.Vertical || !port.Label.StartsWith('L')) continue;
+            Vector3 face = port.FacePoint(sx, sy, sz);
+            float reach = MathF.Max(port.Radius, PortMinRadius), lowest = float.MaxValue;
+            // Across the face, the same few columns either side of it for both boxes (within their margins); along it, the
+            // opening's width, whose coordinates the two boxes share.
+            bool alongZ = port.Face is BoxFace.NegX or BoxFace.PosX;
+            int across = (int)MathF.Round(alongZ ? face.X : face.Z);
+            int along0 = (int)MathF.Floor((alongZ ? face.Z : face.X) - reach - 1f), along1 = (int)MathF.Floor((alongZ ? face.Z : face.X) + reach + 1f);
+            int x0 = alongZ ? across - LinkFaceColumns : along0, x1 = alongZ ? across + LinkFaceColumns - 1 : along1;
+            int z0 = alongZ ? along0 : across - LinkFaceColumns, z1 = alongZ ? along1 : across + LinkFaceColumns - 1;
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                    lowest = MathF.Min(lowest, o.CeilingAtColumn(x, z));
+            float top = lowest - reach - LinkUnderCoverMetres;
+            if (port.V <= top) continue;
+            moved[i] = port with { V = MathF.Max(PortLowestMetres, top) };
+            changed = true;
         }
 
-        return false;
+        return changed ? settings with { BoundaryPorts = moved } : settings;
     }
 
-    /// <summary>How far round a sinkhole's way in, and a port's passage beyond its radius, the ceiling gives way (metres).</summary>
-    private const float WayInClearMetres = 3f, PortClearMetres = 1.5f;
+    /// <summary>How many columns either side of a link's face its ceiling is read over (within an overburden's margin).</summary>
+    private const int LinkFaceColumns = 3;
+
+    /// <summary>The lowest a link's opening is moved to, metres over the box's floor.</summary>
+    private const float PortLowestMetres = 6f;
 
     /// <summary>
     /// The running planned box's 1 m cells the seal closes (#11332 R11332-2): at or over its overburden's ceiling, save where a way
