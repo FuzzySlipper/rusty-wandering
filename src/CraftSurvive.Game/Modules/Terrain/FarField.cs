@@ -34,6 +34,9 @@ internal sealed class FarField : IDisposable
     /// <summary>Cells along a tile's side: one far chunk column.</summary>
     private const uint TileCells = (uint)TerrainConstants.ChunkEdgeLength;
     private const uint GroundIndex = 0, WaterIndex = 1, IceIndex = 2, DryGroundIndex = 3, CliffIndex = 4;
+
+    /// <summary>A canyon's far walls (#11288): each bedded rock's cliff material, banded by its beds.</summary>
+    private const uint SandstoneCliffIndex = 5, LimestoneCliffIndex = 6;
     /// <summary>The far cliffs' shader (#11246): the stone map laid by each facet's own plane.</summary>
     internal const string CliffShaderPath = "shaders/far-cliff.wgsl";
     /// <summary>
@@ -54,8 +57,9 @@ internal sealed class FarField : IDisposable
     private readonly Func<SpatialSession> walking;
     private readonly Sampler sampler;
     private readonly TerrainGroundMaterials ground;
-    private readonly Material water, ice, cliff;
+    private readonly Material water, ice, cliff, sandstoneCliff, limestoneCliff;
     private readonly RenderResource cliffShader;
+    private readonly List<RenderResource> palettes = [];
     private Heightfield? heightfield;
     private HeightfieldStreamer? streamer;
     private int radiusChunks = DefaultRadiusChunks;
@@ -88,6 +92,17 @@ internal sealed class FarField : IDisposable
             (RenderResource map, float tile, float sharpness) = ground.Map(rock);
             cliff = ground.PlainWithShader(rock, new MaterialShader(madeShader, new Vector4(tile, sharpness, 0f, 0f), Vector4.Zero,
                 Vector4.Zero, Vector4.Zero, map, default(RenderResourceReference)));
+            // A canyon's far walls (#11288): the bedded rock's map, banded by each rock's beds as the near walls are.
+            (RenderResource bedded, float beddedTile, float beddedSharpness) = ground.Map(BeddedRock.MapName);
+            RenderResource palette = engine.Graphics.OpenResource(new RenderResourceRequest(BeddedRock.PalettePath, TextureFilter.Nearest, TextureWrap.Clamp)).Handle;
+            palettes.Add(palette);
+            Material BeddedCliff(BlockId rockBlock) =>
+                ground.PlainWithShader(BeddedRock.MapName, new MaterialShader(madeShader, new Vector4(beddedTile, beddedSharpness, 0f, 0f),
+                    new Vector4(BeddedRock.FormationMetres, BeddedRock.BedsPerFormation, BeddedRock.Salt, BeddedRock.BedStrength),
+                    new Vector4(BeddedRock.MapMean, BeddedRock.PaletteRow(rockBlock)), Vector4.Zero, bedded, palette));
+
+            sandstoneCliff = BeddedCliff(BlockId.BeddedSandstone);
+            limestoneCliff = BeddedCliff(BlockId.BeddedLimestone);
             water = madeWater;
             ice = madeIce;
             cliffShader = madeShader;
@@ -180,6 +195,7 @@ internal sealed class FarField : IDisposable
         // The set disposes the cliff material it made; the shader goes after the material drawn through it.
         ground.Dispose();
         cliffShader.Dispose();
+        foreach (RenderResource palette in palettes) palette.Dispose();
     }
 
     private void Build(long worldX, long worldZ)
@@ -191,6 +207,7 @@ internal sealed class FarField : IDisposable
             {
                 new(GroundIndex, ground.LayeredOf(FarGroundBlend.LushLayers)), new(WaterIndex, water), new(IceIndex, ice),
                 new(DryGroundIndex, ground.LayeredOf(FarGroundBlend.DryLayers)), new(CliffIndex, cliff),
+                new(SandstoneCliffIndex, sandstoneCliff), new(LimestoneCliffIndex, limestoneCliff),
             },
             RenderLayer.Scene, Vector3.Zero, 1f, HeightfieldFocus.At(worldX, worldZ))
             with { Session = walking(), Anchor = new WorldOriginGlobalPosition(0, 0, 0, 0, 0, 0) });
@@ -324,7 +341,7 @@ internal sealed class FarField : IDisposable
             // Each land cell's natural ground within the transition reach of the tile and a cell beyond (null for none or water).
             int margin = reach + 1, layerSpan = side + (2 * margin);
             BlockId?[] grounds = new BlockId?[layerSpan * layerSpan];
-            bool[] cliffs = new bool[layerSpan * layerSpan];
+            uint?[] cliffs = new uint?[layerSpan * layerSpan];
             for (int j = -margin; j < side + margin; j++)
             for (int i = -margin; i < side + margin; i++)
             {
@@ -336,7 +353,11 @@ internal sealed class FarField : IDisposable
                 {
                     double rise = Rise(ground, at, span);
                     natural = FarGround.Natural(geography[at], rise, height - FarGround.GroundTopFace, tile.CellSize);
-                    cliffs[cell] = FarGround.Cliff(natural.Value, rise, tile.CellSize);
+                    // A canyon's wall, its cliffs and ledges alike, is its bedded rock's cliff material (#11288): the far
+                    // field's eight-metre cells would otherwise switch between rock and ground at every step of the wall.
+                    cliffs[cell] = geography[at].CanyonWall > 0
+                        ? TerrainRecipe.BeddedRock(geography[at]) == BlockId.BeddedLimestone ? LimestoneCliffIndex : SandstoneCliffIndex
+                        : FarGround.Cliff(natural.Value, rise, tile.CellSize) ? CliffIndex : null;
                 }
 
                 grounds[cell] = natural;
@@ -357,7 +378,7 @@ internal sealed class FarField : IDisposable
                 // Two four-layer sets, dry meadow in the second (FarGroundBlend): the heightfield weighs four layers a material.
                 // A cliff (#11246) draws in the cliff material instead, which lays the rock's map by each facet's own plane.
                 bool dry = FarGroundBlend.UsesDrySet(GroundAt, reach);
-                if (cliffs[((vj + margin) * layerSpan) + vi + margin]) samples.SetMaterial(i, j, CliffIndex);
+                if (cliffs[((vj + margin) * layerSpan) + vi + margin] is uint cliffIndex) samples.SetMaterial(i, j, cliffIndex);
                 else if (dry) samples.SetMaterial(i, j, DryGroundIndex);
                 samples.SetLayerWeights(i, j, FarGroundBlend.Weights(GroundAt, reach, dry));
             }

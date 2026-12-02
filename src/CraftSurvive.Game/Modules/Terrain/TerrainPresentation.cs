@@ -26,6 +26,10 @@ internal sealed class TerrainPresentation : IDisposable
     private readonly Dictionary<BlockId, Material> caveCoats = [];
     private RenderResource? caveShader;
 
+    // A canyon's walls (#11288): each bedded rock's blended material, drawn through the bedded rock's shader with its palette.
+    private readonly Dictionary<BlockId, Material> beddedLayered = [];
+    private readonly List<RenderResource> beddedResources = [];
+
     /// <summary>Authored content is admitted at product create, so every later projection can bind it.</summary>
     internal TerrainPresentation(IEngineContext engine, ProductContent content, SurfaceMoss? moss = null)
     {
@@ -198,6 +202,12 @@ internal sealed class TerrainPresentation : IDisposable
         caveLayered?.Dispose();
         caveLayered = null;
         caveCoats.Clear();
+        foreach (Material bedded in beddedLayered.Values)
+        {
+            bedded.Dispose();
+        }
+
+        beddedLayered.Clear();
         foreach (TerrainGroundMaterials set in caveGrounds.Values)
         {
             set.Dispose();
@@ -213,6 +223,12 @@ internal sealed class TerrainPresentation : IDisposable
         // Last: the materials drawn through it (the cave's coats, the walking cave material's base) are gone now.
         caveShader?.Dispose();
         caveShader = null;
+        foreach (RenderResource resource in beddedResources)
+        {
+            resource.Dispose();
+        }
+
+        beddedResources.Clear();
     }
 
     private TerrainAtlasCatalog Atlas => atlas ?? throw new InvalidOperationException("Terrain atlas catalog is unavailable.");
@@ -244,6 +260,16 @@ internal sealed class TerrainPresentation : IDisposable
         {
             caveCoats[block] = cave.PlainWithShader(map, shader);
         }
+
+        RenderResource bedded = engine.Graphics.OpenResource(new RenderResourceRequest(BeddedRock.ShaderPath)).Handle;
+        beddedResources.Add(bedded);
+        RenderResource palette = engine.Graphics.OpenResource(new RenderResourceRequest(BeddedRock.PalettePath, TextureFilter.Nearest, TextureWrap.Clamp)).Handle;
+        beddedResources.Add(palette);
+        foreach (BlockId rock in BeddedRock.Blocks)
+        {
+            beddedLayered[rock] = engine.Graphics.CreateTerrainLayerMaterial(new TerrainLayerMaterialRequest(
+                ground.PlainWithShader(TerrainLayers.Names[0], BeddedRock.Shader(bedded, palette, rock)), maps[1..], ground.Settings.Contrast));
+        }
     }
 
     private TerrainGroundMaterials CaveGround(double voxelSize)
@@ -264,6 +290,7 @@ internal sealed class TerrainPresentation : IDisposable
     private ReadOnlyMemory<VoxelSceneMaterialBinding> WalkingBindings() =>
         BlockRegistry.BoundBlocks.Select(block => new VoxelSceneMaterialBinding(block.Slot,
             Dungeons.CaveMaterials.Blended.Any(b => b.Block == block.Id) && caveLayered is not null ? caveLayered
+                : beddedLayered.TryGetValue(block.Id, out Material? bedded) ? bedded
                 : caveCoats.TryGetValue(block.Id, out Material? coat) ? coat
                 : TerrainLayers.Layer(block.Id) >= 0 && walkingLayered is not null ? walkingLayered
                 : ground?.For(block.Id) ?? Atlas.BaseMaterial(block.Id))).ToArray();

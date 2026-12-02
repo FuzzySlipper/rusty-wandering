@@ -207,7 +207,7 @@ internal static class TerrainInfluences
              S("High", $"≥ {M(CanyonRule.LeastHeightAboveBase)} above base level"), S("River", $"≥ {N(CanyonRule.LeastFlow)} m³/s; side canyons ≥ {N(CanyonRule.LeastSideFlow)}"),
              S("Floor", $"re-graded at {N(CanyonRule.FloorGradient * 1000)} m/km up from where the river leaves the high country"), S("Depth", $"the land about it above the floor, at most {M(CanyonRule.DeepestMetres)}"),
              S("Least run", M(CanyonRule.LeastRunMetres)), S("Canyon country", design?.Areas.Any(area => area.AskedLandform == DesignLandform.CanyonCountry) == true ? "only where the design marks it" : "anywhere (the design marks none)"),
-             S("Walls", $"steps of {CanyonProfile.BedsPerStep} beds, cliffs {N(CanyonProfile.CliffRunPerRise)} run per rise")],
+             S("Walls", $"beds by height ({M(CanyonStrata.FormationMetres)} formations of {CanyonStrata.BedsPerFormation}): hard beds cliffs {N(CanyonProfile.CliffRunPerRise)} run per rise, soft beds slopes over ledges")],
             p => CanyonRule.Conditions(p.Map, design, p.X, p.Z, p.Sample.Elevation - GenerationConstants.WaterLevel) == CanyonCondition.All ? 1 : 0));
         CanyonSourceSetting ruin = CanyonSources.Of(CanyonSource.Ruin);
         all.Add(new("canyon:ruin", Landforms, ruin.Name, ruin.About + " Deepest at the city's pit; dry fissures half-filled; the walls show fill bands over the old ground's masonry. Settled by Patch 2026-11-29.",

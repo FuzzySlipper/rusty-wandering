@@ -105,7 +105,7 @@ internal static class FarGroundBlend
     /// <summary>The channel (0 to 3) a far ground block weighs into in a set.</summary>
     internal static int Channel(BlockId ground, bool drySet) => ground switch
     {
-        BlockId.Stone => 1,
+        BlockId.Stone or BlockId.BeddedSandstone or BlockId.BeddedLimestone => 1,
         BlockId.Sand => 2,
         BlockId.Snow or BlockId.Gravel => drySet ? 1 : 3,
         BlockId.DryGrass => drySet ? 3 : 0,

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "image": "terrain-atlas.png",
-  "contentHash": "sha256:cabc6b58a82841bfce3099bd98630179d43c59c9f89b21f866601c87028b1985",
+  "contentHash": "sha256:00fe5caa6c2d94d6afe0ff1f0eaa69a2dd7fc6fe258c3274ad678988910894d1",
   "extent": [
     256,
-    448
+    512
   ],
   "tileExtent": [
     64,
@@ -291,6 +291,26 @@
       "contentMin": [
         192,
         384
+      ],
+      "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"
+    },
+    {
+      "id": "bedded-sandstone",
+      "block": "bedded-sandstone",
+      "face": "base",
+      "contentMin": [
+        0,
+        448
+      ],
+      "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"
+    },
+    {
+      "id": "bedded-limestone",
+      "block": "bedded-limestone",
+      "face": "base",
+      "contentMin": [
+        64,
+        448
       ],
       "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"
     }

@@ -35,7 +35,7 @@ internal static class CaveMaterials
     /// </summary>
     internal static BlockId Underground(BlockId block) => block switch
     {
-        BlockId.Stone or BlockId.Bedrock => BlockId.CaveLimestone,
+        BlockId.Stone or BlockId.Bedrock or BlockId.BeddedSandstone or BlockId.BeddedLimestone => BlockId.CaveLimestone,
         BlockId.Dirt => BlockId.CaveMud,
         BlockId.Sand => BlockId.CaveSilt,
         // What of a ruin's masonry its kit leaves as voxels - floors, treads, the stubs of burst walls - is the cave's

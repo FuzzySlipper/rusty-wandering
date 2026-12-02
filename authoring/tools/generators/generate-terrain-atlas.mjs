@@ -14,8 +14,9 @@ const METADATA_PATH = 'content/game/textures/terrain-atlas.json';
 const TILE = 64;
 const GRID = 4;
 // A fifth row holds the blocks added after the V1 floor (#10041: dry grass; #10095: the cave's own rock, which
-// runs on into a sixth). The cave rock's tiles are stand-ins: caves draw it in their own materials.
-const ROWS = 7;
+// runs on into a sixth and seventh; #11288: a canyon's bedded rock, in an eighth). The cave rock's and the bedded rock's
+// tiles are stand-ins: caves and canyon walls draw them in their own materials.
+const ROWS = 8;
 const EXTENT = TILE * GRID;
 const HEIGHT = TILE * ROWS;
 
@@ -200,6 +201,9 @@ const painters = {
   'cave-limestone': (x, y) => tint(sourcePixel(TILE, TILE, x, y), [1.2, 1.18, 1.1]),
   'cave-mud': (x, y) => tint(sourcePixel(0, TILE, x, y), [0.8, 0.72, 0.62]),
   'cave-silt': (x, y) => tint(sourcePixel(0, TILE, x, y), [1.15, 1.08, 0.92]),
+  // A canyon's walls (#11288): stand-ins, as the walking ground draws them in the bedded rock's own map and beds.
+  'bedded-sandstone': (x, y) => tint(sourcePixel(TILE, TILE, x, y), [1.12, 0.92, 0.72]),
+  'bedded-limestone': (x, y) => tint(sourcePixel(TILE, TILE, x, y), [1.18, 1.14, 1.04]),
 };
 
 function charred([r, g, b, a]) {
@@ -267,6 +271,8 @@ const layout = [
   { id: 'cave-limestone', block: 'cave-limestone', face: 'base', at: [TILE, TILE * 6] },
   { id: 'cave-mud', block: 'cave-mud', face: 'base', at: [TILE * 2, TILE * 6] },
   { id: 'cave-silt', block: 'cave-silt', face: 'base', at: [TILE * 3, TILE * 6] },
+  { id: 'bedded-sandstone', block: 'bedded-sandstone', face: 'base', at: [0, TILE * 7] },
+  { id: 'bedded-limestone', block: 'bedded-limestone', face: 'base', at: [TILE, TILE * 7] },
 ];
 
 // The source tiles keep their coordinates in every atlas so far (128 and 256 wide), so they copy across.

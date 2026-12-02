@@ -158,6 +158,17 @@ internal static class BlockRegistry
         new(BlockId.CaveSilt, "cave-silt", "cave-silt", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f),
+
+        // A canyon's walls (#11288): rock as stone is, drawn in its beds by the bedded rock's material.
+        new(BlockId.BeddedSandstone, "bedded-sandstone", "bedded-sandstone", null, BlockTransparency.Opaque,
+            Solid: true, Collidable: true, Occludes: true, Replaceable: false,
+            BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
+            Climbable: true),
+
+        new(BlockId.BeddedLimestone, "bedded-limestone", "bedded-limestone", null, BlockTransparency.Opaque,
+            Solid: true, Collidable: true, Occludes: true, Replaceable: false,
+            BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
+            Climbable: true),
     ];
 
     /// <summary>Every block, air first, in definition order (by and large slot order; burnt ground sits with the ground blocks).</summary>

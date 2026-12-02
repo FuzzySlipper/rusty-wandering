@@ -624,6 +624,29 @@ internal sealed class TerrainRecipe : ITerrainColumns
         ? (ushort)BlockId.Gravel
         : (layer - CanyonProfile.FirstFillLayer) % 2 == 0 ? (ushort)BlockId.Sand : (ushort)BlockId.BurntGround;
 
+    /// <summary>The bedded rock a canyon's wall is cut through (#11288): limestone's, or sandstone's for any other layered rock.</summary>
+    internal static BlockId BeddedRock(MapSample geography) =>
+        geography.CanyonRock == RockKind.Limestone ? BlockId.BeddedLimestone : BlockId.BeddedSandstone;
+
+    /// <summary>A canyon ledge's cover, by a noise this many metres across (#11288): most of it bare rock, then dust, then a plant patch.</summary>
+    private const int LedgeCoverScale = 5;
+    private const double LedgeDustFrom = 0.52, LedgePlantsFrom = 0.74;
+    private const ulong LedgeCoverSalt = 0x11288_1ED6E5UL;
+
+    /// <summary>
+    /// What a canyon's wall is made of (#11288): bedded rock, but on a ledge's level top (a bench, Rock 0) bare rock, the
+    /// beds' fallen dust (sand) or now and then a patch of what the climate grows, so a ledge carries sparse plants rather
+    /// than a strip of turf. Snow lies on frozen ledges.
+    /// </summary>
+    internal BlockId CanyonWallMaterial(long x, long z, long depthFromSurface, long slope, MapSample geography)
+    {
+        BlockId rock = BeddedRock(geography);
+        if (depthFromSurface != 0 || geography.Rock >= ExposedRockThreshold || slope > GenerationConstants.TopsoilSlopeMaximum) return rock;
+        if (WorldMap.Frozen(geography)) return BlockId.Snow;
+        double cover = ValueNoise(Contract.Seed ^ LedgeCoverSalt, x, z, LedgeCoverScale);
+        return cover >= LedgePlantsFrom ? Topsoil(x, z, geography) : cover >= LedgeDustFrom ? BlockId.Sand : rock;
+    }
+
     private ushort NaturalMaterialAt(VoxelAddress address, TerrainColumn column)
     {
         long top = column.Surface;
@@ -638,6 +661,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         if (InTownYard(address.X, address.Z)) return TerrainConstants.DirtMaterial;
         // A ruin canyon's wall (#11248): the buried city's old ground as a band of pale masonry, the burial fill above it in bands.
         if (geography.RuinLayer > 0) return RuinWallMaterial(geography.RuinLayer);
+        // A canyon's wall (#11288): bedded rock, its ledges' tops dust and a few plants over the rock.
+        if (geography.CanyonWall > 0) return (ushort)CanyonWallMaterial(address.X, address.Z, top - address.Y, slope, geography);
         // Steep and resistant ground is bare stone; submerged ground is a sand bed.
         if (geography.Rock >= ExposedRockThreshold)
             return TerrainConstants.StoneMaterial;

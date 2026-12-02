@@ -69,4 +69,12 @@ internal enum BlockId : ushort
 
     /// <summary>The cave's silt and sand: what still water laid down.</summary>
     CaveSilt = 27,
+
+    // A canyon's walls (#11288): the layered rock a canyon cuts, its beds banded by height (the bedded rock's shader).
+
+    /// <summary>Bedded sandstone: ochre, cream, rust and faded red beds.</summary>
+    BeddedSandstone = 28,
+
+    /// <summary>Bedded limestone: pale cream, grey and buff beds.</summary>
+    BeddedLimestone = 29,
 }

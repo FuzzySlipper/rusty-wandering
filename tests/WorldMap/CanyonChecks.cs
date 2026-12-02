@@ -3,15 +3,15 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 
 /// <summary>
-/// The canyon layer (#11227): a canyon's cross-section climbs to its rim in near-vertical cliffs and the bedding's
-/// benches, its apron never lowers the ground about it, and cut into a continent's walked ground it leaves a floor at its
+/// The canyon layer (#11227): a canyon's cross-section climbs to its rim through its beds (#11288), near-vertical cliffs
+/// and slopes over ledges, its apron never lowers the ground about it, and cut into a continent's walked ground it leaves a floor at its
 /// river and walls a walker meets as a cliff, column to column.
 /// </summary>
 internal static class CanyonChecks
 {
     private const ulong Seed = 19;
     private const double Depth = 150, FloorHalfWidth = 20, Floor = 500;
-    /// <summary>A cliff's steepest rise a metre: the profile's smoothstep peaks at one and a half times its mean slope.</summary>
+    /// <summary>A cliff's steepest rise a metre: a hard bed rises at 1 / CanyonProfile.CliffRunPerRise, about 5.6.</summary>
     private const double LeastCliffSlope = 4;
     /// <summary>A canyon's walls in the walked ground must drop at least this share of its depth within this share of it, horizontally.</summary>
     private const double WallDropShare = 0.6, WallRunShare = 0.5;
@@ -34,6 +34,8 @@ internal static class CanyonChecks
     private const double RemnantBandSlack = 2, RemnantBandRise = 4;
     /// <summary>At least this share of remnant walls and rubble must stand where they belong (a union of cuts can move a spot's ground a little).</summary>
     private const double RemnantShare = 0.9;
+    /// <summary>A ledge is looked for along this much of a canyon, at this step.</summary>
+    private const double LedgeSearchMetres = 2000, LedgeSearchStepMetres = 40;
     /// <summary>The cut-down check reads a canyon this far apart along it, across it at this step, and allows this much over the land.</summary>
     private const double CutDownStationMetres = 250, CutDownStepMetres = 8, CutDownSlack = 0.5;
     /// <summary>A sample is the station's own canyon's where the cut deciding it is centred this near the station.</summary>
@@ -78,16 +80,55 @@ internal static class CanyonChecks
         MapSample wall = CanyonProfile.Cut(new MapSample(Floor + 80, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = FloorHalfWidth + 2 });
         Check.That(floor.Elevation == Floor && floor.CanyonDepth == Depth && floor.CanyonWall == 0, "a canyon's floor stands at its floor");
         Check.That(wall.Rock == 1 && wall.Detail == 0 && wall.CanyonWall == 1, "a canyon's cliffs are bare stone with no walked relief");
-        // A bench is no rock of its own (#11246), as the floor is not, so its level top takes its climate's ground; its cliffs stay stone.
-        (double step, double cliff, double benchRun) = CanyonProfile.Steps(RockKind.Sandstone, Depth);
-        MapSample bench = CanyonProfile.Cut(new MapSample(Floor + Depth, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = FloorHalfWidth + cliff + (benchRun / 2) });
-        MapSample nextCliff = CanyonProfile.Cut(new MapSample(Floor + Depth, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = FloorHalfWidth + cliff + benchRun + (cliff / 2) });
-        Check.That(CanyonProfile.OnBench(sandstone, FloorHalfWidth + cliff + (benchRun / 2)) && bench.Rock == 0 && bench.Detail == 0
-            && bench.CanyonWall == 1 && Math.Abs(bench.Elevation - (Floor + step)) < 1e-9,
-            $"a canyon's bench is level at its step ({bench.Elevation - Floor:F1} m) and bare of rock ({bench.Rock})");
-        Check.That(!CanyonProfile.OnBench(sandstone, FloorHalfWidth + cliff + benchRun + (cliff / 2)) && nextCliff.Rock == 1
+        // A bench (a ledge, #11288) is no rock of its own (#11246), as the floor is not, so its level top takes the ledge's cover;
+        // the slope above it is rock again. A ledge wanders along the canyon (#11288), so it is looked for along it.
+        double ledgeStart = double.NaN, ledgeEnd = double.NaN;
+        for (double along = 0; along < LedgeSearchMetres && double.IsNaN(ledgeEnd); along += LedgeSearchStepMetres)
+        {
+            sandstone = sandstone with { CentreX = along };
+            ledgeStart = double.NaN;
+            for (double d = FloorHalfWidth; d < wallEnd && double.IsNaN(ledgeEnd); d += 0.1)
+            {
+                bool on = CanyonProfile.OnBench(sandstone, d);
+                if (on && double.IsNaN(ledgeStart)) ledgeStart = d;
+                else if (!on && !double.IsNaN(ledgeStart)) ledgeEnd = d;
+            }
+        }
+
+        Check.That(!double.IsNaN(ledgeEnd), $"a sandstone wall has a ledge somewhere along {LedgeSearchMetres} m of canyon");
+        double middle = (ledgeStart + ledgeEnd) / 2;
+        MapSample bench = CanyonProfile.Cut(new MapSample(Floor + Depth, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = middle });
+        MapSample above = CanyonProfile.Cut(new MapSample(Floor + Depth, 0.5, 0.2, 0.3, 0.5), sandstone with { Distance = ledgeEnd + 0.5 });
+        Check.That(bench.Rock == 0 && bench.Detail == 0 && bench.CanyonWall == 1
+            && Math.Abs(bench.Elevation - (Floor + CanyonProfile.Rise(sandstone, ledgeStart + 0.05))) < 1e-9,
+            $"a canyon's ledge is level ({bench.Elevation - Floor:F1} m) and bare of rock ({bench.Rock})");
+        Check.That(above.Rock == 1 && above.Elevation > bench.Elevation
             && !CanyonProfile.OnBench(sandstone, FloorHalfWidth / 2) && !CanyonProfile.OnBench(sandstone, wallEnd + 1),
-            "the cliff above a bench, the floor and the ground beyond the rim are not benches");
+            "the slope above a ledge, the floor and the ground beyond the rim are not benches");
+        // The walls' end is looked up from tables summed bed by bed (#11288); it must be the walk's own.
+        double worst = 0;
+        Random draws = new(11288);
+        foreach (RockDefinition kind in RockKinds.All)
+            for (int i = 0; i < 400; i++)
+            {
+                CanyonInfluence any = new(0, draws.NextDouble() * 3000, 1 + (draws.NextDouble() * 450), FloorHalfWidth, kind.Kind);
+                worst = Math.Max(worst, Math.Abs(CanyonProfile.WidestRunTabled(any, any.Depth) - CanyonProfile.WidestRunWalked(any, any.Depth)));
+            }
+
+        Check.That(worst < 1e-6, $"the walls' end by the tables is the walk's ({worst:E1} m apart at worst)");
+        // The beds lie by height (#11288): a canyon whose floor stands a bed higher shows the same bed tops at the same heights.
+        CanyonInfluence higher = sandstone with { Floor = Floor + 7 };
+        Check.That(LedgeHeights(sandstone).Intersect(LedgeHeights(higher)).Any(), "the beds lie by the world's height, not the canyon's");
+    }
+
+    /// <summary>The world heights of a wall's ledges, to a tenth of a metre.</summary>
+    private static HashSet<double> LedgeHeights(CanyonInfluence canyon)
+    {
+        HashSet<double> heights = [];
+        double end = CanyonProfile.WallEnd(canyon);
+        for (double d = canyon.FloorHalfWidth; d < end; d += 0.1)
+            if (CanyonProfile.OnBench(canyon, d)) heights.Add(Math.Round(canyon.Floor + CanyonProfile.Rise(canyon, d), 1));
+        return heights;
     }
 
     /// <summary>

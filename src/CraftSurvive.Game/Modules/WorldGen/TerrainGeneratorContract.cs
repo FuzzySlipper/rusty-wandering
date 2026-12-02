@@ -135,9 +135,14 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// the nearest cave box within 500 m (#11249);
     /// version 67 joins systems whose lowest levels lie up to two boxes' height apart, and runs an underway from an ancient
     /// tower's buried gate to a cave system ahead of it under cover, a passage the trunks' size carved from the gate's corridor
-    /// to a port on the system's lowest level (#11260).
+    /// to a port on the system's lowest level (#11260);
+    /// version 68 shapes a canyon's walls by the beds of its rock, laid by the world's height, instead of equal steps: talus at
+    /// the foot, hard beds as cliffs, soft beds as slopes over a ledge, each bed's set-back wandering along the canyon, and a
+    /// ruin canyon's fill bands of varied height; builds the walls of bedded sandstone or limestone, banded by those beds; and
+    /// covers its ledges with bare rock, the beds' dust and sparse patches of the climate's ground instead of a strip of turf
+    /// (#11288).
     /// </summary>
-    internal const uint CurrentVersion = 67;
+    internal const uint CurrentVersion = 68;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

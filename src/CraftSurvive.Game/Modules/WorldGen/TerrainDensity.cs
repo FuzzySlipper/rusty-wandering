@@ -17,7 +17,7 @@ internal static class TerrainDensity
 
     internal static bool IsGround(ushort material) => (BlockId)material is
         BlockId.Grass or BlockId.Dirt or BlockId.Stone or BlockId.Sand or BlockId.Gravel or BlockId.Snow or BlockId.DryGrass
-        or BlockId.BurntGround;
+        or BlockId.BurntGround or BlockId.BeddedSandstone or BlockId.BeddedLimestone;
 
     internal static float At(long y, double height, ushort generatedMaterial, ushort material)
     {
