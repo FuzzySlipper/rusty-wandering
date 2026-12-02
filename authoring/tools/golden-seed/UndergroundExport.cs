@@ -452,6 +452,8 @@ internal static class UndergroundExport
                 ["kind"] = m.Kind.ToString(),
                 ["canyon"] = m.Canyon,
                 ["monumental"] = m.Monumental,
+                // A swallet (#11330): a sinkhole a stream of the walked drainage runs into.
+                ["swallet"] = m.Swallet,
             });
         }
 
@@ -972,6 +974,8 @@ internal static class UndergroundExport
         /// <summary>Systems whose water comes out at a spring (#11330).</summary>
         internal int Springs;
         internal int Monumental;
+        /// <summary>Sinkholes a stream runs into (#11330).</summary>
+        internal int Swallets;
         internal int RejectedForOverlap;
         internal int CutForOverlap;
         internal int OverlapPairs;
@@ -1015,6 +1019,7 @@ internal static class UndergroundExport
             {
                 Increment(mouthKinds, m.Kind.ToString());
                 if (m.Monumental) Monumental++;
+                if (m.Swallet) Swallets++;
                 if (m.Face != UndergroundFace.PosY)
                 {
                     tendrils.Add(m.TendrilMetres);
@@ -1146,6 +1151,7 @@ internal static class UndergroundExport
                 ["standingWaterBase"] = StandingWaterBase,
                 ["springs"] = Springs,
                 ["monumentalEntrances"] = Monumental,
+                ["swallets"] = Swallets,
                 ["floorClampedAtWorldFloor"] = FloorClamped,
                 ["rejectedForOverlap"] = RejectedForOverlap,
                 ["cutForOverlap"] = CutForOverlap,

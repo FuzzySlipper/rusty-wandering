@@ -233,6 +233,16 @@ export function AtlasView({
         context.strokeStyle = NAVIGABILITY_COLOUR[reach.navigability] ?? NAVIGABILITY_COLOUR[0];
         context.lineWidth = NAVIGABILITY_WIDTH[reach.navigability] ?? 1;
         line(reach.points, 2);
+        // A stretch whose stream has sunk into limestone (#11330): its dry valley, dashed in an earth colour over the river's line.
+        if (reach.dry) {
+          context.save();
+          context.strokeStyle = '#d8b377';
+          context.setLineDash([5, 4]);
+          for (let d = 0; d + 1 < reach.dry.length; d += 2) {
+            line(reach.points.slice(Math.max(0, reach.dry[d] - 1) * 2, Math.min(reach.points.length, (reach.dry[d + 1] + 1) * 2)), 2);
+          }
+          context.restore();
+        }
       }
     }
     if (fine) {
@@ -241,6 +251,11 @@ export function AtlasView({
           for (const river of detail.rivers) {
             context.strokeStyle = 'rgba(120, 200, 230, 0.55)';
             for (let i = 0; i + 5 < river.points.length; i += 3) {
+              // No water along a stretch whose stream has sunk (#11330).
+              const at = i / 3;
+              let sunk = false;
+              for (let d = 0; river.dry && d + 1 < river.dry.length; d += 2) sunk ||= at >= river.dry[d] && at < river.dry[d + 1];
+              if (sunk) continue;
               const a = toScreen(river.points[i], river.points[i + 1]);
               const b = toScreen(river.points[i + 3], river.points[i + 4]);
               context.lineWidth = Math.max(1, (2 * river.points[i + 2]) / c.metresPerPixel);

@@ -226,6 +226,26 @@ internal sealed class WorldExport
                 }
 
                 writer.WriteEndArray();
+                // The nodes whose stream has sunk into limestone (#11330), as pairs of node indices: from, and up to but not including.
+                if (Array.Exists(reach.Nodes, drainage!.Dry))
+                {
+                    writer.WriteStartArray("dry");
+                    int from = -1;
+                    for (int k = 0; k <= reach.Nodes.Length; k++)
+                    {
+                        bool dry = k < reach.Nodes.Length && drainage.Dry(reach.Nodes[k]);
+                        if (dry && from < 0) from = k;
+                        if (!dry && from >= 0)
+                        {
+                            writer.WriteNumberValue(from);
+                            writer.WriteNumberValue(k);
+                            from = -1;
+                        }
+                    }
+
+                    writer.WriteEndArray();
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -443,7 +463,8 @@ internal sealed class WorldExport
                     writer.WriteStartObject();
                     writer.WriteNumber("id", reach);
                     writer.WriteStartArray("points");
-                    foreach (RiverPoint point in drainage.Shaped(reach))
+                    RiverPoint[] shaped = drainage.Shaped(reach);
+                    foreach (RiverPoint point in shaped)
                     {
                         writer.WriteNumberValue(Math.Round(point.X, 1));
                         writer.WriteNumberValue(Math.Round(point.Z, 1));
@@ -451,6 +472,26 @@ internal sealed class WorldExport
                     }
 
                     writer.WriteEndArray();
+                    // The stretches whose stream has sunk into limestone (#11330), as pairs of point indices: from, and up to but not including.
+                    if (Array.Exists(shaped, point => !KarstStreams.Runs(point)))
+                    {
+                        writer.WriteStartArray("dry");
+                        int from = -1;
+                        for (int i = 0; i <= shaped.Length; i++)
+                        {
+                            bool dry = i < shaped.Length && !KarstStreams.Runs(shaped[i]);
+                            if (dry && from < 0) from = i;
+                            if (!dry && from >= 0)
+                            {
+                                writer.WriteNumberValue(from);
+                                writer.WriteNumberValue(i);
+                                from = -1;
+                            }
+                        }
+
+                        writer.WriteEndArray();
+                    }
+
                     writer.WriteEndObject();
                 }
             }

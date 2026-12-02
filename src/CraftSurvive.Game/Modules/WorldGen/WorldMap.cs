@@ -302,9 +302,11 @@ internal sealed class WorldMap
             double across = river.Distance / river.HalfWidth;
             double bed = Math.Max(GenerationConstants.MinimumTerrainHeight, river.Surface - river.Depth * (1 - across * across));
             double share = CentreCurrent * (1 - across * across);
+            // A stream that has sunk into limestone leaves its bed and no water (#11330); one dwindling toward its sink stands lower in it.
+            if (!river.Runs) return broad with { Elevation = Math.Min(broad.Elevation, bed), Rock = 0, Detail = 0 };
             return broad with
             {
-                Elevation = Math.Min(broad.Elevation, bed), Rock = 0, Detail = 0, RiverSurface = river.Surface, RiverReach = river.Reach,
+                Elevation = Math.Min(broad.Elevation, bed), Rock = 0, Detail = 0, RiverSurface = river.WaterSurface, RiverReach = river.Reach,
                 RiverFlowX = river.DownX * share, RiverFlowZ = river.DownZ * share,
             };
         }

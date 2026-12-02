@@ -176,6 +176,9 @@ internal static class TerrainInfluences
             [S("Belt wavelength", M(Lithology.LimestoneBeltMetres)), S("Lens wavelength", M(Lithology.LimestoneLensMetres)),
              S("Belt : lens", $"{N(Lithology.LimestoneBeltWeight)} : {N(Lithology.LimestoneLensWeight)}"), S("Contrast", N(Lithology.LimestoneContrast)), S("Karst from", N(Lithology.KarstThreshold))],
             p => Lithology.Solubility(p.Map.Configuration.Contract.GeographyNoiseSeed, design, p.Map.Radius, p.X, p.Z) >= Lithology.KarstThreshold ? 1 : 0));
+        all.Add(new("sinking-streams", RockGroup, "Sinking streams", "On strong limestone a stream carrying little water goes underground at a sink, its valley runs on dry, and the water comes back at a rising where the limestone ends or the stream has gathered enough to hold its bed. A cave system is seated at each sink, and a system that drains to a dry bed has its spring at the rising below.",
+            [S("Strong limestone from", N(Lithology.StrongKarstThreshold)), S("Sinks under", $"{N(KarstStreams.SinkFlow)} m³/s"), S("Shortest dry stretch", $"{KarstStreams.LeastDryNodes} nodes of the walked drainage")],
+            p => Lithology.Solubility(p.Map.Configuration.Contract.GeographyNoiseSeed, design, p.Map.Radius, p.X, p.Z) >= Lithology.StrongKarstThreshold ? 1 : 0));
     }
 
     private static void AddClimate(List<TerrainInfluence> all, ContinentDesign? design)

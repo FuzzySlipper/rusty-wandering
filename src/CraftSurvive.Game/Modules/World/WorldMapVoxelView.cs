@@ -1088,7 +1088,8 @@ internal sealed class WorldMapVoxelView : IDisposable
             foreach (int gone in regionReaches.Keys.Where(id => !ids.Contains(id)).ToArray()) regionReaches.Remove(gone);
             foreach (int id in ids)
                 if (!regionReaches.ContainsKey(id)) regionReaches[id] = drainage.Shaped(id);
-            reaches = regionReaches.Values;
+            // A ribbon only where the river runs: a stretch whose stream has sunk shows its dry valley (#11330).
+            reaches = regionReaches.Values.SelectMany(KarstStreams.Running);
         }
 
         // The coarse tops the patch's edge reads are the same, kept and dropped where a region move changes them (#10354).

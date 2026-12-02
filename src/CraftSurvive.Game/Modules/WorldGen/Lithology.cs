@@ -45,6 +45,12 @@ internal static class Lithology
     /// <summary>Limestone at or above this is karst country: the rock is limestone, and caves may form.</summary>
     internal const double KarstThreshold = 0.55;
 
+    /// <summary>
+    /// Limestone at or above this is strong karst (#11330): the country whose small streams sink into it, and whose cave systems
+    /// may hold a great hall.
+    /// </summary>
+    internal const double StrongKarstThreshold = 0.8;
+
     /// <summary>Non-soluble rock at least this hard is crystalline: the cores of the ranges and massifs.</summary>
     internal const double CrystallineHardness = 0.75;
 

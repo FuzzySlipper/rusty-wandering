@@ -1,17 +1,31 @@
 namespace CraftSurvive.Game.Modules.WorldGen;
 
-/// <summary>One vertex of a river centreline; the water surface never rises downstream.</summary>
-internal readonly record struct RiverPoint(double X, double Z, double Surface, double HalfWidth, double Depth);
+/// <summary>
+/// One vertex of a river centreline; the water surface never rises downstream. Wet is how much of its water runs on the surface
+/// there (#11330): 1 for a river, 0 along a stretch whose stream has sunk into limestone (<see cref="KarstStreams"/>), and
+/// between the two where it dwindles toward a sink or gathers below a rising.
+/// </summary>
+internal readonly record struct RiverPoint(double X, double Z, double Surface, double HalfWidth, double Depth, double Wet = 1);
 
 /// <summary>The river nearest a point, resolved for local terrain; Reach is its id in the drainage's water network (#9878), or -1.</summary>
 /// <summary>
 /// The nearest river to a point: how far its centre line is, its surface, half width, depth and bank there,
 /// the walked network's reach (#9878), and which way it runs (a unit vector downstream, #9879).
 /// </summary>
+/// <remarks>
+/// Water is the share of the channel's depth its water fills (#11330): 1 for a river, 0 over a dry bed whose stream has sunk
+/// into limestone. The surface, half width and depth stay the channel's, so a dry stretch keeps its bed and banks.
+/// </remarks>
 internal readonly record struct RiverInfluence(double Distance, double Surface, double HalfWidth, double Depth, double Bank, int Reach = -1,
-    double DownX = 0, double DownZ = 0)
+    double DownX = 0, double DownZ = 0, double Water = 1)
 {
     internal bool InChannel => Distance < HalfWidth;
+
+    /// <summary>Whether water stands in the channel here: a dry stretch has a bed and no river.</summary>
+    internal bool Runs => Water > 0;
+
+    /// <summary>The water's surface in the channel (#11330): the channel's own where it runs full, sinking to the bed's lowest as it dwindles.</summary>
+    internal double WaterSurface => Surface - (Depth * (1 - Water));
 }
 
 /// <summary>
@@ -139,13 +153,14 @@ internal sealed class MapRivers
         return reaches;
     }
 
-    internal static RiverPoint[] Shape(MapGrid grid, IReadOnlyList<int> path, float[] elevation, float[] discharge, ulong seed, int index)
+    /// <param name="dry">The lattice nodes whose stream has sunk into limestone (#11330), or null where none has.</param>
+    internal static RiverPoint[] Shape(MapGrid grid, IReadOnlyList<int> path, float[] elevation, float[] discharge, ulong seed, int index, bool[]? dry = null)
     {
         List<RiverPoint> points = path.Select(i =>
         {
             double flow = WaterBudget.Flow(CatchmentSquareKilometres(grid, discharge[i]));
             return new RiverPoint(grid.X(i), grid.Z(i), Math.Max(GenerationConstants.WaterLevel, elevation[i]),
-                RiverGeometry.HalfWidth(flow), RiverGeometry.Depth(flow));
+                RiverGeometry.HalfWidth(flow), RiverGeometry.Depth(flow), dry is not null && dry[i] ? 0 : 1);
         }).ToList();
         // A sea node closes the reach at the coast; its surface is the sea's.
         for (int pass = 0; pass < SmoothingPasses; pass++) points = Chaikin(points);
@@ -213,7 +228,7 @@ internal sealed class MapRivers
 
     private static RiverPoint Mix(RiverPoint a, RiverPoint b, double t) => new(
         a.X + (b.X - a.X) * t, a.Z + (b.Z - a.Z) * t, a.Surface + (b.Surface - a.Surface) * t,
-        a.HalfWidth + (b.HalfWidth - a.HalfWidth) * t, a.Depth + (b.Depth - a.Depth) * t);
+        a.HalfWidth + (b.HalfWidth - a.HalfWidth) * t, a.Depth + (b.Depth - a.Depth) * t, a.Wet + (b.Wet - a.Wet) * t);
 
     /// <summary>The river whose banks reach this point most closely, if any reaches it at all.</summary>
     internal RiverInfluence? Nearest(double x, double z)
@@ -237,7 +252,8 @@ internal sealed class MapRivers
             // Downstream is the way the surface falls; a level segment runs as traced, source to mouth.
             double length = Math.Sqrt(lengthSquared), sign = b.Surface > a.Surface ? -1 : 1;
             (double downX, double downZ) = length > 0 ? (sign * dx / length, sign * dz / length) : (0, 0);
-            best = new(distance, a.Surface + (b.Surface - a.Surface) * t, halfWidth, a.Depth + (b.Depth - a.Depth) * t, bank, ids[r], downX, downZ);
+            best = new(distance, a.Surface + (b.Surface - a.Surface) * t, halfWidth, a.Depth + (b.Depth - a.Depth) * t, bank, ids[r], downX, downZ,
+                KarstStreams.WaterShare(a.Wet + (b.Wet - a.Wet) * t));
         }
         return best;
     }

@@ -219,6 +219,8 @@ export interface GoldenReach {
   navigability: number;
   channel: number;
   points: number[];
+  /** Stretches whose stream has sunk into limestone (#11330): pairs of point indices, from and up to but not including. */
+  dry?: number[];
 }
 
 export interface GoldenPlace {
@@ -296,7 +298,7 @@ export interface GoldenWindow {
   side: number;
   places: GoldenPlace[];
   crossings: GoldenCrossing[];
-  rivers: Array<{ id: number; points: number[] }>;
+  rivers: Array<{ id: number; points: number[]; dry?: number[] }>; // dry: stretches whose stream has sunk (#11330), pairs of point indices
   heightUrl: string;
   biomeUrl: string;
 }
@@ -542,6 +544,8 @@ export interface UndergroundLevelReport {
     springs?: number;
     /** Monumental canyon entrances (#11249). */
     monumentalEntrances?: number;
+    /** Sinkholes a stream of the walked drainage runs into (#11330). */
+    swallets?: number;
     floorClampedAtWorldFloor?: number;
     rejectedForOverlap?: number;
     overlapPairs?: number;
@@ -667,6 +671,8 @@ export interface UndergroundMouth {
   canyon?: number;
   /** Whether the mouth is its canyon's monumental entrance (#11249). */
   monumental?: boolean;
+  /** Whether the mouth is a swallet (#11330): a sinkhole a stream runs into. */
+  swallet?: boolean;
 }
 
 export interface UndergroundBigSpace {

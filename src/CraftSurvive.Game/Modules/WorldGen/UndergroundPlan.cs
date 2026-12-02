@@ -8,14 +8,16 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// </summary>
 /// <param name="SurfaceAt">The water standing over a world point (<see cref="WaterRules.Surface"/>): the sea's level at least, a river's surface in its channel, a lake's level over its basin.</param>
 /// <param name="RiversWithin">The walked drainage's river nodes within a radius of a world point; null where the world has no drainage network.</param>
-/// <param name="ChannelNear">The point of a reach's shaped channel nearest a world point, with the way it runs there; null with no network.</param>
+/// <param name="RunningWaterNear">Where a reach's water runs nearest a world point (<see cref="MapDrainage.RunningWaterNear"/>): the nearest point of its shaped channel, or its rising where its stream has sunk there; null with no network.</param>
+/// <param name="SinksWithin">The sinks of the drainage's streams within a rectangle (min x, min z, max x, max z), each where its water gives out; null with no network.</param>
 internal sealed record UndergroundWater(
     Func<double, double, double> SurfaceAt,
     Func<double, double, double, IEnumerable<RiverNode>>? RiversWithin,
-    Func<int, double, double, RiverChannelPoint?>? ChannelNear);
+    Func<int, double, double, RiverChannelPoint?>? RunningWaterNear,
+    Func<double, double, double, double, IEnumerable<RiverChannelPoint>>? SinksWithin);
 
-/// <summary>A point on a walked river's shaped centreline (#11330): where, its surface and half width, and the unit way downstream.</summary>
-internal readonly record struct RiverChannelPoint(double X, double Z, double Surface, double HalfWidth, double DownX, double DownZ);
+/// <summary>A point on a walked river's shaped centreline (#11330): where, its surface and half width, the unit way downstream, and its reach.</summary>
+internal readonly record struct RiverChannelPoint(double X, double Z, double Surface, double HalfWidth, double DownX, double DownZ, int Reach = -1);
 
 /// <summary>Where a cave system's water comes out on the surface (#11330).</summary>
 internal enum UndergroundSpringKind : byte
@@ -256,6 +258,9 @@ internal sealed record UndergroundMouth(
     /// of the ruin behind it before the natural cave begins (<see cref="CanyonGates"/>).
     /// </summary>
     internal bool Monumental { get; init; }
+
+    /// <summary>Whether the mouth is a swallet (#11330): a sinkhole a stream of the walked drainage runs into, where its water gives out.</summary>
+    internal bool Swallet { get; init; }
 }
 
 /// <summary>A major underground landmark (lake, fog space, cave-hosted ruin, or great hall) placed inside a box.</summary>
@@ -400,7 +405,7 @@ internal static class UndergroundPlan
     // The limestone field is the rock model's (Lithology, #11227): the rock alone decides whether caves exist (round 3).
     /// <summary>Limestone at or above this is karst country: caves may form.</summary>
     internal const double KarstThreshold = Lithology.KarstThreshold;
-    private const double HighKarstThreshold = 0.8;
+    private const double HighKarstThreshold = Lithology.StrongKarstThreshold;
 
     // Climate decides the style (round 3).
     private const double IceTemperature = MapBiomes.TundraTemperature;
@@ -414,6 +419,8 @@ internal static class UndergroundPlan
     private const double KarstDensityBoost = 2.4;
     private const double ReliefDensityBoost = 1.4;
     private const double ReliefForFullBoost = 500.0;
+    /// <summary>What a sink adds to its site's rank (#11330): more than any rank without one, so sinks keep their systems where sites crowd.</summary>
+    private const double SinkPriority = 10.0;
     private static readonly double[] ReliefProbeRadii = [900.0, 1_800.0];
     private const int ReliefProbeDirections = 8;
 
@@ -602,7 +609,9 @@ internal static class UndergroundPlan
         double Solubility,
         double Relief,
         bool Rolled,
-        bool InTile);
+        bool InTile,
+        bool AtSink = false,
+        int SinkReach = -1);
 
     /// <summary>
     /// Builds the deterministic underground plan for one 16 km region tile (<paramref name="tileX"/>, <paramref name="tileZ"/>).
@@ -618,7 +627,9 @@ internal static class UndergroundPlan
     /// smooth ground alone (no walked ground, no region tiles), so it is cheap enough to compute where the player is.
     /// The systems' geometry is built from it, one at a time, by <see cref="UndergroundPlanner"/>.
     /// </summary>
-    internal static UndergroundSkeleton Skeleton(WorldMap continent, int tileX, int tileZ, UndergroundCoarseness coarseness)
+    /// <param name="sinksWithin">The sinks of the walked drainage's streams within a rectangle (#11330), each of which seats a system; null for none.</param>
+    internal static UndergroundSkeleton Skeleton(WorldMap continent, int tileX, int tileZ, UndergroundCoarseness coarseness,
+        Func<double, double, double, double, IEnumerable<RiverChannelPoint>>? sinksWithin = null)
     {
         double half = MapRegions.TileSpacing * 0.5;
         (double centreX, double centreZ) = MapRegions.Centre((tileX, tileZ));
@@ -647,6 +658,17 @@ internal static class UndergroundPlan
         Dictionary<MapBiome, double> karstAreaKm2 = [];
         long tileBaseCellX = (long)Math.Floor(minX / spacing);
         long tileBaseCellZ = (long)Math.Floor(minZ / spacing);
+
+        // The sinks in the tile and its ring, by the lattice cell each lies in (the first, in the drainage's order).
+        Dictionary<(int, int), RiverChannelPoint> sinks = [];
+        if (sinksWithin is not null)
+        {
+            double pad = margin * spacing;
+            foreach (RiverChannelPoint sink in sinksWithin(minX - pad, minZ - pad, minX + (cells * spacing) + pad, minZ + (cells * spacing) + pad))
+            {
+                sinks.TryAdd(((int)Math.Floor((sink.X - minX) / spacing), (int)Math.Floor((sink.Z - minZ) / spacing)), sink);
+            }
+        }
 
         for (int lz = -margin; lz < cells + margin; lz++)
         {
@@ -677,6 +699,22 @@ internal static class UndergroundPlan
                         : (short)GenerationConstants.WaterLevel;
                 }
 
+                // A sink seats a system (#11330): where a stream goes underground a cave takes it, so the cell's site stands at
+                // the sink itself, is placed whatever its roll, and ranks before every site with none.
+                bool seated = false;
+                if (sinks.TryGetValue((lx, lz), out RiverChannelPoint sink) && continent.Contains(sink.X, sink.Z) && (bound is null || bound.Open(sink.X, sink.Z)))
+                {
+                    MapSample at = continent.Broad(sink.X, sink.Z);
+                    double rock = SolubilityAt(continent, sink.X, sink.Z);
+                    if (at.Elevation >= GenerationConstants.WaterLevel + MinimumLandAboveSeaMetres && rock >= KarstThreshold)
+                    {
+                        double sinkRelief = ReliefAt(continent, sink.X, sink.Z);
+                        double rank = SinkPriority + ((rock - KarstThreshold) / (1.0 - KarstThreshold)) + (0.6 * Math.Clamp(sinkRelief / ReliefForFullBoost, 0.0, 1.0));
+                        candidates.Add(new Candidate(tileBaseCellX + lx, tileBaseCellZ + lz, rank, sink.X, sink.Z, at, MapBiomes.Classify(at), rock, sinkRelief, true, inTile, true, sink.Reach));
+                        seated = true;
+                    }
+                }
+
                 if (!dryLand) continue;
                 if (bound is not null && !bound.Open(x, z)) continue;
                 double lakeLevel = continent.LakeLevelAt(x, z);
@@ -686,6 +724,7 @@ internal static class UndergroundPlan
                 MapBiome biome = MapBiomes.Classify(broad);
                 if (inTile) karstAreaKm2[biome] = karstAreaKm2.GetValueOrDefault(biome) + cellKm2;
 
+                if (seated) continue;
                 long cx = tileBaseCellX + lx;
                 long cz = tileBaseCellZ + lz;
                 ulong cellHash = TerrainRecipe.CoordinateHash(baseSeed ^ SiteSalt ^ presetSalt, cx, cz);
@@ -1230,6 +1269,8 @@ internal static class UndergroundPlan
         double OriginXOf(int i) => origin0X + (cellsList[i].GX * bx) + (sx * levelShift[cellsList[i].GY]);
         double OriginZOf(int i) => origin0Z + (cellsList[i].GZ * bz) + (sz * levelShift[cellsList[i].GY]);
         UndergroundStyle style = StyleFor(anchorSample, reachesBase);
+        // A stream that sinks into the system runs through it whatever the climate (#11330), unless the cold holds it as ice.
+        if (site.AtSink && style != UndergroundStyle.Ice) style = UndergroundStyle.ActiveRiver;
         double[] boxGround = new double[count];
         double[] boxGroundMin = new double[count];
         float[] boxOriginY = new float[count];
@@ -1385,17 +1426,25 @@ internal static class UndergroundPlan
             if (best is not null) mouths.Add(best);
         }
 
-        if (mouths.Count == 0 || Unit(systemSeed, 30) < SinkholeChance)
+        if (mouths.Count == 0 || site.AtSink || Unit(systemSeed, 30) < SinkholeChance)
         {
             int topBox = indexOf[(first[top] * sx, top, first[top] * sz)];
             ulong ms = Mix(systemSeed, 0x5FFUL);
             float u = MathF.Round(PortHorizontalMarginMetres + ((float)Unit(ms, 1) * (bx - (2f * PortHorizontalMarginMetres))), 1);
             float v = MathF.Round(PortHorizontalMarginMetres + ((float)Unit(ms, 2) * (bz - (2f * PortHorizontalMarginMetres))), 1);
+            // A system seated at a sink has its sinkhole there (#11330): the stream runs into it. The site is the sink and the
+            // top box is centred on the site, so the sink lies over the box unless its level moved to a canyon's wall.
+            if (site.AtSink)
+            {
+                u = MathF.Round((float)Math.Clamp(site.X - OriginXOf(topBox), PortHorizontalMarginMetres, bx - PortHorizontalMarginMetres), 1);
+                v = MathF.Round((float)Math.Clamp(site.Z - OriginZOf(topBox), PortHorizontalMarginMetres, bz - PortHorizontalMarginMetres), 1);
+            }
+
             double wx = OriginXOf(topBox) + u, wz = OriginZOf(topBox) + v;
             double g = ground(wx, wz);
             float topY = boxOriginY[topBox] + by;
             mouths.Add(new UndergroundMouth(topBox, UndergroundFace.PosY, u, v, topY, Math.Round(wx, 1), Math.Round(g, 1), Math.Round(wz, 1),
-                MathF.Round((float)(g - topY), 1), (float)Math.Round(SlopeAt(ground, wx, wz), 2), levels - 1, UndergroundMouthKind.Sinkhole));
+                MathF.Round((float)(g - topY), 1), (float)Math.Round(SlopeAt(ground, wx, wz), 2), levels - 1, UndergroundMouthKind.Sinkhole) { Swallet = site.AtSink });
         }
 
         // The spring (#11330): a system that reaches its base level and still runs gives its water back to the surface there.
@@ -1411,8 +1460,9 @@ internal static class UndergroundPlan
             {
                 spring = new UndergroundSpring(mouths[walkIn].WorldX, mouths[walkIn].WorldY, mouths[walkIn].WorldZ, springKind, baseReach, walkIn);
             }
-            else if (baseReach >= 0 && water?.ChannelNear?.Invoke(baseReach, baseX, baseZ) is RiverChannelPoint channel)
+            else if (baseReach >= 0 && water?.RunningWaterNear?.Invoke(baseReach, baseX, baseZ) is RiverChannelPoint channel)
             {
+                // Where the base level's river has itself sunk, this is its rising downstream: the water comes back there.
                 // Across the channel from its centreline, on the side the system lies.
                 double acrossX = -channel.DownZ, acrossZ = channel.DownX;
                 double side = ((site.X - channel.X) * acrossX) + ((site.Z - channel.Z) * acrossZ) >= 0 ? 1 : -1;
@@ -1422,7 +1472,7 @@ internal static class UndergroundPlan
                     double bankX = channel.X + (acrossX * side * off), bankZ = channel.Z + (acrossZ * side * off);
                     if (continent.Contains(bankX, bankZ) && water.SurfaceAt(bankX, bankZ) <= ground(bankX, bankZ) + SpringDryMetres)
                     {
-                        spring = new UndergroundSpring(Math.Round(bankX, 1), Math.Round(channel.Surface, 1), Math.Round(bankZ, 1), springKind, baseReach, -1);
+                        spring = new UndergroundSpring(Math.Round(bankX, 1), Math.Round(channel.Surface, 1), Math.Round(bankZ, 1), springKind, channel.Reach, -1);
                     }
                 }
             }
@@ -1780,7 +1830,7 @@ internal sealed class UndergroundPlanner
     internal (int Skeletons, int Uncut, int Built) Counts => (skeletons.Count, uncut.Count, built.Count);
 
     internal UndergroundSkeleton Skeleton(int tileX, int tileZ) =>
-        skeletons.GetOrAdd((tileX, tileZ), key => new Lazy<UndergroundSkeleton>(() => UndergroundPlan.Skeleton(continent, key.X, key.Z, Coarseness))).Value;
+        skeletons.GetOrAdd((tileX, tileZ), key => new Lazy<UndergroundSkeleton>(() => UndergroundPlan.Skeleton(continent, key.X, key.Z, Coarseness, water?.Value.SinksWithin))).Value;
 
     /// <summary>The sites whose anchors lie within a reach of a point, over every tile the reach touches.</summary>
     internal IEnumerable<UndergroundSite> SitesNear(double x, double z, double reach)

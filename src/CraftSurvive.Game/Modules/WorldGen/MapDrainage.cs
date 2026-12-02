@@ -1,7 +1,10 @@
 namespace CraftSurvive.Game.Modules.WorldGen;
 
-/// <summary>A river node of the drainage near a point (#11330): its reach, lattice node, place, water surface and distance.</summary>
-internal readonly record struct RiverNode(int Reach, int Node, double X, double Z, double Surface, double Distance);
+/// <summary>
+/// A river node of the drainage near a point (#11330): its reach, lattice node, place, water surface and distance, and whether
+/// its stream has sunk into limestone there (a dry bed at that height, <see cref="KarstStreams"/>).
+/// </summary>
+internal readonly record struct RiverNode(int Reach, int Node, double X, double Z, double Surface, double Distance, bool Dry = false);
 
 /// <summary>
 /// A continent's drainage network (#9550): the one source of every river a walker meets. Region tiles
@@ -167,7 +170,39 @@ internal sealed class MapDrainage
         PlacedRuinCanyons = ruins.Cities.Count > 0 ? RuinCanyonRule.Resolve(continent, this, placedUnder, ruins, ruin.Strength) : [];
         Canyons = new MapCanyons([.. PlacedCanyons.Concat(PlacedRuinCanyons).Select(canyon => canyon.Canyon)]);
         CanyonReaches = [.. Canyons.Canyons.Select(canyon => canyon.Reach).Where(reach => reach >= 0)];
+
+        // Streams that sink into strong limestone (#11330): decided last, on the final rivers, from each node's rock and flow.
+        // A lake's node and one at the sea's level hold their water.
+        ulong rockSeed = continent.Configuration.Contract.GeographyNoiseSeed;
+        double radius = continent.Radius;
+        (dry, Sinks, Risings) = KarstStreams.Find(Grid, paths, FlowAt, node => elevation[node],
+            node => Lithology.Solubility(rockSeed, placedUnder, radius, grid.X(node), grid.Z(node)) >= Lithology.StrongKarstThreshold,
+            node => sea[node] || elevation[node] <= GenerationConstants.WaterLevel || LakeAt(node) >= 0);
+        for (int e = 0; e < Sinks.Count; e++)
+        {
+            KarstStreamEnd sink = Sinks[e];
+            for (long cz = Cell(sink.Z - ShapeMargin); cz <= Cell(sink.Z + ShapeMargin); cz++)
+            for (long cx = Cell(sink.X - ShapeMargin); cx <= Cell(sink.X + ShapeMargin); cx++)
+            {
+                if (!sinkIndex.TryGetValue(Key(cx, cz), out List<int>? list)) sinkIndex[Key(cx, cz)] = list = [];
+                list.Add(e);
+            }
+        }
     }
+
+    /// <summary>The lattice nodes whose stream has sunk into limestone (#11330); null until the drainage is whole.</summary>
+    private readonly bool[]? dry;
+    private readonly Dictionary<long, List<int>> sinkIndex = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, RiverChannelPoint?> sinkPoints = new();
+
+    /// <summary>Where streams go underground on strong limestone (#11330), in reach order.</summary>
+    internal IReadOnlyList<KarstStreamEnd> Sinks { get; }
+
+    /// <summary>Where sunk streams come back to the surface (#11330), in reach order.</summary>
+    internal IReadOnlyList<KarstStreamEnd> Risings { get; }
+
+    /// <summary>Whether a lattice node's stream has sunk into limestone (#11330): its bed lies dry.</summary>
+    internal bool Dry(int node) => dry is not null && dry[node];
 
     /// <summary>The network reaches a canyon follows (#11271): their valleys are the canyon layer's, not the region tiles' valley sides.</summary>
     internal HashSet<int> CanyonReaches { get; }
@@ -345,37 +380,97 @@ internal sealed class MapDrainage
             {
                 double nx = Grid.X(node), nz = Grid.Z(node);
                 double squared = ((nx - x) * (nx - x)) + ((nz - z) * (nz - z));
-                if (squared <= radiusSquared) yield return new RiverNode(reach, node, nx, nz, elevation[node], Math.Sqrt(squared));
+                if (squared <= radiusSquared) yield return new RiverNode(reach, node, nx, nz, elevation[node], Math.Sqrt(squared), Dry(node));
             }
         }
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, RiverPoint[]> shapedKept = new();
 
+    /// <summary>How far down a dry stretch its rising is looked for (#11330), in metres.</summary>
+    private const double RisingReachMetres = 6_000;
+
     /// <summary>
-    /// The point of a reach's shaped centreline nearest a world point (#11330), with the unit way downstream there (the way the
-    /// reach is traced, source to outlet); null for a reach too short to have a way. The shaped reaches asked for are kept.
+    /// Where a reach's water runs nearest a world point (#11330): the point of its shaped centreline nearest the place, or,
+    /// where its stream has sunk there, the first point downstream where it runs full again (its rising, on this reach or
+    /// those below it), with the unit way downstream. Null where the reach is too short to have a way, or no water comes back
+    /// within <see cref="RisingReachMetres"/>. The shaped reaches asked for are kept.
     /// </summary>
-    internal RiverChannelPoint? ChannelNear(int reach, double x, double z)
+    internal RiverChannelPoint? RunningWaterNear(int reach, double x, double z)
     {
         RiverPoint[] points = shapedKept.GetOrAdd(reach, Shaped);
         if (points.Length < 2) return null;
-        int best = 0;
+        int at = 0;
         double bestSquared = double.MaxValue;
         for (int i = 0; i < points.Length; i++)
         {
             double squared = ((points[i].X - x) * (points[i].X - x)) + ((points[i].Z - z) * (points[i].Z - z));
-            if (squared < bestSquared) (best, bestSquared) = (i, squared);
+            if (squared < bestSquared) (at, bestSquared) = (i, squared);
         }
 
-        RiverPoint from = points[Math.Max(0, best - 1)], to = points[Math.Min(points.Length - 1, best + 1)];
+        double walked = 0;
+        for (int guard = 0; guard < Network.Reaches.Count; guard++)
+        {
+            for (int i = at; i < points.Length; i++)
+            {
+                if (i > at) walked += Math.Sqrt(((points[i].X - points[i - 1].X) * (points[i].X - points[i - 1].X)) + ((points[i].Z - points[i - 1].Z) * (points[i].Z - points[i - 1].Z)));
+                if (walked > RisingReachMetres) return null;
+                if (points[i].Wet >= KarstStreams.WetFull) return ChannelPoint(reach, points, i);
+            }
+
+            reach = Network.Reaches[reach].Downstream;
+            if (reach < 0) return null;
+            points = shapedKept.GetOrAdd(reach, Shaped);
+            if (points.Length < 2) return null;
+            at = 0;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The sinks whose water gives out within a rectangle of the world (#11330), each as the point of its reach's shaped
+    /// channel where the stream's water ends, in the sinks' order.
+    /// </summary>
+    internal IEnumerable<RiverChannelPoint> SinksWithin(double minX, double minZ, double maxX, double maxZ)
+    {
+        SortedSet<int> found = [];
+        for (long cz = Cell(minZ); cz <= Cell(maxZ); cz++)
+        for (long cx = Cell(minX); cx <= Cell(maxX); cx++)
+            if (sinkIndex.TryGetValue(Key(cx, cz), out List<int>? list)) found.UnionWith(list);
+        foreach (int e in found)
+        {
+            if (sinkPoints.GetOrAdd(e, SinkPoint) is RiverChannelPoint point && point.X >= minX && point.X < maxX && point.Z >= minZ && point.Z < maxZ) yield return point;
+        }
+    }
+
+    /// <summary>Where a sink's water gives out on its shaped reach: the crossing of the water's end nearest the sink's place.</summary>
+    private RiverChannelPoint? SinkPoint(int index)
+    {
+        KarstStreamEnd sink = Sinks[index];
+        RiverPoint[] points = shapedKept.GetOrAdd(sink.Reach, Shaped);
+        int best = -1;
+        double bestSquared = double.MaxValue;
+        for (int i = 0; i + 1 < points.Length; i++)
+        {
+            if (points[i].Wet <= KarstStreams.WetStart || points[i + 1].Wet > KarstStreams.WetStart) continue;
+            double squared = ((points[i + 1].X - sink.X) * (points[i + 1].X - sink.X)) + ((points[i + 1].Z - sink.Z) * (points[i + 1].Z - sink.Z));
+            if (squared < bestSquared) (best, bestSquared) = (i + 1, squared);
+        }
+
+        return best < 0 ? null : ChannelPoint(sink.Reach, points, best);
+    }
+
+    private static RiverChannelPoint? ChannelPoint(int reach, RiverPoint[] points, int at)
+    {
+        RiverPoint from = points[Math.Max(0, at - 1)], to = points[Math.Min(points.Length - 1, at + 1)];
         double dx = to.X - from.X, dz = to.Z - from.Z, length = Math.Sqrt((dx * dx) + (dz * dz));
         if (length <= 0) return null;
-        return new RiverChannelPoint(points[best].X, points[best].Z, points[best].Surface, points[best].HalfWidth, dx / length, dz / length);
+        return new RiverChannelPoint(points[at].X, points[at].Z, points[at].Surface, points[at].HalfWidth, dx / length, dz / length, reach);
     }
 
     /// <summary>One reach's centreline, shaped as region sampling draws it, in world metres.</summary>
-    internal RiverPoint[] Shaped(int reach) => MapRivers.Shape(Grid, paths[reach], elevation, discharge, seed, reach);
+    internal RiverPoint[] Shaped(int reach) => MapRivers.Shape(Grid, paths[reach], elevation, discharge, seed, reach, dry);
 
     private static long Cell(double v) => (long)Math.Floor(v / IndexCell);
     private static long Key(long x, long z) => unchecked((x << 32) ^ (z & 0xFFFF_FFFFL));

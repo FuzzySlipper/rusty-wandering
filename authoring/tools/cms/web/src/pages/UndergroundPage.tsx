@@ -226,6 +226,7 @@ export function UndergroundPage() {
             'Drain to a canyon floor': c.canyonBase !== undefined ? `${c.canyonBase.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
             'Base level read from a walked river': c.riverBase !== undefined ? `${c.riverBase.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
             'Base level at a lake or the sea': c.standingWaterBase,
+            'Sinkholes a stream runs into': c.swallets,
             'With a spring': c.springs !== undefined ? `${c.springs.toLocaleString()} of ${c.systems.toLocaleString()}` : undefined,
             'Monumental canyon entrances': c.monumentalEntrances !== undefined ? c.monumentalEntrances.toLocaleString() : undefined,
             'Placed by the regional floor': c.fromRegionalFloor,
@@ -366,7 +367,7 @@ const AXIS: Record<string, [number, number]> = { PosX: [0, 1], NegX: [0, -1], Po
 const MOUTH_FILL: Record<string, string> = { Hillside: '#ff8a5c', Sinkhole: '#ffd166', Resurgence: '#4de0c9', Cliff: '#ff5cf0' };
 /** A monumental canyon entrance (#11249): the Ancients' gold. */
 const MONUMENTAL_FILL = '#f2c14e';
-const mouthLabel = (m: UndergroundMouth): string => (m.monumental ? `${m.kind} (monumental entrance)` : m.kind);
+const mouthLabel = (m: UndergroundMouth): string => (m.monumental ? `${m.kind} (monumental entrance)` : m.swallet ? `${m.kind} (a stream runs in)` : m.kind);
 
 /** A system's side-on section along its main axis (round 3): ground, base level, boxes by level, water, shafts and mouths. */
 function SystemSection({ system }: { system: UndergroundSystemDetail }) {

@@ -152,9 +152,14 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// the water's surface and not its bed, and a base level read from a canyon's own river is that canyon's floor; gives a
     /// level with no mouth a side mouth from any free face of its boxes, where a passage climbing no steeper than a trunk
     /// meets the ground within a hillside tendril's reach; and gives a running system that reaches its base level a spring
-    /// in the plan, on its river's bank or the low ground (#11330).
+    /// in the plan, on its river's bank or the low ground (#11330);
+    /// version 72 sinks streams into strong limestone: where the walked drainage's river carries under half a cubic metre a
+    /// second over limestone of 0.8 or more, for two nodes or more, its stream dwindles into its bed at a sink, the bed runs
+    /// on dry and the water comes back at a rising; a cave system is seated at each sink with its sinkhole where the water
+    /// gives out and runs whatever the climate, and a system that drains to a dry bed has its spring at the rising below
+    /// (#11330).
     /// </summary>
-    internal const uint CurrentVersion = 71;
+    internal const uint CurrentVersion = 72;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

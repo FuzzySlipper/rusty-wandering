@@ -23,7 +23,27 @@ internal static class KarstStreamCensus
     {
         int result = 0;
         foreach (double rock in RockThresholds) result |= Run(map, rock, log);
+        Built(map, log);
         return result;
+    }
+
+    /// <summary>What the drainage's own rule made (<see cref="KarstStreams"/>): its dry river, sinks and risings.</summary>
+    private static void Built(WorldMap map, Action<string> log)
+    {
+        MapDrainage drainage = MapRegions.For(map).Drainage;
+        double total = 0, dry = 0;
+        foreach (Reach reach in drainage.Network.Reaches)
+        {
+            for (int k = 0; k + 1 < reach.Nodes.Length; k++)
+            {
+                double length = Length(drainage.Grid, reach.Nodes[k], reach.Nodes[k + 1]);
+                total += length;
+                if (drainage.Dry(reach.Nodes[k])) dry += length;
+            }
+        }
+
+        double[] flows = [.. drainage.Sinks.Select(s => s.Flow).OrderBy(f => f)];
+        log(FormattableString.Invariant($"built (strong limestone from {Lithology.StrongKarstThreshold:F2}, under {KarstStreams.SinkFlow:F2} m3/s, runs of {KarstStreams.LeastDryNodes} nodes or more): {dry / 1000:F0} km dry of {total / 1000:F0} km ({100 * dry / total:F1}%); {drainage.Sinks.Count} sinks, {drainage.Risings.Count} risings; a sink's flow median {(flows.Length > 0 ? flows[flows.Length / 2] : 0):F2} m3/s"));
     }
 
     private static int Run(WorldMap map, double rock, Action<string> log)

@@ -26,7 +26,7 @@ internal static class CaveWaterCensus
         bool Resurgence, double OutX, double OutZ, double OutY, double Tendril, double WaterAtOut, RiverNode? RiverAtOut, double RiverAtOutFlow, bool Sinkhole,
         double FaceX, double FaceZ, double CoverAtFace, double AxisOut, double RiverAhead, double RiverAside,
         int BaseReach, bool BaseStandingWater, double BaseX, double BaseZ, double BaseFlow, int Boxes, string Mouths, RiverNode? RiverAtBase,
-        UndergroundSpring? Spring, double SpringGround, double SpringWater, double SpringFromFace);
+        UndergroundSpring? Spring, double SpringGround, double SpringWater, double SpringFromFace, bool Swallet, bool BaseDry, double SwalletWater);
 
     internal static int Run(TerrainRecipe recipe, WorldMap map, string output, int workers, int every, Action<string> log)
     {
@@ -135,13 +135,19 @@ internal static class CaveWaterCensus
             system.Spring,
             system.Spring is UndergroundSpring s1 ? recipe.ContinuousHeightAt((long)Math.Floor(s1.X), (long)Math.Floor(s1.Z)) : double.NaN,
             system.Spring is UndergroundSpring s2 ? recipe.WaterSurfaceAt((long)Math.Floor(s2.X), (long)Math.Floor(s2.Z)) : double.NaN,
-            system.Spring is UndergroundSpring s3 ? Math.Sqrt(((s3.X - faceX) * (s3.X - faceX)) + ((s3.Z - faceZ) * (s3.Z - faceZ))) : double.NaN);
+            system.Spring is UndergroundSpring s3 ? Math.Sqrt(((s3.X - faceX) * (s3.X - faceX)) + ((s3.Z - faceZ) * (s3.Z - faceZ))) : double.NaN,
+            system.Mouths.Any(m => m.Swallet),
+            system.BaseReach >= 0 && drainage.RiverNodesWithin(system.BaseX, system.BaseZ, 1).Any(n => n.Dry),
+            // The water standing where a swallet opens, over the ground there: the stream should have given out.
+            system.Mouths.FirstOrDefault(m => m.Swallet) is UndergroundMouth hole
+                ? recipe.WaterSurfaceAt((long)Math.Floor(hole.WorldX), (long)Math.Floor(hole.WorldZ)) - recipe.ContinuousHeightAt((long)Math.Floor(hole.WorldX), (long)Math.Floor(hole.WorldZ))
+                : double.NaN);
     }
 
     private static string Table(List<Row> rows)
     {
         StringBuilder text = new();
-        text.AppendLine("id\tstyle\tlevels\treachesBase\tcanyonBase\tx\tz\tground\tbaseY\tmoisture\tdischarge\tnearDist\tnearSurface\tnearFlow\tlowDist\tlowSurface\tlowFlow\tresurgence\toutX\toutZ\toutY\ttendril\twaterAtOut\toutRiverDist\toutRiverSurface\toutRiverFlow\tsinkhole\tfaceX\tfaceZ\tcoverAtFace\taxisOut\triverAhead\triverAside\tbaseReach\tbaseStanding\tbaseX\tbaseZ\tbaseFlow\tboxes\tmouths\tbaseRiverDist\tbaseRiverSurface\tspring\tspringX\tspringZ\tspringY\tspringGround\tspringWater\tspringFromFace");
+        text.AppendLine("id\tstyle\tlevels\treachesBase\tcanyonBase\tx\tz\tground\tbaseY\tmoisture\tdischarge\tnearDist\tnearSurface\tnearFlow\tlowDist\tlowSurface\tlowFlow\tresurgence\toutX\toutZ\toutY\ttendril\twaterAtOut\toutRiverDist\toutRiverSurface\toutRiverFlow\tsinkhole\tfaceX\tfaceZ\tcoverAtFace\taxisOut\triverAhead\triverAside\tbaseReach\tbaseStanding\tbaseX\tbaseZ\tbaseFlow\tboxes\tmouths\tbaseRiverDist\tbaseRiverSurface\tspring\tspringX\tspringZ\tspringY\tspringGround\tspringWater\tspringFromFace\tswallet\tbaseDry\tswalletWater");
         foreach (Row r in rows)
         {
             text.AppendLine(string.Join('\t', r.Id, r.Style, r.Levels, r.ReachesBase ? 1 : 0, r.CanyonBase ? 1 : 0, N(r.X), N(r.Z), N(r.Ground), N(r.BaseY), N(r.Moisture, 3), N(r.Discharge, 2),
@@ -149,7 +155,8 @@ internal static class CaveWaterCensus
                 r.Resurgence ? 1 : 0, N(r.OutX), N(r.OutZ), N(r.OutY), N(r.Tendril), N(r.WaterAtOut), N(r.RiverAtOut?.Distance), N(r.RiverAtOut?.Surface), N(r.RiverAtOutFlow, 2), r.Sinkhole ? 1 : 0,
                 N(r.FaceX), N(r.FaceZ), N(r.CoverAtFace), N(r.AxisOut), N(r.RiverAhead), N(r.RiverAside),
                 r.BaseReach, r.BaseStandingWater ? 1 : 0, N(r.BaseX), N(r.BaseZ), N(r.BaseFlow, 2), r.Boxes, r.Mouths, N(r.RiverAtBase?.Distance), N(r.RiverAtBase?.Surface),
-                r.Spring is null ? string.Empty : r.Spring.Mouth >= 0 ? r.Spring.Kind + "+mouth" : r.Spring.Kind.ToString(), N(r.Spring?.X), N(r.Spring?.Z), N(r.Spring?.Y), N(r.SpringGround), N(r.SpringWater), N(r.SpringFromFace)));
+                r.Spring is null ? string.Empty : r.Spring.Mouth >= 0 ? r.Spring.Kind + "+mouth" : r.Spring.Kind.ToString(), N(r.Spring?.X), N(r.Spring?.Z), N(r.Spring?.Y), N(r.SpringGround), N(r.SpringWater), N(r.SpringFromFace),
+                r.Swallet ? 1 : 0, r.BaseDry ? 1 : 0, N(r.SwalletWater, 2)));
         }
 
         return text.ToString();
@@ -195,6 +202,10 @@ internal static class CaveWaterCensus
         {
             log(FormattableString.Invariant($"    from the lowest level's face: median {Median(sprung.Select(r => r.SpringFromFace)):F0} m; the ground there stands {Median(sprung.Select(r => r.SpringGround - r.Spring!.Y)):F1} m over the spring (median); under water {sprung.Count(r => r.SpringWater > r.SpringGround + 0.3)}"));
         }
+
+        List<Row> swallets = [.. rows.Where(r => r.Swallet)];
+        log($"  systems seated at a sink, a stream running into their sinkhole: {Share(swallets.Count, n)}; running {swallets.Count(r => r.Style == UndergroundStyle.ActiveRiver)}, frozen {swallets.Count(r => r.Style == UndergroundStyle.Ice)}; with a spring {swallets.Count(r => r.Spring is not null)}; water still standing over the hole {swallets.Count(r => r.SwalletWater > 0.05)}");
+        log($"  systems whose base level is a dry bed: {Share(rows.Count(r => r.BaseDry), n)}; of them with a spring at the rising below {rows.Count(r => r.BaseDry && r.Spring is not null)}");
 
         foreach (IGrouping<UndergroundStyle, Row> style in rows.GroupBy(r => r.Style).OrderBy(g => g.Key))
         {

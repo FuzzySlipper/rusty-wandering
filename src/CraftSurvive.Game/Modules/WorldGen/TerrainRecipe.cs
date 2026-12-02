@@ -69,12 +69,13 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
     /// <summary>
     /// The walked world's water as the underground plan reads it (#11330): the water standing over a point, and on a continent
-    /// the drainage's river nodes and its reaches' shaped channels. The authoring tools hand a planner of their own the same reading.
+    /// the drainage's river nodes, its reaches' running water and its streams' sinks. The authoring tools hand a planner of their own the same reading.
     /// </summary>
     internal UndergroundWater UndergroundWater => new(
         (x, z) => WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)),
         regions is null ? null : (x, z, reach) => regions.Drainage.RiverNodesWithin(x, z, reach),
-        regions is null ? null : (reach, x, z) => regions.Drainage.ChannelNear(reach, x, z));
+        regions is null ? null : (reach, x, z) => regions.Drainage.RunningWaterNear(reach, x, z),
+        regions is null ? null : (minX, minZ, maxX, maxZ) => regions.Drainage.SinksWithin(minX, minZ, maxX, maxZ));
 
     /// <summary>The world's natural caves, from the underground plan (#11220): its mouths and boxes.</summary>
     internal PlannedUnderground Underground => underground.Value;
@@ -247,6 +248,12 @@ internal sealed class TerrainRecipe : ITerrainColumns
             for (int k = 0; k < points.Length; k++)
             {
                 RiverPoint pt = points[k];
+                // No crossing over a bed whose stream has sunk, or where it dwindles (#11330).
+                if (pt.Wet < KarstStreams.WetFull)
+                {
+                    continue;
+                }
+
                 if (pt.X < innerMinX || pt.X > innerMaxX || pt.Z < innerMinZ || pt.Z > innerMaxZ)
                 {
                     continue;
