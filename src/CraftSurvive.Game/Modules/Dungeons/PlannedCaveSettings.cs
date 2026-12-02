@@ -23,8 +23,30 @@ internal static class PlannedCaveSettings
     /// <summary>The label a mouth's port goes by.</summary>
     internal static string MouthLabel(int mouth) => $"M{mouth}";
 
-    /// <summary>The seed, setting and switches box <paramref name="boxIndex"/> of a system is generated with.</summary>
-    internal static (ulong Seed, CaveSetting Setting, KarstCave.Settings Settings) For(UndergroundSystem system, int boxIndex, KarstCave.Settings basis)
+    /// <summary>The seed and setting box <paramref name="boxIndex"/> of a system is generated with, for what needs no more of it.</summary>
+    internal static (ulong Seed, CaveSetting Setting) Identity(UndergroundSystem system, int boxIndex)
+    {
+        UndergroundBox box = system.Boxes[boxIndex];
+        return (box.BoxSeed, new CaveSetting(system.Temperature, system.Moisture, box.DepthBelowSurface));
+    }
+
+    /// <summary>
+    /// The seed, setting and switches box <paramref name="boxIndex"/> of a system is generated with, on the walked ground
+    /// <paramref name="ground"/> the plan was built on (<see cref="PlannedUnderground.Ground"/>): the box's overburden comes from it.
+    /// </summary>
+    internal static (ulong Seed, CaveSetting Setting, KarstCave.Settings Settings) For(UndergroundSystem system, int boxIndex, KarstCave.Settings basis,
+        Func<double, double, double> ground)
+    {
+        (ulong seed, CaveSetting setting, KarstCave.Settings settings) = Switches(system, boxIndex, basis);
+        // The ground over it and the beds it lies in (#11332).
+        return (seed, setting, settings with { Overburden = Overburden(system.Boxes[boxIndex], ground) });
+    }
+
+    /// <summary>
+    /// <see cref="For"/> without the overburden, which takes some milliseconds of ground sampling: what the walking session asks
+    /// for a box with on the update, the overburden added where the box is generated.
+    /// </summary>
+    internal static (ulong Seed, CaveSetting Setting, KarstCave.Settings Settings) Switches(UndergroundSystem system, int boxIndex, KarstCave.Settings basis)
     {
         UndergroundBox box = system.Boxes[boxIndex];
         Dictionary<int, List<KarstCave.BoundaryPort>> ports = PortsByBox(system);
@@ -61,7 +83,63 @@ internal static class PlannedCaveSettings
             // A monumental entrance (#11249): the box's ruin is seated at it, the hall behind the opening.
             GateAt = Gate(system, boxIndex, ports),
         };
-        return (box.BoxSeed, new CaveSetting(system.Temperature, system.Moisture, box.DepthBelowSurface), settings);
+        (ulong seed, CaveSetting setting) = Identity(system, boxIndex);
+        return (seed, setting, settings);
+    }
+
+    /// <summary>The beds' dip under the world (#11332): level, as the world's strata lie (<see cref="CanyonStrata"/>).</summary>
+    internal static readonly Vector2 BedDip = Vector2.Zero;
+
+    /// <summary>How far past its box the overburden's ceiling is read, in metres: room to interpolate at the box's sides.</summary>
+    internal const int OverburdenMarginMetres = 4;
+
+    /// <summary>
+    /// The ground and rock over and round a box (#11332), pure functions of the plan and the terrain recipe: the ceiling at each
+    /// column over the box and a margin - the walked ground's rounded height, as the chunks' columns stand, less the rock
+    /// <see cref="CavePlacement.RoofMetres"/> the overworld keeps over every cave - and the partings of the beds it lies in.
+    /// The beds are the world's strata (<see cref="CanyonStrata"/>, as a canyon's wall shows them at the same heights), each split
+    /// into beds of the limestone's own thickness (every planned cave is in karst country), and lie level as the strata do.
+    /// </summary>
+    internal static KarstCave.Overburden Overburden(UndergroundBox box, Func<double, double, double> ground)
+    {
+        int margin = OverburdenMarginMetres;
+        int sideX = (box.ChunksX * 16) + (2 * margin), sideZ = (box.ChunksZ * 16) + (2 * margin);
+        float[] ceiling = new float[sideX * sideZ];
+        long x0 = (long)Math.Floor(box.OriginX) - margin, z0 = (long)Math.Floor(box.OriginZ) - margin;
+        Parallel.For(0, sideZ, z =>
+        {
+            for (int x = 0; x < sideX; x++)
+            {
+                double surface = Math.Round(ground(x0 + x, z0 + z), MidpointRounding.AwayFromZero);
+                ceiling[(z * sideX) + x] = (float)(surface - CavePlacement.RoofMetres - box.OriginY);
+            }
+        });
+
+        return new KarstCave.Overburden(margin, sideX, sideZ, ceiling, Partings(box.OriginY, box.ChunksY * 16f), BedDip);
+    }
+
+    /// <summary>
+    /// The partings over a box's height (box metres, from the bottom up): every boundary of the world's strata, and within each
+    /// stratum the splits that make beds of about the limestone's thickness.
+    /// </summary>
+    internal static float[] Partings(double originY, float height)
+    {
+        double bedMetres = RockKinds.Of(RockKind.Limestone).BedMetres;
+        List<float> partings = [];
+        for (int formation = CanyonStrata.FormationAt(originY); formation <= CanyonStrata.FormationAt(originY + height); formation++)
+        {
+            foreach (CanyonStrata.Bed bed in CanyonStrata.Formation(formation))
+            {
+                int splits = Math.Max(1, (int)Math.Round(bed.Thickness / bedMetres));
+                for (int i = 0; i < splits; i++)
+                {
+                    double at = bed.Bottom + (bed.Thickness * i / splits) - originY;
+                    if (at > 0 && at < height) partings.Add((float)at);
+                }
+            }
+        }
+
+        return [.. partings];
     }
 
     /// <summary>

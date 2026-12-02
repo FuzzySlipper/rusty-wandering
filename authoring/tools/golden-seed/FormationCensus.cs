@@ -41,7 +41,7 @@ internal static class FormationCensus
                 UndergroundSystem system = placed.System;
                 for (int b = 0; b < system.Boxes.Count; b++)
                 {
-                    (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings());
+                    (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings(), recipe.Underground.Ground);
                     KarstCave.Settings landmark = UnderCaves.Settings() with { WayIn = settings.WayIn ?? new System.Numerics.Vector2(12.5f, 48.5f) };
                     (string Name, CaveSetting Setting, KarstCave.Settings Settings)[] variants =
                     [
@@ -72,7 +72,8 @@ internal static class FormationCensus
     /// (the 1 m cells of its lakes and pools; mist sumps apart), eras, chambers, conduits and sinks that ran; then each style's
     /// means and how often each era appears.
     /// </summary>
-    internal static int RunStyles(TerrainRecipe recipe, string summaryFile, int perStyle, Action<string> say, string? only = null)
+    /// <param name="blind">Generates each box without its overburden (#11332), as before it: the census to compare against.</param>
+    internal static int RunStyles(TerrainRecipe recipe, string summaryFile, int perStyle, Action<string> say, string? only = null, bool blind = false)
     {
         JsonArray systems;
         using (GZipStream gz = new(File.OpenRead(summaryFile), CompressionMode.Decompress))
@@ -99,7 +100,8 @@ internal static class FormationCensus
                 UndergroundSystem system = placed.System;
                 // One box a system, the same one each run: the system's seed picks it.
                 int b = (int)(system.Seed % (ulong)system.Boxes.Count);
-                (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings());
+                (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings(), recipe.Underground.Ground);
+                if (blind) settings = settings with { Overburden = null };
                 var generated = KarstCave.Generate(seed, 1d, null, setting, settings);
                 string verdict = generated.Verdict.Reason;
                 string[] eras = Regex.Match(verdict, @"eras (\S+)") is { Success: true } e ? e.Groups[1].Value.Split('+') : [];

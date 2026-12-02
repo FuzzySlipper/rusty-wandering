@@ -23,6 +23,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave-water [--out DIR] [--workers N] [--every N]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- cover [boxes] [--start ROW] [--into METRES] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N] [--tiles X:Z,X:Z]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
@@ -155,12 +156,23 @@ if (command == "formations")
     {
         // --style NAME takes one style alone.
         return FormationCensus.RunStyles(formationRecipe, Path.Combine(output, "underground", "fine", "summary.json.gz"), int.Parse(perStyle, CultureInfo.InvariantCulture), Console.WriteLine,
-            options.GetValueOrDefault("style"));
+            options.GetValueOrDefault("style"), options.ContainsKey("blind"));
     }
 
     int singleCount = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 4;
     int multiCount = args.Length > 2 ? int.Parse(args[2], CultureInfo.InvariantCulture) : 2;
     return FormationCensus.Run(formationRecipe, Path.Combine(output, "underground", "fine", "summary.json.gz"), singleCount, multiCount, Console.WriteLine);
+}
+
+if (command == "cover")
+{
+    // What the seal cut from boxes under low ground, blind and with their overburden (#11332): cover [boxes].
+    JsonObject coverConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration coverConfiguration = new(coverConfig["seed"]!.GetValue<ulong>(), coverConfig["size"]!.GetValue<int>());
+    TerrainRecipe coverRecipe = coverConfiguration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(coverConfiguration));
+    return CoverCensus.Run(coverRecipe, Path.Combine(output, "underground", "fine", "summary.json.gz"), args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 8,
+        int.Parse(options.GetValueOrDefault("start", "0"), CultureInfo.InvariantCulture), double.Parse(options.GetValueOrDefault("into", "0"), CultureInfo.InvariantCulture),
+        Console.WriteLine);
 }
 
 if (command == "influences")
@@ -700,7 +712,7 @@ int SystemCommand(string level, string id)
             recipe.Regions is MapRegions regions ? () => regions.Canyons : null);
         UndergroundSystem system = (planner.Site(id) is UndergroundSite site ? planner.SystemAt(site) : null)
             ?? throw new ArgumentException($"The plan has no system '{id}'.");
-        WriteGzip(file, SystemView.Make(system, level, measureStep));
+        WriteGzip(file, SystemView.Make(system, level, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), measureStep));
     }
 
     Console.WriteLine(file);
@@ -719,7 +731,7 @@ int SystemCommand(string level, string id)
     string systemId = row["system"]!.GetValue<string>();
     int boxIndex = row["box"]!.GetValue<int>();
     PlannedUnderground.Placed placed = recipe.Underground.System(systemId) ?? throw new InvalidOperationException($"The plan has no system {systemId}.");
-    (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(placed.System, boxIndex, UnderCaves.Settings());
+    (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(placed.System, boxIndex, UnderCaves.Settings(), recipe.Underground.Ground);
     return (seed, setting, settings, placed.Boxes[boxIndex]);
 }
 

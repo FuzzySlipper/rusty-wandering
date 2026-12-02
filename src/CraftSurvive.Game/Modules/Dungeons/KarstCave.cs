@@ -156,6 +156,12 @@ internal static class KarstCave
         /// </summary>
         internal Vector3? GateAt { get; init; }
 
+        /// <summary>
+        /// The ground and rock over and round a planned box (#11332), or null for a cave generated blind (a study, a landmark): the
+        /// roof it really has, which its routes and rooms keep under, and the beds its partings follow.
+        /// </summary>
+        internal Overburden? Overburden { get; init; }
+
         /// <summary>A community's study count: how many of it the cave grows, 0 for the choice by region and depth.</summary>
         internal int Count(CaveCommunity community) => community switch
         {
@@ -171,7 +177,70 @@ internal static class KarstCave
 
         /// <summary>The settings that shape a cave, for a generated cave's key.</summary>
         internal string Key => string.Create(CultureInfo.InvariantCulture,
-            $"{ChunksX}x{ChunksY}x{ChunksZ}-{string.Join(".", Enum.GetValues<CaveCommunity>().Select(Count))}{(NoCommunities ? "-none" : string.Empty)}{(CarvedFormations ? "-carved" : string.Empty)}{(NoLightGrowth ? "-unlit" : string.Empty)}{(NoRuin ? "-noruin" : string.Empty)}{(NoRuinDetail ? "-nodetail" : string.Empty)}{(Underground ? "-under" : string.Empty)}{(WayIn is Vector2 w ? $"-in{w.X:F1},{w.Y:F1}" : string.Empty)}{(WaterTableTarget is float wt ? $"-wt{wt:F1}" : string.Empty)}{(BoundaryPorts is { Count: > 0 } ports ? $"-p{ports.Count}" : string.Empty)}{(SpringAt is Vector2 sp ? $"-sp{sp.X:F1},{sp.Y:F1}" : string.Empty)}{(WalkerCarve || BoundaryPorts is { Count: > 0 } ? "-walk" : string.Empty)}{(Style is CaveStyle st ? $"-st{(int)st}" : string.Empty)}{(Frozen ? "-ice" : string.Empty)}{(GateAt is Vector3 g ? $"-gate{g.X:F0},{g.Y:F0},{g.Z:F0}" : string.Empty)}");
+            $"{ChunksX}x{ChunksY}x{ChunksZ}-{string.Join(".", Enum.GetValues<CaveCommunity>().Select(Count))}{(NoCommunities ? "-none" : string.Empty)}{(CarvedFormations ? "-carved" : string.Empty)}{(NoLightGrowth ? "-unlit" : string.Empty)}{(NoRuin ? "-noruin" : string.Empty)}{(NoRuinDetail ? "-nodetail" : string.Empty)}{(Underground ? "-under" : string.Empty)}{(WayIn is Vector2 w ? $"-in{w.X:F1},{w.Y:F1}" : string.Empty)}{(WaterTableTarget is float wt ? $"-wt{wt:F1}" : string.Empty)}{(BoundaryPorts is { Count: > 0 } ports ? $"-p{ports.Count}" : string.Empty)}{(SpringAt is Vector2 sp ? $"-sp{sp.X:F1},{sp.Y:F1}" : string.Empty)}{(WalkerCarve || BoundaryPorts is { Count: > 0 } ? "-walk" : string.Empty)}{(Style is CaveStyle st ? $"-st{(int)st}" : string.Empty)}{(Frozen ? "-ice" : string.Empty)}{(GateAt is Vector3 g ? $"-gate{g.X:F0},{g.Y:F0},{g.Z:F0}" : string.Empty)}{(Overburden is Overburden o ? $"-ob{o.Key}" : string.Empty)}");
+    }
+
+    /// <summary>
+    /// What lies over and round a planned box (#11332), from the plan and the terrain recipe alone so the walking session and the
+    /// authoring tools generate the same box. <see cref="Ceiling"/> is, column by column over the box and a margin, the highest the
+    /// cave's air may reach (box metres): the walked ground less the rock the overworld keeps over every cave, so the generator
+    /// keeps its own roof and the seal that closes a cave's air under the ground (CaveUnderground.At) stays a guard that cuts
+    /// nothing. <see cref="Beds"/> are the heights of the partings (box metres, from the bottom up): the beds a canyon's wall shows
+    /// at the same heights (CanyonStrata), each split at the rock's own bed thickness. <see cref="Dip"/> is the beds' slope along
+    /// x and z (they lie level where the world's strata do).
+    /// </summary>
+    internal sealed record Overburden(int Margin, int SideX, int SideZ, float[] Ceiling, float[] Beds, Vector2 Dip)
+    {
+        /// <summary>The highest the air may reach at a column (box metres; whole metres from the box's corner), held at the edges.</summary>
+        internal float CeilingAtColumn(int x, int z) =>
+            Ceiling[(Math.Clamp(z + Margin, 0, SideZ - 1) * SideX) + Math.Clamp(x + Margin, 0, SideX - 1)];
+
+        /// <summary>The highest the air may reach at a point across the box (metres), bilinear between the columns' middles.</summary>
+        internal float CeilingAt(float x, float z)
+        {
+            float fx = x - 0.5f, fz = z - 0.5f;
+            int x0 = (int)MathF.Floor(fx), z0 = (int)MathF.Floor(fz);
+            float tx = fx - x0, tz = fz - z0;
+            float a = CeilingAtColumn(x0, z0) + ((CeilingAtColumn(x0 + 1, z0) - CeilingAtColumn(x0, z0)) * tx);
+            float b = CeilingAtColumn(x0, z0 + 1) + ((CeilingAtColumn(x0 + 1, z0 + 1) - CeilingAtColumn(x0, z0 + 1)) * tx);
+            return a + ((b - a) * tz);
+        }
+
+        /// <summary>The lowest ceiling over the box itself (box metres).</summary>
+        internal float LowestCeiling
+        {
+            get
+            {
+                float lowest = float.MaxValue;
+                for (int z = Margin; z < SideZ - Margin; z++)
+                    for (int x = Margin; x < SideX - Margin; x++)
+                        lowest = MathF.Min(lowest, Ceiling[(z * SideX) + x]);
+                return lowest;
+            }
+        }
+
+        private string? key;
+
+        /// <summary>A short stable key of the ceiling, beds and dip, for a generated cave's key.</summary>
+        internal string Key => key ??= MakeKey();
+
+        private string MakeKey()
+        {
+            {
+                ulong hash = 0xCBF2_9CE4_8422_2325UL;
+                void Add(float value)
+                {
+                    hash ^= BitConverter.SingleToUInt32Bits(value);
+                    hash *= 0x0000_0100_0000_01B3UL;
+                }
+
+                foreach (float c in Ceiling) Add(c);
+                foreach (float b in Beds) Add(b);
+                Add(Dip.X);
+                Add(Dip.Y);
+                return hash.ToString("x16", CultureInfo.InvariantCulture);
+            }
+        }
     }
 
     /// <summary>The settings the caves generated next take (studies and the bank set them).</summary>
@@ -287,6 +356,47 @@ internal static class KarstCave
     private static int Joints => Area(7);
     private const float JointLongest = 40f;
     internal static readonly Vector2 BedDip = new(0.05f, 0.025f);
+
+    /// <summary>The running cave's beds' dip: its overburden's (#11332), else the study's own.</summary>
+    private static Vector2 Dip => run.Overburden?.Dip ?? BedDip;
+
+    /// <summary>
+    /// How far under its overburden's ceiling a planned box keeps its shapes (#11332): room for the wall's roughness and a route's
+    /// widening, so what the later passes open still stays under the seal.
+    /// </summary>
+    private const float CeilingMargin = 1.5f;
+
+    /// <summary>How readily rock above the ceiling dissolves, against rock below it: the water all but never goes there.</summary>
+    private const float CoveredSolubility = 0.01f;
+
+    /// <summary>
+    /// The highest the running cave keeps its shapes at a point across its box (box metres): its overburden's ceiling less the
+    /// margin, or far above the box for a cave generated blind.
+    /// </summary>
+    private static float Ceiling(float x, float z) => run.Overburden is Overburden o ? o.CeilingAt(x, z) - CeilingMargin : float.MaxValue;
+
+    /// <summary>
+    /// Closes the field over the running cave's ceiling (#11332): its air comes no nearer the ground than its overburden allows, so
+    /// a chamber or passage under a valley thins toward it instead of being cut off flat by the seal.
+    /// </summary>
+    private static void Cap(float[] open)
+    {
+        if (run.Overburden is null) return;
+        Parallel.For(0, FieldZ, z =>
+        {
+            for (int x = 0; x < FieldX; x++)
+            {
+                Vector3 column = FieldCentre(FieldIndex(x, 0, z));
+                float ceiling = Ceiling(column.X, column.Z);
+                if (ceiling >= (FieldY * FieldStep) + FieldLimit) continue;
+                for (int y = 0; y < FieldY; y++)
+                {
+                    int index = FieldIndex(x, y, z);
+                    open[index] = MathF.Min(open[index], ceiling - FieldCentre(index).Y);
+                }
+            }
+        });
+    }
     private const float SolubilityRoll = 0.3f;
 
     // The water: a cave lives through a few eras drawn from the kinds below, the water table falling from era to era as
@@ -561,7 +671,7 @@ internal static class KarstCave
             {
                 float t = Math.Clamp((p.Y - bottom) / (top - bottom), 0f, 1f);
                 float angle = MathF.Atan2(p.Z - at.Z, p.X - at.X);
-                float bedY = p.Y - (BedDip.X * p.X) - (BedDip.Y * p.Z);
+                float bedY = p.Y - (Dip.X * p.X) - (Dip.Y * p.Z);
                 float nearest = beds.Select(b => MathF.Abs(bedY - b)).DefaultIfEmpty(9f).Min();
                 float wall = radius * (1f + (TiankengBell * (1f - t)) + (TiankengWobble * NaturalCavern.Signed(NaturalCavern.Noise(new Vector3(angle * 2f, p.Y * 0.08f, 0f), seed ^ 0xF02UL))))
                     + (TiankengBand * MathF.Max(0f, 1f - nearest));
@@ -614,7 +724,7 @@ internal static class KarstCave
         float turn = Between(random, 0f, MathF.Tau);
         foreach (float bed in beds.OrderByDescending(b => b))
         {
-            float top = bed + (BedDip.X * centre.X) + (BedDip.Y * centre.Y);
+            float top = bed + (Dip.X * centre.X) + (Dip.Y * centre.Y);
             if (top > surface - 3f || top < 2f || !Chance(random, LedgeChance))
             {
                 continue;
@@ -642,7 +752,7 @@ internal static class KarstCave
                     }
 
                     float angle = MathF.Atan2(d.Y, d.X);
-                    float bedY = p.Y - (BedDip.X * p.X) - (BedDip.Y * p.Z);
+                    float bedY = p.Y - (Dip.X * p.X) - (Dip.Y * p.Z);
                     float nearest = 9f;
                     foreach (float bed in beds)
                     {
@@ -1875,7 +1985,7 @@ internal static class KarstCave
                         continue;
                     }
 
-                    float bedY = p.Y - (BedDip.X * p.X) - (BedDip.Y * p.Z);
+                    float bedY = p.Y - (Dip.X * p.X) - (Dip.Y * p.Z);
                     float nearest = 9f;
                     foreach (float bed in beds)
                     {
@@ -4336,7 +4446,7 @@ private static int MostBarrensPieces => Area(400);
         if (aired)
         {
             // Laminae: thin beds eaten back unevenly, a sawtooth of little ledges along the dip.
-            float bedY = p.Y - (BedDip.X * p.X) - (BedDip.Y * p.Z);
+            float bedY = p.Y - (Dip.X * p.X) - (Dip.Y * p.Z);
             float saw = (bedY / LaminaSpacing) - MathF.Floor(bedY / LaminaSpacing);
             float laminated = SmoothStep(0.45f, 0.7f, NaturalCavern.Noise(p * LaminaPatchFrequency, seed ^ 0xB02UL));
             forms += LedgeDepth * laminated * ((saw * 2f) - 1f);
@@ -4555,10 +4665,16 @@ private static int MostBarrensPieces => Area(400);
             sinks[i] = FacingSpring(new Vector3(Between(random, 8f, (GridX * GridCell) - 30f), (GridY - 2.5f) * GridCell, Between(random, 8f, (GridZ * GridCell) - 8f)));
         }
 
+        // A planned box's sinks open under the roof it really has (#11332): where the ground comes low over the box, lower.
+        for (int i = 0; i < Sinks; i++)
+        {
+            sinks[i].Y = MathF.Min(sinks[i].Y, MathF.Max(GridCell * 2f, Ceiling(sinks[i].X, sinks[i].Z) - GridCell));
+        }
+
         // A cave under the world takes its way in where its mouth's tendril ends (#10889), drawn as chance would have it otherwise.
         if (run.WayIn is Vector2 wayIn)
         {
-            sinks[0] = new Vector3(wayIn.X, sinks[0].Y, wayIn.Y);
+            sinks[0] = new Vector3(wayIn.X, (GridY - 2.5f) * GridCell, wayIn.Y);
         }
 
         float[] discharge = [.. Enumerable.Range(0, Sinks).Select(_ => Between(random, 0.5f, 1.5f))];
@@ -4690,6 +4806,7 @@ private static int MostBarrensPieces => Area(400);
             }
         }
 
+        Cap(open);
         float[] beforeBreakdown = (float[])open.Clone();
         foreach (Vector3 chamber in chambers)
         {
@@ -5767,6 +5884,13 @@ private static int MostBarrensPieces => Area(400);
             partings.Add(y);
         }
 
+        // A planned box's partings are the world's beds at its depth (#11332): the draws above are still made, so the joints and
+        // everything after them come out as they would.
+        if (run.Overburden is Overburden overburden)
+        {
+            partings = [.. overburden.Beds];
+        }
+
         beds = [.. partings];
         (Vector2 Point, Vector2 Normal, float Low, float High, float Reach)[] joints = [.. Enumerable.Range(0, Joints).Select(_ =>
         {
@@ -5783,7 +5907,13 @@ private static int MostBarrensPieces => Area(400);
         {
             Vector3 c = GridCentre(i);
             float s = 1f + (SolubilityRoll * NaturalCavern.Signed(NaturalCavern.Noise(c * 0.05f, seed ^ 0x501UL)));
-            float bedY = c.Y - (BedDip.X * c.X) - (BedDip.Y * c.Z);
+            if (c.Y + (GridCell * 0.5f) > Ceiling(c.X, c.Z))
+            {
+                // Over the roof the cave really has (#11332), the water finds no way: it keeps under the ground.
+                s *= CoveredSolubility;
+            }
+
+            float bedY = c.Y - (Dip.X * c.X) - (Dip.Y * c.Z);
             if (partings.Any(p => MathF.Abs(bedY - p) < GridCell * 0.5f))
             {
                 s *= PartingSolubility;
@@ -6480,7 +6610,7 @@ private static int MostBarrensPieces => Area(400);
                         // Ridged noise: sharp crests and creases rather than swells.
                         float ridge = 1f - MathF.Abs(NaturalCavern.Signed(NaturalCavern.Noise(p * JagFrequency, seed ^ 0x603UL)));
                         rough += JagAmplitude * ((ridge * 2f) - 1f);
-                        float bedY = p.Y - (BedDip.X * p.X) - (BedDip.Y * p.Z);
+                        float bedY = p.Y - (Dip.X * p.X) - (Dip.Y * p.Z);
                         float nearest = float.MaxValue;
                         foreach (float bed in beds)
                         {
@@ -6510,7 +6640,8 @@ private static int MostBarrensPieces => Area(400);
                     Vector3 p = FieldCentre(index);
                     Vector3 far = size - p;
                     bool bottomless = chasm is ChasmShape c && Vector2.Distance(new Vector2(p.X, p.Z), c.Centre) < c.Radius * (1f + ChasmWobble) + ChasmBand;
-                    float below = bottomless ? float.MaxValue : p.Y, above = skyOpen ? float.MaxValue : far.Y;
+                    // A planned box's roof is its overburden's ceiling where that comes lower than the box's top (#11332).
+                    float below = bottomless ? float.MaxValue : p.Y, above = skyOpen ? float.MaxValue : MathF.Min(far.Y, Ceiling(p.X, p.Z) + RindMetres - p.Y);
                     float edge = MathF.Min(MathF.Min(MathF.Min(p.X, far.X), MathF.Min(below, above)), MathF.Min(p.Z, far.Z));
                     open[index] = MathF.Min(open[index], edge - RindMetres);
                 }

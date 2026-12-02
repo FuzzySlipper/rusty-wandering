@@ -163,7 +163,7 @@ internal sealed partial class DungeonModule
                 return kept;
             }
 
-            UndergroundCave ready = Prepare(DungeonCandidates.Generate(DungeonApproach.Karst, seed, 0, 1d, null, setting, settings), cave);
+            UndergroundCave ready = Prepare(DungeonCandidates.Generate(DungeonApproach.Karst, seed, 0, 1d, null, setting, PlannedOverburden(cave, settings)), cave);
             // Its kit's and overgrowth's models are read here too, so dressing it later only makes meshes on the update.
             CaveDressing.Preload(content, ready.Layout);
             return ready with { Encoded = CaveCodec.Encode(ready) };

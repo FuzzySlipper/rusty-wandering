@@ -35,7 +35,7 @@ internal static class SystemView
     /// The system's boxes generated as the walking session generates them (#11219: the plan's seeds, settings and ports through
     /// <see cref="PlannedCaveSettings"/>, the karst generator through <see cref="DungeonCandidates"/>), stitched and measured.
     /// </summary>
-    internal static string Make(UndergroundSystem system, string level, float measureStep = FineGrid.DefaultStep)
+    internal static string Make(UndergroundSystem system, string level, Func<double, double, double> ground, float measureStep = FineGrid.DefaultStep)
     {
         Stopwatch totalClock = Stopwatch.StartNew();
         string id = system.Id;
@@ -84,7 +84,7 @@ internal static class SystemView
         foreach (PlannedBox b in boxes)
         {
             Stopwatch boxClock = Stopwatch.StartNew();
-            (ulong boxSeed, CaveSetting caveSetting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b.Index, UnderCaves.Settings());
+            (ulong boxSeed, CaveSetting caveSetting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b.Index, UnderCaves.Settings(), ground);
             springByBox[b.Index] = settings.SpringAt;
             DungeonCandidate candidate = DungeonCandidates.Generate(DungeonApproach.Karst, boxSeed, 0, 1d, null, caveSetting, settings);
             boxClock.Stop();

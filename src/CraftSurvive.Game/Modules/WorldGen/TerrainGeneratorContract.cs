@@ -160,9 +160,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// (#11330);
     /// version 73 leads every sink into a cave: a stream sinks only where a system can be seated, the sinks that seat systems
     /// are chosen once for the whole world, standing apart by the systems' separation, and each sink left unseated runs by a
-    /// passage from where its water gives out to a port on the nearest cave box (#11330 R11330-1).
+    /// passage from where its water gives out to a port on the nearest cave box (#11330 R11330-1);
+    /// version 74 generates a planned cave box with its overburden: the walked ground over it, so its rooms and routes keep under
+    /// the roof it really has, and the world's beds at its depth, so its partings lie at the heights a canyon's wall shows (#11332).
     /// </summary>
-    internal const uint CurrentVersion = 73;
+    internal const uint CurrentVersion = 74;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

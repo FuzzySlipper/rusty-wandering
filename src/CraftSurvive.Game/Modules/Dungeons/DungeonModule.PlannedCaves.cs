@@ -110,9 +110,16 @@ internal sealed partial class DungeonModule
         }
     }
 
-    /// <summary>What a planned box is generated with: the plan's seed, setting and ports (the same the authoring tools use).</summary>
+    /// <summary>
+    /// What a planned box is generated with: the plan's seed, setting and ports (the same the authoring tools use), all but its
+    /// overburden, which <see cref="PlannedOverburden"/> adds off the update.
+    /// </summary>
     private static (ulong Seed, CaveSetting Setting, KarstCave.Settings Settings) PlannedGeneration(CavePlacement box) =>
-        PlannedCaveSettings.For(box.Planned!.System, box.Planned.Box.Index, UndergroundSettings());
+        PlannedCaveSettings.Switches(box.Planned!.System, box.Planned.Box.Index, UndergroundSettings());
+
+    /// <summary>A planned box's switches with its overburden (#11332), as <see cref="PlannedCaveSettings.For"/> gives them: run where the box is generated.</summary>
+    private KarstCave.Settings PlannedOverburden(CavePlacement box, KarstCave.Settings settings) =>
+        settings with { Overburden = PlannedCaveSettings.Overburden(box.Planned!.Box, Underground.Ground) };
 
     /// <summary>The planned systems: those asked for, held, their boxes asked for, ready and admitted, and what building them cost.</summary>
     internal string PlannedReadout()

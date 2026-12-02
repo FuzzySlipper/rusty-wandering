@@ -250,9 +250,10 @@ internal sealed class TerrainPresentation : IDisposable
         walkingLayered = engine.Graphics.CreateTerrainLayerMaterial(new TerrainLayerMaterialRequest(maps[0], maps[1..], ground.Settings.Contrast));
         caveShader ??= engine.Graphics.OpenResource(new RenderResourceRequest(Dungeons.DungeonModule.RockDetailShaderPath)).Handle;
         // The cave shader in its layered mode: the blended maps' colour under the strata, the 3D pixels and grain, no glint
-        // (the lantern's darkness). The strata are measured from the session's own height: one material serves every cave.
+        // (the lantern's darkness). The strata are measured from the session's own height: one material serves every cave, and
+        // every cave under the world is a planned box whose beds lie as the world's strata do (#11332).
         MaterialShader shader = new(caveShader, Dungeons.DungeonModule.DefaultRockDetail,
-            new System.Numerics.Vector4(Dungeons.DungeonModule.LayeredColouring, 0f, Dungeons.KarstCave.BedDip.X, Dungeons.KarstCave.BedDip.Y),
+            new System.Numerics.Vector4(Dungeons.DungeonModule.LayeredColouring, 0f, Dungeons.PlannedCaveSettings.BedDip.X, Dungeons.PlannedCaveSettings.BedDip.Y),
             Dungeons.DungeonModule.DefaultRockPixels, System.Numerics.Vector4.Zero);
         caveLayered = engine.Graphics.CreateTerrainLayerMaterial(new TerrainLayerMaterialRequest(ground.PlainWithShader(TerrainLayers.Names[0], shader), maps[1..],
             ground.Settings.Contrast));

@@ -586,7 +586,7 @@ internal sealed class WorldExport
             {
                 // A mouth's cave is its planned box (#11220), generated with the plan's own seed and setting.
                 if (terrain.Caves.For(site) is not CavePlacement cave || cave.Planned is not PlannedBox planned) continue;
-                (ulong caveSeed, Dungeons.CaveSetting setting, _) = Dungeons.PlannedCaveSettings.For(planned.System, planned.Box.Index, Dungeons.UnderCaves.Settings());
+                (ulong caveSeed, Dungeons.CaveSetting setting) = Dungeons.PlannedCaveSettings.Identity(planned.System, planned.Box.Index);
                 writer.WriteStartObject();
                 writer.WriteString("id", site.Id);
                 writer.WriteNumber("x", site.X);

@@ -112,7 +112,7 @@ internal static class WorldExportChecks
             PlannedUnderground.Placed? placed = recipe.Underground.System(cave.GetProperty("system").GetString()!);
             int box = cave.GetProperty("boxIndex").GetInt32();
             ulong? seed = placed is null || box >= placed.System.Boxes.Count ? null
-                : CraftSurvive.Game.Modules.Dungeons.PlannedCaveSettings.For(placed.System, box, CraftSurvive.Game.Modules.Dungeons.UnderCaves.Settings()).Seed;
+                : CraftSurvive.Game.Modules.Dungeons.PlannedCaveSettings.Identity(placed.System, box).Seed;
             if (seed is null || cave.GetProperty("seed").GetString() != seed.Value.ToString("x16", System.Globalization.CultureInfo.InvariantCulture)) seedDiffers++;
         }
 
