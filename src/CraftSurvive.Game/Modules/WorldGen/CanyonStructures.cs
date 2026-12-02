@@ -59,7 +59,8 @@ internal sealed record StructureBoxPlan(int Index, StructureBoxRole Role, int Of
 /// structures (<see cref="Index"/>: its city's id times <see cref="PerCityStride"/> plus its place among the city's, stable while
 /// the city's gates are).
 /// </summary>
-internal sealed record CanyonStructure(int Index, CanyonStructureSite Site, IReadOnlyList<StructureBoxPlan> Boxes, ExcavationPlan? Excavation = null)
+internal sealed record CanyonStructure(int Index, CanyonStructureSite Site, IReadOnlyList<StructureBoxPlan> Boxes, ExcavationPlan? Excavation = null,
+    MegastructurePlan? Megastructure = null)
 {
     /// <summary>A city's structures' indices start at its id times this.</summary>
     internal const int PerCityStride = 16;
@@ -77,8 +78,8 @@ internal sealed record CanyonStructure(int Index, CanyonStructureSite Site, IRea
 /// <list type="bullet">
 /// <item>A gate a cave takes keeps its cave. The rest inside the city (within its radius, with burial cover over the old ground)
 /// are merged to the deepest within <see cref="SpacingMetres"/> of each other.</item>
-/// <item>The city's core (<see cref="RuinCanyonRule.CoreShare"/> of its radius) holds up to its budget of
-/// megastructures, deepest first: the big civic buildings stood there and the cut is deepest.</item>
+/// <item>The city's middle (<see cref="MegastructureShare"/> of its radius) holds up to its budget of
+/// megastructures, deepest first where its torn storeys can be reached: the big civic buildings stood there.</item>
 /// <item>Its arms hold up to its budget of excavations, the old ground lowest on the wall first: the diggers had
 /// the least to climb.</item>
 /// </list>
@@ -97,6 +98,12 @@ internal static class CanyonStructures
     /// <summary>A city's budget of a kind: its own draw from <see cref="LeastPerCity"/> to <see cref="MostPerCity"/>.</summary>
     internal static int Budget(int city, CanyonStructureKind kind, ulong worldSeed) =>
         LeastPerCity + (int)(CavePlacement.Mix(worldSeed ^ BudgetSalt ^ ((ulong)(uint)city << 8) ^ (ulong)kind) % (ulong)(MostPerCity - LeastPerCity + 1));
+
+    /// <summary>
+    /// A megastructure stands within this share of its city's radius: the core and the ring about it. The core's own gates are
+    /// cut too deep for its torn storeys to be reached (its old ground a median 75 m up the wall), so the ring holds most.
+    /// </summary>
+    internal const double MegastructureShare = 0.5;
 
     /// <summary>Structures, and the gates they are chosen from, stand at least this far apart.</summary>
     internal const double SpacingMetres = 600;
@@ -121,7 +128,8 @@ internal static class CanyonStructures
     /// <paramref name="fits"/> says whether a site's structure can be laid out there (its boxes buried, clear of other caves).
     /// </summary>
     internal static IReadOnlyList<CanyonStructureSite> SitesOf(BuriedCity city, IReadOnlyList<CanyonGate> gates, IReadOnlyList<BuriedCity> cities,
-        MapCanyons canyons, Func<int, string?> gateCave, Func<double, double, double> ground, Func<CanyonStructureSite, bool> fits, ulong worldSeed)
+        MapCanyons canyons, Func<int, string?> gateCave, Func<double, double, double> ground, Func<CanyonStructureSite, bool> fits, ulong worldSeed,
+        Action<string>? log = null)
     {
         // The city's gates: those whose nearest city it is, inside its radius, with fill over the old ground, open onto no cave.
         List<(int Gate, CanyonGate Point, double Cover, double Share)> own = [];
@@ -150,14 +158,24 @@ internal static class CanyonStructures
             foreach (var candidate in ranked)
             {
                 if (taken >= most) break;
-                if (Site(kind, city, candidate.Gate, candidate.Point, candidate.Cover, candidate.Share, ground, worldSeed) is not CanyonStructureSite site) continue;
-                if (!fits(site)) continue;
+                if (sites.Any(s => s.Gate == candidate.Gate)) continue;
+                if (Site(kind, city, candidate.Gate, candidate.Point, candidate.Cover, candidate.Share, ground, worldSeed) is not CanyonStructureSite site)
+                {
+                    log?.Invoke(FormattableString.Invariant($"{kind} gate {candidate.Gate}: no wall found"));
+                    continue;
+                }
+
+                if (!fits(site))
+                {
+                    log?.Invoke(FormattableString.Invariant($"{kind} gate {candidate.Gate}: does not fit (rise {site.Rise} m, share {site.CentreShare:F2})"));
+                    continue;
+                }
                 sites.Add(site);
                 taken++;
             }
         }
 
-        Take(CanyonStructureKind.Megastructure, Budget(city.Id, CanyonStructureKind.Megastructure, worldSeed), merged.Where(c => c.Share <= RuinCanyonRule.CoreShare));
+        Take(CanyonStructureKind.Megastructure, Budget(city.Id, CanyonStructureKind.Megastructure, worldSeed), merged.Where(c => c.Share <= MegastructureShare));
         Take(CanyonStructureKind.Excavation, Budget(city.Id, CanyonStructureKind.Excavation, worldSeed), merged.Where(c => c.Share > RuinCanyonRule.CoreShare)
             .OrderBy(c => c.Point.Depth - c.Cover).ThenBy(c => c.Gate));
         return sites;
@@ -242,11 +260,33 @@ internal static class CanyonStructureTendrils
     /// <summary>The tendril's path step (<see cref="CaveTendril"/>'s).</summary>
     private const double Step = 2;
 
-    /// <summary>A box's tendrils: an excavation's approach box carries its portal's; every other box none.</summary>
+    /// <summary>A megastructure's torn opening: its section against a cave mouth's (about twelve metres wide and ten tall).</summary>
+    internal const float TornScale = 3f;
+
+    /// <summary>The torn opening's tendril runs from this far out of the face to this far into the building.</summary>
+    internal const double TornOutside = 8, TornInside = 6;
+
+    /// <summary>
+    /// A box's tendrils: an excavation's approach box carries its portal's; a megastructure's box holding the torn opening's
+    /// middle carries that; every other box none.
+    /// </summary>
     internal static IReadOnlyList<CaveTendril> Of(CanyonStructure structure, StructureBoxPlan box)
     {
-        if (box.Role != StructureBoxRole.Approach) return [];
         CanyonStructureSite site = structure.Site;
+        if (structure.Megastructure is MegastructurePlan plan)
+        {
+            if (box.OffsetIn != plan.FrontIn || box.OffsetAcross > 0 || box.OffsetAcross + CavePlacement.SizeZ <= 0) return [];
+            float tornY = plan.TornSillY + (CavePlacement.TendrilFloorBelowCentre * TornScale);
+            List<Vector3> torn = [];
+            for (double t = plan.TornFaceIn - TornOutside; t <= plan.TornFaceIn + TornInside + 1e-9; t += Step)
+            {
+                torn.Add(site.ToWorld(t, tornY, 0.5));
+            }
+
+            return [new CaveTendril([.. torn], site.InX, site.InZ, CavePlacement.Mix(site.Seed ^ 0x7042_11UL), TornScale)];
+        }
+
+        if (box.Role != StructureBoxRole.Approach) return [];
         float centreY = site.FootY + (CavePlacement.TendrilFloorBelowCentre * PortalScale);
         List<Vector3> path = [];
         for (double t = -PortalOutside; t <= PortalInside + 1e-9; t += Step)

@@ -237,6 +237,9 @@ internal sealed class PlannedUnderground
     /// <summary>A structure keeps this far clear of every natural cave box and tower column.</summary>
     private const double StructureClearMetres = 16;
 
+    /// <summary>The walked ground the plan is buried under (a megastructure's boxes are cut against it where the canyon tore them).</summary>
+    internal Func<double, double, double> Ground => ground;
+
     /// <summary>The buried cities (#11248) whose structures this world has.</summary>
     internal IReadOnlyList<BuriedCity> Cities => cities.Value;
 
@@ -285,29 +288,55 @@ internal sealed class PlannedUnderground
     /// first. A structure that would meet a natural cave's box or a tower's column is not laid out there.
     /// </summary>
     internal IReadOnlyList<PlacedStructure> StructuresOf(BuriedCity city) =>
-        structures.GetOrAdd(city.Id, cityId => new Lazy<IReadOnlyList<PlacedStructure>>(() =>
+        structures.GetOrAdd(city.Id, cityId => new Lazy<IReadOnlyList<PlacedStructure>>(() => LayOut(city), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+    /// <summary>A city's structures laid out afresh, saying why each gate turned down was (the census's reasons).</summary>
+    internal IReadOnlyList<PlacedStructure> LayOut(BuriedCity city, Action<string>? log = null)
+    {
         {
             if (canyonsAt is null) return [];
             MapCanyons canyons = canyonsAt();
             List<PlacedStructure> placed = [];
             bool Fits(CanyonStructureSite site)
             {
-                if (Lay(site, (city.Id * CanyonStructure.PerCityStride) + placed.Count) is not PlacedStructure laid || !Clear(laid)) return false;
+                if (Lay(site, (city.Id * CanyonStructure.PerCityStride) + placed.Count) is not PlacedStructure laid)
+                {
+                    log?.Invoke($"  {site.Kind} gate {site.Gate}: its kind does not fit there");
+                    return false;
+                }
+
+                if (!Clear(laid))
+                {
+                    log?.Invoke($"  {site.Kind} gate {site.Gate}: meets a natural cave's box or a tower");
+                    return false;
+                }
+
                 placed.Add(laid);
                 return true;
             }
 
-            _ = CanyonStructures.SitesOf(city, planner.Gates, Cities, canyons, planner.GateCave, ground, Fits, map.Configuration.Seed);
+            _ = CanyonStructures.SitesOf(city, planner.Gates, Cities, canyons, planner.GateCave, ground, Fits, map.Configuration.Seed, log);
             return placed;
-        }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+        }
+    }
 
     /// <summary>A site's structure laid out with its boxes as placements, or null where its kind does not fit there.</summary>
     private PlacedStructure? Lay(CanyonStructureSite site, int index)
     {
-        if (site.Kind != CanyonStructureKind.Excavation) return null;
-        if (Excavations.Lay(site, ground) is not (IReadOnlyList<StructureBoxPlan> boxes, ExcavationPlan plan)) return null;
-        CanyonStructure structure = new(index, site, boxes, plan);
-        return new PlacedStructure(structure, [.. boxes.Select(b => CavePlacement.ForStructure(structure, b, CanyonStructureTendrils.Of(structure, b)))]);
+        CanyonStructure structure;
+        if (site.Kind == CanyonStructureKind.Excavation)
+        {
+            if (Excavations.Lay(site, ground) is not (IReadOnlyList<StructureBoxPlan> boxes, ExcavationPlan plan)) return null;
+            structure = new(index, site, boxes, plan);
+        }
+        else
+        {
+            if (Megastructures.Lay(site, ground, index % CanyonStructure.PerCityStride) is not (IReadOnlyList<StructureBoxPlan> boxes, MegastructurePlan plan)) return null;
+            structure = new(index, site, boxes, Megastructure: plan);
+        }
+
+        IReadOnlyList<StructureBoxPlan> laid = structure.Boxes;
+        return new PlacedStructure(structure, [.. laid.Select(b => CavePlacement.ForStructure(structure, b, CanyonStructureTendrils.Of(structure, b)))]);
     }
 
     /// <summary>Whether a structure's boxes keep clear of every natural cave box and tower column about it.</summary>

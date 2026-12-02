@@ -140,6 +140,7 @@
     <Compile Include="$(ProductModules)World/WorldExportDebugModule.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/UnderCaves.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/ExcavationBoxes.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)Dungeons/MegastructureBoxes.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Player/PlayerStamina.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Rpg/CharacterRules.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/ChunkNeighbours.cs" LinkBase="Product" />

@@ -38,7 +38,37 @@ interface Structure {
   centreShare: number;
   boxes: StructureBox[];
   excavation?: { hallHeight: number; hallReach: number; buildings: ExcavatedBuilding[]; pillars: [number, number, number][] };
-  walk?: { passes: boolean; passageClimbs: boolean; passageReturns: boolean; rooms: number; roomsReached: number; vaultReached: boolean; unreached: string[] };
+  megastructure?: {
+    kind: string;
+    cellsIn: number;
+    cellsAcross: number;
+    storeys: number;
+    groundStorey: number;
+    spaces: number;
+    spaceKinds: Record<string, number>;
+    doors: number;
+    stairs: number;
+    damage: Record<string, number>;
+    damagedShare: number;
+    tornCells: number;
+    sillY: number;
+    faceIn: number;
+    talusRise: number;
+    kitPieces: number;
+  };
+  storeyMaps?: string[][];
+  walk?: {
+    passes: boolean;
+    passageClimbs?: boolean;
+    passageReturns?: boolean;
+    rooms?: number;
+    roomsReached?: number;
+    sillReached?: boolean;
+    spacesStanding?: number;
+    spacesReached?: number;
+    vaultReached: boolean;
+    unreached: string[];
+  };
   approachReadout?: string;
   hallReadout?: string;
   passageProfile?: number[];
@@ -67,7 +97,7 @@ function useStructures(): { doc: StructuresDocument | null; error: string | null
 }
 
 const KIND_NOTES: Record<Structure['kind'], string> = {
-  excavation: 'dug after the Ancients: a made portal, a dug passage and a great hall with Ancient buildings standing in it (#11286)',
+  excavation: 'dug after the Ancients, its diggers long gone: a made portal, a dug passage and a great hall with Ancient buildings standing in it (#11286)',
   megastructure: 'a large Ancient building the canyon tore through, walked as artificial caves of halls and rooms (#11287)',
 };
 
@@ -98,8 +128,8 @@ export function CanyonStructuresPage() {
               <th>City</th>
               <th>Wall's foot</th>
               <th>Old ground</th>
-              <th>Hall</th>
-              <th>Buildings</th>
+              <th>Hall / building</th>
+              <th>Buildings / spaces</th>
               <th>Walk</th>
             </tr>
           </thead>
@@ -119,11 +149,19 @@ export function CanyonStructuresPage() {
                 <td>
                   {s.oldGroundY} m (+{s.rise} m)
                 </td>
-                <td>{s.excavation ? `${s.excavation.hallHeight} m vault` : '—'}</td>
+                <td>
+                  {s.excavation
+                    ? `${s.excavation.hallHeight} m vault`
+                    : s.megastructure
+                      ? `${s.megastructure.kind}, ${s.megastructure.cellsIn * 8}×${s.megastructure.cellsAcross * 8} m, ${s.megastructure.storeys} storeys`
+                      : '—'}
+                </td>
                 <td>
                   {s.excavation
                     ? s.excavation.buildings.map(b => `${b.width}×${b.depth}×${b.storeys}${b.halfDug ? ' half-dug' : ''}`).join(', ')
-                    : '—'}
+                    : s.megastructure
+                      ? `${s.megastructure.spaces} spaces, ${(s.megastructure.damagedShare * 100).toFixed(0)}% collapsed`
+                      : '—'}
                 </td>
                 <td>{s.walk ? (s.walk.passes ? 'passes' : 'FAILS') : '—'}</td>
               </tr>
@@ -155,8 +193,22 @@ export function CanyonStructurePage({ index }: { index: number }) {
             Boxes: s.boxes.map(b => `${b.index} ${b.role} (${b.min.join(',')} … ${b.max.join(',')})`).join('; '),
             Hall: s.excavation ? `${s.excavation.hallHeight} m vault, dug ${s.excavation.hallReach} m in, ${s.excavation.pillars.length} pillars of fill` : '—',
             Modules: `${s.modules ?? 0} kit modules, ${s.kitPieces ?? 0} kit pieces; ruin life ${s.ruinSize ?? 'none'}`,
+            ...(s.megastructure
+              ? {
+                  Building: `${s.megastructure.kind}: ${s.megastructure.cellsIn * 8} m deep, ${s.megastructure.cellsAcross * 8} m across, ${s.megastructure.storeys} storeys (the old ground on storey ${s.megastructure.groundStorey})`,
+                  Spaces: Object.entries(s.megastructure.spaceKinds)
+                    .map(([k, n]) => `${n} ${k}`)
+                    .join(', '),
+                  Collapse: `${(s.megastructure.damagedShare * 100).toFixed(0)}% of cells: ${Object.entries(s.megastructure.damage)
+                    .map(([k, n]) => `${n} ${k}`)
+                    .join(', ')}`,
+                  'Torn way in': `the canyon took ${s.megastructure.tornCells} cells; the talus climbs ${s.megastructure.talusRise} m to the way in at ${s.megastructure.sillY} m`,
+                }
+              : {}),
             Walk: s.walk
-              ? `${s.walk.passes ? 'passes' : 'FAILS'}: passage ${s.walk.passageClimbs ? 'climbs' : 'does NOT climb'} and ${s.walk.passageReturns ? 'returns' : 'does NOT return'}; rooms ${s.walk.roomsReached}/${s.walk.rooms}; vault ${s.walk.vaultReached ? 'reached' : 'NOT reached'}`
+              ? s.megastructure
+                ? `${s.walk.passes ? 'passes' : 'FAILS'}: the way in ${s.walk.sillReached ? 'reached' : 'NOT reached'} up the talus; spaces ${s.walk.spacesReached}/${s.walk.spacesStanding} standing; vault ${s.walk.vaultReached ? 'reached' : 'NOT reached'}`
+                : `${s.walk.passes ? 'passes' : 'FAILS'}: passage ${s.walk.passageClimbs ? 'climbs' : 'does NOT climb'} and ${s.walk.passageReturns ? 'returns' : 'does NOT return'}; rooms ${s.walk.roomsReached}/${s.walk.rooms}; vault ${s.walk.vaultReached ? 'reached' : 'NOT reached'}`
               : '—',
             'Live check': `craft.canyon.structure goto:${s.index} (the canyon's floor before its portal) or hall:${s.index}`,
           }}
@@ -172,6 +224,7 @@ export function CanyonStructurePage({ index }: { index: number }) {
           <HallMap rows={s.hallMap} />
         </section>
       ) : null}
+      {s.storeyMaps ? <StoreyMaps s={s} /> : null}
       {s.passageProfile ? (
         <section class="panel">
           <h3>The passage, in section</h3>
@@ -185,7 +238,29 @@ export function CanyonStructurePage({ index }: { index: number }) {
   );
 }
 
-const MAP_COLOURS: Record<string, string> = { '.': '#d9d2bf', '#': '#6f9f8e', '%': '#6b5139' };
+const MAP_COLOURS: Record<string, string> = { '.': '#d9d2bf', '#': '#6f9f8e', '%': '#6b5139', '~': '#b9a77e', ',': '#2b3a4a' };
+
+function StoreyMaps({ s }: { s: Structure }) {
+  const maps = s.storeyMaps ?? [];
+  const [storey, setStorey] = useState(s.megastructure?.groundStorey ?? 0);
+  return (
+    <section class="panel">
+      <h3>The building, storey by storey, from above</h3>
+      <p class="muted">
+        One square a metre, a metre over the storey's floor; the canyon on the left. Its air (pale), its masonry (jade), fill, slumped earth and talus (brown),
+        flowstone crust on the torn face (sand), the canyon's open air (slate); blank where the ground stands.
+      </p>
+      <p>
+        {maps.map((_, k) => (
+          <button key={k} type="button" aria-pressed={k === storey} onClick={() => setStorey(k)} style={{ marginRight: '0.3em' }}>
+            {k === s.megastructure?.groundStorey ? `${k} (old ground)` : k}
+          </button>
+        ))}
+      </p>
+      {maps[storey] ? <HallMap rows={maps[storey]} /> : null}
+    </section>
+  );
+}
 
 function HallMap({ rows }: { rows: string[] }) {
   const cell = 6;

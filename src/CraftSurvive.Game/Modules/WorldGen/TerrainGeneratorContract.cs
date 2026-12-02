@@ -143,9 +143,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// (#11288);
     /// version 69 lays out canyon excavations at ruin canyons' gates that open onto no cave, up to two a buried city out on its
     /// arms: a made portal at the wall's foot carved into the wall, a dug passage to the old ground and a hall dug out of the
-    /// burial fill with Ancient buildings standing in it, built as structure boxes from the plan (#11286).
+    /// burial fill with Ancient buildings standing in it, built as structure boxes from the plan (#11286);
+    /// version 70 lays out ripped-through megastructures within half a buried city's radius, its own draw of one to three: a
+    /// market hall, house of healing, college or ward house buried whole down to the canyon's floor, its torn face weathered and
+    /// carved into the wall, walked from a grown-over talus as artificial caves of halls and rooms (#11287).
     /// </summary>
-    internal const uint CurrentVersion = 69;
+    internal const uint CurrentVersion = 70;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

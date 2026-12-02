@@ -56,9 +56,12 @@ internal sealed partial class DungeonModule
     {
         string key = string.Create(CultureInfo.InvariantCulture, $"structure-{box.Structure.Site.Seed:x}-{box.Box.Index}");
         var content = terrain.Content;
+        PlannedUnderground underground = Underground;
         Generator.Request(key, () =>
         {
-            UndergroundCave ready = ExcavationBoxes.Prepare(box.Structure, box.Box.Index, cave);
+            UndergroundCave ready = box.Structure.Megastructure is not null
+                ? MegastructureBoxes.Prepare(box.Structure, box.Box.Index, cave, underground.Ground)
+                : ExcavationBoxes.Prepare(box.Structure, box.Box.Index, cave);
             CaveDressing.Preload(content, ready.Layout);
             return ready;
         });
@@ -171,6 +174,7 @@ internal sealed partial class DungeonModule
                 text.Append(CultureInfo.InvariantCulture,
                     $" {s.Id} city {s.Site.City} at {s.Site.OriginX},{s.Site.FootY},{s.Site.OriginZ} in {s.Site.InX},{s.Site.InZ} rise {s.Site.Rise} m {across:F0}m across");
                 if (s.Excavation is ExcavationPlan e) text.Append(CultureInfo.InvariantCulture, $" (hall {e.HallHeight} m, {e.Buildings.Count} buildings)");
+                if (s.Megastructure is MegastructurePlan m) text.Append(CultureInfo.InvariantCulture, $" ({m.Kind}, {m.CellsIn}x{m.CellsAcross} cells, {m.Storeys} storeys, torn at {m.TornSillY} m)");
                 if (across > PrefetchMetres) continue;
                 int asked = placed.Boxes.Count(b => underCaves.ContainsKey(b.Key));
                 int ready = placed.Boxes.Count(b => underCaves.TryGetValue(b.Key, out UnderCave? c) && c.Ready is not null);
@@ -203,6 +207,11 @@ internal sealed partial class DungeonModule
             {
                 spot = site.ToWorld(hall.OffsetIn + 4, site.OldGroundY, 0.5);
             }
+            else if (words[0] == "hall" && found.Structure.Megastructure is MegastructurePlan mega)
+            {
+                // Inside the torn storey, a few metres in from the face.
+                spot = site.ToWorld(mega.TornFaceIn + StructureInsideTorn, mega.TornSillY, 0.5);
+            }
             else
             {
                 spot = site.ToWorld(-StructureApproachStand, site.FootY + 1, 0.5);
@@ -219,6 +228,9 @@ internal sealed partial class DungeonModule
 
         return "craft.canyon.structure status | all | goto:<id> | hall:<id> | free";
     }
+
+    /// <summary>Where hall stands the player in a megastructure: this far in from its torn face.</summary>
+    private const double StructureInsideTorn = 10;
 
     /// <summary>Where goto stands the player: this far out on the canyon's floor before a structure's way in.</summary>
     private const float StructureApproachStand = 14f;
