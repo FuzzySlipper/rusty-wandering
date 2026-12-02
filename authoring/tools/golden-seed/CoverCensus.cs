@@ -39,7 +39,7 @@ internal static class CoverCensus
             systems = JsonNode.Parse(gz)!["systems"]!.AsArray();
         }
 
-        Func<double, double, double> world = recipe.Underground.Ground;
+        Func<double, double, double> world = recipe.Underground.Surface;
         say("id\tbox\tstyle\tlowestCeiling\tvariant\tair\tsealCut\tcutShare\toverburdenMs\tgenerateMs\tformations\tchambers\tconduits\twalkerFound\twalkerLegs\tonShape\tcomposed\teras");
         int taken = 0, scanned = 0, boxesScanned = 0;
         // Systems in the summary's order, which is tile by tile, from a start row: neighbours share their region tiles.

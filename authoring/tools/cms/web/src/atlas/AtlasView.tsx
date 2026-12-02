@@ -341,6 +341,28 @@ export function AtlasView({
             context.lineTo(b.sx, b.sy);
             context.stroke();
           }
+          // The karst on the surface (#11331): a doline's bowl as a brown ring, a collapse's shaft as a dark disc, each at its
+          // own size and never smaller than a few pixels.
+          if (toggles.undergroundMouths) {
+            for (const [x, z, radius] of sys.dl ?? []) {
+              const p = toScreen(x, z), edge = toScreen(x + radius, z);
+              context.strokeStyle = '#b07a3c';
+              context.lineWidth = 2;
+              context.beginPath();
+              context.arc(p.sx, p.sy, Math.max(5, Math.abs(edge.sx - p.sx)), 0, Math.PI * 2);
+              context.stroke();
+            }
+            for (const [x, z, radius] of sys.op ?? []) {
+              const p = toScreen(x, z), edge = toScreen(x + radius, z);
+              context.fillStyle = '#1b1511';
+              context.strokeStyle = '#e0b070';
+              context.lineWidth = 2;
+              context.beginPath();
+              context.arc(p.sx, p.sy, Math.max(6, Math.abs(edge.sx - p.sx)), 0, Math.PI * 2);
+              context.fill();
+              context.stroke();
+            }
+          }
           // The spring (#11330): a blue drop where the system's water comes out, ringed where the lowest level comes out there.
           if (toggles.undergroundMouths && sys.sp) {
             const p = toScreen(sys.sp[0], sys.sp[1]);

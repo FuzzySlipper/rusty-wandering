@@ -24,6 +24,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave-water [--out DIR] [--workers N] [--every N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cover [boxes] [--start ROW] [--into METRES] [--trench METRES] [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- karst-surface [--every N] [--workers N] [--system ID] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N] [--tiles X:Z,X:Z]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
@@ -90,7 +91,7 @@ if (command == "underground")
     {
         if (ugMap.Scale.Continental) MapRegions.For(ugMap).Capacity = RegionTilesKept;
         TerrainRecipe ugRecipe = ugConfiguration.CreateRecipe(EngineTerrainDraws.Shared, ugMap);
-        ugGround = (x, z) => ugRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
+        ugGround = (x, z) => ugRecipe.BaseContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
         // The canyons the walked ground is cut by, which systems meet (#11249), as the game's plan has them.
         if (ugRecipe.Regions is MapRegions ugRegions) ugCanyons = () => ugRegions.Canyons;
         // The water base levels are read from (#11330), as the game's plan has it.
@@ -112,7 +113,7 @@ if (command == "towers")
     WorldMap towerMap = WorldMapGenerator.Generate(towerConfiguration);
     MapRegions.For(towerMap).Capacity = RegionTilesKept;
     TerrainRecipe towerRecipe = towerConfiguration.CreateRecipe(EngineTerrainDraws.Shared, towerMap);
-    return TowerExport.Run(towerMap, (x, z) => towerRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), output, Console.WriteLine, towerRecipe.Underground,
+    return TowerExport.Run(towerMap, (x, z) => towerRecipe.BaseContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), output, Console.WriteLine, towerRecipe.Underground,
         () => towerConfiguration.CreateRecipe(EngineTerrainDraws.Shared, towerMap).Underground);
 }
 
@@ -211,7 +212,7 @@ if (command == "network-cost")
     UndergroundPlanner costPlanner = costRecipe.Underground.Planner;
     UndergroundSite first = costPlanner.Skeleton(ctx, ctz).Sites[0];
     var single = System.Diagnostics.Stopwatch.StartNew();
-    _ = UndergroundPlan.BuildSite(first, costRecipe.Map, FrontierBound.For(costRecipe.Map), (x, z) => costRecipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), costPlanner.Coarseness,
+    _ = UndergroundPlan.BuildSite(first, costRecipe.Map, FrontierBound.For(costRecipe.Map), (x, z) => costRecipe.BaseContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), costPlanner.Coarseness,
         costRecipe.Regions?.Canyons, costRecipe.UndergroundWater);
     Console.WriteLine(FormattableString.Invariant($"one system cold {single.Elapsed.TotalMilliseconds:F0} ms"));
     var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -245,6 +246,25 @@ if (command == "cave-water")
     // --every N reads every Nth row and column of region tiles: a ninth of the continent at 3, for a quick look.
     int waterEvery = int.Parse(options.GetValueOrDefault("every", "1"), CultureInfo.InvariantCulture);
     return CaveWaterCensus.Run(waterConfiguration.CreateRecipe(EngineTerrainDraws.Shared, waterMap), waterMap, output, waterWorkers, waterEvery, Console.WriteLine);
+}
+
+if (command == "karst-surface")
+{
+    // Karst on the surface (#11331): the top boxes' roofs by style, and the plan's dolines and opened boxes.
+    JsonObject karstConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration karstConfiguration = new(karstConfig["seed"]!.GetValue<ulong>(), karstConfig["size"]!.GetValue<int>());
+    WorldMap karstMap = WorldMapGenerator.Generate(karstConfiguration);
+    MapRegions.For(karstMap).Capacity = RegionTilesKept;
+    int karstWorkers = int.Parse(options.GetValueOrDefault("workers", Math.Max(1, Environment.ProcessorCount - 2).ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+    int karstEvery = int.Parse(options.GetValueOrDefault("every", "1"), CultureInfo.InvariantCulture);
+    // --system ID: that system's dolines and collapse alone, where they stand on the ground.
+    if (options.TryGetValue("system", out string? karstSystem))
+    {
+        TerrainRecipe karstShown = karstConfiguration.CreateRecipe(EngineTerrainDraws.Shared, karstMap);
+        return karstSystem.Split(',').Select(id => KarstSurfaceCensus.Show(karstShown, id, Console.WriteLine)).ToList().Max();
+    }
+
+    return KarstSurfaceCensus.Run(karstConfiguration.CreateRecipe(EngineTerrainDraws.Shared, karstMap), karstMap, output, karstWorkers, karstEvery, Console.WriteLine);
 }
 
 if (command == "karst-streams")
@@ -312,7 +332,9 @@ if (command == "check")
     bool sinks = SinkChecks.Check(Console.WriteLine);
     // The caves' drawn beds are the world's strata (#11332 R11332-1).
     bool beds = CoverCensus.CheckBeds(repo, Console.WriteLine);
-    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths && relief && sinks && beds ? 0 : 1;
+    // The karst's pits and the caves' shafts share one wall, and dolines are closed (#11331).
+    bool karst = KarstSurfaceCensus.Check(Console.WriteLine);
+    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths && relief && sinks && beds && karst ? 0 : 1;
 }
 
 if (command == "column")
@@ -710,10 +732,12 @@ int SystemCommand(string level, string id)
         TerrainConfiguration configuration = new(config["seed"]!.GetValue<ulong>(), config["size"]!.GetValue<int>());
         WorldMap map = WorldMapGenerator.Generate(configuration);
         TerrainRecipe recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, map);
-        UndergroundPlanner planner = new(map, preset, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)),
-            recipe.Regions is MapRegions regions ? () => regions.Canyons : null);
-        UndergroundSystem system = (planner.Site(id) is UndergroundSite site ? planner.SystemAt(site) : null)
-            ?? throw new ArgumentException($"The plan has no system '{id}'.");
+        // The game's own level is the game's own plan (its water, its karst, #11330, #11331); another level is a study's planner.
+        UndergroundSystem system = level == PlannedUnderground.Level
+            ? recipe.Underground.System(id)?.System ?? throw new ArgumentException($"The plan has no system '{id}'.")
+            : (new UndergroundPlanner(map, preset, (x, z) => recipe.BaseContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)),
+                recipe.Regions is MapRegions regions ? () => regions.Canyons : null) is var planner && planner.Site(id) is UndergroundSite site ? planner.SystemAt(site) : null)
+                ?? throw new ArgumentException($"The plan has no system '{id}'.");
         WriteGzip(file, SystemView.Make(system, level, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), measureStep));
     }
 
@@ -733,7 +757,7 @@ int SystemCommand(string level, string id)
     string systemId = row["system"]!.GetValue<string>();
     int boxIndex = row["box"]!.GetValue<int>();
     PlannedUnderground.Placed placed = recipe.Underground.System(systemId) ?? throw new InvalidOperationException($"The plan has no system {systemId}.");
-    (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(placed.System, boxIndex, UnderCaves.Settings(), recipe.Underground.Ground);
+    (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(placed.System, boxIndex, UnderCaves.Settings(), recipe.Underground.Surface);
     return (seed, setting, settings, placed.Boxes[boxIndex]);
 }
 

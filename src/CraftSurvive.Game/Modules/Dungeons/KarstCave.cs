@@ -162,6 +162,12 @@ internal static class KarstCave
         /// </summary>
         internal Overburden? Overburden { get; init; }
 
+        /// <summary>
+        /// Where a planned box's thin roof has fallen in (#11331), or null: under the world, the one opening to the sky a cave may
+        /// have. Its shaft is the plan's collapse, at the plan's place and floor, so the walked ground's pit and the cave agree.
+        /// </summary>
+        internal SkyOpening? Opening { get; init; }
+
         /// <summary>A community's study count: how many of it the cave grows, 0 for the choice by region and depth.</summary>
         internal int Count(CaveCommunity community) => community switch
         {
@@ -177,7 +183,7 @@ internal static class KarstCave
 
         /// <summary>The settings that shape a cave, for a generated cave's key.</summary>
         internal string Key => string.Create(CultureInfo.InvariantCulture,
-            $"{ChunksX}x{ChunksY}x{ChunksZ}-{string.Join(".", Enum.GetValues<CaveCommunity>().Select(Count))}{(NoCommunities ? "-none" : string.Empty)}{(CarvedFormations ? "-carved" : string.Empty)}{(NoLightGrowth ? "-unlit" : string.Empty)}{(NoRuin ? "-noruin" : string.Empty)}{(NoRuinDetail ? "-nodetail" : string.Empty)}{(Underground ? "-under" : string.Empty)}{(WayIn is Vector2 w ? $"-in{w.X:F1},{w.Y:F1}" : string.Empty)}{(WaterTableTarget is float wt ? $"-wt{wt:F1}" : string.Empty)}{(BoundaryPorts is { Count: > 0 } ports ? $"-p{ports.Count}" : string.Empty)}{(SpringAt is Vector2 sp ? $"-sp{sp.X:F1},{sp.Y:F1}" : string.Empty)}{(WalkerCarve || BoundaryPorts is { Count: > 0 } ? "-walk" : string.Empty)}{(Style is CaveStyle st ? $"-st{(int)st}" : string.Empty)}{(Frozen ? "-ice" : string.Empty)}{(GateAt is Vector3 g ? $"-gate{g.X:F0},{g.Y:F0},{g.Z:F0}" : string.Empty)}{(Overburden is Overburden o ? $"-ob{o.Key}" : string.Empty)}");
+            $"{ChunksX}x{ChunksY}x{ChunksZ}-{string.Join(".", Enum.GetValues<CaveCommunity>().Select(Count))}{(NoCommunities ? "-none" : string.Empty)}{(CarvedFormations ? "-carved" : string.Empty)}{(NoLightGrowth ? "-unlit" : string.Empty)}{(NoRuin ? "-noruin" : string.Empty)}{(NoRuinDetail ? "-nodetail" : string.Empty)}{(Underground ? "-under" : string.Empty)}{(WayIn is Vector2 w ? $"-in{w.X:F1},{w.Y:F1}" : string.Empty)}{(WaterTableTarget is float wt ? $"-wt{wt:F1}" : string.Empty)}{(BoundaryPorts is { Count: > 0 } ports ? $"-p{ports.Count}" : string.Empty)}{(SpringAt is Vector2 sp ? $"-sp{sp.X:F1},{sp.Y:F1}" : string.Empty)}{(WalkerCarve || BoundaryPorts is { Count: > 0 } ? "-walk" : string.Empty)}{(Style is CaveStyle st ? $"-st{(int)st}" : string.Empty)}{(Frozen ? "-ice" : string.Empty)}{(GateAt is Vector3 g ? $"-gate{g.X:F0},{g.Y:F0},{g.Z:F0}" : string.Empty)}{(Overburden is Overburden o ? $"-ob{o.Key}" : string.Empty)}{(Opening is SkyOpening so ? $"-sky{so.X:F1},{so.Z:F1},{so.Radius:F1},{so.Floor:F1}" : string.Empty)}");
     }
 
     /// <summary>
@@ -193,7 +199,9 @@ internal static class KarstCave
     /// Where the overworld's tendrils hold their air through the seal into the box (#11332 R11332-3): each a segment of a tendril's
     /// centre line in box metres and the radius it is surely open within. Only there may a way pass over the ceiling.
     /// </param>
-    internal sealed record Overburden(int Margin, int SideX, int SideZ, float[] Ceiling, float[] Beds, Vector2 Dip, IReadOnlyList<(Vector3 A, Vector3 B, float Radius)> Passes)
+    /// <param name="Roof">The rock the overworld keeps over every cave, metres: the ground stands this far over the ceiling.</param>
+    internal sealed record Overburden(int Margin, int SideX, int SideZ, float[] Ceiling, float[] Beds, Vector2 Dip, IReadOnlyList<(Vector3 A, Vector3 B, float Radius)> Passes,
+        float Roof)
     {
         /// <summary>Whether a point of the box lies where a tendril holds its air through the seal.</summary>
         internal bool InPass(Vector3 p)
@@ -259,9 +267,31 @@ internal static class KarstCave
                 {
                     Add(a.X); Add(a.Y); Add(a.Z); Add(b.X); Add(b.Y); Add(b.Z); Add(radius);
                 }
+                Add(Roof);
                 return hash.ToString("x16", CultureInfo.InvariantCulture);
             }
         }
+    }
+
+    /// <summary>
+    /// A planned box's opening to the sky (#11331): a collapse's shaft at <see cref="X"/>, <see cref="Z"/> across the box (metres),
+    /// its mean radius and its floor (box metres), its wall wandering by two phases exactly as the plan's (WorldGen's
+    /// UndergroundOpening, which the walked ground's pit follows; the golden-seed check holds the two equal).
+    /// </summary>
+    internal sealed record SkyOpening(float X, float Z, float Radius, float Floor, float PhaseA, float PhaseB)
+    {
+        /// <summary>How far the wall wanders in and out of the mean radius, as a share of it.</summary>
+        internal const float Wander = 0.12f;
+
+        /// <summary>The wall's radius in a direction (radians from +x toward +z), metres.</summary>
+        internal static float RadiusAt(float radius, float phaseA, float phaseB, float angle) =>
+            radius * (1f + (Wander * ((0.6f * MathF.Sin((3f * angle) + phaseA)) + (0.4f * MathF.Sin((5f * angle) + phaseB)))));
+
+        /// <summary>The wall's radius toward a point across the box, metres.</summary>
+        internal float RadiusToward(float x, float z) => RadiusAt(Radius, PhaseA, PhaseB, MathF.Atan2(z - Z, x - X));
+
+        /// <summary>How far a point across the box lies inside the shaft's wall, metres (negative outside).</summary>
+        internal float Inside(float x, float z) => RadiusToward(x, z) - Vector2.Distance(new Vector2(x, z), new Vector2(X, Z));
     }
 
     /// <summary>The settings the caves generated next take (studies and the bank set them).</summary>
@@ -409,6 +439,8 @@ internal static class KarstCave
             {
                 Vector3 column = FieldCentre(FieldIndex(x, 0, z));
                 float ceiling = Ceiling(column.X, column.Z);
+                // A collapse's shaft and the bell under its wall are open to the sky (#11331).
+                if (run.Opening is SkyOpening sky && sky.Inside(column.X, column.Z) > -(sky.Radius * TiankengBell) - OpeningRimMetres) continue;
                 if (ceiling >= (FieldY * FieldStep) + FieldLimit) continue;
                 for (int y = 0; y < FieldY; y++)
                 {
@@ -423,10 +455,13 @@ internal static class KarstCave
 
     /// <summary>
     /// Where a planned box's way may pass its overburden's ceiling (#11332 R11332-2, R11332-3): only inside an overworld tendril
-    /// that holds its air through the seal there (a mouth's or a trunk's, as the plan carves them). Elsewhere the cap holds, and
-    /// an internal link has no tendril: its port is kept under the cover instead (<see cref="UnderCover"/>).
+    /// that holds its air through the seal there (a mouth's or a trunk's, as the plan carves them), and in a collapse's shaft
+    /// (#11331), which the walked ground's own pit opens. Elsewhere the cap holds, and an internal link has no tendril: its port
+    /// is kept under the cover instead (<see cref="WithCoveredLinks"/>).
     /// </summary>
-    private static bool ThroughCover(Vector3 p) => run.Overburden is Overburden o && o.InPass(p);
+    private static bool ThroughCover(Vector3 p) =>
+        (run.Opening is SkyOpening sky && sky.Inside(p.X, p.Z) > -(sky.Radius * TiankengBell) - OpeningRimMetres)
+        || (run.Overburden is Overburden o && o.InPass(p));
 
     /// <summary>How far under the ceiling an internal link's opening is kept, past its radius (metres).</summary>
     private const float LinkUnderCoverMetres = 1.5f;
@@ -732,6 +767,8 @@ internal static class KarstCave
 
     /// <summary>The plateau's ground height over a place, for a cave with a tiankeng.</summary>
     internal static float SurfaceAt(float x, float z, ulong seed) =>
+        // A planned box's ground is the world's own (#11331): its overburden's ceiling and the roof over it.
+        run.Overburden is Overburden o ? o.CeilingAt(x, z) + o.Roof :
         SurfaceLevel + (SurfaceRoll * NaturalCavern.Signed(NaturalCavern.Noise(new Vector3(x * SurfaceFrequency, 0f, z * SurfaceFrequency), seed ^ 0xF01UL)));
 
     /// <summary>The ground surface over a cave open to the sky: open air above the plateau's rolling ground.</summary>
@@ -787,6 +824,31 @@ internal static class KarstCave
         }
 
         return null;
+    }
+
+    /// <summary>How far past a collapse's wall the box's rind and the ceiling's cap stand back (#11331), metres.</summary>
+    private const float OpeningRimMetres = 1f;
+
+    /// <summary>
+    /// A planned box's collapse (#11331): the plan's shaft, from its floor up through the box's top (where the walked ground's own pit
+    /// takes it on), its wall the plan's, a little belled toward its floor and banded at the beds. Nothing is heaped on its floor:
+    /// above the seal the floor is the walked ground's, at the plan's height.
+    /// </summary>
+    private static (Vector3 Floor, float Radius) PlannedTiankeng(float[] open, float[] beds, SkyOpening opening, ulong seed)
+    {
+        float bottom = opening.Floor, top = (FieldY * FieldStep) + 2f, most = opening.Radius * (1f + SkyOpening.Wander) * (1f + TiankengBell) + 3f;
+        ForBox(new Vector3(opening.X, (bottom + top) * 0.5f, opening.Z), new Vector3(most, ((top - bottom) * 0.5f) + 2f, most), (index, p) =>
+        {
+            float t = Math.Clamp((p.Y - bottom) / (top - bottom), 0f, 1f);
+            float bedY = p.Y - (Dip.X * p.X) - (Dip.Y * p.Z);
+            float nearest = 9f;
+            foreach (float bed in beds) nearest = MathF.Min(nearest, MathF.Abs(bedY - bed));
+            float radius = opening.RadiusToward(p.X, p.Z);
+            float wall = (radius * (1f + (TiankengBell * (1f - t) * (1f - t)))) + (TiankengBand * MathF.Max(0f, 1f - nearest) * (1f - t));
+            float shape = MathF.Min(wall - Vector2.Distance(new Vector2(p.X, p.Z), new Vector2(opening.X, opening.Z)), p.Y - bottom);
+            open[index] = NaturalCavern.SmoothMax(open[index], shape, 1f);
+        });
+        return (new Vector3(opening.X, bottom, opening.Z), opening.Radius);
     }
 
     /// <summary>What a cave is built round, if anything: a great hall or a chasm (each rare), for studies to ask for.</summary>
@@ -4883,7 +4945,7 @@ private static int MostBarrensPieces => Area(400);
                     Mark("hall");
                     break;
                 case Era.Tiankeng:
-                    tiankeng = Tiankeng(open, beds, passages0, seed, random);
+                    tiankeng = run.Opening is SkyOpening planned ? PlannedTiankeng(open, beds, planned, seed) : Tiankeng(open, beds, passages0, seed, random);
                     Mark("tiankeng");
                     skyOpen = true;
                     break;
@@ -4989,6 +5051,11 @@ private static int MostBarrensPieces => Area(400);
         // neighbour rather than the whole cave back to the first sink - in a large cave those long routes made the pass grow
         // with its area times its size.
         List<(string Name, Vector3 From, Vector3 To)> routes = [("spring", start, spring)];
+        // A collapse's floor is a way in (#11331): the cave is walked to it from its way in, as a port is.
+        if (run.Opening is SkyOpening skyway)
+        {
+            routes.Add(("port:sky", start, new Vector3(skyway.X, skyway.Floor + 1.5f, skyway.Z)));
+        }
         List<Vector3> joined = [start, spring];
         List<(int Index, Vector3 At)> waiting = [.. sinks.Skip(1).Select((s, i) => (i + 1, s))];
         while (waiting.Count > 0)
@@ -5550,6 +5617,8 @@ private static int MostBarrensPieces => Area(400);
         {
             drawn.Remove(Era.Tiankeng);
             centre = centre == Centrepiece.Chasm ? Centrepiece.None : centre;
+            // Save where the plan's collapse opens it (#11331): its shaft is a tiankeng.
+            if (run.Opening is not null) drawn.Add(Era.Tiankeng);
         }
 
         if (centre == Centrepiece.GreatHall)
@@ -6750,7 +6819,9 @@ private static int MostBarrensPieces => Area(400);
                     Vector3 far = size - p;
                     bool bottomless = chasm is ChasmShape c && Vector2.Distance(new Vector2(p.X, p.Z), c.Centre) < c.Radius * (1f + ChasmWobble) + ChasmBand;
                     // A planned box's roof is its overburden's ceiling where that comes lower than the box's top (#11332).
-                    float below = bottomless ? float.MaxValue : p.Y, above = skyOpen ? float.MaxValue : MathF.Min(far.Y, Ceiling(p.X, p.Z) + RindMetres - p.Y);
+                    // A planned box opened by a collapse is open to the sky in its shaft alone (#11331).
+                    bool sky = skyOpen && (run.Opening is not SkyOpening opening || opening.Inside(p.X, p.Z) > -OpeningRimMetres);
+                    float below = bottomless ? float.MaxValue : p.Y, above = sky ? float.MaxValue : MathF.Min(far.Y, Ceiling(p.X, p.Z) + RindMetres - p.Y);
                     float edge = MathF.Min(MathF.Min(MathF.Min(p.X, far.X), MathF.Min(below, above)), MathF.Min(p.Z, far.Z));
                     open[index] = MathF.Min(open[index], edge - RindMetres);
                 }

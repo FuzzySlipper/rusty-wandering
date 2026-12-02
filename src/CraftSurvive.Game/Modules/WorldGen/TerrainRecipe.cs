@@ -56,8 +56,9 @@ internal sealed class TerrainRecipe : ITerrainColumns
             return [.. seats];
         }, LazyThreadSafetyMode.ExecutionAndPublication);
         // The canyons (#11249) only on a continent, whose regions cut them; read when a system is first built.
-        underground = new(() => new PlannedUnderground(Map, (x, z) => ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), regions is null ? null : () => regions.Canyons,
-            regions is null ? null : () => regions.Drainage.RuinPlan.Cities, () => UndergroundWater),
+        // The plan reads the ground and water before the karst it stamps on them (#11331).
+        underground = new(() => new PlannedUnderground(Map, (x, z) => BaseContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), regions is null ? null : () => regions.Canyons,
+            regions is null ? null : () => regions.Drainage.RuinPlan.Cities, () => UndergroundWater, (x, z) => ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z))),
             LazyThreadSafetyMode.ExecutionAndPublication);
         pois = new PoiPlacement(configuration.Contract, draws, this, radius, (cellX, cellZ) => Underground.MouthsIn(cellX, cellZ));
         crossings = new CrossingPlacement(configuration.Contract, draws, this, radius);
@@ -72,7 +73,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// the drainage's river nodes, its reaches' running water and its streams' sinks. The authoring tools hand a planner of their own the same reading.
     /// </summary>
     internal UndergroundWater UndergroundWater => new(
-        (x, z) => WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)),
+        (x, z) => WaterRules.Surface(BaseGeography(Math.Floor(x), Math.Floor(z))),
         regions is null ? null : (x, z, reach) => regions.Drainage.RiverNodesWithin(x, z, reach),
         regions is null ? null : (reach, x, z) => regions.Drainage.RunningWaterNear(reach, x, z),
         regions is null ? null : () => [.. Enumerable.Range(0, regions.Drainage.Sinks.Count).Select(regions.Drainage.SinkAt)]);
@@ -112,8 +113,21 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
     private readonly MapRegions? regions;
 
-    /// <summary>Geography at a world point: a continent's region tiles, or a regional world's one map.</summary>
-    internal MapSample Geography(double x, double z) => regions?.Sample(x, z) ?? Map.Sample(x, z);
+    /// <summary>
+    /// Geography at a world point: a continent's region tiles, or a regional world's one map, with a river's water lowered with
+    /// its ground where a doline takes it (#11331), so a stream runs down into its sink.
+    /// </summary>
+    internal MapSample Geography(double x, double z)
+    {
+        MapSample sample = BaseGeography(x, z);
+        if (sample.InRiver && Underground.DolineDrop(x, z) is double drop and > 0) sample = sample with { RiverSurface = sample.RiverSurface - drop };
+        return sample;
+    }
+
+    /// <summary>
+    /// Geography before the karst (#11331): what the underground plan reads, since the karst on the surface comes from the plan.
+    /// </summary>
+    internal MapSample BaseGeography(double x, double z) => regions?.Sample(x, z) ?? Map.Sample(x, z);
 
     private const long MinimumMaterialYValue = -GenerationConstants.TerrainDepth;
 
@@ -680,6 +694,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         if (geography.RuinLayer > 0) return RuinWallMaterial(geography.RuinLayer);
         // A canyon's wall (#11288): bedded rock, its ledges' tops dust and a few plants over the rock.
         if (geography.CanyonWall > 0) return (ushort)CanyonWallMaterial(address.X, address.Z, top - address.Y, slope, geography);
+        // A collapse's wall (#11331) is the cave's own rock, as the cave's shaft below it is, so the pit shows one rock top to floor.
+        if (slope > GenerationConstants.SubsoilSlopeMaximum && Underground.OnOpeningWall(address.X, address.Z)) return (ushort)BlockId.CaveLimestone;
         // Steep and resistant ground is bare stone; submerged ground is a sand bed.
         if (geography.Rock >= ExposedRockThreshold)
             return TerrainConstants.StoneMaterial;
@@ -1020,7 +1036,12 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// <summary>How far above the water the walking ground's rising relief comes in fully (#11148).</summary>
     private const double ShoreReliefMetres = 4;
 
-    private double ContinuousHeight(MapSample geography, long x, long z)
+    /// <summary>
+    /// The walked ground before the karst (#11331): what the underground plan buries its boxes under and stamps its dolines into.
+    /// </summary>
+    internal double BaseContinuousHeightAt(long x, long z) => ContinuousHeight(BaseGeography(x, z), x, z, karst: false);
+
+    private double ContinuousHeight(MapSample geography, long x, long z, bool karst = true)
     {
         double relief = RegionalTerrain.Relief(Contract.GeographyNoiseSeed, geography, x, z);
         // Relief lifts no ground out of the sea (#11148): rising relief is none at the water level and below, and comes in over
@@ -1032,6 +1053,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         }
 
         double ground = Math.Max(geography.Elevation + relief, GenerationConstants.MinimumTerrainHeight);
+        // The karst's dolines and collapses (#11331), from the plan, which read the ground without them.
+        if (karst) ground = Underground.KarstGround(x, z, ground);
         // A town's pad (#9895): flat ground beside its water, eased into the country around it.
         foreach (TownGround town in Towns) ground = town.Level(ground, x, z);
         return ground;

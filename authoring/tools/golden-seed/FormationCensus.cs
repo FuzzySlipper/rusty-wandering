@@ -41,7 +41,7 @@ internal static class FormationCensus
                 UndergroundSystem system = placed.System;
                 for (int b = 0; b < system.Boxes.Count; b++)
                 {
-                    (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings(), recipe.Underground.Ground);
+                    (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings(), recipe.Underground.Surface);
                     KarstCave.Settings landmark = UnderCaves.Settings() with { WayIn = settings.WayIn ?? new System.Numerics.Vector2(12.5f, 48.5f) };
                     (string Name, CaveSetting Setting, KarstCave.Settings Settings)[] variants =
                     [
@@ -100,7 +100,7 @@ internal static class FormationCensus
                 UndergroundSystem system = placed.System;
                 // One box a system, the same one each run: the system's seed picks it.
                 int b = (int)(system.Seed % (ulong)system.Boxes.Count);
-                (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings(), recipe.Underground.Ground);
+                (ulong seed, CaveSetting setting, KarstCave.Settings settings) = PlannedCaveSettings.For(system, b, UnderCaves.Settings(), recipe.Underground.Surface);
                 if (blind) settings = settings with { Overburden = null };
                 var generated = KarstCave.Generate(seed, 1d, null, setting, settings);
                 string verdict = generated.Verdict.Reason;

@@ -603,6 +603,8 @@ export interface UndergroundSystemSummary {
   boxes: Array<[number, number, number, number, number, number?]>; // originX, originZ, sizeX, sizeZ, depthBand, level
   links: Array<[number, number, number, number, number]>; // x0, z0, x1, z1, kind
   sp?: [number, number, number, number] | null; // the spring (#11330): x, z, kind (0 river bank, 1 low ground, 2 canyon floor), 1 with a way in
+  dl?: Array<[number, number, number]>; // the dolines round its sinkholes and swallets (#11331): x, z, radius
+  op?: Array<[number, number, number, number]>; // the collapses that open its top boxes to the sky (#11331): x, z, radius, floor
   mouths: Array<[number, number, number, number?, number?]>; // x, z, kind, level, 1 for a monumental entrance (#11249)
   big: Array<[number, number, number]>; // x, z, kind
   net?: string | null; // the network it joined (#11260)

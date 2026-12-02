@@ -36,9 +36,11 @@ internal sealed class PlannedUnderground
     /// <param name="canyons">The continent's canyons (#11249), which cave systems meet; null where the world has none.</param>
     /// <param name="cities">The buried cities whose ruin canyons hold structures (#11286, #11287); null where the world has none.</param>
     /// <param name="water">The walked world's water (#11330), which base levels are read from; null plans from the ground alone.</param>
+    /// <param name="surface">The walked ground with the karst the plan stamps on it (#11331), which a box's overburden reads; the walked ground where none is given.</param>
     internal PlannedUnderground(WorldMap map, Func<double, double, double> walkedGround, Func<MapCanyons>? canyons = null,
-        Func<IReadOnlyList<BuriedCity>>? cities = null, Func<UndergroundWater>? water = null)
+        Func<IReadOnlyList<BuriedCity>>? cities = null, Func<UndergroundWater>? water = null, Func<double, double, double>? surface = null)
     {
+        this.surface = surface ?? walkedGround;
         planner = new UndergroundPlanner(map, UndergroundPlan.Preset(Level), walkedGround, canyons, water);
         this.map = map;
         ground = walkedGround;
@@ -101,6 +103,93 @@ internal sealed class PlannedUnderground
     private readonly ConcurrentDictionary<int, Lazy<(TowerUnderway?, CavePlacement?)>> underways = new();
     private readonly WorldMap map;
 
+    /// <summary>
+    /// The walked ground at a point with the karst the plan stamps on it (#11331), given the ground before it: lowered by the
+    /// deepest doline round a sinkhole or swallet within reach, and down to a collapse's floor within its shaft. A pure function of
+    /// the plan, read for every column (the walked ground, the far ground), so the karst is kept by cells of the ground.
+    /// </summary>
+    internal double KarstGround(double x, double z, double ground)
+    {
+        KarstCell cell = KarstAt(x, z);
+        if (cell.Dolines.Length == 0 && cell.Openings.Length == 0) return ground;
+        double drop = 0;
+        foreach (UndergroundDoline doline in cell.Dolines) drop = Math.Max(drop, doline.Drop(x, z));
+        double karst = ground - drop;
+        foreach (UndergroundOpening opening in cell.Openings)
+        {
+            if (opening.Inside(x, z)) karst = Math.Min(karst, opening.FloorY);
+        }
+
+        return karst;
+    }
+
+    /// <summary>Whether a column stands on a collapse's wall (#11331): within a few metres outside its shaft.</summary>
+    internal bool OnOpeningWall(double x, double z)
+    {
+        foreach (UndergroundOpening opening in KarstAt(x, z).Openings)
+        {
+            double dx = x + 0.5 - opening.X, dz = z + 0.5 - opening.Z;
+            double reach = (opening.Radius * (1 + UndergroundOpening.Wander)) + OpeningWallMetres;
+            if ((dx * dx) + (dz * dz) <= reach * reach) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>How far outside a collapse's shaft its wall's rock reaches, metres.</summary>
+    private const double OpeningWallMetres = 3;
+
+    /// <summary>How far the dolines lower the walked ground at a point (#11331), which a river's water there is lowered by too.</summary>
+    internal double DolineDrop(double x, double z)
+    {
+        double drop = 0;
+        foreach (UndergroundDoline doline in KarstAt(x, z).Dolines) drop = Math.Max(drop, doline.Drop(x, z));
+        return drop;
+    }
+
+    /// <summary>The dolines and collapses reaching into a cell of the ground.</summary>
+    private sealed record KarstCell(UndergroundDoline[] Dolines, UndergroundOpening[] Openings);
+
+    private KarstCell KarstAt(double x, double z)
+    {
+        long cellX = (long)Math.Floor(x / KarstCellMetres), cellZ = (long)Math.Floor(z / KarstCellMetres);
+        if (!karstCells.TryGetValue((cellX, cellZ), out KarstCell cell))
+        {
+            cell = KarstIn(cellX, cellZ);
+            karstCells.Set((cellX, cellZ), cell);
+        }
+
+        return cell;
+    }
+
+    private KarstCell KarstIn(long cellX, long cellZ)
+    {
+        double x0 = cellX * KarstCellMetres, z0 = cellZ * KarstCellMetres, half = KarstCellMetres * 0.5;
+        bool Reaches(double x, double z, double reach) => x + reach >= x0 && x - reach <= x0 + KarstCellMetres && z + reach >= z0 && z - reach <= z0 + KarstCellMetres;
+        List<UndergroundDoline> dolines = [];
+        List<UndergroundOpening> openings = [];
+        foreach (Placed placed in SystemsNear(x0 + half, z0 + half, half + Math.Max(UndergroundPlan.DolineReachMetres, UndergroundPlan.OpeningReachMetres)))
+        {
+
+            foreach (UndergroundMouth mouth in placed.System.Mouths)
+            {
+                if (mouth.Doline is UndergroundDoline d && Reaches(d.X, d.Z, d.Radius)) dolines.Add(d);
+            }
+
+            foreach (UndergroundBox box in placed.System.Boxes)
+            {
+                if (box.Opening is UndergroundOpening o && Reaches(o.X, o.Z, o.Radius * (1 + UndergroundOpening.Wander))) openings.Add(o);
+            }
+        }
+
+        return new KarstCell([.. dolines], [.. openings]);
+    }
+
+    /// <summary>The cells the karst is kept by, metres, and how many are kept.</summary>
+    private const double KarstCellMetres = 256;
+    private const int KarstCellLimit = 16_384;
+    private readonly SharedCache<(long X, long Z), KarstCell> karstCells = new(KarstCellLimit);
+
     /// <summary>The planner the systems come from (debug readouts and the authoring tools).</summary>
     internal UndergroundPlanner Planner => planner;
 
@@ -127,6 +216,7 @@ internal sealed class PlannedUnderground
             {
                 if (box.BoxTouches(xMin, xMax, zMin, zMax) || box.TendrilTouches(xMin, xMax, zMin, zMax)) found.Add(box);
             }
+
         }
 
         // A ruin canyon's structures (#11286, #11287): the boxes of every structure of a city whose canyons reach the region.
@@ -240,6 +330,14 @@ internal sealed class PlannedUnderground
 
     /// <summary>The walked ground the plan is buried under (a megastructure's boxes are cut against it where the canyon tore them).</summary>
     internal Func<double, double, double> Ground => ground;
+
+    /// <summary>
+    /// The walked ground as the world stands, with the karst the plan stamps on it (#11331): what a box's overburden is read from
+    /// (<see cref="Dungeons.PlannedCaveSettings.For"/>), since the seal keeps a cave under it.
+    /// </summary>
+    internal Func<double, double, double> Surface => surface;
+
+    private readonly Func<double, double, double> surface;
 
     /// <summary>The buried cities (#11248) whose structures this world has.</summary>
     internal IReadOnlyList<BuriedCity> Cities => cities.Value;

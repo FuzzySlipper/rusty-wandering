@@ -200,6 +200,43 @@ internal sealed record UndergroundBox(
 {
     /// <summary>The box's top in world metres.</summary>
     internal double TopY => OriginY + (ChunksY * 16.0);
+
+    /// <summary>
+    /// Where the box's thin roof has fallen in and opens it to the sky (#11331), or null: a top box only, decided by the plan, so
+    /// the ground over it is opened before the cave is ever generated.
+    /// </summary>
+    internal UndergroundOpening? Opening { get; init; }
+}
+
+/// <summary>
+/// A collapse that opens a top box to the sky (#11331): a tiankeng, a near-round shaft whose wall wanders a little, from the
+/// ground down to its floor inside the box. The walked ground stands at the floor within it (the overworld's own pit, seen from
+/// afar before the cave is ever generated); the cave's passages open from its walls, and the box is generated with its shaft.
+/// </summary>
+/// <param name="X">Its middle, world metres.</param>
+/// <param name="Radius">Its mean radius, metres.</param>
+/// <param name="FloorY">Its floor, world metres.</param>
+/// <param name="PhaseA">The wall's wander, two phases (radians).</param>
+internal sealed record UndergroundOpening(double X, double Z, float Radius, float FloorY, float PhaseA, float PhaseB)
+{
+    /// <summary>How far the wall wanders in and out of the mean radius, as a share of it.</summary>
+    internal const float Wander = 0.12f;
+
+    /// <summary>
+    /// The wall's radius in a direction (radians from +x toward +z), metres: the cave's shaft is the same wall (KarstCave.SkyOpening,
+    /// which the golden-seed check holds equal to this).
+    /// </summary>
+    internal static float RadiusAt(float radius, float phaseA, float phaseB, float angle) =>
+        radius * (1f + (Wander * ((0.6f * MathF.Sin((3f * angle) + phaseA)) + (0.4f * MathF.Sin((5f * angle) + phaseB)))));
+
+    /// <summary>Whether a world point lies within the shaft.</summary>
+    internal bool Inside(double x, double z)
+    {
+        double dx = x - X, dz = z - Z, d2 = (dx * dx) + (dz * dz), most = Radius * (1 + Wander);
+        if (d2 >= most * most) return false;
+        float r = RadiusAt(Radius, PhaseA, PhaseB, MathF.Atan2((float)dz, (float)dx));
+        return d2 < (double)r * r;
+    }
 }
 
 /// <summary>
@@ -271,6 +308,38 @@ internal sealed record UndergroundMouth(
 
     /// <summary>Whether the mouth is a swallet (#11330): a way in a stream of the walked drainage runs into.</summary>
     internal bool Swallet => Sink >= 0;
+
+    /// <summary>
+    /// The closed depression round a mouth that opens from above (#11331): a sinkhole's or a swallet's, its shaft or passage
+    /// starting at the bottom (<see cref="WorldY"/>); null for a side mouth, or where the doline would reach water or a canyon.
+    /// </summary>
+    internal UndergroundDoline? Doline { get; init; }
+}
+
+/// <summary>
+/// A doline (#11331): a closed bowl stamped into the walked ground round a sinkhole or swallet, so a way into the karst reads as
+/// a landform from a distance. It is a pure function of the plan: the ground's tilt over it (a plane through its rim, read from
+/// the plan's walked ground) and a bowl under it whose rim stands above the plane everywhere, so the bowl is closed on a slope as
+/// on the flat. The ground keeps its own small relief over the bowl: what a doline lowers is the plane's height less the bowl's.
+/// </summary>
+/// <param name="X">Its centre, world metres: the mouth's place.</param>
+/// <param name="Radius">How far from the centre it lowers the ground, metres.</param>
+/// <param name="PlaneY">The rim's plane at the centre, world metres.</param>
+/// <param name="SlopeX">The plane's rise a metre along x and z.</param>
+/// <param name="Bottom">The bowl's bottom, world metres, below the lowest of its rim.</param>
+/// <param name="Rise">How far the bowl rises from its bottom to its rim, metres.</param>
+internal sealed record UndergroundDoline(double X, double Z, float Radius, float PlaneY, float SlopeX, float SlopeZ, float Bottom, float Rise)
+{
+    /// <summary>How far the doline lowers the ground at a point, metres (0 outside it).</summary>
+    internal double Drop(double x, double z)
+    {
+        double dx = x - X, dz = z - Z, d2 = (dx * dx) + (dz * dz), r2 = (double)Radius * Radius;
+        if (d2 >= r2) return 0;
+        // The bowl rises from its bottom and flattens into its rim, so it meets the ground without a lip.
+        double t = d2 / r2, rim = 1 - ((1 - t) * (1 - t));
+        double bowl = Bottom + (Rise * rim), plane = PlaneY + (SlopeX * dx) + (SlopeZ * dz);
+        return Math.Max(0, plane - bowl);
+    }
 }
 
 /// <summary>A major underground landmark (lake, fog space, cave-hosted ruin, or great hall) placed inside a box.</summary>
@@ -489,6 +558,133 @@ internal static class UndergroundPlan
         }
 
         return seated;
+    }
+
+    // Dolines (#11331): a radius that grows with the system's levels and more for a swallet, which a stream has worn, varied a
+    // little by the system's seed; the bowl's depth a share of its radius; the rim read in so many directions; and a margin of
+    // bowl over the rim's highest point, so it closes.
+    private const float DolineLeastMetres = 9f, DolinePerLevelMetres = 3f, DolineSwalletMetres = 5f, DolineMostMetres = 28f, DolineVary = 0.15f;
+    private const float DolineDepthShare = 0.28f, DolineRimMarginMetres = 0.3f, DolineAboveSeaMetres = 3f, DolineSteepestRim = 0.8f;
+    private const int DolineRimDirections = 8;
+
+    /// <summary>The widest a doline is, metres: what reads the ground looks this far round a mouth.</summary>
+    internal const float DolineReachMetres = DolineMostMetres * (1f + DolineVary);
+
+    /// <summary>
+    /// A system with a doline round each mouth that opens from above (#11331): its sinkholes and swallets. The mouth's height
+    /// becomes the doline's bottom, so its shaft or passage starts there. None is made by the sea or where a canyon cuts it; a
+    /// river's own water is lowered with its ground (TerrainRecipe.Geography).
+    /// </summary>
+    internal static UndergroundSystem WithDolines(UndergroundSystem system, Func<double, double, double> ground, MapCanyons? canyons)
+    {
+        UndergroundMouth[] mouths = [.. system.Mouths];
+        bool changed = false;
+        for (int i = 0; i < mouths.Length; i++)
+        {
+            UndergroundMouth m = mouths[i];
+            if (m.Face != UndergroundFace.PosY && !m.Swallet) continue;
+            if (DolineAt(system, m, i, ground, canyons) is not UndergroundDoline doline) continue;
+            double bottom = ground(m.WorldX, m.WorldZ) - doline.Drop(m.WorldX, m.WorldZ);
+            float run = m.TendrilMetres - (float)(m.WorldY - bottom);
+            mouths[i] = m with { Doline = doline, WorldY = Math.Round(bottom, 1), TendrilMetres = MathF.Round(Math.Max(0f, run), 1) };
+            changed = true;
+        }
+
+        return changed ? system with { Mouths = mouths } : system;
+    }
+
+    private static UndergroundDoline? DolineAt(UndergroundSystem system, UndergroundMouth mouth, int index, Func<double, double, double> ground,
+        MapCanyons? canyons)
+    {
+        float vary = 1f + (DolineVary * (float)((Unit(system.Seed, 0xD011_0000UL + (ulong)index) * 2) - 1));
+        float radius = MathF.Min(DolineMostMetres, DolineLeastMetres + (DolinePerLevelMetres * system.Levels) + (mouth.Swallet ? DolineSwalletMetres : 0f)) * vary;
+        double cx = mouth.WorldX, cz = mouth.WorldZ;
+        double centre = ground(cx, cz), sum = 0, sumX = 0, sumZ = 0, low = double.MaxValue, high = double.MinValue;
+        for (int k = 0; k < DolineRimDirections; k++)
+        {
+            double angle = k * Math.Tau / DolineRimDirections, ux = Math.Cos(angle), uz = Math.Sin(angle);
+            double x = cx + (ux * radius), z = cz + (uz * radius), g = ground(x, z);
+            // Not by the sea, and not where a canyon cuts it (a river's water is lowered with its ground).
+            if (g < GenerationConstants.WaterLevel + DolineAboveSeaMetres || canyons?.At(x, z) is not null) return null;
+            sum += g;
+            sumX += g * ux;
+            sumZ += g * uz;
+            low = Math.Min(low, g);
+            high = Math.Max(high, g);
+        }
+
+        if (canyons?.At(cx, cz) is not null) return null;
+        double plane = sum / DolineRimDirections;
+        // A least-squares plane through the ring: its tilt along x and z.
+        double slopeX = sumX * 2 / (DolineRimDirections * radius), slopeZ = sumZ * 2 / (DolineRimDirections * radius);
+        double bottom = Math.Min(low, centre) - (radius * DolineDepthShare);
+        // On a slope too steep to hold a closed bowl (its rim more than this share of its radius higher on one side), none.
+        if (high - low > radius * DolineSteepestRim || bottom < GenerationConstants.WaterLevel + DolineAboveSeaMetres) return null;
+        double rimTop = plane + (Math.Sqrt((slopeX * slopeX) + (slopeZ * slopeZ)) * radius);
+        return new UndergroundDoline(Math.Round(cx, 1), Math.Round(cz, 1), MathF.Round(radius, 1), (float)plane, (float)slopeX, (float)slopeZ, (float)bottom,
+            (float)(Math.Max(rimTop, high) - bottom + DolineRimMarginMetres));
+    }
+
+    // Collapses (#11331): a top box whose roof somewhere is thinner than this may fall in, at a chance by style (none for a
+    // hypogene system, dissolved from below, or an ice one); one a system at most. The shaft's radius, how far its floor lies under
+    // the box's top, and how far it keeps from the box's sides, its water table and its floor; the roof read on a lattice.
+    internal const float CollapseRoofMetres = 12f;
+    private static readonly float[] CollapseChance = [0.20f, 0.13f, 0f, 0f];
+    private const float OpeningLeastMetres = 9f, OpeningMostMetres = 14f, OpeningFloorLeast = 10f, OpeningFloorMost = 24f;
+    private const float OpeningFromSideMetres = 10f, OpeningAboveTableMetres = 3f, OpeningAboveBottomMetres = 10f;
+    private const int CollapseProbeMetres = 8;
+
+    /// <summary>The widest a collapse's shaft is, metres: what reads the ground looks this far round its middle.</summary>
+    internal const float OpeningReachMetres = OpeningMostMetres * (1f + UndergroundOpening.Wander);
+
+    /// <summary>
+    /// A system with a top box opened to the sky where its roof has fallen in (#11331): of its top boxes whose roof is somewhere
+    /// thinner than <see cref="CollapseRoofMetres"/> on the walked ground (read every 8 m), the thinnest, at its style's chance.
+    /// The shaft stands over the thinnest point, kept clear of the box's sides; none is opened by the sea, a canyon, standing water
+    /// or a monumental entrance.
+    /// </summary>
+    internal static UndergroundSystem WithOpening(UndergroundSystem system, Func<double, double, double> ground, MapCanyons? canyons, UndergroundWater? water)
+    {
+        float chance = CollapseChance[(int)system.Style];
+        if (chance <= 0f || Unit(system.Seed, 0xC011_A95EUL) >= chance) return system;
+        int top = system.Boxes.Max(b => b.GridY);
+        (UndergroundBox Box, double Roof, double X, double Z)? thinnest = null;
+        foreach (UndergroundBox box in system.Boxes.Where(b => b.GridY == top))
+        {
+            if (system.Mouths.Any(m => m.Monumental && m.BoxIndex == box.Index)) continue;
+            int sx = box.ChunksX * 16, sz = box.ChunksZ * 16;
+            for (int z = CollapseProbeMetres; z < sz; z += CollapseProbeMetres)
+                for (int x = CollapseProbeMetres; x < sx; x += CollapseProbeMetres)
+                {
+                    double roof = ground(box.OriginX + x, box.OriginZ + z) - box.TopY;
+                    if (roof < CollapseRoofMetres && (thinnest is null || roof < thinnest.Value.Roof)) thinnest = (box, roof, x, z);
+                }
+        }
+
+        if (thinnest is not (UndergroundBox chosen, _, double tx, double tz)) return system;
+        float radius = OpeningLeastMetres + ((float)Unit(system.Seed, 0xC011_A95FUL) * (OpeningMostMetres - OpeningLeastMetres));
+        float keep = (radius * (1f + UndergroundOpening.Wander)) + OpeningFromSideMetres;
+        double lx = Math.Clamp(tx, keep, (chosen.ChunksX * 16) - keep), lz = Math.Clamp(tz, keep, (chosen.ChunksZ * 16) - keep);
+        double cx = chosen.OriginX + lx, cz = chosen.OriginZ + lz;
+        float drop = OpeningFloorLeast + ((float)Unit(system.Seed, 0xC011_A960UL) * (OpeningFloorMost - OpeningFloorLeast));
+        float lowest = Math.Max(chosen.WaterTableLocalY + OpeningAboveTableMetres, OpeningAboveBottomMetres);
+        // Never under the sea's level, which would stand in it.
+        lowest = Math.Max(lowest, (float)(GenerationConstants.WaterLevel + DolineAboveSeaMetres - chosen.OriginY));
+        float floorLocal = Math.Max((chosen.ChunksY * 16f) - drop, lowest);
+        if (floorLocal > (chosen.ChunksY * 16f) - OpeningFloorLeast) return system;
+        // Its rim on the walked ground: dry, above the sea, clear of canyons.
+        for (int k = 0; k < 12; k++)
+        {
+            double angle = k * Math.Tau / 12, x = cx + (Math.Cos(angle) * keep), z = cz + (Math.Sin(angle) * keep);
+            double g = ground(x, z);
+            if (g < GenerationConstants.WaterLevel + DolineAboveSeaMetres || canyons?.At(x, z) is not null || (water is not null && water.SurfaceAt(x, z) > g)) return system;
+        }
+
+        UndergroundOpening opening = new(Math.Round(cx, 1), Math.Round(cz, 1), MathF.Round(radius, 1), MathF.Round((float)chosen.OriginY + floorLocal, 1),
+            (float)(Unit(system.Seed, 0xC011_A961UL) * Math.Tau), (float)(Unit(system.Seed, 0xC011_A962UL) * Math.Tau));
+        UndergroundBox[] boxes = [.. system.Boxes];
+        boxes[chosen.Index] = chosen with { Opening = opening };
+        return system with { Boxes = boxes };
     }
 
     /// <summary>How far a sink that seats no system looks for a cave box to run into (R11330-1), in metres.</summary>
@@ -2056,7 +2252,8 @@ internal sealed class UndergroundPlanner
     /// head box would overlap one.
     /// </summary>
     internal UndergroundSystem? SystemAt(UndergroundSite site) =>
-        networked.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => GatedAt(site) is UndergroundSystem system ? Network(site.TileX, site.TileZ).Apply(system) : null)).Value;
+        networked.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => GatedAt(site) is UndergroundSystem system
+            ? UndergroundPlan.WithOpening(UndergroundPlan.WithDolines(Network(site.TileX, site.TileZ).Apply(system), ground, canyons?.Value), ground, canyons?.Value, water?.Value) : null)).Value;
 
     /// <summary>A site's system cut back against its neighbours only (no gates, no network): the cheapest whole system (#11260).</summary>
     internal UndergroundSystem? CutSystemAt(UndergroundSite site) => Build(site).System;

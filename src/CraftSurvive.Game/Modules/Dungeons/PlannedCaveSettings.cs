@@ -32,7 +32,7 @@ internal static class PlannedCaveSettings
 
     /// <summary>
     /// The seed, setting and switches box <paramref name="boxIndex"/> of a system is generated with, on the walked ground
-    /// <paramref name="ground"/> the plan was built on (<see cref="PlannedUnderground.Ground"/>): the box's overburden comes from it.
+    /// <paramref name="ground"/> as the world stands (<see cref="PlannedUnderground.Surface"/>, the karst on it): the box's overburden comes from it.
     /// </summary>
     internal static (ulong Seed, CaveSetting Setting, KarstCave.Settings Settings) For(UndergroundSystem system, int boxIndex, KarstCave.Settings basis,
         Func<double, double, double> ground)
@@ -82,6 +82,10 @@ internal static class PlannedCaveSettings
             Frozen = Frozen(system, boxIndex),
             // A monumental entrance (#11249): the box's ruin is seated at it, the hall behind the opening.
             GateAt = Gate(system, boxIndex, ports),
+            // A collapse opens it to the sky (#11331): the plan's shaft, in the box's metres.
+            Opening = box.Opening is UndergroundOpening o
+                ? new KarstCave.SkyOpening((float)(o.X - box.OriginX), (float)(o.Z - box.OriginZ), o.Radius, (float)(o.FloorY - box.OriginY), o.PhaseA, o.PhaseB)
+                : null,
         };
         (ulong seed, CaveSetting setting) = Identity(system, boxIndex);
         return (seed, setting, settings);
@@ -115,7 +119,7 @@ internal static class PlannedCaveSettings
             }
         });
 
-        return new KarstCave.Overburden(margin, sideX, sideZ, ceiling, Partings(box.OriginY, box.ChunksY * 16f), BedDip, Passes(system, box));
+        return new KarstCave.Overburden(margin, sideX, sideZ, ceiling, Partings(box.OriginY, box.ChunksY * 16f), BedDip, Passes(system, box), CavePlacement.RoofMetres);
     }
 
     /// <summary>
