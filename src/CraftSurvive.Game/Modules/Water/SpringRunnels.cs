@@ -87,7 +87,8 @@ internal sealed class SpringRunnels : IDisposable
         {
             foreach (UndergroundSystem system in plan().SystemsNearIfBuilt(player.X, player.Z, DrawnMetres))
             {
-                if (system.Spring is not UndergroundSpring spring || spring.Runnel.Count < 2) continue;
+                // A spring with no grotto has its rise pool whether or not its water runs anywhere (R11352-2).
+                if (system.Spring is not UndergroundSpring spring || (spring.Runnel.Count < 2 && spring.Grotto is not null)) continue;
                 if (Math.Max(Math.Abs(spring.X - player.X), Math.Abs(spring.Z - player.Z)) > DrawnMetres) continue;
                 keep.Add(system.Id);
                 if (!cache.TryGetValue(system.Id, out Built? built))
@@ -148,7 +149,9 @@ internal sealed class SpringRunnels : IDisposable
             AddLine(way, ax, az, bx, bz, (x, z) => groundTop(x, z));
         }
 
-        if (way.Count < 2) return null;
+        if (way.Count < 2 && spring.Grotto is not null) return null;
+        // A rise pool with no outlet (R11352-2): the pool alone, no ribbon.
+        if (way.Count < 2) way.Clear();
         Vector3 anchor = new((float)spring.X, (float)spring.Y, (float)spring.Z);
         List<Vector3> positions = [];
         List<Vector3> normals = [];

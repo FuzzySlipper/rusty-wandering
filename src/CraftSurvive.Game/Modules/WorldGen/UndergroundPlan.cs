@@ -714,6 +714,9 @@ internal static class UndergroundPlan
     private const float GrottoLeastMetres = 7f, GrottoMostMetres = 11f;
     private const double RunnelStepMetres = 1.5, RunnelMostMetres = 90, RunnelGradientProbe = 1.5;
 
+    /// <summary>A runnel's shortest step before it stops in a hollow, and the least a step must fall (metres).</summary>
+    private const double RunnelShortestStepMetres = 0.2, RunnelLeastFallMetres = 0.005;
+
     /// <summary>
     /// A system whose spring has its look on the ground (#11352): a grotto where the slope behind it rises high enough to open one
     /// at the water's height, and the runnel its water takes to the river (or downhill, for a spring with no mapped stream). A
@@ -754,19 +757,43 @@ internal static class UndergroundPlan
         }
         else if (spring.Kind == UndergroundSpringKind.Ground)
         {
-            double x = spring.X, z = spring.Z;
-            for (double run = 0; run < RunnelMostMetres; run += RunnelStepMetres)
-            {
-                (double ux, double uz) = UpSlope(ground, x, z);
-                if (ux == 0 && uz == 0) break;
-                x -= ux * RunnelStepMetres;
-                z -= uz * RunnelStepMetres;
-                runnel.Add((Math.Round(x, 1), Math.Round(z, 1)));
-                if (water is not null && water.SurfaceAt(x, z) > ground(x, z)) break;
-            }
+            runnel.AddRange(DownhillRunnel(ground, spring.X, spring.Z, water));
         }
 
         return system with { Spring = spring with { Grotto = grotto, Runnel = runnel.Count > 1 ? runnel : [] } };
+    }
+
+    /// <summary>
+    /// The way a spring's water runs downhill from a point on low ground with no mapped stream (#11352), after the point itself:
+    /// every step lower than the last (R11352-1). A step that would not descend is halved, and where even the shortest does not,
+    /// the water has reached a hollow and stops there, never retracing its way. It stops too at standing water or after
+    /// <see cref="RunnelMostMetres"/>; empty on level ground.
+    /// </summary>
+    internal static List<(double X, double Z)> DownhillRunnel(Func<double, double, double> ground, double x, double z, UndergroundWater? water)
+    {
+        List<(double X, double Z)> way = [];
+        double here = ground(x, z);
+        for (double run = 0; run < RunnelMostMetres;)
+        {
+            (double ux, double uz) = UpSlope(ground, x, z);
+            if (ux == 0 && uz == 0) break;
+            double step = RunnelStepMetres, nx = x, nz = z, there = here;
+            for (; step >= RunnelShortestStepMetres; step *= 0.5)
+            {
+                nx = x - (ux * step);
+                nz = z - (uz * step);
+                there = ground(nx, nz);
+                if (there < here - RunnelLeastFallMetres) break;
+            }
+
+            if (step < RunnelShortestStepMetres) break;
+            (x, z, here) = (nx, nz, there);
+            run += step;
+            way.Add((Math.Round(x, 1), Math.Round(z, 1)));
+            if (water is not null && water.SurfaceAt(x, z) > here) break;
+        }
+
+        return way;
     }
 
     /// <summary>The unit way up the ground's slope at a point (0, 0 where it is level).</summary>

@@ -169,9 +169,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// box's roof is thin, at a chance by style, a collapse that opens it to the sky as a tiankeng (#11331);
     /// version 77 gives a spring its look on the ground: a grotto carved into the slope behind it at the water's height where the
     /// slope rises high enough, else a rise pool, and its runnel's sandy bed to its river; a spring with a grotto is a landmark
-    /// (#11352).
+    /// (#11352);
+    /// version 78 runs a low-ground spring's runnel downhill only, stopping in a hollow, and gives a spring with no outlet its rise
+    /// pool's bed (#11352 R11352-1, R11352-2).
     /// </summary>
-    internal const uint CurrentVersion = 77;
+    internal const uint CurrentVersion = 78;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

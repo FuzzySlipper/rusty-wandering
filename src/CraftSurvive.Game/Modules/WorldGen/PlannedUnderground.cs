@@ -201,7 +201,9 @@ internal sealed class PlannedUnderground
         List<UndergroundSpring> springs = [];
         foreach (Placed placed in SystemsNear(x0 + half, z0 + half, half + Math.Max(UndergroundPlan.DolineReachMetres, UndergroundPlan.OpeningReachMetres)))
         {
-            if (placed.System.Spring is UndergroundSpring spring && spring.Runnel.Any(p => Reaches(p.X, p.Z, SpringBedHalfWidth + KarstCellMetres))) springs.Add(spring);
+            // Its rise pool's bed too, where its water runs nowhere (R11352-2).
+            if (placed.System.Spring is UndergroundSpring spring
+                && (spring.Runnel.Any(p => Reaches(p.X, p.Z, SpringBedHalfWidth + KarstCellMetres)) || Reaches(spring.X, spring.Z, SpringPoolRadius))) springs.Add(spring);
 
             foreach (UndergroundMouth mouth in placed.System.Mouths)
             {

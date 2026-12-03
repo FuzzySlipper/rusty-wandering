@@ -190,7 +190,30 @@ internal static class KarstSurfaceCensus
         bool closed = centre < lowRim - 1 && doline.Drop(16, 0) == 0 && doline.Drop(0, -15.01) == 0;
         if (!closed) log(FormattableString.Invariant($"karst: a doline on a slope is not closed (bottom {centre:F1}, lowest rim {lowRim:F1})"));
         if (ok && closed) log("karst: collapse walls agree; a doline on a slope is closed");
-        return ok && closed;
+
+        // A spring's runnel runs downhill only (R11352-1): into a hollow (ground x²) from x = 0.5 and from x = 20 it descends at
+        // every step, never revisits a point, and stops in the hollow; on level ground it runs nowhere (R11352-2's case).
+        bool runnels = true;
+        foreach (double from in new[] { 0.5, 20.0 })
+        {
+            static double Hollow(double x, double z) => (x * x) + (0.01 * z * z);
+            List<(double X, double Z)> way = UndergroundPlan.DownhillRunnel(Hollow, from, 3, null);
+            double last = Hollow(from, 3);
+            HashSet<(double, double)> seen = [];
+            foreach ((double x, double z) in way)
+            {
+                double h = Hollow(x, z);
+                if (h >= last + 0.02 || !seen.Add((x, z))) runnels = false;
+                last = h;
+            }
+
+            if (way.Count > 0 && Math.Abs(way[^1].X) > 1.5) runnels = false;
+        }
+
+        if (UndergroundPlan.DownhillRunnel((_, _) => 100, 0, 0, null).Count != 0) runnels = false;
+        log(runnels ? "karst: a spring's runnel runs downhill into a hollow and stops there; on level ground it runs nowhere"
+            : "karst: a spring's runnel climbs, revisits its way or runs on level ground");
+        return ok && closed && runnels;
     }
 
     private static Row Read(UndergroundSystem system, UndergroundBox box, Func<double, double, double> ground, TerrainRecipe recipe)
