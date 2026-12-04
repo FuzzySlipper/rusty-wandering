@@ -184,6 +184,34 @@ internal sealed partial class DungeonModule
             return $"{PlannedReadout()}; {CavesReadout()}";
         }
 
+        // site:ug:fine:X:Z:N moves the player to any system's anchor, so it is held and its mouths and boxes can be gone to (#11381).
+        if (words[0] == "site" && words.Length == 6)
+        {
+            string siteId = string.Join(':', words[1..]);
+            if (plannedHeld.TryGetValue(siteId, out PlannedHeld? siteHeld) && siteHeld.System is UndergroundSystem siteSystem)
+            {
+                // Held: where its surface features stand, to walk to them - its collapses (#11331) and its sinkholes.
+                IEnumerable<string> collapses = siteSystem.Boxes.Where(b => b.Opening is not null)
+                    .Select(b => string.Create(CultureInfo.InvariantCulture, $"box {b.Index} collapse at {b.Opening!.X:F0},{b.Opening.Z:F0} radius {b.Opening.Radius:F0} floor {b.Opening.FloorY:F0}"));
+                IEnumerable<string> sinkholes = siteSystem.Mouths.Select((m, i) => (m, i)).Where(p => p.m.Face == UndergroundFace.PosY)
+                    .Select(p => string.Create(CultureInfo.InvariantCulture, $"M{p.i} sinkhole at {p.m.WorldX:F0},{p.m.WorldZ:F0}"));
+                return $"{siteId}: {string.Join("; ", collapses.Concat(sinkholes).DefaultIfEmpty("no collapse or sinkhole"))}";
+            }
+
+            if (Planner.Site(siteId) is not UndergroundSite anchor)
+            {
+                return $"the plan has no system {siteId}";
+            }
+
+            float anchorGround = (float)terrain.GroundAt(anchor.X, anchor.Z);
+            if (player.Teleport((float)anchor.X, anchorGround + PlayerStandAbove, (float)anchor.Z) is null)
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"refused: no standing room at {siteId}'s anchor ({anchor.X:F0},{anchorGround:F0},{anchor.Z:F0})");
+            }
+
+            return string.Create(CultureInfo.InvariantCulture, $"moved to {siteId}'s anchor at {anchor.X:F0},{anchorGround:F0},{anchor.Z:F0}; goto again once held");
+        }
+
         if (words[0] == "goto" && words.Length == 3 && words[1] == "box" && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int gotoBox))
         {
             return PlanGoToBox(id, gotoBox);
