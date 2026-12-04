@@ -175,9 +175,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 79 drains the limestone's water underground (#11290): deep drains decided once for the whole world from the walked
     /// drainage and every skeleton site, each a streamway carved from the systems it joins down its graded conduit to its
     /// outlet, a feeder from each joined system's lowest level, and the drain's resurgence the one spring of its systems, larger
-    /// by its flow and always a landmark; a tower's underway that meets no system meets a drain.
+    /// by its flow and always a landmark; a tower's underway that meets no system meets a drain;
+    /// version 80 gives a feeder too steep to walk its pitches (#11290 R11290-1): level rest ledges with a near-vertical pitch of
+    /// at most a stamina bar's climb between each, deeper one-way drops only where the run is too short for the ledges.
     /// </summary>
-    internal const uint CurrentVersion = 79;
+    internal const uint CurrentVersion = 80;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

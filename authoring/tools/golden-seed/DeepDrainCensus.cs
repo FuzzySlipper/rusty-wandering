@@ -186,9 +186,34 @@ internal static class DeepDrainCensus
     }
 
     private sealed record SystemRow(string Id, UndergroundStyle Style, int Levels, double X, double Z, double Floor, double Estimated, bool Spring, string? Network,
-        int Drain, double Drop);
+        int Drain, double Drop, FeederRow? Feeder);
 
-    /// <returns>The faults: joined systems that still have a spring of their own (the drain takes their water).</returns>
+    /// <summary>A joined system's feeder (#11290): its grade end to end, its pitches, the deepest, the shortest ledge between
+    /// two (or at either end), and whether a steep one fails its profile (no pitch, or a ledge that is not level).</summary>
+    private sealed record FeederRow(double Grade, int Pitches, double DeepestPitch, double ShortestLedge, bool Fault)
+    {
+        internal static FeederRow Of(IReadOnlyList<System.Numerics.Vector3> path)
+        {
+            double run = 0;
+            for (int i = 0; i + 1 < path.Count; i++) run += Math.Sqrt(Math.Pow(path[i + 1].X - path[i].X, 2) + Math.Pow(path[i + 1].Z - path[i].Z, 2));
+            double grade = Math.Abs(path[0].Y - path[^1].Y) / Math.Max(1e-6, run);
+            List<int> at = [];
+            for (int i = 0; i + 1 < path.Count; i++)
+            {
+                if (DeepDrainPassages.PitchesOf([path[i], path[i + 1]]).Any()) at.Add(i);
+            }
+
+            bool steep = grade > UndergroundNetworks.MostGrade;
+            bool level = Enumerable.Range(0, path.Count - 1).Where(i => !at.Contains(i)).All(i => Math.Abs(path[i].Y - path[i + 1].Y) < 0.01);
+            double deepest = at.Count == 0 ? 0 : at.Max(i => Math.Abs(path[i].Y - path[i + 1].Y));
+            List<int> bounds = [-1, .. at, path.Count - 1];
+            double shortest = at.Count == 0 ? double.NaN
+                : Enumerable.Range(0, bounds.Count - 1).Min(k => (bounds[k + 1] - bounds[k] - 1) * (double)UndergroundTrunkEnd.TrunkStepMetres);
+            return new FeederRow(grade, at.Count, deepest, shortest, steep && (at.Count == 0 || !level));
+        }
+    }
+
+    /// <returns>The faults: joined systems that still have a spring of their own (the drain takes their water), and steep feeders without their pitches and level ledges.</returns>
     private static int Systems(WorldMap map, UndergroundPlanner planner, DeepDrainPlan plan, string folder, int workers, int every, Action<string> log)
     {
         int faults = 0;
@@ -212,7 +237,8 @@ internal static class DeepDrainCensus
                     DeepDrainJoin? join = plan.JoinOf(system.Id);
                     double estimated = DeepDrainPlan.EstimatedFloor(map, drainage, planner.Coarseness, site.X, site.Z);
                     mine.Add(new SystemRow(system.Id, system.Style, system.Levels, system.AnchorX, system.AnchorZ, system.FloorY, estimated, system.Spring is not null,
-                        system.NetworkId, join?.Drain ?? -1, join is null ? double.NaN : system.FloorY - join.Level));
+                        system.NetworkId, join?.Drain ?? -1, join is null ? double.NaN : system.FloorY - join.Level,
+                        system.Trunks.FirstOrDefault(t => t.TrunkId.StartsWith("dd:", StringComparison.Ordinal)) is UndergroundTrunkEnd feeder ? FeederRow.Of(feeder.HalfPath) : null));
                 }
 
                 lock (gate) rows.AddRange(mine);
@@ -229,14 +255,19 @@ internal static class DeepDrainCensus
             log(FormattableString.Invariant($"  joined {joined.Count}: built floor above the drain median {Q(joined.Select(r => r.Drop), 0.5):F0} m, 10% {Q(joined.Select(r => r.Drop), 0.1):F0}, 90% {Q(joined.Select(r => r.Drop), 0.9):F0}, most {joined.Max(r => r.Drop):F0}; over {DeepDrainPlan.MostDropMetres:F0} m {joined.Count(r => r.Drop > DeepDrainPlan.MostDropMetres)}"));
             faults += joined.Count(r => r.Spring);
             log(FormattableString.Invariant($"  joined systems with a spring of their own (the drain takes their water; any is a fault): {joined.Count(r => r.Spring)}; in networks {joined.Count(r => r.Network is not null)} ({joined.Where(r => r.Network is not null).Select(r => r.Network).Distinct().Count()} networks)"));
+            List<FeederRow> fed = [.. joined.Where(r => r.Feeder is not null).Select(r => r.Feeder!)];
+            List<FeederRow> steep = [.. fed.Where(f => f.Grade > UndergroundNetworks.MostGrade)];
+            faults += fed.Count(f => f.Fault);
+            log(FormattableString.Invariant($"  feeders {fed.Count} ({joined.Count - fed.Count} joined with none); walked {fed.Count - steep.Count}, steep {steep.Count}: pitches median {Q(steep.Select(f => (double)f.Pitches), 0.5):F0}, most {(steep.Count == 0 ? 0 : steep.Max(f => f.Pitches))}; deepest pitch median {Q(steep.Select(f => f.DeepestPitch), 0.5):F1} m, most {(steep.Count == 0 ? 0 : steep.Max(f => f.DeepestPitch)):F1}, over {DeepDrainPassages.MostPitchMetres:F0} m (one-way) {steep.Count(f => f.DeepestPitch > DeepDrainPassages.MostPitchMetres + 0.01)}; shortest ledge median {Q(steep.Select(f => f.ShortestLedge), 0.5):F0} m, least {(steep.Count == 0 ? 0 : steep.Min(f => f.ShortestLedge)):F0}; profile faults {fed.Count(f => f.Fault)}"));
             var perDrain = joined.GroupBy(r => r.Drain).Select(g => g.Where(r => r.Network is not null).Select(r => r.Network).Distinct().Count() + g.Count(r => r.Network is null)).ToList();
             log(FormattableString.Invariant($"  networks or lone systems a drain joins: median {Q(perDrain.Select(p => (double)p), 0.5):F0}, most {perDrain.Max()}; drains joining only one {perDrain.Count(p => p < 2)}"));
         }
 
-        StringBuilder table = new("system\tstyle\tlevels\tx\tz\tfloor\testimated\tspring\tnetwork\tdrain\tdrop\n");
+        StringBuilder table = new("system\tstyle\tlevels\tx\tz\tfloor\testimated\tspring\tnetwork\tdrain\tdrop\tfeederGrade\tpitches\tdeepestPitch\tshortestLedge\n");
         foreach (SystemRow r in rows)
         {
-            table.AppendLine(string.Join('\t', r.Id, r.Style, r.Levels, N(r.X), N(r.Z), N(r.Floor), N(r.Estimated), r.Spring ? 1 : 0, r.Network ?? "", r.Drain, N(r.Drop)));
+            table.AppendLine(string.Join('\t', r.Id, r.Style, r.Levels, N(r.X), N(r.Z), N(r.Floor), N(r.Estimated), r.Spring ? 1 : 0, r.Network ?? "", r.Drain, N(r.Drop),
+                r.Feeder is { } f ? N(f.Grade, 3) : "", r.Feeder?.Pitches.ToString(CultureInfo.InvariantCulture) ?? "", r.Feeder is { } g ? N(g.DeepestPitch) : "", r.Feeder is { } h ? N(h.ShortestLedge) : ""));
         }
 
         File.WriteAllText(Path.Combine(folder, "systems.tsv"), table.ToString());

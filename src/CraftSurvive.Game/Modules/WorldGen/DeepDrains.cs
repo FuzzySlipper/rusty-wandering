@@ -585,8 +585,64 @@ internal static class DeepDrainPassages
 
         if (best is not { } chosen) return null;
         Vector3 end = Centre(plan, chosen.Node);
+        IReadOnlyList<Vector3> path = UndergroundNetworks.Half(chosen.Port, end, chosen.Face);
         return new UndergroundTrunkEnd($"dd:{join.Drain}:{system.Id}", $"drain:{join.Drain}", chosen.Box.Index, chosen.Face, chosen.U, UndergroundNetworks.TrunkPortHeight,
-            UndergroundNetworks.Half(chosen.Port, end, chosen.Face), Vector3.Distance(chosen.Port, end));
+            chosen.Grade > UndergroundNetworks.MostGrade ? Pitched(path) : path, Vector3.Distance(chosen.Port, end));
+    }
+
+    /// <summary>The most a feeder's pitch drops, metres: within a stamina bar's climb (about 9 m), so its ledges are the rests on the way back up.</summary>
+    internal const float MostPitchMetres = 8f;
+
+    /// <summary>The least run of a feeder's rest ledge, metres: room to land from the pitch above and stand clear of the one below.</summary>
+    internal const float LeastLedgeMetres = 6f;
+
+    /// <summary>A step whose floor falls more than this, metres, and more than its run, is one of a feeder's pitches.</summary>
+    internal const float PitchStepMetres = 1.5f;
+
+    /// <summary>
+    /// A feeder too steep to walk (#11290): its way kept, its floor made level rest ledges with a pitch between each, each pitch
+    /// one step's run (near vertical) and at most <see cref="MostPitchMetres"/> deep, the ledges evenly shared out and the first
+    /// at its port. Where the run is too short for ledges of <see cref="LeastLedgeMetres"/> between such pitches, fewer and
+    /// deeper pitches: one-way drops, as the settled design allows where another way leads back.
+    /// </summary>
+    internal static IReadOnlyList<Vector3> Pitched(IReadOnlyList<Vector3> path)
+    {
+        int steps = path.Count - 1;
+        float fall = path[0].Y - path[^1].Y;
+        int ledge = (int)MathF.Ceiling(LeastLedgeMetres / Step);
+        int pitches = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(fall) / MostPitchMetres));
+        pitches = Math.Min(pitches, Math.Max(1, (steps - ledge) / (ledge + 1)));
+        if (steps < (2 * pitches) + 1) return path;
+        // The ledges share the steps that are not pitches; the pitch after ledge j lands at the end of its share.
+        int ledgeSteps = steps - pitches;
+        Vector3[] pitched = new Vector3[path.Count];
+        float y = path[0].Y, drop = fall / pitches;
+        int next = 1, made = 0;
+        int ledgeEnd = (ledgeSteps * next) / (pitches + 1);
+        for (int i = 0; i <= steps; i++)
+        {
+            if (i > 0 && made < pitches && i == ledgeEnd + made + 1)
+            {
+                y -= drop;
+                made++;
+                next++;
+                ledgeEnd = (ledgeSteps * next) / (pitches + 1);
+            }
+
+            pitched[i] = path[i] with { Y = i == steps ? path[^1].Y : y };
+        }
+
+        return pitched;
+    }
+
+    /// <summary>A feeder's pitches (#11290): each one's top (the ledge's lip) and how far it falls, none on a walked feeder.</summary>
+    internal static IEnumerable<(Vector3 Lip, float Drop)> PitchesOf(IReadOnlyList<Vector3> path)
+    {
+        for (int i = 0; i + 1 < path.Count; i++)
+        {
+            float drop = path[i].Y - path[i + 1].Y, run = MathF.Sqrt(((path[i + 1].X - path[i].X) * (path[i + 1].X - path[i].X)) + ((path[i + 1].Z - path[i].Z) * (path[i + 1].Z - path[i].Z)));
+            if (MathF.Abs(drop) > PitchStepMetres && MathF.Abs(drop) > run) yield return (path[i], drop);
+        }
     }
 
     /// <summary>A feeder's port on a box's face toward a point: the face the way is longest along, as near the point as the margins allow.</summary>

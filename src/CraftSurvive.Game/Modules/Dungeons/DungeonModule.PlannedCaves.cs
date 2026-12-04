@@ -165,6 +165,12 @@ internal sealed partial class DungeonModule
             .OrderBy(h => h.Boxes.Min(b => DistanceIn(b, feet))).ThenBy(h => h.Id, StringComparer.Ordinal).FirstOrDefault()?.Id;
     }
 
+    /// <summary>How far about the player the drains readout looks (#11290), metres.</summary>
+    private const double DrainsReadoutMetres = 2_000;
+
+    /// <summary>How far from its rising a resurgence's map mark may stand, metres (its grotto's mouth, or back from the water).</summary>
+    private const double DrainsMarkMetres = 40;
+
     // The walk through a planned system (#11219): its way is laid by PlanWay, not by EnsureWay's tendril-and-main-route.
     private bool plannedWay;
 
@@ -172,14 +178,9 @@ internal sealed partial class DungeonModule
     /// Assisted, for the walk (#11219): "status" reports the planned systems; "goto M" stands the player outside mouth M of the
     /// first planned system (teleporting to its region first when it is not held yet, so it is built); "way A B" lays the way
     /// from mouth A to mouth B through the system's boxes (each box's own walkable routes between its ports, across the seams
-    /// and down the shafts between), which craft.cave.steer then follows on held input.
+    /// and down the shafts between), which craft.cave.steer then follows on held input. "drains" lists the deep drains near
+    /// the player (#11290); "feeders" the held systems' feeders down to them, with each pitch's lip and drop.
     /// </summary>
-    /// <summary>How far about the player the drains readout looks (#11290), metres.</summary>
-    private const double DrainsReadoutMetres = 2_000;
-
-    /// <summary>How far from its rising a resurgence's map mark may stand, metres (its grotto's mouth, or back from the water).</summary>
-    private const double DrainsMarkMetres = 40;
-
     internal string Plan(string command)
     {
         // One argument (live-debug splits on spaces): status, goto:M, way:A:B.
@@ -202,6 +203,20 @@ internal sealed partial class DungeonModule
                     : string.Create(CultureInfo.InvariantCulture, $"drain {d.Id} ({d.Kind}) resurgence unseen at {d.OutletX:F0},{d.OutletZ:F0}"));
             int carried = Underground.DrainStretchesNearIfBuilt(at.X, at.Z, DrainsReadoutMetres).Count();
             return $"drains near: {string.Join("; ", near.DefaultIfEmpty("none"))}; stretches carried within {DrainsReadoutMetres:F0} m: {carried}";
+        }
+
+        // feeders: each held system's feeder to its drain (#11290), its port, its end, and its pitches (lip and drop) when steep.
+        if (words[0] == "feeders")
+        {
+            IEnumerable<string> feeders = plannedHeld.Values.Where(h => h.System is not null).OrderBy(h => h.Id, StringComparer.Ordinal)
+                .SelectMany(h => h.System!.Trunks.Where(t => t.TrunkId.StartsWith("dd:", StringComparison.Ordinal)).Select(t =>
+                {
+                    List<(Vector3 Lip, float Drop)> pitches = [.. DeepDrainPassages.PitchesOf(t.HalfPath)];
+                    string listed = string.Join(" ", pitches.Select(p => string.Create(CultureInfo.InvariantCulture, $"{p.Lip.X:F0},{p.Lip.Y:F1},{p.Lip.Z:F0}/{p.Drop:F1}")));
+                    return string.Create(CultureInfo.InvariantCulture,
+                        $"{t.TrunkId} from {t.HalfPath[0].X:F0},{t.HalfPath[0].Y:F1},{t.HalfPath[0].Z:F0} to {t.HalfPath[^1].X:F0},{t.HalfPath[^1].Y:F1},{t.HalfPath[^1].Z:F0} pitches={pitches.Count} {listed}");
+                }));
+            return $"feeders: {string.Join("; ", feeders.DefaultIfEmpty("none held"))}";
         }
 
         // site:ug:fine:X:Z:N moves the player to any system's anchor, so it is held and its mouths and boxes can be gone to (#11381).
