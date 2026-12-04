@@ -339,8 +339,10 @@ internal sealed class DungeonOvergrowth : IDisposable
             Shader = sway is Sway moves
                 ? new MaterialShader(SwayShader, new Vector4(texels, look.FacetStrength, look.FacetSteps, look.FacetCoherence),
                     new Vector4(look.CalmFrom, look.CalmFull, look.CalmMip, look.Calm), new Vector4(moves.Draft, moves.Reach, moves.Lift, MossStrength),
-                    new Vector4(StainDepth, SideShare, LowestFacing, PlayerConstants.StandingEyeHeight), texture, default(RenderResourceReference),
-                    moves.Draft + (moves.Reach * (1f + MathF.Abs(moves.Lift))))
+                    new Vector4(StainDepth, SideShare, LowestFacing, PlayerConstants.StandingEyeHeight), texture, default(RenderResourceReference))
+                {
+                    DisplacementBound = moves.Draft + (moves.Reach * (1f + MathF.Abs(moves.Lift))),
+                }
                 : new MaterialShader(runs ? TrickleShader : shader, new Vector4(texels, look.FacetStrength, look.FacetSteps, look.FacetCoherence),
                     new Vector4(look.CalmFrom, look.CalmFull, look.CalmMip, look.Calm),
                     runs ? new Vector4(TrickleSpeed, TrickleCover, TrickleLanes, MossStrength) : new Vector4(0f, 0f, 0f, MossStrength),
