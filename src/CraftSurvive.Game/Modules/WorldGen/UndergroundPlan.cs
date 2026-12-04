@@ -10,11 +10,13 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// <param name="RiversWithin">The walked drainage's river nodes within a radius of a world point; null where the world has no drainage network.</param>
 /// <param name="RunningWaterNear">Where a reach's water runs nearest a world point (<see cref="MapDrainage.RunningWaterNear"/>): the nearest point of its shaped channel, or its rising where its stream has sunk there; null with no network.</param>
 /// <param name="Sinks">Every sink of the drainage's streams, in the drainage's order, each where its water gives out (<see cref="MapDrainage.SinkAt"/>); null with no network.</param>
+/// <param name="Drainage">The walked drainage itself, which the limestone's deep drains are worked out over (#11290); null with no network.</param>
 internal sealed record UndergroundWater(
     Func<double, double, double> SurfaceAt,
     Func<double, double, double, IEnumerable<RiverNode>>? RiversWithin,
     Func<int, double, double, RiverChannelPoint?>? RunningWaterNear,
-    Func<IReadOnlyList<RiverChannelPoint>>? Sinks);
+    Func<IReadOnlyList<RiverChannelPoint>>? Sinks,
+    Func<MapDrainage>? Drainage = null);
 
 /// <summary>
 /// A point on a walked river's shaped centreline (#11330): where, its surface and half width, the unit way downstream, its
@@ -56,6 +58,12 @@ internal sealed record UndergroundSpring(double X, double Y, double Z, Undergrou
     /// river, or downhill from a spring on low ground. A look, drawn over the ground; empty where it runs nowhere.
     /// </summary>
     internal IReadOnlyList<(double X, double Z)> Runnel { get; init; } = [];
+
+    /// <summary>
+    /// How many times an ordinary spring's size it is (#11290): its grotto's section and the slope it needs, its rise pool and
+    /// its bed. A deep drain's resurgence is larger by its flow; a system's own spring is 1.
+    /// </summary>
+    internal float Scale { get; init; } = 1f;
 }
 
 /// <summary>
@@ -434,6 +442,9 @@ internal sealed record UndergroundSystem(
     /// <summary>The network the system joined (#11260), or null for a system on its own.</summary>
     internal string? NetworkId { get; init; }
 
+    /// <summary>The deep drain the system joined (#11290), or -1: its water goes down to it, by its feeder where it has one.</summary>
+    internal int Drain { get; init; } = -1;
+
     /// <summary>The trunks joining the system to others in its network (#11260): one end each.</summary>
     internal IReadOnlyList<UndergroundTrunkEnd> Trunks { get; init; } = [];
 
@@ -722,9 +733,15 @@ internal static class UndergroundPlan
     /// at the water's height, and the runnel its water takes to the river (or downhill, for a spring with no mapped stream). A
     /// walk-in resurgence keeps its own passage and has only the runnel.
     /// </summary>
-    internal static UndergroundSystem WithSpringLook(UndergroundSystem system, Func<double, double, double> ground, UndergroundWater? water)
+    internal static UndergroundSystem WithSpringLook(UndergroundSystem system, Func<double, double, double> ground, UndergroundWater? water) =>
+        system.Spring is UndergroundSpring spring ? system with { Spring = SpringLook(spring, system.Seed, ground, water) } : system;
+
+    /// <summary>
+    /// A spring with its look on the ground (#11352): its grotto, where the slope behind it rises high enough for one of its
+    /// size, and its runnel. Shared by a system's spring and a deep drain's resurgence (#11290).
+    /// </summary>
+    internal static UndergroundSpring SpringLook(UndergroundSpring spring, ulong seed, Func<double, double, double> ground, UndergroundWater? water)
     {
-        if (system.Spring is not UndergroundSpring spring) return system;
         // Away from the water: across from the river's channel for a spring on its bank, else up the slope.
         (double ax, double az) = UpSlope(ground, spring.X, spring.Z);
         RiverChannelPoint? channel = spring.Reach >= 0 ? water?.RunningWaterNear?.Invoke(spring.Reach, spring.X, spring.Z) : null;
@@ -740,9 +757,9 @@ internal static class UndergroundPlan
             for (double t = 0; t <= GrottoSearchMetres && grotto is null; t += GrottoStepMetres)
             {
                 double fx = spring.X + (ax * t), fz = spring.Z + (az * t);
-                if (ground(fx, fz) < spring.Y + GrottoOpenRise) continue;
-                if (ground(fx + (ax * GrottoCoverIn), fz + (az * GrottoCoverIn)) < spring.Y + GrottoCoverRise) break;
-                float length = GrottoLeastMetres + ((float)Unit(system.Seed, 0x5981_0001UL) * (GrottoMostMetres - GrottoLeastMetres));
+                if (ground(fx, fz) < spring.Y + (GrottoOpenRise * spring.Scale)) continue;
+                if (ground(fx + (ax * GrottoCoverIn * spring.Scale), fz + (az * GrottoCoverIn * spring.Scale)) < spring.Y + (GrottoCoverRise * spring.Scale)) break;
+                float length = (GrottoLeastMetres + ((float)Unit(seed, 0x5981_0001UL) * (GrottoMostMetres - GrottoLeastMetres))) * spring.Scale;
                 grotto = new UndergroundGrotto(Math.Round(fx, 1), Math.Round(fz, 1), Math.Round(ax, 4), Math.Round(az, 4), MathF.Round(length, 1), (float)spring.Y);
             }
         }
@@ -760,7 +777,29 @@ internal static class UndergroundPlan
             runnel.AddRange(DownhillRunnel(ground, spring.X, spring.Z, water));
         }
 
-        return system with { Spring = spring with { Grotto = grotto, Runnel = runnel.Count > 1 ? runnel : [] } };
+        return spring with { Grotto = grotto, Runnel = runnel.Count > 1 ? runnel : [] };
+    }
+
+    /// <summary>
+    /// A spring on a river's bank (#11330): across the channel from its centreline on the side toward a point, on the first dry
+    /// ground past the channel (a wide water, a lake's arm or a confluence, may stand over the bank); null where none is dry
+    /// within <see cref="SpringBankSearchMetres"/>.
+    /// </summary>
+    internal static UndergroundSpring? BankSpring(WorldMap continent, Func<double, double, double> ground, UndergroundWater water, RiverChannelPoint channel,
+        double towardX, double towardZ, UndergroundSpringKind kind)
+    {
+        double acrossX = -channel.DownZ, acrossZ = channel.DownX;
+        double side = ((towardX - channel.X) * acrossX) + ((towardZ - channel.Z) * acrossZ) >= 0 ? 1 : -1;
+        for (double off = channel.HalfWidth + SpringBankMetres; off <= channel.HalfWidth + SpringBankSearchMetres; off += SpringBankMetres)
+        {
+            double bankX = channel.X + (acrossX * side * off), bankZ = channel.Z + (acrossZ * side * off);
+            if (continent.Contains(bankX, bankZ) && water.SurfaceAt(bankX, bankZ) <= ground(bankX, bankZ) + SpringDryMetres)
+            {
+                return new UndergroundSpring(Math.Round(bankX, 1), Math.Round(channel.Surface, 1), Math.Round(bankZ, 1), kind, channel.Reach, -1);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -844,17 +883,17 @@ internal static class UndergroundPlan
     private const int FloorAtMostPerBiome = 6;
 
     // Base level: the lowest ground the system's water reaches, searched on rings about the anchor.
-    private static readonly double[] BaseProbeRadii = [192.0, 384.0, 640.0, 960.0, 1_400.0];
-    private const int BaseProbeDirections = 12;
+    internal static readonly double[] BaseProbeRadii = [192.0, 384.0, 640.0, 960.0, 1_400.0];
+    internal const int BaseProbeDirections = 12;
     /// <summary>A farther base level must stand lower by this much for each metre of the way to it: the slope a stream falls.</summary>
-    private const double BaseFallPerMetre = 0.01;
+    internal const double BaseFallPerMetre = 0.01;
     /// <summary>The base level (the stream) runs this far up the lowest level's box.</summary>
-    private const float BaseLevelShareOfBox = 0.3f;
+    internal const float BaseLevelShareOfBox = 0.3f;
 
     // Burial and the box lattice.
-    private const float BoxCoverMetres = 12f;
+    internal const float BoxCoverMetres = 12f;
     private const float FaceCoverMetres = 4f;
-    private const float MinimumBoxFloorY = -GenerationConstants.TerrainDepth + 6f;
+    internal const float MinimumBoxFloorY = -GenerationConstants.TerrainDepth + 6f;
     private const float FootprintInsetMetres = 2f;
     private const int MaxRunAlongAxis = 4;
     private const int MaxRunUpperLevels = 2;
@@ -889,7 +928,7 @@ internal static class UndergroundPlan
     /// <summary>How far outside a river's channel its bank's spring rises (#11330), in metres.</summary>
     private const double SpringBankMetres = 3;
     /// <summary>How far past the channel a bank's spring looks for dry ground, and how much water over the ground still counts as dry.</summary>
-    private const double SpringBankSearchMetres = 60, SpringDryMetres = 0.3;
+    internal const double SpringBankSearchMetres = 60, SpringDryMetres = 0.3;
     /// <summary>The steepest a side mouth's passage climbs from its port to the ground (#11330): a trunk's grade, walked both ways.</summary>
     private const float SideMouthGrade = 0.25f;
     /// <summary>How high over the ground a mouth's passage starts: where <see cref="PlannedCaves"/> lays its centre line.</summary>
@@ -1881,17 +1920,7 @@ internal static class UndergroundPlan
             {
                 // Where the base level's river has itself sunk, this is its rising downstream: the water comes back there.
                 // Across the channel from its centreline, on the side the system lies.
-                double acrossX = -channel.DownZ, acrossZ = channel.DownX;
-                double side = ((site.X - channel.X) * acrossX) + ((site.Z - channel.Z) * acrossZ) >= 0 ? 1 : -1;
-                // On the first dry ground past the channel: a wide water (a lake's arm, a confluence) may stand over the bank.
-                for (double off = channel.HalfWidth + SpringBankMetres; off <= channel.HalfWidth + SpringBankSearchMetres && spring is null; off += SpringBankMetres)
-                {
-                    double bankX = channel.X + (acrossX * side * off), bankZ = channel.Z + (acrossZ * side * off);
-                    if (continent.Contains(bankX, bankZ) && water.SurfaceAt(bankX, bankZ) <= ground(bankX, bankZ) + SpringDryMetres)
-                    {
-                        spring = new UndergroundSpring(Math.Round(bankX, 1), Math.Round(channel.Surface, 1), Math.Round(bankZ, 1), springKind, channel.Reach, -1);
-                    }
-                }
+                spring = BankSpring(continent, ground, water, channel, site.X, site.Z, springKind);
             }
             else if (!baseStanding && baseReach < 0)
             {
@@ -2222,11 +2251,57 @@ internal sealed class UndergroundPlanner
         ground = groundAt ?? ((x, z) => continent.Broad(x, z).Elevation);
         bound = FrontierBound.For(continent);
         canyons = canyonsAt is null ? null : new Lazy<MapCanyons>(canyonsAt, LazyThreadSafetyMode.ExecutionAndPublication);
+        drainPlan = new Lazy<DeepDrainPlan?>(() => water?.Value.Drainage is Func<MapDrainage> drainage
+            ? DeepDrainPlan.Build(continent, drainage(), AllSites(), Coarseness, DeepDrainRecipe.Default)
+            : null, LazyThreadSafetyMode.ExecutionAndPublication);
         gates = canyons is null ? null : new Lazy<IReadOnlyList<CanyonGate>>(() => CanyonGates.Of(canyons.Value), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     /// <summary>The canyons' gate points (#11249); empty where the world has no canyons.</summary>
     internal IReadOnlyList<CanyonGate> Gates => gates?.Value ?? [];
+
+    /// <summary>
+    /// The world's deep drains (#11290), decided once for the whole world on first asking from the drainage and every tile's
+    /// skeleton (a few seconds); null where the plan reads no drainage.
+    /// </summary>
+    internal DeepDrainPlan? Drains => drainPlan.Value;
+
+    /// <summary>The world's deep drains if already decided, never deciding them (the update's readers); else null.</summary>
+    internal DeepDrainPlan? DrainsIfBuilt => drainPlan.IsValueCreated ? drainPlan.Value : null;
+
+    private readonly Lazy<DeepDrainPlan?> drainPlan;
+
+    /// <summary>A deep drain's resurgence (#11290) with its look, made once on first asking; null where it rises unseen.</summary>
+    internal UndergroundSpring? Resurgence(int drain) =>
+        resurgences.GetOrAdd(drain, d => new Lazy<UndergroundSpring?>(() => Drains is DeepDrainPlan plan && water is not null
+            ? DeepDrainResurgence.Of(plan, plan.Drains[d], continent, ground, water.Value)
+            : null, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<UndergroundSpring?>> resurgences = new();
+
+    /// <summary>The deep drains' resurgences whose outlet lies within a square's reach of a point, by drain, in the drains' order.</summary>
+    /// <param name="ifBuilt">Only those already made, never making the plan or a resurgence (the update's readers).</param>
+    internal IEnumerable<(int Drain, UndergroundSpring Spring)> ResurgencesNear(double x, double z, double radius, bool ifBuilt = false)
+    {
+        if (ifBuilt && !drainPlan.IsValueCreated) yield break;
+        if (Drains is not DeepDrainPlan plan) yield break;
+        double reach = radius + DeepDrainResurgence.ReachMetres;
+        foreach (DeepDrain drain in plan.Drains)
+        {
+            if (Math.Abs(drain.OutletX - x) > reach || Math.Abs(drain.OutletZ - z) > reach) continue;
+            if (ifBuilt && !(resurgences.TryGetValue(drain.Id, out Lazy<UndergroundSpring?>? made) && made.IsValueCreated)) continue;
+            if (Resurgence(drain.Id) is UndergroundSpring spring) yield return (drain.Id, spring);
+        }
+    }
+
+    /// <summary>Every site of the world's skeletons, tile by tile over the continent.</summary>
+    internal IEnumerable<UndergroundSite> AllSites()
+    {
+        int half = (int)Math.Ceiling((continent.Radius - (MapRegions.TileSpacing * 0.5)) / MapRegions.TileSpacing), side = (half * 2) + 1;
+        UndergroundSkeleton[] all = new UndergroundSkeleton[side * side];
+        Parallel.For(0, all.Length, i => all[i] = Skeleton((i % side) - half, (i / side) - half));
+        return all.SelectMany(s => s.Sites);
+    }
 
     /// <summary>The continent's canyons (#11249), which systems meet; null where the world has none.</summary>
     private readonly Lazy<MapCanyons>? canyons;
@@ -2387,8 +2462,20 @@ internal sealed class UndergroundPlanner
     /// </summary>
     internal UndergroundSystem? SystemAt(UndergroundSite site) =>
         networked.GetOrAdd(site.Id, _ => new Lazy<UndergroundSystem?>(() => GatedAt(site) is UndergroundSystem system
-            ? UndergroundPlan.WithSpringLook(UndergroundPlan.WithOpening(UndergroundPlan.WithDolines(Network(site.TileX, site.TileZ).Apply(system), ground, canyons?.Value),
+            ? UndergroundPlan.WithSpringLook(UndergroundPlan.WithOpening(UndergroundPlan.WithDolines(WithDrain(Network(site.TileX, site.TileZ).Apply(system)), ground, canyons?.Value),
                 ground, canyons?.Value, water?.Value), ground, water?.Value) : null)).Value;
+
+    /// <summary>
+    /// A system with its deep drain (#11290): where its site joined one, the feeder from its lowest level down to the drain, its
+    /// drain's id, and no spring of its own; unchanged where it joined none.
+    /// </summary>
+    private UndergroundSystem WithDrain(UndergroundSystem system)
+    {
+        if (Drains is not DeepDrainPlan plan || plan.JoinOf(system.Id) is not DeepDrainJoin join) return system;
+        // The drain takes its water (Patch, 2026-12-04): its resurgence is the one spring, so the system has none of its own.
+        UndergroundSystem fed = system with { Drain = join.Drain, Spring = null };
+        return DeepDrainPassages.Feeder(plan, join, system) is UndergroundTrunkEnd feeder ? fed with { Trunks = [.. system.Trunks, feeder] } : fed;
+    }
 
     /// <summary>A site's system cut back against its neighbours only (no gates, no network): the cheapest whole system (#11260).</summary>
     internal UndergroundSystem? CutSystemAt(UndergroundSite site) => Build(site).System;

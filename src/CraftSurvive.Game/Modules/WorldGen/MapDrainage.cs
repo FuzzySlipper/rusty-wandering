@@ -312,6 +312,9 @@ internal sealed class MapDrainage
 
     /// <summary>The drainage's filled ground height at a lattice node (metres).</summary>
     internal float ElevationAt(int node) => elevation[node];
+
+    /// <summary>The lattice's ground at a world point (#11290), between its nodes: the drainage's own walked-ground estimate.</summary>
+    internal double GroundAt(double x, double z) => Grid.Bilinear(elevation, x, z);
     internal int ReachCount => paths.Count;
 
     /// <summary>How far the network's ground stands above the relief it was eroded from at a lattice node (metres).</summary>

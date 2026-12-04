@@ -55,7 +55,7 @@ internal static class TowerExport
                 bool toNetwork = way is not null && plan.Planner.Site(way.SystemId) is UndergroundSite target && plan.Planner.SystemAt(target)?.NetworkId is not null;
                 row["underway"] = way is null ? null : new JsonObject
                 {
-                    ["system"] = way.SystemId, ["box"] = way.BoxIndex, ["face"] = way.Face.ToString(), ["toNetwork"] = toNetwork,
+                    ["system"] = way.SystemId, ["box"] = way.BoxIndex, ["face"] = way.Face.ToString(), ["toNetwork"] = toNetwork, ["drain"] = way.Drain,
                     ["lengthMetres"] = way.LengthMetres,
                     ["start"] = new JsonArray(Math.Round(way.Start.X), Math.Round(way.Start.Y), Math.Round(way.Start.Z)),
                     ["exit"] = new JsonArray(Math.Round(way.Exit.X), Math.Round(way.Exit.Y), Math.Round(way.Exit.Z)),
@@ -65,9 +65,12 @@ internal static class TowerExport
                 };
                 log(way is null
                     ? $"  {tower.Id} underway: none within {TowerUnderways.ReachMetres / 1000:F0} km under cover ({underwayMs:F0} ms)"
-                    : string.Create(CultureInfo.InvariantCulture, $"  {tower.Id} underway: {way.LengthMetres / 1000:F1} km to {way.SystemId} box {way.BoxIndex} ({(toNetwork ? "networked" : "on its own")}), from {way.Start.Y:F0} m to {way.Port.Y:F0} m ({underwayMs:F0} ms)"));
-                // Its target asked first of a fresh plan, before the underway itself (R11260-2): it still has the underway's port.
-                if (way is not null && fresh is not null)
+                    : way.Drain >= 0
+                        ? string.Create(CultureInfo.InvariantCulture, $"  {tower.Id} underway: {way.LengthMetres / 1000:F1} km to deep drain {way.Drain} (no system met), from {way.Start.Y:F0} m to {way.Port.Y:F0} m ({underwayMs:F0} ms)")
+                        : string.Create(CultureInfo.InvariantCulture, $"  {tower.Id} underway: {way.LengthMetres / 1000:F1} km to {way.SystemId} box {way.BoxIndex} ({(toNetwork ? "networked" : "on its own")}), from {way.Start.Y:F0} m to {way.Port.Y:F0} m ({underwayMs:F0} ms)"));
+                // Its target asked first of a fresh plan, before the underway itself (R11260-2): it still has the underway's port. A
+                // drain (#11290) is the world's plan, the same however asked, and has no port.
+                if (way is { Drain: < 0 } && fresh is not null)
                 {
                     long askedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                     PlannedUnderground.Placed? targetFirst = fresh().System(way.SystemId);

@@ -85,16 +85,21 @@ internal sealed class SpringRunnels : IDisposable
         standing.Clear();
         if (Shown)
         {
-            foreach (UndergroundSystem system in plan().SystemsNearIfBuilt(player.X, player.Z, DrawnMetres))
+            PlannedUnderground underground = plan();
+            // The systems' springs, then the deep drains' resurgences (#11290).
+            IEnumerable<(string Id, UndergroundSpring? Spring)> near = underground.SystemsNearIfBuilt(player.X, player.Z, DrawnMetres)
+                .Select(system => (system.Id, system.Spring))
+                .Concat(underground.ResurgencesNearIfBuilt(player.X, player.Z, DrawnMetres).Select(r => (r.Id, (UndergroundSpring?)r.Spring)));
+            foreach ((string id, UndergroundSpring? found) in near)
             {
                 // A spring with no grotto has its rise pool whether or not its water runs anywhere (R11352-2).
-                if (system.Spring is not UndergroundSpring spring || (spring.Runnel.Count < 2 && spring.Grotto is not null)) continue;
+                if (found is not UndergroundSpring spring || (spring.Runnel.Count < 2 && spring.Grotto is not null)) continue;
                 if (Math.Max(Math.Abs(spring.X - player.X), Math.Abs(spring.Z - player.Z)) > DrawnMetres) continue;
-                keep.Add(system.Id);
-                if (!cache.TryGetValue(system.Id, out Built? built))
+                keep.Add(id);
+                if (!cache.TryGetValue(id, out Built? built))
                 {
-                    if (Build(system.Id, spring) is not Built made) continue;
-                    cache[system.Id] = built = made;
+                    if (Build(id, spring) is not Built made) continue;
+                    cache[id] = built = made;
                 }
 
                 standing.Add(built);
@@ -167,7 +172,7 @@ internal sealed class SpringRunnels : IDisposable
             Vector2 along = Vector2.Normalize(new Vector2((float)(nx - px), (float)(nz - pz)) + new Vector2(1e-5f, 0f));
             Vector2 across = new(-along.Y, along.X);
             double t = i * SectionMetres;
-            float width = RiseWidth + ((MouthWidth - RiseWidth) * (float)(t / Math.Max(1, length)));
+            float width = (RiseWidth + ((MouthWidth - RiseWidth) * (float)(t / Math.Max(1, length)))) * spring.Scale;
             float fall = (float)Math.Clamp(-(ny - py) / (2 * SectionMetres), 0, 1);
             Vector2 current = along * (FlatRun + ((SteepRun - FlatRun) * fall));
             float alpha = (float)Math.Clamp(Math.Min(t, length - t) / FadeMetres, 0, 1);
@@ -201,7 +206,7 @@ internal sealed class SpringRunnels : IDisposable
             for (int k = 0; k < PoolSides; k++)
             {
                 double angle = k * Math.Tau / PoolSides;
-                double px = spring.X + (Math.Cos(angle) * PoolRadius), pz = spring.Z + (Math.Sin(angle) * PoolRadius);
+                double px = spring.X + (Math.Cos(angle) * PoolRadius * spring.Scale), pz = spring.Z + (Math.Sin(angle) * PoolRadius * spring.Scale);
                 positions.Add(new Vector3((float)(px - anchor.X), (float)(Math.Max(poolY, groundTop(px, pz) - 0.3) + Lift - anchor.Y), (float)(pz - anchor.Z)));
                 normals.Add(Vector3.UnitY);
                 // The water wells out from the middle: its current runs outward, slowly.

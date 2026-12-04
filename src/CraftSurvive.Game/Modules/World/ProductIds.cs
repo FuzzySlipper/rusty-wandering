@@ -252,6 +252,11 @@ internal static class ProductIds
 
     internal const ulong SpringRunnelLimit = 0x100UL;
 
+    /// <summary>The deep drains' streamway films near the player (#11290), one per carved stretch, at most <see cref="DrainStreamwayLimit"/>.</summary>
+    internal const ulong DrainStreamwayBase = 0xA_8500UL;
+
+    internal const ulong DrainStreamwayLimit = 0x100UL;
+
     /// <summary>The overgrown places' ivy blankets (#10044), one per piece standing, at most <see cref="PlaceMeshLimit"/>.</summary>
     internal const ulong PlaceBlanketBase = 0x9_C000UL;
 

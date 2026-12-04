@@ -609,6 +609,23 @@ export interface UndergroundSystemSummary {
   big: Array<[number, number, number]>; // x, z, kind
   net?: string | null; // the network it joined (#11260)
   tr?: Array<[number, number, number, number]>; // each trunk end: port x, z to the trunk's middle x, z (#11260)
+  dr?: number | null; // the deep drain it joined (#11290)
+}
+
+/** The deep drains under the limestone (#11290), as the underground export's summary has them. */
+export interface UndergroundDrains {
+  stretches: Array<[number, number, number, number, number, number]>; // x0, z0, x1, z1, drain, 1 where a sump on the lattice
+  drains: Array<{
+    id: number;
+    x: number;
+    z: number;
+    kind: string; // where it comes out: River, Lake, Sea or Contact
+    flow: number; // cubic metres a second
+    joins: number;
+    km: number; // carved length
+    cover: number; // the most rock over it, metres
+    rs: [number, number, number, number] | null; // its resurgence: x, z, 1 from a grotto, size against a spring's; null where it rises unseen
+  }>;
 }
 
 export interface UndergroundRoom {

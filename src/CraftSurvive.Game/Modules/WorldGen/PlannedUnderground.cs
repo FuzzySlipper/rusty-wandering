@@ -77,12 +77,14 @@ internal sealed class PlannedUnderground
             ? (true, known.Value.Item1) : (false, null);
 
     /// <summary>
-    /// Starts every tower's underway planning in the background, once (the walking session, as a world starts): each takes a few
-    /// seconds, and what asks for one first waits only for what is left of it.
+    /// Starts the deep drains' plan and every tower's underway planning in the background, once (the walking session, as a world
+    /// starts): each takes a few seconds, and what asks for one first waits only for what is left of it.
     /// </summary>
     internal void PlanUnderwaysAhead()
     {
         if (Interlocked.Exchange(ref underwaysAhead, 1) != 0) return;
+        // The world's deep drains (#11290): a few seconds, which every system reads, and an underway that meets no system.
+        _ = Task.Run(() => planner.Drains);
         _ = Task.Run(() =>
         {
             foreach (PlacedTower tower in Towers)
@@ -93,6 +95,52 @@ internal sealed class PlannedUnderground
     }
 
     private int underwaysAhead;
+
+    /// <summary>A drain's stretch from a carved node to the next (#11290), carried by its own placement; null where it is a sump.</summary>
+    private CavePlacement? DrainCarrier(DeepDrainPlan drains, int node) =>
+        drainCarriers.GetOrAdd(node, n => new Lazy<CavePlacement?>(() =>
+        {
+            IReadOnlyList<CaveTendril> tendrils = DeepDrainPassages.Stretch(drains, n, ground, map.Configuration.Contract.GeographyNoiseSeed);
+            return tendrils.Count == 0 ? null
+                : CavePlacement.ForCarrier(DeepDrainPassages.KeyBase + drains.At(n)!.Value.Drain, n, drains.Grid.X(n), drains.Grid.Z(n), tendrils);
+        })).Value;
+
+    private readonly ConcurrentDictionary<int, Lazy<CavePlacement?>> drainCarriers = new();
+
+    /// <summary>
+    /// The deep drains' stretches near a point already carried for the ground about them (#11290), each by its node with its
+    /// drain's flow and its passage's pieces, never building one (the update's readers).
+    /// </summary>
+    internal IEnumerable<(int Node, float Flow, IReadOnlyList<CaveTendril> Tendrils)> DrainStretchesNearIfBuilt(double x, double z, double radius)
+    {
+        if (planner.DrainsIfBuilt is not DeepDrainPlan drains) yield break;
+        foreach (int node in drains.CarvedNear(x - radius, z - radius, x + radius, z + radius))
+        {
+            if (drainCarriers.TryGetValue(node, out Lazy<CavePlacement?>? made) && made.IsValueCreated && made.Value is CavePlacement carrier
+                && drains.At(node) is DeepDrainPlan.CarvedNode at)
+            {
+                yield return (node, drains.Drains[at.Drain].Flow, carrier.Tendrils);
+            }
+        }
+    }
+
+    /// <summary>A deep drain's resurgence's grotto (#11290), carried by a placement of its own; null where it has none.</summary>
+    private CavePlacement? ResurgenceCarrier(int drain, UndergroundSpring spring) =>
+        resurgenceCarriers.GetOrAdd(drain, d => new Lazy<CavePlacement?>(() =>
+            PlannedCaves.GrottoTendril(spring, CavePlacement.Mix(map.Configuration.Contract.GeographyNoiseSeed ^ ResurgenceSalt ^ (ulong)d)) is CaveTendril tendril
+                ? CavePlacement.ForCarrier(DeepDrainPassages.KeyBase + d, ResurgenceKeyZ, spring.Grotto!.FaceX, spring.Grotto.FaceZ, [tendril])
+                : null)).Value;
+
+    private readonly ConcurrentDictionary<int, Lazy<CavePlacement?>> resurgenceCarriers = new();
+
+    /// <summary>A resurgence's carrier's key beside its drain's stretches, which go by their nodes (never negative).</summary>
+    private const long ResurgenceKeyZ = -1;
+
+    private const ulong ResurgenceSalt = 0x6B1E_93D2_0A7C_45F1UL;
+
+    /// <summary>The deep drains' resurgences near a point already made by the ground about them (#11290), each by its spring id.</summary>
+    internal IEnumerable<(string Id, UndergroundSpring Spring)> ResurgencesNearIfBuilt(double x, double z, double radius) =>
+        planner.ResurgencesNear(x, z, radius, ifBuilt: true).Select(r => (DeepDrainPlan.IdOf(r.Drain), r.Spring));
 
     /// <summary>The underway carrier's tier key: no tower has this many tiers.</summary>
     private const int UnderwayCarrierTier = 4_095;
@@ -157,8 +205,9 @@ internal sealed class PlannedUnderground
         double px = x + 0.5, pz = z + 0.5;
         foreach (UndergroundSpring spring in KarstAt(x, z).Springs)
         {
-            // A spring with no grotto wells up in a small pool at its rising, on the same bed.
-            if (spring.Grotto is null && ((px - spring.X) * (px - spring.X)) + ((pz - spring.Z) * (pz - spring.Z)) <= SpringPoolRadius * SpringPoolRadius) return true;
+            // A spring with no grotto wells up in a small pool at its rising, on the same bed; a resurgence's is larger (#11290).
+            double pool = SpringPoolRadius * spring.Scale, half = SpringBedHalfWidth * spring.Scale;
+            if (spring.Grotto is null && ((px - spring.X) * (px - spring.X)) + ((pz - spring.Z) * (pz - spring.Z)) <= pool * pool) return true;
             // From the spring on: over its grotto the hill is untouched.
             for (int i = spring.Grotto is null ? 0 : 1; i + 1 < spring.Runnel.Count; i++)
             {
@@ -167,7 +216,7 @@ internal sealed class PlannedUnderground
                 double dx = bx - ax, dz = bz - az, length2 = (dx * dx) + (dz * dz);
                 double t = length2 < 1e-9 ? 0 : Math.Clamp((((px - ax) * dx) + ((pz - az) * dz)) / length2, 0, 1);
                 double ex = px - (ax + (dx * t)), ez = pz - (az + (dz * t));
-                if ((ex * ex) + (ez * ez) <= SpringBedHalfWidth * SpringBedHalfWidth) return true;
+                if ((ex * ex) + (ez * ez) <= half * half) return true;
             }
         }
 
@@ -214,6 +263,12 @@ internal sealed class PlannedUnderground
             {
                 if (box.Opening is UndergroundOpening o && Reaches(o.X, o.Z, o.Radius * (1 + UndergroundOpening.Wander))) openings.Add(o);
             }
+        }
+
+        // The deep drains' resurgences (#11290), each its drain's one spring.
+        foreach ((int _, UndergroundSpring spring) in planner.ResurgencesNear(x0 + half, z0 + half, half))
+        {
+            if (spring.Runnel.Any(p => Reaches(p.X, p.Z, (SpringBedHalfWidth * spring.Scale) + KarstCellMetres)) || Reaches(spring.X, spring.Z, SpringPoolRadius * spring.Scale)) springs.Add(spring);
         }
 
         return new KarstCell([.. dolines], [.. openings], [.. springs]);
@@ -279,6 +334,21 @@ internal sealed class PlannedUnderground
             }
         }
 
+        // The deep drains (#11290): each carved stretch, carried by a placement of its own, where its tendrils reach the region.
+        if (planner.Drains is DeepDrainPlan drains)
+        {
+            foreach (int node in drains.CarvedNear(xMin, zMin, xMax + 1, zMax + 1))
+            {
+                if (DrainCarrier(drains, node) is CavePlacement carrier && carrier.TendrilTouches(xMin, xMax, zMin, zMax)) found.Add(carrier);
+            }
+
+            // And each resurgence's grotto.
+            foreach ((int drain, UndergroundSpring spring) in planner.ResurgencesNear((xMin + xMax) * 0.5, (zMin + zMax) * 0.5, Math.Max(xMax - xMin, zMax - zMin) * 0.5))
+            {
+                if (spring.Grotto is not null && ResurgenceCarrier(drain, spring) is CavePlacement grotto && grotto.TendrilTouches(xMin, xMax, zMin, zMax)) found.Add(grotto);
+            }
+        }
+
         // A buried ancient tower's tiers stand in its column, top to bottom (#11254).
         foreach (PlacedTower tower in Towers)
         {
@@ -320,19 +390,25 @@ internal sealed class PlannedUnderground
         return found;
     }
 
-    /// <summary>The springs with a grotto (#11352) whose rising lies in an anchor cell of the landmark lattice, by system.</summary>
+    /// <summary>
+    /// The springs that are landmarks whose rising lies in an anchor cell of the landmark lattice: those with a grotto (#11352),
+    /// by system, then every deep drain's resurgence (#11290), by drain.
+    /// </summary>
     internal IReadOnlyList<UndergroundSpring> SpringsIn(long cellX, long cellZ)
     {
         double centreX = (cellX + 0.5) * PoiConstants.CellSize, centreZ = (cellZ + 0.5) * PoiConstants.CellSize;
         List<UndergroundSpring> found = [];
+        bool InCell(UndergroundSpring spring) => GridMath.FloorDivide((long)Math.Floor(spring.X), PoiConstants.CellSize) == cellX
+            && GridMath.FloorDivide((long)Math.Floor(spring.Z), PoiConstants.CellSize) == cellZ;
         foreach (Placed placed in SystemsNear(centreX, centreZ, PoiConstants.CellSize))
         {
-            if (placed.System.Spring is UndergroundSpring { Grotto: not null } spring
-                && GridMath.FloorDivide((long)Math.Floor(spring.X), PoiConstants.CellSize) == cellX
-                && GridMath.FloorDivide((long)Math.Floor(spring.Z), PoiConstants.CellSize) == cellZ)
-            {
-                found.Add(spring);
-            }
+            if (placed.System.Spring is UndergroundSpring { Grotto: not null } spring && InCell(spring)) found.Add(spring);
+        }
+
+        // A deep drain's resurgence is always a landmark, grotto or rise pool (#11290).
+        foreach ((int _, UndergroundSpring spring) in planner.ResurgencesNear(centreX, centreZ, PoiConstants.CellSize * 0.5))
+        {
+            if (InCell(spring)) found.Add(spring);
         }
 
         return found;

@@ -26,6 +26,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cover [boxes] [--start ROW] [--into METRES] [--trench METRES] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- karst-surface [--every N] [--workers N] [--system ID] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N] [--tiles X:Z,X:Z]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- deep-drains [--systems [--every N] [--workers N]] [--out DIR]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -41,6 +42,10 @@ using Rusty.Engine;
 // of region tiles for a quick look.
 // relief samples the walking ground every --step metres (32 by default) over every region tile with land and writes relief/
 // into the export folder for the CMS relief view (see ReliefExport.cs); it is its own command so the export stays lean.
+// deep-drains plans the limestone's deep drains (#11290) from every skeleton site and the walked drainage and writes
+// deep-drains/ into the export folder: drains.tsv, carved.tsv, resurgences.tsv and the field's rasters; it checks the plan's
+// invariants against the game's, reports the towers' underways, and with --systems builds every system (minutes) to measure
+// the floors the plan estimates and check that no joined system keeps a spring of its own (see DeepDrainCensus.cs).
 
 const int RasterRows = 256;
 // Region tiles kept built while exporting (#11126; about 30 MB each): the tiles are made a row at a time, each reaching into its
@@ -265,6 +270,19 @@ if (command == "karst-surface")
     }
 
     return KarstSurfaceCensus.Run(karstConfiguration.CreateRecipe(EngineTerrainDraws.Shared, karstMap), karstMap, output, karstWorkers, karstEvery, Console.WriteLine);
+}
+
+if (command == "deep-drains")
+{
+    // The limestone's deep drains (#11290): the drain field at a few grades and conduit sizes, and with --systems every planned
+    // system against the conduit nearest its lowest level.
+    JsonObject drainConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration drainConfiguration = new(drainConfig["seed"]!.GetValue<ulong>(), drainConfig["size"]!.GetValue<int>());
+    WorldMap drainMap = WorldMapGenerator.Generate(drainConfiguration);
+    MapRegions.For(drainMap).Capacity = RegionTilesKept;
+    int drainWorkers = int.Parse(options.GetValueOrDefault("workers", Math.Max(1, Environment.ProcessorCount - 2).ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+    int drainEvery = int.Parse(options.GetValueOrDefault("every", "1"), CultureInfo.InvariantCulture);
+    return DeepDrainCensus.Run(drainConfiguration.CreateRecipe(EngineTerrainDraws.Shared, drainMap), drainMap, output, drainWorkers, options.ContainsKey("systems"), drainEvery, Console.WriteLine);
 }
 
 if (command == "karst-streams")

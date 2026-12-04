@@ -87,21 +87,29 @@ internal static class PlannedCaves
     /// </summary>
     internal static CavePlacement? SpringCarrier(UndergroundSystem system)
     {
-        if (system.Spring?.Grotto is not UndergroundGrotto grotto) return null;
-        UndergroundBox carrier = system.Boxes[0] with { Index = SpringCarrierIndex, OriginX = Math.Floor(grotto.FaceX), OriginY = CarrierY, OriginZ = Math.Floor(grotto.FaceZ) };
-        float centreY = grotto.FloorY - GrottoPoolMetres + (CavePlacement.TendrilFloorBelowCentre * GrottoScale);
+        if (system.Spring is not UndergroundSpring spring || GrottoTendril(spring, system.Seed) is not CaveTendril tendril) return null;
+        UndergroundBox carrier = system.Boxes[0] with { Index = SpringCarrierIndex, OriginX = Math.Floor(spring.Grotto!.FaceX), OriginY = CarrierY, OriginZ = Math.Floor(spring.Grotto.FaceZ) };
+        return CavePlacement.ForPlanned(new PlannedBox(system, carrier), [tendril]);
+    }
+
+    /// <summary>
+    /// A spring's grotto as a passage (#11352), or null for a spring with none: from just outside the spring, where the bank is
+    /// low, through the slope to the grotto's end, an open cut that becomes a passage, its section as large as the spring
+    /// (#11290). A run on a slant: every segment is searched, as a shaft's are.
+    /// </summary>
+    internal static CaveTendril? GrottoTendril(UndergroundSpring spring, ulong seed)
+    {
+        if (spring.Grotto is not UndergroundGrotto grotto) return null;
+        float scale = GrottoScale * spring.Scale;
+        float centreY = grotto.FloorY - GrottoPoolMetres + (CavePlacement.TendrilFloorBelowCentre * scale);
         Vector3 dir = new((float)grotto.DirX, 0f, (float)grotto.DirZ);
-        // From just outside the spring, where the bank is low, through the slope to the grotto's end: an open cut that becomes a passage.
-        UndergroundSpring spring = system.Spring;
-        Vector3 start = new Vector3((float)spring.X, centreY, (float)spring.Z) - (dir * GrottoOutsideMetres);
+        Vector3 start = new Vector3((float)spring.X, centreY, (float)spring.Z) - (dir * GrottoOutsideMetres * spring.Scale);
         Vector3 end = new Vector3((float)grotto.FaceX, centreY, (float)grotto.FaceZ) + (dir * grotto.Length);
         float run = Vector3.Distance(start, end);
         int steps = Math.Max(1, (int)MathF.Ceiling(run / Step));
         Vector3[] path = new Vector3[steps + 1];
         for (int n = 0; n <= steps; n++) path[n] = Vector3.Lerp(start, end, (float)n / steps);
-        ulong salt = CavePlacement.Mix(system.Seed ^ 0x5981_6A07UL);
-        // A run on a slant: every segment is searched, as a shaft's are.
-        return CavePlacement.ForPlanned(new PlannedBox(system, carrier), [new CaveTendril(path, 0, 0, salt, GrottoScale)]);
+        return new CaveTendril(path, 0, 0, CavePlacement.Mix(seed ^ 0x5981_6A07UL), scale);
     }
 
     /// <summary>Where a side mouth's port lies on its box's face, in world metres.</summary>

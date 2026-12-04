@@ -12,8 +12,16 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// <param name="Exit">The end of its first leg, clear of the column.</param>
 /// <param name="Approach">The point straight out from the system's port where it turns in.</param>
 /// <param name="Port">The port on the system's box face.</param>
+/// <remarks>
+/// Where no system can be met, the underway seeks a deep drain instead (#11290; Patch, 2026-12-04): it then meets the drain's
+/// streamway at a carved node (<see cref="Drain"/>), its floor the drain's, and <see cref="SystemId"/> names the drain, no box.
+/// </remarks>
 internal sealed record TowerUnderway(int Tower, string SystemId, int BoxIndex, UndergroundFace Face, float PortU, float PortV,
-    Vector3 Start, Vector3 Exit, Vector3 Approach, Vector3 Port, float LengthMetres);
+    Vector3 Start, Vector3 Exit, Vector3 Approach, Vector3 Port, float LengthMetres)
+{
+    /// <summary>The deep drain it meets instead of a system, or -1.</summary>
+    internal int Drain { get; init; } = -1;
+}
 
 internal static class TowerUnderways
 {
@@ -67,7 +75,40 @@ internal static class TowerUnderways
             if (planner.CutSystemAt(site) is UndergroundSystem system && Meet(tower, system, start, exit, Ground) is TowerUnderway way) return way;
         }
 
-        return null;
+        return planner.Drains is DeepDrainPlan drains ? MeetDrain(tower, drains, start, exit, Ground) : null;
+    }
+
+    /// <summary>
+    /// An underway to a deep drain (#11290), for a tower that meets no system: of the drain's carved nodes within reach ahead of
+    /// the gate, under cover on the lattice both there and at the next node (not a sump), with the drain's roof and the way
+    /// there covered on the continent's ground and its floor within the underway's grade of the gate's, the one under the most
+    /// rock. It meets the streamway there, its floor the drain's.
+    /// </summary>
+    private static TowerUnderway? MeetDrain(TowerInterior tower, DeepDrainPlan drains, Vector3 start, Vector3 exit, Func<double, double, double> ground)
+    {
+        (int gx, int gz) = PlannedCaves.Outward(tower.Gate.Face);
+        float lift = CavePlacement.TendrilFloorBelowCentre * Scale;
+        float drainRoof = CavePlacement.TendrilHalfHeight * DeepDrainPassages.Scale;
+        TowerUnderway? best = null;
+        float most = float.NegativeInfinity;
+        foreach (int node in drains.CarvedNear(exit.X - ReachMetres, exit.Z - ReachMetres, exit.X + ReachMetres, exit.Z + ReachMetres).Order())
+        {
+            if (drains.At(node) is not DeepDrainPlan.CarvedNode at || at.Cover <= most || at.Next < 0 || drains.At(at.Next) is not DeepDrainPlan.CarvedNode below) continue;
+            if (at.Cover < drains.Recipe.CoverMetres || below.Cover < drains.Recipe.CoverMetres) continue;
+            Vector3 approach = new((float)drains.Grid.X(node), at.Level + lift, (float)drains.Grid.Z(node));
+            double run = Math.Sqrt(((approach.X - exit.X) * (approach.X - exit.X)) + ((approach.Z - exit.Z) * (approach.Z - exit.Z)));
+            if (run < 1 || run > ReachMetres || Math.Abs(at.Level - exit.Y) / run > MostGrade) continue;
+            if (((approach.X - exit.X) * gx) + ((approach.Z - exit.Z) * gz) <= 0 || PassesColumn(tower, exit, approach)) continue;
+            Vector3 drainCentre = DeepDrainPassages.Centre(drains, node);
+            if (ground(approach.X, approach.Z) < drainCentre.Y + drainRoof + DeepDrainPassages.RoofMetres) continue;
+            if (!CoveredWay(ground, exit, approach)) continue;
+            float length = Vector3.Distance(start, exit) + (float)run;
+            best = new TowerUnderway(tower.Crown.Index, DeepDrainPlan.IdOf(at.Drain), -1, UndergroundFace.PosY, 0f, 0f, start, exit, approach, approach,
+                MathF.Round(length, 1)) { Drain = at.Drain };
+            most = at.Cover;
+        }
+
+        return best;
     }
 
     /// <summary>The most candidate systems an underway builds before it gives up.</summary>
@@ -123,17 +164,24 @@ internal static class TowerUnderways
         // Out ahead of the gate, never back past or through the tower's own column.
         (int gx, int gz) = PlannedCaves.Outward(tower.Gate.Face);
         if (((approach.X - exit.X) * gx) + ((approach.Z - exit.Z) * gz) <= 0) return null;
-        if (PassesColumn(tower, exit, approach)) return null;
+        if (PassesColumn(tower, exit, approach) || !CoveredWay(ground, exit, approach)) return null;
+        float length = Vector3.Distance(start, exit) + (float)run + Vector3.Distance(approach, port);
+        return new TowerUnderway(tower.Crown.Index, system.Id, box.Index, face, MathF.Round(u, 1), PortHeight, start, exit, approach, port, MathF.Round(length, 1));
+    }
+
+    /// <summary>Whether the long leg from the exit to the approach point keeps its cover under the ground, read every <see cref="GroundStepMetres"/>.</summary>
+    private static bool CoveredWay(Func<double, double, double> ground, Vector3 exit, Vector3 approach)
+    {
+        double run = Math.Sqrt(((approach.X - exit.X) * (approach.X - exit.X)) + ((approach.Z - exit.Z) * (approach.Z - exit.Z)));
         int n = Math.Max(1, (int)Math.Ceiling(run / GroundStepMetres));
         for (int i = 0; i <= n; i++)
         {
             double t = (double)i / n;
             double y = exit.Y + ((approach.Y - exit.Y) * t) + (CavePlacement.TendrilHalfHeight * Scale * 2);
-            if (ground(exit.X + ((approach.X - exit.X) * t), exit.Z + ((approach.Z - exit.Z) * t)) < y + CoverMetres) return null;
+            if (ground(exit.X + ((approach.X - exit.X) * t), exit.Z + ((approach.Z - exit.Z) * t)) < y + CoverMetres) return false;
         }
 
-        float length = Vector3.Distance(start, exit) + (float)run + Vector3.Distance(approach, port);
-        return new TowerUnderway(tower.Crown.Index, system.Id, box.Index, face, MathF.Round(u, 1), PortHeight, start, exit, approach, port, MathF.Round(length, 1));
+        return true;
     }
 
     /// <summary>Whether a leg comes within the column's reach (its half-width and a margin) of the column's middle.</summary>

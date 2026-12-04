@@ -86,6 +86,8 @@ internal sealed class TerrainWorld : IDisposable
         // A spring's water on the ground (#11352), a look over the walked ground from the plan.
         springs = new Water.SpringRunnels(engine, frame, () => recipe.Underground,
             (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + PlaceGroundTopFace);
+        // A deep drain's water on its streamway's floor (#11290), a look from the plan.
+        drainStreamways = new Water.DrainStreamways(engine, frame, () => recipe.Underground);
         Water = new Water.WaterModel(recipe);
         Ice = new Water.IceLook(engine, frame);
         waterSurfaces = new Water.WaterSurfaces(engine, frame, Water, Ice);
@@ -184,10 +186,11 @@ internal sealed class TerrainWorld : IDisposable
     /// <summary>The overworld river crossings as parametric textured bridge meshes (#11186).</summary>
     private readonly Places.CrossingMeshes crossings;
     private readonly Water.SpringRunnels springs;
+    private readonly Water.DrainStreamways drainStreamways;
     private const double PlaceGroundTopFace = 1.0;
 
     /// <summary>The places' and crossings' pieces standing about the player, for the appearance snapshot.</summary>
-    internal IEnumerable<AppearanceFact> PlaceFacts => [.. places.Facts, .. places.BlanketFacts, .. places.CardFacts, .. crossings.Facts, .. springs.Facts];
+    internal IEnumerable<AppearanceFact> PlaceFacts => [.. places.Facts, .. places.BlanketFacts, .. places.CardFacts, .. crossings.Facts, .. springs.Facts, .. drainStreamways.Facts];
 
     /// <summary>Sets a site's overgrowth (#10044): its moss deepens, its walls take the ivy blanket.</summary>
     internal string SetOvergrowth(string siteId, float extra) => places.SetOvergrowth(siteId, extra);
@@ -195,7 +198,7 @@ internal sealed class TerrainWorld : IDisposable
     /// <summary>Whether a site's place meshes stand at a world point (x, z) now (#9992 review): the horizon hides its silhouette exactly then.</summary>
     internal bool PlaceStands(System.Numerics.Vector2 at) => places.Stands(at);
 
-    internal string PlacesReadout() => places.Readout() + " " + crossings.Readout() + " " + springs.Readout()
+    internal string PlacesReadout() => places.Readout() + " " + crossings.Readout() + " " + springs.Readout() + " " + drainStreamways.Readout()
         + string.Create(CultureInfo.InvariantCulture, $" colliders={PlaceColliders} crossingColliders={CrossingColliders}");
 
     /// <summary>How many place pieces the walking collision holds, for the readout.</summary>
@@ -255,6 +258,7 @@ internal sealed class TerrainWorld : IDisposable
         places.AfterAppearanceSnapshot();
         crossings.AfterAppearanceSnapshot();
         springs.AfterAppearanceSnapshot();
+        drainStreamways.AfterAppearanceSnapshot();
     }
 
     internal LandscapeSampleSpace CreateLandscapeStudy(LandscapeStudy study) =>
@@ -483,6 +487,7 @@ internal sealed class TerrainWorld : IDisposable
         places.Dispose();
         crossings.Dispose();
         springs.Dispose();
+        drainStreamways.Dispose();
         waterSurfaces.Dispose();
         Ice.Dispose();
         study?.Dispose();
@@ -540,6 +545,7 @@ internal sealed class TerrainWorld : IDisposable
         places.Follow(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f), NearEdgeMetres);
         crossings.Follow(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f), NearEdgeMetres);
         springs.Follow(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f));
+        drainStreamways.Follow(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f));
         SyncMark($"places{places.LastTiming}");
         // The field stones' scatter copies keep the moss origin they were grown with (#10044 review): after a rebase they
         // are grown again from the refreshed materials, so the stain and lichen stay put on the stones.

@@ -229,7 +229,7 @@ internal static class UndergroundExport
         census.CountOverlaps(built.SelectMany(t => t.Systems));
 
         WriteGzipBytes(Path.Combine(levelDir, "tiles-index.json.gz"), Encoding.UTF8.GetBytes(tileIndex.ToJsonString()));
-        byte[] summaryUtf8 = Encoding.UTF8.GetBytes(new JsonObject { ["level"] = preset.Name, ["systems"] = summarySystems }.ToJsonString());
+        byte[] summaryUtf8 = Encoding.UTF8.GetBytes(new JsonObject { ["level"] = preset.Name, ["systems"] = summarySystems, ["drains"] = DrainsSummary(planner) }.ToJsonString());
         long summaryGzipBytes = WriteGzipBytes(Path.Combine(levelDir, "summary.json.gz"), summaryUtf8);
         serializeWall.Stop();
 
@@ -573,11 +573,53 @@ internal static class UndergroundExport
             // The system's network (#11260), and each trunk end as [x0, z0, x1, z1]: its port to the trunk's middle.
             ["net"] = s.NetworkId,
             ["tr"] = new JsonArray([.. s.Trunks.Select(t => (JsonNode)new JsonArray(Math.Round(t.HalfPath[0].X), Math.Round(t.HalfPath[0].Z), Math.Round(t.HalfPath[^1].X), Math.Round(t.HalfPath[^1].Z)))]),
+            // The deep drain it joined (#11290), or null.
+            ["dr"] = s.Drain >= 0 ? s.Drain : null,
             ["boxes"] = boxes,
             ["links"] = links,
             ["mouths"] = mouths,
             ["big"] = big,
         };
+    }
+
+    /// <summary>
+    /// The deep drains (#11290) for the atlas, or null where the plan reads no drainage: each carved stretch as
+    /// [x0, z0, x1, z1, drain, 1 where it is a sump on the lattice], and each drain with its outlet, kind, flow, joins, carved
+    /// length and resurgence ([x, z, 1 from a grotto, size], or null where it rises unseen).
+    /// </summary>
+    private static JsonObject? DrainsSummary(UndergroundPlanner planner)
+    {
+        if (planner.Drains is not DeepDrainPlan plan) return null;
+        JsonArray stretches = [];
+        foreach (DeepDrain drain in plan.Drains)
+        {
+            foreach (int node in drain.Nodes)
+            {
+                if (plan.At(node) is not DeepDrainPlan.CarvedNode at || at.Next < 0) continue;
+                bool sump = at.Cover < plan.Recipe.CoverMetres || plan.At(at.Next)!.Value.Cover < plan.Recipe.CoverMetres;
+                stretches.Add(new JsonArray(Math.Round(plan.Grid.X(node)), Math.Round(plan.Grid.Z(node)), Math.Round(plan.Grid.X(at.Next)), Math.Round(plan.Grid.Z(at.Next)), drain.Id, sump ? 1 : 0));
+            }
+        }
+
+        JsonArray drains = [];
+        foreach (DeepDrain drain in plan.Drains)
+        {
+            UndergroundSpring? rising = planner.Resurgence(drain.Id);
+            drains.Add(new JsonObject
+            {
+                ["id"] = drain.Id,
+                ["x"] = Math.Round(drain.OutletX),
+                ["z"] = Math.Round(drain.OutletZ),
+                ["kind"] = drain.Kind.ToString(),
+                ["flow"] = Math.Round(drain.Flow, 2),
+                ["joins"] = drain.Joins.Count,
+                ["km"] = Math.Round(drain.CarvedMetres / 1000, 1),
+                ["cover"] = Math.Round(drain.DeepestCover),
+                ["rs"] = rising is null ? null : new JsonArray(Math.Round(rising.X), Math.Round(rising.Z), rising.Grotto is null ? 0 : 1, Math.Round(rising.Scale, 2)),
+            });
+        }
+
+        return new JsonObject { ["stretches"] = stretches, ["drains"] = drains };
     }
 
     /// <summary>The networks' census (#11260): how many, their sizes, the trunks' lengths, the refused joins by reason, and the cost.</summary>

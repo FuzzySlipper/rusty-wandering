@@ -171,9 +171,13 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// slope rises high enough, else a rise pool, and its runnel's sandy bed to its river; a spring with a grotto is a landmark
     /// (#11352);
     /// version 78 runs a low-ground spring's runnel downhill only, stopping in a hollow, and gives a spring with no outlet its rise
-    /// pool's bed (#11352 R11352-1, R11352-2).
+    /// pool's bed (#11352 R11352-1, R11352-2);
+    /// version 79 drains the limestone's water underground (#11290): deep drains decided once for the whole world from the walked
+    /// drainage and every skeleton site, each a streamway carved from the systems it joins down its graded conduit to its
+    /// outlet, a feeder from each joined system's lowest level, and the drain's resurgence the one spring of its systems, larger
+    /// by its flow and always a landmark; a tower's underway that meets no system meets a drain.
     /// </summary>
-    internal const uint CurrentVersion = 78;
+    internal const uint CurrentVersion = 79;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

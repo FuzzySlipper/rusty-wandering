@@ -12,6 +12,7 @@ import type {
   GoldenWindow,
   UndergroundOverview,
   UndergroundSystemSummary,
+  UndergroundDrains,
 } from '../types';
 import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
 import { placeCellOf } from '../atlas/placeKeys';
@@ -53,6 +54,7 @@ const DEFAULT_TOGGLES: AtlasToggles = {
   underground: true,
   undergroundMultiOnly: false,
   undergroundMouths: true,
+  undergroundDrains: true,
 };
 
 /** The relief view (#11263) opens this many times the atlas view's height away, so it frames about what the atlas showed. */
@@ -159,6 +161,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
   const [ugOverview, setUgOverview] = useState<UndergroundOverview | null>(null);
   const [ugLevel, setUgLevel] = useSessionState<string>('atlas:ugLevel', 'fine');
   const [ugSystems, setUgSystems] = useState<UndergroundSystemSummary[] | null>(null);
+  const [ugDrains, setUgDrains] = useState<UndergroundDrains | null>(null);
   const [mode, setMode] = useSessionState<BaseMode>('atlas:mode', 'relief');
   const [storedToggles, setToggles] = useSessionState<AtlasToggles>('atlas:toggles', DEFAULT_TOGGLES);
   const toggles: AtlasToggles = { ...DEFAULT_TOGGLES, ...storedToggles, places: { ...DEFAULT_TOGGLES.places, ...storedToggles.places } };
@@ -198,12 +201,16 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
   useEffect(() => {
     if (!ugOverview?.available || !toggles.underground) return;
     let cancelled = false;
-    apiRequest<{ level: string; systems: UndergroundSystemSummary[] }>(`/api/golden/underground/${encodeURIComponent(ugLevel)}/summary`)
+    apiRequest<{ level: string; systems: UndergroundSystemSummary[]; drains?: UndergroundDrains | null }>(`/api/golden/underground/${encodeURIComponent(ugLevel)}/summary`)
       .then(data => {
-        if (!cancelled) setUgSystems(data.systems);
+        if (cancelled) return;
+        setUgSystems(data.systems);
+        setUgDrains(data.drains ?? null);
       })
       .catch(() => {
-        if (!cancelled) setUgSystems(null);
+        if (cancelled) return;
+        setUgSystems(null);
+        setUgDrains(null);
       });
     return () => {
       cancelled = true;
@@ -527,6 +534,11 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
               </label>
               <Toggle label="Multi-box systems only" value={toggles.undergroundMultiOnly} onChange={value => setToggle('undergroundMultiOnly', value)} />
               <Toggle label="Planned mouths (diamonds), springs (blue dots; teal from a grotto), dolines (brown rings) and collapses (dark discs)" value={toggles.undergroundMouths} onChange={value => setToggle('undergroundMouths', value)} />
+              <Toggle
+                label="Deep drains (#11290): carved streamways (cyan; dashed where a sump) and resurgences (large cyan drops, ringed white from a grotto, hollow where unseen)"
+                value={Boolean(toggles.undergroundDrains)}
+                onChange={value => setToggle('undergroundDrains', value)}
+              />
               <ul class="legend">
                 <li>
                   <i style={{ background: '#4de0c9' }} /> Shallow (&lt;30 m)
@@ -635,6 +647,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
               tiles={[...tiles.values()]}
               caveList={caveList}
               undergroundSystems={ugSystems}
+              undergroundDrains={ugDrains}
               undergroundLevel={ugLevel}
               failedTiles={tileIndex.filter(tile => tile.failed).map(tile => tile.tile)}
               tileSpacing={spacing}

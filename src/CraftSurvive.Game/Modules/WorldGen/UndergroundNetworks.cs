@@ -72,18 +72,18 @@ internal static class UndergroundNetworks
     internal const float TrunkPortHeight = 12f, TrunkPortRadius = 2.2f;
 
     /// <summary>The steepest a trunk climbs or falls along its length: walkable both ways.</summary>
-    private const double MostGrade = 0.25;
+    internal const double MostGrade = 0.25;
 
     /// <summary>How far the rock is read between samples, and how much rock a trunk keeps over it.</summary>
     private const double RockStepMetres = 64, GroundStepMetres = 16, TrunkCoverMetres = 10;
 
     /// <summary>How far into its box a trunk's half starts, so it meets the box's own port passage.</summary>
-    private const float IntoBoxMetres = 4f;
+    internal const float IntoBoxMetres = 4f;
 
     /// <summary>The farthest a trunk's half reaches from its box's face: half the join distance, and the run into the box.</summary>
     internal const float LongestHalfMetres = (float)(JoinMetres / 2) + IntoBoxMetres + 16f;
 
-    private const float PortFaceMargin = 14f;
+    internal const float PortFaceMargin = 14f;
 
     private sealed record Candidate(int A, int B, UndergroundBox BoxA, UndergroundBox BoxB, bool AlongX, double Gap);
 
@@ -220,7 +220,7 @@ internal static class UndergroundNetworks
     }
 
     /// <summary>A trunk's half from just inside its port's face out to the middle, a step apart along the face's outward axis.</summary>
-    private static IReadOnlyList<Vector3> Half(Vector3 port, Vector3 middle, UndergroundFace face)
+    internal static IReadOnlyList<Vector3> Half(Vector3 port, Vector3 middle, UndergroundFace face)
     {
         (int nx, int nz) = face switch
         {

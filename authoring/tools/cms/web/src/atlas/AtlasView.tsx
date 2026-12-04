@@ -13,6 +13,7 @@ import type {
   GoldenWindowSummary,
   GoldenWorld,
   UndergroundSystemSummary,
+  UndergroundDrains,
 } from '../types';
 
 /** One thing on the atlas a click can select, and how to refer to it in a design task. */
@@ -53,6 +54,8 @@ export interface AtlasToggles {
   underground: boolean;
   undergroundMultiOnly: boolean;
   undergroundMouths: boolean;
+  /** The deep drains (#11290): their carved stretches and resurgences. */
+  undergroundDrains?: boolean;
 }
 
 export const PLACE_COLOURS: Record<string, string> = {
@@ -114,6 +117,7 @@ export function AtlasView({
   tiles,
   caveList,
   undergroundSystems,
+  undergroundDrains,
   undergroundLevel,
   failedTiles,
   tileSpacing,
@@ -138,6 +142,7 @@ export function AtlasView({
   tiles: GoldenTile[];
   caveList: GoldenCaveRow[] | null;
   undergroundSystems: UndergroundSystemSummary[] | null;
+  undergroundDrains: UndergroundDrains | null;
   undergroundLevel: string;
   failedTiles: Array<[number, number]>;
   tileSpacing: number;
@@ -301,6 +306,33 @@ export function AtlasView({
       }
     }
     // Underground cave-system plan overlay (#11209): systems, box footprints, inter-box links and mouths.
+    // The deep drains (#11290): each carved stretch a cyan line, a sump on the lattice dashed; each resurgence a large cyan
+    // drop, ringed white where it rises from a grotto, hollow where it rises unseen under a lake or the sea.
+    if (toggles.underground && toggles.undergroundDrains && undergroundDrains) {
+      context.lineWidth = c.metresPerPixel <= 85 ? 3 : 1.5;
+      for (const [x0, z0, x1, z1, , sump] of undergroundDrains.stretches) {
+        const a = toScreen(x0, z0), b = toScreen(x1, z1);
+        if (Math.max(a.sx, b.sx) < 0 || Math.max(a.sy, b.sy) < 0 || Math.min(a.sx, b.sx) > width || Math.min(a.sy, b.sy) > height) continue;
+        context.strokeStyle = sump ? 'rgba(120, 170, 200, 0.8)' : 'rgba(0, 230, 255, 0.9)';
+        if (sump) context.setLineDash([3, 3]);
+        context.beginPath();
+        context.moveTo(a.sx, a.sy);
+        context.lineTo(b.sx, b.sy);
+        context.stroke();
+        context.setLineDash([]);
+      }
+      for (const drain of undergroundDrains.drains) {
+        const p = toScreen(drain.rs?.[0] ?? drain.x, drain.rs?.[1] ?? drain.z);
+        if (p.sx < -20 || p.sy < -20 || p.sx > width + 20 || p.sy > height + 20) continue;
+        context.fillStyle = drain.rs ? '#00e6ff' : 'transparent';
+        context.strokeStyle = drain.rs?.[2] === 1 ? '#ffffff' : '#0b3a44';
+        context.lineWidth = drain.rs?.[2] === 1 ? 2 : 1.5;
+        context.beginPath();
+        context.arc(p.sx, p.sy, 6, 0, Math.PI * 2);
+        if (drain.rs) context.fill();
+        context.stroke();
+      }
+    }
     if (toggles.underground && undergroundSystems) {
       const showBoxes = c.metresPerPixel <= 85;
       for (const sys of undergroundSystems) {
@@ -599,6 +631,27 @@ export function AtlasView({
     } else if (toggles.allCaves && caveList) {
       for (const cave of caveList) candidates.push({ ref: cave.id, kind: 'place', label: `CaveMouth ${cave.id}`, x: cave.x, z: cave.z, data: cave });
     }
+    if (toggles.underground && toggles.undergroundDrains && undergroundDrains) {
+      for (const drain of undergroundDrains.drains) {
+        const x = drain.rs?.[0] ?? drain.x, z = drain.rs?.[1] ?? drain.z;
+        candidates.push({
+          ref: `dd:${drain.id}`,
+          kind: 'underground',
+          label: `Deep drain ${drain.id}: resurgence ${drain.rs ? (drain.rs[2] === 1 ? 'from a grotto' : 'in a rise pool') : 'unseen'} (${undergroundLevel})`,
+          x,
+          z,
+          data: {
+            drain: drain.id,
+            outlet: drain.kind,
+            flowCubicMetresASecond: drain.flow,
+            joinedSystems: drain.joins,
+            carvedKm: drain.km,
+            mostCoverMetres: drain.cover,
+            resurgenceSize: drain.rs?.[3] ?? 0,
+          },
+        });
+      }
+    }
     if (toggles.underground && undergroundSystems) {
       for (const sys of undergroundSystems) {
         if (toggles.undergroundMultiOnly && !sys.m) continue;
@@ -625,6 +678,7 @@ export function AtlasView({
             hardness: sys.h,
             biome: sys.b,
             tile: sys.tile.join(', '),
+            drain: sys.dr ?? 'none',
           },
         });
       }

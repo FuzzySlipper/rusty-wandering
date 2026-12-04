@@ -77,7 +77,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         (x, z) => WaterRules.Surface(BaseGeography(Math.Floor(x), Math.Floor(z))),
         regions is null ? null : (x, z, reach) => regions.Drainage.RiverNodesWithin(x, z, reach),
         regions is null ? null : (reach, x, z) => regions.Drainage.RunningWaterNear(reach, x, z),
-        regions is null ? null : () => [.. Enumerable.Range(0, regions.Drainage.Sinks.Count).Select(regions.Drainage.SinkAt)]);
+        regions is null ? null : () => [.. Enumerable.Range(0, regions.Drainage.Sinks.Count).Select(regions.Drainage.SinkAt)],
+        regions is null ? null : () => regions.Drainage);
 
     /// <summary>The world's natural caves, from the underground plan (#11220): its mouths and boxes.</summary>
     internal PlannedUnderground Underground => underground.Value;

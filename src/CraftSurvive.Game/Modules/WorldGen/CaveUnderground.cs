@@ -262,6 +262,19 @@ internal sealed class CavePlacement
         return new CavePlacement(site, 1, 0, tendrils ?? [], new Vector3((float)tower.OriginX, (float)tier.OriginY, (float)tower.OriginZ), tower: box);
     }
     /// <summary>
+    /// A placement that only carries passages no box holds (a deep drain's stretch, #11290): its box stands far below the world,
+    /// so no point is ever in it and it is never asked for; its key is the caller's, apart from every other placement's.
+    /// </summary>
+    internal static CavePlacement ForCarrier(long keyX, long keyZ, double x, double z, IReadOnlyList<CaveTendril> tendrils)
+    {
+        PoiSite site = new(keyX, keyZ, PoiKind.CaveMouth, (long)Math.Floor(x), (long)Math.Floor(z), (long)CarrierY, 0, 0, 0);
+        return new CavePlacement(site, 1, 0, tendrils, new Vector3((float)Math.Floor(x), CarrierY, (float)Math.Floor(z)));
+    }
+
+    /// <summary>A carrier's box stands this far below the world.</summary>
+    private const float CarrierY = -1_000_000f;
+
+    /// <summary>
     /// A ruin canyon structure's box as a placement (#11286, #11287): its +x the structure's frame's (into the canyon's wall), its
     /// corner the box plan's, with the tendrils that open it on the wall where the box is admitted or not.
     /// </summary>
