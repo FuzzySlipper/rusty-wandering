@@ -1,0 +1,14 @@
+THIS IMAGE - A RUIN CANYON THE DIGGERS WORKED, a landscape concept painting for the game. A deep dry canyon in layered red-brown and ochre sandstone, cut by a river long ago; in its walls the pale smooth rounded ceramic buildings of a buried ancient city show through, half exposed, with teal accents, their lower windows' round pale inserts pried out leaving dark empty sockets. Late afternoon, dry and quiet, a few centuries after the diggers left.
+The diggers' hydraulic works, abandoned, are everywhere:
+- on the canyon rim at the top, a DRY DAM of big dressed stone blocks across a side gully, with a cast bronze sluice gate in it, a small dry reservoir bed behind;
+- from the dam, a long carved hardwood FLUME on tall timber trestles runs along and down the canyon wall in zigzags, broken and sagging in places;
+- on the canyon floor, a squared PORTAL cut into the wall at the base of the exposed city, framed in dark timber clad in cast bronze with an ornate stepped lintel, a stone sluice channel running out of it;
+- below the portal, a broad fan of washed-out SPOIL spread over the canyon floor in braided dry channels, pale grey fill against the red rock, thinly grown over with scrub;
+- a cast bronze MONITOR (a long tapering water-cannon barrel on a swivel base, never a gun) standing dead on a stone base on the floor, aimed at the wall where the fill is cut away in steep water-carved gullies and scallops exposing the ancient buildings.
+No people, no creatures.
+
+STYLE: match the first attached reference image only for its rendering treatment, not its subject: simple smooth-shaded 3D forms from a few large masses, low-resolution hand-painted textures with crisp visible square texels (nearest-neighbour), a few authored pixel-art marks with dark line work, calm surfaces; an early-modern frontier fantasy game world that looks like Valheim, atmosphere and light carrying the mood, a soft haze down the canyon. Wide landscape view from partway up the opposite canyon wall, about 1536x1024. NOT photoreal, NOT triangle-faceted polygon art, NOT toon outlines.
+
+IT MUST NOT READ AS: steampunk (no gears, cogs, boilers, brass pipes or smokestacks), dwarven halls, a modern dam or mine, or any Earth culture or antiquity (no Egyptian, Greek, Roman, Aztec, Maya, Pueblo, Chinese or Indian forms).
+
+PROHIBITIONS: NO text, NO letters, NO labels, NO numbers, NO UI, NO watermark, NO frame.
