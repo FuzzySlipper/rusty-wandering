@@ -187,7 +187,7 @@ internal sealed partial class DungeonModule
         foreach (DressedCave dressed in dressings.Values.Where(d => d.Cave.Ready is not null).OrderBy(d => d.Cave.Key, StringComparer.Ordinal))
         {
             string system = dressed.Cave.Cave.Planned is PlannedBox planned ? $"{planned.System.Id} box {planned.Box.Index} {planned.System.Style}" : "landmark";
-            text.Append(CultureInfo.InvariantCulture, $" | {system} {CaveDrips.Of(dressed.Cave.Ready!.Layout, dressed.Cave.Cave)} dripSites={dressed.Drips.Length} streamFloors={dressed.Cave.Ready!.Layout.StreamFloors.Count}");
+            text.Append(CultureInfo.InvariantCulture, $" | {system} {CaveDrips.Of(dressed.Cave.Ready!.Layout, dressed.Cave.Cave)} dripSites={dressed.Drips.Length} streamFloors={dressed.Cave.Ready!.Layout.StreamFloors.Count} slot={dressed.Dressing.Slot} meshes={dressed.Dressing.MeshCount}");
         }
 
         return text.ToString();

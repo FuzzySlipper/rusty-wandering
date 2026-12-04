@@ -46,18 +46,20 @@ internal sealed class CaveDressing : IDisposable
     private const float AbyssDepth = 25f, AbyssWiden = 8f;
     private const int AbyssSides = 24;
 
-    // The object ids of the meshes and the forest, within the dressing's range; the kit and overgrowth keep their own ranges.
-    private const ulong ForestObjects = 0xE00, MeshObjects = 0x1000;
-    private const int MostMeshes = 0x1000;
+    /// <summary>The first id of the dressing's own block of appearance ids (#11361): its slot's, <see cref="ProductIds.Dressing"/>.</summary>
+    private readonly ulong ids;
 
     /// <param name="kitDrawn">Whether a ruin's kit stands in for its building's voxels (a voxel look; a mesh look keeps them).</param>
     /// <remarks>Nothing is built yet: <see cref="Advance"/> builds it a part at a time, so a cave in the open world is dressed
     /// over a few updates rather than in one (#10889); a separate space behind its loading screen builds it all at once.</remarks>
     /// <param name="stoneShader">The kit stone shader the kit and overgrowth draw through, when one is kept open for every cave (#10889).</param>
     /// <param name="water">How much live water the cave holds (#11277): where it runs, its formations run with water.</param>
-    internal CaveDressing(IEngineContext engine, TerrainWorld terrain, DungeonLayout layout, bool kitDrawn, DungeonKitLook.Look kitLook, string? kitPaint,
+    /// <param name="slot">Which block of appearance ids it draws with (#11361): one no other dressing drawn at the same time holds.</param>
+    internal CaveDressing(IEngineContext engine, TerrainWorld terrain, DungeonLayout layout, int slot, bool kitDrawn, DungeonKitLook.Look kitLook, string? kitPaint,
         RenderResource? stoneShader = null, CaveLiveWater water = CaveLiveWater.None)
     {
+        Slot = slot;
+        ids = ProductIds.Dressing(slot);
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.layout = layout ?? throw new ArgumentNullException(nameof(layout));
         ArgumentNullException.ThrowIfNull(terrain);
@@ -106,7 +108,7 @@ internal sealed class CaveDressing : IDisposable
                 {
                     // The kit stands where its building's voxels were taken out (DungeonKit): it draws and collides in their place.
                     long kitStarted = Stopwatch.GetTimestamp();
-                    kit = new DungeonKitLook(engine, terrain.Content, layout.Kit, kitLook, kitPaint, stoneShader);
+                    kit = new DungeonKitLook(engine, terrain.Content, layout.Kit, kitLook, ids, kitPaint, stoneShader);
                     Readout = string.Create(CultureInfo.InvariantCulture, $"kit={kit.Count} ({kit.Meshes} meshes; built {Stopwatch.GetElapsedTime(kitStarted).TotalMilliseconds:F0} ms)");
                 }
             },
@@ -116,7 +118,7 @@ internal sealed class CaveDressing : IDisposable
                 {
                     // The wall overgrowth (#10096): drawn only; vent trunks collide where nothing else holds the static collision.
                     long grownStarted = Stopwatch.GetTimestamp();
-                    overgrowth = new DungeonOvergrowth(engine, terrain.Content, layout.Overgrowth, stoneShader, layout.Frozen ? terrain.Ice : null,
+                    overgrowth = new DungeonOvergrowth(engine, terrain.Content, layout.Overgrowth, ids, stoneShader, layout.Frozen ? terrain.Ice : null,
                         trickles: water == CaveLiveWater.Running && DungeonOvergrowth.TricklesShown);
                     Readout = string.Create(CultureInfo.InvariantCulture,
                         $"{Readout} overgrowth={overgrowth.Count} ({overgrowth.Counts}; built {Stopwatch.GetElapsedTime(grownStarted).TotalMilliseconds:F0} ms)");
@@ -274,6 +276,9 @@ internal sealed class CaveDressing : IDisposable
 
     internal int MeshCount => meshes.Count;
 
+    /// <summary>Which block of appearance ids the dressing draws with.</summary>
+    internal int Slot { get; }
+
     internal int KitCount => kit?.Count ?? 0;
 
     /// <summary>Retunes the kit's stone shader now (a study).</summary>
@@ -291,9 +296,9 @@ internal sealed class CaveDressing : IDisposable
         IEnumerable<AppearanceFact> made = [
             .. kit?.Facts ?? [],
             .. overgrowth?.Facts(eye) ?? [],
-            .. meshes.Take(MostMeshes).Select((mesh, index) => new AppearanceFact(ProductIds.DungeonRockObject + MeshObjects + (ulong)index, false, 0UL,
+            .. meshes.Take(ProductIds.DressingMeshLimit).Select((mesh, index) => new AppearanceFact(ids + ProductIds.DressingMeshes + (ulong)index, false, 0UL,
                 new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), mesh.Look, true, RenderLayer.Scene)),
-            .. forest.Select((plant, index) => new AppearanceFact(ProductIds.DungeonRockObject + ForestObjects + (ulong)index, false, 0UL,
+            .. forest.Take(ProductIds.DressingForestLimit).Select((plant, index) => new AppearanceFact(ids + ProductIds.DressingForest + (ulong)index, false, 0UL,
                 plant.Place, plant.Look, true, RenderLayer.Scene))];
         return IsIdentity(place) ? made : made.Select(fact => fact with { Transform = Compose(place, fact.Transform) });
     }

@@ -22,20 +22,41 @@ internal static class ProductIds
     /// <summary>A sculpted dungeon's rock mesh: one appearance object.</summary>
     internal const ulong DungeonRockObject = 0x3_0000UL;
 
-    /// <summary>A modular dungeon's kit pieces (#10089): one appearance object each, this base plus the piece's index.</summary>
-    internal const ulong DungeonKitObject = 0x3_2000UL;
-
-    /// <summary>How many kit pieces a dungeon may draw: the ids below the next range.</summary>
+    /// <summary>How many kit pieces (and ivy blankets) a dressing may draw: the ids of its kit range.</summary>
     internal const int DungeonKitObjects = 0x1000;
 
-    /// <summary>The dungeon kit's ivy blankets (#10092): a shell over each wet enough wall, rib and pillar; up to <see cref="DungeonKitObjects"/>.</summary>
-    internal const ulong DungeonKitBlanket = 0x3_3000UL;
-
-    /// <summary>A built dungeon's wall overgrowth (#10096): vines, ivy clumps and mounds, root tangles; one appearance object each.</summary>
-    internal const ulong DungeonOvergrowth = 0x3_4000UL;
-
-    /// <summary>How many overgrowths a dungeon may draw: the ids below the next range.</summary>
+    /// <summary>How many overgrowths a dressing may draw: the ids of its overgrowth range.</summary>
     internal const int DungeonOvergrowthObjects = 0x1000;
+
+    /// <summary>
+    /// Each dressing's own block of appearance ids (#11361): a separate space's and each box dressed under the world at once
+    /// (#11219), so two dressed boxes never give the snapshot the same object (when they did, a box's water sheets and
+    /// kit stood in for another's and only one of each drew). A block holds the dressing's kit pieces (#10089), their ivy
+    /// blankets (#10092), its wall overgrowth (#10096), its meshes (growth, water, moss cards, the abyss floor) and the
+    /// forest at its openings, each range at its offset below.
+    /// </summary>
+    internal const ulong DressingBase = 0xB_0000UL;
+
+    /// <summary>The ids one dressing's block spans.</summary>
+    internal const ulong DressingStride = 0x8000UL;
+
+    /// <summary>The blocks for boxes dressed at once under the world: the most the dungeons dress (DungeonModule.MostDressedCaves).</summary>
+    internal const int CaveDressingSlots = 4;
+
+    /// <summary>How many blocks there are: the boxes dressed at once under the world, and one more for a separate space.</summary>
+    internal const int DressingSlots = CaveDressingSlots + 1;
+
+    /// <summary>The block a separate space's dressing draws with: after the walking session's.</summary>
+    internal const int SeparateSpaceDressingSlot = CaveDressingSlots;
+
+    // The ranges within a block, and how many meshes and forest plants one draws.
+    internal const ulong DressingKit = 0x0000UL, DressingBlanket = 0x1000UL, DressingOvergrowth = 0x2000UL, DressingMeshes = 0x3000UL, DressingForest = 0x4000UL;
+    internal const int DressingMeshLimit = 0x1000, DressingForestLimit = 0x1000;
+
+    /// <summary>The first id of a dressing slot's block.</summary>
+    internal static ulong Dressing(int slot) => (uint)slot < DressingSlots
+        ? DressingBase + ((ulong)slot * DressingStride)
+        : throw new ArgumentOutOfRangeException(nameof(slot), slot, "no such dressing slot");
 
     /// <summary>The expedition's sled, standing where the party left it (#9473).</summary>
     internal const ulong SledObject = 0x3_1000UL;

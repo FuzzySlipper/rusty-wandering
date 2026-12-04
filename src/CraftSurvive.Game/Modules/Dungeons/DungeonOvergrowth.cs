@@ -103,9 +103,11 @@ internal sealed class DungeonOvergrowth : IDisposable
     /// <remarks>Built over several <see cref="Advance"/> calls, a kind's mesh at a time (#10889); <see cref="Finish"/> builds the rest at once.</remarks>
     /// <param name="ice">The ice's look in an ice system's frozen space (#11234, #11276): its formations are glazed with ice.</param>
     /// <param name="trickles">A cave whose streams still run (#11277): water runs down its flowstone, drapery and columns.</param>
-    internal DungeonOvergrowth(IEngineContext engine, ProductContent content, IReadOnlyList<OvergrowthPlacement> placements, RenderResource? sharedShader = null, Water.IceLook? ice = null,
-        bool trickles = false)
+    /// <param name="ids">The first id of the dressing's block (<see cref="ProductIds.Dressing"/>): its placements are numbered in it.</param>
+    internal DungeonOvergrowth(IEngineContext engine, ProductContent content, IReadOnlyList<OvergrowthPlacement> placements, ulong ids, RenderResource? sharedShader = null,
+        Water.IceLook? ice = null, bool trickles = false)
     {
+        this.ids = ids;
         this.ice = ice;
         this.trickles = trickles;
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
@@ -369,7 +371,9 @@ internal sealed class DungeonOvergrowth : IDisposable
     internal string Counts => string.Join(" ", placed.GroupBy(p => p.Kind).Select(g => $"{g.Key}={g.Count()}"));
 
     /// <summary>Every placement drawn as seen from an eye (session coordinates): a piece with a far level, at least its distance away, at that level.</summary>
-    internal IEnumerable<AppearanceFact> Facts(Vector3 eye) => placed.Select((p, index) => new AppearanceFact(ProductIds.DungeonOvergrowth + (ulong)index, false, 0UL,
+    private readonly ulong ids;
+
+    internal IEnumerable<AppearanceFact> Facts(Vector3 eye) => placed.Select((p, index) => new AppearanceFact(ids + ProductIds.DressingOvergrowth + (ulong)index, false, 0UL,
         p.Place, Look(p.Kind, Vector3.DistanceSquared(p.Place.Translation, eye)), true, RenderLayer.Scene, ShadowCasting.Cast));
 
     private Appearance Look(OvergrowthKind kind, float distanceSquared) =>

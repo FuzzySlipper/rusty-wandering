@@ -26,9 +26,10 @@ internal sealed partial class DungeonModule
 
     /// <summary>
     /// How many boxes are dressed at once (#11219): the one the player is in or nearest and its neighbours, so crossing into a
-    /// planned system's next box finds it dressed. The lights follow the nearest only (their slots are few).
+    /// planned system's next box finds it dressed. The lights follow the nearest only (their slots are few). Each draws with
+    /// a block of appearance ids of its own (#11361), so there are as many as there are blocks.
     /// </summary>
-    internal const int MostDressedCaves = 4;
+    internal const int MostDressedCaves = ProductIds.CaveDressingSlots;
 
     /// <summary>How far down the player is (0 at the surface, 1 deep) before the lantern is lit.</summary>
     private const double CaveLanternBelow = 0.05d;
@@ -298,10 +299,12 @@ internal sealed partial class DungeonModule
 
             // Built a part an update (DressingAdvance), so dressing a cave never takes one update's whole frame.
             CaveLiveWater water = CaveDrips.Of(ready.Layout, cave.Cave);
+            // Its own block of appearance ids (#11361): one no other box dressed now holds.
+            int slot = Enumerable.Range(0, MostDressedCaves).First(s => dressings.Values.All(d => d.Dressing.Slot != s));
             dressings[cave.Cave.Key] = new DressedCave
             {
                 Cave = cave,
-                Dressing = new CaveDressing(engine, terrain, ready.Layout, kitDrawn: true, kitLook, kitPaint, StoneShader, water),
+                Dressing = new CaveDressing(engine, terrain, ready.Layout, slot, kitDrawn: true, kitLook, kitPaint, StoneShader, water),
                 Drips = CaveDrips.Sites(ready.Layout, water),
             };
             changed = true;

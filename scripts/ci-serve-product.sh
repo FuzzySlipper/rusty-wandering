@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Serves the product on its pinned pair and proves it runs: the bootstrap names
 # the product, the runtime stays Running while the player's update count
-# advances, and the generator's live fingerprint is the one recorded for its
-# version, and a short walk through the live-lane client moves the player on input.
+# advances, the generator's live fingerprint is the one recorded for its version,
+# a short walk through the live-lane client moves the player on input, and no two
+# facts of the published appearance snapshot share an object id.
 #   scripts/ci-serve-product.sh <product.csproj> <port>
 set -euo pipefail
 
@@ -81,5 +82,13 @@ fi
 # same however slowly the GPU-less runner renders. It fails if the key events do not reach the product.
 if ! CRAFT_ORIGIN=$origin node "$(dirname "$0")/live.mjs" walk --steps "$walk_steps" --minimum "$walk_minimum_metres"; then
     echo "The player did not walk on input." >&2
+    exit 1
+fi
+
+# Two facts with one object id draw as one object, so one is lost (#11361: dressed cave boxes once shared theirs).
+snapshot_ids=$(execute craft.snapshot.ids || echo unavailable)
+echo "snapshot ${snapshot_ids}"
+if [[ "$snapshot_ids" != *" shared=0 "* ]]; then
+    echo "Facts of the appearance snapshot share an object id." >&2
     exit 1
 fi

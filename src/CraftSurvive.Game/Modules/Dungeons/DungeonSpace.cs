@@ -141,7 +141,7 @@ internal sealed class DungeonSpace : IDisposable
                 BuildRock(rock);
             }
 
-            dressing = new CaveDressing(engine, terrain, layout, kitDrawn: !DungeonSurfaces.RockAsMesh(surface), kitLook, kitPaint);
+            dressing = new CaveDressing(engine, terrain, layout, ProductIds.SeparateSpaceDressingSlot, kitDrawn: !DungeonSurfaces.RockAsMesh(surface), kitLook, kitPaint);
             // Behind the loading screen it is all built at once.
             dressing.Finish();
             dressing.PlaceDrips(Identity);

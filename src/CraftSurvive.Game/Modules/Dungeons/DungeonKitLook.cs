@@ -78,9 +78,11 @@ internal sealed class DungeonKitLook : IDisposable
     /// <param name="look">The kit stone shader's settings (a study may tune them).</param>
     /// <remarks>Built over several <see cref="Advance"/> calls, a piece's mesh at a time (#10889: a cave in the open world is
     /// dressed without taking one update's frame); <see cref="Finish"/> builds the rest at once.</remarks>
-    internal DungeonKitLook(IEngineContext engine, ProductContent content, IReadOnlyList<KitPlacement> placements, Look look, string? paint = null,
+    /// <param name="ids">The first id of the dressing's block (<see cref="ProductIds.Dressing"/>): its pieces and blankets are numbered in it.</param>
+    internal DungeonKitLook(IEngineContext engine, ProductContent content, IReadOnlyList<KitPlacement> placements, Look look, ulong ids, string? paint = null,
         RenderResource? sharedShader = null)
     {
+        this.ids = ids;
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(content);
         this.look = look;
@@ -464,9 +466,11 @@ internal sealed class DungeonKitLook : IDisposable
     /// <summary>How many piece meshes the kit built (each piece plain, and lit where a placement glows).</summary>
     internal int Meshes => pieces.Count;
 
-    internal IEnumerable<AppearanceFact> Facts => placed.Select((p, index) => new AppearanceFact(ProductIds.DungeonKitObject + (ulong)index, false, 0UL,
+    private readonly ulong ids;
+
+    internal IEnumerable<AppearanceFact> Facts => placed.Select((p, index) => new AppearanceFact(ids + ProductIds.DressingKit + (ulong)index, false, 0UL,
         p.Place, damp.TryGetValue((p.Piece, p.Lit, p.Wet), out Appearance? wet) ? wet : pieces[(p.Piece, p.Lit)].Look, true, RenderLayer.Scene, ShadowCasting.Cast))
-        .Concat(blanketed.Select((b, index) => new AppearanceFact(ProductIds.DungeonKitBlanket + (ulong)index, false, 0UL, b.Place,
+        .Concat(blanketed.Select((b, index) => new AppearanceFact(ids + ProductIds.DressingBlanket + (ulong)index, false, 0UL, b.Place,
             blanketLooks[(b.Piece, b.Wet)], true, RenderLayer.Scene, ShadowCasting.None)));
 
     /// <summary>How many ivy blankets the kit draws.</summary>

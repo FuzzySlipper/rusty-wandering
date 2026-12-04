@@ -413,7 +413,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new Modules.Water.RiverStageDebugModule(() => Owner(riverStage), () => Owner(terrain).Water,
             (x, z) => Owner(terrain).Recipe.GroundAt((long)Math.Floor(x), (long)Math.Floor(z)).Geography.RiverReach)));
         RequireRegistration(registrar.Register(new HorizonDebugModule(() => Owner(horizon), () => Owner(sky))));
-        RequireRegistration(registrar.Register(new Modules.Debugging.RendererDebugModule(engine)));
+        RequireRegistration(registrar.Register(new Modules.Debugging.RendererDebugModule(engine, SnapshotIds)));
         RequireRegistration(registrar.Register(new SurvivalDebugModule(() => Owner(survival))));
         RequireRegistration(registrar.Register(new InventoryDebugModule(() => Owner(inventory))));
         RequireRegistration(registrar.Register(new DungeonDebugModule(() => Owner(dungeons))));
@@ -720,6 +720,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         long started = System.Diagnostics.Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();
         int before = snapshotFacts.Count;
+        snapshotOwners.Add((owner, before));
         snapshotFacts.AddRange(facts());
         double ms = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
@@ -727,6 +728,47 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             snapshotParts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{owner}={ms:F1}x{snapshotFacts.Count - before}/{bytes / 1024}KB"));
         }
+    }
+
+    /// <summary>Which owner gave each run of the last snapshot's facts: its name and where its facts begin.</summary>
+    private readonly List<(string Owner, int From)> snapshotOwners = [];
+
+    /// <summary>How many duplicated ids the snapshot readout lists at most.</summary>
+    private const int MostDuplicatesListed = 12;
+
+    /// <summary>
+    /// The last published snapshot's object ids (#11361): how many facts, how many distinct ids, and every id two facts
+    /// share, with the owners that gave them. Two facts with one id draw as one object, so one of them is lost.
+    /// </summary>
+    internal string SnapshotIds()
+    {
+        if (!worldBuilt)
+        {
+            return "no world";
+        }
+
+        if (snapshotOwners.Count == 0)
+        {
+            return "the map's snapshot is published, not the walking session's";
+        }
+
+        string OwnerOf(int index) => snapshotOwners.Last(o => o.From <= index).Owner;
+        Dictionary<ulong, List<int>> byId = [];
+        for (int i = 0; i < snapshotFacts.Count; i++)
+        {
+            ulong id = snapshotFacts[i].ObjectId;
+            if (!byId.TryGetValue(id, out List<int>? at))
+            {
+                byId[id] = at = [];
+            }
+
+            at.Add(i);
+        }
+
+        KeyValuePair<ulong, List<int>>[] shared = [.. byId.Where(e => e.Value.Count > 1).OrderBy(e => e.Key)];
+        string owners = string.Join(" ", snapshotOwners.Select((o, k) => $"{o.Owner}={(k + 1 < snapshotOwners.Count ? snapshotOwners[k + 1].From : snapshotFacts.Count) - o.From}"));
+        string listed = string.Join(" ", shared.Take(MostDuplicatesListed).Select(e => $"0x{e.Key:X}x{e.Value.Count}({string.Join(",", e.Value.Select(OwnerOf).Distinct())})"));
+        return $"facts={snapshotFacts.Count} ids={byId.Count} shared={shared.Length} [{owners}]{(shared.Length > 0 ? " duplicated: " + listed : "")}";
     }
 
     private const double SlowSnapshotPartMs = 1d;
@@ -752,6 +794,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             snapshotFacts.Clear();
             snapshotParts.Clear();
+            snapshotOwners.Clear();
             Gather("creatures", () => creatures.AppearanceFacts);
             // Wildlife draws its herds in the walking session and hostile animals in whatever space they live in (#10876).
             Gather("wildlife", () => wildlife.AppearanceFacts);
@@ -766,6 +809,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
         else
         {
+            snapshotOwners.Clear();
             facts = mapView.Facts;
         }
 

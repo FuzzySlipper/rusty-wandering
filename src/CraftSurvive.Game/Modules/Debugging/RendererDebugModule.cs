@@ -3,12 +3,20 @@ using Rusty.Engine.Debugging;
 
 namespace CraftSurvive.Game.Modules.Debugging;
 
-/// <summary>Live-debug adapter over the renderer settings the game chooses: vegetation occlusion, for comparisons (#10033).</summary>
+/// <summary>Live-debug adapter over the renderer settings the game chooses (vegetation occlusion, for comparisons, #10033) and the snapshot it publishes.</summary>
 public sealed class RendererDebugModule : IDebugCommandModule
 {
     private readonly IEngineContext engine;
+    private readonly Func<string> snapshotIds;
 
-    internal RendererDebugModule(IEngineContext engine) => this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+    internal RendererDebugModule(IEngineContext engine, Func<string> snapshotIds)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.snapshotIds = snapshotIds ?? throw new ArgumentNullException(nameof(snapshotIds));
+    }
+
+    [DebugCommand("craft.snapshot.ids", Description = "Assisted, for lost objects (#11361): the last published appearance snapshot's facts and distinct object ids by owner, and every id two facts share with the owners that gave it - two facts with one id draw as one object. shared=0 is the check.")]
+    public string SnapshotIds() => snapshotIds();
 
     [DebugCommand("craft.renderer.ambientocclusion", Description = "Assisted (#10094): chooses the renderer's ambient occlusion for the session - disabled, screen or field (distance fields through voxel chunks) - and reads it back.")]
     public string AmbientOcclusion(string mode)
