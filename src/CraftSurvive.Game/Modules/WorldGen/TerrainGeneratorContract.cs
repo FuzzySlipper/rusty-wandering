@@ -177,9 +177,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// outlet, a feeder from each joined system's lowest level, and the drain's resurgence the one spring of its systems, larger
     /// by its flow and always a landmark; a tower's underway that meets no system meets a drain;
     /// version 80 gives a feeder too steep to walk its pitches (#11290 R11290-1): level rest ledges with a near-vertical pitch of
-    /// at most a stamina bar's climb between each, deeper one-way drops only where the run is too short for the ledges.
+    /// at most a stamina bar's climb between each, deeper one-way drops only where the run is too short for the ledges;
+    /// version 81 shows that an excavation's diggers mined with water (#11327): a sluice channel down its passage from the hall
+    /// and out over its portal's steps, its hall's walls scalloped where the jets cut them, and a third box out in the canyon
+    /// holding the fan of washed-out spoil over the floor before the portal (no spoil heaps in the hall any more).
     /// </summary>
-    internal const uint CurrentVersion = 80;
+    internal const uint CurrentVersion = 81;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

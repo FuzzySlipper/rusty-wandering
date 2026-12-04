@@ -61,7 +61,7 @@ internal sealed partial class DungeonModule
         {
             UndergroundCave ready = box.Structure.Megastructure is not null
                 ? MegastructureBoxes.Prepare(box.Structure, box.Box.Index, cave, underground.Ground)
-                : ExcavationBoxes.Prepare(box.Structure, box.Box.Index, cave);
+                : ExcavationBoxes.Prepare(box.Structure, box.Box.Index, cave, underground.Ground);
             CaveDressing.Preload(content, ready.Layout);
             return ready;
         });

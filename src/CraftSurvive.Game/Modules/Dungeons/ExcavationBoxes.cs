@@ -11,11 +11,15 @@ namespace CraftSurvive.Game.Modules.Dungeons;
 /// <list type="bullet">
 /// <item><b>The approach box:</b> the diggers' portal at the wall's foot, a dressed frame of cut stone with a timber lintel
 /// and a threshold, and the dug passage behind it, five metres square with a rounded roof and timber props, climbing by cut
-/// steps to the old ground.</item>
-/// <item><b>The hall box:</b> a broad vault dug out of the burial fill at the old ground, its floor the city's paving, its walls
-/// and roof the fill's earth and gravel beds, pillars of fill left standing, spoil heaps at its edges and the diggers' cold
-/// hearth by the way in; and the Ancient buildings standing in it, built from the ruin kit, the far one still half in the fill.</item>
+/// steps to the old ground; their sluice channel down the middle of its floor, out over the threshold and the steps.</item>
+/// <item><b>The hall box:</b> a broad vault the diggers' jets cut out of the burial fill at the old ground, its floor the city's
+/// paving, its walls and roof the fill's earth and gravel beds, scalloped and fluted where the water cut them, pillars of fill
+/// left standing, the sluice channel's head by the way in and the diggers' cold hearth beside it; and the Ancient buildings
+/// standing in it, built from the ruin kit, the far one still half in the fill.</item>
+/// <item><b>The spoil box:</b> out in the canyon before the portal, the fan of fill the water carried out, spread over the
+/// canyon's floor in low braided bars of sand and gravel, a trench cut through its head to the portal's steps.</item>
 /// </list>
+/// The diggers mined with water (#11327; wiki: Wandering Years, The diggers): they washed the fill away rather than carry it.
 /// </summary>
 internal static class ExcavationBoxes
 {
@@ -46,9 +50,36 @@ internal static class ExcavationBoxes
     /// <summary>The vault rises at least this far clear over a building's roof.</summary>
     private const int ClearOverBuilding = 3;
 
-    /// <summary>Spoil heaps along the hall's edge, and their height.</summary>
-    private const int SpoilHeaps = 6;
-    private const double SpoilHeight = 3.0, SpoilRadius = 5.0;
+    /// <summary>
+    /// The water-cut hall's walls (#11327): this many scallops round its edge, each cut this far (least to most) between the
+    /// ribs where two meet, the ribs standing this share of a scallop's depth proud of the edge's mean line.
+    /// </summary>
+    private const int Scallops = 48;
+    private const double ScallopLeast = 1.0, ScallopMost = 2.5, ScallopRib = 0.6;
+
+    /// <summary>The sluice channel runs a metre to the side of the passage's middle line.</summary>
+    private const int ChannelZ = Middle - 1;
+
+    /// <summary>The sluice channel's head runs this far into the hall from its way in.</summary>
+    private const int ChannelIntoHall = 2 * Cell;
+
+    /// <summary>The portal's two cut steps down to the canyon's floor run this far out from its frame.</summary>
+    private const int StepsOut = 4;
+
+    /// <summary>
+    /// The spoil fan (#11327): it spreads this far from the foot of the portal's steps, this far either side of straight out
+    /// (radians), and lies up to this thick over the canyon's floor at its head.
+    /// </summary>
+    private const double FanRadius = 36, FanSpread = 1.2, FanThickness = 4;
+
+    /// <summary>The trench cut through the fan's head to the portal's steps: this wide each side at the steps, closing over this run.</summary>
+    private const double TrenchHalf = 4, TrenchRun = 20;
+
+    /// <summary>
+    /// The fan's braided channels: about this many across its spread, wandering this far (radians) as they run out, each this
+    /// wide (a share of the sine's swing), from this far out (inside it, the trench carries the water).
+    /// </summary>
+    private const double Braids = 9, BraidWander = 0.35, BraidWidth = 0.22, BraidsFrom = 10;
 
     /// <summary>The diggers' hearth: a ring of stones about a burnt floor, this far in from the hall's near edge.</summary>
     private const int HearthIn = 10, HearthOff = 8, HearthRadius = 2;
@@ -66,9 +97,9 @@ internal static class ExcavationBoxes
     internal sealed record Built(DungeonCandidate Candidate, bool[] Authored, string Readout, DungeonVolume Voxels);
 
     /// <summary>A box made ready for the walking session: prepared as a cave is, its unheld voxels passing through to the ground.</summary>
-    internal static UndergroundCave Prepare(CanyonStructure structure, int box, CavePlacement placement)
+    internal static UndergroundCave Prepare(CanyonStructure structure, int box, CavePlacement placement, Func<double, double, double> ground)
     {
-        Built built = Build(structure, box);
+        Built built = Build(structure, box, ground);
         UndergroundCave cave = UnderCaves.Prepare(built.Candidate, placement);
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
@@ -79,14 +110,19 @@ internal static class ExcavationBoxes
         return cave;
     }
 
-    /// <summary>One of an excavation's boxes: its voxels, modules and kit.</summary>
-    internal static Built Build(CanyonStructure structure, int box)
+    /// <summary>One of an excavation's boxes: its voxels, modules and kit. The spoil fan is laid over the walked ground.</summary>
+    internal static Built Build(CanyonStructure structure, int box, Func<double, double, double> ground)
     {
         ExcavationPlan plan = structure.Excavation ?? throw new InvalidOperationException($"{structure.Id} is not an excavation.");
         StructureBoxPlan boxPlan = structure.Boxes[box];
         ulong seed = CavePlacement.Mix(structure.Site.Seed ^ ((ulong)(box + 1) * 0x9E37_79B9_7F4A_7C15UL));
         Canvas canvas = new(seed);
-        return boxPlan.Role == StructureBoxRole.Approach ? Approach(structure, canvas) : Hall(structure, plan, canvas);
+        return boxPlan.Role switch
+        {
+            StructureBoxRole.Approach => Approach(structure, boxPlan, canvas, ground),
+            StructureBoxRole.Spoil => Spoil(structure, boxPlan, canvas, ground),
+            _ => Hall(structure, plan, canvas),
+        };
     }
 
     /// <summary>The volume a box is built in, and which voxels it has authored.</summary>
@@ -146,7 +182,7 @@ internal static class ExcavationBoxes
     }
 
     /// <summary>The approach: the portal at the wall's foot and the passage climbing behind it to the old ground.</summary>
-    private static Built Approach(CanyonStructure structure, Canvas canvas)
+    private static Built Approach(CanyonStructure structure, StructureBoxPlan box, Canvas canvas, Func<double, double, double> ground)
     {
         CanyonStructureSite site = structure.Site;
         int foot = Excavations.ApproachOutsideMetres, floor0 = Excavations.PortalFloorLocal, rise = site.Rise;
@@ -196,8 +232,19 @@ internal static class ExcavationBoxes
         canvas.Fill(fx0, floor0, pz0, fx1 + 1, floor0 + PortalHeight - 1, pz1, BlockId.Air);
         canvas.Fill(fx0, floor0 + PortalHeight - 1, pz0, fx1, floor0 + PortalHeight - 1, pz1, BlockId.Log);
         canvas.Fill(fx0, floor0 - 1, pz0, fx1 + 1, floor0 - 1, pz1, BlockId.Cobblestone);
-        canvas.Fill(fx0 - 2, floor0 - 2, pz0, fx0 - 1, floor0 - 2, pz1, BlockId.Cobblestone);
-        canvas.Fill(fx0 - 4, floor0 - 3, pz0, fx0 - 3, floor0 - 3, pz1, BlockId.Cobblestone);
+        canvas.Fill(fx0 - (StepsOut / 2), floor0 - 2, pz0, fx0 - 1, floor0 - 2, pz1, BlockId.Cobblestone);
+        canvas.Fill(fx0 - StepsOut, floor0 - 3, pz0, fx0 - (StepsOut / 2) - 1, floor0 - 3, pz1, BlockId.Cobblestone);
+
+        // The sluice channel (#11327): a groove of dressed stone down the middle of the floor, from the passage's top out over
+        // the threshold and down the steps, stepping with them, kerbed either side; the fill's slurry ran out down it.
+        for (int x = fx0 - StepsOut; x < SizeX; x++)
+        {
+            int floorTop = x < fx0 - (StepsOut / 2) ? floor0 - 3 : x < fx0 ? floor0 - 2 : FloorAt(x) - 1;
+            Channel(canvas, x, floorTop);
+        }
+
+        // The head of the spoil fan, before the steps; the rest lies in the spoil box.
+        LayFan(structure, box, canvas, ground);
 
         Vector3 portal = new(foot - FrameDepth - 1, floor0, Middle + 0.5f);
         Vector3 top = new(SizeX - 1, floor0 + rise, Middle + 0.5f);
@@ -213,12 +260,22 @@ internal static class ExcavationBoxes
         int reach = plan.HallReach;
         double cx = reach / 2.0, rx = (reach / 2.0) + 2, cz = Middle, rz = Middle - 4;
         double wanderA = canvas.Random.Unit() * Math.PI * 2, wanderB = canvas.Random.Unit() * Math.PI * 2;
+        double[] scallops = new double[Scallops];
+        for (int k = 0; k < Scallops; k++) scallops[k] = ScallopLeast + (canvas.Random.Unit() * (ScallopMost - ScallopLeast));
+
+        // The water's cut in the edge, metres outward: a scallop hollowed between each pair of ribs, its depth its own.
+        double Scallop(double angle)
+        {
+            double u = (angle + Math.PI) / (2 * Math.PI) * Scallops;
+            int k = (int)Math.Floor(u) % Scallops;
+            return scallops[k] * (Math.Sin(Math.PI * (u - Math.Floor(u))) - ScallopRib);
+        }
 
         // How far out toward the hall's edge a column lies (0 at its middle, 1 at its dug edge), its edge wandering a little.
         double Edge(double x, double z)
         {
             double angle = Math.Atan2(z - cz, x - cx);
-            double wander = 1 + (HallWander / rz * (Math.Sin((3 * angle) + wanderA) + (0.5 * Math.Sin((7 * angle) + wanderB))));
+            double wander = 1 + (HallWander / rz * (Math.Sin((3 * angle) + wanderA) + (0.5 * Math.Sin((7 * angle) + wanderB)))) + (Scallop(angle) / rz);
             double u = Math.Abs(x - cx) / (rx * wander), v = Math.Abs(z - cz) / (rz * wander);
             return Math.Pow(Math.Pow(u, 4) + Math.Pow(v, 4), 0.25);
         }
@@ -277,21 +334,9 @@ internal static class ExcavationBoxes
             }
         }
 
-        // Spoil heaps along the edge, and the diggers' cold hearth by the way in.
-        for (int heap = 0; heap < SpoilHeaps; heap++)
-        {
-            double angle = canvas.Random.Unit() * Math.PI * 2;
-            double hx = cx + (Math.Cos(angle) * rx * 0.8), hz = cz + (Math.Sin(angle) * rz * 0.8);
-            if (hx < Cell * 2) continue;
-            for (int z = (int)(hz - SpoilRadius); z <= hz + SpoilRadius; z++)
-            for (int x = (int)(hx - SpoilRadius); x <= hx + SpoilRadius; x++)
-            {
-                if (x < 0 || x >= SizeX || z < 0 || z >= SizeZ || roof[x, z] < 0) continue;
-                double d = Math.Sqrt(((x + 0.5 - hx) * (x + 0.5 - hx)) + ((z + 0.5 - hz) * (z + 0.5 - hz)));
-                int height = (int)Math.Round(SpoilHeight * (1 - (d / SpoilRadius)));
-                if (height > 0) canvas.Fill(x, floor, z, x, floor + height - 1, z, (x + z) % 3 == 0 ? BlockId.Gravel : BlockId.Rubble);
-            }
-        }
+        // The sluice channel's head, in from the way in (the fill went out down it as slurry: no spoil is left in the hall), and
+        // the diggers' cold hearth beside it.
+        for (int x = 0; x < ChannelIntoHall; x++) Channel(canvas, x, floor - 1);
 
         for (int z = Middle + HearthOff - HearthRadius - 1; z <= Middle + HearthOff + HearthRadius + 1; z++)
         for (int x = HearthIn - HearthRadius - 1; x <= HearthIn + HearthRadius + 1; x++)
@@ -390,6 +435,106 @@ internal static class ExcavationBoxes
         };
         string readout = $"{structure.Id} hall: {plan.HallHeight} m vault, {plan.Buildings.Count} buildings ({placed.Count} modules, {kit.Count} kit pieces), {plan.Pillars.Count} pillars, ruin life {size}";
         return Finish(canvas, layout, readout, placed, vault);
+    }
+
+    /// <summary>
+    /// The sluice channel across one column of a floor whose top voxel is at a height: a groove with a dressed stone bed and
+    /// kerbs, a metre to one side of the floor's middle line, so the way along the middle (where the passage and hall are
+    /// arrived at) stays level.
+    /// </summary>
+    private static void Channel(Canvas canvas, int x, int top)
+    {
+        canvas.Set(x, top, ChannelZ, BlockId.Air);
+        canvas.Set(x, top - 1, ChannelZ, BlockId.Stone);
+        canvas.Set(x, top, ChannelZ - 1, BlockId.Stone);
+        canvas.Set(x, top, ChannelZ + 1, BlockId.Stone);
+    }
+
+    /// <summary>The spoil box (#11327): the fan of washed-out fill over the canyon's floor before the portal.</summary>
+    private static Built Spoil(CanyonStructure structure, StructureBoxPlan box, Canvas canvas, Func<double, double, double> ground)
+    {
+        int columns = LayFan(structure, box, canvas, ground);
+        CanyonStructureSite site = structure.Site;
+        float head = site.FootY - box.BaseY;
+        Vector3 apex = new(SizeX - 1, head, Middle + 0.5f);
+        DungeonLayout layout = new($"{structure.Id}-spoil", canvas.Volume, apex, apex, []);
+        string readout = $"{structure.Id} spoil: fan over {columns} columns of the canyon's floor";
+        return Finish(canvas, layout, readout);
+    }
+
+    /// <summary>
+    /// Lays the spoil fan's columns that fall in a box, and returns how many it raised. The fan is worked out whole, in the
+    /// structure's frame, so the approach box and the spoil box lay the same fan where they meet:
+    /// <list type="bullet">
+    /// <item>From the foot of the portal's steps it spreads out over the canyon's floor, thickest at its head and thinning to
+    /// nothing at its rim and sides, following the floor's own shape.</item>
+    /// <item>A trench is cut through its head to the steps, so the way in stays open, and braided channels a metre deep wander
+    /// across it further out, floored with gravel between bars of sand.</item>
+    /// <item>It rises no more than a metre over two: a metre's step on the smooth ground draws as a slope too steep to walk
+    /// (#11385), so each step has a level column above it, and its rim and the trench's sides are walked, never climbed.</item>
+    /// </list>
+    /// </summary>
+    private static int LayFan(CanyonStructure structure, StructureBoxPlan box, Canvas canvas, Func<double, double, double> ground)
+    {
+        CanyonStructureSite site = structure.Site;
+        int apexIn = -FrameDepth - StepsOut, reach = (int)Math.Ceiling(FanRadius);
+        // The fan's columns in the frame: in from apexIn - reach to apexIn - 1, across from -reach to reach - 1, and a ring
+        // of the bare floor about them.
+        int tFrom = apexIn - reach - 1, vFrom = -reach - 1, nt = reach + 2, nv = (2 * reach) + 2;
+        int[,] floorAt = new int[nt, nv], top = new int[nt, nv];
+        bool[,] braid = new bool[nt, nv];
+        double phase = CavePlacement.Mix(site.Seed ^ 0xB4A1_D5UL) % 6283 / 1000.0;
+        for (int i = 0; i < nt; i++)
+        for (int j = 0; j < nv; j++)
+        {
+            double t = tFrom + i + 0.5, v = vFrom + j + 0.5;
+            Vector3 world = site.ToWorld(t, 0, v);
+            floorAt[i, j] = (int)Math.Round(ground(world.X, world.Z));
+            top[i, j] = floorAt[i, j];
+            double outward = apexIn - t, r = Math.Sqrt((outward * outward) + (v * v)), angle = Math.Atan2(v, outward);
+            if (outward <= 0 || r > FanRadius || Math.Abs(angle) > FanSpread) continue;
+            // The trench through its head: no fill over the floor there.
+            if (Math.Abs(v) < TrenchHalf * (1 - (outward / TrenchRun))) continue;
+            double thickness = FanThickness * (1 - (r / FanRadius)) * (1 - Math.Pow(angle / FanSpread, 2));
+            braid[i, j] = r > BraidsFrom && Math.Abs(Math.Sin((Braids / (2 * FanSpread) * Math.PI * angle) + (BraidWander * Math.Sin((r * 0.25) + phase) * Math.PI))) < BraidWidth;
+            int raised = (int)Math.Round(thickness) - (braid[i, j] ? 1 : 0);
+            if (raised > 0) top[i, j] += raised;
+        }
+
+        // Walked, never climbed: each column at most a metre over its neighbours and over the columns two away, never under
+        // its floor.
+        int At(int i, int j) => i < 0 || i >= nt || j < 0 || j >= nv ? int.MaxValue - 1 : top[i, j];
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            for (int i = 1; i < nt - 1; i++)
+            for (int j = 1; j < nv - 1; j++)
+            {
+                int lowest = Math.Min(Math.Min(At(i - 1, j), At(i + 1, j)), Math.Min(At(i, j - 1), At(i, j + 1)));
+                lowest = Math.Min(lowest, Math.Min(Math.Min(At(i - 2, j), At(i + 2, j)), Math.Min(At(i, j - 2), At(i, j + 2))));
+                int most = Math.Max(floorAt[i, j], lowest + 1);
+                if (top[i, j] > most) { top[i, j] = most; changed = true; }
+            }
+        }
+
+        int columns = 0;
+        for (int i = 1; i < nt - 1; i++)
+        for (int j = 1; j < nv - 1; j++)
+        {
+            if (top[i, j] <= floorAt[i, j]) continue;
+            int x = tFrom + i - box.OffsetIn, z = vFrom + j - box.OffsetAcross;
+            if (x < 0 || x >= SizeX || z < 0 || z >= SizeZ) continue;
+            columns++;
+            // Bedded as the water laid it: sand with a bed of gravel every third metre, gravel on a braid's floor; a metre into
+            // the floor, so no seam shows under it.
+            for (int y = floorAt[i, j] - 1; y < top[i, j]; y++)
+            {
+                BlockId bed = (y == top[i, j] - 1 && braid[i, j]) || y % 3 == 0 ? BlockId.Gravel : BlockId.Sand;
+                canvas.Set(x, y - box.BaseY, z, bed);
+            }
+        }
+
+        return columns;
     }
 
     /// <summary>A storey's slab and its walked floor, box-local voxels (the kit's, as a tower's tiers lay them).</summary>

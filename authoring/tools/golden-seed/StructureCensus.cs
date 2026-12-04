@@ -39,7 +39,7 @@ internal static class StructureCensus
             log(FormattableString.Invariant($"city {city.Id}: {structures.Count} structures ({clock.Elapsed.TotalSeconds:F0} s)"));
             foreach (PlannedUnderground.PlacedStructure placed in structures)
             {
-                (JsonObject row, bool passes) = placed.Structure.Megastructure is not null ? DescribeMegastructure(placed, underground.Ground) : Describe(placed);
+                (JsonObject row, bool passes) = placed.Structure.Megastructure is not null ? DescribeMegastructure(placed, underground.Ground) : Describe(placed, underground.Ground);
                 rows.Add(row);
                 if (!passes) failing++;
                 string kind = placed.Structure.Site.Kind.ToString();
@@ -68,7 +68,7 @@ internal static class StructureCensus
         return failing == 0 ? 0 : 2;
     }
 
-    private static (JsonObject Row, bool Passes) Describe(PlannedUnderground.PlacedStructure placed)
+    private static (JsonObject Row, bool Passes) Describe(PlannedUnderground.PlacedStructure placed, Func<double, double, double> ground)
     {
         CanyonStructure structure = placed.Structure;
         CanyonStructureSite site = structure.Site;
@@ -100,7 +100,7 @@ internal static class StructureCensus
             };
 
             // The approach: walked from inside the portal to the passage's top.
-            ExcavationBoxes.Built approach = ExcavationBoxes.Build(structure, 0);
+            ExcavationBoxes.Built approach = ExcavationBoxes.Build(structure, 0, ground);
             DungeonVolume a = approach.Voxels;
             DungeonCell portal = new((int)approach.Candidate.Layout.Arrival.X + 1, (int)approach.Candidate.Layout.Arrival.Y, (int)approach.Candidate.Layout.Arrival.Z);
             DungeonCell top = new(CavePlacement.SizeX - 1, (int)approach.Candidate.Layout.Exit.Y, (int)approach.Candidate.Layout.Exit.Z);
@@ -116,7 +116,7 @@ internal static class StructureCensus
             }
 
             // The hall: from its way in to every building's storeys and the vault.
-            ExcavationBoxes.Built hall = ExcavationBoxes.Build(structure, 1);
+            ExcavationBoxes.Built hall = ExcavationBoxes.Build(structure, 1, ground);
             DungeonLayout hallLayout = hall.Candidate.Layout;
             DungeonVolume h = hall.Voxels;
             DungeonCell arrival = new((int)hallLayout.Arrival.X, (int)hallLayout.Arrival.Y, (int)hallLayout.Arrival.Z);
@@ -138,8 +138,29 @@ internal static class StructureCensus
             row["modules"] = hallLayout.Modules.Count;
             row["kitPieces"] = hallLayout.Kit.Count;
             row["ruinSize"] = hallLayout.RuinSize?.ToString();
+
+            // The spoil fan (#11327), where its box was kept: how many columns it raises and how thick it lies at most.
+            string fan = "no spoil box";
+            int spoilBox = structure.Boxes.ToList().FindIndex(b => b.Role == StructureBoxRole.Spoil);
+            if (spoilBox >= 0)
+            {
+                ExcavationBoxes.Built spoil = ExcavationBoxes.Build(structure, spoilBox, ground);
+                int columns = 0, thickest = 0;
+                for (int z = 0; z < CavePlacement.SizeZ; z++)
+                for (int x = 0; x < CavePlacement.SizeX; x++)
+                {
+                    int deep = Enumerable.Range(0, CavePlacement.SizeY).Count(y => spoil.Authored[Index(x, y, z)]);
+                    if (deep == 0) continue;
+                    columns++;
+                    thickest = Math.Max(thickest, deep - 1);
+                }
+
+                row["spoil"] = new JsonObject { ["columns"] = columns, ["thickest"] = thickest, ["readout"] = spoil.Readout };
+                fan = FormattableString.Invariant($"spoil fan {columns} columns, {thickest} m at most");
+            }
+
             summary.Append(FormattableString.Invariant(
-                $": hall {plan.HallHeight} m, {plan.Buildings.Count} buildings ({string.Join("/", plan.Buildings.Select(b => $"{b.Width}x{b.Depth}x{b.Storeys}{(b.HalfDug ? " half-dug" : "")}"))}), {plan.Pillars.Count} pillars; passage {(climbs && returns ? "walks" : "FAILS")}, rooms {anchorsReached}/{anchors.Count}, vault {(vaultReached ? "reached" : "NOT reached")}"));
+                $": hall {plan.HallHeight} m, {plan.Buildings.Count} buildings ({string.Join("/", plan.Buildings.Select(b => $"{b.Width}x{b.Depth}x{b.Storeys}{(b.HalfDug ? " half-dug" : "")}"))}), {plan.Pillars.Count} pillars; passage {(climbs && returns ? "walks" : "FAILS")}, rooms {anchorsReached}/{anchors.Count}, vault {(vaultReached ? "reached" : "NOT reached")}; {fan}"));
         }
 
         row["summary"] = summary.ToString();
@@ -155,7 +176,7 @@ internal static class StructureCensus
         CanyonStructure structure = placed.Structure;
         CanyonStructureSite site = structure.Site;
         MegastructurePlan plan = structure.Megastructure!;
-        (JsonObject row, bool _) = Describe(placed);
+        (JsonObject row, bool _) = Describe(placed, ground);
         MegastructureBoxes.Whole whole = MegastructureBoxes.WholeOf(structure, ground);
         int sx = whole.SizeX, sz = whole.SizeZ;
         DungeonVolume walk = new(sx / 16, CavePlacement.BoxChunksY, sz / 16, BlockId.Stone);

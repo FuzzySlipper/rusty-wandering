@@ -551,8 +551,15 @@ internal sealed class PlannedUnderground
 
                 if (!Clear(laid))
                 {
-                    log?.Invoke($"  {site.Kind} gate {site.Gate}: meets a natural cave's box or a tower");
-                    return false;
+                    // An excavation keeps its way in and hall without its spoil fan where only the fan's box meets another (#11327).
+                    if (WithoutSpoil(laid) is not PlacedStructure bare || !Clear(bare))
+                    {
+                        log?.Invoke($"  {site.Kind} gate {site.Gate}: meets a natural cave's box or a tower");
+                        return false;
+                    }
+
+                    log?.Invoke($"  {site.Kind} gate {site.Gate}: its spoil box meets a natural cave's box or a tower, so it has no spoil fan");
+                    laid = bare;
                 }
 
                 placed.Add(laid);
@@ -581,6 +588,14 @@ internal sealed class PlannedUnderground
 
         IReadOnlyList<StructureBoxPlan> laid = structure.Boxes;
         return new PlacedStructure(structure, [.. laid.Select(b => CavePlacement.ForStructure(structure, b, CanyonStructureTendrils.Of(structure, b)))]);
+    }
+
+    /// <summary>An excavation laid without its spoil box (its last), or null where it has none.</summary>
+    private static PlacedStructure? WithoutSpoil(PlacedStructure laid)
+    {
+        int spoil = laid.Structure.Boxes.Count - 1;
+        if (laid.Structure.Excavation is null || spoil < 0 || laid.Structure.Boxes[spoil].Role != StructureBoxRole.Spoil) return null;
+        return new PlacedStructure(laid.Structure with { Boxes = [.. laid.Structure.Boxes.Take(spoil)] }, [.. laid.Boxes.Take(spoil)]);
     }
 
     /// <summary>Whether a structure's boxes keep clear of every natural cave box and tower column about it.</summary>

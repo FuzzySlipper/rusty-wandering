@@ -26,6 +26,12 @@ internal enum StructureBoxRole : byte
 
     /// <summary>A part of a megastructure's building.</summary>
     Building,
+
+    /// <summary>
+    /// An excavation's spoil (#11327): the fan of burial fill its diggers washed out of the portal, over the canyon's floor
+    /// before the approach.
+    /// </summary>
+    Spoil,
 }
 
 /// <summary>

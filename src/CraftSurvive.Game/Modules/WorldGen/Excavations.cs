@@ -14,8 +14,9 @@ internal readonly record struct FillPillar(double X, double Z, double Radius);
 /// <summary>
 /// An excavation's plan (#11286; design proposal on board thread den-01M8TAX5V9E0EWK14H9MJ618KK): the made portal at the wall's
 /// foot and the dug passage climbing to the old ground in the approach box, then the great hall dug out of the burial fill at
-/// the old ground in the hall box, with the Ancient buildings it uncovered standing in it. Its diggers are gone (C3, pending
-/// Patch's pick): their portal, props, spoil and camp remain.
+/// the old ground in the hall box, with the Ancient buildings it uncovered standing in it, and the fan of washed-out spoil over
+/// the canyon's floor before the portal in the spoil box. Its diggers are gone (wiki: Wandering Years, The diggers): they mined
+/// with water (#11327), so their sluice channel, the water-cut hall, their spoil fan, portal and cold hearth remain.
 /// </summary>
 /// <param name="HallHeight">The hall's vault at its highest, over the old ground.</param>
 /// <param name="HallReach">How far into the hall box the dug hall reaches along the frame's +x (its far wall).</param>
@@ -29,6 +30,12 @@ internal static class Excavations
 
     /// <summary>The portal's floor stands this high in the approach box.</summary>
     internal const int PortalFloorLocal = 4;
+
+    /// <summary>
+    /// The spoil box's floor stands this far under the wall's foot (#11327): the canyon's floor before the portal falls away
+    /// toward its river, and the fan of washed-out spoil lies on it.
+    /// </summary>
+    internal const int SpoilFloorUnderFoot = 40;
 
     /// <summary>The most the passage climbs to the old ground (an excavation goes where the old ground is low on the wall).</summary>
     internal const int MostRiseMetres = 50;
@@ -71,7 +78,8 @@ internal static class Excavations
 
     /// <summary>
     /// The excavation's boxes and plan at a site, or null where it does not fit: the old ground too high on the wall, too little
-    /// fill over the hall, or the passage coming out of the rock before the hall.
+    /// fill over the hall, or the passage coming out of the rock before the hall. Its boxes are the approach, the hall and last
+    /// the spoil fan's, out in the canyon before the approach (a placer may leave the spoil box off where it meets another).
     /// </summary>
     internal static (IReadOnlyList<StructureBoxPlan> Boxes, ExcavationPlan Plan)? Lay(CanyonStructureSite site, Func<double, double, double> ground)
     {
@@ -81,6 +89,7 @@ internal static class Excavations
         StructureBoxPlan approach = new(0, StructureBoxRole.Approach, -ApproachOutsideMetres, -half, site.FootY - PortalFloorLocal);
         int hallIn = CavePlacement.SizeX - ApproachOutsideMetres;
         StructureBoxPlan hall = new(1, StructureBoxRole.Hall, hallIn, -half, site.OldGroundY - HallFloorLocal);
+        StructureBoxPlan spoil = new(2, StructureBoxRole.Spoil, -ApproachOutsideMetres - CavePlacement.SizeX, -half, site.FootY - SpoilFloorUnderFoot);
 
         // The passage keeps its cover past the portal: it climbs evenly from the portal's floor to the old ground.
         for (int t = PassageCoverMetres + PassageWidth; t < hallIn; t += 2)
@@ -151,7 +160,7 @@ internal static class Excavations
             pillars.Add(new FillPillar(Math.Round(px, 1), Math.Round(pz, 1), Math.Round(r, 1)));
         }
 
-        return ([approach, hall], new ExcavationPlan(height, hallReach, buildings, pillars));
+        return ([approach, hall, spoil], new ExcavationPlan(height, hallReach, buildings, pillars));
     }
 
     private static bool Free(bool[,] taken, int cx, int cz, int w, int d)
