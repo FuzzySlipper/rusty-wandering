@@ -177,13 +177,17 @@ internal sealed partial class DungeonModule
             {
                 CaveStreams.Shown = on;
             }
+            else if (words[0] == "drains")
+            {
+                Water.DrainStreamways.Shown = on;
+            }
             else
             {
-                return "craft.cave.livewater read | drips:on|off | trickles:on|off | streams:on|off";
+                return "craft.cave.livewater read | drips:on|off | trickles:on|off | streams:on|off | drains:on|off";
             }
         }
 
-        StringBuilder text = new($"drips={(DripsShown ? "on" : "off")} trickles={(DungeonOvergrowth.TricklesShown ? "on" : "off")} streams={(CaveStreams.Shown ? "on" : "off")} {drips?.Readout ?? "drips: none yet"}");
+        StringBuilder text = new($"drips={(DripsShown ? "on" : "off")} trickles={(DungeonOvergrowth.TricklesShown ? "on" : "off")} streams={(CaveStreams.Shown ? "on" : "off")} drains={(Water.DrainStreamways.Shown ? "on" : "off")} {drips?.Readout ?? "drips: none yet"}");
         foreach (DressedCave dressed in dressings.Values.Where(d => d.Cave.Ready is not null).OrderBy(d => d.Cave.Key, StringComparer.Ordinal))
         {
             string system = dressed.Cave.Cave.Planned is PlannedBox planned ? $"{planned.System.Id} box {planned.Box.Index} {planned.System.Style}" : "landmark";

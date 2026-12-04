@@ -174,6 +174,12 @@ internal sealed partial class DungeonModule
     /// from mouth A to mouth B through the system's boxes (each box's own walkable routes between its ports, across the seams
     /// and down the shafts between), which craft.cave.steer then follows on held input.
     /// </summary>
+    /// <summary>How far about the player the drains readout looks (#11290), metres.</summary>
+    private const double DrainsReadoutMetres = 2_000;
+
+    /// <summary>How far from its rising a resurgence's map mark may stand, metres (its grotto's mouth, or back from the water).</summary>
+    private const double DrainsMarkMetres = 40;
+
     internal string Plan(string command)
     {
         // One argument (live-debug splits on spaces): status, goto:M, way:A:B.
@@ -182,6 +188,20 @@ internal sealed partial class DungeonModule
         if (words.Length == 0 || words[0] == "status")
         {
             return $"{PlannedReadout()}; {CavesReadout()}";
+        }
+
+        // drains: the deep drains near the player (#11290), each with its resurgence and the stretches carried near them.
+        if (words[0] == "drains")
+        {
+            Vector3 at = player.WorldFeetPosition;
+            if (Underground.Planner.DrainsIfBuilt is not DeepDrainPlan drains) return "drains: not planned yet";
+            IEnumerable<string> near = drains.Drains
+                .Where(d => Math.Abs(d.OutletX - at.X) <= DrainsReadoutMetres && Math.Abs(d.OutletZ - at.Z) <= DrainsReadoutMetres)
+                .Select(d => Underground.Planner.Resurgence(d.Id) is UndergroundSpring r
+                    ? string.Create(CultureInfo.InvariantCulture, $"drain {d.Id} ({d.Kind}, {d.Flow:F2} m3/s, {d.Joins.Count} joined) resurgence {(r.Grotto is null ? "rise pool" : "grotto")} at {r.X:F0},{r.Y:F1},{r.Z:F0} size {r.Scale:F2}, landmark {(terrain.Recipe.Placement.SitesAt(GridMath.FloorDivide((long)Math.Floor(r.X), PoiConstants.CellSize), GridMath.FloorDivide((long)Math.Floor(r.Z), PoiConstants.CellSize)).Where(site => site.Kind == PoiKind.Spring && Math.Abs(site.X - r.X) <= DrainsMarkMetres && Math.Abs(site.Z - r.Z) <= DrainsMarkMetres).Select(mark => $"at {mark.X},{mark.Ground},{mark.Z}").FirstOrDefault() ?? "none")}")
+                    : string.Create(CultureInfo.InvariantCulture, $"drain {d.Id} ({d.Kind}) resurgence unseen at {d.OutletX:F0},{d.OutletZ:F0}"));
+            int carried = Underground.DrainStretchesNearIfBuilt(at.X, at.Z, DrainsReadoutMetres).Count();
+            return $"drains near: {string.Join("; ", near.DefaultIfEmpty("none"))}; stretches carried within {DrainsReadoutMetres:F0} m: {carried}";
         }
 
         // site:ug:fine:X:Z:N moves the player to any system's anchor, so it is held and its mouths and boxes can be gone to (#11381).

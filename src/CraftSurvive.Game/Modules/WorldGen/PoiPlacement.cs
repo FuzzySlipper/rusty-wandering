@@ -99,7 +99,7 @@ internal sealed class PoiPlacement
     private readonly SharedCache<(long X, long Z), PoiSite?> cells = new(PoiConstants.SiteCacheLimit);
 
     /// <param name="mouthsIn">The cave mouths the underground plan puts in an anchor cell (#11220), or null for a world with no plan.</param>
-    /// <param name="springsIn">The springs with a grotto the plan puts in an anchor cell (#11352), or null.</param>
+    /// <param name="springsIn">The springs that are landmarks the plan puts in an anchor cell (#11352: those with a grotto; #11290: every deep drain's resurgence), or null.</param>
     internal PoiPlacement(TerrainGeneratorContract contract, ITerrainDraws draws, ITerrainColumns columns, long radius,
         Func<long, long, IReadOnlyList<PlannedUnderground.Mouth>>? mouthsIn = null, Func<long, long, IReadOnlyList<UndergroundSpring>>? springsIn = null)
     {
@@ -162,7 +162,7 @@ internal sealed class PoiPlacement
                 }
             }
 
-            // A spring with a grotto (#11352) is a landmark of its own, under an extra key past any mouth's.
+            // A spring with a grotto (#11352), or a deep drain's resurgence (#11290), is a landmark of its own, under an extra key past any mouth's.
             IReadOnlyList<UndergroundSpring> springs = springsIn?.Invoke(cellX, cellZ) ?? [];
             for (int i = 0; i < springs.Count; i++)
             {
@@ -303,16 +303,38 @@ internal sealed class PoiPlacement
     private const int SpringKeyIndex = 1_024;
 
     /// <summary>
-    /// A spring with a grotto as a landmark (#11352): at its rising, on the ground there, with no structure of its own (the grotto
-    /// is carved by the overworld). None where the ground there is under water or out of the world.
+    /// A spring as a landmark (#11352; a deep drain's resurgence, #11290): on the ground at its rising, with no structure of its
+    /// own (a grotto is carved by the overworld). A spring rises on its bank a little over its water, so where its own column
+    /// still counts as under water (a whole cell under a surface a few decimetres higher), the mark stands on the first dry
+    /// column at its grotto's mouth or back from the water: none where all are under water or out of the world.
     /// </summary>
     private PoiSite? SpringSite(long keyX, long cellZ, UndergroundSpring spring)
     {
-        long x = (long)Math.Floor(spring.X), z = (long)Math.Floor(spring.Z);
-        if (Math.Abs(x) > radius - PoiConstants.WorldMargin || Math.Abs(z) > radius - PoiConstants.WorldMargin) return null;
-        TerrainColumn column = columns.ColumnAt(x, z);
-        return column.Submerged ? null : new PoiSite(keyX, cellZ, PoiKind.Spring, x, z, column.Surface, 0, 0, 0);
+        // Back from the water: from the runnel's far end (its river) through the spring, else nowhere but the spring.
+        (double awayX, double awayZ) = (0, 0);
+        if (spring.Runnel.Count > 1)
+        {
+            (double rx, double rz) = spring.Runnel[^1];
+            double dx = spring.X - rx, dz = spring.Z - rz, d = Math.Sqrt((dx * dx) + (dz * dz));
+            if (d > 0.01) (awayX, awayZ) = (dx / d, dz / d);
+        }
+
+        IEnumerable<(double X, double Z)> tries = [(spring.X, spring.Z)];
+        if (spring.Grotto is UndergroundGrotto grotto) tries = tries.Append((grotto.FaceX, grotto.FaceZ));
+        if (awayX != 0 || awayZ != 0) tries = tries.Concat(SpringBackMetres.Select(m => (spring.X + (awayX * m), spring.Z + (awayZ * m))));
+        foreach ((double tx, double tz) in tries)
+        {
+            long x = (long)Math.Floor(tx), z = (long)Math.Floor(tz);
+            if (Math.Abs(x) > radius - PoiConstants.WorldMargin || Math.Abs(z) > radius - PoiConstants.WorldMargin) continue;
+            TerrainColumn column = columns.ColumnAt(x, z);
+            if (!column.Submerged) return new PoiSite(keyX, cellZ, PoiKind.Spring, x, z, column.Surface, 0, 0, 0);
+        }
+
+        return null;
     }
+
+    /// <summary>How far back from its water a spring's mark may stand where its own column is under water, metres, nearest first.</summary>
+    private static readonly double[] SpringBackMetres = [2, 4, 8];
 
     /// <summary>
     /// A plan mouth as its cell's landmark (#11220): where it opens, on the ground there, facing into the hill (or with no face,

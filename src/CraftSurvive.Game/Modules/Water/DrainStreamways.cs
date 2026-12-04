@@ -47,6 +47,7 @@ internal sealed class DrainStreamways : IDisposable
     private readonly List<Built> standing = [];
     private readonly List<Built> retired = [];
     private Vector3 gatheredAt = new(float.NaN);
+    private bool gatheredShown;
     private RenderResource? shader, ripples;
     private Material? material;
 
@@ -63,12 +64,13 @@ internal sealed class DrainStreamways : IDisposable
     /// <summary>Gathers the stretches near the player again once they have moved far enough, building any new one's film.</summary>
     internal void Follow(Vector3 player)
     {
-        if (!float.IsNaN(gatheredAt.X) && Math.Max(Math.Abs(player.X - gatheredAt.X), Math.Max(Math.Abs(player.Y - gatheredAt.Y), Math.Abs(player.Z - gatheredAt.Z))) < GatherStepMetres)
+        if (gatheredShown == Shown && !float.IsNaN(gatheredAt.X) && Math.Max(Math.Abs(player.X - gatheredAt.X), Math.Max(Math.Abs(player.Y - gatheredAt.Y), Math.Abs(player.Z - gatheredAt.Z))) < GatherStepMetres)
         {
             return;
         }
 
         gatheredAt = player;
+        gatheredShown = Shown;
         HashSet<int> keep = [];
         standing.Clear();
         if (Shown)
@@ -110,7 +112,8 @@ internal sealed class DrainStreamways : IDisposable
         retired.Clear();
     }
 
-    internal string Readout() => string.Create(CultureInfo.InvariantCulture, $"drains={standing.Count}");
+    internal string Readout() => string.Create(CultureInfo.InvariantCulture,
+        $"drains={standing.Count}{(standing.Count > 0 ? $" nearest={standing.MinBy(b => Vector3.DistanceSquared(b.Anchor, gatheredAt))!.Anchor:F1}" : "")}");
 
     /// <summary>A stretch's film relative to its first point: each piece of its passage, its floor's two edges at every path point.</summary>
     private Built? Build(int node, float flow, IReadOnlyList<CaveTendril> tendrils)
@@ -149,7 +152,7 @@ internal sealed class DrainStreamways : IDisposable
             for (int i = 0; i + 1 < path.Count; i++)
             {
                 uint a = first + (uint)(i * 2), b = a + 1, c = a + 2, d = a + 3;
-                indices.AddRange([a, c, b, b, c, d]);
+                indices.AddRange([a, b, c, b, d, c]);
             }
         }
 

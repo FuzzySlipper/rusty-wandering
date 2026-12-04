@@ -191,7 +191,7 @@ internal sealed class SpringRunnels : IDisposable
         for (int i = 0; i + 1 < way.Count; i++)
         {
             uint a = (uint)(i * 2), b = a + 1, c = a + 2, d = a + 3;
-            indices.AddRange([a, c, b, b, c, d]);
+            indices.AddRange([a, b, c, b, d, c]);
         }
 
         // A spring with no grotto wells up in a small round pool at its rising, the runnel leaving it.
