@@ -1,0 +1,18 @@
+THIS SHEET - WHAT THE DIGGERS LEFT BEHIND: a game studio prop sheet of the things a vanished underground people left in their diggings. They lived long after an ancient civilization fell, and dug down through the earth that buried its cities to mine the old buildings for their fittings and lights. Their own making is crude, practical and heavy: rough-cut stone, adzed timber, rope, leather and iron. What they prized was the ANCIENTS' work: smooth pale rounded ceramic inserts, some with teal or warm glowing cores, which they pried out and reset in their own crude frames.
+
+Six props laid out in two rows of three on a plain flat warm-grey floor and backdrop, each standing alone with clear space around it, at eye level, three-quarter view:
+1. THE CAGED LIGHT: a small pale rounded ceramic insert from the ancients, glowing soft warm white, lashed inside a crude cage of bent sticks and knotted cord, hung from the top of a short pole.
+2. THE MATTOCK: a heavy iron-headed digging mattock with a long worn wooden haft wrapped with cord at the grip; one end a broad blade, the other a pick.
+3. THE SPOIL BASKET: a wide shallow basket of woven split withies with rope shoulder straps, half full of gravelly earth.
+4. THE RESET INSERT: a large pale rounded ceramic insert from the ancients, a dome as wide as an arm, its rim chipped where it was pried free, now set into a crude square frame of adzed timber and wedged rough stones, standing upright on the floor like a small shrine.
+5. THE TALLY POST: a squared timber prop post, darkened with age, with rows of short cut notches and a few simple cut signs (a circle with a line through it, three strokes, a fork) cut into its face - signs, not letters.
+6. THE BARRICADE: a short section of wall built across a doorway gap from stacked rough stones and two heavy timber cross-beams wedged with smaller stones, broken open at its middle from the far side, stones fallen outward.
+Beside the first prop stands a plain dark-grey upright post exactly 1.8 m tall for scale.
+
+COLOURS: earth, dun, umber, adzed timber browns, rusty iron and faded rope; the ancients' pieces are a pale cream ceramic with soft teal or warm glow - the only fine, smooth things on the sheet.
+
+STYLE. Match the attached reference image, a sheet from the same game, only for its treatment and not its subject or colours: LOW-POLYGON 3D game props with simple smooth-shaded forms from a few large masses, and a hand-painted texture at LOW RESOLUTION with crisp visible square texels (nearest-neighbour filtering), so wood grain, stone, rope and iron read as a few authored pixel-art marks with dark line work - a carefully authored retro texture on a modern-lit model, NOT a PS1 emulation, no jitter or blur. Calm surfaces with a few strong authored details, never a tiled or busy pattern, and never a patchwork of flat polygon-shaped colour blocks.
+
+SETTING: a painterly early-modern frontier fantasy game whose world looks like Valheim: simple smooth-shaded forms, small textures, atmosphere carrying the mood. Not any Earth antiquity: no Egyptian, Greek, Roman or Norse forms.
+
+PROHIBITIONS: NO text, NO letters, NO labels, NO numbers, NO UI, NO watermark, NO frame. NO people or creatures. NO scenery or background beyond the plain floor. Landscape aspect about 1536x1024. NOT photoreal, NOT anime, NOT toon outlines or cel shading, NOT triangle-faceted polygon art.
