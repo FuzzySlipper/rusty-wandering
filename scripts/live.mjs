@@ -81,6 +81,21 @@ async function post(path, body) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const ARRIVAL_POLL_MS = 1000;
+const ARRIVAL_TIMEOUT_MS = 600000;
+
+// A teleport far away answers arriving while its ground is made ready (#11390); this waits until the player has moved.
+async function teleport(x, y, z) {
+  const answer = await exec(`craft.player.teleport ${x} ${y} ${z}`);
+  if (!answer.startsWith('arriving')) return answer;
+  const deadline = Date.now() + ARRIVAL_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await sleep(ARRIVAL_POLL_MS);
+    const where = await exec('craft.player.where');
+    if (!where.includes('arrival=[pending')) return where.match(/arrival=\[(.*)\]$/)?.[1] ?? where;
+  }
+  throw new Error(`the teleport to ${x},${y},${z} was still arriving after ${ARRIVAL_TIMEOUT_MS / 1000} s`);
+}
 const observe = async () => JSON.parse(await exec('playtest.observe'));
 const field = (readout, name) => readout.match(new RegExp(`${name}=([^\\s;]+)`))?.[1];
 
@@ -249,7 +264,7 @@ async function discovery(argv) {
   if (!unvisited) throw new Error(`no unvisited ${kind} within reach: ${rows.slice(0, 3).join('; ')}`);
   const [, x, z, ground] = unvisited.map(Number);
   console.log(`standing at the ${kind} at ${x},${z} (ground ${ground})`);
-  await exec(`craft.player.teleport ${x + 0.5} ${ground + 3} ${z + 0.5}`);
+  await teleport(x + 0.5, ground + 3, z + 0.5);
   await sleep(DISCOVERY_WAIT_MS);
   const after = await exec('craft.discovery.readout');
   console.log(after);

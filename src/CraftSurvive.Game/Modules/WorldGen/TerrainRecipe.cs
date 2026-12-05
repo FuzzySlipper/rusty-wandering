@@ -19,7 +19,13 @@ internal sealed class TerrainRecipe : ITerrainColumns
     // quarter, not all of it (#10889 R10889-2): clearing one whole made the next plan sample the map again for every column of
     // the ring at once, a stall of tens of milliseconds wherever a walk went.
     private readonly SharedCache<(long X, long Z), TreeShape?> featureCells = new(GenerationConstants.FeatureCacheLimit);
-    private readonly SharedCache<(long X, long Z), (long Minimum, long Maximum)> columnBands = new(ColumnBandCacheLimit);
+    private readonly SharedCache<(long X, long Z), ColumnBand> columnBands = new(ColumnBandCacheLimit);
+
+    /// <summary>
+    /// A chunk column's band (<see cref="ChunkColumnBand"/>) and the top of its highest column's content: its ground, or a wall's
+    /// top, as the content predicate reads them (#11390), or <see cref="long.MinValue"/> where no column lies in the world.
+    /// </summary>
+    private readonly record struct ColumnBand(long Minimum, long Maximum, long Top);
 
     /// <summary>
     /// Whether a chunk holds generated content, remembered: the answer is a pure function of the
@@ -844,12 +850,61 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// <summary>Whether a chunk column's band is known already (no map sampling to answer it).</summary>
     internal bool KnowsColumnBand(long chunkX, long chunkZ) => columnBands.ContainsKey((chunkX, chunkZ));
 
+    /// <summary>Whether every chunk column's band within a radius of chunk columns of one is known already (#11390).</summary>
+    internal bool BandsKnownNear(long chunkX, long chunkZ, int radius)
+    {
+        for (long x = chunkX - radius; x <= chunkX + radius; x++)
+        {
+            for (long z = chunkZ - radius; z <= chunkZ + radius; z++)
+            {
+                if (!columnBands.ContainsKey((x, z))) return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Works out the bands within a radius of chunk columns of one on workers (#11390): a far arrival's residency plan asks for
+    /// every one of them at once, a few hundred thousand columns of ground. A band is the ground alone, which workers read
+    /// as the update does; asking again while it runs starts nothing.
+    /// </summary>
+    internal void PrepareBandsNear(long chunkX, long chunkZ, int radius)
+    {
+        if (Interlocked.Exchange(ref preparingBands, 1) != 0) return;
+        // On a thread of its own, so it never queues behind the pool's other background work.
+        _ = Task.Factory.StartNew(() =>
+        {
+            try
+            {
+                int side = (2 * radius) + 1;
+                Parallel.For(0, side * side, new ParallelOptions { MaxDegreeOfParallelism = BandWorkers },
+                    i => _ = Band(chunkX - radius + (i / side), chunkZ - radius + (i % side)));
+            }
+            finally
+            {
+                Volatile.Write(ref preparingBands, 0);
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    private int preparingBands;
+
+    /// <summary>How many workers work out an arrival's bands at once: the host's other work keeps the rest.</summary>
+    private static readonly int BandWorkers = Math.Max(2, Environment.ProcessorCount / 4);
+
     /// <summary>Whether a chunk's content is known already (no scan to answer it).</summary>
     internal bool KnowsChunkContent(TerrainChunkAddress address) => chunkContent.ContainsKey(address);
 
     internal (long Minimum, long Maximum) ChunkColumnBand(long chunkX, long chunkZ)
     {
-        if (columnBands.TryGetValue((chunkX, chunkZ), out (long, long) cached)) return cached;
+        ColumnBand band = Band(chunkX, chunkZ);
+        return (band.Minimum, band.Maximum);
+    }
+
+    private ColumnBand Band(long chunkX, long chunkZ)
+    {
+        if (columnBands.TryGetValue((chunkX, chunkZ), out ColumnBand cached)) return cached;
         long edge = TerrainConstants.ChunkEdgeLength;
         long lowest = long.MaxValue, highest = long.MinValue;
         for (long x = chunkX * edge; x < chunkX * edge + edge; x++)
@@ -861,10 +916,10 @@ internal sealed class TerrainRecipe : ITerrainColumns
             // Water is not voxels (#9877): only the wall stands to the water's height.
             highest = Math.Max(highest, IsWallColumn(x, z) ? Math.Max(surface, CellUnder(water)) + GenerationConstants.WorldWallRise : surface);
         }
-        (long, long) band = lowest == long.MaxValue
-            ? (1, 0)
-            : (GridMath.FloorDivide(lowest, edge) - BandFootingChunks,
-                GridMath.FloorDivide(highest + GenerationConstants.TerrainHeadroom, edge));
+        ColumnBand band = lowest == long.MaxValue
+            ? new(1, 0, long.MinValue)
+            : new(GridMath.FloorDivide(lowest, edge) - BandFootingChunks,
+                GridMath.FloorDivide(highest + GenerationConstants.TerrainHeadroom, edge), highest);
         columnBands.Set((chunkX, chunkZ), band);
         return band;
     }
@@ -903,30 +958,15 @@ internal sealed class TerrainRecipe : ITerrainColumns
             return true;
         }
 
-        long xStart = address.X * edge;
-        long zStart = address.Z * edge;
-        for (long x = xStart; x < xStart + edge; x++)
+        // Some column's ground reaches into the chunk, or a wall's top does: the band's top is the highest of them (#11390), so
+        // the chunk's columns are not sampled again, one by one, for every chunk of the column.
+        if (Band(address.X, address.Z).Top >= yMinimum)
         {
-            for (long z = zStart; z < zStart + edge; z++)
-            {
-                if (x < -radius || x > radius || z < -radius || z > radius)
-                {
-                    continue;
-                }
-
-                (long surface, double water, _) = Ground(x, z);
-                if (surface >= yMinimum)
-                {
-                    return true;
-                }
-
-                if (IsWallColumn(x, z) && yMinimum <= Math.Max(surface, CellUnder(water)) + GenerationConstants.WorldWallRise)
-                {
-                    return true;
-                }
-            }
+            return true;
         }
 
+        long xStart = address.X * edge;
+        long zStart = address.Z * edge;
         return ChunkFeaturesReach(xStart, xStart + edge - 1, yMinimum, yMaximum, zStart, zStart + edge - 1)
             || ChunkPoisChange(xStart, xStart + edge - 1, yMinimum, yMaximum, zStart, zStart + edge - 1);
     }

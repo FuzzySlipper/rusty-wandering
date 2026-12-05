@@ -136,6 +136,7 @@ try
         ContinentalTerrainChecks(continentRecipe);
         Check.Section("continental POI distribution", () => ContinentalPoiChecks(continentRecipe));
         Check.Section("continental river crossings", () => ContinentalCrossingChecks(continentRecipe));
+        Check.Section("a far arrival's plan made ready off the update", () => ArrivalChecks.Run(continent.Map));
     });
     using (EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root }))
     host.Call(engine =>

@@ -264,6 +264,9 @@ public sealed partial class CraftSurviveProduct
             MapRegions.For(worlds.Current.Map).PrefetchAhead(party.Position, party.Route?.Points);
             if (party.Refine(PartyCost)) mapView?.ShowRoute(party.Route?.Points);
         }
+
+        // The ground where the journey ends is made ready on the way (#11390), so arriving does not wait on it.
+        if (party.Route?.Points is { Length: > 0 } points) _ = player.ArrivalReady(points[^1].X, points[^1].Y);
         unpublishedTravelHours += spent;
         // An event settles the party itself and keeps the route for after the choice.
         RollTravelEvent(spent, sky);
@@ -357,7 +360,17 @@ public sealed partial class CraftSurviveProduct
             return true;
         }
 
-        if (Vector2.Distance(party.Position, new(feet.X, feet.Z)) > PartyRelocateMetres
+        bool relocating = Vector2.Distance(party.Position, new(feet.X, feet.Z)) > PartyRelocateMetres;
+        // Ground the party stops on that is not made yet is made ready first, off the update (#11390); the party settles there
+        // once it is.
+        if (relocating && !player.ArrivalReady(party.Position.X, party.Position.Y))
+        {
+            if (player.ArriveWhenReady(party.Position.X, party.Position.Y, () => SettleParty())) return true;
+            worldMessage = "The expedition is making ready to stop here...";
+            return false;
+        }
+
+        if (relocating
             && player.Teleport(party.Position.X, terrain.GroundAt(party.Position.X, party.Position.Y) + ArrivalClearance, party.Position.Y) is null)
         {
             worldMessage = "No clear ground at the party's position; the expedition waits at its last camp.";

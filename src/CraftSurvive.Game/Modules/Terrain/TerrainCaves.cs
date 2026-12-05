@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using CraftSurvive.Game.Modules.WorldGen;
 
@@ -36,7 +37,8 @@ internal sealed class TerrainCaves
 
     private readonly TerrainRecipe recipe;
     private readonly Dictionary<(long X, long Z), (CavePlacement Cave, HashSet<TerrainChunkAddress> Shell)> admitted = [];
-    private readonly Dictionary<(long X, long Z), HashSet<TerrainChunkAddress>> tendrils = [];
+    private readonly ConcurrentDictionary<(long X, long Z), HashSet<TerrainChunkAddress>> tendrils = new();
+    private int preparingTendrils;
     private long revision = 1;
     private int surfaceRadius = int.MaxValue;
     private bool storey = true;
@@ -157,9 +159,7 @@ internal sealed class TerrainCaves
     private HashSet<TerrainChunkAddress> Shell(TerrainChunkAddress centre, int radius)
     {
         HashSet<TerrainChunkAddress> chunks = [];
-        long edge = TerrainConstants.ChunkEdgeLength;
-        long reach = (radius + 1) * edge;
-        foreach (CavePlacement cave in recipe.Caves.Near((centre.X * edge) - reach, (centre.X * edge) + reach, (centre.Z * edge) - reach, (centre.Z * edge) + reach))
+        foreach (CavePlacement cave in CavesNear(centre.X, centre.Z, radius))
         {
             IEnumerable<TerrainChunkAddress> held = TendrilChunks(cave);
             if (admitted.TryGetValue(cave.Key, out (CavePlacement Cave, HashSet<TerrainChunkAddress> Shell) box))
@@ -179,6 +179,44 @@ internal sealed class TerrainCaves
         return chunks;
     }
 
+    /// <summary>
+    /// Whether the chunks of every cave's tendrils about a chunk column are known (#11390), so following the player there reads
+    /// none of their voxels on the update.
+    /// </summary>
+    internal bool TendrilsKnownNear(long chunkX, long chunkZ, int radius) => CavesNear(chunkX, chunkZ, radius).All(cave => tendrils.ContainsKey(cave.Key));
+
+    /// <summary>
+    /// Works out, on workers, the chunks of the tendrils about a chunk column not known yet (#11390): a far arrival's caves are
+    /// read voxel by voxel through every tendril's bounds, seconds of work. One preparation runs at a time.
+    /// </summary>
+    internal void PrepareTendrilsNear(long chunkX, long chunkZ, int radius)
+    {
+        CavePlacement[] unknown = [.. CavesNear(chunkX, chunkZ, radius).Where(cave => !tendrils.ContainsKey(cave.Key))];
+        if (unknown.Length == 0 || Interlocked.Exchange(ref preparingTendrils, 1) != 0) return;
+        _ = Task.Factory.StartNew(() =>
+        {
+            try
+            {
+                Parallel.ForEach(unknown, new ParallelOptions { MaxDegreeOfParallelism = TendrilWorkers }, cave => tendrils.TryAdd(cave.Key, OpenChunks(cave)));
+            }
+            finally
+            {
+                Volatile.Write(ref preparingTendrils, 0);
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    /// <summary>How many workers one tendril preparation reads on at once: the host's other work keeps the rest.</summary>
+    private static readonly int TendrilWorkers = Math.Max(2, Environment.ProcessorCount / 4);
+
+    /// <summary>The caves whose box or tendril reaches the chunk columns about one, as the shell asks for them.</summary>
+    private IReadOnlyList<CavePlacement> CavesNear(long chunkX, long chunkZ, int radius)
+    {
+        long edge = TerrainConstants.ChunkEdgeLength;
+        long reach = (radius + 1) * edge;
+        return recipe.Caves.Near((chunkX * edge) - reach, (chunkX * edge) + reach, (chunkZ * edge) - reach, (chunkZ * edge) + reach);
+    }
+
     /// <summary>The chunks a tendril's air reaches and every chunk beside them (their rock carries its surface).</summary>
     private HashSet<TerrainChunkAddress> TendrilChunks(CavePlacement cave)
     {
@@ -187,6 +225,14 @@ internal sealed class TerrainCaves
             return known;
         }
 
+        HashSet<TerrainChunkAddress> chunks = OpenChunks(cave);
+        tendrils[cave.Key] = chunks;
+        return chunks;
+    }
+
+    /// <summary>Reads a cave's tendrils through: the chunks their air reaches and every chunk beside them. Touches no state.</summary>
+    private static HashSet<TerrainChunkAddress> OpenChunks(CavePlacement cave)
+    {
         // Each tendril within its own bounds (#11260): a long underway's pieces on a slant span kilometres together, so their
         // union's every voxel would never be read through on the update.
         HashSet<TerrainChunkAddress> open = [];
@@ -204,9 +250,7 @@ internal sealed class TerrainCaves
             }
         }
 
-        HashSet<TerrainChunkAddress> chunks = ChunkNeighbours.Beside(open);
-        tendrils[cave.Key] = chunks;
-        return chunks;
+        return ChunkNeighbours.Beside(open);
     }
 
     private static bool InBoxChunks(CavePlacement cave, TerrainChunkAddress address)

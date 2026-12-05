@@ -500,6 +500,71 @@ internal sealed class TerrainWorld : IDisposable
         started = false;
     }
 
+    /// <summary>
+    /// Whether the ground about a point can be read without building the world there on the update thread (#11390): the region
+    /// tiles under it, the underground plan's systems and structures the walked ground reads, and the residency's column bands. A far arrival (a teleport, a
+    /// site visited from the map) finds them unbuilt, and building them takes seconds to minutes; while it does, asking starts
+    /// them building on workers and answers false, so the arrival waits for them where the player already stands.
+    /// </summary>
+    internal bool ArrivalReady(double x, double z)
+    {
+        bool regions = recipe.Regions is not MapRegions tiles || tiles.ReadyNear(x, z, TerrainConstants.ArrivalReachMetres);
+        if (!regions) recipe.Regions!.Prefetch(x, z, MapRegions.PrefetchRadius);
+        PlannedUnderground underground = recipe.Underground;
+        bool planned = underground.PreparedNear(x, z, TerrainConstants.ArrivalReachMetres);
+        if (!planned) underground.PrepareNear(x, z, TerrainConstants.ArrivalReachMetres);
+        if (!regions || !planned) return false;
+        // Then, side by side, the bands of the chunk columns the residency's first plan there asks for and the rings warmed past
+        // it (the ground of every column, which its content predicate reads), and the caves' tendrils.
+        long edge = TerrainConstants.ChunkEdgeLength;
+        long chunkX = GridMath.FloorDivide((long)Math.Floor(x), edge), chunkZ = GridMath.FloorDivide((long)Math.Floor(z), edge);
+        int rings = policy.RetainedRadius + TerrainResidencyPolicy.WarmRings;
+        bool bands = recipe.BandsKnownNear(chunkX, chunkZ, rings);
+        if (!bands) recipe.PrepareBandsNear(chunkX, chunkZ, rings);
+        // And the chunks the caves' tendrils hold about the arrival, which the caves' shell there reads voxel by voxel.
+        bool tendrils = caves.TendrilsKnownNear(chunkX, chunkZ, policy.RetainedRadius);
+        if (!tendrils) caves.PrepareTendrilsNear(chunkX, chunkZ, policy.RetainedRadius);
+        return bands && tendrils && ArrivalContentKnown(chunkX, chunkZ);
+    }
+
+    /// <summary>
+    /// Whether the content predicate knows every chunk the residency's first plan about an arrival asks of it (#11390): each
+    /// retained column's band, and the storeys about the arrival column's band, where the player stands. Its features and
+    /// places draw keyed values, so it is worked out here, on the update, a budget's worth an update while the arrival waits,
+    /// not all in the one update that moves the player.
+    /// </summary>
+    private bool ArrivalContentKnown(long chunkX, long chunkZ)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        long minimumY = GridMath.FloorDivide(recipe.MinimumMaterialY, TerrainConstants.ChunkEdgeLength);
+        long maximumY = GridMath.FloorDivide(recipe.MaximumMaterialY, TerrainConstants.ChunkEdgeLength);
+        (long arrivalMinimum, long arrivalMaximum) = recipe.ChunkColumnBand(chunkX, chunkZ);
+        long reach = TerrainConstants.PlayerStoreyChunks + 1;
+        int radius = policy.RetainedRadius;
+        for (long x = chunkX - radius; x <= chunkX + radius; x++)
+        {
+            for (long z = chunkZ - radius; z <= chunkZ + radius; z++)
+            {
+                (long bandMinimum, long bandMaximum) = recipe.ChunkColumnBand(x, z);
+                long lower = Math.Max(minimumY, Math.Min(bandMinimum, arrivalMinimum - reach));
+                long upper = Math.Min(maximumY, Math.Max(bandMaximum, arrivalMaximum + reach));
+                for (long y = lower; y <= upper; y++)
+                {
+                    TerrainChunkAddress address = new(x, y, z);
+                    if (recipe.KnowsChunkContent(address)) continue;
+                    if (System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= ArrivalContentBudgetMs) return false;
+                    _ = recipe.ChunkHasContent(address);
+                }
+            }
+        }
+
+        // Every chunk was known or worked out within the budget.
+        return true;
+    }
+
+    /// <summary>How long one update may spend working out an arrival's chunk content while the arrival waits (#11390).</summary>
+    private const double ArrivalContentBudgetMs = TerrainConstants.ResidencyGenerationBudgetMs;
+
     /// <summary>Advances the bounded voxel residency plan around a product global voxel fact.</summary>
     internal void SynchronizeAround(VoxelAddress centerVoxel)
     {

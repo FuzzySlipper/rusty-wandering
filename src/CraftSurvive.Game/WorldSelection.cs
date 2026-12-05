@@ -129,9 +129,15 @@ public sealed partial class CraftSurviveProduct
                         if (player.InSeparateSpace) throw new FormatException("Return to the overworld before visiting another site.");
                         MapSite destination = worlds.Current.Map.Sites[site];
                         if (BoundRefusal(destination.X, destination.Z) is string refusal) throw new FormatException(refusal);
-                        if (player.Teleport(destination.X, terrain.GroundAt(destination.X, destination.Z) + ArrivalClearance, destination.Z) is null)
-                            throw new FormatException("No clear arrival here; choose another site.");
-                        worldMessage = $"Exploring {destination.Name}";
+                        // Far away its ground is made ready first, off the update (#11390): the player goes once it is.
+                        bool clear = true;
+                        bool now = player.ArriveWhenReady(destination.X, destination.Z, () =>
+                        {
+                            clear = player.Teleport(destination.X, terrain.GroundAt(destination.X, destination.Z) + ArrivalClearance, destination.Z) is not null;
+                            worldMessage = clear ? $"Exploring {destination.Name}" : $"No clear arrival at {destination.Name}; choose another site.";
+                        });
+                        if (now && !clear) throw new FormatException("No clear arrival here; choose another site.");
+                        if (!now) worldMessage = $"Making ready to explore {destination.Name}...";
                         CloseMap();
                         break;
                     default: throw new FormatException("Unknown world action.");

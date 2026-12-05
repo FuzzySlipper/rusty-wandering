@@ -25,6 +25,12 @@ internal static class TerrainConstants
     // (TerrainPresentation.CoarseBeyondMetres), so the far rings cost half their triangles.
     internal const int RequestedChunkRadius = 8;
     internal const int RetainedChunkRadius = 9;
+
+    /// <summary>
+    /// How far about an arrival the ground must be readable before the player is moved there (#11390): the retained ring and
+    /// the rings warmed past it, the caves' shell and the places followed about the player, with room to spare.
+    /// </summary>
+    internal const double ArrivalReachMetres = 512;
     /// <summary>
     /// How much residency work one update may do. More operations fill the window in fewer updates
     /// but make the worst update several times longer. Four kept streaming updates near the

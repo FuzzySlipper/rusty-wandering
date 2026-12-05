@@ -36,22 +36,39 @@ public sealed class CraftDebugModule : IDebugCommandModule
     [DebugCommand("craft.player.landscape", Description = "Assisted: visits a landscape study (canyon, uplands or tundra) as the menu's Visit landscape does; the player readout reports its admission.")]
     public string VisitLandscape(string name) => player.VisitLandscape(name) ? $"visiting {name}" : $"refused: no study {name} here";
 
-    [DebugCommand("craft.player.teleport", Description = "Moves the live player where a standing body fits: the point asked for, else the ground of that column.")]
-    public string Teleport(double x, double y, double z) =>
-        player.Bound?.Invoke(x, z) is { } side && side != BoundSide.Open
-            ? FormattableString.Invariant($"refused: {x:F3},{z:F3} lies past the world's bounds ({side})")
-        : player.Teleport(x, y, z) is PlayerRuntimeComponent state
+    [DebugCommand("craft.player.teleport", Description = "Moves the live player where a standing body fits: the point asked for, else the ground of that column. Far away, where the ground is not made yet, it answers arriving and moves the player once it is (#11390); craft.player.where tells which.")]
+    public string Teleport(double x, double y, double z)
+    {
+        if (player.Bound?.Invoke(x, z) is { } side && side != BoundSide.Open)
+            return FormattableString.Invariant($"refused: {x:F3},{z:F3} lies past the world's bounds ({side})");
+        return Arrive(x, z, () => player.Teleport(x, y, z) is PlayerRuntimeComponent state
             ? FormattableString.Invariant($"player={state.X:F3},{state.Y:F3},{state.Z:F3}")
-            : FormattableString.Invariant($"refused: a standing body fits neither at {x:F3},{y:F3},{z:F3} nor on the ground below it");
+            : FormattableString.Invariant($"refused: a standing body fits neither at {x:F3},{y:F3},{z:F3} nor on the ground below it"));
+    }
+
+    /// <summary>
+    /// Runs a test aid's arrival now if the ground there is ready, else once it is (#11390): the answer is its outcome, or
+    /// arriving, when <see cref="Where"/> gives the outcome later.
+    /// </summary>
+    private string Arrive(double x, double z, Func<string> arrive)
+    {
+        lastArrival = FormattableString.Invariant($"arriving at {x:F1},{z:F1}");
+        return player.ArriveWhenReady(x, z, () => lastArrival = arrive())
+            ? lastArrival
+            : FormattableString.Invariant($"arriving: the ground at {x:F1},{z:F1} is being made ready; the player moves there once it is (craft.player.where)");
+    }
+
+    /// <summary>The last test aid arrival's outcome, or that it is still arriving.</summary>
+    private string lastArrival = "none";
 
     private GridReference Grid => GridReference.For(terrain.Recipe.Configuration);
 
-    [DebugCommand("craft.player.where", Description = "The player's grid reference (#11266: 16 km squares numbered from the north-west, then east,south digits, 5,2-192,325 a 16 m cell) and world position.")]
+    [DebugCommand("craft.player.where", Description = "The player's grid reference (#11266: 16 km squares numbered from the north-west, then east,south digits, 5,2-192,325 a 16 m cell), world position, and the last test aid arrival's outcome (pending while its ground is made ready, #11390).")]
     public string Where()
     {
         System.Numerics.Vector3 feet = player.WorldFeetPosition;
         return FormattableString.Invariant(
-            $"grid={Grid.Reference(feet.X, feet.Z, GridReference.ReadoutDigits) ?? "off-grid"} feet={feet.X:F2},{feet.Y:F2},{feet.Z:F2}");
+            $"grid={Grid.Reference(feet.X, feet.Z, GridReference.ReadoutDigits) ?? "off-grid"} feet={feet.X:F2},{feet.Y:F2},{feet.Z:F2} arrival=[{(player.PendingArrival is null ? "" : "pending: ")}{lastArrival}] arrived=[{player.LastArrivalTiming}]");
     }
 
     [DebugCommand("craft.player.goto", Description = "Assisted (#11266): stands the live player on the ground at the middle of a grid reference's cell (5,2 or 5,2-192,325).")]
@@ -62,9 +79,9 @@ public sealed class CraftDebugModule : IDebugCommandModule
         (double x, double z) = grid.Centre(cell);
         if (player.Bound?.Invoke(x, z) is { } side && side != BoundSide.Open)
             return FormattableString.Invariant($"refused: {GridReference.Format(cell)} lies past the world's bounds ({side})");
-        return player.TeleportToGround(x, z) is PlayerRuntimeComponent state
+        return Arrive(x, z, () => player.TeleportToGround(x, z) is PlayerRuntimeComponent state
             ? FormattableString.Invariant($"grid={GridReference.Format(cell)} player={state.X:F3},{state.Y:F3},{state.Z:F3}")
-            : FormattableString.Invariant($"refused: a standing body does not fit on the ground at {GridReference.Format(cell)} ({x:F1},{z:F1})");
+            : FormattableString.Invariant($"refused: a standing body does not fit on the ground at {GridReference.Format(cell)} ({x:F1},{z:F1})"));
     }
 
     [DebugCommand("craft.grid.ref", Description = "A world point's grid reference (#11266) at a number of digits (0 the 16 km square, 3 a 16 m cell, at most 4).")]

@@ -505,6 +505,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PublishWorld();
             }
             AdvanceTravel(ProductStep.From(update.Facts).ElapsedSeconds);
+            // A party that stopped where the ground was not made yet settles once it is (#11390).
+            player.ArriveIfReady();
             OfferAtParty();
             // The walking modules rest while the map is open; the river stage follows the clock regardless (#9878 review).
             riverStage.Follow();

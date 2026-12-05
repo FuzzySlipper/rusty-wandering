@@ -133,6 +133,12 @@ internal sealed class PlannedUnderground
 
     private readonly ConcurrentDictionary<int, Lazy<CavePlacement?>> resurgenceCarriers = new();
 
+    /// <summary>
+    /// How many of the plan's pieces besides its systems have been asked for so far (#11390): the deep drains' resurgences,
+    /// stretches and grottoes, and the towers' underways.
+    /// </summary>
+    internal int PiecesAsked => planner.ResurgencesAsked + drainCarriers.Count + resurgenceCarriers.Count + underways.Count;
+
     /// <summary>A resurgence's carrier's key beside its drain's stretches, which go by their nodes (never negative).</summary>
     private const long ResurgenceKeyZ = -1;
 
@@ -303,6 +309,122 @@ internal sealed class PlannedUnderground
         foreach (UndergroundSite site in planner.SitesNearIfBuilt(x, z, reach + systemReach))
         {
             if (systems.TryGetValue(site.Id, out Lazy<Placed?>? known) && known.IsValueCreated && known.Value is Placed placed) yield return placed.System;
+        }
+    }
+
+    /// <summary>
+    /// Whether everything the plan answers about the walked ground within a reach of a point is built already (#11390): every
+    /// system the karst, the landmark lattice and the caves round there read, the deep drains' pieces there, the underways of
+    /// the towers near it, and every ruin city's structures near it. Asking it builds nothing.
+    /// </summary>
+    internal bool PreparedNear(double x, double z, double reach)
+    {
+        double around = reach + PrepareMarginMetres + systemReach;
+        if (!planner.SkeletonsBuiltNear(x, z, around)) return false;
+        foreach (UndergroundSite site in planner.SitesNearIfBuilt(x, z, around))
+        {
+            if (!systems.TryGetValue(site.Id, out Lazy<Placed?>? known) || !known.IsValueCreated) return false;
+        }
+
+        // The deep drains (#11290): their resurgences, each carved stretch's carrier and each resurgence's grotto about the point.
+        if (!planner.ResurgencesBuiltNear(x, z, around)) return false;
+        if (planner.DrainsIfBuilt is DeepDrainPlan drains)
+        {
+            foreach (int node in drains.CarvedNear(x - around, z - around, x + around, z + around))
+            {
+                if (!drainCarriers.TryGetValue(node, out Lazy<CavePlacement?>? carried) || !carried.IsValueCreated) return false;
+            }
+
+            foreach ((int drain, UndergroundSpring spring) in planner.ResurgencesNear(x, z, around, ifBuilt: true))
+            {
+                if (spring.Grotto is not null && (!resurgenceCarriers.TryGetValue(drain, out Lazy<CavePlacement?>? grotto) || !grotto.IsValueCreated)) return false;
+            }
+        }
+
+        // The underways of the towers whose reach the caves about the point ask for (#11260).
+        if (!towers.IsValueCreated) return false;
+        foreach (PlacedTower tower in TowersNear(x, z, reach))
+        {
+            if (!UnderwayIfPlanned(tower).Planned) return false;
+        }
+
+        if (canyonsAt is null) return true;
+        if (!cities.IsValueCreated) return false;
+        foreach (BuriedCity city in CitiesNear(x, z, reach))
+        {
+            if (!structures.TryGetValue(city.Id, out Lazy<IReadOnlyList<PlacedStructure>>? laid) || !laid.IsValueCreated) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Builds, off the calling thread, what <see cref="PreparedNear"/> asks for (#11390): a far arrival's systems take minutes on
+    /// one thread, so each region tile's sites are gated side by side first (what its network is made from), then the systems
+    /// near the point, then the deep drains' pieces there (the world's drain plan itself is started as the world starts), the
+    /// towers' underways, then the cities' structures. Every piece is built once, the same whatever asks first, so the world is
+    /// as it would have been. One preparation runs per point at a time; asking again while it runs starts nothing.
+    /// </summary>
+    internal void PrepareNear(double x, double z, double reach)
+    {
+        (long, long) key = ((long)Math.Floor(x / PrepareKeyMetres), (long)Math.Floor(z / PrepareKeyMetres));
+        if (!preparing.TryAdd(key, 0)) return;
+        // On a thread of its own, so it never queues behind the pool's other background work (every tower's underway is
+        // started as the world starts).
+        _ = Task.Factory.StartNew(() =>
+        {
+            try
+            {
+                double around = reach + PrepareMarginMetres + systemReach;
+                UndergroundSite[] near = [.. planner.SitesNear(x, z, around)];
+                ParallelOptions options = new() { MaxDegreeOfParallelism = PrepareWorkers };
+                UndergroundSite[] tiles = [.. near.Select(s => (s.TileX, s.TileZ)).Distinct().SelectMany(t => planner.Skeleton(t.TileX, t.TileZ).Sites)];
+                Parallel.ForEach(tiles, options, site => planner.Gate(site));
+                Parallel.ForEach(near, options, site => Build(site));
+                if (planner.Drains is DeepDrainPlan drains)
+                {
+                    Parallel.ForEach(drains.CarvedNear(x - around, z - around, x + around, z + around).ToArray(), options, node => _ = DrainCarrier(drains, node));
+                    foreach ((int drain, UndergroundSpring spring) in planner.ResurgencesNear(x, z, around))
+                    {
+                        if (spring.Grotto is not null) _ = ResurgenceCarrier(drain, spring);
+                    }
+                }
+
+                Parallel.ForEach(TowersNear(x, z, reach).ToArray(), options, tower => _ = Underway(tower));
+                foreach (BuriedCity city in CitiesNear(x, z, reach)) _ = StructuresOf(city);
+            }
+            finally
+            {
+                preparing.TryRemove(key, out _);
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// How far past a stretch of ground the systems it reads can stand, besides their own reach: a karst cell or a landmark
+    /// cell reaches a cell's width either way from a column, and a doline or collapse its own reach past its cell.
+    /// </summary>
+    private const double PrepareMarginMetres = (2 * KarstCellMetres) + UndergroundPlan.OpeningReachMetres + UndergroundPlan.DolineReachMetres;
+
+    /// <summary>Preparations are told apart by cells of this size: a second ask near a running one starts nothing.</summary>
+    private const double PrepareKeyMetres = 256;
+
+    /// <summary>How many workers one preparation builds on at once: the host's other work keeps the rest.</summary>
+    private static readonly int PrepareWorkers = Math.Max(2, Environment.ProcessorCount / 4);
+
+    private readonly ConcurrentDictionary<(long, long), byte> preparing = new();
+
+    /// <summary>The towers whose underway the caves within a reach of a point ask for.</summary>
+    private IEnumerable<PlacedTower> TowersNear(double x, double z, double reach) =>
+        Towers.Where(t => Math.Abs(t.Tower.CentreX - x) <= reach + UnderwayAskMetres && Math.Abs(t.Tower.CentreZ - z) <= reach + UnderwayAskMetres);
+
+    /// <summary>The cities whose structures could reach within a reach of a point.</summary>
+    private IEnumerable<BuriedCity> CitiesNear(double x, double z, double reach)
+    {
+        foreach (BuriedCity city in Cities)
+        {
+            double r = (city.Radius * StructureCityReachShare) + StructureBoxesReachMetres + reach;
+            if (Math.Abs(city.X - x) <= r && Math.Abs(city.Z - z) <= r) yield return city;
         }
     }
 
@@ -494,10 +616,8 @@ internal sealed class PlannedUnderground
     internal IEnumerable<PlacedStructure> StructuresNear(double x, double z, double reach)
     {
         if (canyonsAt is null) yield break;
-        foreach (BuriedCity city in Cities)
+        foreach (BuriedCity city in CitiesNear(x, z, reach))
         {
-            double r = (city.Radius * StructureCityReachShare) + StructureBoxesReachMetres + reach;
-            if (Math.Abs(city.X - x) > r || Math.Abs(city.Z - z) > r) continue;
             foreach (PlacedStructure structure in StructuresOf(city)) yield return structure;
         }
     }

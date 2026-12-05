@@ -2294,6 +2294,27 @@ internal sealed class UndergroundPlanner
         }
     }
 
+    /// <summary>
+    /// Whether the deep drains are decided and every resurgence within a square's reach of a point is made (#11390); asking
+    /// makes nothing.
+    /// </summary>
+    internal bool ResurgencesBuiltNear(double x, double z, double radius)
+    {
+        if (!drainPlan.IsValueCreated) return false;
+        if (drainPlan.Value is not DeepDrainPlan plan) return true;
+        double reach = radius + DeepDrainResurgence.ReachMetres;
+        foreach (DeepDrain drain in plan.Drains)
+        {
+            if (Math.Abs(drain.OutletX - x) > reach || Math.Abs(drain.OutletZ - z) > reach) continue;
+            if (!(resurgences.TryGetValue(drain.Id, out Lazy<UndergroundSpring?>? made) && made.IsValueCreated)) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>How many resurgences have been asked for so far (#11390).</summary>
+    internal int ResurgencesAsked => resurgences.Count;
+
     /// <summary>Every site of the world's skeletons, tile by tile over the continent.</summary>
     internal IEnumerable<UndergroundSite> AllSites()
     {
@@ -2438,6 +2459,26 @@ internal sealed class UndergroundPlanner
             }
         }
     }
+
+    /// <summary>Whether the skeleton of every tile a reach of a point touches is built already (#11390), without building any.</summary>
+    internal bool SkeletonsBuiltNear(double x, double z, double reach)
+    {
+        (int x0, int z0) = MapRegions.TileAt(x - reach, z - reach);
+        (int x1, int z1) = MapRegions.TileAt(x + reach, z + reach);
+        for (int tz = z0; tz <= z1; tz++)
+        for (int tx = x0; tx <= x1; tx++)
+        {
+            if (!skeletons.TryGetValue((tx, tz), out Lazy<UndergroundSkeleton>? known) || !known.IsValueCreated) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Builds a site's system as far as its tile's network is made from it, cut back and gated (#11390): what a preparation
+    /// builds side by side for a tile's sites before any asks for the tile's network.
+    /// </summary>
+    internal void Gate(UndergroundSite site) => _ = GatedAt(site);
 
     /// <summary>A site by its system's id (ug:level:tx:tz:index), or null.</summary>
     internal UndergroundSite? Site(string id)

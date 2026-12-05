@@ -218,7 +218,7 @@ internal sealed class TerrainResidencyPolicy
     }
 
     /// <summary>How many rings past the retained one are warmed ahead.</summary>
-    private const int WarmRings = 2;
+    internal const int WarmRings = 2;
 
     /// <summary>Where the last plan's time went (#10889 R10889-2).</summary>
     internal string LastPlanTiming { get; private set; } = "";

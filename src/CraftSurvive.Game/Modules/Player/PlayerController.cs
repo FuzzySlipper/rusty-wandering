@@ -278,6 +278,7 @@ internal sealed class PlayerController : IDisposable
         updateCount = checked(updateCount + 1UL);
         ProductStep step = ProductStep.From(update.Facts);
         CurrentStep = step.Step;
+        ArriveIfReady();
         if (landscapeSpace is { } studySpace && !landscapeEntered)
         {
             if (away is not null) { studySpace.Dispose(); landscapeSpace = null; }
@@ -599,6 +600,52 @@ internal sealed class PlayerController : IDisposable
         Place(place);
         return entityWorld.Get(playerEntity, RuntimeComponent);
     }
+
+    /// <summary>
+    /// Whether the ground about a point can be read now (#11390); if not, it starts being made ready on workers.
+    /// </summary>
+    internal bool ArrivalReady(double x, double z) => terrain.ArrivalReady(x, z);
+
+    /// <summary>
+    /// Runs an arrival at a point now if its ground is ready (true), else once it is (false), from a later update (#11390): the
+    /// player stays where they stand meanwhile and the world goes on. A later arrival replaces one still waiting.
+    /// </summary>
+    internal bool ArriveWhenReady(double x, double z, Action arrive)
+    {
+        ArgumentNullException.ThrowIfNull(arrive);
+        if (terrain.ArrivalReady(x, z))
+        {
+            pendingArrival = null;
+            arrive();
+            return true;
+        }
+
+        pendingArrival = (x, z, arrive);
+        return false;
+    }
+
+    /// <summary>Where an arrival waits for its ground to be made ready, or null (readouts).</summary>
+    internal (double X, double Z)? PendingArrival => pendingArrival is { } pending ? (pending.X, pending.Z) : null;
+
+    private (double X, double Z, Action Arrive)? pendingArrival;
+
+    /// <summary>Makes a waiting arrival once its ground is ready: each walking update, and each update on the map.</summary>
+    internal void ArriveIfReady()
+    {
+        if (pendingArrival is not { } pending) return;
+        long asked = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool ready = terrain.ArrivalReady(pending.X, pending.Z);
+        long checkedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (!ready) return;
+        pendingArrival = null;
+        pending.Arrive();
+        // Where the arriving update's time went: the last readiness check, then the move with the terrain's sync about it.
+        LastArrivalTiming = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"check={System.Diagnostics.Stopwatch.GetElapsedTime(asked, checkedAt).TotalMilliseconds:F1} arrive={System.Diagnostics.Stopwatch.GetElapsedTime(checkedAt).TotalMilliseconds:F1} [{terrain.SyncTiming}]");
+    }
+
+    /// <summary>How long the last waited arrival's update spent checking and moving the player (#11390); empty before one.</summary>
+    internal string LastArrivalTiming { get; private set; } = "";
 
     /// <summary>Moves the live player onto the ground of a column, if a standing body fits there (#11266, a grid reference's cell).</summary>
     internal PlayerRuntimeComponent? TeleportToGround(double x, double z)

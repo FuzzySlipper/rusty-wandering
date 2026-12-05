@@ -144,6 +144,9 @@ internal sealed class MapRegions
         return lazy.Value;
     }
 
+    /// <summary>Whether every tile whose blend reaches within <paramref name="radius"/> of a point is built (#11390), without building any.</summary>
+    internal bool ReadyNear(double x, double z, double radius) => TilesNear(x, z, radius).All(IsReady);
+
     /// <summary>Build the tiles whose blend reaches within <paramref name="radius"/> of a point, off the calling thread.</summary>
     internal void Prefetch(double x, double z, double radius)
     {
