@@ -74,8 +74,9 @@ Town blocks page shows them (`#town-blocks`).
 - **`buildings`**: typed slots, `{slot, type, at: [x, z], yaw, footprint: [across, deep], fill, service?}`.
   `fill` lists the kit buildings that may stand there (a town picks one); the slot's footprint is
   what an interior block will fill (#11406). A building's front is its footprint's +Z side.
-- **`pieces`**: loose kit pieces, `{piece, at: [x, z], yaw, attached?}`. `attached` marks a piece meant
-  to touch another, such as a pier on its quay wall.
+- **`pieces`**: loose kit pieces, `{piece, at: [x, z], yaw, attached?}`. `attached` marks a piece fixed
+  to the quay: the quay wall that is the paving's edge, a pier on it, a crane. It may touch other
+  placements and stand on the street, since it is part of the quay's edge rather than in the way.
 - **`markers`**: `{kind, at: [x, z], yaw}`, where kind is `arrival`, `counter`, `lamp` or `camera`.
   Keepers stand where their kit building says.
 - **Snap.** Positions are on a 0.5 m grid and yaws are multiples of 15 degrees.
@@ -85,7 +86,8 @@ The validator (`TownBlock.Problems`) holds every block to these rules, and also 
 - each building fits its slot, stands off street and water, and its door opens onto a street tile 1 m
   past its footprint;
 - no piece leaves the block, except out over its water by up to a pier's length;
-- no piece blocks a socket or a doorway;
+- no piece blocks a socket or a doorway, and no loose piece stands on the street: a market stall or
+  a barrel stands on yard, off the paving people walk;
 - no two placements overlap unless one is `attached`. Overlapping placements are where faces fight,
   rusty-dagger's z-fighting lesson;
 - markers stand on walkable ground, outside buildings, and a counter faces a street tile: the tile

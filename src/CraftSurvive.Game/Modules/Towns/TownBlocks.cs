@@ -227,11 +227,15 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             if (kitPiece.Kind == "building") Problem($"{name} is a building, which stands in a building slot");
             Vector2[] corners = Corners(piece.At, piece.Yaw, new(kitPiece.Min.X, kitPiece.Min.Z), new(kitPiece.Max.X, kitPiece.Max.Z));
             if (!Inside(corners, Reach())) Problem($"{name} leaves the block other than out over its water");
-            foreach ((int Row, int Column) tile in Touched(corners))
+            HashSet<(int Row, int Column)> touched = [.. Touched(corners)];
+            foreach ((int Row, int Column) tile in touched)
             {
                 if (IsSocket(tile)) Problem($"{name} blocks a street socket");
                 if (doorTiles.Contains(tile)) Problem($"{name} stands in front of a door");
             }
+
+            // Streets stay clear to walk (R11401-1); a piece attached to the quay (a pier, a crane) is part of its edge, not on its way.
+            if (!piece.Attached && touched.Any(tile => Ground[tile.Row, tile.Column] == BlockTile.Street)) Problem($"{name} stands on the street");
 
             placed.Add((name, corners, piece.Attached, false));
         }

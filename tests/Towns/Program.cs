@@ -108,6 +108,10 @@ Check.Section("the block validator names what is wrong and where (#11401)", () =
         "a barrel in the east socket");
     Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(6, 15)), "stands in front of a door"),
         "a barrel in the inn's doorway");
+    // An interior street tile, neither a socket nor a doorway (R11401-1); attached to the quay, a piece is part of its edge.
+    Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(20, 16)), "stands on the street"), "a loose piece on an interior street");
+    Check.That(!Says(Broken(block => { block["pieces"]![0]!["at"] = new JsonArray(20, 16); block["pieces"]![0]!["attached"] = true; }), "stands on the street"),
+        "an attached piece may stand on the street");
     Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(33, 5)), "leaves the block other than out over its water"),
         "a barrel off the block's land side");
     Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(13.2, 5)), "0.5 m snap"), "a piece off the snap");
