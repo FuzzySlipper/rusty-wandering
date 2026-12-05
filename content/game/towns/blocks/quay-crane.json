@@ -35,7 +35,8 @@
   {
    "piece": "pier-long",
    "at": [30, 10],
-   "attached": true
+   "attached": true,
+   "pier": true
   },
   {
    "piece": "crane",

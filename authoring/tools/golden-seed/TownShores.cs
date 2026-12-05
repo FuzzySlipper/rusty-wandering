@@ -17,6 +17,9 @@ internal static class TownShores
     private const double PlanMetres = 128, PixelMetres = 0.25, LineHalfMetres = 30, Stroke = 0.35;
     private static readonly byte[] Estimate = [0xF2, 0xC9, 0x4C], Measured = [0xE0, 0x3A, 0x3A], Seat = [0xFF, 0xFF, 0xFF];
 
+    /// <summary>The quay blocks a port and a river town stand on their shore, until town plans choose them (#11403).</summary>
+    private const string PortQuayBlock = "quay-crane", TownQuayBlock = "landing-quay";
+
     internal static int Run(WorldMap map, TerrainRecipe recipe, TownContent content, string output, Action<string> log)
     {
         Directory.CreateDirectory(output);
@@ -101,6 +104,19 @@ internal static class TownShores
                 return ends.Count == 0 ? "no pier" : string.Join(", ", ends);
             }
 
+            // The town's authored quay block (#10004, R10004-1) stood with its water edge on the measured waterfront, its pier fitted.
+            string quayKey = seated.Kind == SettlementKind.Port ? PortQuayBlock : TownQuayBlock;
+            string quay = "no quay block";
+            if (now is not null && content.Blocks.TryGetValue(quayKey, out TownBlock? quayBlock) && BlockPlacement.OnWaterfront(quayBlock, 0) is BlockPlacement placed)
+            {
+                LayoutPiece[] blockPiers = [.. placed.Pieces(content.Kit, now.Frame, DepthAt).Where(piece => piece.Pier)];
+                quay = $"{quayKey}: " + (blockPiers.Length == 0 ? "pier dropped" : string.Join(", ", blockPiers.Select(pier =>
+                {
+                    (double x, _, double z) = now.Frame.World(TownFrame.PierEnd(pier.At, pier.Yaw, content.Kit[pier.Piece].Max.X));
+                    return string.Create(CultureInfo.InvariantCulture, $"{pier.Piece} ends over {Math.Max(0, DepthAt(x, z)):F1} m of water");
+                })));
+            }
+
             string pierBefore = Piers(before, false, Estimate);
             string pierNow = Piers(now, true, Measured);
             Waterfront(estimate.Ground, Estimate);
@@ -108,7 +124,7 @@ internal static class TownShores
             string name = seated.Name.ToLowerInvariant().Replace(' ', '-');
             WritePng(Path.Combine(output, $"{name}.png"), pixels, pixels, rgb);
             string line = string.Create(CultureInfo.InvariantCulture,
-                $"{seated.Name} ({seated.Kind}{(now?.Frame.Mirrored == true ? ", mirrored" : "")}): {(seated.ShoreMeasured ? "measured" : "ESTIMATED")}, estimate {off:+0.0;-0.0} m off the measured waterfront; before: {pierBefore}; now: {pierNow}");
+                $"{seated.Name} ({seated.Kind}{(now?.Frame.Mirrored == true ? ", mirrored" : "")}): {(seated.ShoreMeasured ? "measured" : "ESTIMATED")}, estimate {off:+0.0;-0.0} m off the measured waterfront; before: {pierBefore}; now: {pierNow}; {quay}");
             census.AppendLine(line);
             log(line);
         }

@@ -35,7 +35,8 @@
   {
    "piece": "pier-short",
    "at": [30, 16],
-   "attached": true
+   "attached": true,
+   "pier": true
   },
   {
    "piece": "ferry-shelter",

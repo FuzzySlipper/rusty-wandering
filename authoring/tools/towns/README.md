@@ -74,9 +74,12 @@ Town blocks page shows them (`#town-blocks`).
 - **`buildings`**: typed slots, `{slot, type, at: [x, z], yaw, footprint: [across, deep], fill, service?}`.
   `fill` lists the kit buildings that may stand there (a town picks one); the slot's footprint is
   what an interior block will fill (#11406). A building's front is its footprint's +Z side.
-- **`pieces`**: loose kit pieces, `{piece, at: [x, z], yaw, attached?}`. `attached` marks a piece fixed
+- **`pieces`**: loose kit pieces, `{piece, at: [x, z], yaw, attached?, pier?}`. `attached` marks a piece fixed
   to the quay: the quay wall that is the paving's edge, a pier on it, a crane. It may touch other
   placements and stand on the street, since it is part of the quay's edge rather than in the way.
+  `pier` marks a pier. A town stands a block with a water edge so that edge lies on its measured shore,
+  then slides each pier along the shore, up to 6 m, until its far end is over water deep enough to tie
+  up at, or drops it (#10004, `Modules/Towns/BlockPlacement.cs`).
 - **`markers`**: `{kind, at: [x, z], yaw}`, where kind is `arrival`, `counter`, `lamp` or `camera`.
   Keepers stand where their kit building says.
 - **Snap.** Positions are on a 0.5 m grid and yaws are multiples of 15 degrees.

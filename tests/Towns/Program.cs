@@ -83,6 +83,47 @@ Check.Section("a town's piers reach its water (#10004)", () =>
     Check.That(TownSite.For(seated, towns, Flat)!.Pieces.SequenceEqual(landing.Pieces), "without a water reading a town stands its layout as it is");
 });
 
+Check.Section("an authored quay block stands its water edge on the measured shore, its piers fitted to the water (#10004)", () =>
+{
+    TownBlock[] quays = [.. towns.Blocks.Values.Where(block => block.Edges.Values.Contains(BlockEdge.Water))];
+    Check.That(quays.Any(block => block.Key == "landing-quay") && quays.All(block => block.Pieces.Any(piece => piece.Pier)), "the quay blocks carry their piers");
+    // Every side a water edge might be on: the block turns that side onto the waterfront, the measured shore's line.
+    foreach (TownBlock quay in quays)
+        foreach (BlockSide side in Enum.GetValues<BlockSide>())
+        {
+            TownBlock turned = quay with { Edges = Enum.GetValues<BlockSide>().ToDictionary(s => s, s => s == side ? BlockEdge.Water : BlockEdge.Street) };
+            BlockPlacement placed = BlockPlacement.OnWaterfront(turned, 5)!;
+            Vector2[] corners = [placed.ToFrame(new(0, 0)), placed.ToFrame(new(quay.Width, 0)), placed.ToFrame(new(quay.Width, quay.Depth)), placed.ToFrame(new(0, quay.Depth))];
+            Vector2[] waterSide = [.. turned.Border(side).Select(tile => placed.ToFrame(new((tile.Column + .5f) * TownBlock.TileMetres, (tile.Row + .5f) * TownBlock.TileMetres)))];
+            Check.That(waterSide.All(point => Math.Abs(point.X - (TownGround.Waterfront - (TownBlock.TileMetres / 2))) < 1e-3)
+                && corners.All(corner => corner.X <= TownGround.Waterfront + 1e-3) && Math.Abs(corners.Average(corner => corner.Y) - 5) < 1e-3,
+                $"{quay.Key} with its water to the {side}: that edge lies on the waterfront, the block on the land side, its middle where asked");
+        }
+
+    BlockPlacement landing = BlockPlacement.OnWaterfront(towns.Blocks["landing-quay"], 0)!;
+    BlockPiece pier = landing.Block.Pieces.Single(piece => piece.Pier);
+    KitPiece kit = towns.Kit[pier.Piece];
+    double Deep(double x, double z) => x > TownGround.Waterfront ? 3 : -1;
+    TownFrame plain = new(0, PadHeight, 0, 1, 0, false), mirrored = plain with { Mirrored = true };
+    foreach (TownFrame frame in new[] { plain, mirrored })
+    {
+        LayoutPiece stood = landing.Pieces(towns.Kit, frame, Deep).Single(piece => piece.Pier);
+        (double ex, _, double ez) = frame.World(TownFrame.PierEnd(stood.At, stood.Yaw, kit.Max.X));
+        Check.That(Deep(ex, ez) >= TownSite.PierDepthMetres && Math.Abs(stood.At.X - landing.ToFrame(pier.At).X) < 1e-4,
+            $"landing-quay's pier on a {(frame.Mirrored ? "mirrored" : "plain")} town stands on the quay and ends over the water");
+    }
+
+    float home = landing.ToFrame(pier.At).Y;
+    double Channel(double x, double z) => x > TownGround.Waterfront && z > home + 2.5 ? 2 : .2;
+    Check.That(landing.Pieces(towns.Kit, plain, Channel).Single(piece => piece.Pier).At.Z is float slid && Math.Abs(slid - home - 3) < 1e-4,
+        "landing-quay's pier slides along the waterfront to the nearest deep enough water");
+    IReadOnlyList<LayoutPiece> dry = landing.Pieces(towns.Kit, plain, (x, z) => .2);
+    Check.That(!dry.Any(piece => piece.Pier) && dry.Count == landing.Block.Pieces.Length - 1, "landing-quay on a shore too shallow drops its pier and keeps the rest");
+    Check.That(landing.Pieces(towns.Kit, plain, null).Select(piece => piece.Piece).SequenceEqual(landing.Block.Pieces.Select(piece => piece.Piece)),
+        "without a water reading a quay block stands every piece where it puts it");
+    Check.That(BlockPlacement.OnWaterfront(towns.Blocks["houses"], 0) is null, "a block without a water edge is not stood on the waterfront");
+});
+
 Check.Section("every town block passes the block validator (#11401)", () =>
 {
     Check.That(towns.Blocks.Count >= 7, "the first blocks, cut from the port and landing layouts, are read");

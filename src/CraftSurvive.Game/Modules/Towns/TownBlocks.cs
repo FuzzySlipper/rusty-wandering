@@ -18,8 +18,8 @@ internal enum BlockTile { Street, Yard, Garden, Grass, Terrain, Water }
 internal sealed record BlockBuilding(string Slot, string Type, Vector2 At, float Yaw, Vector2 Footprint, string[] Fill, string? Service);
 
 /// <summary>A kit piece placed loose in a block. <see cref="Attached"/> marks a piece meant to touch another (a pier on
-/// its quay wall), which the overlap check lets through.</summary>
-internal sealed record BlockPiece(string Piece, Vector2 At, float Yaw, bool Attached);
+/// its quay wall), which the overlap check lets through. <see cref="Pier"/> marks a pier, which a town fits to its water (#10004).</summary>
+internal sealed record BlockPiece(string Piece, Vector2 At, float Yaw, bool Attached, bool Pier = false);
 
 /// <summary>A point a block names: an arrival, a counter, a lamp or a camera, standing at its level and facing a yaw.</summary>
 internal sealed record BlockMarker(string Kind, Vector2 At, float Yaw);
@@ -139,7 +139,8 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
                 Point(building.GetProperty("footprint")), [.. building.GetProperty("fill").EnumerateArray().Select(fill => fill.GetString()!)],
                 building.TryGetProperty("service", out JsonElement service) ? service.GetString() : null))],
             [.. Array(root, "pieces").Select(piece => new BlockPiece(piece.GetProperty("piece").GetString()!, Point(piece.GetProperty("at")),
-                Number(piece, "yaw"), piece.TryGetProperty("attached", out JsonElement attached) && attached.GetBoolean()))],
+                Number(piece, "yaw"), piece.TryGetProperty("attached", out JsonElement attached) && attached.GetBoolean(),
+                piece.TryGetProperty("pier", out JsonElement pier) && pier.GetBoolean()))],
             [.. Array(root, "markers").Select(marker => new BlockMarker(marker.GetProperty("kind").GetString()!, Point(marker.GetProperty("at")),
                 Number(marker, "yaw")))]);
     }
