@@ -205,6 +205,11 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
     /// outer row (the landward column, or a row at either side), down to one column of two blocks; a site still that steep is
     /// <see cref="TownFit.Steep"/>.
     /// </summary>
+    /// <para>
+    /// The waterfront column's blocks share one level, the mean of the ground under them all (R11402-2): the composed town stands
+    /// across them, a building or its keeper either side of the line between two rows, until town plans (#11403) stand each block's
+    /// own pieces on it. A step is then only ever between the landward column and the waterfront, or between landward blocks.
+    /// </para>
     internal static TownGround Levelled(TownGround ground, Func<double, double, double> natural, double waterSurface)
     {
         double floor = Math.Ceiling(waterSurface + LeastOverWaterMetres);
@@ -214,7 +219,7 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
         double[] means = new double[columns * rows];
         for (int column = 0; column < columns; column++)
         for (int row = 0; row < rows; row++)
-            means[(column * rows) + row] = Math.Max(floor, Math.Round(MeanUnder(ground, drawn, column, row, natural), MidpointRounding.AwayFromZero));
+            means[(column * rows) + row] = MeanUnder(ground, drawn, column, row, natural);
 
         bool dropped = false;
         while (Spread(columns, rows, first) > SteepMetres)
@@ -242,8 +247,12 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
                 foreach (int j in (int[])[column + 1 < columns ? i + rows : -1, row + 1 < rows ? i + 1 : -1])
                 {
                     if (j < 0 || Math.Abs(levels[i] - levels[j]) <= StepMetres) continue;
-                    // Only ever down: the higher block comes down a metre, never below the floor every block already stands on.
-                    levels[levels[i] > levels[j] ? i : j] -= StepMetres;
+                    // Only ever down: the higher block comes down a metre, never below the floor every block already stands on; the
+                    // waterfront's blocks come down together, as they stand at one level.
+                    int higher = levels[i] > levels[j] ? i : j;
+                    if (higher / rows == columns - 1)
+                        for (int r = 0; r < rows; r++) levels[((columns - 1) * rows) + r] -= StepMetres;
+                    else levels[higher] -= StepMetres;
                     lowered = true;
                 }
             }
@@ -252,20 +261,25 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
         TownGrid levelled = new(columns, rows, drawn.AcrossMin + (first * BlockMetres), levels, dropped ? TownFit.Dropped : TownFit.Level);
         return ground with { Grid = levelled };
 
-        // The drawn grid's landward columns are the ones dropped, so a kept column keeps its index from the water side.
-        double[] Window(int keptColumns, int keptRows, int firstRow)
+        // The drawn grid's landward columns are the ones dropped, so a kept column keeps its index from the water side. Each kept
+        // block stands on its own ground's mean; joined, the waterfront's stand on the mean of all of theirs.
+        double[] Window(int keptColumns, int keptRows, int firstRow, bool joined = true)
         {
             double[] kept = new double[keptColumns * keptRows];
             int skip = drawn.Columns - keptColumns;
+            double Mean(int column, int row) => means[((column + skip) * drawn.Rows) + row + firstRow];
+            double Rounded(double mean) => Math.Max(floor, Math.Round(mean, MidpointRounding.AwayFromZero));
+            double waterfront = Rounded(Enumerable.Range(0, keptRows).Average(row => Mean(keptColumns - 1, row)));
             for (int column = 0; column < keptColumns; column++)
             for (int row = 0; row < keptRows; row++)
-                kept[(column * keptRows) + row] = means[((column + skip) * drawn.Rows) + row + firstRow];
+                kept[(column * keptRows) + row] = joined && column == keptColumns - 1 ? waterfront : Rounded(Mean(column, row));
             return kept;
         }
 
+        // How steep a grid's ground is: its blocks' own levels apart, before the waterfront's are joined.
         double Spread(int keptColumns, int keptRows, int firstRow)
         {
-            double[] kept = Window(keptColumns, keptRows, firstRow);
+            double[] kept = Window(keptColumns, keptRows, firstRow, joined: false);
             return kept.Max() - kept.Min();
         }
     }

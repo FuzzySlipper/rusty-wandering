@@ -166,66 +166,46 @@ internal sealed class TownPresence : IDisposable
         Placed town = new(site);
         placed = town;
         TownFrame at = site.Frame;
-        TownGround ground = site.Settlement.Ground;
         double pad = groundAt(at.X, at.Z);
         Pad = pad;
-        // Each piece stands on its block's level (#11402); the live ground at the seat settles where the seat's block is drawn.
-        double drawn = pad - ground.NearestLevel(at.X, at.Z);
+        // Each piece stands on its block's level (#11402), drawn where the walked ground draws the seat's block.
+        double drawn = TownStanding.Drawn(site.Settlement.Ground, groundAt);
         ulong next = ProductIds.TownAppearanceBase;
-        foreach (LayoutPiece piece in site.Pieces)
-            Add(town, towns.Kit[piece.Piece], piece.At, piece.Yaw, piece.Service, piece.Close, piece.Pier, ref next);
-        Add(town, towns.Kit[site.Landmark], site.Layout.Landmark.At, site.Layout.Landmark.Yaw, null, null, false, ref next);
-        // The retaining edges between blocks at different levels, in the ground's own frame (a mirrored layout does not mirror its grid).
-        TownFrame plain = at with { Mirrored = false };
-        foreach (TownEdgePiece edge in TownEdges.For(ground))
+        foreach (StoodPiece piece in TownStanding.Pieces(site, towns.Kit, drawn)) Add(town, piece, ref next);
+        foreach (StoodPiece edge in TownStanding.Edges(site, towns.Kit, drawn))
         {
-            KitPiece piece = towns.Kit[edge.Piece];
-            (double x, double z) = ground.World(edge.Along, edge.Across);
-            Quaternion turn = plain.Turn(edge.Yaw);
-            (double X, double Y, double Z) origin = (x, edge.Level + drawn, z);
-            town.Pieces.Add(new(next++, Look(piece.Mesh, piece.Materials, site.Palette), origin, turn));
-            town.Blockers.Add(Box(origin, turn, (piece.Min + piece.Max) / 2, piece.Max - piece.Min));
+            town.Pieces.Add(new(next++, Look(edge.Kit.Mesh, edge.Kit.Materials, site.Palette), edge.Origin, edge.Turn));
+            town.Blockers.Add(Box(edge.Origin, edge.Turn, (edge.Kit.Min + edge.Kit.Max) / 2, edge.Kit.Max - edge.Kit.Min));
         }
 
         DrapeGround(town, pad);
         Scatter(town);
         Relight();
 
-        void Add(Placed town, KitPiece piece, Vector3 local, float yaw, string? service, TownView? close, bool pier, ref ulong id)
+        void Add(Placed town, StoodPiece stood, ref ulong id)
         {
-            Quaternion turn = pier ? at.TurnAlong(yaw) : at.Turn(yaw);
-            (double X, double Y, double Z) origin = World(local);
+            KitPiece piece = stood.Kit;
+            (Quaternion turn, (double X, double Y, double Z) origin) = (stood.Turn, stood.Origin);
+            string? service = stood.Layout?.Service;
             ulong pieceId = id++;
             town.Pieces.Add(new(pieceId, Look(piece.Mesh, piece.Materials, site.Palette), origin, turn));
-            foreach (Vector3 lamp in piece.Lamps) town.Lamps.Add(Offset(origin, turn, lamp));
-            foreach (Vector3 chimney in piece.Chimneys) town.Chimneys.Add(Offset(origin, turn, chimney));
+            foreach (Vector3 lamp in piece.Lamps) town.Lamps.Add(stood.At(lamp));
+            foreach (Vector3 chimney in piece.Chimneys) town.Chimneys.Add(stood.At(chimney));
             // Other pieces hide an entrance behind them; a service building is selected by its own box.
             if (service is null) town.Blockers.Add(Box(origin, turn, (piece.Min + piece.Max) / 2, piece.Max - piece.Min));
             if (piece.Sign is KitSign sign)
                 town.Signs.Add(new(ProductIds.TownAppearanceBase + SignOffset + (ulong)town.Signs.Count, Look(sign.Mesh, sign.Materials, site.Palette),
-                    Offset(origin, turn, sign.Pivot), Vector3.Transform(sign.Axis, turn), turn));
+                    stood.At(sign.Pivot), Vector3.Transform(sign.Axis, turn), turn));
             if (service is not null && piece.Entrance is Vector3 entrance)
             {
                 var box = Box(origin, turn, piece.SelectionCentre, piece.SelectionSize);
                 town.Services.Add(new(ProductIds.TownServiceBase + (ulong)town.Services.Count, service, site.ServiceNames[service],
-                    Offset(origin, turn, entrance), box.Min, box.Max, close));
+                    stood.At(entrance), box.Min, box.Max, stood.Layout!.Close));
                 if (piece.Keeper is Vector3 spot && site.Keepers[service].Figure is TownFigure figure)
                     town.Figures.Add(new(ProductIds.TownAppearanceBase + FigureOffset + (ulong)town.Figures.Count, FigureLook(figure),
-                        figure.Clip, Offset(origin, turn, spot)));
+                        figure.Clip, stood.At(spot)));
             }
         }
-
-        (double X, double Y, double Z) World(Vector3 local)
-        {
-            (double x, double y, double z) = at.World(local);
-            return (x, ground.NearestLevel(x, z) + drawn + y - at.Y, z);
-        }
-    }
-
-    private static (double X, double Y, double Z) Offset((double X, double Y, double Z) origin, Quaternion turn, Vector3 local)
-    {
-        Vector3 turned = Vector3.Transform(local, turn);
-        return (origin.X + turned.X, origin.Y + turned.Y, origin.Z + turned.Z);
     }
 
     /// <summary>The world box about a turned local box (centre and size in the piece's frame).</summary>

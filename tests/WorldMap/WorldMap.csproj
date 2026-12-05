@@ -32,7 +32,14 @@
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)WorldGen/*.cs" LinkBase="Product" />
-    <Compile Include="$(ProductModules)Towns/TownEdges.cs" LinkBase="Product/Towns" />
+    <!-- The towns as they stand on generated continents (#11402): their doors, keepers and arrival on their ground. -->
+    <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
+    <Compile Include="$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)Content/PropMesh.cs;$(ProductModules)Content/PropMaterials.cs" LinkBase="Product/Content" />
+    <None Include="../../content/game/towns/**/*" Link="Content/towns/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../content/game/models/scatter/fern-1.prop-mesh.json" Link="Content/models/scatter/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../content/game/textures/fire-smoke.png" Link="Content/textures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../content/game/textures/trees/fern-leaves.png" Link="Content/textures/trees/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
     <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product" />

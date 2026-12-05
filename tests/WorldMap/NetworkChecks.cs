@@ -1,7 +1,9 @@
 using System.Globalization;
 using CraftSurvive.Game.Modules.WorldGen;
+using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Tests;
+using Rusty.Engine;
 
 /// <summary>
 /// The water network as data and the settlements chosen on it (#9875), on the default continent: reaches
@@ -243,6 +245,33 @@ internal static class NetworkChecks
     }
 
     /// <summary>Points along a town grid's land edges (landward and both sides, short of the quay's face), each with its outward direction.</summary>
+    /// <summary>
+    /// Every settlement's town as the game stands it (#11402, R11402-2): its buildings each on one block, its doors and keepers on the
+    /// walked ground, and its arrival point dry and level enough to stand on.
+    /// </summary>
+    internal static void Standing(WorldMap continent, TerrainRecipe recipe)
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "Content");
+        TownContent towns = TownContent.Read(new ProductContent(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
+            .Select(file => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, file).Replace('\\', '/')), File.ReadAllBytes(file)))
+            .ToArray()));
+        double GroundAt(double x, double z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace;
+        double DepthAt(double x, double z) =>
+            recipe.WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)) - recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
+        int stood = 0;
+        foreach (Settlement settlement in Settlements.For(continent))
+        {
+            if (TownSite.For(settlement, towns, GroundAt, DepthAt) is not TownSite site) continue;
+            stood++;
+            IReadOnlyList<string> problems = TownStanding.Problems(site, towns.Kit, GroundAt, DepthAt);
+            Check.That(problems.Count == 0, problems.Count == 0
+                ? $"{site.Name}: its buildings stand on one block each, its doors, keepers and arrival on its ground"
+                : string.Join("; ", problems));
+        }
+
+        Check.That(stood > 0, $"the continent's towns stand ({stood})");
+    }
+
     private static IEnumerable<(double Along, double Across, double OutAlong, double OutAcross)> Perimeter(TownGround ground, double step)
     {
         double waterside = TownGround.Waterfront - TownGround.ShoreFade;

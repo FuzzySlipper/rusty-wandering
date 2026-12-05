@@ -52,10 +52,16 @@ content, read by `Modules/Towns/TownContent.cs`. A layout places kit pieces in a
 frame: +X toward the water, the waterfront at 12 m, the arrival view on +Z. The
 terrain recipe lays each town's pad as a grid of 32 m blocks, each flattened to its own
 level, a metre at most from its neighbours (`Modules/WorldGen/TownGround.cs`, #11402).
-A piece stands on the level of the block under it. Where two blocks step, the town stands
-`terrace-wall` pieces along the step and `terrace-steps` at its street join
-(`Modules/Towns/TownEdges.cs`). `tests/Towns` checks the pieces and the levelling, and
-`tests/WorldMap` checks the seams on generated continents.
+The waterfront column's blocks share one level, because a layout stands across them. A
+layout must keep its pieces within that column: along the frame from -20 m to the
+waterfront.
+
+A piece stands on the level of the block under it (`Modules/Towns/TownStanding.cs`).
+Where two blocks step, the town stands `terrace-wall` pieces along the step and
+`terrace-steps` at its street join (`Modules/Towns/TownEdges.cs`). `tests/Towns` checks
+the pieces and the levelling. `tests/WorldMap` checks the seams on generated continents,
+and checks that every town's buildings, doors, keepers and arrival point stand on its
+ground (`TownStanding.Problems`).
 
 ## Town blocks
 

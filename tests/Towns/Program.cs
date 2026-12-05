@@ -179,8 +179,12 @@ Check.Section("a town's blocks each stand on their own ground's level, a metre a
 
     // Across: a site that slopes across the frame steps between its rows, and the edges turn to face across.
     TownGround across = TownGround.Levelled(Town(), (x, z) => 10 + (.04 * z), Surface);
-    Check.That(across.Steps().All(step => step.Along) && TownEdges.For(across).All(edge => edge.Yaw is 90 or 270), "a step between rows runs along the frame");
-    foreach (TownStep step in across.Steps())
+    // The waterfront's blocks share one level, so the rows step on the landward column only.
+    TownStep[] rowSteps = [.. across.Steps().Where(step => step.Along)];
+    Check.That(rowSteps.Length == 1 && rowSteps[0].FromAlong == across.Landward
+        && TownEdges.For(across).Where(edge => edge.Along < across.Landward + TownGround.BlockMetres).All(edge => edge.Yaw is 90 or 270),
+        "a step between rows runs along the frame");
+    foreach (TownStep step in rowSteps)
     {
         double[] covered = [.. TownEdges.For(across).Where(e => Math.Abs(e.Across - step.FromAcross) < 1e-9 && e.Along >= step.FromAlong && e.Along <= step.ToAlong)
             .Select(e => e.Along - step.FromAlong)];
@@ -196,6 +200,46 @@ Check.Section("a town's blocks each stand on their own ground's level, a metre a
     Check.That(port.Grid is { Fit: TownFit.Dropped, Rows: 2 } && port.Grid.AcrossMin == -48 && port.Grid.Levels.Max() - port.Grid.Levels.Min() <= TownGround.SteepMetres,
         $"a port too steep across drops the row on its steep side (rows from {port.Grid.AcrossMin:F0}, levels {string.Join(",", port.Grid.Levels)})");
     Check.That(TownGround.Levelled(Town(), (x, z) => 10 + (.3 * z), Surface).Grid.Fit == TownFit.Steep, "a site too steep for its least grid is passed over");
+});
+
+Check.Section("a town's buildings, doors and keepers stand on their block's ground, wherever its seat falls (#11402, R11402-2, R11402-3)", () =>
+{
+    const double Surface = 8, Top = 1;
+    // The walked ground as the game reads it: the pad's level at a terrain column's corner, its top face a metre up.
+    static Func<double, double, double> Walked(TownGround ground, Func<double, double, double> natural) =>
+        (x, z) => ground.Level(natural(Math.Floor(x), Math.Floor(z)), Math.Floor(x), Math.Floor(z)) + Top;
+
+    // R11402-3: a seat a fraction off the line between two rows at 9 and 10 m draws the town where its blocks are, not a metre off.
+    TownGround split = TownGround.Stood(SettlementKind.Town, .25, .25, 1, 0, 9.2);
+    split = split with { Grid = split.Grid with { Levels = [9, 10, 9, 10], Fit = TownFit.Level } };
+    Check.Equal(Top, TownStanding.Drawn(split, Walked(split, (_, _) => 0)), "a seat on a row's step draws its blocks where the walked ground stands");
+
+    // R11402-2: ground a metre higher on one side of the seat's line than the other. The waterfront's blocks, which the composed
+    // town stands across, share one level; the landward ones keep their own and step between them.
+    static double Sided(double x, double z) => z < 0 ? 9 : 10;
+    foreach (SettlementKind kind in new[] { SettlementKind.Town, SettlementKind.Port })
+    {
+        TownGround ground = TownGround.Levelled(TownGround.Stood(kind, .25, .25, 1, 0, 9.2), Sided, Surface);
+        int last = ground.Grid.Columns - 1;
+        Check.That(Enumerable.Range(0, ground.Grid.Rows).All(row => ground.Grid.Level(last, row) == ground.Grid.Level(last, 0)),
+            $"a {kind}'s waterfront blocks share one level ({string.Join(",", ground.Grid.Levels)})");
+        Check.That(ground.Steps().Any(), $"a {kind}'s landward blocks keep their own levels and step between them");
+        Settlement settlement = new("Sided", kind, .25, .25, 0, SettlementReason.Mouth, 1) { Ground = ground };
+        TownSite site = TownSite.For(settlement, towns, Walked(ground, Sided))!;
+        foreach (TownSite standing in new[] { site with { Frame = site.Frame with { Mirrored = false } }, site with { Frame = site.Frame with { Mirrored = true } } })
+        {
+            IReadOnlyList<string> problems = TownStanding.Problems(standing, towns.Kit, Walked(ground, Sided));
+            Check.That(problems.Count == 0, problems.Count == 0
+                ? $"a {kind}{(standing.Frame.Mirrored ? ", mirrored," : "")} stands its buildings on one block, its doors and keepers on the ground"
+                : string.Join("; ", problems));
+        }
+    }
+
+    // The validator sees what it guards: the reviewer's grid, its waterfront rows a metre apart, buries the landing's inn keeper.
+    TownSite stepped = TownSite.For(new Settlement("Stepped", SettlementKind.Town, .25, .25, 0, SettlementReason.Mouth, 1) { Ground = split }, towns,
+        Walked(split, (_, _) => 0))! with { Frame = new(.25, 9.2, .25, 1, 0, false) };
+    Check.That(TownStanding.Problems(stepped, towns.Kit, Walked(split, (_, _) => 0)).Any(problem => problem.Contains("keeper stands -1.00 m", StringComparison.Ordinal)),
+        "a keeper a step above its building's floor is reported");
 });
 
 Check.Section("every town block passes the block validator (#11401)", () =>
