@@ -129,6 +129,7 @@ try
         Check.Section("lakes", () => LakeChecks.Run(continent.Map));
         Check.Section("small rivers in the land", () => RiverSeatChecks.Run(continent.Map));
         TerrainRecipe continentRecipe = continent.Map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent.Map);
+        Check.Section("towns on their measured shore", () => NetworkChecks.Shores(continent.Map, continentRecipe));
         Check.Section("the river stage", () => StageChecks.Run(continent.Map, continentRecipe));
         Check.Section("floods", () => FloodChecks.Run(continent.Map, continentRecipe));
         Check.Section("narrow streams as ribbons", () => RibbonChecks.Run(continent.Map, continentRecipe));

@@ -168,16 +168,16 @@ internal sealed class TownPresence : IDisposable
         double pad = groundAt(at.X, at.Z);
         Pad = pad;
         ulong next = ProductIds.TownAppearanceBase;
-        foreach (LayoutPiece piece in site.Layout.Pieces)
-            Add(town, towns.Kit[piece.Piece], piece.At, piece.Yaw, piece.Service, piece.Close, ref next);
-        Add(town, towns.Kit[site.Landmark], site.Layout.Landmark.At, site.Layout.Landmark.Yaw, null, null, ref next);
+        foreach (LayoutPiece piece in site.Pieces)
+            Add(town, towns.Kit[piece.Piece], piece.At, piece.Yaw, piece.Service, piece.Close, piece.Pier, ref next);
+        Add(town, towns.Kit[site.Landmark], site.Layout.Landmark.At, site.Layout.Landmark.Yaw, null, null, false, ref next);
         DrapeGround(town, pad);
         Scatter(town);
         Relight();
 
-        void Add(Placed town, KitPiece piece, Vector3 local, float yaw, string? service, TownView? close, ref ulong id)
+        void Add(Placed town, KitPiece piece, Vector3 local, float yaw, string? service, TownView? close, bool pier, ref ulong id)
         {
-            Quaternion turn = at.Turn(yaw);
+            Quaternion turn = pier ? at.TurnAlong(yaw) : at.Turn(yaw);
             (double X, double Y, double Z) origin = World(local);
             ulong pieceId = id++;
             town.Pieces.Add(new(pieceId, Look(piece.Mesh, piece.Materials, site.Palette), origin, turn));

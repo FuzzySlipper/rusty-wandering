@@ -12,6 +12,7 @@ internal static class NetworkChecks
     /// <summary>The bankfull stage and where a settlement stands, as pure rules (#9875 review).</summary>
     internal static void Rules()
     {
+        SeatOnMeasuredShore();
         // A canoe river at the least depth the sizing allows still rises to its bank in a flood.
         double canoe = WaterNetwork.CanoeFlow, width = 2 * RiverGeometry.HalfWidth(canoe);
         double bank = RiverGeometry.Stage(3 * canoe, width, 0.001) - RiverGeometry.Stage(canoe, width, 0.001);
@@ -92,7 +93,7 @@ internal static class NetworkChecks
         Check.That(spaced, $"settlements, and the hold, are chosen at least {Settlements.SpacingMetres / 1000:F0} km apart");
         Check.That(settlements.Select(s => s.Name).Distinct().Count() == settlements.Count, "every settlement has its own name");
         Check.That(Settlements.Choose(continent, design, drainage).SequenceEqual(chosen), "settlements are chosen the same way every time");
-        Check.That(settlements.Select(s => s with { X = 0, Z = 0, Ground = default }).SequenceEqual(chosen.Select(s => s with { X = 0, Z = 0, Ground = default })),
+        Check.That(settlements.Select(s => s with { X = 0, Z = 0, Ground = default, ShoreMeasured = false }).SequenceEqual(chosen.Select(s => s with { X = 0, Z = 0, Ground = default })),
             "seating moves a settlement without changing which it is");
         bool seated = true;
         foreach ((Settlement site, Settlement seat) in chosen.Zip(settlements))
@@ -104,8 +105,9 @@ internal static class NetworkChecks
             double frontX = seat.X + (ground.FacingX * TownGround.Waterfront), frontZ = seat.Z + (ground.FacingZ * TownGround.Waterfront);
             RiverPoint nearest = course.MinBy(p => Math.Pow(p.X - frontX, 2) + Math.Pow(p.Z - frontZ, 2));
             double toCentre = Math.Sqrt(Math.Pow(nearest.X - frontX, 2) + Math.Pow(nearest.Z - frontZ, 2));
+            // A measured town stands on the drawn shore, which may lie well off the reach's centre line; Shores checks it there.
             seated &= ground.X == seat.X && ground.Z == seat.Z && Math.Abs(Math.Sqrt((ground.FacingX * ground.FacingX) + (ground.FacingZ * ground.FacingZ)) - 1) < 1e-9
-                && fromSite <= Settlements.StandReachMetres + MapDrainage.Spacing + nearest.HalfWidth && toCentre <= nearest.HalfWidth + TownGround.FlatMetres
+                && fromSite <= Settlements.StandReachMetres + MapDrainage.Spacing + nearest.HalfWidth && (seat.ShoreMeasured || toCentre <= nearest.HalfWidth + TownGround.FlatMetres)
                 && ground.Height >= GenerationConstants.WaterLevel + TownGround.QuayMetres - 1e-9;
         }
 
@@ -114,5 +116,90 @@ internal static class NetworkChecks
         Check.That(ports[0].Shelter is >= 0 and <= 1 && ports[0].Flat is >= 0 and <= 1 && ports[0].Score > 0, "the port is scored on its shelter and flat land as well as its flow");
         Console.WriteLine($"network: {network.Reaches.Count} reaches, {network.Mouths.Count()} mouths, {network.Confluences.Count} confluences, heads boat {network.BoatHeads.Count} canoe {network.CanoeHeads.Count}; "
             + string.Join("; ", settlements.Select(s => $"{s.Name} {s.Kind} {s.Reason} {network.Reaches[s.Reach].Flow:F0} m3/s at ({s.X / 1000:F0},{s.Z / 1000:F0}) km")));
+    }
+
+    /// <summary>A town stands on its measured shore (#10004): a synthetic river whose drawn water is off its centre line.</summary>
+    private static void SeatOnMeasuredShore()
+    {
+        // A river running north-south, its centre line at x = 100 with an 8 m half width; the drawn water ends at x = 93.3, short of
+        // where the estimate puts the bank (the half width and a margin back from the centre: x = 90).
+        const double Waterline = 93.3, Surface = 20;
+        RiverPoint[] course = [new(100, -500, Surface, 8, 2), new(100, 500, Surface, 8, 2)];
+        Settlement site = new("Shoreham", SettlementKind.Town, 0, 40, 0, SettlementReason.Confluence, 1);
+        static Settlements.ShoreSample River(double x, double z) => new(x > Waterline && x < 200 - Waterline, Surface);
+        Settlement estimated = Settlements.Seat(site, course);
+        Settlement measured = Settlements.Seat(site, course, River);
+        double Front(Settlement s) => s.Ground.X + (s.Ground.FacingX * TownGround.Waterfront);
+        Check.That(!estimated.ShoreMeasured && Math.Abs(Front(estimated) - 90) < 1e-9, "without a water reading the bank is estimated from the river's width");
+        Check.That(measured.ShoreMeasured && Math.Abs(Front(measured) - Waterline) < .02, $"the waterfront stands where the water meets dry ground ({Front(measured):F2} m)");
+        Check.That(Math.Abs(measured.Ground.Height - (Surface + TownGround.QuayMetres)) < 1e-9, "the pad stands a quay's height over the measured water");
+        Check.That(measured.Ground.FacingX > Math.Cos(Math.PI / 180) && Math.Abs(measured.Ground.Z + (measured.Ground.FacingZ * TownGround.Waterfront) - 40) < 1e-9,
+            "a straight shore across the reach keeps the town facing it, its waterfront on the line the shore was measured on");
+        // The centre line may sit off the drawn water: water found past it, or only off to the near side, still finds the same shore.
+        Check.That(Math.Abs(Front(Settlements.Seat(site, course, (x, z) => new(x > Waterline && x < 98, Surface))) - Waterline) < .02,
+            "water found short of the centre line measures the same shore");
+        Check.That(Math.Abs(Front(Settlements.Seat(site, course, (x, z) => new(x > 104, Surface))) - 104) < .02,
+            "water found only past the centre line measures the shore there");
+        Check.That(!Settlements.Seat(site, course, (x, z) => new(false, Surface)).ShoreMeasured, "where no water is found the estimate stands");
+        // A shore at a slant across the reach: the town turns square onto it, its waterfront on the waterline it measured.
+        const double Slant = 0.3;
+        Settlement turned = Settlements.Seat(site, course, (x, z) => new(x > Waterline + (Slant * (z - 40)), Surface));
+        double length = Math.Sqrt(1 + (Slant * Slant));
+        double turnedFrontX = turned.Ground.X + (turned.Ground.FacingX * TownGround.Waterfront), turnedFrontZ = turned.Ground.Z + (turned.Ground.FacingZ * TownGround.Waterfront);
+        Check.That(Math.Abs(turned.Ground.FacingX - (1 / length)) < .01 && Math.Abs(turned.Ground.FacingZ + (Slant / length)) < .01,
+            $"a town faces square onto a slanting shore ({turned.Ground.FacingX:F3}, {turned.Ground.FacingZ:F3})");
+        Check.That(Math.Abs(turnedFrontX - (Waterline + (Slant * (turnedFrontZ - 40)))) < .05, "its waterfront stands on the slanting shore's waterline");
+        // However steeply the reach's centre line crosses the shore, the town faces square onto the shore.
+        Settlement steep = Settlements.Seat(site, course, (x, z) => new(x > Waterline + (3 * (z - 40)), Surface));
+        Check.That(Math.Abs(steep.Ground.FacingX - (1 / Math.Sqrt(10))) < .035 && Math.Abs(steep.Ground.FacingZ + (3 / Math.Sqrt(10))) < .035,
+            $"a town faces square onto a shore its reach crosses steeply ({steep.Ground.FacingX:F3}, {steep.Ground.FacingZ:F3})");
+    }
+
+    /// <summary>
+    /// Every seated town's waterfront lies where the drawn ground meets its water (#10004): along its facing, the recipe's walked
+    /// ground (pad and all) crosses the water surface within the pad's shore fade of the waterfront, where the estimate it replaced
+    /// could miss by metres.
+    /// </summary>
+    internal static void Shores(WorldMap continent, TerrainRecipe recipe)
+    {
+        const double Look = 30, Step = 0.25, Tolerance = TownGround.ShoreFade + 0.5;
+        MapDrainage drainage = MapRegions.For(continent).Drainage;
+        bool Wet(double x, double z)
+        {
+            long column = (long)Math.Floor(x), row = (long)Math.Floor(z);
+            return recipe.WaterSurfaceAt(column, row) > recipe.ContinuousHeightAt(column, row);
+        }
+
+        // How far from the waterfront, along the facing, the drawn ground first goes under water; none within the look.
+        double? Drawn(TownGround ground, double frontX, double frontZ)
+        {
+            for (double t = -Look; t <= Look; t += Step)
+                if (Wet(frontX + (ground.FacingX * t), frontZ + (ground.FacingZ * t)))
+                    return t;
+            return null;
+        }
+
+        IReadOnlyList<Settlement> settlements = Settlements.For(continent);
+        List<string> report = [];
+        bool measured = true, onShore = true;
+        foreach (Settlement seat in settlements)
+        {
+            TownGround ground = seat.Ground;
+            double frontX = ground.X + (ground.FacingX * TownGround.Waterfront), frontZ = ground.Z + (ground.FacingZ * TownGround.Waterfront);
+            double? off = Drawn(ground, frontX, frontZ);
+            // Half a block either side along the waterfront: how far the drawn shore strays from the waterfront's line.
+            double? side = new[] { -16.0, 16.0 }.Select(across => Drawn(ground, frontX - (ground.FacingZ * across), frontZ + (ground.FacingX * across)))
+                .Aggregate((double?)0, (worst, metres) => worst is double w && metres is double m ? Math.Max(w, Math.Abs(m)) : null);
+            Settlement estimate = Settlements.Seat(Settlements.Choose(continent, ContinentDesign.For(continent.Configuration.Size), drainage)
+                .Single(s => s.Name == seat.Name), drainage.Shaped(seat.Reach));
+            double estimateOff = ((estimate.Ground.X - ground.X) * ground.FacingX) + ((estimate.Ground.Z - ground.Z) * ground.FacingZ);
+            measured &= seat.ShoreMeasured;
+            onShore &= off is double metres && Math.Abs(metres) <= Tolerance;
+            report.Add($"{seat.Name} {(seat.ShoreMeasured ? "measured" : "ESTIMATED")} water {(off is double o ? $"{o:+0.0;-0.0} m" : "none")} from the waterfront ({(side is double w ? $"{w:F1} m" : "none")} half a block either side), estimate {estimateOff:+0.0;-0.0} m off");
+        }
+
+        Console.WriteLine("shores: " + string.Join("; ", report));
+        Check.That(measured, "every town's shore is measured, not estimated");
+        Check.That(onShore, $"every town's waterfront is within {Tolerance} m of where the drawn ground meets its water");
     }
 }

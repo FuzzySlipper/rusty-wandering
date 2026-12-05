@@ -55,6 +55,34 @@ Check.Section("town content is complete and every reference resolves", () =>
         "the kit stages exactly its own pieces; nothing from the old composed stage remains");
 });
 
+Check.Section("a town's piers reach its water (#10004)", () =>
+{
+    // Piers: a mirrored town still reaches out over its water, slides along the waterfront to deep water, or is dropped.
+    TownLayout landing = towns.LayoutFor(SettlementKind.Town)!;
+    LayoutPiece pier = landing.Pieces.Single(piece => piece.Pier);
+    KitPiece kit = towns.Kit[pier.Piece];
+    Settlement seated = Seated("Pierside", SettlementKind.Town, 0, 0, 0);
+    TownFrame plain = new(0, PadHeight, 0, 1, 0, false), mirrored = plain with { Mirrored = true };
+    foreach (TownFrame frame in new[] { plain, mirrored })
+    {
+        Vector3 reach = Vector3.Transform(Vector3.UnitX, frame.TurnAlong(pier.Yaw));
+        Check.That(reach.X > .99f, $"a {(frame.Mirrored ? "mirrored" : "plain")} town's pier reaches out toward the water");
+        (double ex, _, _) = frame.World(TownFrame.PierEnd(pier.At, pier.Yaw, kit.Max.X));
+        Check.That(ex > TownGround.Waterfront + TownGround.ShoreFade, $"a {(frame.Mirrored ? "mirrored" : "plain")} town's pier ends out over the water");
+    }
+
+    double Deep(double x, double z) => x > TownGround.Waterfront ? 3 : -1;
+    Check.That(TownSite.FitPier(pier, kit, mirrored, Deep) == pier, "a pier over deep water stands where its layout puts it");
+    // Only a channel off to one side along the waterfront is deep enough: the pier slides the least way to it.
+    double Channel(double x, double z) => x > TownGround.Waterfront && z > pier.At.Z + 3.5 ? 2 : .2;
+    Check.That(TownSite.FitPier(pier, kit, plain, Channel) is LayoutPiece slid && Math.Abs(slid.At.Z - pier.At.Z - 4) < 1e-6,
+        "a pier slides along the waterfront to the nearest water deep enough");
+    Check.That(TownSite.FitPier(pier, kit, plain, (x, z) => .2) is null, "a pier with no deep water within its slide is dropped");
+    TownSite dry = TownSite.For(seated, towns, Flat, (x, z) => -1)!;
+    Check.That(!dry.Pieces.Any(piece => piece.Pier) && dry.Pieces.Count == landing.Pieces.Length - 1, "a town on dry ground stands no pier, and keeps the rest");
+    Check.That(TownSite.For(seated, towns, Flat)!.Pieces.SequenceEqual(landing.Pieces), "without a water reading a town stands its layout as it is");
+});
+
 Check.Section("every town block passes the block validator (#11401)", () =>
 {
     Check.That(towns.Blocks.Count >= 7, "the first blocks, cut from the port and landing layouts, are read");

@@ -1087,7 +1087,21 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
     private double ContinuousHeight(MapSample geography, long x, long z, bool karst = true)
     {
-        double relief = RegionalTerrain.Relief(Contract.GeographyNoiseSeed, geography, x, z);
+        double ground = NaturalGround(Contract.GeographyNoiseSeed, geography, x, z);
+        // The karst's dolines and collapses (#11331), from the plan, which read the ground without them.
+        if (karst) ground = Underground.KarstGround(x, z, ground);
+        // A town's pad (#9895): flat ground beside its water, eased into the country around it.
+        foreach (TownGround town in Towns) ground = town.Level(ground, x, z);
+        return ground;
+    }
+
+    /// <summary>
+    /// The walked ground from the geography alone, before the karst and the town pads: what a town measures its shore on
+    /// (#10004), since the pads are seated from it and may not read themselves.
+    /// </summary>
+    internal static double NaturalGround(ulong seed, MapSample geography, double x, double z)
+    {
+        double relief = RegionalTerrain.Relief(seed, geography, x, z);
         // Relief lifts no ground out of the sea (#11148): rising relief is none at the water level and below, and comes in over
         // the shore's first metres above it, as the region tiles' own relief fades at the coast. Ground the map has under water
         // stays under it, so the walking ground raises no island the map does not have, and the coastline stays where the map's is.
@@ -1096,12 +1110,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
             relief *= WorldMap.Smooth(Math.Clamp((geography.Elevation - GenerationConstants.WaterLevel) / ShoreReliefMetres, 0, 1));
         }
 
-        double ground = Math.Max(geography.Elevation + relief, GenerationConstants.MinimumTerrainHeight);
-        // The karst's dolines and collapses (#11331), from the plan, which read the ground without them.
-        if (karst) ground = Underground.KarstGround(x, z, ground);
-        // A town's pad (#9895): flat ground beside its water, eased into the country around it.
-        foreach (TownGround town in Towns) ground = town.Level(ground, x, z);
-        return ground;
+        return Math.Max(geography.Elevation + relief, GenerationConstants.MinimumTerrainHeight);
     }
 
     /// <summary>

@@ -47,7 +47,7 @@ public sealed partial class CraftSurviveProduct
     /// expedition starts at the sea port's arrival view.
     /// </summary>
     private void LocateTowns() => townSites = [.. Settlements.For(worlds.Current.Map)
-        .Select(settlement => TownSite.For(settlement, townContent, TownGroundAt))
+        .Select(settlement => TownSite.For(settlement, townContent, TownGroundAt, WaterDepthAt))
         .OfType<TownSite>()];
 
     /// <summary>
@@ -56,6 +56,13 @@ public sealed partial class CraftSurviveProduct
     /// </summary>
     private double TownGroundAt(double x, double z) =>
         terrain.Recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + GroundTopFace;
+
+    /// <summary>The water's depth over the walked ground at a point (m; negative on land): where a town's piers can reach (#10004).</summary>
+    private double WaterDepthAt(double x, double z)
+    {
+        long column = (long)Math.Floor(x), row = (long)Math.Floor(z);
+        return terrain.Recipe.WaterSurfaceAt(column, row) - terrain.Recipe.ContinuousHeightAt(column, row);
+    }
 
     /// <summary>Where a new expedition starts: the sea port's arrival view, or the spawn column without one.</summary>
     private System.Numerics.Vector2 StartColumn() => townSites.FirstOrDefault(site => site.Port) is TownSite port

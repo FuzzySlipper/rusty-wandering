@@ -22,6 +22,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- pinch poi:CX:CZ [--summary] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- town-shores [--seed N] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave-water [--out DIR] [--workers N] [--every N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cover [boxes] [--start ROW] [--into METRES] [--trench METRES] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- karst-surface [--every N] [--workers N] [--system ID] [--out DIR]
@@ -227,6 +228,18 @@ if (command == "network-cost")
     _ = costPlanner.SystemAt(first);
     Console.WriteLine(FormattableString.Invariant($"then a system there {watch.Elapsed.TotalMilliseconds:F0} ms"));
     return 0;
+}
+
+if (command == "town-shores")
+{
+    // Towns against their shores (#10004): each town's plan with the estimated and measured waterfront and piers, and a census line.
+    JsonObject shoreConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    ulong shoreSeed = options.TryGetValue("seed", out string? seedText) ? ulong.Parse(seedText, CultureInfo.InvariantCulture) : shoreConfig["seed"]!.GetValue<ulong>();
+    TerrainConfiguration shoreConfiguration = new(shoreSeed, shoreConfig["size"]!.GetValue<int>());
+    WorldMap shoreMap = WorldMapGenerator.Generate(shoreConfiguration);
+    MapRegions.For(shoreMap).Capacity = RegionTilesKept;
+    return TownShores.Run(shoreMap, shoreConfiguration.CreateRecipe(EngineTerrainDraws.Shared, shoreMap), TownContent.Read(TownContentFiles(repo)),
+        options.ContainsKey("out") ? output : Path.Combine(repo, "authoring/assets/town-shores", shoreSeed.ToString(CultureInfo.InvariantCulture)), Console.WriteLine);
 }
 
 if (command == "canyon-census")
@@ -488,7 +501,8 @@ string pair = EnginePair(repo);
     // The towns as the game seats them: on the recipe's continuous ground (Towns.cs, TownGroundAt).
     TownContent townContent = TownContent.Read(TownContentFiles(repo));
     ExportedTown[] towns = [.. Settlements.For(map)
-        .Select(settlement => TownSite.For(settlement, townContent, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace))
+        .Select(settlement => TownSite.For(settlement, townContent, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace,
+            (x, z) => recipe.WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)) - recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z))))
         .OfType<TownSite>().Select(WorldExportDebugModule.Exported)];
     WorldExport export = new(map, () => towns, draws);
 

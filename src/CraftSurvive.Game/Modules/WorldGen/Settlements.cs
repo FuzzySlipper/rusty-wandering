@@ -65,19 +65,57 @@ internal static class Settlements
         map.RegionFrame is null && map.Scale.Continental && ContinentDesign.For(map.Configuration.Size) is ContinentDesign design
             ? Chosen.GetValue(map, continent =>
             {
-                MapDrainage drainage = MapRegions.For(continent).Drainage;
-                return [.. Choose(continent, design, drainage).Select(settlement => Seat(settlement, drainage.Shaped(settlement.Reach)))];
+                MapRegions regions = MapRegions.For(continent);
+                MapDrainage drainage = regions.Drainage;
+                ulong seed = continent.Configuration.Contract.GeographyNoiseSeed;
+                ShoreSample Water(double x, double z)
+                {
+                    MapSample sample = regions.Sample(x, z);
+                    double surface = WaterRules.Surface(sample);
+                    return new(surface > TerrainRecipe.NaturalGround(seed, sample, x, z), surface);
+                }
+
+                return [.. Choose(continent, design, drainage).Select(settlement =>
+                {
+                    IReadOnlyList<RiverPoint> course = drainage.Shaped(settlement.Reach);
+                    Settlement measured = Seat(settlement, course, Water);
+                    // A measured seat a step off the estimate must still keep its pad off the deep canyons; where it does not, the
+                    // estimate the choice was checked on stands.
+                    return measured.ShoreMeasured && !ClearOfCanyons(drainage.Canyons, measured.Ground) ? Seat(settlement, course) : measured;
+                })];
             })
             : [];
+
+    /// <summary>Whether a point of the walked geography is under water, and the water surface over it (m).</summary>
+    internal readonly record struct ShoreSample(bool Wet, double Surface);
+
+    /// <summary>The step a shore is measured at (m), and how many halvings refine the waterline between a wet and a dry step.</summary>
+    private const double ShoreStepMetres = 0.5;
+    private const int ShoreRefinements = 6;
+
+    /// <summary>How far past the river's half width, either way along the line across it, water is looked for (m).</summary>
+    private const double WetSearchMetres = 24;
+
+    /// <summary>The rings a town reads its shore's line on about its waterline (m, out to half a town block), and their samples.</summary>
+    private static readonly double[] ShoreRings = [6, 11, 16];
+    private const int ShoreRingSamples = 32;
 
     /// <summary>
     /// Stands a settlement beside its water (#9895; owner decision 2026-10-14). A settlement is chosen
     /// on dry ground off the floodplain, up to a few kilometres from the river or coast it serves; its
-    /// town stands on the bank. The bank is found across from the reach's nearest centre-line point, the
-    /// seat a waterfront's width back from it, and the pad a quay's height over that water. Which
+    /// town stands on the bank, facing across from the reach's nearest centre-line point. Its seat is a
+    /// waterfront's width back from the bank and its pad a quay's height over that water. Which
     /// settlements exist, and their names and reaches, are unchanged.
+    /// <para>
+    /// Without <paramref name="water"/> the bank is estimated: the river's half width and a margin from its centre line, which is
+    /// what candidates are weighed on. With it the bank is measured (#10004) on the walked geography: water is found on the line
+    /// across the reach's nearest point, and from it the line is stepped back toward the site to the first dry ground. That
+    /// waterline is where the drawn shore is, so the waterfront stands on it, turned square onto the shore read on rings about
+    /// it, and the pad is a quay's height over the water measured there. Where no water is found on
+    /// that line, or no dry ground before the site, the estimate stands.
+    /// </para>
     /// </summary>
-    internal static Settlement Seat(Settlement settlement, IReadOnlyList<RiverPoint> course)
+    internal static Settlement Seat(Settlement settlement, IReadOnlyList<RiverPoint> course, Func<double, double, ShoreSample>? water = null)
     {
         if (course.Count == 0) return settlement;
         RiverPoint nearest = course[0];
@@ -98,13 +136,86 @@ internal static class Settlements
         // Toward the water: from the chosen site to the river's centre line.
         double facingX = (nearest.X - settlement.X) / distance, facingZ = (nearest.Z - settlement.Z) / distance;
         double bank = Math.Min(distance, nearest.HalfWidth + BankMarginMetres);
-        double seatX = nearest.X - (facingX * (bank + TownGround.Waterfront)), seatZ = nearest.Z - (facingZ * (bank + TownGround.Waterfront));
+        double surface = nearest.Surface;
+        (double X, double Z) front = (nearest.X - (facingX * bank), nearest.Z - (facingZ * bank));
+        bool measured = false;
+        if (water is not null && MeasureBank(water, nearest.X, nearest.Z, nearest.HalfWidth, facingX, facingZ, distance) is (double measuredBank, double measuredSurface))
+        {
+            (surface, measured) = (measuredSurface, true);
+            front = (nearest.X - (facingX * measuredBank), nearest.Z - (facingZ * measuredBank));
+            // The town turns square onto the drawn shore, wherever the reach's centre line crossed it from.
+            if (ShoreFacing(water, front.X, front.Z) is (double shoreX, double shoreZ)) (facingX, facingZ) = (shoreX, shoreZ);
+        }
+
+        double seatX = front.X - (facingX * TownGround.Waterfront), seatZ = front.Z - (facingZ * TownGround.Waterfront);
         return settlement with
         {
             X = seatX,
             Z = seatZ,
-            Ground = new(seatX, seatZ, facingX, facingZ, Math.Max(nearest.Surface, GenerationConstants.WaterLevel) + TownGround.QuayMetres),
+            Ground = new(seatX, seatZ, facingX, facingZ, Math.Max(surface, GenerationConstants.WaterLevel) + TownGround.QuayMetres),
+            ShoreMeasured = measured,
         };
+    }
+
+    /// <summary>
+    /// The facing square onto the drawn shore at a waterline point (#10004): toward the middle of the water on rings about it,
+    /// which for a straight shore is exactly across it, however the reach's centre line runs. None where the rings find only
+    /// water or only land.
+    /// </summary>
+    private static (double X, double Z)? ShoreFacing(Func<double, double, ShoreSample> water, double x, double z)
+    {
+        double sumX = 0, sumZ = 0;
+        int wet = 0, samples = 0;
+        for (int ring = 0; ring < ShoreRings.Length; ring++)
+            for (int k = 0; k < ShoreRingSamples; k++, samples++)
+            {
+                // Each ring's samples are staggered a fraction of a step from the last, so the rings together read the shore's
+                // bearing to within a couple of degrees, not half a step.
+                double radius = ShoreRings[ring], angle = 2 * Math.PI * (k + ((double)ring / ShoreRings.Length)) / ShoreRingSamples;
+                double ux = Math.Cos(angle), uz = Math.Sin(angle);
+                if (!water(x + (ux * radius), z + (uz * radius)).Wet) continue;
+                (sumX, sumZ, wet) = (sumX + ux, sumZ + uz, wet + 1);
+            }
+
+        double length = Math.Sqrt((sumX * sumX) + (sumZ * sumZ));
+        return wet == 0 || wet == samples || length < 1e-6 ? null : (sumX / length, sumZ / length);
+    }
+
+    /// <summary>
+    /// The measured bank (#10004): how far back from a point on the reach toward the site (m) the water meets dry ground, and the
+    /// water surface there; none where the line across the reach finds no water, or no dry ground before the site.
+    /// </summary>
+    private static (double Bank, double Surface)? MeasureBank(Func<double, double, ShoreSample> water, double originX, double originZ, double halfWidth,
+        double facingX, double facingZ, double distance)
+    {
+        // A point back from the origin toward the site by t (m); a negative t lies past it, on the far side.
+        ShoreSample At(double t) => water(originX - (facingX * t), originZ - (facingZ * t));
+
+        double? start = null;
+        double reach = halfWidth + WetSearchMetres;
+        for (double k = 0; k <= reach && start is null; k += ShoreStepMetres)
+        {
+            if (At(k).Wet) start = k;
+            else if (k > 0 && At(-k).Wet) start = -k;
+        }
+
+        if (start is not double wet) return null;
+        double dry = wet + ShoreStepMetres;
+        while (At(dry).Wet)
+        {
+            wet = dry;
+            dry += ShoreStepMetres;
+            if (dry > distance) return null;
+        }
+
+        for (int i = 0; i < ShoreRefinements; i++)
+        {
+            double middle = (wet + dry) / 2;
+            if (At(middle).Wet) wet = middle;
+            else dry = middle;
+        }
+
+        return (dry, At(wet).Surface);
     }
 
     private static double Square(double value) => value * value;

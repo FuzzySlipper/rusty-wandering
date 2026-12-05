@@ -25,6 +25,19 @@ internal readonly record struct TownFrame(double X, double Y, double Z, double F
         return new((float)((local.X * FacingX) - (across * FacingZ)), local.Y, (float)((local.X * FacingZ) + (across * FacingX)));
     }
 
+    /// <summary>
+    /// A pier's turn: mirrored, its yaw is reflected across the frame's +X instead of turned about, so it still reaches out over the
+    /// water rather than back over the land (#10004). A pier is symmetric about its own length, so it needs no mirrored mesh.
+    /// </summary>
+    internal Quaternion TurnAlong(float yawDegrees) => Turn(Mirrored ? 180 + yawDegrees : yawDegrees);
+
+    /// <summary>Where a pier of a length ends, in the town's frame: out along its own +X from where it stands.</summary>
+    internal static Vector3 PierEnd(Vector3 at, float yawDegrees, float length)
+    {
+        double yaw = yawDegrees * Math.PI / 180;
+        return at + new Vector3((float)(length * Math.Cos(yaw)), 0, (float)(-length * Math.Sin(yaw)));
+    }
+
     /// <summary>A piece's turn about +Y in the world, from its yaw (degrees) in the town's frame.</summary>
     internal Quaternion Turn(float yawDegrees)
     {
@@ -40,9 +53,20 @@ internal readonly record struct TownFrame(double X, double Y, double Z, double F
 /// the people who keep its services), drawn from the settlement's key, so a revisit, a restored save
 /// and another session all find the same place. Weather and visit order never reroll it.
 /// </summary>
+/// <para>
+/// <see cref="Pieces"/> are the layout's pieces as this town stands them: its piers fitted to the water it measured (#10004), slid
+/// along the waterfront until their far end stands over water deep enough to tie up at, and dropped where no slide within reach finds
+/// it, never left on land.
+/// </para>
 internal sealed record TownSite(Settlement Settlement, TownLayout Layout, TownFrame Frame, string Palette, string Landmark,
-    IReadOnlyDictionary<string, string> ServiceNames, IReadOnlyDictionary<string, TownPerson> Keepers)
+    IReadOnlyDictionary<string, string> ServiceNames, IReadOnlyDictionary<string, TownPerson> Keepers, IReadOnlyList<LayoutPiece> Pieces)
 {
+    /// <summary>The least water (m) under a pier's far end: enough to tie a canoe or a boat up at.</summary>
+    internal const double PierDepthMetres = 0.6;
+
+    /// <summary>How far a pier may slide either way along the waterfront (m), and the step it is tried at.</summary>
+    internal const float PierSlideMetres = 6, PierSlideStep = 1;
+
     /// <summary>The bubble's radius about the seat on the land side (m): the traveller is held at its edge.</summary>
     internal const double BubbleMetres = 28;
 
@@ -95,7 +119,12 @@ internal sealed record TownSite(Settlement Settlement, TownLayout Layout, TownFr
     internal double FromEdge(double x, double z) =>
         Holds(x, z) ? 0 : Math.Max(0, Math.Sqrt(((x - Frame.X) * (x - Frame.X)) + ((z - Frame.Z) * (z - Frame.Z))) - BubbleMetres);
 
-    internal static TownSite? For(Settlement settlement, TownContent content, Func<double, double, double> groundAt)
+    /// <summary>
+    /// A settlement's town. <paramref name="depthAt"/> gives the water's depth over the walked ground at a world point (m, none or
+    /// negative on land); without it piers stand where their layout puts them.
+    /// </summary>
+    internal static TownSite? For(Settlement settlement, TownContent content, Func<double, double, double> groundAt,
+        Func<double, double, double>? depthAt = null)
     {
         if (content.LayoutFor(settlement.Kind) is not TownLayout layout) return null;
         ulong identity = Hash(settlement.Key);
@@ -115,13 +144,34 @@ internal sealed record TownSite(Settlement Settlement, TownLayout Layout, TownFr
             keepers[service] = Draw(content.People[service], identity, service + ".keeper");
         }
 
-        return new(settlement, layout, frame, Draw(palettes, identity, "palette"), Draw(layout.Landmark.Choices, identity, "landmark"), names, keepers);
+        IReadOnlyList<LayoutPiece> pieces = depthAt is null
+            ? layout.Pieces
+            : [.. layout.Pieces.Select(piece => piece.Pier ? FitPier(piece, content.Kit[piece.Piece], frame, depthAt) : piece).OfType<LayoutPiece>()];
+        return new(settlement, layout, frame, Draw(palettes, identity, "palette"), Draw(layout.Landmark.Choices, identity, "landmark"), names, keepers,
+            pieces);
 
         double Eye(TownFrame candidate)
         {
             (double x, _, double z) = candidate.World(layout.View.Eye);
             return groundAt(x, z);
         }
+    }
+
+    /// <summary>
+    /// A pier fitted to its water: where it stands, or slid the least distance along the waterfront (its frame's z) that brings its
+    /// far end over <see cref="PierDepthMetres"/> of water; none where no slide within <see cref="PierSlideMetres"/> does.
+    /// </summary>
+    internal static LayoutPiece? FitPier(LayoutPiece pier, KitPiece kit, TownFrame frame, Func<double, double, double> depthAt)
+    {
+        for (float slide = 0; slide <= PierSlideMetres; slide += PierSlideStep)
+            foreach (float across in slide == 0 ? [0f] : new[] { slide, -slide })
+            {
+                Vector3 at = pier.At + new Vector3(0, 0, across);
+                (double x, _, double z) = frame.World(TownFrame.PierEnd(at, pier.Yaw, kit.Max.X));
+                if (depthAt(x, z) >= PierDepthMetres) return pier with { At = at };
+            }
+
+        return null;
     }
 
     internal string Describe => string.Create(CultureInfo.InvariantCulture,

@@ -188,9 +188,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 83 draws a tendril's carved faces in the cave's own rock where it runs through the ground's soil, so a spring's
     /// grotto or a mouth cut into a meadow's slope shows limestone inside, not the meadow's turf and earth (#11388);
     /// version 84 gives a cliff mouth a lip: a level shelf of rock out from the mouth at its tendril's floor, thickening into the
-    /// wall below, so a body stood outside it has room to stand and walks in (#11386).
+    /// wall below, so a body stood outside it has room to stand and walks in (#11386);
+    /// version 85 seats a town on its measured shore (#10004): its waterfront where the walked geography's water meets dry ground
+    /// on the line across its reach, not a half width and a margin from the reach's centre line, the town turned square onto the
+    /// shore read on rings about that waterline, and its pad a quay's height over the water measured there.
     /// </summary>
-    internal const uint CurrentVersion = 84;
+    internal const uint CurrentVersion = 85;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

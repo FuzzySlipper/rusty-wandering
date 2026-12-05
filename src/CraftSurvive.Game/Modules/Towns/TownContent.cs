@@ -19,8 +19,11 @@ internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] M
 /// <summary>A composed camera: where the eye stands and looks, in a town's frame, and its vertical field of view.</summary>
 internal sealed record TownView(Vector3 Eye, Vector3 Focus, double FieldOfView);
 
-/// <summary>A piece placed in a layout; a service piece is a destination the traveller can enter.</summary>
-internal sealed record LayoutPiece(string Piece, Vector3 At, float Yaw, string? Service, TownView? Close);
+/// <summary>
+/// A piece placed in a layout; a service piece is a destination the traveller can enter. A pier reaches out over the water along
+/// its +X and is fitted to the measured shore when its town stands (#10004).
+/// </summary>
+internal sealed record LayoutPiece(string Piece, Vector3 At, float Yaw, string? Service, TownView? Close, bool Pier = false);
 
 /// <summary>A layout's landmark slot and the pieces a town may stand there.</summary>
 internal sealed record LandmarkSlot(Vector3 At, float Yaw, string[] Choices);
@@ -200,7 +203,8 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
             View(root.GetProperty("view")), Point(root.GetProperty("arrival")),
             [.. root.GetProperty("pieces").EnumerateArray().Select(piece => new LayoutPiece(piece.GetProperty("piece").GetString()!,
                 Vector(piece.GetProperty("at")), Number(piece, "yaw"), Optional(piece, "service"),
-                piece.TryGetProperty("close", out JsonElement close) ? View(close) : null))],
+                piece.TryGetProperty("close", out JsonElement close) ? View(close) : null,
+                piece.TryGetProperty("pier", out JsonElement pier) && pier.GetBoolean()))],
             new(Vector(landmark.GetProperty("at")), Number(landmark, "yaw"), Strings(landmark.GetProperty("choices"))),
             Points(root.GetProperty("paving")),
             new(Points(trail.GetProperty("points")), trail.GetProperty("width").GetSingle()),

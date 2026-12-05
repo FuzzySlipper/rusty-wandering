@@ -70,6 +70,7 @@
   },
   {
    "piece": "pier-long",
+   "pier": true,
    "at": [
     11.6,
     0,

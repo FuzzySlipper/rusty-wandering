@@ -62,6 +62,7 @@
   },
   {
    "piece": "pier-short",
+   "pier": true,
    "at": [
     10,
     0,
