@@ -313,6 +313,39 @@ if (command == "canyon-structures")
     return StructureCensus.Run(structuresConfiguration.CreateRecipe(EngineTerrainDraws.Shared, structuresMap), structuresMap, output, Console.WriteLine);
 }
 
+if (command == "mouth-walk")
+{
+    // A side mouth walked into by the live controller (#11386): from the stand outside it, where craft.cave.plan goto puts a
+    // player, straight in, with the mouth's box built and admitted as the walking session admits it. mouth-walk <system> <mouth>.
+    if (args.Length < 3) throw new ArgumentException("mouth-walk needs <systemId> <mouth>, e.g. mouth-walk ug:fine:10:-6:5 1");
+    JsonObject walkConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration walkConfiguration = new(walkConfig["seed"]!.GetValue<ulong>(), walkConfig["size"]!.GetValue<int>());
+    WorldMap walkMap = WorldMapGenerator.Generate(walkConfiguration);
+    MapRegions.For(walkMap).Capacity = RegionTilesKept;
+    TerrainRecipe walkRecipe = walkConfiguration.CreateRecipe(EngineTerrainDraws.Shared, walkMap);
+    PlannedUnderground.Placed walked = walkRecipe.Underground.System(args[1]) ?? throw new ArgumentException($"The plan has no system {args[1]}.");
+    UndergroundMouth walkMouth = walked.System.Mouths[int.Parse(args[2], CultureInfo.InvariantCulture)];
+    (ulong walkSeed, CaveSetting walkSetting, KarstCave.Settings walkSettings) = PlannedCaveSettings.For(walked.System, walkMouth.BoxIndex, UnderCaves.Settings(), walkRecipe.Underground.Surface);
+    CavePlacement walkBox = walked.Boxes[walkMouth.BoxIndex];
+    UndergroundCave walkCave = UnderCaves.Prepare(DungeonCandidates.Generate(DungeonApproach.Karst, walkSeed, 0, 1d, null, walkSetting, walkSettings), walkBox);
+    (int onx, int onz) = PlannedCaves.Outward(walkMouth.Face);
+    float outside = float.Parse(options.GetValueOrDefault("outside", "6"), CultureInfo.InvariantCulture);
+    System.Numerics.Vector3 mouthAt = new((float)walkMouth.WorldX, (float)walkMouth.WorldY, (float)walkMouth.WorldZ);
+    System.Numerics.Vector3 stand = mouthAt + new System.Numerics.Vector3(onx * outside, 1f, onz * outside), inside = mouthAt - new System.Numerics.Vector3(onx * 6f, 0f, onz * 6f);
+    // Where goto stands a player: on a cliff mouth's lip (#11386).
+    System.Numerics.Vector3 tendrilAt = mouthAt + new System.Numerics.Vector3(0f, PlannedCaves.StartAboveGround, 0f);
+    if (walkBox.Tendrils.FirstOrDefault(t => System.Numerics.Vector3.Distance(t.Path[0], tendrilAt) < 12f)?.LipStand is System.Numerics.Vector3 lip) stand = lip;
+    float walkHeading = MathF.Atan2(-onx, onz) * 180f / MathF.PI;
+    Console.WriteLine(FormattableString.Invariant($"{args[1]} M{args[2]} ({walkMouth.Kind}, box {walkMouth.BoxIndex}) at {mouthAt}; stand {stand} heading {walkHeading:F0}"));
+    Console.WriteLine(walkMouth);
+    // The walked ground straight out from the mouth, a metre a sample.
+    Console.WriteLine("ground out: " + string.Join(' ', Enumerable.Range(-6, 27).Select(d => FormattableString.Invariant(
+        $"{d}:{walkRecipe.ContinuousHeightAt((long)Math.Floor(walkMouth.WorldX + (onx * d)), (long)Math.Floor(walkMouth.WorldZ + (onz * d))):F1}"))));
+    using ControllerWalk mouthWalker = new();
+    Console.WriteLine(mouthWalker.Walk(walkRecipe, [(walkBox, walkCave)], stand, walkHeading, inside, 2.5f, 30f));
+    return 0;
+}
+
 if (command == "system")
 {
     if (args.Length < 3) throw new ArgumentException("system needs <level> <systemId>, e.g. system medium ug:medium:0:0:0");

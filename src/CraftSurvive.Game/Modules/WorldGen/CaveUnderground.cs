@@ -224,6 +224,18 @@ internal sealed class CavePlacement
         return open;
     }
 
+    /// <summary>How far outside its cliff mouths' lips a world point is (#11386): negative in a lip's rock, positive infinity with none.</summary>
+    internal float LipOpen(Vector3 point)
+    {
+        float open = float.PositiveInfinity;
+        foreach (CaveTendril tendril in Tendrils)
+        {
+            open = MathF.Min(open, tendril.LipOpen(point));
+        }
+
+        return open;
+    }
+
     /// <summary>How far under the tendril's centre line its level floor lies: about 2.8 m of floor across, 2.7 m of headroom.</summary>
     internal const float TendrilFloorBelowCentre = 1.1f;
 
@@ -323,7 +335,11 @@ internal sealed class CaveTendril
     /// <param name="forwardX">The run's horizontal heading (a cardinal), or 0, 0 for a shaft, whose every segment is searched.</param>
     /// <param name="salt">The wall noise's salt.</param>
     /// <param name="scale">How many times a tendril's section it is: a monumental entrance's opening (#11249) is far larger.</param>
-    internal CaveTendril(Vector3[] path, int forwardX, int forwardZ, ulong salt, float scale = 1f)
+    /// <param name="lip">
+    /// For a mouth in a cliff (#11386), the mouth's ground point: a lip of rock juts from the wall under its opening, level with
+    /// its floor, so a body stands outside it and walks in (the wall falls away under a cliff mouth). Null for none.
+    /// </param>
+    internal CaveTendril(Vector3[] path, int forwardX, int forwardZ, ulong salt, float scale = 1f, Vector3? lip = null)
     {
         this.path = path;
         this.forwardX = forwardX;
@@ -335,6 +351,46 @@ internal sealed class CaveTendril
         float reachX = halfWidth + 1f, reachY = halfHeight + 1f;
         Minimum = ((long)MathF.Floor(path.Min(p => p.X) - reachX), (long)MathF.Floor(path.Min(p => p.Y) - reachY), (long)MathF.Floor(path.Min(p => p.Z) - reachX));
         Maximum = ((long)MathF.Ceiling(path.Max(p => p.X) + reachX), (long)MathF.Ceiling(path.Max(p => p.Y) + reachY), (long)MathF.Ceiling(path.Max(p => p.Z) + reachX));
+        if (lip is Vector3 mouth)
+        {
+            // Out along the mouth's outward heading (the run's reverse), from a little inside the wall to the lip's front.
+            lipMouth = mouth with { Y = path[0].Y - floorBelow };
+            hasLip = true;
+            Vector3 outward = new(-forwardX, 0f, -forwardZ), across = new(-forwardZ, 0f, forwardX);
+            Vector3[] corners = [.. new[] { -LipBehind, LipMetres + LipReach }.SelectMany(o => new[] { -1f, 1f }.Select(a =>
+                lipMouth + (outward * o) + (across * a * (LipHalfWidth + LipReach))))];
+            float low = lipMouth.Y - LipUnder(-LipBehind) - LipReach, high = lipMouth.Y + LipReach;
+            Minimum = (Math.Min(Minimum.X, (long)MathF.Floor(corners.Min(c => c.X))), Math.Min(Minimum.Y, (long)MathF.Floor(low)), Math.Min(Minimum.Z, (long)MathF.Floor(corners.Min(c => c.Z))));
+            Maximum = (Math.Max(Maximum.X, (long)MathF.Ceiling(corners.Max(c => c.X))), Math.Max(Maximum.Y, (long)MathF.Ceiling(high)), Math.Max(Maximum.Z, (long)MathF.Ceiling(corners.Max(c => c.Z))));
+        }
+    }
+
+    private readonly Vector3 lipMouth;
+    private readonly bool hasLip;
+
+    /// <summary>
+    /// A cliff mouth's lip (#11386): it juts this far out from the mouth, this wide either side of its middle, and reaches
+    /// this far back into the wall; its rock is this thick at its front and thickens toward the wall by this much a metre, a
+    /// wedge set into the cliff. Its rock's field is worked out this far past it.
+    /// </summary>
+    internal const float LipMetres = 4f, LipHalfWidth = 2.5f, LipBehind = 2f, LipFront = 1.5f, LipThickening = 1.2f, LipReach = 2f;
+
+    private static float LipUnder(float outward) => LipFront + ((LipMetres - outward) * LipThickening);
+
+    /// <summary>Where a body stands on a cliff mouth's lip, facing in (#11386): its feet, a metre short of its front; null with no lip.</summary>
+    internal Vector3? LipStand => hasLip ? lipMouth + (new Vector3(-forwardX, 0f, -forwardZ) * (LipMetres - 1f)) : null;
+
+    /// <summary>
+    /// How far outside a cliff mouth's lip a world point is, in metres (positive in the open, negative in its rock); positive
+    /// infinity with no lip. A box's distance, as a chunk's densities want it near the surface.
+    /// </summary>
+    internal float LipOpen(Vector3 point)
+    {
+        if (!hasLip) return float.PositiveInfinity;
+        Vector3 d = point - lipMouth;
+        float outward = (d.X * -forwardX) + (d.Z * -forwardZ), across = MathF.Abs((d.X * -forwardZ) + (d.Z * forwardX));
+        return MathF.Max(MathF.Max(MathF.Max(d.Y, outward - LipMetres), MathF.Max(-LipBehind - outward, across - LipHalfWidth)),
+            -LipUnder(outward) - d.Y);
     }
 
     internal IReadOnlyList<Vector3> Path => path;
@@ -584,7 +640,7 @@ internal sealed class CaveUnderground
         }
 
         Vector3 centre = new(voxel.X + 0.5f, voxel.Y + 0.5f, voxel.Z + 0.5f);
-        float open = float.NegativeInfinity;
+        float open = float.NegativeInfinity, lips = float.PositiveInfinity;
         bool reached = false;
         ushort material = generated;
         // The overworld's own open distance (positive in air over the ground), and its rock below.
@@ -627,6 +683,13 @@ internal sealed class CaveUnderground
                 open = MathF.Max(open, tendril);
                 reached = true;
             }
+
+            float lip = cave.LipOpen(centre);
+            if (lip < CaveTendril.LipReach)
+            {
+                lips = MathF.Min(lips, lip);
+                reached = true;
+            }
         }
 
         if (!reached)
@@ -634,8 +697,9 @@ internal sealed class CaveUnderground
             return null;
         }
 
-        // The tendrils' air joins whatever else is open; in their rock the nearer surface wins.
-        float combined = MathF.Max(distance, open);
+        // The tendrils' air joins whatever else is open; in their rock the nearer surface wins. A cliff mouth's lip is rock
+        // over all of it (#11386).
+        float combined = MathF.Min(MathF.Max(distance, open), lips);
         if (combined > 0f)
         {
             return (TerrainConstants.EmptyMaterial, Math.Max(combined, MinimumMagnitude));

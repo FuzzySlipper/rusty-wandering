@@ -186,9 +186,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// spoil into a ramp up to its portal's threshold beside its two cut steps, both drawn as slopes rather than as metre
     /// steps (#11385);
     /// version 83 draws a tendril's carved faces in the cave's own rock where it runs through the ground's soil, so a spring's
-    /// grotto or a mouth cut into a meadow's slope shows limestone inside, not the meadow's turf and earth (#11388).
+    /// grotto or a mouth cut into a meadow's slope shows limestone inside, not the meadow's turf and earth (#11388);
+    /// version 84 gives a cliff mouth a lip: a level shelf of rock out from the mouth at its tendril's floor, thickening into the
+    /// wall below, so a body stood outside it has room to stand and walks in (#11386).
     /// </summary>
-    internal const uint CurrentVersion = 83;
+    internal const uint CurrentVersion = 84;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

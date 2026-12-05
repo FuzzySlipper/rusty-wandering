@@ -156,7 +156,9 @@ internal static class PlannedCaves
             path[n] = straight + new Vector3(nz * aside, 0f, nx * aside);
         }
 
-        return new CaveTendril(path, -nx, -nz, salt, scale);
+        // A mouth in a cliff has a lip of rock under its opening (#11386): the wall falls away under it, and a body stands there.
+        Vector3? lip = mouth.Kind == UndergroundMouthKind.Cliff ? new Vector3((float)mouth.WorldX, 0f, (float)mouth.WorldZ) : null;
+        return new CaveTendril(path, -nx, -nz, salt, scale, lip);
     }
 
     /// <summary>

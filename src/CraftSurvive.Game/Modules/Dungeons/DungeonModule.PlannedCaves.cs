@@ -280,6 +280,14 @@ internal sealed partial class DungeonModule
             (int nx, int nz) = PlannedCaves.Outward(mouth.Face);
             Vector3 outside = new((float)mouth.WorldX + (nx * OutsideMouthMetres), 0f, (float)mouth.WorldZ + (nz * OutsideMouthMetres));
             float standY = (float)terrain.GroundAt(outside.X, outside.Z);
+            // Under a cliff mouth the wall falls away: the player stands on its lip (#11386).
+            Vector3 mouthAt = new((float)mouth.WorldX, (float)mouth.WorldY + PlannedCaves.StartAboveGround, (float)mouth.WorldZ);
+            if (held.Boxes[mouth.BoxIndex].Tendrils.FirstOrDefault(t => Vector3.Distance(t.Path[0], mouthAt) < 12f)?.LipStand is Vector3 lip)
+            {
+                outside = lip with { Y = 0f };
+                standY = lip.Y;
+            }
+
             if (player.Teleport(outside.X, standY + PlayerStandAbove, outside.Z) is null)
             {
                 return "refused: no standing room outside the mouth";
