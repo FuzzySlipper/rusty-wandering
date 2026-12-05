@@ -1,0 +1,65 @@
+{
+ "key": "garden-plots",
+ "role": "garden",
+ "size": [
+  1,
+  1
+ ],
+ "edges": {
+  "north": "open",
+  "east": "street",
+  "south": "open",
+  "west": "open"
+ },
+ "ground": [
+  "RRRRRRRRRRRRRRRR",
+  "RGGGGRGGGGGGGGGG",
+  "RGGGGRGGGGGGGGGG",
+  "RGGGGRGGGGGGGGGG",
+  "RGGGGRGGGGGGGGGG",
+  "RRRRRRRRRRRRRRRY",
+  "RGGGGRGGGYYYYYYY",
+  "RGGGGRGGGSSSSSSS",
+  "RGGGGRGGGSSSSSSS",
+  "RGGGGRGGGYYYYYYY",
+  "RGGGGRGGGYYYYYYY",
+  "RGGGGRGGGGGGGGGG",
+  "RGGGGRGGGGGGGGGG",
+  "RGGGGRGGGGGGGGGG",
+  "RGGGGRGGGGGGGGGG",
+  "RRRRRRRRRRRRRRRR"
+ ],
+ "pieces": [
+  {
+   "piece": "market-canopy",
+   "at": [
+    22,
+    12
+   ],
+   "yaw": 0
+  },
+  {
+   "piece": "barrel",
+   "at": [
+    20,
+    20
+   ]
+  },
+  {
+   "piece": "barrel",
+   "at": [
+    21,
+    20.5
+   ]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [
+    27,
+    13
+   ]
+  }
+ ]
+}

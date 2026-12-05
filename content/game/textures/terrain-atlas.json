@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "image": "terrain-atlas.png",
-  "contentHash": "sha256:00fe5caa6c2d94d6afe0ff1f0eaa69a2dd7fc6fe258c3274ad678988910894d1",
+  "contentHash": "sha256:96e089d3db5997f25d0ea3e285e93facafb6659770837b79e8e66858ab6aa13d",
   "extent": [
     256,
     512
@@ -310,6 +310,16 @@
       "face": "base",
       "contentMin": [
         64,
+        448
+      ],
+      "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"
+    },
+    {
+      "id": "paving",
+      "block": "paving",
+      "face": "base",
+      "contentMin": [
+        128,
         448
       ],
       "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"

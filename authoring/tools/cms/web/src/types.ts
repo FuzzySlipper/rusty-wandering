@@ -165,9 +165,10 @@ export interface GoldenTown {
   arrivalX: number;
   arrivalZ: number;
   recipe: string;
-  layout: string;
+  plan: string;
+  /** The plan's blocks, rows across the town, each cell from land to water (#11403). */
+  blocks: string;
   palette: string;
-  landmark: string;
   reach: number;
   reachFlow: number;
   score: number;

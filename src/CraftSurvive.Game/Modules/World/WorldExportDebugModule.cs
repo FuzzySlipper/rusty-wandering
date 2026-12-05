@@ -46,7 +46,7 @@ public sealed class WorldExportDebugModule : IDebugCommandModule
         (double arrivalX, double arrivalZ) = town.Arrival;
         Settlement settlement = town.Settlement;
         return new(town.Key, town.Name, settlement.Kind, settlement.Reason, town.Frame.X, town.Frame.Z, town.Frame.Y,
-            town.Frame.FacingX, town.Frame.FacingZ, arrivalX, arrivalZ, town.Recipe, town.Layout.Key, town.Palette, town.Landmark,
+            town.Frame.FacingX, town.Frame.FacingZ, arrivalX, arrivalZ, town.Recipe, town.Plan.Source, town.Plan.Describe, town.Palette,
             settlement.Reach, settlement.Score, settlement.Shelter, settlement.Flat, town.ServiceNames,
             town.Keepers.ToDictionary(pair => pair.Key, pair => pair.Value.Name));
     }

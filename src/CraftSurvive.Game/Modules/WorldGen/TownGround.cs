@@ -32,6 +32,12 @@ internal sealed record TownGrid(int Columns, int Rows, double AcrossMin, double[
     public override int GetHashCode() => HashCode.Combine(Columns, Rows, AcrossMin, Fit, Levels.Length > 0 ? Levels[0] : 0);
 }
 
+/// <summary>
+/// What the ground of one 2 m tile of a town's grid is laid with (#11403): trodden yard earth, a street's paving, grass, or the
+/// natural ground as the country around it has it. A town's plan lays them from its blocks' ground tiles.
+/// </summary>
+internal enum TownSurface : byte { Yard, Paving, Grass, Natural }
+
 /// <summary>Where two neighbouring blocks of a town meet at different levels (#11402): the line between them, in the town's frame, and the
 /// two levels. <see cref="Along"/> says whether the line runs along the frame (between two rows) or across it (between two columns).</summary>
 internal readonly record struct TownStep(double FromAlong, double FromAcross, double ToAlong, double ToAcross, bool Along, double High, double Low,
@@ -73,18 +79,36 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
     /// <summary>How far apart the ground under a block is sampled for its level (m): eight samples a side.</summary>
     internal const double LevelSampleMetres = 4;
 
+    /// <summary>The grid; until levelled, the size drawn for the town (<see cref="Sized"/>), every block at the seat's height.</summary>
+    internal TownGrid Grid { get; init; } = Unlevelled(LeastBlocks, LeastBlocks, Height);
+
+    /// <summary>A river town's grid is two or three blocks toward the water and two or three across, drawn from its key (#11403).</summary>
+    internal const int LeastBlocks = 2, MostBlocks = 3;
+
+    /// <summary>The port's grid: three blocks toward the water, four across, the size of its hand-laid plan (#11403).</summary>
+    internal const int PortColumns = 3, PortRows = 4;
+
+    private const ulong HashBasis = 0xCBF29CE484222325UL, HashPrime = 0x100000001B3UL;
+
     /// <summary>
-    /// The grid; until levelled, a stand-in size for the kind of town (#11403 draws it from the town's key), every block at the
-    /// seat's height.
+    /// A town's grid size before its ground is levelled (#11403): the port's fixed, a river town's drawn from its key, so the same
+    /// town is always the same size.
     /// </summary>
-    internal TownGrid Grid { get; init; } = Unlevelled(StandInColumns, StandInRows, Height);
+    internal static (int Columns, int Rows) Sized(SettlementKind kind, string key)
+    {
+        if (kind == SettlementKind.Port) return (PortColumns, PortRows);
+        ulong hash = HashBasis;
+        foreach (char c in "town-size/" + key) hash = (hash ^ c) * HashPrime;
+        int span = MostBlocks - LeastBlocks + 1;
+        return (LeastBlocks + (int)(hash % (ulong)span), LeastBlocks + (int)(hash / (ulong)span % (ulong)span));
+    }
 
-    /// <summary>The stand-in grid until a town's plan draws one (#11403): two blocks toward the water, two across (a port three).</summary>
-    internal const int StandInColumns = 2, StandInRows = 2, StandInPortRows = 3;
-
-    /// <summary>A town's ground at its seat, on the stand-in grid for its kind until a plan draws one (#11403), every block at the seat's height.</summary>
-    internal static TownGround Stood(SettlementKind kind, double x, double z, double facingX, double facingZ, double height) =>
-        new(x, z, facingX, facingZ, height) { Grid = Unlevelled(StandInColumns, kind == SettlementKind.Port ? StandInPortRows : StandInRows, height) };
+    /// <summary>A town's ground at its seat, on the grid sized for it (<see cref="Sized"/>), every block at the seat's height.</summary>
+    internal static TownGround Stood(SettlementKind kind, string key, double x, double z, double facingX, double facingZ, double height)
+    {
+        (int columns, int rows) = Sized(kind, key);
+        return new(x, z, facingX, facingZ, height) { Grid = Unlevelled(columns, rows, height) };
+    }
 
     /// <summary>A grid every block of which stands at one level.</summary>
     internal static TownGrid Unlevelled(int columns, int rows, double level) =>
@@ -145,6 +169,30 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
         return land * (1 - Ease(0, ApronMetres, outside));
     }
 
+    /// <summary>A side of a ground tile (m): a block's ground is <see cref="BlockMetres"/> / this tiles a side.</summary>
+    internal const double SurfaceTileMetres = 2;
+
+    /// <summary>The ground tiles a block's side holds.</summary>
+    internal const int BlockTiles = (int)(BlockMetres / SurfaceTileMetres);
+
+    /// <summary>
+    /// What the grid's ground tiles are laid with (#11403), <c>[tileAlong * Rows * BlockTiles + tileAcross]</c> from the grid's
+    /// landward, first-row corner; none where no plan laid them, and the whole grid is yard.
+    /// </summary>
+    internal TownSurface[]? Surfaces { get; init; }
+
+    /// <summary>What the ground at a point is laid with, if it is on the grid.</summary>
+    internal TownSurface? SurfaceAt(double x, double z)
+    {
+        (double along, double across) = Local(x, z);
+        if (Block(along, across) is null) return null;
+        if (Surfaces is not TownSurface[] surfaces) return TownSurface.Yard;
+        int across0 = Grid.Rows * BlockTiles;
+        int tileAlong = Math.Clamp((int)((along - Landward) / SurfaceTileMetres), 0, (Grid.Columns * BlockTiles) - 1);
+        int tileAcross = Math.Clamp((int)((across - Grid.AcrossMin) / SurfaceTileMetres), 0, across0 - 1);
+        return surfaces[(tileAlong * across0) + tileAcross];
+    }
+
     /// <summary>Whether a point is on the town's yard: on its grid, the land side of the waterfront.</summary>
     internal bool InYard(double x, double z)
     {
@@ -202,14 +250,11 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
     /// Levels a town's grid on its ground (#11402): each block the mean of the natural ground under it, rounded to whole metres and
     /// at least <see cref="LeastOverWaterMetres"/> over the town's water; then a block more than <see cref="StepMetres"/> over a
     /// neighbour is lowered until none is. A grid whose blocks would span more than <see cref="SteepMetres"/> drops its steepest
-    /// outer row (the landward column, or a row at either side), down to one column of two blocks; a site still that steep is
-    /// <see cref="TownFit.Steep"/>.
+    /// outer row (the landward column, or a row at either side), down to two columns of two blocks. Two columns it keeps, a land
+    /// column for the town's services (#11403): at two columns only the waterfront's blocks are held to that span, as a grid of
+    /// that one column was before, and the landward blocks are cut down into the slope to a step over their neighbours. A site whose
+    /// waterfront is that steep even across two rows is <see cref="TownFit.Steep"/>.
     /// </summary>
-    /// <para>
-    /// The waterfront column's blocks share one level, the mean of the ground under them all (R11402-2): the composed town stands
-    /// across them, a building or its keeper either side of the line between two rows, until town plans (#11403) stand each block's
-    /// own pieces on it. A step is then only ever between the landward column and the waterfront, or between landward blocks.
-    /// </para>
     internal static TownGround Levelled(TownGround ground, Func<double, double, double> natural, double waterSurface)
     {
         double floor = Math.Ceiling(waterSurface + LeastOverWaterMetres);
@@ -222,18 +267,18 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
             means[(column * rows) + row] = MeanUnder(ground, drawn, column, row, natural);
 
         bool dropped = false;
-        while (Spread(columns, rows, first) > SteepMetres)
+        while (Excess(columns, rows, first) > SteepMetres)
         {
             // The landward column, the first row or the last: whichever leaves the least spread; the landward first on a tie.
             List<(int Columns, int Rows, int First, int Order)> options = [];
-            if (columns > 1) options.Add((columns - 1, rows, first, 0));
+            if (columns > LeastBlocks) options.Add((columns - 1, rows, first, 0));
             if (rows > 2) { options.Add((columns, rows - 1, first + 1, 1)); options.Add((columns, rows - 1, first, 2)); }
             if (options.Count == 0)
             {
                 return ground with { Grid = drawn with { Fit = TownFit.Steep, Levels = Window(drawn.Columns, drawn.Rows, 0) } };
             }
 
-            (columns, rows, first, _) = options.OrderBy(o => Spread(o.Columns, o.Rows, o.First)).ThenBy(o => o.Order).First();
+            (columns, rows, first, _) = options.OrderBy(o => Excess(o.Columns, o.Rows, o.First)).ThenBy(o => o.Order).First();
             dropped = true;
         }
 
@@ -247,12 +292,8 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
                 foreach (int j in (int[])[column + 1 < columns ? i + rows : -1, row + 1 < rows ? i + 1 : -1])
                 {
                     if (j < 0 || Math.Abs(levels[i] - levels[j]) <= StepMetres) continue;
-                    // Only ever down: the higher block comes down a metre, never below the floor every block already stands on; the
-                    // waterfront's blocks come down together, as they stand at one level.
-                    int higher = levels[i] > levels[j] ? i : j;
-                    if (higher / rows == columns - 1)
-                        for (int r = 0; r < rows; r++) levels[((columns - 1) * rows) + r] -= StepMetres;
-                    else levels[higher] -= StepMetres;
+                    // Only ever down: the higher block comes down a metre, never below the floor every block already stands on.
+                    levels[levels[i] > levels[j] ? i : j] -= StepMetres;
                     lowered = true;
                 }
             }
@@ -262,26 +303,34 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
         return ground with { Grid = levelled };
 
         // The drawn grid's landward columns are the ones dropped, so a kept column keeps its index from the water side. Each kept
-        // block stands on its own ground's mean; joined, the waterfront's stand on the mean of all of theirs.
-        double[] Window(int keptColumns, int keptRows, int firstRow, bool joined = true)
+        // block stands on its own ground's mean, its town's pieces standing on their own block since #11403.
+        double[] Window(int keptColumns, int keptRows, int firstRow)
         {
             double[] kept = new double[keptColumns * keptRows];
             int skip = drawn.Columns - keptColumns;
-            double Mean(int column, int row) => means[((column + skip) * drawn.Rows) + row + firstRow];
-            double Rounded(double mean) => Math.Max(floor, Math.Round(mean, MidpointRounding.AwayFromZero));
-            double waterfront = Rounded(Enumerable.Range(0, keptRows).Average(row => Mean(keptColumns - 1, row)));
             for (int column = 0; column < keptColumns; column++)
             for (int row = 0; row < keptRows; row++)
-                kept[(column * keptRows) + row] = joined && column == keptColumns - 1 ? waterfront : Rounded(Mean(column, row));
+                kept[(column * keptRows) + row] = Math.Max(floor, Math.Round(means[((column + skip) * drawn.Rows) + row + firstRow], MidpointRounding.AwayFromZero));
             return kept;
         }
 
-        // How steep a grid's ground is: its blocks' own levels apart, before the waterfront's are joined.
+        // How steep a grid's ground is: its blocks' own levels apart.
         double Spread(int keptColumns, int keptRows, int firstRow)
         {
-            double[] kept = Window(keptColumns, keptRows, firstRow, joined: false);
+            double[] kept = Window(keptColumns, keptRows, firstRow);
             return kept.Max() - kept.Min();
         }
+
+        // How steep a grid's waterfront is: its blocks' own levels apart.
+        double Waterside(int keptColumns, int keptRows, int firstRow)
+        {
+            ArraySegment<double> levels = new(Window(keptColumns, keptRows, firstRow), (keptColumns - 1) * keptRows, keptRows);
+            return levels.Max() - levels.Min();
+        }
+
+        // What a grid must shed: all its spread while it has a column to drop, then its waterfront's.
+        double Excess(int keptColumns, int keptRows, int firstRow) =>
+            keptColumns > LeastBlocks ? Spread(keptColumns, keptRows, firstRow) : Waterside(keptColumns, keptRows, firstRow);
     }
 
     /// <summary>The mean of the natural ground under one block of a grid, sampled at the centres of a 4 m lattice over it.</summary>
@@ -301,7 +350,7 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
     }
 
     /// <summary>How far a point of the frame lies outside the grid on its land side (m); 0 on it or past its water edge.</summary>
-    private double Outside(double along, double across)
+    internal double Outside(double along, double across)
     {
         double landward = Math.Max(Landward - along, 0);
         double side = Math.Max(Math.Max(Grid.AcrossMin - across, across - AcrossMax), 0);

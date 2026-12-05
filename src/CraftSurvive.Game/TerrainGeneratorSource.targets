@@ -15,6 +15,11 @@
     <TerrainGeneratorSource Include="Modules/Terrain/TerrainConfiguration.cs" />
     <TerrainGeneratorSource Include="Modules/Terrain/TerrainOverlayState.cs" />
     <TerrainGeneratorSource Include="Modules/Terrain/VoxelAddress.cs" />
+    <!-- A town's plan lays its ground tiles into the terrain (#11403): the planner, the blocks and the hand-laid plans. -->
+    <TerrainGeneratorSource Include="Modules/Towns/TownPlans.cs" />
+    <TerrainGeneratorSource Include="Modules/Towns/TownBlocks.cs" />
+    <TerrainGeneratorSource Include="../../content/game/towns/blocks/*.json" />
+    <TerrainGeneratorSource Include="../../content/game/towns/plans/*.json" />
   </ItemGroup>
 
   <UsingTask TaskName="StampTerrainGeneratorSource" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">

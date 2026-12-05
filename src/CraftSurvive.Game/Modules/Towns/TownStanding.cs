@@ -5,10 +5,10 @@ using CraftSurvive.Game.Modules.WorldGen;
 namespace CraftSurvive.Game.Modules.Towns;
 
 /// <summary>
-/// A kit piece as its town stands it in the world (#11402): its origin (world metres) and turn. <see cref="Layout"/> is the layout's
-/// piece it stands for, none for the landmark and the retaining edges.
+/// A kit piece as its town stands it in the world (#11402): its origin (world metres) and turn. <see cref="Placed"/> is the plan's
+/// piece it stands for, none for the retaining edges.
 /// </summary>
-internal sealed record StoodPiece(KitPiece Kit, LayoutPiece? Layout, (double X, double Y, double Z) Origin, Quaternion Turn)
+internal sealed record StoodPiece(KitPiece Kit, TownPiece? Placed, (double X, double Y, double Z) Origin, Quaternion Turn)
 {
     /// <summary>A point of the piece's own frame in the world.</summary>
     internal (double X, double Y, double Z) At(Vector3 local)
@@ -38,15 +38,14 @@ internal static class TownStanding
         return groundAt(x, z) - grid.Level(grid.Columns - 1, row);
     }
 
-    /// <summary>The layout's pieces as the town stands them, then its landmark, each on the level of the block under it.</summary>
+    /// <summary>The plan's pieces as the town stands them, each on the level of the block under it.</summary>
     internal static IReadOnlyList<StoodPiece> Pieces(TownSite site, IReadOnlyDictionary<string, KitPiece> kit, double drawn)
     {
         TownFrame at = site.Frame;
         TownGround ground = site.Settlement.Ground;
         List<StoodPiece> pieces = [];
-        foreach (LayoutPiece piece in site.Pieces)
-            pieces.Add(new(kit[piece.Piece], piece, World(piece.At), piece.Pier ? at.TurnAlong(piece.Yaw) : at.Turn(piece.Yaw)));
-        pieces.Add(new(kit[site.Landmark], null, World(site.Layout.Landmark.At), at.Turn(site.Layout.Landmark.Yaw)));
+        foreach (TownPiece piece in site.Pieces)
+            pieces.Add(new(kit[piece.Piece], piece, World(piece.At), at.Turn(piece.Yaw)));
         return pieces;
 
         (double X, double Y, double Z) World(Vector3 local)
@@ -56,18 +55,15 @@ internal static class TownStanding
         }
     }
 
-    /// <summary>
-    /// The retaining edges between blocks at different levels, in the ground's own frame: a mirrored layout does not mirror its grid.
-    /// </summary>
+    /// <summary>The retaining edges between blocks at different levels.</summary>
     internal static IReadOnlyList<StoodPiece> Edges(TownSite site, IReadOnlyDictionary<string, KitPiece> kit, double drawn)
     {
         TownGround ground = site.Settlement.Ground;
-        TownFrame plain = site.Frame with { Mirrored = false };
         List<StoodPiece> edges = [];
         foreach (TownEdgePiece edge in TownEdges.For(ground))
         {
             (double x, double z) = ground.World(edge.Along, edge.Across);
-            edges.Add(new(kit[edge.Piece], null, (x, edge.Level + drawn, z), plain.Turn(edge.Yaw)));
+            edges.Add(new(kit[edge.Piece], null, (x, edge.Level + drawn, z), site.Frame.Turn(edge.Yaw)));
         }
 
         return edges;
@@ -102,7 +98,7 @@ internal static class TownStanding
                 }
             }
 
-            if (piece.Layout?.Service is not string service) continue;
+            if (piece.Placed?.Service is not string service) continue;
             if (piece.Kit.Entrance is Vector3 entrance) OnGround($"{service}'s door", piece.At(entrance with { Y = 0 }));
             if (piece.Kit.Keeper is Vector3 keeper) OnGround($"{service}'s keeper", piece.At(keeper));
         }

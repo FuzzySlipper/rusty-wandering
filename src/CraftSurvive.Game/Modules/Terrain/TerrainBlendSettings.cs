@@ -31,7 +31,7 @@ internal readonly record struct TerrainBlendSettings(uint TransitionCells, float
 /// <summary>Physical ground identities stay distinct; Engine interpolates their visual layers (four a chunk at most).</summary>
 internal static class TerrainLayers
 {
-    internal static readonly string[] Names = ["sage-ground", "ochre-rock", "dune-sand", "frost-stone", "dry-meadow", "burnt-ground", "bedded-rock"];
+    internal static readonly string[] Names = ["sage-ground", "ochre-rock", "dune-sand", "frost-stone", "dry-meadow", "burnt-ground", "bedded-rock", "paving"];
 
     /// <summary>
     /// Every layer the walking session blends, in order (#10889): the overworld's ground, then the cave's blended
@@ -62,6 +62,8 @@ internal static class TerrainLayers
         BlockId.BurntGround => 5,
         // A canyon's walls (#11288): both bedded rocks draw the one calm map; their materials band it as each rock's beds.
         BlockId.BeddedSandstone or BlockId.BeddedLimestone => 6,
+        // A town's streets (#11403): the last free layer of the sixteen.
+        BlockId.Paving => 7,
         _ => -1,
     };
 

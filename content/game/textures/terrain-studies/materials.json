@@ -56,6 +56,15 @@
     "triplanarSharpness": 4
   },
   {
+    "id": "paving",
+    "path": "towns/kit/textures/masonry.png",
+    "width": 1024,
+    "height": 1024,
+    "sha256": "615ed09c33e73670248294f207552c35d84da65da8390b531cebf5bcdd4376f8",
+    "metresPerTile": 3.4,
+    "triplanarSharpness": 4
+  },
+  {
     "id": "sage-ground",
     "width": 512,
     "height": 512,

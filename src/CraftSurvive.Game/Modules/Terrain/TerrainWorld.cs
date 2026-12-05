@@ -45,7 +45,7 @@ internal sealed class TerrainWorld : IDisposable
     private bool started;
 
     internal TerrainWorld(IEngineContext engine, ProductContent content, TerrainConfiguration configuration,
-        WorldFrame frame, ProductStore store, ProductUiPublisher ui, WorldMap? map = null)
+        WorldFrame frame, ProductStore store, ProductUiPublisher ui, WorldMap? map = null, Func<Settlement, TownSurface[]?>? townSurfaces = null)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(content);
@@ -55,12 +55,12 @@ internal sealed class TerrainWorld : IDisposable
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
         frame.Rebased += OnRebased;
         map ??= WorldMapGenerator.Generate(configuration);
-        recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, map);
+        recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, map, townSurfaces);
 
         // The fingerprint comes from a fresh recipe, so nothing the live one memoises can hide a
         // change in the generator or in the Engine's keyed draws underneath it.
         GenerationFingerprint = TerrainGenerationFingerprint.Compute(
-            configuration.CreateRecipe(EngineTerrainDraws.Shared, map),
+            configuration.CreateRecipe(EngineTerrainDraws.Shared, map, townSurfaces),
             TerrainGenerationFingerprint.Startup);
         CacheIdentity = TerrainGenerationFingerprint.CacheIdentity(GenerationFingerprint, TerrainGeneratorSource.Stamp);
         chunkCache = new TerrainChunkCache(engine, recipe.Contract, CacheIdentity);

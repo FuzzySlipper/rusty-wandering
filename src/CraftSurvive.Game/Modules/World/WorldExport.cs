@@ -275,9 +275,9 @@ internal sealed class WorldExport
                 writer.WriteNumber("arrivalX", Math.Round(town.ArrivalX, 1));
                 writer.WriteNumber("arrivalZ", Math.Round(town.ArrivalZ, 1));
                 writer.WriteString("recipe", town.Recipe);
-                writer.WriteString("layout", town.Layout);
+                writer.WriteString("plan", town.Plan);
+                writer.WriteString("blocks", town.Blocks);
                 writer.WriteString("palette", town.Palette);
-                writer.WriteString("landmark", town.Landmark);
                 writer.WriteNumber("reach", town.Reach);
                 writer.WriteNumber("reachFlow", drainage is not null && town.Reach >= 0 && town.Reach < drainage.Network.Reaches.Count
                     ? Math.Round(drainage.Network.Reaches[town.Reach].Flow, 1) : 0);
@@ -714,5 +714,5 @@ internal sealed class WorldExport
 
 /// <summary>A town as the game builds it, for the export: its settlement's choice and its town's reproducible identity.</summary>
 internal sealed record ExportedTown(string Key, string Name, SettlementKind Kind, SettlementReason Reason, double X, double Z, double Ground,
-    double FacingX, double FacingZ, double ArrivalX, double ArrivalZ, string Recipe, string Layout, string Palette, string Landmark,
+    double FacingX, double FacingZ, double ArrivalX, double ArrivalZ, string Recipe, string Plan, string Blocks, string Palette,
     int Reach, double Score, double Shelter, double Flat, IReadOnlyDictionary<string, string> Services, IReadOnlyDictionary<string, string> Keepers);

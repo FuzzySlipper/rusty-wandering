@@ -169,6 +169,12 @@ internal static class BlockRegistry
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
             Climbable: true),
+
+        // A town's streets (#11403): laid by its plan, drawn in the kit's masonry as terrain.
+        new(BlockId.Paving, "paving", "paving", null, BlockTransparency.Opaque,
+            Solid: true, Collidable: true, Occludes: true, Replaceable: false,
+            BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
+            Climbable: true),
     ];
 
     /// <summary>Every block, air first, in definition order (by and large slot order; burnt ground sits with the ground blocks).</summary>

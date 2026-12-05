@@ -39,7 +39,12 @@ internal sealed class TerrainRecipe : ITerrainColumns
     private readonly PoiPlacement pois;
     private readonly CrossingPlacement crossings;
 
-    internal TerrainRecipe(TerrainConfiguration configuration, ITerrainDraws draws, WorldMap? map = null)
+    /// <param name="townSurfaces">
+    /// What each town's plan lays on its grid's ground tiles (#11403), from the product's block library; without it every grid is
+    /// yard.
+    /// </param>
+    internal TerrainRecipe(TerrainConfiguration configuration, ITerrainDraws draws, WorldMap? map = null,
+        Func<Settlement, TownSurface[]?>? townSurfaces = null)
     {
         this.configuration = configuration.Validate();
         Forest = new Forest(FloraCatalog.Shared, configuration.Seed);
@@ -49,7 +54,9 @@ internal sealed class TerrainRecipe : ITerrainColumns
         radius = configuration.Size / 2;
         regions = Map.Scale.Continental ? MapRegions.For(Map) : null;
         design = ContinentDesign.For(configuration.Size);
-        towns = new(() => [.. Settlements.For(Map).Select(settlement => settlement.Ground)], LazyThreadSafetyMode.ExecutionAndPublication);
+        towns = new(() => [.. Settlements.For(Map).Select(settlement =>
+            townSurfaces?.Invoke(settlement) is TownSurface[] surfaces ? settlement.Ground with { Surfaces = surfaces } : settlement.Ground)],
+            LazyThreadSafetyMode.ExecutionAndPublication);
         settlementSeats = new(() =>
         {
             List<(double X, double Z)> seats = [];
@@ -696,8 +703,10 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
         long slope = column.Slope;
         MapSample geography = column.Geography;
-        // A town's yard (#9895) is trodden earth: the meadow's ground, where no grass, flowers or stones grow.
-        if (InTownYard(address.X, address.Z)) return TerrainConstants.DirtMaterial;
+        // A town's ground (#9895, #11403): its streets paved, its yards trodden earth (the meadow's ground, where no grass, flowers
+        // or stones grow), its grass the country's topsoil, each over earth; a tile its plan leaves natural is the country's own.
+        if (TownTop(address.X, address.Z, geography) is BlockId town)
+            return address.Y == top ? (ushort)town : TerrainConstants.DirtMaterial;
         // A ruin canyon's wall (#11248): the buried city's old ground as a band of pale masonry, the burial fill above it in bands.
         if (geography.RuinLayer > 0) return RuinWallMaterial(geography.RuinLayer);
         // A canyon's wall (#11288): bedded rock, its ledges' tops dust and a few plants over the rock.
@@ -1131,6 +1140,28 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// <summary>Whether a column is a town's yard: trodden earth where nothing grows. Safe on workers (the towns are built once).</summary>
     internal bool InTownYard(long x, long z) => Towns.Any(town => town.InYard(x, z));
 
+    /// <summary>Where a column's middle is, from its corner (m).</summary>
+    private const double ColumnMiddle = .5;
+
+    /// <summary>
+    /// The top block a town's plan lays at a column (#11403): paving on a street, earth on a yard, the country's topsoil on grass;
+    /// none off every grid or where the plan leaves the ground natural.
+    /// </summary>
+    /// <remarks>A column takes the tile under its middle: a turned town's tile edges cross its corners.</remarks>
+    internal BlockId? TownTop(long x, long z, MapSample geography)
+    {
+        foreach (TownGround town in Towns)
+            if (town.SurfaceAt(x + ColumnMiddle, z + ColumnMiddle) is TownSurface surface)
+                return surface switch
+                {
+                    TownSurface.Paving => BlockId.Paving,
+                    TownSurface.Yard => BlockId.Dirt,
+                    TownSurface.Grass => Topsoil(x, z, geography),
+                    _ => null,
+                };
+        return null;
+    }
+
     private long CardinalSlope(long x, long z, long top)
     {
         long west = Math.Abs(top - TerrainSurface(x - 1, z));
@@ -1326,7 +1357,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
         if (InTown(trunkX, trunkZ))
         {
-            // A town's own layout says what grows on its pad.
+            // A town grows no wild trees on its pad: its plan says what stands there.
             return null;
         }
 
@@ -1390,11 +1421,10 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// </summary>
     private bool TreeGround(VoxelAddress top, TerrainColumn column)
     {
-        if (top.Y <= column.WaterTop || column.Slope > GenerationConstants.TopsoilSlopeMaximum) return false;
+        if (top.Y <= column.WaterTop || column.Slope > GenerationConstants.TopsoilSlopeMaximum || InTownYard(top.X, top.Z)) return false;
         ushort material = NaturalMaterialAt(top, column);
-        return material is TerrainConstants.GrassMaterial or TerrainConstants.StoneMaterial
-            || (BlockId)material is BlockId.Sand or BlockId.Snow or BlockId.DryGrass
-            || (material == TerrainConstants.DirtMaterial && !InTownYard(top.X, top.Z));
+        return material is TerrainConstants.GrassMaterial or TerrainConstants.StoneMaterial or TerrainConstants.DirtMaterial
+            || (BlockId)material is BlockId.Sand or BlockId.Snow or BlockId.DryGrass;
     }
 
     /// <summary>

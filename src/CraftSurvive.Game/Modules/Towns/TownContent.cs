@@ -20,27 +20,10 @@ internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] M
 internal sealed record TownView(Vector3 Eye, Vector3 Focus, double FieldOfView);
 
 /// <summary>
-/// A piece placed in a layout; a service piece is a destination the traveller can enter. A pier reaches out over the water along
-/// its +X and is fitted to the measured shore when its town stands (#10004).
+/// A piece as a town's plan places it, in the town's frame (#11403); a service piece is a destination the traveller can enter, with its
+/// close view. A pier reaches out over the water along its +X and is fitted to the measured shore when its town stands (#10004).
 /// </summary>
-internal sealed record LayoutPiece(string Piece, Vector3 At, float Yaw, string? Service, TownView? Close, bool Pier = false);
-
-/// <summary>A layout's landmark slot and the pieces a town may stand there.</summary>
-internal sealed record LandmarkSlot(Vector3 At, float Yaw, string[] Choices);
-
-/// <summary>A paved way: its centre line in the town's frame (x, z) and its width.</summary>
-internal sealed record TownPath(Vector2[] Points, float Width);
-
-/// <summary>Props scattered near some anchors: how many, how far about each, and their size range.</summary>
-internal sealed record ScatterRule(string Prop, int Count, Vector2[] Around, Vector2 Spread, Vector2 Scale);
-
-/// <summary>
-/// An authored arrangement in a town's frame (<see cref="TownGround"/>: +X toward the water, the
-/// arrival view on +Z), for the kinds of settlement it suits. The traveller stands at its arrival
-/// point (x, z) on land; the composed camera's eye may stand out over the water.
-/// </summary>
-internal sealed record TownLayout(string Key, SettlementKind[] For, TownView View, Vector2 Arrival, LayoutPiece[] Pieces, LandmarkSlot Landmark,
-    Vector2[] Paving, TownPath Path, ScatterRule[] Scatter);
+internal sealed record TownPiece(string Piece, Vector3 At, float Yaw, string? Service, TownView? Close, bool Pier = false);
 
 /// <summary>Text that holds under some conditions (all of its tags), or always when it names none.</summary>
 internal sealed record TownLine(string[] When, string Text);
@@ -72,12 +55,12 @@ internal sealed record TownPortrait(string Rig, string Rest, string Talk, float 
 internal sealed record TownFigure(string Rig, string Clip, float MetresPerUnit, uint PixelGrid, float PoseRate, Color[] Palette);
 
 /// <summary>
-/// The town content (#9895): the kit, the layouts, the services and their people, the timber
-/// palettes and the town blocks (#11401), all read from <c>content/game/towns</c>. A missing reference
+/// The town content (#9895): the kit, the services and their people, the timber palettes, the town blocks (#11401) and the
+/// hand-laid plans (#11403), all read from <c>content/game/towns</c>. A missing reference
 /// between them is an authoring error and fails the read; a block's geometry is held by its validator
 /// (<see cref="TownBlock.Problems"/>), which the Towns tests run over every block.
 /// </summary>
-internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, TownLayout[] Layouts,
+internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
     IReadOnlyDictionary<string, ServiceDefinition> Services, IReadOnlyDictionary<string, string> Outcomes, string Hint,
     IReadOnlyDictionary<string, TownPerson[]> People, IReadOnlyDictionary<string, IReadOnlyDictionary<string, Color>> Palettes)
 {
@@ -85,6 +68,15 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
 
     /// <summary>The town blocks by key (#11401).</summary>
     internal IReadOnlyDictionary<string, TownBlock> Blocks { get; init; } = new Dictionary<string, TownBlock>();
+
+    /// <summary>Every block's sound turns and flips by variant key (#11403): what town plans lay.</summary>
+    internal IReadOnlyDictionary<string, TownBlock> Variants { get; init; } = new Dictionary<string, TownBlock>();
+
+    /// <summary>The hand-laid town plans (#11403), the start port's among them.</summary>
+    internal IReadOnlyList<HandLaidPlan> HandLaid { get; init; } = [];
+
+    /// <summary>The plans laid so far, by town and grid (<see cref="TownPlanner.For"/>): read on the terrain's workers too.</summary>
+    internal System.Collections.Concurrent.ConcurrentDictionary<(string Key, SettlementKind Kind, TownGrid Grid), TownPlan?> Plans { get; } = new();
     private const string KitPath = Root + "kit.json", ServicesPath = Root + "services.json";
     private const string PeoplePath = Root + "people.json", PalettesPath = Root + "palettes.json";
     /// <summary>The largest block the Engine cuts a parts rig's screen-pixel grid into (rusty-engine #10716).</summary>
@@ -92,12 +84,10 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
     /// <summary>The most colours a parts rig's palette names (rusty-engine #10716).</summary>
     private const int MaximumPaletteColours = 256;
     private const int HexDigits = 16;
-    private static readonly string[] LayoutPaths = [Root + "layouts/port.json", Root + "layouts/landing.json"];
 
     internal static TownContent Read(ProductContent content)
     {
         Dictionary<string, KitPiece> kit = ReadKit(content);
-        TownLayout[] layouts = [.. LayoutPaths.Select(path => ReadLayout(content, path))];
         using JsonDocument services = JsonDocument.Parse(content.ReadText(ServicesPath));
         Dictionary<string, ServiceDefinition> definitions = services.RootElement.GetProperty("services").EnumerateObject()
             .ToDictionary(service => service.Name, service => ReadService(service.Name, service.Value));
@@ -113,31 +103,19 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
             .ToDictionary(palette => palette.Name, palette => (IReadOnlyDictionary<string, Color>)palette.Value.EnumerateObject()
                 .ToDictionary(tint => tint.Name, tint => Colour(tint.Value)));
 
-        TownContent read = new(kit, layouts, definitions, outcomes, hint, keepers, treatments) { Blocks = TownBlock.ReadAll(content) };
+        Dictionary<string, TownBlock> blocks = TownBlock.ReadAll(content);
+        TownContent read = new(kit, definitions, outcomes, hint, keepers, treatments)
+        {
+            Blocks = blocks,
+            Variants = TownPlanner.VariantsOf(blocks, kit, definitions.Keys),
+            HandLaid = HandLaidPlan.ReadAll(content),
+        };
         read.Check();
         return read;
     }
 
-    /// <summary>The layout a kind of settlement uses, or none when no layout suits it (the mountain hold).</summary>
-    internal TownLayout? LayoutFor(SettlementKind kind) => Layouts.FirstOrDefault(layout => layout.For.Contains(kind));
-
     private void Check()
     {
-        foreach (TownLayout layout in Layouts)
-        {
-            foreach (LayoutPiece piece in layout.Pieces)
-            {
-                if (!Kit.ContainsKey(piece.Piece)) throw new InvalidDataException($"Town layout '{layout.Key}' places unknown piece '{piece.Piece}'.");
-                if (piece.Service is string service && !Services.ContainsKey(service))
-                    throw new InvalidDataException($"Town layout '{layout.Key}' offers unknown service '{service}'.");
-                if (piece.Service is not null && Kit[piece.Piece].Entrance is null)
-                    throw new InvalidDataException($"Town layout '{layout.Key}' offers a service at '{piece.Piece}', which has no entrance.");
-            }
-
-            foreach (string landmark in layout.Landmark.Choices)
-                if (!Kit.ContainsKey(landmark)) throw new InvalidDataException($"Town layout '{layout.Key}' names unknown landmark '{landmark}'.");
-        }
-
         foreach (TownBlock block in Blocks.Values)
         {
             foreach (string piece in block.Buildings.SelectMany(building => building.Fill).Concat(block.Pieces.Select(piece => piece.Piece)))
@@ -192,27 +170,6 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
         });
     }
 
-    private static TownLayout ReadLayout(ProductContent content, string path)
-    {
-        using JsonDocument document = JsonDocument.Parse(content.ReadText(path));
-        JsonElement root = document.RootElement;
-        JsonElement landmark = root.GetProperty("landmark");
-        JsonElement trail = root.GetProperty("path");
-        return new(root.GetProperty("key").GetString()!,
-            [.. root.GetProperty("for").EnumerateArray().Select(kind => Enum.Parse<SettlementKind>(kind.GetString()!))],
-            View(root.GetProperty("view")), Point(root.GetProperty("arrival")),
-            [.. root.GetProperty("pieces").EnumerateArray().Select(piece => new LayoutPiece(piece.GetProperty("piece").GetString()!,
-                Vector(piece.GetProperty("at")), Number(piece, "yaw"), Optional(piece, "service"),
-                piece.TryGetProperty("close", out JsonElement close) ? View(close) : null,
-                piece.TryGetProperty("pier", out JsonElement pier) && pier.GetBoolean()))],
-            new(Vector(landmark.GetProperty("at")), Number(landmark, "yaw"), Strings(landmark.GetProperty("choices"))),
-            Points(root.GetProperty("paving")),
-            new(Points(trail.GetProperty("points")), trail.GetProperty("width").GetSingle()),
-            [.. root.GetProperty("scatter").EnumerateArray().Select(rule => new ScatterRule(rule.GetProperty("prop").GetString()!,
-                rule.GetProperty("count").GetInt32(), Points(rule.GetProperty("around")),
-                Point(rule.GetProperty("spread")), Point(rule.GetProperty("scale"))))]);
-    }
-
     private static ServiceDefinition ReadService(string key, JsonElement service) => new(key,
         service.GetProperty("names").EnumerateObject().ToDictionary(names => Enum.Parse<SettlementKind>(names.Name), names => Strings(names.Value)),
         service.GetProperty("summary").GetString()!, service.GetProperty("role").GetString()!, Lines(service.GetProperty("welcome")),
@@ -225,9 +182,6 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
 
     private static TownLine[] Lines(JsonElement lines) => [.. lines.EnumerateArray().Select(line => new TownLine(
         line.TryGetProperty("when", out JsonElement when) ? Strings(when) : [], line.GetProperty("text").GetString()!))];
-
-    private static TownView View(JsonElement view) =>
-        new(Vector(view.GetProperty("eye")), Vector(view.GetProperty("focus")), view.GetProperty("fieldOfView").GetDouble());
 
     /// <summary>A portrait is an object naming its rig, rest and talk clips, texel and frame <c>[x, y, side]</c>, or absent.</summary>
     private static TownPortrait? ReadPortrait(JsonElement person)
@@ -267,8 +221,6 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
     private static Vector3[] Vectors(JsonElement values) => [.. values.EnumerateArray().Select(Vector)];
 
     private static Vector2 Point(JsonElement value) => new(value[0].GetSingle(), value[1].GetSingle());
-
-    private static Vector2[] Points(JsonElement values) => [.. values.EnumerateArray().Select(Point)];
 
     private static Color Colour(JsonElement value) => new(value[0].GetSingle(), value[1].GetSingle(), value[2].GetSingle(), value[3].GetSingle());
 }

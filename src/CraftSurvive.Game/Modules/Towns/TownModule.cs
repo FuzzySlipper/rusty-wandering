@@ -308,7 +308,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     /// <summary>The composed pose: the wide view, eased toward a selected building's close view, nudged by the pointer.</summary>
     private CameraDescriptor Descriptor()
     {
-        TownView wide = site!.Layout.View;
+        TownView wide = site!.View;
         TownView view = lastClose is TownView close && closeness > 0 ? Blend(wide, close, closeness) : wide;
         Vector3 eye = Point(view.Eye), focus = Point(view.Focus);
         Vector3 forward = Vector3.Normalize(focus - eye), right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));

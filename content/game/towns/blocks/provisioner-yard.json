@@ -1,0 +1,91 @@
+{
+ "key": "provisioner-yard",
+ "role": "provisioner",
+ "size": [
+  1,
+  1
+ ],
+ "edges": {
+  "north": "open",
+  "east": "street",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "RRRRRRRRRRRRRRRR",
+  "RRRRRRRRRRRRRRRR",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "SSSSSSSSSSSSSSSS",
+  "SSSSSSSSSSSSSSSS",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "GGGGGYYSSYYYYYYY",
+  "GGGGGYYSSYYYYYYY",
+  "GGGGGYYSSYYYYYYY",
+  "GGGGGYYSSYYYYYYY",
+  "GGGGGYYSSYYYYYYY"
+ ],
+ "buildings": [
+  {
+   "slot": "provisioner",
+   "type": "service",
+   "at": [
+    16,
+    8.5
+   ],
+   "yaw": 0,
+   "footprint": [
+    10.5,
+    9.5
+   ],
+   "fill": [
+    "provisioner"
+   ],
+   "service": "provisioner"
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [
+    24,
+    11
+   ]
+  },
+  {
+   "piece": "barrel",
+   "at": [
+    25,
+    11.5
+   ]
+  },
+  {
+   "piece": "market-canopy",
+   "at": [
+    24,
+    24
+   ],
+   "yaw": 0
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [
+    5,
+    13
+   ]
+  },
+  {
+   "kind": "lamp",
+   "at": [
+    21,
+    19
+   ]
+  }
+ ]
+}

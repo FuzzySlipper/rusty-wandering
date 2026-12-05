@@ -77,4 +77,7 @@ internal enum BlockId : ushort
 
     /// <summary>Bedded limestone: pale cream, grey and buff beds.</summary>
     BeddedLimestone = 29,
+
+    /// <summary>A town's street paving (#11403): laid by a town's plan on its streets' ground tiles, in the kit's masonry.</summary>
+    Paving = 30,
 }

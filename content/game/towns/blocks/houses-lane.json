@@ -1,0 +1,91 @@
+{
+ "key": "houses-lane",
+ "role": "houses",
+ "size": [
+  1,
+  1
+ ],
+ "edges": {
+  "north": "street",
+  "east": "open",
+  "south": "street",
+  "west": "open"
+ },
+ "ground": [
+  "YYYYYYYSSYYYGGGG",
+  "YYYYYYYSSYYYGGGG",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "GGGGYYYSSYYYRRRR",
+  "GGGGYYYSSYYYRRRR"
+ ],
+ "buildings": [
+  {
+   "slot": "house-west",
+   "type": "house",
+   "at": [
+    7.5,
+    8
+   ],
+   "yaw": 90,
+   "footprint": [
+    9,
+    11.5
+   ],
+   "fill": [
+    "landing-house"
+   ]
+  },
+  {
+   "slot": "house-east",
+   "type": "house",
+   "at": [
+    24.5,
+    23
+   ],
+   "yaw": 270,
+   "footprint": [
+    9,
+    11.5
+   ],
+   "fill": [
+    "landing-house"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [
+    11,
+    26
+   ]
+  },
+  {
+   "piece": "barrel",
+   "at": [
+    27,
+    7
+   ]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [
+    13,
+    16
+   ]
+  }
+ ]
+}

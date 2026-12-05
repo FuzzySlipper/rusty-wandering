@@ -11,9 +11,9 @@ internal sealed record PlacedService(ulong Id, string Service, string Name, (dou
     (double X, double Y, double Z) Min, (double X, double Y, double Z) Max, TownView? Close);
 
 /// <summary>
-/// A town standing in the world (#9895): the nearest town's kit pieces on its pad, its paving and
-/// approach, ferns, hanging signs, lamps and chimney smoke. One town is placed at a time (settlements
-/// stand days apart) while the traveller is within reach; it is seen from outside its bubble and is
+/// A town standing in the world (#9895, #11403): the nearest town's kit pieces on its blocks, each on its block's level, with
+/// hanging signs, lamps and chimney smoke; its streets and yards are the terrain's own ground, laid by its plan. One town is
+/// placed at a time (settlements stand days apart) while the traveller is within reach; it is seen from outside its grid and is
 /// the scene of a visit. The kit's meshes are opened once and shared; each timber palette is one
 /// tinted appearance per mesh.
 /// </summary>
@@ -24,12 +24,8 @@ internal sealed class TownPresence : IDisposable
 
     private const float LampIntensity = 7, LampRange = 7, LampDecay = 2;
     private const float SignAmplitude = .055f, SignRadiansPerSecond = 1.35f;
-    private const float PavingLift = .03f, PathLift = .04f, PavingTileMetres = 3.4f, PavingRoughness = .9f;
-    private const float PathStepMetres = 2f;
-    private const int CourtyardSteps = 8;
-    private const string PavingTexture = TownContent.Root + "kit/textures/masonry.png";
     private const string SmokeSprite = "textures/fire-smoke.png";
-    private const ulong SignOffset = 0x200, GroundOffset = 0x300, FernOffset = 0x340, FigureOffset = 0xF00;
+    private const ulong SignOffset = 0x200, FigureOffset = 0xF00;
     // Keepers at their doors (#10027) are parts rigs posed by the Engine: pixel art, upright and turned to the eye. They
     // are lit by the scene on a flat normal: a synthetic dome spans each piece's own frame, so every part would shade apart.
     /// <summary>A figure's pieces are solid where their alpha passes one half; a block of its screen-pixel grid draws where
@@ -38,7 +34,6 @@ internal sealed class TownPresence : IDisposable
     private const int FigureRenderOrder = 0;
     private const float SmokeRate = 2, SmokeLifeMin = 3.5f, SmokeLifeMax = 5.5f, SmokeSoftness = .5f;
     private const uint SmokeParticles = 24;
-    private const ulong ScatterSalt = 0x9E3779B97F4A7C15UL;
     private static readonly Vector3 LampColour = new(1, .63f, .27f);
     private static readonly Color White = new(1, 1, 1, 1);
     private static readonly Vector3 SmokeVelocityMin = new(.10f, .5f, -.09f), SmokeVelocityMax = new(.26f, .8f, .08f);
@@ -63,37 +58,29 @@ internal sealed class TownPresence : IDisposable
         internal List<(double X, double Y, double Z)> Chimneys { get; } = [];
         internal List<PlacedService> Services { get; } = [];
         internal List<((double X, double Y, double Z) Min, (double X, double Y, double Z) Max)> Blockers { get; } = [];
-        internal List<(MeshResource Mesh, Appearance Look, (double X, double Y, double Z) Origin)> Ground { get; } = [];
         internal List<Light> Lights { get; } = [];
         internal List<PresentationEmitter> Smoke { get; } = [];
     }
 
     private readonly IEngineContext engine;
-    private readonly ProductContent content;
     private readonly TownContent towns;
     private readonly WorldFrame frame;
     private readonly Func<double, double, double> groundAt;
     private readonly Dictionary<string, RenderResource> sources = [];
     private readonly Dictionary<(string Mesh, string Palette), Appearance> looks = [];
-    private readonly Dictionary<string, Appearance> props = [];
     private readonly Dictionary<string, PartsRig> rigs = [];
     private readonly Dictionary<TownFigure, Appearance> figureLooks = [];
     private Figure[] drawnFigures = [], playingFigures = [];
-    private readonly List<MeshResource> propMeshes = [];
-    private readonly PropMaterials propMaterials;
-    private Material? paving;
-    private RenderResource? pavingTexture, smokeSprite;
+    private RenderResource? smokeSprite;
     private Placed? placed;
     private double swingSeconds;
 
-    internal TownPresence(IEngineContext engine, ProductContent content, TownContent towns, WorldFrame frame, Func<double, double, double> groundAt)
+    internal TownPresence(IEngineContext engine, TownContent towns, WorldFrame frame, Func<double, double, double> groundAt)
     {
         this.engine = engine;
-        this.content = content;
         this.towns = towns;
         this.frame = frame;
         this.groundAt = groundAt;
-        propMaterials = new PropMaterials(engine, _ => new PropMaterials.Finish(PavingRoughness, 0, 0));
         frame.Rebased += _ => Relight();
     }
 
@@ -143,7 +130,7 @@ internal sealed class TownPresence : IDisposable
         {
             if (placed is null) return [];
             float swing = MathF.Sin((float)swingSeconds * SignRadiansPerSecond) * SignAmplitude;
-            List<AppearanceFact> facts = new(placed.Pieces.Count + placed.Signs.Count + placed.Ground.Count);
+            List<AppearanceFact> facts = new(placed.Pieces.Count + placed.Signs.Count + placed.Figures.Count);
             foreach (Placement piece in placed.Pieces)
                 facts.Add(new(piece.Id, false, 0, new(Local(piece.At), piece.Turn, new Vector3(piece.Scale)), piece.Look, true, RenderLayer.Scene));
             foreach (Sign sign in placed.Signs)
@@ -152,9 +139,6 @@ internal sealed class TownPresence : IDisposable
             foreach (Figure figure in placed.Figures)
                 facts.Add(new(figure.Id, false, 0, new(Local(figure.At), Quaternion.Identity, Vector3.One), figure.Look, true, RenderLayer.Scene));
             drawnFigures = [.. placed.Figures];
-            for (int i = 0; i < placed.Ground.Count; i++)
-                facts.Add(new(ProductIds.TownAppearanceBase + GroundOffset + (ulong)i, false, 0,
-                    new(Local(placed.Ground[i].Origin), Quaternion.Identity, Vector3.One), placed.Ground[i].Look, true, RenderLayer.Scene, ShadowCasting.None));
             return [.. facts];
         }
     }
@@ -178,15 +162,13 @@ internal sealed class TownPresence : IDisposable
             town.Blockers.Add(Box(edge.Origin, edge.Turn, (edge.Kit.Min + edge.Kit.Max) / 2, edge.Kit.Max - edge.Kit.Min));
         }
 
-        DrapeGround(town, pad);
-        Scatter(town);
         Relight();
 
         void Add(Placed town, StoodPiece stood, ref ulong id)
         {
             KitPiece piece = stood.Kit;
             (Quaternion turn, (double X, double Y, double Z) origin) = (stood.Turn, stood.Origin);
-            string? service = stood.Layout?.Service;
+            string? service = stood.Placed?.Service;
             ulong pieceId = id++;
             town.Pieces.Add(new(pieceId, Look(piece.Mesh, piece.Materials, site.Palette), origin, turn));
             foreach (Vector3 lamp in piece.Lamps) town.Lamps.Add(stood.At(lamp));
@@ -200,7 +182,7 @@ internal sealed class TownPresence : IDisposable
             {
                 var box = Box(origin, turn, piece.SelectionCentre, piece.SelectionSize);
                 town.Services.Add(new(ProductIds.TownServiceBase + (ulong)town.Services.Count, service, site.ServiceNames[service],
-                    stood.At(entrance), box.Min, box.Max, stood.Layout!.Close));
+                    stood.At(entrance), box.Min, box.Max, stood.Placed!.Close));
                 if (piece.Keeper is Vector3 spot && site.Keepers[service].Figure is TownFigure figure)
                     town.Figures.Add(new(ProductIds.TownAppearanceBase + FigureOffset + (ulong)town.Figures.Count, FigureLook(figure),
                         figure.Clip, stood.At(spot)));
@@ -245,128 +227,6 @@ internal sealed class TownPresence : IDisposable
         return look;
     }
 
-    /// <summary>The courtyard paving and the approach path, laid on the ground as it lies.</summary>
-    private void DrapeGround(Placed town, double pad)
-    {
-        TownSite site = town.Site;
-        pavingTexture ??= engine.Graphics.OpenResource(new(PavingTexture, TextureFilter.Linear, TextureWrap.Repeat)).Handle;
-        paving ??= engine.Graphics.CreateMaterial(new MaterialRequest(White, pavingTexture, PavingRoughness, White, Vector3.Zero, 0, false));
-        (double X, double Y, double Z) origin = (site.Frame.X, pad, site.Frame.Z);
-
-        // The courtyard: a fan about its outline's centre, each wedge subdivided so it lies on the ground.
-        Vector2[] outline = site.Layout.Paving;
-        Vector2 centre = outline.Aggregate(Vector2.Zero, (sum, point) => sum + point) / outline.Length;
-        List<Vector3> positions = [];
-        List<uint> indices = [];
-        for (int i = 0; i < outline.Length; i++)
-        {
-            Vector2 a = outline[i], b = outline[(i + 1) % outline.Length];
-            uint first = (uint)positions.Count;
-            // Rows of a barycentric grid from the centre (row 0) to the edge (row n).
-            for (int row = 0; row <= CourtyardSteps; row++)
-                for (int k = 0; k <= row; k++)
-                {
-                    Vector2 edge = row == 0 ? centre : Vector2.Lerp(Vector2.Lerp(centre, a, row / (float)CourtyardSteps),
-                        Vector2.Lerp(centre, b, row / (float)CourtyardSteps), k / (float)row);
-                    positions.Add(Relative(edge, PavingLift));
-                }
-
-            uint At(int row, int k) => first + (uint)((row * (row + 1) / 2) + k);
-            for (int row = 0; row < CourtyardSteps; row++)
-                for (int k = 0; k <= row; k++)
-                {
-                    indices.AddRange(Facing(At(row, k), At(row + 1, k), At(row + 1, k + 1), positions));
-                    if (k < row) indices.AddRange(Facing(At(row, k), At(row + 1, k + 1), At(row, k + 1), positions));
-                }
-        }
-
-        Lay(positions, indices);
-
-        // The approach: a strip along its centre line, following the ground between the pad and the view.
-        Vector2[] line = Resample(site.Layout.Path.Points, PathStepMetres);
-        positions = [];
-        indices = [];
-        float half = site.Layout.Path.Width / 2;
-        for (int i = 0; i < line.Length; i++)
-        {
-            Vector2 along = line[Math.Min(i + 1, line.Length - 1)] - line[Math.Max(i - 1, 0)];
-            Vector2 across = Vector2.Normalize(new(-along.Y, along.X)) * half;
-            positions.Add(Relative(line[i] - across, PathLift));
-            positions.Add(Relative(line[i] + across, PathLift));
-            if (i == 0) continue;
-            uint a = (uint)((i - 1) * 2);
-            indices.AddRange(Facing(a, a + 1, a + 3, positions));
-            indices.AddRange(Facing(a, a + 3, a + 2, positions));
-        }
-
-        Lay(positions, indices);
-
-        Vector3 Relative(Vector2 local, float lift)
-        {
-            (double x, _, double z) = site.Frame.World(new(local.X, 0, local.Y));
-            double y = groundAt(x, z);
-            return new((float)(x - origin.X), (float)(y - origin.Y + lift), (float)(z - origin.Z));
-        }
-
-        void Lay(List<Vector3> points, List<uint> triangles)
-        {
-            Vector2[] uvs = [.. points.Select(p => new Vector2(p.X / PavingTileMetres, p.Z / PavingTileMetres))];
-            MeshResource mesh = engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(points.ToArray(),
-                Enumerable.Repeat(Vector3.UnitY, points.Count).ToArray(), uvs, Enumerable.Repeat(White, points.Count).ToArray(),
-                triangles.ToArray(), new MeshGroup[] { new(0, 0, (uint)triangles.Count) }, new MeshMaterialBinding[] { new(0, paving!) }));
-            town.Ground.Add((mesh, engine.Graphics.CreateMeshAppearance(mesh), origin));
-        }
-    }
-
-    /// <summary>A triangle wound to face up, whichever way the frame turns.</summary>
-    private static uint[] Facing(uint a, uint b, uint c, List<Vector3> points)
-    {
-        Vector3 normal = Vector3.Cross(points[(int)b] - points[(int)a], points[(int)c] - points[(int)a]);
-        return normal.Y >= 0 ? [a, b, c] : [a, c, b];
-    }
-
-    private static Vector2[] Resample(Vector2[] points, float step)
-    {
-        List<Vector2> even = [points[0]];
-        for (int i = 1; i < points.Length; i++)
-        {
-            float length = Vector2.Distance(points[i - 1], points[i]);
-            int count = Math.Max(1, (int)MathF.Ceiling(length / step));
-            for (int k = 1; k <= count; k++) even.Add(Vector2.Lerp(points[i - 1], points[i], k / (float)count));
-        }
-
-        return [.. even];
-    }
-
-    /// <summary>Props scattered about the layout's anchors, drawn from the town's key so a revisit finds them in place.</summary>
-    private void Scatter(Placed town)
-    {
-        TownSite site = town.Site;
-        ulong seed = ScatterSalt;
-        foreach (char c in site.Key) seed = unchecked((seed ^ c) * 0x100000001B3UL);
-        ulong n = 0;
-        foreach (ScatterRule rule in site.Layout.Scatter)
-        {
-            Appearance look = Prop(rule.Prop);
-            for (int i = 0; i < rule.Count; i++)
-            {
-                Vector2 anchor = rule.Around[(int)(Unit(seed, n++) * rule.Around.Length) % rule.Around.Length];
-                Vector2 local = anchor + new Vector2((float)((Unit(seed, n++) * 2) - 1) * rule.Spread.X, (float)((Unit(seed, n++) * 2) - 1) * rule.Spread.Y);
-                (double x, _, double z) = site.Frame.World(new(local.X, 0, local.Y));
-                float scale = rule.Scale.X + ((rule.Scale.Y - rule.Scale.X) * (float)Unit(seed, n++));
-                Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)(Unit(seed, n++) * Math.Tau));
-                town.Pieces.Add(new(ProductIds.TownAppearanceBase + FernOffset + (ulong)i, look, (x, groundAt(x, z), z), turn, scale));
-            }
-        }
-    }
-
-    private static double Unit(ulong seed, ulong index)
-    {
-        ulong mixed = unchecked((seed + (index * ScatterSalt)) * 0xBF58476D1CE4E5B9UL);
-        mixed ^= mixed >> 31;
-        return (mixed >> 11) / (double)(1UL << 53);
-    }
-
     /// <summary>
     /// A keeper's door figure: their rig, loaded once, drawn upright, smooth and lit by the scene, then cut by the Engine
     /// into blocks of whole screen pixels on one grid anchored at the rig's origin (rusty-engine #10716), so every part
@@ -388,17 +248,6 @@ internal sealed class TownPresence : IDisposable
             White, lit, TexelSnap: 0, FigureDome: false, PixelGrid: figure.PixelGrid, PixelCoverage: FigureBlockCoverage,
             Palette: figure.Palette, PoseRate: figure.PoseRate));
         figureLooks[figure] = look;
-        return look;
-    }
-
-    private Appearance Prop(string path)
-    {
-        if (props.TryGetValue(path, out Appearance? look)) return look;
-        MeshResource mesh = engine.Graphics.CreateMeshResource(PropMesh.Read(content, path,
-            (role, texture) => propMaterials.For(role, texture ?? throw new InvalidOperationException($"Town prop '{path}' part '{role}' names no texture."))));
-        propMeshes.Add(mesh);
-        look = engine.Graphics.CreateMeshAppearance(mesh);
-        props[path] = look;
         return look;
     }
 
@@ -451,19 +300,15 @@ internal sealed class TownPresence : IDisposable
         town.Smoke.Clear();
     }
 
-    /// <summary>
-    /// Withdraws the placed town. Its shared meshes stay open for the next; its ground meshes retire
-    /// after the next snapshot no longer draws them (an appearance still published cannot be disposed).
-    /// </summary>
+    /// <summary>Withdraws the placed town. Its shared meshes stay open for the next.</summary>
     internal void Release()
     {
         if (placed is null) return;
         Unlight(placed);
-        retiring.AddRange(placed.Ground.Select(ground => (ground.Mesh, ground.Look)));
         placed = null;
     }
 
-    /// <summary>Disposes what a released town drew, once a snapshot without it has been published.</summary>
+    /// <summary>Starts the clips of the figures a snapshot first published.</summary>
     internal void AfterAppearanceSnapshot()
     {
         // A figure starts its clip once it is published; one withdrawn (the map, a released town) or shown anew under its
@@ -472,17 +317,7 @@ internal sealed class TownPresence : IDisposable
             engine.PartsRigs.Play(new PartsRigPlayRequest(figure.Id, figure.Clip));
         playingFigures = drawnFigures;
         drawnFigures = [];
-
-        foreach ((MeshResource mesh, Appearance look) in retiring)
-        {
-            look.Dispose();
-            mesh.Dispose();
-        }
-
-        retiring.Clear();
     }
-
-    private readonly List<(MeshResource Mesh, Appearance Look)> retiring = [];
 
     /// <summary>Releases everything; the caller has already published a snapshot without the town.</summary>
     public void Dispose()
@@ -491,22 +326,13 @@ internal sealed class TownPresence : IDisposable
         AfterAppearanceSnapshot();
         foreach (Appearance look in looks.Values) look.Dispose();
         looks.Clear();
-        foreach (Appearance look in props.Values) look.Dispose();
-        props.Clear();
         foreach (Appearance look in figureLooks.Values) look.Dispose();
         figureLooks.Clear();
         foreach (PartsRig rig in rigs.Values) rig.Dispose();
         rigs.Clear();
-        foreach (MeshResource mesh in propMeshes) mesh.Dispose();
-        propMeshes.Clear();
         foreach (RenderResource source in sources.Values) source.Dispose();
         sources.Clear();
-        paving?.Dispose();
-        paving = null;
-        pavingTexture?.Dispose();
-        pavingTexture = null;
         smokeSprite?.Dispose();
         smokeSprite = null;
-        propMaterials.Dispose();
     }
 }

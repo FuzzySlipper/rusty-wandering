@@ -46,22 +46,25 @@ slot at runtime.
 
 ## The rest of a town is product data
 
-Layouts (`content/game/towns/layouts/`), services and their lines
-(`services.json`), the people who keep them (`people.json`) and palettes are authored
-content, read by `Modules/Towns/TownContent.cs`. A layout places kit pieces in a town's
-frame: +X toward the water, the waterfront at 12 m, the arrival view on +Z. The
-terrain recipe lays each town's pad as a grid of 32 m blocks, each flattened to its own
-level, a metre at most from its neighbours (`Modules/WorldGen/TownGround.cs`, #11402).
-The waterfront column's blocks share one level, because a layout stands across them. A
-layout must keep its pieces within that column: along the frame from -20 m to the
-waterfront.
+Blocks and plans (below), services and their lines (`services.json`), the people who keep them
+(`people.json`) and palettes are authored content, read by `Modules/Towns/TownContent.cs`. A town's frame
+has +X toward the water, the waterfront at 12 m, and +Z across the town, the way its plan's rows run. The
+terrain recipe lays each town's pad as a grid of 32 m blocks, each flattened to its own ground's level, a
+metre at most from its neighbours (`Modules/WorldGen/TownGround.cs`, #11402). The grid's size is drawn
+from the town's key (`TownGround.Sized`): the port is three blocks toward the water by four across, the
+size of its hand-laid plan; a river town is two or three blocks each way. A steep site drops its landward
+column or a side row, down to two columns of two; at two columns only its waterfront is held to the span, the
+landward blocks cut down into the slope a step at most over their neighbours.
 
 A piece stands on the level of the block under it (`Modules/Towns/TownStanding.cs`).
 Where two blocks step, the town stands `terrace-wall` pieces along the step and
-`terrace-steps` at its street join (`Modules/Towns/TownEdges.cs`). `tests/Towns` checks
-the pieces and the levelling. `tests/WorldMap` checks the seams on generated continents,
-and checks that every town's buildings, doors, keepers and arrival point stand on its
-ground (`TownStanding.Problems`).
+`terrace-steps` at its street join (`Modules/Towns/TownEdges.cs`). A plan's ground tiles are the terrain's
+own ground (#11403): street tiles are the `paving` block, drawn in the kit's masonry as a terrain layer;
+yard and garden tiles are dirt (drawn, as the country's dirt is, with its meadow ground); grass tiles are the country's topsoil; terrain and water tiles are left
+as the country has them (`TownPlanner.Surfaces`, read by `TerrainRecipe.TownTop`). Nothing is draped over
+the ground. `tests/Towns` checks the pieces, the levelling, the plans and the tiles. `tests/WorldMap`
+checks, on generated continents, the seams, that every town gets a sound plan with its streets paved, and
+that every town's buildings, doors, keepers and arrival point stand on its ground (`TownStanding.Problems`).
 
 ## Town blocks
 
@@ -72,7 +75,7 @@ Towns are built from authored blocks laid on a grid, Daggerfall-style (#11401; d
 Town blocks page shows them (`#town-blocks`).
 
 - **Frame.** Metres from the block's north-west corner: +X east, +Z south, +Y up from the block's own
-  level. In a town, east is toward the water, as in a layout. A piece's front faces +Z (south) at yaw
+  level. In a town, east is toward the water and south is across the town, along its plan's rows. A piece's front faces +Z (south) at yaw
   0; yaw is degrees about +Y, so 90 faces east, 180 north and 270 west.
 - **`size`** `[wide, deep]` in blocks: 1 or 2 each. A block is 32 m (four 8 m cells of the dungeon
   lattice).
@@ -89,9 +92,9 @@ Town blocks page shows them (`#town-blocks`).
 - **`pieces`**: loose kit pieces, `{piece, at: [x, z], yaw, attached?, pier?}`. `attached` marks a piece fixed
   to the quay: the quay wall that is the paving's edge, a pier on it, a crane. It may touch other
   placements and stand on the street, since it is part of the quay's edge rather than in the way.
-  `pier` marks a pier. A town stands a block with a water edge so that edge lies on its measured shore,
-  then slides each pier along the shore, up to 6 m, until its far end is over water deep enough to tie
-  up at, or drops it (#10004, `Modules/Towns/BlockPlacement.cs`).
+  `pier` marks a pier. A plan lays quay blocks on the waterfront with their water edge on the measured
+  shore; the town then slides each pier along the shore, up to 6 m, until its far end is over water deep
+  enough to tie up at, or drops it (#10004, `TownSite.FitPier`).
 - **`markers`**: `{kind, at: [x, z], yaw}`, where kind is `arrival`, `counter`, `lamp` or `camera`.
   Keepers stand where their kit building says.
 - **Snap.** Positions are on a 0.5 m grid and yaws are multiples of 15 degrees.
@@ -109,6 +112,34 @@ The validator (`TownBlock.Problems`) holds every block to these rules, and also 
   1 m in front of it, along its yaw, is street, where the customer stands.
 
 Each problem names its block and what is wrong.
+
+## Town plans
+
+A town's plan names the block in each cell of its grid (#11403, `Modules/Towns/TownPlans.cs`), like a
+Daggerfall location record. Its cells run column by column from the land to the water, rows across the
+town from the grid's first row. Everything in it is drawn from the town's key, so a revisit, a saved game
+and another session find the same town.
+
+- **Turns and flips.** A plan lays a square block turned by quarters about its middle and flipped north to
+  south (`TownBlock.Turned`); a variant's key is the block's, then `@` the turn in degrees and `f` when
+  flipped (`houses-tee@90f`). A flip keeps a building's front facing the mirrored way (meshes are never
+  mirrored) and mirrors a pier along its length, so it still reaches over the water. Only turns that keep a
+  quay's water to the east are laid. Every variant passes the block validator.
+- **Hand-laid plans** are `content/game/towns/plans/<key>.json`: `{key, for, arrival, cells}`, `for` the
+  kinds of settlement it is for, `arrival` the side the traveller comes in from (`north` or `south`), and
+  `cells` rows across the town, north to south, of variants from the land to the water. The start port is
+  hand-laid. A grid its ground cut down takes the plan's waterside columns and the rows nearest its seat.
+- **Rule-laid plans** (every other town) are a search over the grid's few cells, each cell's order of
+  variants drawn from the key. They keep the rules every plan keeps (`TownPlanner.Problems`): quays on the
+  waterfront with their water east and no water or rim inland, neighbours meeting street to street and
+  open to open, one inn and one provisioner, a market once the town has three cells of land, and every
+  street joined to the street the traveller comes in on. They also keep the roles (`TownPlanner.RoleProblems`):
+  the market in the arrival row, the inn on the arrival side, houses behind the arrival row and gardens on
+  the landward column.
+- **Slots.** Each building slot's kit building is drawn from its `fill`.
+
+The traveller arrives just outside the arrival row's market (or inn) street, and the composed overview
+looks down on the town's two services from their water side until walking in retires it (#11405).
 
 ## Audio
 

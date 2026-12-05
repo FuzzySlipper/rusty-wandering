@@ -89,6 +89,66 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
     internal static Vector2[] Corners(Vector2 at, float yaw, Vector2 min, Vector2 max) =>
         [Place(at, yaw, min), Place(at, yaw, new(max.X, min.Y)), Place(at, yaw, max), Place(at, yaw, new(min.X, max.Y))];
 
+    /// <summary>
+    /// This block turned and flipped (#11403): <paramref name="flip"/> first mirrors it north to south, then it turns by
+    /// <paramref name="turn"/> degrees (a multiple of 90) about its middle as a yaw does, so a turn of 90 brings its south side to
+    /// the east. Its pieces keep their own handedness: each is moved and turned, never mirrored. A square block only; the identity
+    /// is the block itself.
+    /// </summary>
+    internal TownBlock Turned(int turn, bool flip)
+    {
+        int quarter = (((turn / 90) % 4) + 4) % 4;
+        if (quarter == 0 && !flip) return this;
+        if (Wide != Deep) throw new InvalidOperationException($"Town block '{Key}' is {Wide}x{Deep}; only a square block turns.");
+        float side = Width, middle = side / 2;
+        Vector2 Moved(Vector2 at)
+        {
+            if (flip) at = new(at.X, side - at.Y);
+            Vector2 d = at - new Vector2(middle);
+            for (int q = 0; q < quarter; q++) d = new(d.Y, -d.X);
+            return new Vector2(middle) + d;
+        }
+
+        // A flip keeps a piece's front facing the mirrored way (its mesh is never mirrored, so its +X then runs back); a pier,
+        // symmetric about its length, instead keeps its length mirrored, so it still reaches out over the water (#10004).
+        float Yaw(float yaw, bool pier = false)
+        {
+            float turned = (flip ? (pier ? -yaw : 180 - yaw) : yaw) + (quarter * 90);
+            return ((turned % 360) + 360) % 360;
+        }
+
+        BlockSide Side(BlockSide from)
+        {
+            BlockSide to = flip ? from switch { BlockSide.North => BlockSide.South, BlockSide.South => BlockSide.North, _ => from } : from;
+            // A quarter turn as a yaw: south to east, east to north, north to west, west to south.
+            for (int q = 0; q < quarter; q++)
+                to = to switch { BlockSide.South => BlockSide.East, BlockSide.East => BlockSide.North, BlockSide.North => BlockSide.West, _ => BlockSide.South };
+            return to;
+        }
+
+        int tiles = Ground.GetLength(0);
+        BlockTile[,] ground = new BlockTile[tiles, tiles];
+        for (int row = 0; row < tiles; row++)
+            for (int column = 0; column < tiles; column++)
+            {
+                Vector2 to = Moved(new((column + .5f) * TileMetres, (row + .5f) * TileMetres));
+                ground[(int)MathF.Floor(to.Y / TileMetres), (int)MathF.Floor(to.X / TileMetres)] = Ground[row, column];
+            }
+
+        return this with
+        {
+            Key = Variant(Key, quarter * 90, flip),
+            Edges = Edges.ToDictionary(edge => Side(edge.Key), edge => edge.Value),
+            Ground = ground,
+            Buildings = [.. Buildings.Select(building => building with { At = Moved(building.At), Yaw = Yaw(building.Yaw) })],
+            Pieces = [.. Pieces.Select(piece => piece with { At = Moved(piece.At), Yaw = Yaw(piece.Yaw, piece.Pier) })],
+            Markers = [.. Markers.Select(marker => marker with { At = Moved(marker.At), Yaw = Yaw(marker.Yaw) })],
+        };
+    }
+
+    /// <summary>A turned block's key: the block's own, then <c>@</c> its turn in degrees and <c>f</c> when flipped (<c>houses@90f</c>).</summary>
+    internal static string Variant(string key, int turn, bool flip) => turn == 0 && !flip ? key : $"{key}@{turn}{(flip ? "f" : "")}";
+
     /// <summary>The tiles of a side's border row, in order: west to east along north and south, north to south along east and west.</summary>
     internal IEnumerable<(int Row, int Column)> Border(BlockSide side)
     {

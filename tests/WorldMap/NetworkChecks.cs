@@ -1,4 +1,5 @@
 using System.Globalization;
+using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Towns;
@@ -270,6 +271,51 @@ internal static class NetworkChecks
         }
 
         Check.That(stood > 0, $"the continent's towns stand ({stood})");
+    }
+
+    /// <summary>
+    /// Every settlement's town gets a sound plan (#11403): the rules every town keeps, and a rule-laid town's roles too; its streets
+    /// drawn as the terrain's paving and its yards as earth, with no drapes, on a recipe that lays the plans' ground.
+    /// </summary>
+    internal static void Plans(WorldMap continent)
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "Content");
+        TownContent towns = TownContent.Read(new ProductContent(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
+            .Select(file => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, file).Replace('\\', '/')), File.ReadAllBytes(file)))
+            .ToArray()));
+        TerrainRecipe recipe = continent.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent, TownPlanner.Surfaces(towns));
+        List<string> report = [];
+        foreach (Settlement settlement in Settlements.For(continent).Where(settlement => settlement.Kind != SettlementKind.Hold))
+        {
+            TownPlan? plan = TownPlanner.For(settlement, towns);
+            Check.That(plan is not null, $"{settlement.Name} ({settlement.Kind}, {settlement.Ground.Grid.Columns}x{settlement.Ground.Grid.Rows}) gets a plan");
+            if (plan is null) continue;
+            IReadOnlyList<string> problems = [.. TownPlanner.Problems(plan, towns), .. plan.Source == "rules" ? TownPlanner.RoleProblems(plan, towns) : []];
+            Check.That(problems.Count == 0, problems.Count == 0 ? $"{settlement.Name}: {plan.Source} {plan.Describe}" : string.Join("; ", problems));
+
+            int streets = 0, paved = 0, yards = 0, earthen = 0;
+            TownGround ground = settlement.Ground;
+            foreach ((int column, int row, PlanCell cell) in plan.All())
+            {
+                TownBlock block = towns.Variants[cell.Variant];
+                for (int x = 0; x < TownBlock.Tiles; x++)
+                    for (int z = 0; z < TownBlock.Tiles; z++)
+                    {
+                        if (block.Ground[z, x] is not (BlockTile.Street or BlockTile.Yard)) continue;
+                        System.Numerics.Vector2 middle = TownPlanner.InFrame(ground, column, row, new((x + .5f) * TownBlock.TileMetres, (z + .5f) * TownBlock.TileMetres));
+                        (double wx, double wz) = ground.World(middle.X, middle.Y);
+                        long cx = (long)Math.Floor(wx), cz = (long)Math.Floor(wz);
+                        BlockId? top = recipe.TownTop(cx, cz, recipe.Geography(cx, cz));
+                        if (block.Ground[z, x] == BlockTile.Street) { streets++; if (top == BlockId.Paving) paved++; }
+                        else { yards++; if (top == BlockId.Dirt) earthen++; }
+                    }
+            }
+
+            Check.That(streets > 0 && paved == streets && earthen == yards, $"{settlement.Name}: {paved} of {streets} street tiles paved, {earthen} of {yards} yard tiles earth");
+            report.Add($"{settlement.Name} {plan.Source} {plan.Columns}x{plan.Rows} arrival {plan.Arrival}: {plan.Describe}");
+        }
+
+        Console.WriteLine("town plans: " + string.Join("; ", report));
     }
 
     private static IEnumerable<(double Along, double Across, double OutAlong, double OutAcross)> Perimeter(TownGround ground, double step)

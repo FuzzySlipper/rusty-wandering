@@ -198,9 +198,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// metre at most from its neighbours, the grid's water edge on the measured shore and an apron easing it back into the land; a
     /// site too steep for even its least grid is passed over;
     /// version 88 stands a town's waterfront blocks at one level, the mean of the ground under them all, so the composed town
-    /// standing across them keeps its buildings and keepers on one floor until town plans stand each block's own (#11402).
+    /// standing across them keeps its buildings and keepers on one floor until town plans stand each block's own (#11402);
+    /// version 89 sizes a town's grid from its key (the port three blocks by four, a river town two or three a side) and stands
+    /// every block, the waterfront's too, on its own ground's level, as a town's plan of blocks now stands each block's pieces on
+    /// it; the plan lays its streets in the terrain as paving and its yards as earth, its grass the country's topsoil (#11403).
     /// </summary>
-    internal const uint CurrentVersion = 88;
+    internal const uint CurrentVersion = 89;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

@@ -1,0 +1,58 @@
+{
+ "key": "garden-corner",
+ "role": "garden",
+ "size": [
+  1,
+  1
+ ],
+ "edges": {
+  "north": "street",
+  "east": "street",
+  "south": "open",
+  "west": "open"
+ },
+ "ground": [
+  "RGGGGGGSSGGGGGGG",
+  "RGGGGGGSSGGGGGGG",
+  "RGGGGGGSSGGGGGGG",
+  "RGGGGGGSSGGGGGGG",
+  "RGGGGGGSSGGGGGGG",
+  "RGGGGGGSSGGGGGGG",
+  "RGGGGGGSSGGGGGGG",
+  "RGGGGGGSSSSSSSSS",
+  "RGGGGGGSSSSSSSSS",
+  "RGGGGGGGGYYYYYYY",
+  "RGGGGGGGGYYYYYYY",
+  "RGGGGGGGGYYYYYYY",
+  "RGGGGGGGGGGGGGGG",
+  "RGGGGGGGGGGGGGGG",
+  "RGGGGGGGGGGGGGGG",
+  "RRRRRRRRRRRRRRRR"
+ ],
+ "pieces": [
+  {
+   "piece": "market-canopy",
+   "at": [
+    24,
+    21
+   ],
+   "yaw": 0
+  },
+  {
+   "piece": "barrel",
+   "at": [
+    4,
+    4
+   ]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [
+    19,
+    13
+   ]
+  }
+ ]
+}

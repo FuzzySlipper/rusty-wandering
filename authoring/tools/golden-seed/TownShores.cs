@@ -8,17 +8,14 @@ using CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
 /// Towns against their shores (#10004): for each settlement a plan of the walked geography about its waterfront, before any pad
-/// is laid, with the waterfront and pier where the estimate stood them and where the measured shore stands them now. Water is
-/// blue (deeper darker), land shaded by its height over the water; the estimate is yellow, the measured seat red. A census line
-/// a town says how far the estimate was off and where each pier ends.
+/// is laid, with the waterfront where the estimate stood it and where the measured shore stands it now, and the town's piers. Water
+/// is blue (deeper darker), land shaded by its height over the water; the estimate is yellow, the measured seat and piers red. A
+/// census line a town says how far the estimate was off, where each pier ends, its grid and its plan of blocks (#11403).
 /// </summary>
 internal static class TownShores
 {
     private const double PlanMetres = 128, PixelMetres = 0.25, LineHalfMetres = 30, Stroke = 0.35;
     private static readonly byte[] Estimate = [0xF2, 0xC9, 0x4C], Measured = [0xE0, 0x3A, 0x3A], Seat = [0xFF, 0xFF, 0xFF];
-
-    /// <summary>The quay blocks a port and a river town stand on their shore, until town plans choose them (#11403).</summary>
-    private const string PortQuayBlock = "quay-crane", TownQuayBlock = "landing-quay";
 
     internal static int Run(WorldMap map, TerrainRecipe recipe, TownContent content, string output, Action<string> log)
     {
@@ -39,7 +36,6 @@ internal static class TownShores
         {
             Settlement estimate = Settlements.Seat(chosen.Single(s => s.Name == seated.Name), drainage.Shaped(seated.Reach));
             TownSite? now = TownSite.For(seated, content, GroundAt, DepthAt);
-            TownSite? before = TownSite.For(estimate, content, GroundAt);
             TownGround ground = seated.Ground;
             double off = ((estimate.Ground.X - ground.X) * ground.FacingX) + ((estimate.Ground.Z - ground.Z) * ground.FacingZ);
             (double X, double Z) front = (ground.X + (ground.FacingX * TownGround.Waterfront), ground.Z + (ground.FacingZ * TownGround.Waterfront));
@@ -86,45 +82,31 @@ internal static class TownShores
                 Segment((at.X, at.Z), (at.X, at.Z), Seat, 1);
             }
 
-            string Piers(TownSite? site, bool fitted, byte[] colour)
+            // The plan's piers as the town stands them: fitted to the measured water, or dropped where none is deep enough.
+            string Piers(TownSite? site)
             {
-                if (site is null) return "no layout";
+                if (site is null) return "no plan";
                 List<string> ends = [];
-                foreach (LayoutPiece pier in (fitted ? site.Pieces : site.Layout.Pieces).Where(piece => piece.Pier))
+                foreach (TownPiece pier in site.Pieces.Where(piece => piece.Pier))
                 {
-                    // Where the game stands it: before #10004 every piece turned with the frame, so a mirrored town's pier reached inland.
-                    Quaternion turn = fitted ? site.Frame.TurnAlong(pier.Yaw) : site.Frame.Turn(pier.Yaw);
-                    Vector3 along = Vector3.Transform(Vector3.UnitX, turn) * content.Kit[pier.Piece].Max.X;
+                    Vector3 along = Vector3.Transform(Vector3.UnitX, site.Frame.Turn(pier.Yaw)) * content.Kit[pier.Piece].Max.X;
                     (double x, _, double z) = site.Frame.World(pier.At);
-                    Segment((x, z), (x + along.X, z + along.Z), colour, 1.6);
+                    Segment((x, z), (x + along.X, z + along.Z), Measured, 1.6);
                     ends.Add(string.Create(CultureInfo.InvariantCulture, $"{pier.Piece} ends over {Math.Max(0, DepthAt(x + along.X, z + along.Z)):F1} m of water"));
                 }
 
-                if (fitted && site.Layout.Pieces.Count(piece => piece.Pier) > site.Pieces.Count(piece => piece.Pier)) ends.Add("pier dropped: no water deep enough within its slide");
+                int laid = site.Plan.All().Sum(cell => content.Variants[cell.Cell.Variant].Pieces.Count(piece => piece.Pier));
+                if (laid > ends.Count) ends.Add($"{laid - ends.Count} of {laid} piers dropped: no water deep enough within their slide");
                 return ends.Count == 0 ? "no pier" : string.Join(", ", ends);
             }
 
-            // The town's authored quay block (#10004, R10004-1) stood with its water edge on the measured waterfront, its pier fitted.
-            string quayKey = seated.Kind == SettlementKind.Port ? PortQuayBlock : TownQuayBlock;
-            string quay = "no quay block";
-            if (now is not null && content.Blocks.TryGetValue(quayKey, out TownBlock? quayBlock) && BlockPlacement.OnWaterfront(quayBlock, 0) is BlockPlacement placed)
-            {
-                LayoutPiece[] blockPiers = [.. placed.Pieces(content.Kit, now.Frame, DepthAt).Where(piece => piece.Pier)];
-                quay = $"{quayKey}: " + (blockPiers.Length == 0 ? "pier dropped" : string.Join(", ", blockPiers.Select(pier =>
-                {
-                    (double x, _, double z) = now.Frame.World(TownFrame.PierEnd(pier.At, pier.Yaw, content.Kit[pier.Piece].Max.X));
-                    return string.Create(CultureInfo.InvariantCulture, $"{pier.Piece} ends over {Math.Max(0, DepthAt(x, z)):F1} m of water");
-                })));
-            }
-
-            string pierBefore = Piers(before, false, Estimate);
-            string pierNow = Piers(now, true, Measured);
+            string piers = Piers(now);
             Waterfront(estimate.Ground, Estimate);
             Waterfront(ground, Measured);
             string name = seated.Name.ToLowerInvariant().Replace(' ', '-');
             WritePng(Path.Combine(output, $"{name}.png"), pixels, pixels, rgb);
             string line = string.Create(CultureInfo.InvariantCulture,
-                $"{seated.Name} ({seated.Kind}{(now?.Frame.Mirrored == true ? ", mirrored" : "")}) at {seated.X:F0},{seated.Z:F0} facing {seated.Ground.FacingX:F2},{seated.Ground.FacingZ:F2}: {(seated.ShoreMeasured ? "measured" : "ESTIMATED")}, estimate {off:+0.0;-0.0} m off the measured waterfront; before: {pierBefore}; now: {pierNow}; {quay}; {Grid(seated.Ground.Grid)}");
+                $"{seated.Name} ({seated.Kind}) at {seated.X:F0},{seated.Z:F0} facing {seated.Ground.FacingX:F2},{seated.Ground.FacingZ:F2}: {(seated.ShoreMeasured ? "measured" : "ESTIMATED")}, estimate {off:+0.0;-0.0} m off the measured waterfront; piers: {piers}; {Grid(seated.Ground.Grid)}; {(now is null ? "no plan" : $"plan {now.Plan.Source}, arrival {now.Plan.Arrival} at column {now.Plan.ArrivalColumn}: {now.Plan.Describe}")}");
             census.AppendLine(line);
             log(line);
         }

@@ -163,7 +163,7 @@ internal static class Settlements
         {
             X = seatX,
             Z = seatZ,
-            Ground = TownGround.Stood(settlement.Kind, seatX, seatZ, facingX, facingZ, Math.Max(surface, GenerationConstants.WaterLevel) + TownGround.QuayMetres),
+            Ground = TownGround.Stood(settlement.Kind, settlement.Key, seatX, seatZ, facingX, facingZ, Math.Max(surface, GenerationConstants.WaterLevel) + TownGround.QuayMetres),
             ShoreMeasured = measured,
         };
     }

@@ -132,6 +132,7 @@ try
         Check.Section("towns on their measured shore", () => NetworkChecks.Shores(continent.Map, continentRecipe));
         Check.Section("town blocks meet the walked ground without a seam (#11402)", () => NetworkChecks.Seams(continent.Map, continentRecipe));
         Check.Section("a town's buildings, doors, keepers and arrival stand on its ground (#11402)", () => NetworkChecks.Standing(continent.Map, continentRecipe));
+        Check.Section("every town gets a sound plan, its streets paved in the terrain (#11403)", () => NetworkChecks.Plans(continent.Map));
         Check.Section("the river stage", () => StageChecks.Run(continent.Map, continentRecipe));
         Check.Section("floods", () => FloodChecks.Run(continent.Map, continentRecipe));
         Check.Section("narrow streams as ribbons", () => RibbonChecks.Run(continent.Map, continentRecipe));

@@ -1,0 +1,65 @@
+{
+ "key": "garden-lane",
+ "role": "garden",
+ "size": [
+  1,
+  1
+ ],
+ "edges": {
+  "north": "street",
+  "east": "open",
+  "south": "street",
+  "west": "open"
+ },
+ "ground": [
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYRRRRR",
+  "RRRGGGGSSYYRRRRR",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG",
+  "RRRGGGGSSYYGGGGG"
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [
+    19,
+    4
+   ]
+  },
+  {
+   "piece": "barrel",
+   "at": [
+    19.5,
+    5
+   ]
+  },
+  {
+   "piece": "market-canopy",
+   "at": [
+    11,
+    25
+   ],
+   "yaw": 90
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [
+    13,
+    9
+   ]
+  }
+ ]
+}

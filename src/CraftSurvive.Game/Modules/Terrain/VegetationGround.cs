@@ -87,7 +87,8 @@ internal sealed class VegetationGround(TerrainRecipe recipe)
     /// <summary>The top block of a column by the near ground's rules (TerrainRecipe.NaturalMaterialAt), without its structures.</summary>
     private BlockId Top(MapSample geography, long surface, long waterTop, double slope, long x, long z)
     {
-        if (recipe.InTownYard(x, z)) return BlockId.Dirt;
+        // A town's ground as its plan lays it (#11403).
+        if (recipe.TownTop(x, z, geography) is BlockId town) return town;
         // A ruin canyon's wall shows its bands, as the voxels do (#11248).
         if (geography.RuinLayer > 0) return (BlockId)TerrainRecipe.RuinWallMaterial(geography.RuinLayer);
         // A canyon's wall: bedded rock, its ledges dusted and sparsely grown, as the voxels say (#11288).

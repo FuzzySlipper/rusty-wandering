@@ -111,6 +111,8 @@ internal static class FarGroundBlend
         BlockId.DryGrass => drySet ? 3 : 0,
         // A fire's scar is too small to read from afar (#10296): it weighs as the meadow it burnt.
         BlockId.BurntGround => 0,
+        // A town's streets weigh as the rock their masonry is from afar (#11403).
+        BlockId.Paving => 1,
         _ => 0,
     };
 

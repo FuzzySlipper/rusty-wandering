@@ -22,18 +22,22 @@ Dictionary<string, ReadOnlyMemory<byte>> files = Directory.GetFiles(directory, "
 ProductContent content = new(files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray());
 TownContent towns = TownContent.Read(content);
 
-// Synthetic seated settlements: a port facing +X and a river town facing an arbitrary bearing.
+// Synthetic seated settlements on the grid drawn for them: a port facing +X and a river town facing an arbitrary bearing.
 static Settlement Seated(string name, SettlementKind kind, double x, double z, double bearing) =>
-    new(name, kind, x, z, 0, SettlementReason.Mouth, 1) { Ground = new(x, z, Math.Cos(bearing), Math.Sin(bearing), PadHeight) };
+    new(name, kind, x, z, 0, SettlementReason.Mouth, 1)
+    {
+        Ground = TownGround.Stood(kind, Settlement.KeyFor(name), x, z, Math.Cos(bearing), Math.Sin(bearing), PadHeight),
+    };
 static double Flat(double x, double z) => PadHeight;
 TownSite[] sites = [.. new[] { Seated("Brackwater", SettlementKind.Port, 120, -40, 0), Seated("Two Waters", SettlementKind.Town, 30_000, 8_000, 2.2) }
     .Select(settlement => TownSite.For(settlement, towns, Flat)!)];
 
 Check.Section("town content is complete and every reference resolves", () =>
 {
-    Check.That(towns.Layouts.Length == 2 && towns.LayoutFor(SettlementKind.Port)?.Key == "port" && towns.LayoutFor(SettlementKind.Town)?.Key == "landing",
-        "a port and a river town each have their layout");
-    Check.That(towns.LayoutFor(SettlementKind.Hold) is null, "the mountain hold has no town layout yet");
+    Check.That(towns.HandLaid.Count(plan => plan.For.Contains(SettlementKind.Port)) == 1, "the start port is hand-laid");
+    Check.That(sites.Length == 2 && sites.All(site => site is not null), "a port and a river town each get a plan");
+    Check.That(TownSite.For(Seated("Highhold", SettlementKind.Hold, 0, 0, 0), towns, Flat) is null, "the mountain hold has no town plan yet");
+    Check.That(!files.Keys.Any(file => file.StartsWith("towns/layouts/", StringComparison.Ordinal)), "no composed layout is staged (#11403)");
     foreach (KitPiece piece in towns.Kit.Values)
     {
         foreach (string mesh in new[] { piece.Mesh }.Concat(piece.Sign is KitSign sign ? [sign.Mesh] : []))
@@ -55,79 +59,47 @@ Check.Section("town content is complete and every reference resolves", () =>
         "the kit stages exactly its own pieces; nothing from the old composed stage remains");
 });
 
-Check.Section("a town's piers reach its water (#10004)", () =>
+Check.Section("a town's piers reach its water, slide along it to deep water or are dropped (#10004)", () =>
 {
-    // Piers: a mirrored town still reaches out over its water, slides along the waterfront to deep water, or is dropped.
-    TownLayout landing = towns.LayoutFor(SettlementKind.Town)!;
-    LayoutPiece pier = landing.Pieces.Single(piece => piece.Pier);
-    KitPiece kit = towns.Kit[pier.Piece];
-    Settlement seated = Seated("Pierside", SettlementKind.Town, 0, 0, 0);
-    TownFrame plain = new(0, PadHeight, 0, 1, 0, false), mirrored = plain with { Mirrored = true };
-    foreach (TownFrame frame in new[] { plain, mirrored })
-    {
-        Vector3 reach = Vector3.Transform(Vector3.UnitX, frame.TurnAlong(pier.Yaw));
-        Check.That(reach.X > .99f, $"a {(frame.Mirrored ? "mirrored" : "plain")} town's pier reaches out toward the water");
-        (double ex, _, _) = frame.World(TownFrame.PierEnd(pier.At, pier.Yaw, kit.Max.X));
-        Check.That(ex > TownGround.Waterfront + TownGround.ShoreFade, $"a {(frame.Mirrored ? "mirrored" : "plain")} town's pier ends out over the water");
-    }
-
-    double Deep(double x, double z) => x > TownGround.Waterfront ? 3 : -1;
-    Check.That(TownSite.FitPier(pier, kit, mirrored, Deep) == pier, "a pier over deep water stands where its layout puts it");
-    // Only a channel off to one side along the waterfront is deep enough: the pier slides the least way to it.
-    double Channel(double x, double z) => x > TownGround.Waterfront && z > pier.At.Z + 3.5 ? 2 : .2;
-    Check.That(TownSite.FitPier(pier, kit, plain, Channel) is LayoutPiece slid && Math.Abs(slid.At.Z - pier.At.Z - 4) < 1e-6,
-        "a pier slides along the waterfront to the nearest water deep enough");
-    Check.That(TownSite.FitPier(pier, kit, plain, (x, z) => .2) is null, "a pier with no deep water within its slide is dropped");
-    TownSite dry = TownSite.For(seated, towns, Flat, (x, z) => -1)!;
-    Check.That(!dry.Pieces.Any(piece => piece.Pier) && dry.Pieces.Count == landing.Pieces.Length - 1, "a town on dry ground stands no pier, and keeps the rest");
-    Check.That(TownSite.For(seated, towns, Flat)!.Pieces.SequenceEqual(landing.Pieces), "without a water reading a town stands its layout as it is");
-});
-
-Check.Section("an authored quay block stands its water edge on the measured shore, its piers fitted to the water (#10004)", () =>
-{
-    TownBlock[] quays = [.. towns.Blocks.Values.Where(block => block.Edges.Values.Contains(BlockEdge.Water))];
-    Check.That(quays.Any(block => block.Key == "landing-quay") && quays.All(block => block.Pieces.Any(piece => piece.Pier)), "the quay blocks carry their piers");
-    // Every side a water edge might be on: the block turns that side onto the waterfront, the measured shore's line.
+    // Every quay block, turned and flipped as a plan lays it on the waterfront, reaches its piers out over the water.
+    TownBlock[] quays = [.. towns.Variants.Values.Where(block => block.Role == TownPlanner.Quay)];
+    Check.That(quays.Length >= 3 && quays.All(block => block.Pieces.Any(piece => piece.Pier)), $"the quay blocks carry their piers ({quays.Length} quay variants)");
+    TownFrame frame = new(0, PadHeight, 0, 1, 0);
     foreach (TownBlock quay in quays)
-        foreach (BlockSide side in Enum.GetValues<BlockSide>())
+        foreach (BlockPiece pier in quay.Pieces.Where(piece => piece.Pier))
         {
-            TownBlock turned = quay with { Edges = Enum.GetValues<BlockSide>().ToDictionary(s => s, s => s == side ? BlockEdge.Water : BlockEdge.Street) };
-            BlockPlacement placed = BlockPlacement.OnWaterfront(turned, 5)!;
-            Vector2[] corners = [placed.ToFrame(new(0, 0)), placed.ToFrame(new(quay.Width, 0)), placed.ToFrame(new(quay.Width, quay.Depth)), placed.ToFrame(new(0, quay.Depth))];
-            Vector2[] waterSide = [.. turned.Border(side).Select(tile => placed.ToFrame(new((tile.Column + .5f) * TownBlock.TileMetres, (tile.Row + .5f) * TownBlock.TileMetres)))];
-            Check.That(waterSide.All(point => Math.Abs(point.X - (TownGround.Waterfront - (TownBlock.TileMetres / 2))) < 1e-3)
-                && corners.All(corner => corner.X <= TownGround.Waterfront + 1e-3) && Math.Abs(corners.Average(corner => corner.Y) - 5) < 1e-3,
-                $"{quay.Key} with its water to the {side}: that edge lies on the waterfront, the block on the land side, its middle where asked");
+            Vector3 reach = Vector3.Transform(Vector3.UnitX, frame.Turn(pier.Yaw));
+            Check.That(reach.X > .99f, $"{quay.Key}'s {pier.Piece} reaches out toward the water (yaw {pier.Yaw})");
         }
 
-    BlockPlacement landing = BlockPlacement.OnWaterfront(towns.Blocks["landing-quay"], 0)!;
-    BlockPiece pier = landing.Block.Pieces.Single(piece => piece.Pier);
-    KitPiece kit = towns.Kit[pier.Piece];
-    double Deep(double x, double z) => x > TownGround.Waterfront ? 3 : -1;
-    TownFrame plain = new(0, PadHeight, 0, 1, 0, false), mirrored = plain with { Mirrored = true };
-    foreach (TownFrame frame in new[] { plain, mirrored })
+    Settlement seated = Seated("Pierside", SettlementKind.Town, 0, 0, 0);
+    TownSite site = TownSite.For(seated, towns, Flat)!;
+    TownPiece[] piers = [.. site.Pieces.Where(piece => piece.Pier)];
+    Check.That(piers.Length >= site.Plan.Rows - 1, $"a river town's quays stand their piers ({piers.Length} on {site.Plan.Rows} quays)");
+    foreach (TownPiece pier in piers)
     {
-        LayoutPiece stood = landing.Pieces(towns.Kit, frame, Deep).Single(piece => piece.Pier);
-        (double ex, _, double ez) = frame.World(TownFrame.PierEnd(stood.At, stood.Yaw, kit.Max.X));
-        Check.That(Deep(ex, ez) >= TownSite.PierDepthMetres && Math.Abs(stood.At.X - landing.ToFrame(pier.At).X) < 1e-4,
-            $"landing-quay's pier on a {(frame.Mirrored ? "mirrored" : "plain")} town stands on the quay and ends over the water");
+        (double ex, _, _) = frame.World(TownFrame.PierEnd(pier.At, pier.Yaw, towns.Kit[pier.Piece].Max.X));
+        Check.That(ex > TownGround.Waterfront + TownGround.ShoreFade, $"{pier.Piece} at {pier.At.Z:F0} across ends out over the water");
     }
 
-    float home = landing.ToFrame(pier.At).Y;
-    double Channel(double x, double z) => x > TownGround.Waterfront && z > home + 2.5 ? 2 : .2;
-    Check.That(landing.Pieces(towns.Kit, plain, Channel).Single(piece => piece.Pier).At.Z is float slid && Math.Abs(slid - home - 3) < 1e-4,
-        "landing-quay's pier slides along the waterfront to the nearest deep enough water");
-    IReadOnlyList<LayoutPiece> dry = landing.Pieces(towns.Kit, plain, (x, z) => .2);
-    Check.That(!dry.Any(piece => piece.Pier) && dry.Count == landing.Block.Pieces.Length - 1, "landing-quay on a shore too shallow drops its pier and keeps the rest");
-    Check.That(landing.Pieces(towns.Kit, plain, null).Select(piece => piece.Piece).SequenceEqual(landing.Block.Pieces.Select(piece => piece.Piece)),
-        "without a water reading a quay block stands every piece where it puts it");
-    Check.That(BlockPlacement.OnWaterfront(towns.Blocks["houses"], 0) is null, "a block without a water edge is not stood on the waterfront");
+    TownPiece first = piers[0];
+    KitPiece kit = towns.Kit[first.Piece];
+    double Deep(double x, double z) => x > TownGround.Waterfront ? 3 : -1;
+    Check.That(TownSite.FitPier(first, kit, frame, Deep) == first, "a pier over deep water stands where its block puts it");
+    // Only a channel off to one side along the waterfront is deep enough: the pier slides the least way to it.
+    double Channel(double x, double z) => x > TownGround.Waterfront && z > first.At.Z + 3.5 ? 2 : .2;
+    Check.That(TownSite.FitPier(first, kit, frame, Channel) is TownPiece slid && Math.Abs(slid.At.Z - first.At.Z - 4) < 1e-6,
+        "a pier slides along the waterfront to the nearest water deep enough");
+    Check.That(TownSite.FitPier(first, kit, frame, (x, z) => .2) is null, "a pier with no deep water within its slide is dropped");
+    TownSite dry = TownSite.For(seated, towns, Flat, (x, z) => -1)!;
+    Check.That(!dry.Pieces.Any(piece => piece.Pier) && dry.Pieces.Count == site.Pieces.Count - piers.Length, "a town on dry ground stands no pier, and keeps the rest");
 });
 
 Check.Section("a town's blocks each stand on their own ground's level, a metre apart at most, with an edge at each step (#11402)", () =>
 {
-    // A town at the origin facing +X (its water past x = 12), on the stand-in grid: two columns toward the water, two rows across.
-    TownGround Town() => TownGround.Stood(SettlementKind.Town, 0, 0, 1, 0, 9.2);
+    // A town at the origin facing +X (its water past x = 12), on the least grid: two columns toward the water, two rows across.
+    static TownGround Grid(int columns, int rows) => new(0, 0, 1, 0, 9.2) { Grid = TownGround.Unlevelled(columns, rows, 9.2) };
+    TownGround Town() => Grid(2, 2);
     const double Surface = 8;
     Check.Equal(TownGround.BlockMetres, (double)TownBlock.Metres, "the ground's block is the product's town block");
 
@@ -179,11 +151,11 @@ Check.Section("a town's blocks each stand on their own ground's level, a metre a
 
     // Across: a site that slopes across the frame steps between its rows, and the edges turn to face across.
     TownGround across = TownGround.Levelled(Town(), (x, z) => 10 + (.04 * z), Surface);
-    // The waterfront's blocks share one level, so the rows step on the landward column only.
+    // Each block keeps its own level (#11403): the rows step on every column, the waterfront's too.
     TownStep[] rowSteps = [.. across.Steps().Where(step => step.Along)];
-    Check.That(rowSteps.Length == 1 && rowSteps[0].FromAlong == across.Landward
-        && TownEdges.For(across).Where(edge => edge.Along < across.Landward + TownGround.BlockMetres).All(edge => edge.Yaw is 90 or 270),
-        "a step between rows runs along the frame");
+    Check.That(rowSteps.Length == 2 && rowSteps.Select(step => step.FromAlong).Order().SequenceEqual([across.Landward, across.Landward + TownGround.BlockMetres])
+        && TownEdges.For(across).All(edge => edge.Yaw is 90 or 270),
+        $"a step between rows runs along the frame, on every column ({string.Join(",", across.Grid.Levels)})");
     foreach (TownStep step in rowSteps)
     {
         double[] covered = [.. TownEdges.For(across).Where(e => Math.Abs(e.Across - step.FromAcross) < 1e-9 && e.Along >= step.FromAlong && e.Along <= step.ToAlong)
@@ -192,14 +164,38 @@ Check.Section("a town's blocks each stand on their own ground's level, a metre a
             "a step's walls and steps cover it end to end");
     }
 
-    // Too steep: twenty centimetres a metre drops the landward column; across as steeply, nothing is left to drop.
-    TownGround steep = TownGround.Levelled(Town(), (x, z) => 10 - (.2 * x), Surface);
-    Check.That(steep.Grid is { Fit: TownFit.Dropped, Columns: 1, Rows: 2 } && steep.Landward == TownGround.Waterfront - TownGround.BlockMetres,
-        "a site too steep toward its water drops its landward column");
-    TownGround port = TownGround.Levelled(TownGround.Stood(SettlementKind.Port, 0, 0, 1, 0, 9.2), (x, z) => 10 + (.25 * Math.Max(z, 16)), Surface);
+    // Too steep: six centimetres a metre over three columns drops the landward one; a town keeps two, a land column for its
+    // services (#11403), so twenty centimetres a metre over two stands, its landward blocks cut down to a step over the waterfront's;
+    // across as steeply, nothing is left to drop.
+    TownGround steep = TownGround.Levelled(Grid(3, 2), (x, z) => 10 - (.06 * x), Surface);
+    Check.That(steep.Grid is { Fit: TownFit.Dropped, Columns: 2, Rows: 2 } && steep.Landward == TownGround.Waterfront - (2 * TownGround.BlockMetres),
+        $"a site too steep toward its water drops its landward column ({steep.Grid.Columns}x{steep.Grid.Rows} {steep.Grid.Fit})");
+    TownGround cut = TownGround.Levelled(Town(), (x, z) => 10 - (.2 * x), Surface);
+    Check.That(cut.Grid is { Fit: TownFit.Level, Columns: 2, Rows: 2 } && cut.Grid.Level(0, 0) - cut.Grid.Level(1, 0) == TownGround.StepMetres,
+        $"a site steep toward its water keeps its two columns, the landward cut down to a step over the waterfront ({string.Join(",", cut.Grid.Levels)})");
+    TownGround port = TownGround.Levelled(Grid(2, 3), (x, z) => 10 + (.25 * Math.Max(z, 16)), Surface);
     Check.That(port.Grid is { Fit: TownFit.Dropped, Rows: 2 } && port.Grid.AcrossMin == -48 && port.Grid.Levels.Max() - port.Grid.Levels.Min() <= TownGround.SteepMetres,
         $"a port too steep across drops the row on its steep side (rows from {port.Grid.AcrossMin:F0}, levels {string.Join(",", port.Grid.Levels)})");
     Check.That(TownGround.Levelled(Town(), (x, z) => 10 + (.3 * z), Surface).Grid.Fit == TownFit.Steep, "a site too steep for its least grid is passed over");
+});
+
+Check.Section("a town's grid size is drawn from its key: the port's fixed, a river town's two or three blocks a side (#11403)", () =>
+{
+    Check.Equal((TownGround.PortColumns, TownGround.PortRows), TownGround.Sized(SettlementKind.Port, "town:Brackwater"), "the port is the size of its hand-laid plan");
+    HandLaidPlan laid = towns.HandLaid.Single(plan => plan.For.Contains(SettlementKind.Port));
+    Check.Equal((laid.Columns, laid.Rows), (TownGround.PortColumns, TownGround.PortRows), "the hand-laid port fills the port's grid");
+    HashSet<(int, int)> sizes = [];
+    foreach (string name in new[] { "Wending", "Two Waters", "Millbrook", "Otterholt", "Fernford", "Ashby", "Coldwell", "Harrowmere", "Stonebridge", "Elmstead" })
+    {
+        (int columns, int rows) size = TownGround.Sized(SettlementKind.Town, Settlement.KeyFor(name));
+        Check.That(size.columns is >= TownGround.LeastBlocks and <= TownGround.MostBlocks && size.rows is >= TownGround.LeastBlocks and <= TownGround.MostBlocks
+            && size == TownGround.Sized(SettlementKind.Town, Settlement.KeyFor(name)), $"{name} is {size.columns}x{size.rows}, the same each time");
+        Check.Equal(size, (Seated(name, SettlementKind.Town, 0, 0, 0).Ground.Grid.Columns, Seated(name, SettlementKind.Town, 0, 0, 0).Ground.Grid.Rows),
+            $"{name} stands on the grid drawn for it");
+        sizes.Add(size);
+    }
+
+    Check.That(sizes.Count >= 3, $"river towns differ in size ({string.Join(", ", sizes.Select(size => $"{size.Item1}x{size.Item2}"))})");
 });
 
 Check.Section("a town's buildings, doors and keepers stand on their block's ground, wherever its seat falls (#11402, R11402-2, R11402-3)", () =>
@@ -210,36 +206,82 @@ Check.Section("a town's buildings, doors and keepers stand on their block's grou
         (x, z) => ground.Level(natural(Math.Floor(x), Math.Floor(z)), Math.Floor(x), Math.Floor(z)) + Top;
 
     // R11402-3: a seat a fraction off the line between two rows at 9 and 10 m draws the town where its blocks are, not a metre off.
-    TownGround split = TownGround.Stood(SettlementKind.Town, .25, .25, 1, 0, 9.2);
-    split = split with { Grid = split.Grid with { Levels = [9, 10, 9, 10], Fit = TownFit.Level } };
+    TownGround split = new TownGround(.25, .25, 1, 0, 9.2) with { Grid = new(2, 2, -TownGround.BlockMetres, [9, 10, 9, 10], TownFit.Level) };
     Check.Equal(Top, TownStanding.Drawn(split, Walked(split, (_, _) => 0)), "a seat on a row's step draws its blocks where the walked ground stands");
 
-    // R11402-2: ground a metre higher on one side of the seat's line than the other. The waterfront's blocks, which the composed
-    // town stands across, share one level; the landward ones keep their own and step between them.
+    // R11402-2: ground a metre higher on one side of the seat's line than the other. Every block keeps its own level (#11403), the
+    // waterfront's too, and the plan stands each block's buildings, doors and keepers on it.
     static double Sided(double x, double z) => z < 0 ? 9 : 10;
-    foreach (SettlementKind kind in new[] { SettlementKind.Town, SettlementKind.Port })
+    foreach ((string name, SettlementKind kind) in new[] { ("Sided", SettlementKind.Town), ("Wending", SettlementKind.Town), ("Brackwater", SettlementKind.Port) })
     {
-        TownGround ground = TownGround.Levelled(TownGround.Stood(kind, .25, .25, 1, 0, 9.2), Sided, Surface);
+        TownGround ground = TownGround.Levelled(TownGround.Stood(kind, Settlement.KeyFor(name), .25, .25, 1, 0, 9.2), Sided, Surface);
         int last = ground.Grid.Columns - 1;
-        Check.That(Enumerable.Range(0, ground.Grid.Rows).All(row => ground.Grid.Level(last, row) == ground.Grid.Level(last, 0)),
-            $"a {kind}'s waterfront blocks share one level ({string.Join(",", ground.Grid.Levels)})");
-        Check.That(ground.Steps().Any(), $"a {kind}'s landward blocks keep their own levels and step between them");
-        Settlement settlement = new("Sided", kind, .25, .25, 0, SettlementReason.Mouth, 1) { Ground = ground };
+        Check.That(Enumerable.Range(0, ground.Grid.Rows).Select(row => ground.Grid.Level(last, row)).Distinct().Count() == 2,
+            $"{name}'s waterfront blocks keep their own levels either side of the line ({string.Join(",", ground.Grid.Levels)})");
+        Settlement settlement = new(name, kind, .25, .25, 0, SettlementReason.Mouth, 1) { Ground = ground };
         TownSite site = TownSite.For(settlement, towns, Walked(ground, Sided))!;
-        foreach (TownSite standing in new[] { site with { Frame = site.Frame with { Mirrored = false } }, site with { Frame = site.Frame with { Mirrored = true } } })
+        IReadOnlyList<string> problems = TownStanding.Problems(site, towns.Kit, Walked(ground, Sided));
+        Check.That(problems.Count == 0, problems.Count == 0
+            ? $"{name} ({kind}, {ground.Grid.Columns}x{ground.Grid.Rows}) stands its buildings on one block, its doors and keepers on the ground"
+            : string.Join("; ", problems));
+
+        // The validator sees what it guards: a service's block a metre over the ground the game walks puts its keeper off it.
+        TownPiece inn = site.Pieces.Single(piece => piece.Service == "inn");
+        (double ix, double iz) = ground.World(inn.At.X, inn.At.Z);
+        (int column, int row) = ground.Block(ground.Local(ix, iz).Along, ground.Local(ix, iz).Across)!.Value;
+        double[] raised = [.. ground.Grid.Levels];
+        raised[(column * ground.Grid.Rows) + row] += 1;
+        TownSite lifted = site with { Settlement = settlement with { Ground = ground with { Grid = ground.Grid with { Levels = raised } } } };
+        Check.That(TownStanding.Problems(lifted, towns.Kit, Walked(ground, Sided)).Any(problem => problem.Contains("keeper stands", StringComparison.Ordinal)),
+            $"{name}: a keeper a step off the ground under it is reported");
+    }
+});
+
+Check.Section("every grid a river town may have gets a plan by the role rules, the same plan for the same town (#11403)", () =>
+{
+    Check.That(towns.Variants.Count > towns.Blocks.Count, $"the library lays turned and flipped blocks ({towns.Variants.Count} variants of {towns.Blocks.Count} blocks)");
+    Dictionary<(int, int), int> distinct = [];
+    foreach ((int columns, int rows) in new[] { (2, 2), (2, 3), (3, 2), (3, 3) })
+    {
+        HashSet<string> plans = [];
+        int failed = 0;
+        foreach (string name in new[] { "Wending", "Two Waters", "Millbrook", "Otterholt", "Fernford", "Ashby", "Coldwell", "Harrowmere" })
         {
-            IReadOnlyList<string> problems = TownStanding.Problems(standing, towns.Kit, Walked(ground, Sided));
-            Check.That(problems.Count == 0, problems.Count == 0
-                ? $"a {kind}{(standing.Frame.Mirrored ? ", mirrored," : "")} stands its buildings on one block, its doors and keepers on the ground"
-                : string.Join("; ", problems));
+            Settlement settlement = new(name, SettlementKind.Town, 0, 0, 0, SettlementReason.Mouth, 1)
+            {
+                Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(columns, rows, 10) },
+            };
+            TownPlan? plan = TownPlanner.For(settlement, towns);
+            if (plan is null) { failed++; continue; }
+            plans.Add(plan.Describe);
+            IReadOnlyList<string> problems = [.. TownPlanner.Problems(plan, towns), .. TownPlanner.RoleProblems(plan, towns)];
+            Check.That(problems.Count == 0, problems.Count == 0 ? $"{name} on {columns}x{rows}: {plan.Describe}" : string.Join("; ", problems));
+            Check.Equal(plan.Describe, TownPlanner.For(settlement, towns)!.Describe, $"{name} on {columns}x{rows} lays the same plan again");
         }
+
+        Check.That(failed == 0, $"every town on a {columns}x{rows} grid gets a plan ({failed} without)");
+        distinct[(columns, rows)] = plans.Count;
     }
 
-    // The validator sees what it guards: the reviewer's grid, its waterfront rows a metre apart, buries the landing's inn keeper.
-    TownSite stepped = TownSite.For(new Settlement("Stepped", SettlementKind.Town, .25, .25, 0, SettlementReason.Mouth, 1) { Ground = split }, towns,
-        Walked(split, (_, _) => 0))! with { Frame = new(.25, 9.2, .25, 1, 0, false) };
-    Check.That(TownStanding.Problems(stepped, towns.Kit, Walked(split, (_, _) => 0)).Any(problem => problem.Contains("keeper stands -1.00 m", StringComparison.Ordinal)),
-        "a keeper a step above its building's floor is reported");
+    Check.That(distinct.Values.All(count => count >= 4), $"towns of one size differ ({string.Join(", ", distinct.Select(d => $"{d.Key.Item1}x{d.Key.Item2}: {d.Value} plans of 8"))})");
+});
+
+Check.Section("the hand-laid port plan keeps the rules and is cut to the grid its ground kept (#11403)", () =>
+{
+    HandLaidPlan port = towns.HandLaid.Single(plan => plan.For.Contains(SettlementKind.Port));
+    foreach ((int columns, int rows, int first) in new[] { (port.Columns, port.Rows, 0), (port.Columns - 1, port.Rows, 0), (port.Columns, port.Rows - 1, 0), (port.Columns, port.Rows - 1, 1) })
+    {
+        TownGrid full = TownGround.Unlevelled(port.Columns, port.Rows, 10);
+        TownGrid grid = TownGround.Unlevelled(columns, rows, 10) with { AcrossMin = full.AcrossMin + (first * TownGround.BlockMetres) };
+        Settlement settlement = new("Brackwater", SettlementKind.Port, 0, 0, 0, SettlementReason.Mouth, 1) { Ground = new TownGround(0, 0, 1, 0, 10) { Grid = grid } };
+        TownPlan? plan = TownPlanner.For(settlement, towns);
+        Check.That(plan is not null, $"the port on {columns}x{rows} from row {first} gets a plan");
+        if (plan is null) continue;
+        IReadOnlyList<string> problems = TownPlanner.Problems(plan, towns);
+        Check.That(problems.Count == 0, problems.Count == 0 ? $"the port on {columns}x{rows} from row {first}: {plan.Source} {plan.Describe}" : string.Join("; ", problems));
+        if (columns == port.Columns && rows == port.Rows)
+            Check.Equal(port.Key, plan.Source, "the whole port grid stands its hand-laid plan");
+    }
 });
 
 Check.Section("every town block passes the block validator (#11401)", () =>
@@ -356,75 +398,110 @@ Check.Section("keepers stand at their doors as parts rigs the Engine poses (#100
     }
 
     foreach (string service in towns.Services.Keys)
-        Check.That(towns.Layouts.SelectMany(layout => layout.Pieces).Where(piece => piece.Service == service)
-            .All(piece => towns.Kit[piece.Piece].Keeper is not null), $"every {service} building has a spot for its keeper");
+        Check.That(towns.Blocks.Values.SelectMany(block => block.Buildings).Where(building => building.Service == service)
+            .All(building => building.Fill.All(fill => towns.Kit[fill].Keeper is not null)), $"every {service} building has a spot for its keeper");
 });
 
-Check.Section("layouts stand on their pad, land side, with the arrival view outside the bubble", () =>
+// Towns of every size the rules lay, and the port, as they stand on flat ground.
+TownSite[] planned = [.. new[] { "Brackwater" }.Select(name => Seated(name, SettlementKind.Port, 0, 0, .4))
+    .Concat(new[] { "Wending", "Two Waters", "Millbrook", "Otterholt", "Fernford", "Ashby" }.Select(name => Seated(name, SettlementKind.Town, 0, 0, -1.3)))
+    .Select(settlement => TownSite.For(settlement, towns, Flat)!)];
+
+Check.Section("a plan stands its buildings on its grid, land side, and the traveller arrives outside it on its street (#11403)", () =>
 {
-    // The composed layouts' flat disc about the seat (#9895), until town plans of blocks replace them (#11403).
-    const float LayoutMetres = 24;
-    foreach (TownLayout layout in towns.Layouts)
+    foreach (TownSite site in planned)
     {
-        foreach (LayoutPiece placed in layout.Pieces)
+        TownGround ground = site.Settlement.Ground;
+        foreach (TownPiece placed in site.Pieces.Where(piece => towns.Kit[piece.Piece].Kind == "building"))
         {
             KitPiece piece = towns.Kit[placed.Piece];
             Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, placed.Yaw * MathF.PI / 180);
-            Vector3[] corners = [.. Enumerable.Range(0, 8).Select(i => placed.At + Vector3.Transform(new Vector3(
-                (i & 1) == 0 ? piece.Min.X : piece.Max.X, 0, (i & 4) == 0 ? piece.Min.Z : piece.Max.Z), turn))];
-            Check.That(corners.All(c => new Vector2(c.X, c.Z).Length() <= LayoutMetres), $"{layout.Key}: {placed.Piece} stands on the flat pad");
-            if (piece.Kind == "building")
-            {
-                Check.That(corners.All(c => c.X < TownGround.Waterfront), $"{layout.Key}: {placed.Piece} stands on the land side of the waterfront");
-                Check.That(corners.All(c => new Vector2(c.X, c.Z).Length() < TownSite.BubbleMetres), $"{layout.Key}: {placed.Piece} is inside the bubble, never walked to");
-            }
+            Vector3[] corners = [.. Enumerable.Range(0, 4).Select(i => placed.At + Vector3.Transform(new Vector3(
+                (i & 1) == 0 ? piece.Min.X : piece.Max.X, 0, (i & 2) == 0 ? piece.Min.Z : piece.Max.Z), turn))];
+            Check.That(corners.All(c => c.X > ground.Landward && c.X < TownGround.Waterfront && c.Z > ground.Grid.AcrossMin && c.Z < ground.AcrossMax),
+                $"{site.Name}: {placed.Piece} stands on the grid, on the land side of the waterfront");
         }
 
-        Check.That(layout.Paving.All(p => p.Length() <= LayoutMetres && p.X <= TownGround.Waterfront), $"{layout.Key}: the courtyard lies on the flat pad");
-        Check.That(layout.Arrival.Length() > TownSite.BubbleMetres && layout.Arrival.X < TownGround.Waterfront - TownGround.ShoreFade,
-            $"{layout.Key}: the traveller arrives outside the bubble, on land");
-        Check.That(Vector2.Distance(layout.Arrival, new(layout.View.Eye.X, layout.View.Eye.Z)) < TownSite.DoorstepMetres * 2,
-            $"{layout.Key}: the composed view stands beside where the traveller arrives");
-        Check.Equal(2, layout.Pieces.Count(p => p.Service is not null), $"{layout.Key}: an inn and a provisioner can be entered");
+        Check.Equal(2, site.Pieces.Count(piece => piece.Service is not null), $"{site.Name}: an inn and a provisioner can be entered");
+        Check.That(site.Pieces.Where(piece => piece.Service is not null).All(piece => piece.Close is not null), $"{site.Name}: each service has its close view");
+        (double ax, double az) = site.Arrival;
+        (double along, double across) = ground.Local(ax, az);
+        Check.That(!site.Holds(ax, az) && along > ground.Landward && along < TownGround.Waterfront - TownGround.ShoreFade
+            && Math.Abs(ground.Outside(along, across) - TownSite.ArrivalOutsideMetres) < 1e-6,
+            $"{site.Name}: the traveller arrives on land just outside the grid, from the {site.Plan.Arrival}");
+        Vector3 focus = site.View.Focus;
+        Check.That(site.View.Eye.X >= focus.X && site.View.Eye.Y > focus.Y + 5
+            && Vector2.Distance(new(site.View.Eye.X, site.View.Eye.Z), new(focus.X, focus.Z)) <= 80,
+            $"{site.Name}: the overview looks down on its services from their water side, within a visit's reach ({site.View.Eye})");
     }
 });
 
-Check.Section("a town's identity, frame and bubble", () =>
+Check.Section("each block's ground tiles are its plan's surfaces, on its block's level (#11403)", () =>
+{
+    foreach (TownSite site in planned.Take(3))
+    {
+        Settlement settlement = site.Settlement;
+        TownSurface[] surfaces = TownPlanner.Surfaces(towns)(settlement)!;
+        TownGround ground = settlement.Ground with { Surfaces = surfaces };
+        int paved = 0, wrong = 0, offLevel = 0;
+        foreach ((int column, int row, PlanCell cell) in site.Plan.All())
+        {
+            TownBlock block = towns.Variants[cell.Variant];
+            for (int x = 0; x < TownBlock.Tiles; x++)
+                for (int z = 0; z < TownBlock.Tiles; z++)
+                {
+                    Vector2 middle = TownPlanner.InFrame(ground, column, row, new((x + .5f) * TownBlock.TileMetres, (z + .5f) * TownBlock.TileMetres));
+                    (double wx, double wz) = ground.World(middle.X, middle.Y);
+                    TownSurface? laid = ground.SurfaceAt(wx, wz);
+                    TownSurface expected = block.Ground[z, x] switch
+                    {
+                        BlockTile.Street => TownSurface.Paving,
+                        BlockTile.Yard or BlockTile.Garden => TownSurface.Yard,
+                        BlockTile.Grass => TownSurface.Grass,
+                        _ => TownSurface.Natural,
+                    };
+                    if (laid != expected) wrong++;
+                    if (laid == TownSurface.Paving) paved++;
+                    if (ground.LevelAt(wx, wz) != ground.Grid.Level(column, row)) offLevel++;
+                }
+        }
+
+        Check.That(wrong == 0 && offLevel == 0 && paved > 0, $"{site.Name}: {paved} street tiles paved, {wrong} tiles laid wrong, {offLevel} off their block's level");
+        Check.That(ground.SurfaceAt(ground.X - ground.ReachMetres, ground.Z) is null, $"{site.Name}: off the grid the plan lays nothing");
+    }
+
+    Check.That(new TownGround(0, 0, 1, 0, 10).SurfaceAt(0, 0) == TownSurface.Yard, "a grid no plan laid is yard");
+});
+
+Check.Section("a town's identity, frame and grid", () =>
 {
     foreach (TownSite site in sites)
     {
         TownSite again = TownSite.For(site.Settlement, towns, Flat)!;
         Check.Equal(site.Recipe, again.Recipe, $"{site.Name}: the same settlement draws the same town");
+        Check.Equal(site.Plan.Describe, again.Plan.Describe, $"{site.Name}: the same settlement lays the same plan");
         Check.That(site.ServiceNames.SequenceEqual(again.ServiceNames) && site.Keepers.SequenceEqual(again.Keepers), $"{site.Name}: names and keepers are stable");
         Check.That(towns.Services["inn"].Names[site.Settlement.Kind].Contains(site.ServiceNames["inn"]), $"{site.Name}: the inn's name suits a {site.Settlement.Kind}");
-        Check.That(site.Holds(site.Frame.X, site.Frame.Z), $"{site.Name}: its seat is inside the bubble");
+        Check.That(site.Holds(site.Frame.X, site.Frame.Z), $"{site.Name}: its seat is on the grid");
         (double ax, double az) = site.Arrival;
-        Check.That(!site.Holds(ax, az), $"{site.Name}: the arrival point is outside the bubble");
+        Check.That(!site.Holds(ax, az), $"{site.Name}: the arrival point is off the grid");
         Check.That(site.Welcomes(ax, az), $"{site.Name}: a journey, a new game or leaving stands the traveller where entry is offered");
-        (double ox, _, double oz) = site.Frame.World(new(-(float)(TownSite.BubbleMetres + TownSite.DoorstepMetres + 20), 0, 0));
+        double landward = site.Settlement.Ground.Landward;
+        (double ox, _, double oz) = site.Frame.World(new((float)(landward - TownSite.DoorstepMetres - 20), 0, 0));
         Check.That(!site.Welcomes(ox, oz), $"{site.Name}: well beyond the doorstep, nothing is offered");
-        (double ex, _, double ez) = site.Frame.World(new(-(float)(TownSite.BubbleMetres + (TownSite.DoorstepMetres / 2)), 0, 0));
+        (double ex, _, double ez) = site.Frame.World(new((float)(landward - (TownSite.DoorstepMetres / 2)), 0, 0));
         Check.That(site.Welcomes(ex, ez), $"{site.Name}: walking up to the edge from inland offers entry");
-        Check.That(!site.Welcomes(site.Frame.X, site.Frame.Z), $"{site.Name}: no offer is made from inside the bubble");
+        Check.That(!site.Welcomes(site.Frame.X, site.Frame.Z), $"{site.Name}: no offer is made from on the grid");
         (double wx, _, double wz) = site.Frame.World(new((float)TownGround.Waterfront + 6, 0, 0));
         Check.That(!site.Holds(wx, wz), $"{site.Name}: the water beside the quay is open to a swimmer or a boat");
         (double fx, _, double fz) = site.Frame.World(Vector3.UnitX);
         Check.That(Math.Abs(fx - site.Frame.X - site.Frame.FacingX) < 1e-6 && Math.Abs(fz - site.Frame.Z - site.Frame.FacingZ) < 1e-6,
             $"{site.Name}: the frame's +X faces the water");
         Vector3 front = Vector3.Transform(Vector3.UnitZ, site.Frame.Turn(0));
-        Vector3 across = site.Frame.Direction(Vector3.UnitZ);
-        Check.That(Vector3.Distance(front, across) < Tolerance, $"{site.Name}: a piece at yaw 0 faces the arrival view");
+        Check.That(Vector3.Distance(front, site.Frame.Direction(Vector3.UnitZ)) < Tolerance, $"{site.Name}: a piece at yaw 0 faces the frame's +Z, across the town");
     }
 
-    TownSite port = sites[0];
-    TownSite mirrored = port with { Frame = port.Frame with { Mirrored = true } };
-    (double px, _, double pz) = port.Frame.World(new(3, 0, 5));
-    (double mx, _, double mz) = mirrored.Frame.World(new(3, 0, -5));
-    Check.That(Math.Abs(px - mx) < 1e-9 && Math.Abs(pz - mz) < 1e-9, "a mirrored town places its layout across the water's line, not its meshes");
-    Vector3 mirroredFront = Vector3.Transform(Vector3.UnitZ, mirrored.Frame.Turn(0));
-    Check.That(Vector3.Distance(mirroredFront, mirrored.Frame.Direction(Vector3.UnitZ)) < Tolerance, "a mirrored town's pieces still face its arrival view");
-
-    TownGround ground = port.Settlement.Ground;
+    TownGround ground = sites[0].Settlement.Ground;
     Check.Equal(1d, ground.Weight(ground.X, ground.Z), "the pad is flat at its seat");
     Check.Equal(0d, ground.Weight(ground.X - ground.ReachMetres - 1, ground.Z), "the pad leaves the land beyond its reach alone");
     Check.Equal(0d, ground.Weight(ground.X + TownGround.Waterfront + TownGround.ShoreFade + .5, ground.Z), "the pad leaves the water beside the quay alone");
@@ -483,21 +560,21 @@ host.Call(engine =>
     {
         PresentationReadout baseline = engine.Graphics.ReadPresentation();
         uint emitters = engine.Presentation.Read().ActiveEmitters;
-        TownPresence presence = new(engine, content, towns, frame, Flat);
+        TownPresence presence = new(engine, towns, frame, Flat);
         presence.Follow(sites, port.Frame.X + 5_000, port.Frame.Z);
         Check.That(presence.Site is null, "a town far away is not drawn");
         for (int pass = 0; pass < 2; pass++)
         {
             presence.Follow(sites, port.Frame.X + 60, port.Frame.Z);
             Check.Equal(port.Key, presence.Site?.Key, "the nearest town within reach stands");
-            int lamps = port.Layout.Pieces.Sum(piece => towns.Kit[piece.Piece].Lamps.Length) + towns.Kit[port.Landmark].Lamps.Length;
-            int chimneys = port.Layout.Pieces.Sum(piece => towns.Kit[piece.Piece].Chimneys.Length);
+            int lamps = port.Pieces.Sum(piece => towns.Kit[piece.Piece].Lamps.Length);
+            int chimneys = port.Pieces.Sum(piece => towns.Kit[piece.Piece].Chimneys.Length);
             Check.Equal(lamps, presence.Lights, "every lamp is lit");
             Check.Equal(emitters + (uint)chimneys, engine.Presentation.Read().ActiveEmitters, "every chimney smokes, once");
             Check.Equal(2, presence.Services.Count, "the inn and the provisioner can be selected");
             AppearanceFact[] facts = presence.Facts;
             Check.That(facts.Select(fact => fact.ObjectId).Distinct().Count() == facts.Length, "each drawn piece has its own id");
-            Check.That(facts.Length >= port.Layout.Pieces.Length + 1 + 2, "pieces, landmark, signs and the paving are drawn");
+            Check.That(facts.Length >= port.Pieces.Count + 2, "the plan's pieces and the services' signs are drawn");
             engine.Graphics.PublishSnapshot(facts);
             presence.Advance(.5);
             Check.That(!presence.Facts.SequenceEqual(facts), "the hanging signs swing");
@@ -515,7 +592,7 @@ host.Call(engine =>
     Check.Section("a visit selects, converses, applies and leaves", () =>
     {
         TownUiFacts latest = default;
-        TownPresence presence = new(engine, content, towns, frame, Flat);
+        TownPresence presence = new(engine, towns, frame, Flat);
         TownModule town = new(engine, towns, facts => latest = facts);
         presence.Follow(sites, port.Frame.X + 60, port.Frame.Z);
         Check.That(!town.Enter(sites[1], presence, new(false, false, false), frame, 1000), "a town that does not stand in the world cannot be entered");
@@ -544,6 +621,8 @@ host.Call(engine =>
                 for (int i = 0; i < 240; i++) town.Advance(Step);
                 Check.Equal(Vector2.Zero, town.CameraOffset, "reading settles the camera");
                 town.Back();
+                // Every service has its close view (#11403): the camera eases back to the overview before the next label is clicked.
+                for (int i = 0; i < 240; i++) town.Advance(Step);
             }
 
             town.Select("inn");

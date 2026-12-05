@@ -72,7 +72,7 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Stands this world's towns: the presence that draws the nearest, and their sanctuary.</summary>
     private void CreateTowns()
     {
-        townPresence = new TownPresence(engine, context.Content, townContent, frame, TownGroundAt);
+        townPresence = new TownPresence(engine, townContent, frame, TownGroundAt);
         town.Blocked = TownBlocked;
         creatures.Sanctuary = (x, z) => townSites.Any(site =>
             ((site.Frame.X - x) * (site.Frame.X - x)) + ((site.Frame.Z - z) * (site.Frame.Z - z)) < SanctuaryMetres * SanctuaryMetres);
