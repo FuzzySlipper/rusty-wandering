@@ -185,6 +185,7 @@ Check.Section("weather on a route", WeatherChecks.RouteForecastKeepsTheMarchPace
 Check.Section("weather arrivals", WeatherChecks.EachFrontArrivesOnce);
 Check.Section("horizon sink", HorizonChecks.SinkMovesOnlyUnderTheFarField);
 Check.Section("far field ground rules", FarGroundChecks.Run);
+Check.Section("rivers traced on the far lattice", FarRiverTraceChecks.Run);
 Check.Section("bankfull stage and settlement standing", NetworkChecks.Rules);
 Check.Section("the water rule", WaterRuleChecks.Run);
 Check.Section("sea state", SeaWaveChecks.Run);

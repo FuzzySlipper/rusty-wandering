@@ -146,6 +146,13 @@ internal sealed class WaterModel(TerrainRecipe recipe)
         return drainage.ReachesWithin(minX, minZ, maxX, maxZ).Where(r => r < reaches.Count && reaches[r].Width < widestMetres);
     }
 
+    /// <summary>A walked reach's mean channel width (metres), or 0 for none; safe from the far field's workers (#11387).</summary>
+    internal double ReachWidth(int reach)
+    {
+        IReadOnlyList<Reach>? reaches = recipe.Regions?.Drainage.Network.Reaches;
+        return reaches is not null && reach >= 0 && reach < reaches.Count ? reaches[reach].Width : 0;
+    }
+
     /// <summary>A walked reach's centreline as the region tiles carve its channel (#10191).</summary>
     internal RiverPoint[] Centreline(int reach) =>
         recipe.Regions?.Drainage is MapDrainage drainage ? drainage.Shaped(reach) : [];

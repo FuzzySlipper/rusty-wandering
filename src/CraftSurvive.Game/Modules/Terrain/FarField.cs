@@ -316,8 +316,15 @@ internal sealed class FarField : IDisposable
                     if (dry) waterTop[at] = double.NegativeInfinity;
                     frozen[at] = ice;
                 }
+
+                // A stream the near water draws as a ribbon (#10191) is too narrow for the far cells: its deepest water met
+                // a vertex here and there and drew as separate squares (#11387), so it is left out of the far field.
+                if (geography[at].InRiver && waterTop[at] > ground[at] && waterTop[at] == geography[at].RiverSurface
+                    && waters.ReachWidth(geography[at].RiverReach) < Water.StreamRibbons.WidestMetres) waterTop[at] = double.NegativeInfinity;
             }
 
+            bool[] traced = new bool[span * span];
+            TraceRivers(tile, now, border, span, ground, waterTop, frozen, traced);
             for (int j = -1; j <= side; j++)
             for (int i = -1; i <= side; i++)
             {
@@ -332,7 +339,7 @@ internal sealed class FarField : IDisposable
                 double sink = double.IsNaN(now.SinkCentre.X) ? 0
                     : FarGround.Sink(Math.Max(Math.Abs(x - now.SinkCentre.X), Math.Abs(z - now.SinkCentre.Z)), now.Inner, now.Outer,
                         Rise(ground, at, span));
-                samples.SetHeight(i, j, (float)(Math.Max(ground[at], waterTop[at]) - sink));
+                samples.SetHeight(i, j, (float)((traced[at] ? waterTop[at] : Math.Max(ground[at], waterTop[at])) - sink));
             }
 
             // Each land cell's natural ground within the transition reach of the tile and a cell beyond (null for none or water).
@@ -346,7 +353,7 @@ internal sealed class FarField : IDisposable
                 double height = ground[at];
                 BlockId? natural = null;
                 int cell = ((j + margin) * layerSpan) + i + margin;
-                if (!double.IsNaN(height) && waterTop[at] <= height)
+                if (!double.IsNaN(height) && waterTop[at] <= height && !traced[at])
                 {
                     double rise = Rise(ground, at, span);
                     natural = FarGround.Natural(geography[at], rise, height - FarGround.GroundTopFace, tile.CellSize);
@@ -379,6 +386,56 @@ internal sealed class FarField : IDisposable
                 else if (dry) samples.SetMaterial(i, j, DryGroundIndex);
                 samples.SetLayerWeights(i, j, FarGroundBlend.Weights(GroundAt, reach, dry));
             }
+        }
+
+        /// <summary>
+        /// Draws each river the near water's lattice draws (#11387) along its shaped centreline (<see cref="FarRiverTrace"/>),
+        /// so it runs on as one stream however narrow it is beside the far cells: a traced vertex the lattice left dry draws
+        /// its water at the river's own level, below its ground, unless the ground stands more than
+        /// <see cref="TracedDeepestMetres"/> over it (a vertex up a gorge's wall). The near water's square, a dry bed and a
+        /// stream drawn only as a ribbon are left out, as for the lattice's own water; frozen water draws as ice.
+        /// </summary>
+        private void TraceRivers(HeightfieldTileRequest tile, Frame now, int border, int span, double[] ground, double[] waterTop,
+            bool[] frozen, bool[] traced)
+        {
+            if (recipe.Regions?.Drainage is not MapDrainage drainage) return;
+            double cell = tile.CellSize, x0 = tile.SampleX(0), z0 = tile.SampleZ(0), extent = (tile.Side - 1) * cell;
+            double pad = (border + 1) * cell;
+            IReadOnlyList<Reach> reaches = drainage.Network.Reaches;
+            foreach (int reach in drainage.ReachesWithin(x0 - pad, z0 - pad, x0 + extent + pad, z0 + extent + pad))
+            {
+                if (reach >= reaches.Count || reaches[reach].Width < Water.StreamRibbons.WidestMetres) continue;
+                foreach (FarRiverTrace.Vertex vertex in FarRiverTrace.Trace(Centreline(drainage, reach), x0, z0, cell, -border, tile.Side - 1 + border))
+                {
+                    int at = ((vertex.J + border) * span) + vertex.I + border;
+                    if (traced[at] || double.IsNaN(ground[at]) || waterTop[at] > ground[at]) continue;
+                    double x = x0 + (vertex.I * cell), z = z0 + (vertex.J * cell);
+                    if (!double.IsNaN(now.SinkCentre.X) && Water.NearWaterSquare.CoversInside(now.SinkCentre, now.Outer, x, z)) continue;
+                    MapSample river = recipe.Geography(vertex.X, vertex.Z);
+                    if (!river.InRiver || river.RiverSurface < FarGround.WaterTop(river)) continue;
+                    if (ground[at] - river.RiverSurface > TracedDeepestMetres) continue;
+                    (bool ice, bool dry) = waters.State(river, vertex.X, vertex.Z);
+                    if (dry) continue;
+                    waterTop[at] = river.RiverSurface;
+                    frozen[at] = ice;
+                    traced[at] = true;
+                }
+            }
+        }
+
+        /// <summary>The most a traced vertex's ground may stand over its river's water and still draw it (metres): one far cell.</summary>
+        private const double TracedDeepestMetres = FarGround.CellMetres;
+
+        /// <summary>How many shaped centrelines are kept before the cache is emptied: the far ring's reaches, about.</summary>
+        private const int CentrelineCacheLimit = 2048;
+
+        /// <summary>The shaped centrelines the workers traced lately, shared between them.</summary>
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(MapDrainage, int), RiverPoint[]> centrelines = new();
+
+        private RiverPoint[] Centreline(MapDrainage drainage, int reach)
+        {
+            if (centrelines.Count > CentrelineCacheLimit) centrelines.Clear();
+            return centrelines.GetOrAdd((drainage, reach), key => key.Item1.Shaped(key.Item2));
         }
 
         /// <summary>How far a lattice point's ground rises or falls to its steepest land neighbour, metres (0 for none).</summary>
