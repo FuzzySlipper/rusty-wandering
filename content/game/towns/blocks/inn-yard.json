@@ -1,0 +1,62 @@
+{
+ "key": "inn-yard",
+ "role": "inn",
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "street",
+  "south": "street",
+  "west": "open"
+ },
+ "ground": [
+  "GGGGGGGGGGGGGGGG",
+  "GGGGGGGGGGGGGGGG",
+  "YYYYYYYYYYYYGGGG",
+  "YYYYYYYYYYYYGGGG",
+  "YYYYYYYYYYYYGGGG",
+  "YYYYYYYYYYYYGGGG",
+  "YYYYYYYYYYYYGGGG",
+  "YSSSSSSSSSSSSSSS",
+  "YSSSSSSSSSSSSSSS",
+  "RRRRRRRSSYYYYYYY",
+  "RRRRRRRSSYGGGGGG",
+  "RRRRRRRSSYGGGGGG",
+  "RRRRRRRSSYGGGGGG",
+  "RRRRRRRSSYGGGGGG",
+  "RRRRRRRSSYGGGGGG",
+  "RRRRRRRSSYGGGGGG"
+ ],
+ "buildings": [
+  {
+   "slot": "inn",
+   "type": "service",
+   "at": [6, 9],
+   "yaw": 0,
+   "footprint": [11, 9.5],
+   "fill": [
+    "inn"
+   ],
+   "service": "inn"
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [13, 5]
+  },
+  {
+   "piece": "barrel",
+   "at": [13.5, 6]
+  },
+  {
+   "piece": "barrel",
+   "at": [12.5, 4]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [13, 13]
+  }
+ ]
+}

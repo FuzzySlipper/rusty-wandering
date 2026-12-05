@@ -280,6 +280,10 @@ class Catalog:
                 if (towns / "kit/textures" / texture).is_file():
                     files.append(towns / "kit/textures" / texture)
             self.add("towns", f"kit-{key}", "kit piece", title(key), files, data=piece)
+        for block in sorted((towns / "blocks").glob("*.json")):
+            data = self.json(block) or {}
+            self.add("towns", f"block-{block.stem}", "town block", f"{title(block.stem)} block", [block], data=data,
+                     summary=f"{data.get('role', '')} · {len(data.get('buildings', []))} buildings, {len(data.get('pieces', []))} pieces")
         for key, palette in ((self.json(towns / "palettes.json", {}) or {}).get("palettes") or {}).items():
             self.add("towns", f"palette-{key}", "palette", f"{title(key)} palette", [], data=palette)
         people = towns / "people"

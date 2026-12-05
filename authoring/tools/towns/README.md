@@ -51,6 +51,48 @@ frame: +X toward the water, the waterfront at 12 m, the arrival view on +Z. The
 terrain recipe flattens each town's pad and yard (`Modules/WorldGen/TownGround.cs`);
 pieces must stand on it, and `tests/Towns` checks that they do.
 
+## Town blocks
+
+Towns are built from authored blocks laid on a grid, Daggerfall-style (#11401; design: den-wiki
+[Towns and fellow explorers](https://wiki.dragonden.stream/wiki/wandering-years/towns-and-explorers),
+"Town blocks"). A block is one JSON file, `content/game/towns/blocks/<key>.json`, read by
+`Modules/Towns/TownBlocks.cs`. `tests/Towns` runs the block validator over every block, and the CMS's
+Town blocks page shows them (`#town-blocks`).
+
+- **Frame.** Metres from the block's north-west corner: +X east, +Z south, +Y up from the block's own
+  level. In a town, east is toward the water, as in a layout. A piece's front faces +Z (south) at yaw
+  0; yaw is degrees about +Y, so 90 faces east, 180 north and 270 west.
+- **`size`** `[wide, deep]` in blocks: 1 or 2 each. A block is 32 m (four 8 m cells of the dungeon
+  lattice).
+- **`edges`** per side (`north`, `east`, `south`, `west`): `street` joins a neighbour, `open` does not,
+  `water` is the town's water and `rim` a canyon's rim.
+- **`ground`**: 16 rows of 16 letters a block (row 0 is north, letter 0 west), each a 2 m tile:
+  `S` street, `Y` yard, `G` garden, `R` grass, `T` terrain (the natural ground shows), `W` water.
+- **Sockets.** Each side has a street socket at its middle: tiles 7 and 8 of each block's length of it.
+  A `street` side has street there, an `open` side has none, so any two blocks join by convention.
+  A `water` side's border row is all water; a `rim` side's is ground (`T` or `R`).
+- **`buildings`**: typed slots, `{slot, type, at: [x, z], yaw, footprint: [across, deep], fill, service?}`.
+  `fill` lists the kit buildings that may stand there (a town picks one); the slot's footprint is
+  what an interior block will fill (#11406). A building's front is its footprint's +Z side.
+- **`pieces`**: loose kit pieces, `{piece, at: [x, z], yaw, attached?}`. `attached` marks a piece meant
+  to touch another, such as a pier on its quay wall.
+- **`markers`**: `{kind, at: [x, z], yaw}`, where kind is `arrival`, `counter`, `lamp` or `camera`.
+  Keepers stand where their kit building says.
+- **Snap.** Positions are on a 0.5 m grid and yaws are multiples of 15 degrees.
+
+The validator (`TownBlock.Problems`) holds every block to these rules, and also checks that:
+- every street tile is joined to a street socket;
+- each building fits its slot, stands off street and water, and its door opens onto a street tile 1 m
+  past its footprint;
+- no piece leaves the block, except out over its water by up to a pier's length;
+- no piece blocks a socket or a doorway;
+- no two placements overlap unless one is `attached`. Overlapping placements are where faces fight,
+  rusty-dagger's z-fighting lesson;
+- markers stand on walkable ground, outside buildings, and a counter faces a street tile: the tile
+  1 m in front of it, along its yaw, is street, where the customer stands.
+
+Each problem names its block and what is wrong.
+
 ## Audio
 
 The four loops (river wash, hearth, off-frame activity and a plucked-string piece) are

@@ -1,0 +1,60 @@
+{
+ "key": "landing-quay",
+ "role": "quay",
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "water",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "RRRRRRRRRRRYYYYW",
+  "RRRRRRRRRRRYYYYW",
+  "RRRRRRRRRRRYYYYW",
+  "RRRRRRRRRRRYYYYW",
+  "RRRRRRRRRRRSSSSW",
+  "RRRRRRRRRRRSSSSW",
+  "RRRRRRRRRRRSSSSW",
+  "SSSSSSSSSSSSSSSW",
+  "SSSSSSSSSSSSSSSW",
+  "RRRRRRRSSRRSSSSW",
+  "RRRRRRRSSRRSSSSW",
+  "RRRRRRRSSRRSSSSW",
+  "RRRRRRRSSRRSSSSW",
+  "RRRRRRRSSRRRRRRW",
+  "RRRRRRRSSRRRRRRW",
+  "RRRRRRRSSRRRRRRW"
+ ],
+ "pieces": [
+  {
+   "piece": "quay-wall",
+   "at": [29.5, 16]
+  },
+  {
+   "piece": "pier-short",
+   "at": [30, 16],
+   "attached": true
+  },
+  {
+   "piece": "ferry-shelter",
+   "at": [25, 11],
+   "yaw": 90
+  },
+  {
+   "piece": "landing-bell",
+   "at": [27, 22],
+   "yaw": 270
+  },
+  {
+   "piece": "barrel",
+   "at": [23, 4]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [22, 18]
+  }
+ ]
+}

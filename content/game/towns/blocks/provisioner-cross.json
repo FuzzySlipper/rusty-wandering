@@ -1,0 +1,72 @@
+{
+ "key": "provisioner-cross",
+ "role": "provisioner",
+ "size": [1, 1],
+ "edges": {
+  "north": "street",
+  "east": "street",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "RRRRRRRSSYYYYYYY",
+  "RRRRRRRSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "SSSSSSSSSSSSSSSS",
+  "SSSSSSSSSSSSSSSS",
+  "GGGGGGGSSYYYYYYY",
+  "GGGGGGGSSYYYYYYY",
+  "GGGGGGGSSYYYYYYY",
+  "GGGGGGGSSYYYYYYY",
+  "GGGGGGGSSYYYYYYY",
+  "GGGGGGGSSGGGGGGG",
+  "GGGGGGGSSGGGGGGG"
+ ],
+ "buildings": [
+  {
+   "slot": "provisioner",
+   "type": "service",
+   "at": [7, 9],
+   "yaw": 0,
+   "footprint": [10.5, 9.5],
+   "fill": [
+    "provisioner"
+   ],
+   "service": "provisioner"
+  },
+  {
+   "slot": "house",
+   "type": "house",
+   "at": [24, 23.5],
+   "yaw": 180,
+   "footprint": [9, 11.5],
+   "fill": [
+    "landing-house"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [24, 5]
+  },
+  {
+   "piece": "barrel",
+   "at": [25, 5.5]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [13, 13]
+  },
+  {
+   "kind": "lamp",
+   "at": [19, 19]
+  }
+ ]
+}

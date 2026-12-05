@@ -286,6 +286,24 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 404, name)
             raised.exception.close()
 
+    def test_town_blocks_carry_their_kit_and_name_missing_pieces(self):
+        game = Path(self.temp.name) / "content/game/towns"
+        write(game / "kit.json", {"pieces": {"inn": {"kind": "building", "mesh": "towns/kit/inn.glb", "entrance": [0, 1.3, 3.1]},
+                                             "barrel": {"kind": "dressing", "mesh": "towns/kit/barrel.glb"}}})
+        write(game / "blocks/inn-yard.json", {"key": "inn-yard", "role": "inn", "ground": ["S" * 16] * 16,
+                                              "buildings": [{"slot": "inn", "fill": ["inn"]}],
+                                              "pieces": [{"piece": "barrel"}, {"piece": "cart"}]})
+        write(game / "blocks/broken.json", "{")
+        document = json.loads(self.get("/api/towns/blocks")[1])
+        blocks = {block["key"]: block for block in document["blocks"]}
+        self.assertEqual(blocks["inn-yard"]["missing"], ["cart"])
+        self.assertEqual(blocks["inn-yard"]["file"], "content/game/towns/blocks/inn-yard.json")
+        self.assertIn("not JSON", blocks["broken"]["error"])
+        self.assertEqual(document["kit"]["inn"]["mesh"], "/media/content/towns/kit/inn.glb")
+        self.assertEqual(document["kit"]["inn"]["entrance"], [0, 1.3, 3.1])
+        catalog = json.loads(self.get("/api/catalog")[1])
+        self.assertIn("towns-block-inn-yard", [record["id"] for record in catalog["records"]])
+
 
 if __name__ == "__main__":
     unittest.main()

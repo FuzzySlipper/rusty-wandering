@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
@@ -52,6 +53,75 @@ Check.Section("town content is complete and every reference resolves", () =>
         "every building has an entrance and a hanging sign");
     Check.Equal(towns.Kit.Count + towns.Kit.Values.Count(piece => piece.Sign is not null), files.Keys.Count(file => file.EndsWith(".glb", StringComparison.Ordinal)),
         "the kit stages exactly its own pieces; nothing from the old composed stage remains");
+});
+
+Check.Section("every town block passes the block validator (#11401)", () =>
+{
+    Check.That(towns.Blocks.Count >= 7, "the first blocks, cut from the port and landing layouts, are read");
+    foreach (string role in new[] { "inn", "provisioner", "quay", "market", "houses" })
+        Check.That(towns.Blocks.Values.Any(block => block.Role == role), $"a block plays the role '{role}'");
+    foreach (TownBlock block in towns.Blocks.Values)
+    {
+        IReadOnlyList<string> problems = block.Problems(towns.Kit, [.. towns.Services.Keys]);
+        Check.That(problems.Count == 0, problems.Count == 0 ? $"{block.Key} is a sound block" : string.Join("; ", problems));
+        Check.That(block.Ground.GetLength(0) == block.Deep * TownBlock.Tiles && block.Ground.GetLength(1) == block.Wide * TownBlock.Tiles,
+            $"{block.Key} has {TownBlock.Tiles} ground tiles of {TownBlock.TileMetres} m a block side");
+    }
+
+    Check.That(TownBlock.Metres == TownBlock.Tiles * TownBlock.TileMetres, "a block's tiles span it exactly");
+    Check.That(TownBlock.Metres % 8 == 0, "a block is whole cells of the dungeon lattice's 8 m");
+});
+
+Check.Section("the block validator names what is wrong and where (#11401)", () =>
+{
+    string source = Encoding.UTF8.GetString(files[TownBlock.Directory + "inn-yard.json"].Span);
+    IReadOnlyList<string> Broken(Action<JsonObject> change)
+    {
+        JsonObject block = JsonNode.Parse(source)!.AsObject();
+        change(block);
+        return TownBlock.Read(TownBlock.Directory + "inn-yard.json", block.ToJsonString()).Problems(towns.Kit, [.. towns.Services.Keys]);
+    }
+
+    bool Says(IReadOnlyList<string> problems, string words) => problems.Any(problem => problem.StartsWith("inn-yard: ", StringComparison.Ordinal) && problem.Contains(words, StringComparison.Ordinal));
+    static JsonArray Ground(JsonObject block, Func<int, string, string> row) =>
+        [.. block["ground"]!.AsArray().Select((node, index) => (JsonNode)row(index, node!.GetValue<string>()))];
+
+    Check.That(Says(Broken(block => block["edges"]!["west"] = "street"), "west side is a street but its socket tiles"), "a street side without street at its sockets");
+    Check.That(Says(Broken(block => block["edges"]!["north"] = "water"), "north side is water"), "a water side that is not water");
+    Check.That(Says(Broken(block => block["ground"] = Ground(block, (row, text) => row == 0 ? "SSSSSSSSSSSSSSSS" : text)), "open but a street reaches a socket"),
+        "an open side a street runs into");
+    Check.That(Says(Broken(block => block["ground"] = Ground(block, (row, text) => row == 3 ? text[..14] + "SS" : text)), "not joined to any street socket"),
+        "stranded paving");
+    Check.That(Says(Broken(block => block["buildings"]![0]!["at"] = new JsonArray(6, 4)), "does not open onto a street tile"),
+        "a door that opens onto the yard");
+    Check.That(Says(Broken(block => block["buildings"]![0]!["footprint"] = new JsonArray(8, 8)), "does not fit its"),
+        "a building larger than its slot");
+    Check.That(Says(Broken(block => block["buildings"]![0]!["at"] = new JsonArray(28, 9)), "footprint leaves the block"),
+        "a slot hanging off the block");
+    Check.That(Says(Broken(block => block["buildings"]![0]!["at"] = new JsonArray(6, 12)), "footprint covers street"),
+        "a building on the street");
+    Check.That(Says(Broken(block => block["buildings"]![0]!["fill"] = new JsonArray("barrel")), "not a kit building"),
+        "a slot filled by a barrel");
+    Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(6, 7)), "overlap, so their faces would fight"),
+        "a barrel inside the inn");
+    Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(31.5, 15)), "blocks a street socket"),
+        "a barrel in the east socket");
+    Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(6, 15)), "stands in front of a door"),
+        "a barrel in the inn's doorway");
+    Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(33, 5)), "leaves the block other than out over its water"),
+        "a barrel off the block's land side");
+    Check.That(Says(Broken(block => block["pieces"]![0]!["at"] = new JsonArray(13.2, 5)), "0.5 m snap"), "a piece off the snap");
+    Check.That(Says(Broken(block => block["pieces"]![0]!["yaw"] = 7), "not a multiple of 15"), "a yaw off the step");
+    Check.That(Says(Broken(block => block["markers"]![0]!["at"] = new JsonArray(6, 9)), "stands inside a building"),
+        "a lamp inside the inn");
+    Check.That(Says(Broken(block => block["markers"]![0]!["kind"] = "spawn"), "is not one of"), "an unknown marker kind");
+    Check.That(Says(Broken(block => { block["markers"]![0]!["kind"] = "counter"; block["markers"]![0]!["yaw"] = 180; }), "does not face a street tile"),
+        "a counter must face a street tile");
+    Check.That(!Says(Broken(block => block["markers"]![0]!["kind"] = "counter"), "does not face a street tile"),
+        "a counter facing the street passes");
+    Check.Throws<InvalidDataException>(() => TownBlock.Read(TownBlock.Directory + "inn-yard.json", source.Replace("\"YYYY", "\"XYYY", StringComparison.Ordinal)),
+        "an unknown ground letter fails the read");
+    Check.Throws<InvalidDataException>(() => TownBlock.Read(TownBlock.Directory + "other.json", source), "a block stored under another name fails the read");
 });
 
 Check.Section("keepers' busts are parts rigs the Engine poses in the dialogue frame (#10027)", () =>

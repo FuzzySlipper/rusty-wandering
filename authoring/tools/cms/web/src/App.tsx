@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiRequest } from './api';
-import { activeSection, atlasUrl, canyonStructuresUrl, influencesUrl, listingUrl, parseHash, reliefUrl, searchUrl, towersUrl, traversalUrl, undergroundUrl, type Route } from './router';
+import { activeSection, atlasUrl, canyonStructuresUrl, influencesUrl, listingUrl, parseHash, reliefUrl, searchUrl, towersUrl, townBlocksUrl, traversalUrl, undergroundUrl, type Route } from './router';
 import { useApp } from './state';
 import { Empty } from './components/ui';
 import { OverviewPage } from './pages/OverviewPage';
@@ -15,6 +15,7 @@ import { TraversalPage, TraversalSpotPage } from './pages/TraversalPage';
 import { InfluencesPage } from './pages/InfluencesPage';
 import { ReliefPage } from './pages/ReliefPage';
 import { TowerPage, TowersPage } from './pages/TowersPage';
+import { TownBlocksPage } from './pages/TownBlocksPage';
 import { CanyonStructurePage, CanyonStructuresPage } from './pages/CanyonStructuresPage';
 
 interface GitStatus {
@@ -60,6 +61,8 @@ function renderRoute(route: Route) {
       return <TraversalPage />;
     case 'spot':
       return <TraversalSpotPage name={route.name} />;
+    case 'town-blocks':
+      return <TownBlocksPage blockKey={route.key} />;
   }
 }
 
@@ -83,7 +86,7 @@ export function App() {
   }, [route.page]);
 
   const section = activeSection(route);
-  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences' || route.page === 'relief';
+  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences' || route.page === 'relief' || route.page === 'town-blocks';
   return (
     <div class={`shell${atlas ? ' wide' : ''}`}>
       <aside class="sidebar">
@@ -118,6 +121,9 @@ export function App() {
           </a>
           <a href={canyonStructuresUrl()} aria-current={section === 'canyon-structures' ? 'page' : undefined}>
             Ruin canyons' structures
+          </a>
+          <a href={townBlocksUrl()} aria-current={section === 'town-blocks' ? 'page' : undefined}>
+            Town blocks
           </a>
           <a href={traversalUrl()} aria-current={section === 'traversal' ? 'page' : undefined}>
             Traversal spots

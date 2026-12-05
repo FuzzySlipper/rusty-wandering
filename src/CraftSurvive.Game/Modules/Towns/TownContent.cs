@@ -69,15 +69,19 @@ internal sealed record TownPortrait(string Rig, string Rest, string Talk, float 
 internal sealed record TownFigure(string Rig, string Clip, float MetresPerUnit, uint PixelGrid, float PoseRate, Color[] Palette);
 
 /// <summary>
-/// The town content (#9895): the kit, the layouts, the services and their people, and the timber
-/// palettes, all read from <c>content/game/towns</c>. A missing reference between them is an authoring
-/// error and fails the read.
+/// The town content (#9895): the kit, the layouts, the services and their people, the timber
+/// palettes and the town blocks (#11401), all read from <c>content/game/towns</c>. A missing reference
+/// between them is an authoring error and fails the read; a block's geometry is held by its validator
+/// (<see cref="TownBlock.Problems"/>), which the Towns tests run over every block.
 /// </summary>
 internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, TownLayout[] Layouts,
     IReadOnlyDictionary<string, ServiceDefinition> Services, IReadOnlyDictionary<string, string> Outcomes, string Hint,
     IReadOnlyDictionary<string, TownPerson[]> People, IReadOnlyDictionary<string, IReadOnlyDictionary<string, Color>> Palettes)
 {
     internal const string Root = "towns/";
+
+    /// <summary>The town blocks by key (#11401).</summary>
+    internal IReadOnlyDictionary<string, TownBlock> Blocks { get; init; } = new Dictionary<string, TownBlock>();
     private const string KitPath = Root + "kit.json", ServicesPath = Root + "services.json";
     private const string PeoplePath = Root + "people.json", PalettesPath = Root + "palettes.json";
     /// <summary>The largest block the Engine cuts a parts rig's screen-pixel grid into (rusty-engine #10716).</summary>
@@ -106,7 +110,7 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
             .ToDictionary(palette => palette.Name, palette => (IReadOnlyDictionary<string, Color>)palette.Value.EnumerateObject()
                 .ToDictionary(tint => tint.Name, tint => Colour(tint.Value)));
 
-        TownContent read = new(kit, layouts, definitions, outcomes, hint, keepers, treatments);
+        TownContent read = new(kit, layouts, definitions, outcomes, hint, keepers, treatments) { Blocks = TownBlock.ReadAll(content) };
         read.Check();
         return read;
     }
@@ -129,6 +133,15 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit, To
 
             foreach (string landmark in layout.Landmark.Choices)
                 if (!Kit.ContainsKey(landmark)) throw new InvalidDataException($"Town layout '{layout.Key}' names unknown landmark '{landmark}'.");
+        }
+
+        foreach (TownBlock block in Blocks.Values)
+        {
+            foreach (string piece in block.Buildings.SelectMany(building => building.Fill).Concat(block.Pieces.Select(piece => piece.Piece)))
+                if (!Kit.ContainsKey(piece)) throw new InvalidDataException($"Town block '{block.Key}' places unknown piece '{piece}'.");
+            foreach (BlockBuilding building in block.Buildings)
+                if (building.Service is string service && !Services.ContainsKey(service))
+                    throw new InvalidDataException($"Town block '{block.Key}' offers unknown service '{service}'.");
         }
 
         foreach (string service in Services.Keys)

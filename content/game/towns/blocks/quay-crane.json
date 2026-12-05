@@ -1,0 +1,63 @@
+{
+ "key": "quay-crane",
+ "role": "quay",
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "water",
+  "south": "open",
+  "west": "street"
+ },
+ "ground": [
+  "RRRRRRRRRRYYYYYW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "SSSSSSSSSSSSSSSW",
+  "SSSSSSSSSSSSSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYSSSW",
+  "RRRRRRRRRRYYYYYW"
+ ],
+ "pieces": [
+  {
+   "piece": "quay-wall",
+   "at": [29.5, 16]
+  },
+  {
+   "piece": "pier-long",
+   "at": [30, 10],
+   "attached": true
+  },
+  {
+   "piece": "crane",
+   "at": [29.5, 22],
+   "attached": true
+  },
+  {
+   "piece": "barrel",
+   "at": [24, 6]
+  },
+  {
+   "piece": "barrel",
+   "at": [25, 7]
+  },
+  {
+   "piece": "barrel",
+   "at": [24, 26]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [26, 16]
+  }
+ ]
+}
