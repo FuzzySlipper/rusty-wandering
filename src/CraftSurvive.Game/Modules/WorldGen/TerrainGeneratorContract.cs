@@ -180,9 +180,13 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// at most a stamina bar's climb between each, deeper one-way drops only where the run is too short for the ledges;
     /// version 81 shows that an excavation's diggers mined with water (#11327): a sluice channel down its passage from the hall
     /// and out over its portal's steps, its hall's walls scalloped where the jets cut them, and a third box out in the canyon
-    /// holding the fan of washed-out spoil over the floor before the portal (no spoil heaps in the hall any more).
+    /// holding the fan of washed-out spoil over the floor before the portal (no spoil heaps in the hall any more);
+    /// version 82 lays a megastructure's lane up its talus as a smooth ramp of rubble no steeper than a body walks, from the
+    /// canyon's floor on into the torn storey where the canyon before the face is too short, and banks an excavation's washed-out
+    /// spoil into a ramp up to its portal's threshold beside its two cut steps, both drawn as slopes rather than as metre
+    /// steps (#11385).
     /// </summary>
-    internal const uint CurrentVersion = 81;
+    internal const uint CurrentVersion = 82;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

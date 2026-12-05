@@ -32,6 +32,12 @@ internal static class Excavations
     internal const int PortalFloorLocal = 4;
 
     /// <summary>
+    /// The ramp of washed-out spoil banked up to the portal's threshold beside its cut steps (#11385): over the columns this far
+    /// across from the passage's middle one (the steps and the sluice channel take the other side), so a body walks in up it.
+    /// </summary>
+    internal const int RampAcrossFrom = 1, RampAcrossTo = 3;
+
+    /// <summary>
     /// The spoil box's floor stands this far under the wall's foot (#11327): the canyon's floor before the portal falls away
     /// toward its river, and the fan of washed-out spoil lies on it.
     /// </summary>

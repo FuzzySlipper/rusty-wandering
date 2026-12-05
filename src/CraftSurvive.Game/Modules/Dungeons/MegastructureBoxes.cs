@@ -43,6 +43,13 @@ internal static class MegastructureBoxes
     /// </summary>
     private const float TalusSlope = 0.72f, TalusOutward = 1.0f;
 
+    /// <summary>
+    /// The lane up the talus to the way in (#11385): it climbs no steeper than this (rise over run; the controller walks 50
+    /// degrees on a smooth slope), its densities are set this many voxels either side of its surface, and never under this.
+    /// </summary>
+    private const float LaneSlope = 0.6f, LaneLeastDensity = 0.001f;
+    private const int LaneSmoothReach = 2;
+
     /// <summary>A tall space's parapet over its void, one voxel high.</summary>
     private const int ParapetHeight = 1;
 
@@ -72,11 +79,12 @@ internal static class MegastructureBoxes
 
     /// <summary>
     /// The whole building before slicing: its volume and what it holds, its modules, doorways and lights in the whole's lattice,
-    /// the ground's height over each of its columns, and where the canyon opens it (the sill's voxel row and the talus's foot).
+    /// the ground's height over each of its columns, where the canyon opens it (the sill's voxel row and the talus's foot), and
+    /// the lane's surface up the talus over each of its columns (NaN off it).
     /// </summary>
     internal sealed record Whole(DungeonVolume Volume, bool[] Authored, IReadOnlyList<PlacedModule> Modules,
         IReadOnlyList<(int X, int Y, int Z, ModuleFace Face, SocketKind Kind)> Joins, IReadOnlyList<Vector3> Lights, PlacedModule? Vault,
-        float[] Ground, int SillY, (int X, int Z) Opening, (int X, int Z) TalusFoot, int TornCells)
+        float[] Ground, int SillY, (int X, int Z) Opening, (int X, int Z) TalusFoot, int TornCells, float[] Lane)
     {
         internal int SizeX => Volume.SizeX;
         internal int SizeZ => Volume.SizeZ;
@@ -91,17 +99,56 @@ internal static class MegastructureBoxes
         Wholes.GetValue(structure, s => new Lazy<Whole>(() => BuildWhole(s, ground), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
 
     /// <summary>A box made ready for the walking session: prepared as a cave is, its unheld voxels passing through to the ground.</summary>
-    internal static UndergroundCave Prepare(CanyonStructure structure, int box, CavePlacement placement, Func<double, double, double> ground)
+    /// <param name="preKit">
+    /// Its voxels before the kit drew its walls and floors as pieces (the census's walk in stands on voxels alone, and the pieces
+    /// collide where those voxels stood), rather than the drawn ones the walking session admits beside the pieces.
+    /// </param>
+    internal static UndergroundCave Prepare(CanyonStructure structure, int box, CavePlacement placement, Func<double, double, double> ground, bool preKit = false)
     {
         Built built = Build(structure, box, ground);
-        UndergroundCave cave = UnderCaves.Prepare(built.Candidate, placement);
+        DungeonCandidate candidate = preKit ? built.Candidate with { Layout = built.Candidate.Layout with { KitDrawn = null }, Walkable = built.Voxels } : built.Candidate;
+        UndergroundCave cave = UnderCaves.Prepare(candidate, placement);
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
         {
             if (!built.Authored[at]) materials[at] = CaveInterior.PassThrough;
         }
 
+        SmoothLane(structure, box, cave.Interior, ground);
         return cave;
+    }
+
+    /// <summary>
+    /// The lane up the talus drawn as a slope, not steps (#11385): its voxels take their distance from the lane's surface as
+    /// their density, as the overworld's ground does, so the walking session reconstructs a ramp a body walks. A box's voxels
+    /// otherwise keep the face-centred density that draws each block's faces, and a metre's step of those is a wall to a body.
+    /// </summary>
+    private static void SmoothLane(CanyonStructure structure, int box, CaveInterior interior, Func<double, double, double> ground)
+    {
+        Whole whole = WholeOf(structure, ground);
+        int boxesAcross = structure.Megastructure!.CellsAcross / Megastructures.BoxCells;
+        int ox = box / boxesAcross * Box, oz = box % boxesAcross * Box;
+        for (int z = 0; z < Box; z++)
+        for (int x = 0; x < Box; x++)
+        {
+            int wx = ox + x, wz = oz + z;
+            if (wx >= whole.SizeX || wz >= whole.SizeZ) continue;
+            float surface = whole.Lane[(wz * whole.SizeX) + wx];
+            if (float.IsNaN(surface)) continue;
+            for (int y = Math.Max(0, (int)MathF.Floor(surface) - LaneSmoothReach); y <= (int)MathF.Floor(surface) + LaneSmoothReach && y < BoxY; y++)
+            {
+                int at = interior.Index(x, y, z);
+                if (interior.Materials[at] == CaveInterior.PassThrough)
+                {
+                    // The open air over the lane outside the face is the box's own here: the overworld's would measure its
+                    // distance from the canyon's floor, and the ramp would draw with a crease where the two meet.
+                    if (y + 0.5f <= surface) continue;
+                    interior.Materials[at] = (ushort)BlockId.Air;
+                }
+
+                interior.Densities[at] = MathF.Max(MathF.Abs(y + 0.5f - surface), LaneLeastDensity);
+            }
+        }
     }
 
     /// <summary>One box of the building: its slice of the whole, its modules, kit and life.</summary>
@@ -537,6 +584,8 @@ internal static class MegastructureBoxes
 
         // The talus: the building's fallen half, grown over, from the canyon's floor up to the way in along the wall's foot.
         (int X, int Z) foot = (Math.Max(0, openX - 3), openZ);
+        float[] lane = new float[sizeX * sizeZ];
+        Array.Fill(lane, float.NaN);
         if (sill >= 0)
         {
             float lowest = float.PositiveInfinity;
@@ -558,26 +607,49 @@ internal static class MegastructureBoxes
                     }
                 }
 
-                // A lane up it, as wide as the way in: whatever of the torn rooms stands in it is buried under the talus or broken
-                // away over it, so the climb is a voxel at a step all the way to the way in.
-                if (MathF.Abs(along) <= WayHalf)
-                {
-                    float lane = sill - (TalusSlope * (openX - x));
-                    for (int y = Math.Max(0, (int)MathF.Floor(g)); y < sill + WayHeight && y < BoxY; y++)
-                    {
-                        if (y < lane) { if (y + 0.5f > g || authored[Index(x, y, z)]) Set(x, y, z, BlockId.Rubble); }
-                        else if (authored[Index(x, y, z)] || y + 0.5f <= g) Set(x, y, z, BlockId.Air);
-                    }
-                }
-
                 // Its foot: the lowest canyon floor beside the way in that the talus reaches down to.
                 if (MathF.Abs(along) <= WayHalf && g < lowest && h - g < 1.5f) { lowest = g; foot = (x, z); }
+            }
+
+            // A lane up it, as wide as the way in, of rubble alone (#11385): a smooth ramp from the canyon's floor at the boxes'
+            // front to the sill (its densities set in SmoothLane), no steeper than LaneSlope. Where the canyon before the face is
+            // too short for that, it climbs on into the torn storey over the fallen floor of the one under it. Whatever of the
+            // torn rooms or the talus stands in it is buried under it or broken away over it, and its tread is rubble. It is one
+            // plane across its width, from the floor along the front on average: a lane that tilts across as the floor does turns
+            // a body walking up it aside into its walls.
+            int wayEnd = Math.Min(sizeX, openX + WayDepth);
+            int laneFrom = Math.Max(0, openZ - WayHalf), laneTo = Math.Min(sizeZ - 1, openZ + WayHalf);
+            float front = 0f;
+            for (int z = laneFrom; z <= laneTo; z++) front += groundAt[z * sizeX] / (laneTo - laneFrom + 1);
+            for (int z = laneFrom; z <= laneTo; z++)
+            {
+                int rampEnd = Math.Clamp((int)MathF.Ceiling((sill - front) / LaneSlope), openX, wayEnd - WayHalf);
+                for (int x = 0; x < rampEnd; x++)
+                {
+                    float g = groundAt[(z * sizeX) + x];
+                    float surface = front + ((sill - front) * (x + 0.5f) / rampEnd);
+                    lane[(z * sizeX) + x] = surface;
+                    int laneTop = (int)MathF.Round(surface);
+                    // Outside, down to the canyon's floor; inside, down to the floor of the storey under the sill; and wherever
+                    // the wall's foot or the building stands over the lane, cut down to it. Under its tread, as deep as its
+                    // densities reach, it is rubble whatever stood there (the canyon's floor, the wall's bedded rock), so no other
+                    // field than the ramp's meets its surface.
+                    int bed = laneTop - 1 - LaneSmoothReach;
+                    int from = Math.Max(0, Math.Min(bed, x < openX ? (int)MathF.Floor(g) : sill - Storey));
+                    for (int y = from; y < sill + WayHeight && y < BoxY; y++)
+                    {
+                        bool held = authored[Index(x, y, z)];
+                        if (y >= bed && y < laneTop) Set(x, y, z, BlockId.Rubble);
+                        else if (y < laneTop) { if (y + 0.5f > g || held) Set(x, y, z, BlockId.Rubble); }
+                        else if (held || y + 0.5f <= g) Set(x, y, z, BlockId.Air);
+                    }
+                }
             }
         }
 
         // Its relics: one module light in a few, so a building of hundreds of rooms is not lit everywhere.
         List<Vector3> lights = [.. moduleLights.Where(l => Hash((int)l.X, (int)l.Y, (int)l.Z, site.Seed ^ 0x11E7U) < 1.0 / RelicEvery)];
-        return new Whole(volume, authored, modules, distinctJoins, lights, vaultModule, groundAt, sill, (openX, openZ), foot, torn);
+        return new Whole(volume, authored, modules, distinctJoins, lights, vaultModule, groundAt, sill, (openX, openZ), foot, torn, lane);
     }
 
     /// <summary>Whether a voxel of a space's cell opens onto the rest of the space: between its cells, but its outer walls kept.</summary>

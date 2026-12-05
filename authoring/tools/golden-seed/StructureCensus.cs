@@ -31,15 +31,31 @@ internal static class StructureCensus
         JsonArray rows = [];
         int failing = 0;
         Dictionary<string, int> byKind = [];
+        // STRUCTURE_ONLY=excavation:113,megastructure:112 censuses just those (their cities alone are laid out).
+        HashSet<string>? only = Environment.GetEnvironmentVariable("STRUCTURE_ONLY") is string o ? [.. o.Split(',', StringSplitOptions.RemoveEmptyEntries)] : null;
+        HashSet<int>? onlyCities = only is null ? null : [.. only.Select(id => int.Parse(id[(id.IndexOf(':') + 1)..], CultureInfo.InvariantCulture) / CanyonStructure.PerCityStride)];
+        using ControllerWalk walker = new();
         foreach (BuriedCity city in underground.Cities)
         {
+            if (onlyCities is not null && !onlyCities.Contains(city.Id)) continue;
             List<string> reasons = [];
             IReadOnlyList<PlannedUnderground.PlacedStructure> structures = underground.LayOut(city, reasons.Add);
             foreach (string reason in reasons) log("  turned down: " + reason);
             log(FormattableString.Invariant($"city {city.Id}: {structures.Count} structures ({clock.Elapsed.TotalSeconds:F0} s)"));
             foreach (PlannedUnderground.PlacedStructure placed in structures)
             {
+                if (only is not null && !only.Contains(placed.Structure.Id)) continue;
                 (JsonObject row, bool passes) = placed.Structure.Megastructure is not null ? DescribeMegastructure(placed, underground.Ground) : Describe(placed, underground.Ground);
+                // The way in from the canyon's floor, walked by the live controller (#11385).
+                ControllerWalk.Result walkIn = WalkIn(placed, recipe, underground.Ground, walker);
+                row["walkIn"] = new JsonObject
+                {
+                    ["reached"] = walkIn.Reached, ["along"] = Math.Round(walkIn.Along, 1), ["stop"] = walkIn.Stop,
+                    ["end"] = new JsonArray(Math.Round(walkIn.End.X, 1), Math.Round(walkIn.End.Y, 1), Math.Round(walkIn.End.Z, 1)),
+                    ["heights"] = new JsonArray([.. walkIn.Heights.Select(h => (JsonNode)h)]),
+                };
+                row["summary"] = row["summary"]!.GetValue<string>() + "; walk in from the canyon's floor " + walkIn;
+                passes &= walkIn.Reached;
                 rows.Add(row);
                 if (!passes) failing++;
                 string kind = placed.Structure.Site.Kind.ToString();
@@ -417,6 +433,22 @@ internal static class StructureCensus
         row["summary"] = FormattableString.Invariant(
             $"{structure.Id} city {site.City} at {site.OriginX},{site.FootY},{site.OriginZ}: {plan.Kind} {plan.CellsIn}x{plan.CellsAcross} cells, {plan.Storeys} storeys, {plan.Spaces.Count} spaces, damage {plan.DamagedShare:P0}, torn {whole.TornCells} cells, talus {plan.TornSillY - site.FootY} m; sill {(sillReached ? "reached" : "NOT reached")}, spaces {spacesReached}/{spacesStanding} (inside {insideReached}), vault {(vaultReached ? "reached" : "NOT reached")}");
         return (row, passes);
+    }
+
+    /// <summary>A walk in from the canyon's floor is given this long, and has reached the inside within this of its goal.</summary>
+    private const float WalkInSeconds = 30f, WalkInReach = 2.5f;
+
+    /// <summary>
+    /// The way in walked as a player walks it (#11385): every box of the structure admitted as the walking session admits it,
+    /// the live controller walked in, steered at the goal, from where <c>craft.canyon.structure goto</c> stands a player, to the first
+    /// box's inside.
+    /// </summary>
+    private static ControllerWalk.Result WalkIn(PlannedUnderground.PlacedStructure placed, TerrainRecipe recipe, Func<double, double, double> ground, ControllerWalk walker)
+    {
+        CanyonStructure structure = placed.Structure;
+        List<(CavePlacement, UndergroundCave)> boxes = [.. placed.Boxes.Select((placement, i) => (placement, structure.Megastructure is not null
+            ? MegastructureBoxes.Prepare(structure, i, placement, ground, preKit: true) : ExcavationBoxes.Prepare(structure, i, placement, ground, preKit: true)))];
+        return walker.Walk(recipe, boxes, structure.ApproachStand, structure.InwardHeading, structure.Inside, WalkInReach, WalkInSeconds);
     }
 
     /// <summary>A megastructure passes its walk when at least this share of its standing spaces is reached from the canyon's floor.</summary>

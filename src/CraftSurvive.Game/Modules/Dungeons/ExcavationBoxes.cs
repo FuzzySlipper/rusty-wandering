@@ -10,8 +10,9 @@ namespace CraftSurvive.Game.Modules.Dungeons;
 /// fill and buildings) and everywhere else passes through to the ground (<see cref="CaveInterior.PassThrough"/>).
 /// <list type="bullet">
 /// <item><b>The approach box:</b> the diggers' portal at the wall's foot, a dressed frame of cut stone with a timber lintel
-/// and a threshold, and the dug passage behind it, five metres square with a rounded roof and timber props, climbing by cut
-/// steps to the old ground; their sluice channel down the middle of its floor, out over the threshold and the steps.</item>
+/// and a threshold, two cut steps up to it with a ramp of washed-out spoil banked beside them, and the dug passage behind it,
+/// five metres square with a rounded roof and timber props, climbing by cut steps to the old ground; their sluice channel down
+/// the middle of its floor, out over the threshold and the steps.</item>
 /// <item><b>The hall box:</b> a broad vault the diggers' jets cut out of the burial fill at the old ground, its floor the city's
 /// paving, its walls and roof the fill's earth and gravel beds, scalloped and fluted where the water cut them, pillars of fill
 /// left standing, the sluice channel's head by the way in and the diggers' cold hearth beside it; and the Ancient buildings
@@ -67,6 +68,14 @@ internal static class ExcavationBoxes
     private const int StepsOut = 4;
 
     /// <summary>
+    /// The ramp of washed-out spoil up to the portal's threshold (#11385): no steeper than this (rise over run), its voxels'
+    /// densities their distance from its surface this many voxels either side of it, and never quite on it.
+    /// </summary>
+    private const float RampSlope = 0.6f, RampLeastDensity = 0.001f;
+
+    private const int RampReach = 2;
+
+    /// <summary>
     /// The spoil fan (#11327): it spreads this far from the foot of the portal's steps, this far either side of straight out
     /// (radians), and lies up to this thick over the canyon's floor at its head.
     /// </summary>
@@ -94,20 +103,51 @@ internal static class ExcavationBoxes
     /// A box's voxels and which of them the structure holds (the rest pass through), with its layout for dressing, and its voxels
     /// before the kit drew its walls as pieces (what a walk check reads: the kit's pieces collide where its walls stood).
     /// </summary>
-    internal sealed record Built(DungeonCandidate Candidate, bool[] Authored, string Readout, DungeonVolume Voxels);
+    internal sealed record Built(DungeonCandidate Candidate, bool[] Authored, string Readout, DungeonVolume Voxels)
+    {
+        /// <summary>The ramp's surface (box-local height) over each of its columns, x fastest, NaN off it; null where none.</summary>
+        internal float[]? Ramp { get; init; }
+    }
 
     /// <summary>A box made ready for the walking session: prepared as a cave is, its unheld voxels passing through to the ground.</summary>
-    internal static UndergroundCave Prepare(CanyonStructure structure, int box, CavePlacement placement, Func<double, double, double> ground)
+    /// <param name="preKit">
+    /// Its voxels before the kit drew its walls and floors as pieces (the census's walk in stands on voxels alone, and the pieces
+    /// collide where those voxels stood), rather than the drawn ones the walking session admits beside the pieces.
+    /// </param>
+    internal static UndergroundCave Prepare(CanyonStructure structure, int box, CavePlacement placement, Func<double, double, double> ground, bool preKit = false)
     {
         Built built = Build(structure, box, ground);
-        UndergroundCave cave = UnderCaves.Prepare(built.Candidate, placement);
+        DungeonCandidate candidate = preKit ? built.Candidate with { Layout = built.Candidate.Layout with { KitDrawn = null }, Walkable = built.Voxels } : built.Candidate;
+        UndergroundCave cave = UnderCaves.Prepare(candidate, placement);
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
         {
             if (!built.Authored[at]) materials[at] = CaveInterior.PassThrough;
         }
 
+        if (built.Ramp is float[] ramp) SmoothRamp(ramp, cave.Interior);
         return cave;
+    }
+
+    /// <summary>
+    /// The ramp drawn as a slope, not steps (#11385): its voxels and the air over it take their distance from its surface as
+    /// their density, as the overworld's ground does. A box's voxels otherwise keep the face-centred density that draws each
+    /// block's faces, and a metre's step of those is a wall to a body.
+    /// </summary>
+    private static void SmoothRamp(float[] ramp, CaveInterior interior)
+    {
+        for (int z = 0; z < SizeZ; z++)
+        for (int x = 0; x < SizeX; x++)
+        {
+            float surface = ramp[(z * SizeX) + x];
+            if (float.IsNaN(surface)) continue;
+            for (int y = Math.Max(0, (int)MathF.Floor(surface) - RampReach); y <= (int)MathF.Floor(surface) + RampReach && y < SizeY; y++)
+            {
+                int at = interior.Index(x, y, z);
+                if (interior.Materials[at] == CaveInterior.PassThrough) continue;
+                interior.Densities[at] = MathF.Max(MathF.Abs(y + 0.5f - surface), RampLeastDensity);
+            }
+        }
     }
 
     /// <summary>One of an excavation's boxes: its voxels, modules and kit. The spoil fan is laid over the walked ground.</summary>
@@ -225,15 +265,17 @@ internal static class ExcavationBoxes
             }
         }
 
-        // The portal: a dressed frame about a squared opening, a timber lintel, a threshold slab and two cut steps up to it.
+        // The portal: a dressed frame about a squared opening, a timber lintel, a threshold slab and two cut steps up to it on
+        // the sluice channel's side; the spoil ramp (LayRamp) is banked up to it on the other.
         int pz0 = Middle - (PortalWidth / 2), pz1 = Middle + (PortalWidth / 2);
         int fx0 = foot - FrameDepth, fx1 = foot - 1;
         canvas.Fill(fx0, floor0 - 1, pz0 - FrameThickness, fx1, floor0 + PortalHeight + FrameThickness - 1, pz1 + FrameThickness, BlockId.Cobblestone);
         canvas.Fill(fx0, floor0, pz0, fx1 + 1, floor0 + PortalHeight - 1, pz1, BlockId.Air);
         canvas.Fill(fx0, floor0 + PortalHeight - 1, pz0, fx1, floor0 + PortalHeight - 1, pz1, BlockId.Log);
         canvas.Fill(fx0, floor0 - 1, pz0, fx1 + 1, floor0 - 1, pz1, BlockId.Cobblestone);
-        canvas.Fill(fx0 - (StepsOut / 2), floor0 - 2, pz0, fx0 - 1, floor0 - 2, pz1, BlockId.Cobblestone);
-        canvas.Fill(fx0 - StepsOut, floor0 - 3, pz0, fx0 - (StepsOut / 2) - 1, floor0 - 3, pz1, BlockId.Cobblestone);
+        int stepsTo = Middle + Excavations.RampAcrossFrom - 1;
+        canvas.Fill(fx0 - (StepsOut / 2), floor0 - 2, pz0, fx0 - 1, floor0 - 2, stepsTo, BlockId.Cobblestone);
+        canvas.Fill(fx0 - StepsOut, floor0 - 3, pz0, fx0 - (StepsOut / 2) - 1, floor0 - 3, stepsTo, BlockId.Cobblestone);
 
         // The sluice channel (#11327): a groove of dressed stone down the middle of the floor, from the passage's top out over
         // the threshold and down the steps, stepping with them, kerbed either side; the fill's slurry ran out down it.
@@ -243,14 +285,43 @@ internal static class ExcavationBoxes
             Channel(canvas, x, floorTop);
         }
 
-        // The head of the spoil fan, before the steps; the rest lies in the spoil box.
+        // The head of the spoil fan, before the portal; the rest lies in the spoil box.
         LayFan(structure, box, canvas, ground);
+        float[] ramp = LayRamp(structure, box, canvas, ground, fx0, Middle + Excavations.RampAcrossFrom, Middle + Excavations.RampAcrossTo);
 
         Vector3 portal = new(foot - FrameDepth - 1, floor0, Middle + 0.5f);
         Vector3 top = new(SizeX - 1, floor0 + rise, Middle + 0.5f);
         DungeonLayout layout = new($"{structure.Id}-approach", canvas.Volume, portal, top, []);
         string readout = $"{structure.Id} approach: portal at the wall's foot, passage climbing {rise} m to the old ground";
-        return Finish(canvas, layout, readout);
+        return Finish(canvas, layout, readout) with { Ramp = ramp };
+    }
+
+    /// <summary>
+    /// The ramp up to the portal's threshold (#11385): the spoil the water carried out, banked against the wall's foot beside
+    /// the cut steps, from the canyon's floor up to the threshold, no steeper than <see cref="RampSlope"/>, and drawn as a slope
+    /// (<see cref="SmoothRamp"/>): the steps' metre risers, on the smooth ground, are too steep for a body to walk. Bedded as
+    /// the fan is, and the air over it the box's own. Returns its surface over each column it covers.
+    /// </summary>
+    private static float[] LayRamp(CanyonStructure structure, StructureBoxPlan box, Canvas canvas, Func<double, double, double> ground, int fx0, int pz0, int pz1)
+    {
+        float[] ramp = new float[SizeX * SizeZ];
+        Array.Fill(ramp, float.NaN);
+        int threshold = Excavations.PortalFloorLocal;
+        for (int z = pz0; z <= pz1; z++)
+        for (int x = fx0 - 1; x >= 0; x--)
+        {
+            // Over its whole run to the box's face, and on the canyon's floor where that stands over it, so its own voxels
+            // draw the way in from the floor to the threshold (the walked floor can lie a metre off the ground it is laid on).
+            Vector3 world = structure.Site.ToWorld(x + box.OffsetIn + 0.5, 0, z + box.OffsetAcross + 0.5);
+            float floor = (float)ground(world.X, world.Z) - box.BaseY;
+            float surface = Math.Min(threshold, Math.Max(threshold - (RampSlope * (fx0 - x - 0.5f)), floor));
+            ramp[(z * SizeX) + x] = surface;
+            int top = (int)MathF.Round(surface);
+            for (int y = top - 1 - RampReach; y < top; y++) canvas.Set(x, y, z, y % 3 == 0 ? BlockId.Gravel : BlockId.Sand);
+            for (int y = top; y <= top + RampReach; y++) canvas.Set(x, y, z, BlockId.Air);
+        }
+
+        return ramp;
     }
 
     /// <summary>The hall: dug out of the fill at the old ground, its buildings standing in it.</summary>

@@ -81,5 +81,6 @@ internal static class TerrainGenerationGoldens
         [79] = 0x2077d73fbc3927edUL,
         [80] = 0x480f181fb2b17e4eUL,
         [81] = 0x68b58f87e764320bUL,
+        [82] = 0xe0ccfe835328532cUL,
     };
 }

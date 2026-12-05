@@ -129,6 +129,7 @@
     <Compile Include="$(ProductModules)Dungeons/VerticalSampler.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/DungeonCollision.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/VoxelMaterialRules.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)Terrain/TerrainSurfaces.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/DungeonRoutes.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/DungeonCandidates.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/CaveGenerator.cs" LinkBase="Product" />

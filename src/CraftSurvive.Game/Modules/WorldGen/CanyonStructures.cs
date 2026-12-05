@@ -75,6 +75,34 @@ internal sealed record CanyonStructure(int Index, CanyonStructureSite Site, IRea
 
     /// <summary>A box's corner, in world metres: the box's own (0, 0, 0), its +x the frame's +x.</summary>
     internal Vector3 Corner(StructureBoxPlan box) => Site.ToWorld(box.OffsetIn, box.BaseY, box.OffsetAcross);
+
+    /// <summary>The canyon's floor this far out before the way in: where a walk in starts (#11385).</summary>
+    internal const double ApproachStandMetres = 14;
+
+    /// <summary>A walk in has reached the first box's inside this far past the excavation's portal, or the megastructure's torn face.</summary>
+    internal const double InsideMetres = 6;
+
+    /// <summary>
+    /// The way in's line across the frame: up the middle of the spoil ramp beside the portal's steps for an excavation, the
+    /// middle of the torn opening's cell for a megastructure (its lattice need not be centred on the gate).
+    /// </summary>
+    internal double WayAcross => Megastructure is MegastructurePlan mega
+        ? mega.AcrossStart + (mega.Entry.J * Megastructures.Cell) + (Megastructures.Cell / 2) + 0.5
+        : ((Excavations.RampAcrossFrom + Excavations.RampAcrossTo) / 2) + 0.5;
+
+    /// <summary>Where a walk in starts: on the canyon's floor before the way in, on its line (feet, a metre over the foot).</summary>
+    internal Vector3 ApproachStand => Site.ToWorld(-ApproachStandMetres, Site.FootY + 1, WayAcross);
+
+    /// <summary>
+    /// Where a walk in from the canyon's floor has reached the first box's inside (#11385): the excavation's passage past its
+    /// portal, at the wall's foot; the megastructure's torn storey past its face, on its sill.
+    /// </summary>
+    internal Vector3 Inside => Megastructure is MegastructurePlan mega
+        ? Site.ToWorld(mega.TornFaceIn + InsideMetres, mega.TornSillY, WayAcross)
+        : Site.ToWorld(InsideMetres, Site.FootY, WayAcross);
+
+    /// <summary>The heading a walk in faces: the frame's +x, in degrees (0 looking along -z, as a resume's).</summary>
+    internal float InwardHeading => (float)(Math.Atan2(Site.InX, -Site.InZ) * 180d / Math.PI);
 }
 
 /// <summary>

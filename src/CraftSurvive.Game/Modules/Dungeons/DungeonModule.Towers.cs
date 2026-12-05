@@ -214,11 +214,11 @@ internal sealed partial class DungeonModule
             }
             else
             {
-                spot = site.ToWorld(-StructureApproachStand, site.FootY + 1, 0.5);
+                spot = found.Structure.ApproachStand;
             }
 
-            // Facing into the wall: the frame's +x, as a resume's heading (degrees, 0 looking along -z).
-            heading = (float)(Math.Atan2(site.InX, -site.InZ) * 180d / Math.PI);
+            // Facing into the wall: the frame's +x, as a resume's heading.
+            heading = found.Structure.InwardHeading;
             steer = 0;
             resume = new ResumeTarget(spot, heading, found.Structure.Id);
             AskAt(spot);
@@ -231,9 +231,6 @@ internal sealed partial class DungeonModule
 
     /// <summary>Where hall stands the player in a megastructure: this far in from its torn face.</summary>
     private const double StructureInsideTorn = 10;
-
-    /// <summary>Where goto stands the player: this far out on the canyon's floor before a structure's way in.</summary>
-    private const float StructureApproachStand = 14f;
 
     /// <summary>Where to stand in a tier: the ring room by the even flight's foot, on the tier's lowest walked storey (the crown's highest).</summary>
     private static Vector3 TowerSpot(TowerInterior tower, int index)
