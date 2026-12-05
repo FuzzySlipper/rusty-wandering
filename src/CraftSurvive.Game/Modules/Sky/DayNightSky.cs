@@ -85,6 +85,14 @@ internal sealed class DayNightSky : IDisposable
     /// <summary>By day the eyes settle in seconds (1/s), so walking into a forest's shade or back out into the sun does not hold the wrong exposure for a minute.</summary>
     private const float DayEyeAdjustRate = 0.25f;
 
+    /// <summary>
+    /// Underground the eyes never open past 1, the dark being the lantern's to push back, but they stop down against a glare
+    /// (#11389): a rock face at arm's length takes the hip lantern's light at a few times a step away's, and at exposure 1 it
+    /// burned to white. They aim at this luminance - above a lit cave's own average, so only a near face filling the view moves
+    /// them - as far down as the least exposure, closing at the rate (1/s) in a second or two, as eyes narrow to a glare.
+    /// </summary>
+    private const float UndergroundTargetLuminance = 0.45f, UndergroundLeastExposure = 0.12f, UndergroundEyeAdjustRate = 1f;
+
     /// <summary>By night the grade cools and loses colour by this much (at no daylight), so moonlight reads as night rather than a dim day.</summary>
     private const float NightCooling = -0.12f, NightDesaturation = -0.35f;
     private float gradeNight;
@@ -652,7 +660,7 @@ internal sealed class DayNightSky : IDisposable
         engine.CameraView.SetMoon(default);
         engine.CameraView.SetStars(default);
         engine.CameraView.SetSunShafts(new SunShaftsRequest(0f, 0f));
-        EyesHeld();
+        EyesUnderground();
         RelightUnderground();
         if (skylit)
         {
@@ -978,8 +986,9 @@ internal sealed class DayNightSky : IDisposable
             skyShadowLight with { Intensity = skyShadowLight.Intensity * caveShare },
             fillLight with { Intensity = fillLight.Intensity * caveShare },
             moonLight with { Intensity = moonLight.Intensity * caveShare });
-        // The eyes adapt to the light that reaches them: going down a cave as they do at nightfall (#10889).
-        Eyes(1f - ((float)daylight * caveShare));
+        // The eyes adapt to the light that reaches them: going down a cave as they do at nightfall (#10889), toward the
+        // underground's own eyes as the day's share falls (#11389).
+        Eyes(1f - ((float)daylight * caveShare), caveShare);
         if (Math.Abs(gradeNight - (1f - (float)daylight)) > RelightStep)
         {
             gradeNight = 1f - (float)daylight;
@@ -994,7 +1003,7 @@ internal sealed class DayNightSky : IDisposable
         cloudColour = Vector3.Lerp(GoldenCloudColour, TwilightCloudColour, (float)Smooth(sunElevation, CloudsPinkFrom, CloudsPinkTo));
         if (!submerged)
         {
-            Air(time, daylight, blend, eyes, moonShare);
+            Air(time, daylight, blend, eyes, moonShare, open: caveShare);
         }
 
         Clouds(underground || onMap ? WeatherLook.Clear(weather.Flow) : weather);
@@ -1064,16 +1073,27 @@ internal sealed class DayNightSky : IDisposable
     private static readonly LightDescriptor Off = Directional(Vector3.One, 0f, -Vector3.UnitY) with { Enabled = false, ShadowIntent = LightShadowIntent.Disabled };
 
     /// <summary>How far the eyes may open, and what they aim at, moving from the day's to the night's as the daylight goes (0 by day, 1 by night).</summary>
-    private void Eyes(float night)
+    /// <param name="open">The share of the day reaching the player down a cave (#10889): below 1 the eyes move toward the
+    /// underground's (<see cref="EyesUnderground"/>), so under a shallow cover they no longer open to a night's 2.5 on the
+    /// lantern's light (#11389).</param>
+    private void Eyes(float night, float open = 1f)
     {
-        float dark = Math.Clamp(night, 0f, 1f);
+        float dark = Math.Clamp(night, 0f, 1f), sky = Math.Clamp(open, 0f, 1f);
         float most = DayMaxExposure + ((NightMaxExposure - DayMaxExposure) * dark);
         float target = DayTargetLuminance * MathF.Pow(NightTargetLuminance / DayTargetLuminance, dark);
         float rate = DayEyeAdjustRate + ((NightEyeAdjustRate - DayEyeAdjustRate) * dark);
-        engine.CameraView.SetAutoExposure(new AutoExposureRequest(true, rate, 1f, most, target));
+        engine.CameraView.SetAutoExposure(new AutoExposureRequest(true,
+            UndergroundEyeAdjustRate + ((rate - UndergroundEyeAdjustRate) * sky),
+            UndergroundLeastExposure + ((1f - UndergroundLeastExposure) * sky),
+            1f + ((most - 1f) * sky),
+            UndergroundTargetLuminance * MathF.Pow(target / UndergroundTargetLuminance, sky)));
     }
 
-    /// <summary>Eyes that do not open: underground the dark is the torch's to push back, and the map reads as drawn.</summary>
+    /// <summary>Eyes underground (#11389): never opening past 1, stopping down against a near face's glare.</summary>
+    private void EyesUnderground() =>
+        engine.CameraView.SetAutoExposure(new AutoExposureRequest(true, UndergroundEyeAdjustRate, UndergroundLeastExposure, 1f, UndergroundTargetLuminance));
+
+    /// <summary>Eyes that do not move: the map reads as drawn.</summary>
     private void EyesHeld() =>
         engine.CameraView.SetAutoExposure(new AutoExposureRequest(true, DayEyeAdjustRate, 1f, 1f));
 
@@ -1126,7 +1146,10 @@ internal sealed class DayNightSky : IDisposable
 
     /// <summary>The air in the open: the horizon's fog, haze toward the sun, its disc, and its shafts when it is low.</summary>
     /// <param name="uniformFog">Fog at one density at every height (under a cave's opening, so anything far beyond the opening fades whatever its height).</param>
-    private void Air(WorldTime time, double daylight, SkyBlend blend, Vector3 eyes, float moonShare, bool uniformFog = false)
+    /// <param name="open">The share of the day reaching the player down a cave (#10889): the fog closes toward the underground's
+    /// dark and the haze and shafts fade with it, so a passage under a shallow cover fades into dark, not into the open sky's
+    /// bright horizon (#11389).</param>
+    private void Air(WorldTime time, double daylight, SkyBlend blend, Vector3 eyes, float moonShare, bool uniformFog = false, float open = 1f)
     {
         double dayFraction = time.DayFraction;
         double elevation = WorldClock.SunElevation(dayFraction);
@@ -1137,6 +1160,8 @@ internal sealed class DayNightSky : IDisposable
         float airShare = Math.Min(1f, (CloudAirShare * w.Cloud) + (MurkAirShare * w.Murk));
         if (w.Air != Vector3.Zero) horizon = Vector3.Lerp(horizon, w.Air * (NightAir + ((1f - NightAir) * (float)daylight)), airShare);
         float weatherThickening = 1f + (MurkFog * w.Murk) + (RainFog * w.Precipitation) + (CloudFog * w.Cloud);
+        float sky = Math.Clamp(open, 0f, 1f);
+        horizon = Vector3.Lerp(new Vector3(UndergroundFog.R, UndergroundFog.G, UndergroundFog.B), horizon, sky);
         Color fogColour = new(horizon.X, horizon.Y, horizon.Z, 1f);
         // The Engine refuses exponential fog of zero density, so a tuned-away horizon fog is fog off (#10015).
         engine.CameraView.SetFog(!horizonShown
@@ -1147,7 +1172,7 @@ internal sealed class DayNightSky : IDisposable
         float warmth = Warmth(elevation);
         // A low sun hazes the air toward it more strongly and more widely, as much as the evening is spectacular.
         float low = (float)TwilightGlow(elevation) * spectacle;
-        Vector3 haze = Vector3.Lerp(DayHazeColour, DuskHazeColour, warmth) * ((float)daylight + (LowSunHaze * low)) * (1f - w.Cloud);
+        Vector3 haze = Vector3.Lerp(DayHazeColour, DuskHazeColour, warmth) * ((float)daylight + (LowSunHaze * low)) * (1f - w.Cloud) * sky;
         float nightSkyLight = NightSkyLightIntensity * (1f + (MoonSkyLight * moonShare));
         engine.CameraView.SetSkyLight(new SkyLightRequest((float)(nightSkyLight + ((DaySkyLightIntensity - nightSkyLight) * daylight)) * (1f - (CloudSkyLightDim * w.Cloud)) * caveShare));
         Vector3 hazeColour = new(haze.X, haze.Y, haze.Z);
@@ -1166,7 +1191,7 @@ internal sealed class DayNightSky : IDisposable
         starBand = (float)Stars.Band(starLimit) * MilkyWayStrength;
         ShowStars(time);
         float shafts = elevation > 0d
-            ? SunShaftIntensity * (1f - (float)Smooth(elevation, 0d, SunShaftsFadeAbove)) * (1f - w.Cloud)
+            ? SunShaftIntensity * (1f - (float)Smooth(elevation, 0d, SunShaftsFadeAbove)) * (1f - w.Cloud) * sky
             : 0f;
         engine.CameraView.SetSunShafts(new SunShaftsRequest(shafts, 0f));
     }

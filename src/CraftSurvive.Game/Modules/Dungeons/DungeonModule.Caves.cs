@@ -557,7 +557,7 @@ internal sealed partial class DungeonModule
 
     /// <summary>The caves under the world: those asked for and admitted, the one dressed, and how deep the player is.</summary>
     internal string CavesReadout() => string.Create(CultureInfo.InvariantCulture,
-        $"caves asked={underCaves.Count} ready={underCaves.Values.Count(c => c.Ready is not null)} admitted={cavesAdmitted} (generated {cavesGenerated}, from the store {cavesRead}) released={cavesReleased} {CaveStore.Readout()} {PlannedReadout()} dressed={dressings.Count}({dressings.Values.Count(d => d.Dressing.Built)} built) lit={(dressedCave is UnderCave d ? CaveName(d.Cave) : "none")} skyShare={sky.CaveShare:F2} lantern={lanternLit} {terrain.CavesReadout()} {Generator.Readout()} way=[{SteerReadout()}] {ChosenCaveCommunities()} last={lastCave}");
+        $"caves asked={underCaves.Count} ready={underCaves.Values.Count(c => c.Ready is not null)} admitted={cavesAdmitted} (generated {cavesGenerated}, from the store {cavesRead}) released={cavesReleased} {CaveStore.Readout()} {PlannedReadout()} dressed={dressings.Count}({dressings.Values.Count(d => d.Dressing.Built)} built) lit={(dressedCave is UnderCave d ? CaveName(d.Cave) : "none")} skyShare={sky.CaveShare:F2} lantern={lanternLit} lanternNear={lanternNear:F2} {terrain.CavesReadout()} {Generator.Readout()} way=[{SteerReadout()}] {ChosenCaveCommunities()} last={lastCave}");
 
     /// <summary>
     /// For captures and checks: the nearest cave mouth with a cave under it (within a search reach), its tendril's path and

@@ -1027,6 +1027,35 @@ internal sealed partial class DungeonModule : IProductModule
     private const float LanternIntensity = 18f;
     internal const float LanternRange = 13.5f;
     private static readonly Vector3 LanternBelowEye = new(0f, -0.5f, 0f);
+
+    /// <summary>
+    /// The lantern's near field (#11389). Its light falls with the square of the distance, so a face at arm's length took
+    /// several times a step-off face's light and burned to white under the eyes. The lantern is dimmed so no face in view
+    /// within this many metres of it is lit brighter than a face this far off: by (d / this)² for the nearest face in view at
+    /// d, no less than <see cref="LanternNearLeast"/>; with no face that near it burns as it did.
+    /// </summary>
+    private const float LanternNearMetres = 2.5f;
+
+    /// <summary>The least share of its light the lantern is dimmed to, with a face right at the eye.</summary>
+    private const float LanternNearLeast = 0.02f;
+
+    /// <summary>How far from the eye the nearest face in view is looked for (metres): past the near distance.</summary>
+    private const float LanternNearReachMetres = 3f;
+
+    /// <summary>
+    /// The view's directions the nearest face is looked for along, as turns and tilts from the aim (degrees): across the
+    /// frame of the first-person view's 70 degrees tall at 16:9 (about 51 degrees either side), so a door's jambs at its
+    /// edges are found as well as a face ahead.
+    /// </summary>
+    private static readonly (float Turn, float Tilt)[] LanternNearLooks =
+        [(0f, 0f), (-24f, 0f), (24f, 0f), (-48f, 0f), (48f, 0f), (0f, -30f), (0f, 30f), (-40f, -25f), (40f, -25f), (-40f, 25f), (40f, 25f)];
+
+    /// <summary>How much of the way to a new nearest face the dimming moves each update, so it settles without a flicker.</summary>
+    private const float LanternNearEase = 0.35f;
+
+    /// <summary>The lantern's dimming for a near face now (1 for none).</summary>
+    private float lanternNear = 1f;
+
     private Light? lantern;
     private bool lanternLit;
 
@@ -1055,8 +1084,9 @@ internal sealed partial class DungeonModule : IProductModule
         // world's origin may have moved, so the lantern hangs in its local frame.
         Vector3 eye = player.InSeparateSpace ? player.WorldEyePosition
             : terrain.Frame.ToLocal(player.WorldEyePosition.X, player.WorldEyePosition.Y, player.WorldEyePosition.Z);
+        if (on) lanternNear += (LanternNearSoftening(eye, eye + LanternBelowEye) - lanternNear) * LanternNearEase;
         LightRequest request = new(ProductIds.DungeonLanternLight, false, 0UL,
-            new LightDescriptor(LightKind.Point, LanternColour, LanternIntensity * share, on && share > 0, on ? eye + LanternBelowEye : Vector3.Zero,
+            new LightDescriptor(LightKind.Point, LanternColour, LanternIntensity * share * lanternNear, on && share > 0, on ? eye + LanternBelowEye : Vector3.Zero,
                 -Vector3.UnitY, true, LanternRange, LightDecay, 0f, 0f, LightShadowIntent.Requested, LightShadowResolution, LightShadowPriority, true));
         if (lantern is Light held)
         {
@@ -1066,6 +1096,35 @@ internal sealed partial class DungeonModule : IProductModule
         {
             lantern = engine.Graphics.CreateLight(request);
         }
+    }
+
+    /// <summary>
+    /// The lantern's dimming for the nearest face in view (<see cref="LanternNearMetres"/>): rays from the eye across the view
+    /// (<see cref="LanternNearLooks"/>), in the session the player stands in, each face met measured from the lantern; 1 where
+    /// none lies that near.
+    /// </summary>
+    private float LanternNearSoftening(Vector3 eye, Vector3 at)
+    {
+        SpatialSession? session = player.InSeparateSpace ? space?.Session : terrain.Session;
+        Vector3 aim = player.AimForward;
+        if (session is null || aim.LengthSquared() < 1e-6f) return 1f;
+        aim = Vector3.Normalize(aim);
+        Vector3 side = Vector3.Cross(aim, Vector3.UnitY);
+        side = side.LengthSquared() < 1e-6f ? Vector3.UnitX : Vector3.Normalize(side);
+        Vector3 up = Vector3.Cross(side, aim);
+        float nearest = float.PositiveInfinity;
+        foreach ((float turnDegrees, float tiltDegrees) in LanternNearLooks)
+        {
+            float turn = turnDegrees * MathF.PI / 180f, tilt = tiltDegrees * MathF.PI / 180f;
+            Vector3 toward = Vector3.Normalize((aim * MathF.Cos(turn) * MathF.Cos(tilt)) + (side * MathF.Sin(turn) * MathF.Cos(tilt)) + (up * MathF.Sin(tilt)));
+            SpatialHit hit = engine.Spatial.CastRay(new SpatialRaycastRequest(session, eye, toward, LanternNearReachMetres,
+                new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
+                ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
+            if (hit.Present) nearest = Math.Min(nearest, Vector3.Distance(at, hit.Point));
+        }
+
+        float share = nearest / LanternNearMetres;
+        return Math.Clamp(share * share, LanternNearLeast, 1f);
     }
 
     /// <summary>The cave detail study (#10094): the shader the voxel rock is drawn through, its parameters, and the materials made for it.</summary>

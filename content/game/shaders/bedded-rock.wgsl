@@ -16,7 +16,8 @@
 // The map gives the detail: its value against its mean (parameters[2].xyz, linear) scales the bed's colour. Over it, in the
 // world's space as the cave rock's shader does (cave-rock-detail.wgsl): a broad mottle, dark desert-varnish streaks running
 // down steep faces, and a grain that bends the light a little, so a face reads as rock rather than a painted plane. Each
-// fades out before it shrinks to a pixel. (The frame origin moves the pattern when the world rebases, as it moves the caves'.)
+// fades out before it shrinks to a pixel. Up close a finer grit and grain take over, with the bed's thin laminae
+// a hand apart (#11389), so a face at arm's length shows its stone rather than a smooth smear. (The frame origin moves the pattern when the world rebases, as it moves the caves'.)
 //
 // material.parameters[0]: x the formation's height (metres), y beds in a formation (1 to 8), z the strata's salt, w how
 //   strongly the beds colour the rock (0 the map's own colour, 1 the beds').
@@ -101,6 +102,25 @@ const STREAK_DOWN: f32 = 0.035;
 const STREAK_FROM: f32 = 0.6;
 const STREAK_FULL: f32 = 0.82;
 const STREAK_DARK: f32 = 0.3;
+// The close detail (#11389): what a face shows at arm's length, where the broad parts are flat over the frame. A gritty
+// mottle in two octaves (cycles per metre, how far each moves the value), and a fine grain that bends the light: cycles per
+// metre of the base grain's pattern, and its share of the grain's strength.
+const CLOSE_MOTTLE: f32 = 2.6;
+const CLOSE_GRIT: f32 = 7.5;
+const CLOSE_MOTTLE_AMOUNT: f32 = 0.16;
+const CLOSE_GRIT_AMOUNT: f32 = 0.12;
+// Fine laminae: the bed's own thin layers up close, this far apart on average (metres), each lighter or darker by up to
+// this much; a thin dark parting under some of them (this share), at most this dark. Their thicknesses vary up and down
+// the bed by up to this share of the spacing (the warp stays under one, so the layers keep their order), and they wander
+// along the face by this share.
+const LAMINA_SPACING: f32 = 0.14;
+const LAMINA_AMOUNT: f32 = 0.1;
+const LAMINA_PARTED: f32 = 0.45;
+const LAMINA_PARTING: f32 = 0.14;
+const LAMINA_THICKNESS: f32 = 0.9;
+const LAMINA_WANDER: f32 = 0.35;
+const CLOSE_GRAIN_SCALE: f32 = 4.0;
+const CLOSE_GRAIN_SHARE: f32 = 0.9;
 // The grain: cycles per metre along the beds and up them (the rock weathers into low horizontal ribs along its laminae),
 // and the step its slope is read over (a share of its wavelength).
 const GRAIN_ACROSS: f32 = 0.22;
@@ -165,6 +185,25 @@ fn shade(surface: Surface) -> vec4<f32> {
     let fine = clamp(1.0 - size * MOTTLE_FINE * 2.0, 0.0, 1.0);
     colour *= 1.0 + MOTTLE_BROAD_AMOUNT * broad * (value_noise(p * MOTTLE_BROAD + vec3<f32>(31.0, 7.0, 3.0)) * 2.0 - 1.0)
         + MOTTLE_FINE_AMOUNT * fine * (value_noise(p * MOTTLE_FINE) * 2.0 - 1.0);
+    // Up close, grit: the stone's grains and pits, gone before they shrink to a pixel.
+    let close_mottle = clamp(1.0 - size * CLOSE_MOTTLE * 2.0, 0.0, 1.0);
+    let close_grit = clamp(1.0 - size * CLOSE_GRIT * 2.0, 0.0, 1.0);
+    colour *= 1.0 + CLOSE_MOTTLE_AMOUNT * close_mottle * (value_noise(p * CLOSE_MOTTLE + vec3<f32>(5.0, 17.0, 11.0)) * 2.0 - 1.0)
+        + CLOSE_GRIT_AMOUNT * close_grit * (value_noise(p * CLOSE_GRIT + vec3<f32>(13.0, 3.0, 29.0)) * 2.0 - 1.0);
+    // Up close, the bed's thin laminae: bands about a hand apart and of uneven thickness, each its own shade, wandering a
+    // little along the face, a thin parting under some; gone before they shrink to a pixel, and not on level rock (its dust
+    // covers them).
+    let lamina_fade = clamp(1.0 - fwidth(y) * 4.0 / LAMINA_SPACING, 0.0, 1.0) * (1.0 - smoothstep(look.z - 0.2, look.z, surface.normal.y));
+    if (lamina_fade > 0.0) {
+        let wander = (value_noise(vec3<f32>(p.x, 0.0, p.z) * 0.7) * 2.0 - 1.0) * LAMINA_WANDER;
+        let u = (y - bed.bottom) / LAMINA_SPACING;
+        let lamina_at = u + LAMINA_THICKNESS * value_noise(vec3<f32>(u * 0.5, f32(bed.index) * 7.0, 3.0)) + wander;
+        let lamina = i32(floor(lamina_at));
+        let shade_of = hash3(vec3<i32>(bed.index, lamina, 23)) * 2.0 - 1.0;
+        let parted = hash3(vec3<i32>(bed.index, lamina, 29));
+        let parting = LAMINA_PARTING * step(1.0 - LAMINA_PARTED, parted) * parted * smoothstep(0.82, 0.97, fract(lamina_at));
+        colour *= 1.0 + lamina_fade * (LAMINA_AMOUNT * shade_of - parting);
+    }
     let steep = 1.0 - smoothstep(0.35, 0.7, abs(surface.normal.y));
     let streak = smoothstep(STREAK_FROM, STREAK_FULL, value_noise(vec3<f32>(p.x * STREAK_ACROSS, p.y * STREAK_DOWN, p.z * STREAK_ACROSS)));
     colour *= 1.0 - STREAK_DARK * streak * steep * clamp(1.0 - size * STREAK_ACROSS * 2.0, 0.0, 1.0);
@@ -176,5 +215,8 @@ fn shade(surface: Surface) -> vec4<f32> {
     s.base = vec4<f32>(mix(surface.base.rgb, colour, rock), 1.0);
     let grain = dust.w * rock * clamp(1.0 - size * GRAIN_FREQUENCY * 2.0, 0.0, 1.0);
     if (grain > 0.0) { s.normal = grained(surface.normal, p, grain); }
+    // And the same grain, finer, at arm's length: the face's small ribs and pits catch the light.
+    let close_grain = dust.w * CLOSE_GRAIN_SHARE * rock * clamp(1.0 - size * GRAIN_UP * CLOSE_GRAIN_SCALE * 2.0, 0.0, 1.0);
+    if (close_grain > 0.0) { s.normal = grained(s.normal, p * CLOSE_GRAIN_SCALE + vec3<f32>(19.0, 0.0, 23.0), close_grain); }
     return standard_shade(s);
 }
