@@ -28,7 +28,7 @@ from buildings import barrel, building
 from export_runtime import bake, export_runtime, game_point
 from geometry import MATERIALS, materials
 from landmarks import beacon, landing_bell
-from scenery import ferry_shelter, harbour_crane, market_canopy, pier, quay_wall
+from scenery import ferry_shelter, harbour_crane, market_canopy, pier, quay_wall, terrace_steps, terrace_wall
 
 # Shared material images are downscaled once; the fixed town camera never sees
 # a texel of the 1254 px sources at its working distances.
@@ -47,6 +47,8 @@ DRESSING = {
     "pier-short": lambda: pier("pier", (0, 0, 0), 7, 3.0),
     "pier-long": lambda: pier("pier", (0, 0, 0), 9, 3.3),
     "quay-wall": lambda: quay_wall((0, 0, 0)),
+    "terrace-wall": lambda: terrace_wall((0, 0, 0)),
+    "terrace-steps": lambda: terrace_steps((0, 0, 0)),
     "market-canopy": lambda: market_canopy((0, 0, 0), 0),
     "barrel": lambda: barrel("barrel", (0, 0, 0.04), scale=0.95),
 }

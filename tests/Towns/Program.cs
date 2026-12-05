@@ -124,6 +124,80 @@ Check.Section("an authored quay block stands its water edge on the measured shor
     Check.That(BlockPlacement.OnWaterfront(towns.Blocks["houses"], 0) is null, "a block without a water edge is not stood on the waterfront");
 });
 
+Check.Section("a town's blocks each stand on their own ground's level, a metre apart at most, with an edge at each step (#11402)", () =>
+{
+    // A town at the origin facing +X (its water past x = 12), on the stand-in grid: two columns toward the water, two rows across.
+    TownGround Town() => TownGround.Stood(SettlementKind.Town, 0, 0, 1, 0, 9.2);
+    const double Surface = 8;
+    Check.Equal(TownGround.BlockMetres, (double)TownBlock.Metres, "the ground's block is the product's town block");
+
+    TownGround flat = TownGround.Levelled(Town(), (_, _) => 10.4, Surface);
+    Check.That(flat.Grid.Fit == TownFit.Level && flat.Grid.Levels.All(level => level == 10), "a flat site's blocks all stand on its ground, rounded to a metre");
+    Check.That(!flat.Steps().Any() && !TownEdges.For(flat).Any(), "a level town has no steps and no edges");
+    Check.That(TownGround.Levelled(Town(), (_, _) => 4, Surface).Grid.Levels.All(level => level == 9),
+        "a block over ground under the water stands a metre over the water at least, rounded up");
+
+    // Rising 6 cm a metre inland: the landward column's mean is 12.2 m, the waterside's 10.2 m; evened, a metre apart.
+    double Ramp(double x, double z) => 10 - (.06 * x);
+    TownGround ramp = TownGround.Levelled(Town(), Ramp, Surface);
+    Check.That(ramp.Grid is { Fit: TownFit.Level, Columns: 2, Rows: 2 } && ramp.Grid.Level(0, 0) == 11 && ramp.Grid.Level(0, 1) == 11
+        && ramp.Grid.Level(1, 0) == 10 && ramp.Grid.Level(1, 1) == 10, $"a sloping site's higher block comes down to a metre over its neighbour ({string.Join(",", ramp.Grid.Levels)})");
+    Check.That(ramp.LevelAt(-30, -5) == 11 && ramp.LevelAt(5, 20) == 10 && ramp.LevelAt(20, 0) is null, "a point's block and level, none past the waterfront");
+    Check.That(ramp.Level(40, -30, -5) == 11 && ramp.Level(40, 5, 20) == 10, "the ground on a block is held to its level");
+
+    // The pad meets the apron without a step and eases out to the natural ground; it never reaches the water past the waterfront.
+    // Ten metres over the landward block, the apron's steepest metre rises under a metre; over its first metre from the pad it rises a little.
+    const double Hill = 21, EdgeMetres = 1;
+    double last = ramp.Level(Hill, ramp.Landward, 0), worst = 0, atEdge = 0;
+    for (double x = ramp.Landward - 1; x >= ramp.Landward - TownGround.ApronMetres - 1; x--)
+    {
+        double here = ramp.Level(Hill, x, 0);
+        worst = Math.Max(worst, Math.Abs(here - last));
+        if (ramp.Landward - x <= EdgeMetres) atEdge = Math.Max(atEdge, Math.Abs(here - last));
+        last = here;
+    }
+
+    Check.That(atEdge < .25 && worst <= TownGround.StepMetres && last == Hill,
+        $"the apron eases from the pad to the natural ground without a step (steepest metre {worst:F2} m, {atEdge:F2} m at the pad's edge)");
+    Check.Equal(0d, ramp.Weight(TownGround.Waterfront + TownGround.ShoreFade + .5, 0), "the pad leaves the water past the waterfront alone");
+
+    // Each step carries walls its whole length, broken by steps at its street join, every piece turned toward the lower block.
+    TownStep[] steps = [.. ramp.Steps()];
+    TownEdgePiece[] edges = [.. TownEdges.For(ramp)];
+    Check.That(steps.Length == 2 && steps.All(step => !step.Along && step.High == 11 && step.Low == 10), "the ramp steps once a row, between its two columns");
+    Check.Equal(steps.Length * 3, edges.Length, "a step takes two walls and its steps");
+    Check.Equal(TownEdges.WallMetres, (double)(towns.Kit[TownEdges.Wall].Max.Z - towns.Kit[TownEdges.Wall].Min.Z), "a wall piece is as long as the wall either side of a join");
+    Check.That(towns.Kit[TownEdges.Steps].Max.Z - towns.Kit[TownEdges.Steps].Min.Z >= TownEdges.StepsMetres, "the steps fill the join");
+    foreach (TownEdgePiece edge in edges)
+    {
+        double yaw = edge.Yaw * Math.PI / 180;
+        // The piece's own +X in the frame: a turn about +Y (x' = cos, z' = -sin).
+        (double toAlong, double toAcross) = (Math.Cos(yaw), -Math.Sin(yaw));
+        Check.That(ramp.LevelAt(edge.Along + (2 * toAlong), edge.Across + (2 * toAcross)) == 10 && ramp.LevelAt(edge.Along - (2 * toAlong), edge.Across - (2 * toAcross)) == 11
+            && edge.Level == 11, $"{edge.Piece} at ({edge.Along:F0}, {edge.Across:F0}) stands on the upper block, turned toward the lower");
+    }
+
+    // Across: a site that slopes across the frame steps between its rows, and the edges turn to face across.
+    TownGround across = TownGround.Levelled(Town(), (x, z) => 10 + (.04 * z), Surface);
+    Check.That(across.Steps().All(step => step.Along) && TownEdges.For(across).All(edge => edge.Yaw is 90 or 270), "a step between rows runs along the frame");
+    foreach (TownStep step in across.Steps())
+    {
+        double[] covered = [.. TownEdges.For(across).Where(e => Math.Abs(e.Across - step.FromAcross) < 1e-9 && e.Along >= step.FromAlong && e.Along <= step.ToAlong)
+            .Select(e => e.Along - step.FromAlong)];
+        Check.That(covered.Order().SequenceEqual([TownEdges.WallMetres / 2, TownGround.BlockMetres / 2, TownGround.BlockMetres - (TownEdges.WallMetres / 2)]),
+            "a step's walls and steps cover it end to end");
+    }
+
+    // Too steep: twenty centimetres a metre drops the landward column; across as steeply, nothing is left to drop.
+    TownGround steep = TownGround.Levelled(Town(), (x, z) => 10 - (.2 * x), Surface);
+    Check.That(steep.Grid is { Fit: TownFit.Dropped, Columns: 1, Rows: 2 } && steep.Landward == TownGround.Waterfront - TownGround.BlockMetres,
+        "a site too steep toward its water drops its landward column");
+    TownGround port = TownGround.Levelled(TownGround.Stood(SettlementKind.Port, 0, 0, 1, 0, 9.2), (x, z) => 10 + (.25 * Math.Max(z, 16)), Surface);
+    Check.That(port.Grid is { Fit: TownFit.Dropped, Rows: 2 } && port.Grid.AcrossMin == -48 && port.Grid.Levels.Max() - port.Grid.Levels.Min() <= TownGround.SteepMetres,
+        $"a port too steep across drops the row on its steep side (rows from {port.Grid.AcrossMin:F0}, levels {string.Join(",", port.Grid.Levels)})");
+    Check.That(TownGround.Levelled(Town(), (x, z) => 10 + (.3 * z), Surface).Grid.Fit == TownFit.Steep, "a site too steep for its least grid is passed over");
+});
+
 Check.Section("every town block passes the block validator (#11401)", () =>
 {
     Check.That(towns.Blocks.Count >= 7, "the first blocks, cut from the port and landing layouts, are read");
@@ -244,6 +318,8 @@ Check.Section("keepers stand at their doors as parts rigs the Engine poses (#100
 
 Check.Section("layouts stand on their pad, land side, with the arrival view outside the bubble", () =>
 {
+    // The composed layouts' flat disc about the seat (#9895), until town plans of blocks replace them (#11403).
+    const float LayoutMetres = 24;
     foreach (TownLayout layout in towns.Layouts)
     {
         foreach (LayoutPiece placed in layout.Pieces)
@@ -252,7 +328,7 @@ Check.Section("layouts stand on their pad, land side, with the arrival view outs
             Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, placed.Yaw * MathF.PI / 180);
             Vector3[] corners = [.. Enumerable.Range(0, 8).Select(i => placed.At + Vector3.Transform(new Vector3(
                 (i & 1) == 0 ? piece.Min.X : piece.Max.X, 0, (i & 4) == 0 ? piece.Min.Z : piece.Max.Z), turn))];
-            Check.That(corners.All(c => new Vector2(c.X, c.Z).Length() <= TownGround.FlatMetres), $"{layout.Key}: {placed.Piece} stands on the flat pad");
+            Check.That(corners.All(c => new Vector2(c.X, c.Z).Length() <= LayoutMetres), $"{layout.Key}: {placed.Piece} stands on the flat pad");
             if (piece.Kind == "building")
             {
                 Check.That(corners.All(c => c.X < TownGround.Waterfront), $"{layout.Key}: {placed.Piece} stands on the land side of the waterfront");
@@ -260,7 +336,7 @@ Check.Section("layouts stand on their pad, land side, with the arrival view outs
             }
         }
 
-        Check.That(layout.Paving.All(p => p.Length() <= TownGround.FlatMetres && p.X <= TownGround.Waterfront), $"{layout.Key}: the courtyard lies on the flat pad");
+        Check.That(layout.Paving.All(p => p.Length() <= LayoutMetres && p.X <= TownGround.Waterfront), $"{layout.Key}: the courtyard lies on the flat pad");
         Check.That(layout.Arrival.Length() > TownSite.BubbleMetres && layout.Arrival.X < TownGround.Waterfront - TownGround.ShoreFade,
             $"{layout.Key}: the traveller arrives outside the bubble, on land");
         Check.That(Vector2.Distance(layout.Arrival, new(layout.View.Eye.X, layout.View.Eye.Z)) < TownSite.DoorstepMetres * 2,
@@ -306,7 +382,7 @@ Check.Section("a town's identity, frame and bubble", () =>
 
     TownGround ground = port.Settlement.Ground;
     Check.Equal(1d, ground.Weight(ground.X, ground.Z), "the pad is flat at its seat");
-    Check.Equal(0d, ground.Weight(ground.X + TownGround.ReachMetres + 1, ground.Z), "the pad leaves the land beyond its reach alone");
+    Check.Equal(0d, ground.Weight(ground.X - ground.ReachMetres - 1, ground.Z), "the pad leaves the land beyond its reach alone");
     Check.Equal(0d, ground.Weight(ground.X + TownGround.Waterfront + TownGround.ShoreFade + .5, ground.Z), "the pad leaves the water beside the quay alone");
     Check.Equal(PadHeight, ground.Level(55, ground.X - 3, ground.Z + 4), "ground on the pad is held to its level");
 });

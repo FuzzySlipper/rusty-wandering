@@ -124,7 +124,14 @@ internal static class TownShores
             string name = seated.Name.ToLowerInvariant().Replace(' ', '-');
             WritePng(Path.Combine(output, $"{name}.png"), pixels, pixels, rgb);
             string line = string.Create(CultureInfo.InvariantCulture,
-                $"{seated.Name} ({seated.Kind}{(now?.Frame.Mirrored == true ? ", mirrored" : "")}): {(seated.ShoreMeasured ? "measured" : "ESTIMATED")}, estimate {off:+0.0;-0.0} m off the measured waterfront; before: {pierBefore}; now: {pierNow}; {quay}");
+                $"{seated.Name} ({seated.Kind}{(now?.Frame.Mirrored == true ? ", mirrored" : "")}) at {seated.X:F0},{seated.Z:F0} facing {seated.Ground.FacingX:F2},{seated.Ground.FacingZ:F2}: {(seated.ShoreMeasured ? "measured" : "ESTIMATED")}, estimate {off:+0.0;-0.0} m off the measured waterfront; before: {pierBefore}; now: {pierNow}; {quay}; {Grid(seated.Ground.Grid)}");
+            census.AppendLine(line);
+            log(line);
+        }
+
+        foreach (Settlement steep in Settlements.PassedOver(map))
+        {
+            string line = $"{steep.Name} ({steep.Kind}): passed over, too steep; {Grid(steep.Ground.Grid)}";
             census.AppendLine(line);
             log(line);
         }
@@ -184,4 +191,8 @@ internal static class TownShores
 
         return ~crc;
     }
+
+    /// <summary>A town's grid (#11402): its size, how it fit, and its blocks' levels, landward column first, each column's rows across.</summary>
+    private static string Grid(TownGrid grid) => string.Create(CultureInfo.InvariantCulture,
+        $"grid {grid.Columns}x{grid.Rows} {grid.Fit}, levels {string.Join(" | ", Enumerable.Range(0, grid.Columns).Select(c => string.Join(" ", Enumerable.Range(0, grid.Rows).Select(r => grid.Level(c, r).ToString("F0", CultureInfo.InvariantCulture)))))}");
 }

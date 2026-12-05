@@ -1,6 +1,7 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.World;
+using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Towns;
@@ -165,12 +166,27 @@ internal sealed class TownPresence : IDisposable
         Placed town = new(site);
         placed = town;
         TownFrame at = site.Frame;
+        TownGround ground = site.Settlement.Ground;
         double pad = groundAt(at.X, at.Z);
         Pad = pad;
+        // Each piece stands on its block's level (#11402); the live ground at the seat settles where the seat's block is drawn.
+        double drawn = pad - ground.NearestLevel(at.X, at.Z);
         ulong next = ProductIds.TownAppearanceBase;
         foreach (LayoutPiece piece in site.Pieces)
             Add(town, towns.Kit[piece.Piece], piece.At, piece.Yaw, piece.Service, piece.Close, piece.Pier, ref next);
         Add(town, towns.Kit[site.Landmark], site.Layout.Landmark.At, site.Layout.Landmark.Yaw, null, null, false, ref next);
+        // The retaining edges between blocks at different levels, in the ground's own frame (a mirrored layout does not mirror its grid).
+        TownFrame plain = at with { Mirrored = false };
+        foreach (TownEdgePiece edge in TownEdges.For(ground))
+        {
+            KitPiece piece = towns.Kit[edge.Piece];
+            (double x, double z) = ground.World(edge.Along, edge.Across);
+            Quaternion turn = plain.Turn(edge.Yaw);
+            (double X, double Y, double Z) origin = (x, edge.Level + drawn, z);
+            town.Pieces.Add(new(next++, Look(piece.Mesh, piece.Materials, site.Palette), origin, turn));
+            town.Blockers.Add(Box(origin, turn, (piece.Min + piece.Max) / 2, piece.Max - piece.Min));
+        }
+
         DrapeGround(town, pad);
         Scatter(town);
         Relight();
@@ -202,7 +218,7 @@ internal sealed class TownPresence : IDisposable
         (double X, double Y, double Z) World(Vector3 local)
         {
             (double x, double y, double z) = at.World(local);
-            return (x, pad + y - at.Y, z);
+            return (x, ground.NearestLevel(x, z) + drawn + y - at.Y, z);
         }
     }
 

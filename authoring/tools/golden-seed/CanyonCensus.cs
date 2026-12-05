@@ -54,8 +54,8 @@ internal static class CanyonCensus
             (Standing seat, CanyonInfluence? seatCanyon) = Classify(regions, ground.X, ground.Z);
             Standing worst = Standing.None;
             int floor = 0, wall = 0, cells = 0;
-            for (double dz = -TownGround.ReachMetres; dz <= TownGround.ReachMetres; dz += PadStepMetres)
-            for (double dx = -TownGround.ReachMetres; dx <= TownGround.ReachMetres; dx += PadStepMetres)
+            for (double dz = -ground.ReachMetres; dz <= ground.ReachMetres; dz += PadStepMetres)
+            for (double dx = -ground.ReachMetres; dx <= ground.ReachMetres; dx += PadStepMetres)
             {
                 double x = ground.X + dx, z = ground.Z + dz;
                 if (ground.Weight(x, z) <= 0) continue;

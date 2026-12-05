@@ -58,10 +58,17 @@ internal static class Settlements
         ["Ashford", "Two Waters", "Millbrook", "Fennick", "Kingsferry", "Reedmarsh", "Highwater", "Oxbow", "Stonebridge", "Willowbank",
          "Coldwater", "Hartsford", "Alder Reach", "Larkspur", "Wending", "Otterholt", "Barrow Landing", "Sallow", "Fallow Ford", "Weirton"];
 
-    private static readonly ConditionalWeakTable<WorldMap, IReadOnlyList<Settlement>> Chosen = [];
+    private sealed record Seating(IReadOnlyList<Settlement> Towns, IReadOnlyList<Settlement> Steep);
+
+    private static readonly ConditionalWeakTable<WorldMap, Seating> Chosen = [];
 
     /// <summary>A designed continent's settlements, chosen once per map; none for a world without a design.</summary>
-    internal static IReadOnlyList<Settlement> For(WorldMap map) =>
+    internal static IReadOnlyList<Settlement> For(WorldMap map) => Seated(map).Towns;
+
+    /// <summary>The sites chosen but passed over as too steep for even the least town grid (#11402), for the census.</summary>
+    internal static IReadOnlyList<Settlement> PassedOver(WorldMap map) => Seated(map).Steep;
+
+    private static Seating Seated(WorldMap map) =>
         map.RegionFrame is null && map.Scale.Continental && ContinentDesign.For(map.Configuration.Size) is ContinentDesign design
             ? Chosen.GetValue(map, continent =>
             {
@@ -75,16 +82,20 @@ internal static class Settlements
                     return new(surface > TerrainRecipe.NaturalGround(seed, sample, x, z), surface);
                 }
 
-                return [.. Choose(continent, design, drainage).Select(settlement =>
+                double Natural(double x, double z) => TerrainRecipe.NaturalGround(seed, regions.Sample(x, z), x, z);
+                Settlement[] levelled = [.. Choose(continent, design, drainage).Select(settlement =>
                 {
                     IReadOnlyList<RiverPoint> course = drainage.Shaped(settlement.Reach);
                     Settlement measured = Seat(settlement, course, Water);
                     // A measured seat a step off the estimate must still keep its pad off the deep canyons; where it does not, the
                     // estimate the choice was checked on stands.
-                    return measured.ShoreMeasured && !ClearOfCanyons(drainage.Canyons, measured.Ground) ? Seat(settlement, course) : measured;
+                    Settlement seated = measured.ShoreMeasured && !ClearOfCanyons(drainage.Canyons, measured.Ground) ? Seat(settlement, course) : measured;
+                    // Each block on its own ground's level (#11402); a site too steep for even the least grid is passed over.
+                    return seated with { Ground = TownGround.Levelled(seated.Ground, Natural, seated.Ground.Height - TownGround.QuayMetres) };
                 })];
+                return new Seating([.. levelled.Where(s => s.Ground.Grid.Fit != TownFit.Steep)], [.. levelled.Where(s => s.Ground.Grid.Fit == TownFit.Steep)]);
             })
-            : [];
+            : new([], []);
 
     /// <summary>Whether a point of the walked geography is under water, and the water surface over it (m).</summary>
     internal readonly record struct ShoreSample(bool Wet, double Surface);
@@ -152,7 +163,7 @@ internal static class Settlements
         {
             X = seatX,
             Z = seatZ,
-            Ground = new(seatX, seatZ, facingX, facingZ, Math.Max(surface, GenerationConstants.WaterLevel) + TownGround.QuayMetres),
+            Ground = TownGround.Stood(settlement.Kind, seatX, seatZ, facingX, facingZ, Math.Max(surface, GenerationConstants.WaterLevel) + TownGround.QuayMetres),
             ShoreMeasured = measured,
         };
     }
@@ -229,8 +240,9 @@ internal static class Settlements
     internal static bool ClearOfCanyons(MapCanyons canyons, TownGround ground)
     {
         if (!canyons.Any) return true;
-        for (double dz = -TownGround.ReachMetres; dz <= TownGround.ReachMetres; dz += CanyonProbeMetres)
-        for (double dx = -TownGround.ReachMetres; dx <= TownGround.ReachMetres; dx += CanyonProbeMetres)
+        double reach = ground.ReachMetres;
+        for (double dz = -reach; dz <= reach; dz += CanyonProbeMetres)
+        for (double dx = -reach; dx <= reach; dx += CanyonProbeMetres)
         {
             double x = ground.X + dx, z = ground.Z + dz;
             if (ground.Weight(x, z) <= 0) continue;

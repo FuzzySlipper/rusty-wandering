@@ -193,9 +193,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// on the line across its reach, not a half width and a margin from the reach's centre line, the town turned square onto the
     /// shore read on rings about that waterline, and its pad a quay's height over the water measured there;
     /// version 86 cuts a spring's grotto at a cave mouth's full section, so a body walks in standing to its back wall where the
-    /// water rises, where its roof used to come down below standing height a few metres in (#11388).
+    /// water rises, where its roof used to come down below standing height a few metres in (#11388);
+    /// version 87 lays a town's pad as a grid of 32 m blocks (#11402), each flattened to its own ground's level in whole metres, a
+    /// metre at most from its neighbours, the grid's water edge on the measured shore and an apron easing it back into the land; a
+    /// site too steep for even its least grid is passed over.
     /// </summary>
-    internal const uint CurrentVersion = 86;
+    internal const uint CurrentVersion = 87;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

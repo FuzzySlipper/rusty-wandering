@@ -487,6 +487,48 @@
         "stone"
       ]
     },
+    "terrace-wall": {
+      "kind": "dressing",
+      "bounds": {
+        "min": [
+          -0.45,
+          -1.25,
+          -7.0
+        ],
+        "max": [
+          0.75,
+          0.29,
+          7.0
+        ]
+      },
+      "lamps": [],
+      "chimneys": [],
+      "mesh": "towns/kit/terrace-wall.glb",
+      "materials": [
+        "stone"
+      ]
+    },
+    "terrace-steps": {
+      "kind": "dressing",
+      "bounds": {
+        "min": [
+          -0.6,
+          -1.25,
+          -2.3
+        ],
+        "max": [
+          1.15,
+          0.15,
+          2.3
+        ]
+      },
+      "lamps": [],
+      "chimneys": [],
+      "mesh": "towns/kit/terrace-steps.glb",
+      "materials": [
+        "stone"
+      ]
+    },
     "market-canopy": {
       "kind": "dressing",
       "bounds": {

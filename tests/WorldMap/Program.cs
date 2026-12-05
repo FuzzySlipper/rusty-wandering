@@ -130,6 +130,7 @@ try
         Check.Section("small rivers in the land", () => RiverSeatChecks.Run(continent.Map));
         TerrainRecipe continentRecipe = continent.Map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent.Map);
         Check.Section("towns on their measured shore", () => NetworkChecks.Shores(continent.Map, continentRecipe));
+        Check.Section("town blocks meet the walked ground without a seam (#11402)", () => NetworkChecks.Seams(continent.Map, continentRecipe));
         Check.Section("the river stage", () => StageChecks.Run(continent.Map, continentRecipe));
         Check.Section("floods", () => FloodChecks.Run(continent.Map, continentRecipe));
         Check.Section("narrow streams as ribbons", () => RibbonChecks.Run(continent.Map, continentRecipe));

@@ -20,7 +20,7 @@ internal sealed record Settlement(string Name, SettlementKind Kind, double X, do
     internal static string KeyFor(string name) => "town:" + name;
 
     /// <summary>The town's ground beside its water; until seated, a level pad at the site facing +X.</summary>
-    internal TownGround Ground { get; init; } = new(X, Z, 1, 0, GenerationConstants.WaterLevel + TownGround.QuayMetres);
+    internal TownGround Ground { get; init; } = TownGround.Stood(Kind, X, Z, 1, 0, GenerationConstants.WaterLevel + TownGround.QuayMetres);
 
     /// <summary>Whether its waterfront stands on a measured shore (#10004), not an estimate from the reach's width.</summary>
     internal bool ShoreMeasured { get; init; }

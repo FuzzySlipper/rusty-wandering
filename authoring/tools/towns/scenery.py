@@ -68,6 +68,36 @@ def quay_wall(position=(0, 0, 0), length=28):
     return root
 
 
+def terrace_wall(position=(0, 0, 0), length=14, rise=1.0):
+    """A town's retaining edge where one block stands a metre over the next (#11402), running along local Y.
+
+    Its origin is on the boundary at the upper block's level; local +X is toward the lower block. The wall covers the
+    ground's own slope where the two levels meet, and its cap stands a hand's height over the upper block.
+    """
+    root = empty("terrace.wall", position)
+    box("terrace.retaining.wall", (0.15, 0, -(rise + 0.25) / 2 + 0.075), (1.0, length, rise + 0.4), "stone", root)
+    for y in range(-length // 2 + 1, length // 2, 2):
+        box("terrace.cap", (0.15, y, 0.2), (1.2, 1.95, 0.18), "stone", root)
+    return root
+
+
+def terrace_steps(position=(0, 0, 0), width=4, rise=1.0, treads=3):
+    """Steps down a retaining edge at a street's join (#11402): from the upper block's level at the origin down along +X.
+
+    Each tread is a quarter of the rise lower and a step's depth farther out; cheeks either side finish the walls' ends.
+    """
+    root = empty("terrace.steps", position)
+    step = rise / (treads + 1)
+    depth = 0.35
+    box("terrace.landing", (-0.3, 0, -(rise + 0.05) / 2 + 0.025), (0.6, width, rise + 0.05), "stone", root)
+    for k in range(treads):
+        top = -step * (k + 1)
+        box("terrace.tread", (depth * (k + 0.5), 0, (top - rise - 0.05) / 2), (depth, width, top + rise + 0.05), "stone", root)
+    for y in (-(width / 2 + 0.15), width / 2 + 0.15):
+        box("terrace.cheek", (0.4, y, -(rise + 0.25) / 2 + 0.075), (1.5, 0.3, rise + 0.4), "stone", root)
+    return root
+
+
 def market_canopy(position=(0, 0, 0), angle=0):
     """A foreground awning: an arrival under shelter without a new building type."""
     shelter = empty("foreground.market.canopy", position, angle)

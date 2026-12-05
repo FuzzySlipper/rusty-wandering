@@ -732,7 +732,7 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
     double wallEnd = CanyonProfile.WallEnd(canyons.At(0, 0)!.Value);
     Check.That(!Settlements.ClearOfCanyons(canyons, new TownGround(0, 20, 0, -1, 101)), "a town seated on a canyon's floor must not be placed");
     Check.That(!Settlements.ClearOfCanyons(canyons, new TownGround(0, wallEnd + 10, 0, 1, 160)), "a town whose pad reaches a canyon's walls must not be placed");
-    Check.That(Settlements.ClearOfCanyons(canyons, new TownGround(0, wallEnd + TownGround.ReachMetres + 10, 0, -1, 160)), "a town clear of a canyon's walls may be placed");
+    Check.That(Settlements.ClearOfCanyons(canyons, new TownGround(0, wallEnd + new TownGround(0, 0, 0, -1, 160).ReachMetres + 10, 0, -1, 160)), "a town clear of a canyon's walls may be placed");
 }
 
 // --- ramp toe-to-ground continuity for unequal banks, rising banks, and live terrain (#11186 R11186-1) ---

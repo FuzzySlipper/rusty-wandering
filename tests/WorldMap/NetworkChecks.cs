@@ -1,4 +1,6 @@
+using System.Globalization;
 using CraftSurvive.Game.Modules.WorldGen;
+using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Tests;
 
 /// <summary>
@@ -9,6 +11,9 @@ using CraftSurvive.Game.Tests;
 /// </summary>
 internal static class NetworkChecks
 {
+    /// <summary>How far past its reach's half width an estimated seat (#9895) may stand from the centre line (m): the old flat pad's radius.</summary>
+    private const double EstimatedSeatMetres = 24;
+
     /// <summary>The bankfull stage and where a settlement stands, as pure rules (#9875 review).</summary>
     internal static void Rules()
     {
@@ -107,7 +112,7 @@ internal static class NetworkChecks
             double toCentre = Math.Sqrt(Math.Pow(nearest.X - frontX, 2) + Math.Pow(nearest.Z - frontZ, 2));
             // A measured town stands on the drawn shore, which may lie well off the reach's centre line; Shores checks it there.
             seated &= ground.X == seat.X && ground.Z == seat.Z && Math.Abs(Math.Sqrt((ground.FacingX * ground.FacingX) + (ground.FacingZ * ground.FacingZ)) - 1) < 1e-9
-                && fromSite <= Settlements.StandReachMetres + MapDrainage.Spacing + nearest.HalfWidth && (seat.ShoreMeasured || toCentre <= nearest.HalfWidth + TownGround.FlatMetres)
+                && fromSite <= Settlements.StandReachMetres + MapDrainage.Spacing + nearest.HalfWidth && (seat.ShoreMeasured || toCentre <= nearest.HalfWidth + EstimatedSeatMetres)
                 && ground.Height >= GenerationConstants.WaterLevel + TownGround.QuayMetres - 1e-9;
         }
 
@@ -160,6 +165,97 @@ internal static class NetworkChecks
     /// ground (pad and all) crosses the water surface within the pad's shore fade of the waterfront, where the estimate it replaced
     /// could miss by metres.
     /// </summary>
+    /// <summary>
+    /// Every town's blocks meet the walked ground without a seam (#11402): the ground on each block is its level, neighbouring blocks
+    /// are a metre apart at most and each step carries its edge, and where the pad meets the apron the ground rises no more than a
+    /// metre a metre. These are the seams that broke rusty-dagger's towns.
+    /// </summary>
+    internal static void Seams(WorldMap continent, TerrainRecipe recipe)
+    {
+        const double Tolerance = 1e-6, EdgeMetres = 4, PerimeterStep = 2;
+        List<string> report = [];
+        foreach (Settlement seat in Settlements.For(continent))
+        {
+            TownGround ground = seat.Ground;
+            TownGrid grid = ground.Grid;
+            Check.That(grid.Fit is TownFit.Level or TownFit.Dropped, $"{seat.Name}: its grid is levelled ({grid.Fit})");
+
+            // On the grid, short of the quay's face at the waterfront, every column of the walked ground is its block's level.
+            int off = 0, columns = 0;
+            for (double along = ground.Landward + .5; along < TownGround.Waterfront - TownGround.ShoreFade; along += 1)
+            for (double across = grid.AcrossMin + .5; across < ground.AcrossMax; across += 1)
+            {
+                (double wx, double wz) = ground.World(along, across);
+                long x = (long)Math.Round(wx), z = (long)Math.Round(wz);
+                (double la, double lc) = ground.Local(x, z);
+                if (la >= TownGround.Waterfront - TownGround.ShoreFade || ground.LevelAt(x, z) is not double level) continue;
+                columns++;
+                if (Math.Abs(recipe.ContinuousHeightAt(x, z) - level) > Tolerance) off++;
+            }
+
+            Check.That(columns > 0 && off == 0, $"{seat.Name}: the walked ground on every block is its level ({off} of {columns} columns off)");
+
+            // A metre between neighbours at most, and walls and steps the length of every step.
+            bool stepped = true, edged = true;
+            TownEdgePiece[] edges = [.. TownEdges.For(ground)];
+            foreach (TownStep step in ground.Steps())
+            {
+                stepped &= step.High - step.Low <= TownGround.StepMetres;
+                double length = Math.Sqrt(Square(step.ToAlong - step.FromAlong) + Square(step.ToAcross - step.FromAcross));
+                double[] along = [.. edges.Where(e => e.Level == step.High && OnLine(step, e.Along, e.Across))
+                    .Select(e => Math.Sqrt(Square(e.Along - step.FromAlong) + Square(e.Across - step.FromAcross))).Order()];
+                edged &= along.SequenceEqual([TownEdges.WallMetres / 2, length / 2, length - (TownEdges.WallMetres / 2)]);
+            }
+
+            Check.That(stepped, $"{seat.Name}: no block stands more than a metre over its neighbour");
+            Check.That(edged, $"{seat.Name}: every step carries its walls and steps end to end");
+
+            // Out from the pad's land edges: the walked ground's steepest metre in the first few past the grid.
+            double worst = 0;
+            foreach ((double along, double across, double outAlong, double outAcross) in Perimeter(ground, PerimeterStep))
+            {
+                double last = Height(along, across);
+                for (double t = 1; t <= EdgeMetres; t++)
+                {
+                    double here = Height(along + (outAlong * t), across + (outAcross * t));
+                    worst = Math.Max(worst, Math.Abs(here - last));
+                    last = here;
+                }
+            }
+
+            Check.That(worst <= TownGround.StepMetres, $"{seat.Name}: where its pad meets the apron the ground steps a metre at most ({worst:F2} m)");
+            report.Add(string.Create(CultureInfo.InvariantCulture,
+                $"{seat.Name} {grid.Columns}x{grid.Rows} {grid.Fit} levels {grid.Levels.Min():F0}-{grid.Levels.Max():F0}, {ground.Steps().Count()} steps, apron edge {worst:F2} m"));
+
+            double Height(double along, double across)
+            {
+                (double wx, double wz) = ground.World(along, across);
+                return recipe.ContinuousHeightAt((long)Math.Round(wx), (long)Math.Round(wz));
+            }
+        }
+
+        Console.WriteLine("town seams: " + string.Join("; ", report));
+
+        static bool OnLine(TownStep step, double along, double across) =>
+            Math.Abs(((step.ToAlong - step.FromAlong) * (across - step.FromAcross)) - ((step.ToAcross - step.FromAcross) * (along - step.FromAlong))) < 1e-6
+            && along >= Math.Min(step.FromAlong, step.ToAlong) - 1e-6 && along <= Math.Max(step.FromAlong, step.ToAlong) + 1e-6
+            && across >= Math.Min(step.FromAcross, step.ToAcross) - 1e-6 && across <= Math.Max(step.FromAcross, step.ToAcross) + 1e-6;
+    }
+
+    /// <summary>Points along a town grid's land edges (landward and both sides, short of the quay's face), each with its outward direction.</summary>
+    private static IEnumerable<(double Along, double Across, double OutAlong, double OutAcross)> Perimeter(TownGround ground, double step)
+    {
+        double waterside = TownGround.Waterfront - TownGround.ShoreFade;
+        for (double across = ground.Grid.AcrossMin; across <= ground.AcrossMax; across += step) yield return (ground.Landward, across, -1, 0);
+        for (double along = ground.Landward; along <= waterside; along += step)
+        {
+            yield return (along, ground.Grid.AcrossMin, 0, -1);
+            yield return (along, ground.AcrossMax, 0, 1);
+        }
+    }
+
+    private static double Square(double value) => value * value;
+
     internal static void Shores(WorldMap continent, TerrainRecipe recipe)
     {
         const double Look = 30, Step = 0.25, Tolerance = TownGround.ShoreFade + 0.5;

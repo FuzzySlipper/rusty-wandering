@@ -13,8 +13,8 @@ the approved town references on [Visual direction](https://wiki.dragonden.stream
   offline preview scenes' placements and cameras.
 - `geometry.py` (mesh, UV and material helpers), `buildings.py` (walls, windows, roofs,
   porches, lanterns, signs and whole buildings), `landmarks.py` (beacon, landing bell),
-  `scenery.py` (pier, quay wall, crane, ferry shelter, market canopy and the offline
-  preview stage).
+  `scenery.py` (pier, quay wall, terrace wall and steps, crane, ferry shelter, market
+  canopy and the offline preview stage).
 - `export_kit.py` writes the runtime kit; `export_runtime.py` holds its glTF helpers.
 - `build.py` renders offline previews of a single building or a preview scene. Previews
   are art studies; they are not product UI and do not establish in-game presentation.
@@ -38,7 +38,9 @@ This writes, under `content/game/towns`:
 - `kit.json`: every piece's mesh, material slots, bounds, entrance, selection box,
   lamps, chimneys and sign pivot, in the piece's own frame.
 
-Re-running the exporter reproduces `kit.json` and the textures exactly. Timber palettes
+Re-running the exporter rewrites every piece and does not reproduce the GLBs byte for byte. It does not write the keeper
+spots either, which were added to `kit.json` by hand (#10027). So to add a piece, export to a scratch directory and copy just
+the new piece's GLB and `kit.json` entry across. Timber palettes
 are not baked into separate files: `content/game/towns/palettes.json` tints a material
 slot at runtime.
 
@@ -48,8 +50,12 @@ Layouts (`content/game/towns/layouts/`), services and their lines
 (`services.json`), the people who keep them (`people.json`) and palettes are authored
 content, read by `Modules/Towns/TownContent.cs`. A layout places kit pieces in a town's
 frame: +X toward the water, the waterfront at 12 m, the arrival view on +Z. The
-terrain recipe flattens each town's pad and yard (`Modules/WorldGen/TownGround.cs`);
-pieces must stand on it, and `tests/Towns` checks that they do.
+terrain recipe lays each town's pad as a grid of 32 m blocks, each flattened to its own
+level, a metre at most from its neighbours (`Modules/WorldGen/TownGround.cs`, #11402).
+A piece stands on the level of the block under it. Where two blocks step, the town stands
+`terrace-wall` pieces along the step and `terrace-steps` at its street join
+(`Modules/Towns/TownEdges.cs`). `tests/Towns` checks the pieces and the levelling, and
+`tests/WorldMap` checks the seams on generated continents.
 
 ## Town blocks
 

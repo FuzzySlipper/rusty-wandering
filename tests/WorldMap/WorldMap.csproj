@@ -32,6 +32,7 @@
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)WorldGen/*.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)Towns/TownEdges.cs" LinkBase="Product/Towns" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
     <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product" />
