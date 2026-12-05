@@ -395,6 +395,9 @@ internal sealed class CaveTendril
 
     internal IReadOnlyList<Vector3> Path => path;
 
+    /// <summary>How far below its centre line the tendril's level floor lies, metres.</summary>
+    internal float FloorBelow => floorBelow;
+
     /// <summary>
     /// How far from its centre line the tendril is open whatever its wall's wander, metres (#11332 R11332-3): above its level
     /// floor, and inside its wall less the wall's roughness. Within it the overworld's chunks hold the tendril's air through the seal.

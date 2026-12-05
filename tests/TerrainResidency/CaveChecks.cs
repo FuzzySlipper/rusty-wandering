@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
 
@@ -34,6 +35,8 @@ internal static class CaveChecks
 
     internal static void Run()
     {
+        GrottoHeadroom();
+
         TerrainConfiguration configuration = TerrainConfiguration.Default;
         TerrainRecipe recipe = configuration.CreateRecipe(new TestDraws(configuration.Seed));
         CavePlacement? found = FirstCave(recipe, out PoiSite mouth);
@@ -210,5 +213,60 @@ internal static class CaveChecks
                     "releasing a cave must restore the exact pre-admission overworld chunk");
             }
         }
+    }
+
+    /// <summary>
+    /// The walking session draws a roof or a floor up to half a voxel off the field it samples, so a grotto's open height must
+    /// clear a standing body by this much.
+    /// </summary>
+    private const float GrottoVoxelMargin = 0.5f;
+
+    /// <summary>Grottos checked, each with its own wall noise.</summary>
+    private const int GrottoSamples = 64;
+
+    /// <summary>A walker stops this short of a grotto's rounded back wall.</summary>
+    private const float GrottoBackMetres = 1.5f;
+
+    /// <summary>How far apart the grotto's headroom is read along it and up it, metres.</summary>
+    private const float GrottoStrideMetres = 0.5f, GrottoRiseMetres = 0.02f;
+
+    /// <summary>
+    /// A spring's grotto is walked in standing to its back wall (#11388, Patch: walkable to the sump): along its floor from the
+    /// spring to a stride short of its end, at its centre line and a body's radius either side, its open height clears a
+    /// standing body with the voxels' margin.
+    /// </summary>
+    private static void GrottoHeadroom()
+    {
+        float need = PlayerConstants.StandingHeight + GrottoVoxelMargin, radius = PlayerConstants.CapsuleRadius;
+        float least = float.PositiveInfinity;
+        string? where = null;
+        for (int n = 0; n < GrottoSamples; n++)
+        {
+            UndergroundSpring spring = new(1000 + (n * 97), 50, 2000 - (n * 61), UndergroundSpringKind.Ground, 0, -1)
+            {
+                Grotto = new UndergroundGrotto(1003 + (n * 97), 2000 - (n * 61), 1, 0, 11f, 50f),
+            };
+            if (PlannedCaves.GrottoTendril(spring, (ulong)n * 0x9E37_79B9UL) is not CaveTendril grotto) continue;
+            Vector3 start = grotto.Path[0], end = grotto.Path[^1];
+            Vector3 dir = Vector3.Normalize(end - start);
+            float run = Vector3.Distance(start, end) - GrottoBackMetres;
+            float floor = start.Y - grotto.FloorBelow;
+            for (float along = 0f; along <= run; along += GrottoStrideMetres)
+            {
+                Vector3 at = start + (dir * along);
+                for (float aside = -radius; aside <= radius; aside += radius)
+                {
+                    float x = at.X - (dir.Z * aside), z = at.Z + (dir.X * aside);
+                    float clear = GrottoRiseMetres;
+                    while (clear < need && grotto.Open(new Vector3(x, floor + clear, z)) > 0f) clear += GrottoRiseMetres;
+                    if (clear >= least) continue;
+                    least = clear;
+                    where = FormattableString.Invariant($"grotto {n}, {along:F1} m in, {aside:F1} m aside");
+                }
+            }
+        }
+
+        Check.That(least >= need,
+            FormattableString.Invariant($"a spring's grotto must clear a standing body to its back wall ({need:F2} m): {least:F2} m at {where}"));
     }
 }

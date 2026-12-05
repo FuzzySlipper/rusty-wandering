@@ -74,8 +74,11 @@ internal static class PlannedCaves
     /// <summary>A carrier's box stands this far below the world, so no point is ever in it and it is never asked for.</summary>
     private const double CarrierY = -1_000_000;
 
-    /// <summary>A grotto's section against a tendril's: a little lower and narrower.</summary>
-    private const float GrottoScale = 0.8f;
+    /// <summary>
+    /// A grotto's section against a tendril's: as large, so a body walks in standing to its back wall, where the water rises
+    /// (#11388); a smaller one's roof came down below standing height a few metres in.
+    /// </summary>
+    private const float GrottoScale = 1f;
 
     /// <summary>How far outside the spring a grotto's passage starts, and how far under the water its floor lies (a shallow pool).</summary>
     private const float GrottoOutsideMetres = 1.5f, GrottoPoolMetres = 0.3f;

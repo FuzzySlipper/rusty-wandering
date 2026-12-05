@@ -191,9 +191,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// wall below, so a body stood outside it has room to stand and walks in (#11386);
     /// version 85 seats a town on its measured shore (#10004): its waterfront where the walked geography's water meets dry ground
     /// on the line across its reach, not a half width and a margin from the reach's centre line, the town turned square onto the
-    /// shore read on rings about that waterline, and its pad a quay's height over the water measured there.
+    /// shore read on rings about that waterline, and its pad a quay's height over the water measured there;
+    /// version 86 cuts a spring's grotto at a cave mouth's full section, so a body walks in standing to its back wall where the
+    /// water rises, where its roof used to come down below standing height a few metres in (#11388).
     /// </summary>
-    internal const uint CurrentVersion = 85;
+    internal const uint CurrentVersion = 86;
 
     private const string GenerationScope = "craftsurvive.terrain";
 
