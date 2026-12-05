@@ -158,13 +158,16 @@ public sealed partial class CraftSurviveProduct
         RefreshPlaces();
     }
 
+    /// <summary>Whether a journey stopping now stops on the water, the boat with it.</summary>
+    private bool StopsAfloat => boatWithParty && party is { Afloat: true } && boat.Boat is not null;
+
     /// <summary>
     /// A journey stopped on the water puts the player aboard, seated, where the party is (#9879): the boat
     /// floats there and the player paddles on in first person. Returns false when the party is ashore.
     /// </summary>
     private bool SettleAfloat()
     {
-        if (!boatWithParty || party is not { Afloat: true } || boat.Boat is not Boat craft) return false;
+        if (!StopsAfloat || party is null || boat.Boat is not Boat craft) return false;
         // The map's water follows the network's 250 m nodes; the walked channel wanders off them, so the boat
         // takes to the nearest water that floats it.
         if (FloatingNear(party.Position, craft.Spec) is not Vector2 afloat) return false;

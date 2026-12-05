@@ -66,8 +66,7 @@ public sealed partial class CraftSurviveProduct
                         OpenMap();
                         break;
                     case "close":
-                        ExploreAtParty();
-                        CloseMap();
+                        ExploreAtParty(CloseMap);
                         break;
                     case "travel":
                         if (!mapOpen || !root.TryGetProperty("place", out JsonElement placeKey) || placeKey.ValueKind != JsonValueKind.String)
@@ -188,8 +187,7 @@ public sealed partial class CraftSurviveProduct
             case CloseMapView:
                 if (mapOpen)
                 {
-                    ExploreAtParty();
-                    CloseMap();
+                    ExploreAtParty(CloseMap);
                 }
                 break;
             default: return $"refused: {OpenMapView} or {CloseMapView}";

@@ -181,14 +181,19 @@ public sealed partial class CraftSurviveProduct
                 // the token then stands at the boat.
                 if (party.Afloat)
                 {
-                    SettleParty();
-                    if (boat.Boat is Boat craft) party.Relocate(craft.Position);
-                    party.Stop();
+                    // Paused while the boat's water is made ready (#11390), then stopped at the boat.
+                    party.Pause();
+                    _ = SettleParty(() =>
+                    {
+                        if (boat.Boat is Boat craft) party.Relocate(craft.Position);
+                        party.Stop();
+                        mapView?.MoveParty(party.Position);
+                    });
                 }
                 else
                 {
                     party.Stop();
-                    SettleParty();
+                    _ = SettleParty();
                 }
 
                 mapView?.ShowRoute(null);
@@ -313,7 +318,14 @@ public sealed partial class CraftSurviveProduct
     {
         if (party is null) throw new FormatException("Open the map to make camp.");
         party.Pause();
-        if (!SettleParty()) return;
+        // The camp is made where the party stands once it does: at a stop whose ground is still being made ready, later (#11390).
+        _ = SettleParty(() => CampHere(dayHours, overNight));
+    }
+
+    /// <summary>The camp itself, the party settled where it stands.</summary>
+    private void CampHere(double dayHours, bool overNight)
+    {
+        if (party is null) return;
         bool night = conditions.IsNight && overNight;
         long refused = survival.RestsRefused;
         // The rest itself restores the expedition, through the survival owner's Slept (#9553).
@@ -327,24 +339,55 @@ public sealed partial class CraftSurviveProduct
         worldMessage = $"{party.Last} ({outcome})";
     }
 
-    /// <summary>Leaving the map explores where the token stands.</summary>
-    private void ExploreAtParty()
+    /// <summary>
+    /// Leaving the map explores where the token stands; <paramref name="then"/> (closing the map, a fight) follows once the player
+    /// stands there (#11390), or at once when the party cannot be settled.
+    /// </summary>
+    private void ExploreAtParty(Action then)
     {
-        if (party is null || player.InSeparateSpace) return;
+        if (party is null || player.InSeparateSpace)
+        {
+            then();
+            return;
+        }
+
         bool arrived = party.State == TravelState.Arrived;
+        string? destination = party.Route?.Destination;
         party.Pause();
-        if (SettleParty() && arrived && party.Route is not null) worldMessage = $"Exploring {party.Route.Destination}";
+        Settlement settled = SettleParty(() =>
+        {
+            if (arrived && destination is not null) worldMessage = $"Exploring {destination}";
+            then();
+        });
+        if (settled == Settlement.Refused) then();
     }
+
+    /// <summary>How a stop's settlement went: the player stands at the party, will once its ground is ready, or cannot.</summary>
+    private enum Settlement
+    {
+        Settled,
+        Pending,
+        Refused,
+    }
+
+    /// <summary>
+    /// Counts the settlements asked for, so a deferred one runs only while it is still the latest and the journey has not moved
+    /// on (#11390).
+    /// </summary>
+    private long settlementsAsked;
 
     /// <summary>
     /// Whenever the journey stops, the player stands where the token stands and the continuation is
     /// saved at once: the existing player continuation is the one record of where the party is, so
     /// a restart restores it and reopening the map puts the token back there. The clock is saved too.
     /// </summary>
-    private bool SettleParty()
+    /// <param name="then">What follows the settlement (a camp, a fight, leaving the map): run once the player stands at the
+    /// party, now or, at a stop whose ground is still being made ready, from a later update; never when it is refused.</param>
+    private Settlement SettleParty(Action? then = null)
     {
+        long asked = ++settlementsAsked;
         conditions.Pass(0, save: true);
-        if (party is null || player.InSeparateSpace) return false;
+        if (party is null || player.InSeparateSpace) return Settlement.Refused;
         // The party settles inside the world's bounds (#9817, R9817-1): routes keep it there, and a token
         // found past them stands on the nearest ground the expedition may cross.
         if (BoundRefusal(party.Position.X, party.Position.Y) is not null && TravelRouter.Nearest(TravelCost, party.Position) is int inside and >= 0)
@@ -352,34 +395,46 @@ public sealed partial class CraftSurviveProduct
         // Nor inside a town's bubble: a journey to a town stops at its arrival view and offers entry (#9895).
         SettleOutsideTowns();
         Vector3 feet = player.WorldFeetPosition;
+        bool relocating = Vector2.Distance(party.Position, new(feet.X, feet.Z)) > PartyRelocateMetres;
+        // Ground the party stops on that is not made yet is made ready first, off the update (#11390), afloat too (the boat
+        // looks for water within the ready reach); the party settles there once it is, unless the journey has moved on or
+        // another stop has been asked for since.
+        if ((relocating || StopsAfloat) && !player.ArrivalReady(party.Position.X, party.Position.Y))
+        {
+            player.ArriveWhenReady(party.Position.X, party.Position.Y, () =>
+            {
+                if (asked != settlementsAsked || party is not { State: not TravelState.Travelling } stopped) return;
+                _ = SettleParty(() =>
+                {
+                    // The journey's own word replaces the wait's, unless what follows has its own.
+                    worldMessage = stopped.Last;
+                    then?.Invoke();
+                });
+            });
+            worldMessage = "The expedition is making ready to stop here...";
+            return Settlement.Pending;
+        }
+
         // Stopped on the water, the player sits aboard the boat where the party is (#9879).
         if (SettleAfloat())
         {
             player.SaveContinuationNow();
             SaveJourney();
-            return true;
-        }
-
-        bool relocating = Vector2.Distance(party.Position, new(feet.X, feet.Z)) > PartyRelocateMetres;
-        // Ground the party stops on that is not made yet is made ready first, off the update (#11390); the party settles there
-        // once it is.
-        if (relocating && !player.ArrivalReady(party.Position.X, party.Position.Y))
-        {
-            if (player.ArriveWhenReady(party.Position.X, party.Position.Y, () => SettleParty())) return true;
-            worldMessage = "The expedition is making ready to stop here...";
-            return false;
+            then?.Invoke();
+            return Settlement.Settled;
         }
 
         if (relocating
             && player.Teleport(party.Position.X, terrain.GroundAt(party.Position.X, party.Position.Y) + ArrivalClearance, party.Position.Y) is null)
         {
             worldMessage = "No clear ground at the party's position; the expedition waits at its last camp.";
-            return false;
+            return Settlement.Refused;
         }
         player.SaveContinuationNow();
         SettleSled();
         SaveJourney();
-        return true;
+        then?.Invoke();
+        return Settlement.Settled;
     }
 
     /// <summary>Map travel changes food and packs outside gameplay updates, so their saves follow the journey's.</summary>

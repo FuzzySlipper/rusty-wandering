@@ -196,11 +196,13 @@ public sealed partial class CraftSurviveProduct
         switch (choice)
         {
             case TravelEvents.Fight:
-                // The fight happens in first person, at the token.
-                ExploreAtParty();
-                CloseMap();
-                creatures.Ambush(TravelEvents.AmbushSize);
-                worldMessage = "Ambushed: hostile creatures close in.";
+                // The fight happens in first person, at the token: once the player stands there (#11390).
+                ExploreAtParty(() =>
+                {
+                    CloseMap();
+                    creatures.Ambush(TravelEvents.AmbushSize);
+                    worldMessage = "Ambushed: hostile creatures close in.";
+                });
                 return;
             case TravelEvents.Evade:
                 LoseHours(TravelEvents.EvadeHours);
