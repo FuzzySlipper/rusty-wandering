@@ -184,9 +184,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 82 lays a megastructure's lane up its talus as a smooth ramp of rubble no steeper than a body walks, from the
     /// canyon's floor on into the torn storey where the canyon before the face is too short, and banks an excavation's washed-out
     /// spoil into a ramp up to its portal's threshold beside its two cut steps, both drawn as slopes rather than as metre
-    /// steps (#11385).
+    /// steps (#11385);
+    /// version 83 draws a tendril's carved faces in the cave's own rock where it runs through the ground's soil, so a spring's
+    /// grotto or a mouth cut into a meadow's slope shows limestone inside, not the meadow's turf and earth (#11388).
     /// </summary>
-    internal const uint CurrentVersion = 82;
+    internal const uint CurrentVersion = 83;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

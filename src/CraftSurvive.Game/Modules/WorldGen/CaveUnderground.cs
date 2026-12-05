@@ -646,11 +646,24 @@ internal sealed class CaveUnderground
         {
             material = TerrainConstants.StoneMaterial;
         }
+        // A tendril's carved faces are the cave's own rock where it runs through the ground's soil (#11388): a spring's grotto
+        // or a mouth cut into a meadow's slope shows rock inside, as a collapse's wall does, not the meadow's turf and earth.
+        else if (open > -TendrilRockMetres && IsSoil(material))
+        {
+            material = (ushort)BlockId.CaveLimestone;
+        }
 
         return (material, Math.Max(-combined, MinimumMagnitude));
     }
 
     private const float MinimumMagnitude = 0.001f;
+
+    /// <summary>A tendril's rock this near its air is its carved face (#11388).</summary>
+    private const float TendrilRockMetres = 1.5f;
+
+    /// <summary>The ground's soil and turf, which a tendril's carved faces never show (#11388).</summary>
+    private static bool IsSoil(ushort material) =>
+        (BlockId)material is BlockId.Grass or BlockId.DryGrass or BlockId.Dirt or BlockId.BurntGround or BlockId.Snow;
 
     private static bool AnyTower(CavePlacement[] near)
     {
