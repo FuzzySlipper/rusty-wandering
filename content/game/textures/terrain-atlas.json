@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "image": "terrain-atlas.png",
-  "contentHash": "sha256:96e089d3db5997f25d0ea3e285e93facafb6659770837b79e8e66858ab6aa13d",
+  "contentHash": "sha256:9715d5ea0aa8e7e7d21de2137e2503cad410cc9af1defe75eb801df884cc6ef5",
   "extent": [
     256,
     512
@@ -320,6 +320,16 @@
       "face": "base",
       "contentMin": [
         128,
+        448
+      ],
+      "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"
+    },
+    {
+      "id": "trodden-earth",
+      "block": "trodden-earth",
+      "face": "base",
+      "contentMin": [
+        192,
         448
       ],
       "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"

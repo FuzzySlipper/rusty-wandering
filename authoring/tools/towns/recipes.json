@@ -110,6 +110,13 @@
       "color": "#807d59",
       "roughness": 0.98
     },
+    "soil": {
+      "color": "#6b5238",
+      "roughness": 0.98,
+      "texture": "content/game/towns/kit/textures/plaster.png",
+      "tint": "#8a6440",
+      "tile_metres": 1.5
+    },
     "leaf": {
       "color": "#69784b",
       "roughness": 0.9,

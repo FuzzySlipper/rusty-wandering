@@ -14,7 +14,8 @@ the approved town references on [Visual direction](https://wiki.dragonden.stream
 - `geometry.py` (mesh, UV and material helpers), `buildings.py` (walls, windows, roofs,
   porches, lanterns, signs and whole buildings), `landmarks.py` (beacon, landing bell),
   `scenery.py` (pier, quay wall, terrace wall and steps, crane, ferry shelter, market
-  canopy and the offline preview stage).
+  canopy, garden patches, wattle fence and the offline preview stage).
+- `garden_pieces.py` lays each block's gardens as kit pieces (see Gardens below).
 - `export_kit.py` writes the runtime kit; `export_runtime.py` holds its glTF helpers.
 - `build.py` renders offline previews of a single building or a preview scene. Previews
   are art studies; they are not product UI and do not establish in-game presentation.
@@ -60,10 +61,12 @@ A piece stands on the level of the block under it (`Modules/Towns/TownStanding.c
 Where two blocks step, the town stands `terrace-wall` pieces along the step and
 `terrace-steps` at its street join (`Modules/Towns/TownEdges.cs`). A plan's ground tiles are the terrain's
 own ground (#11403): street tiles are the `paving` block, drawn in the kit's masonry as a terrain layer;
-yard and garden tiles are dirt (drawn, as the country's dirt is, with its meadow ground); grass tiles are the country's topsoil; terrain and water tiles are left
+lane, yard and garden tiles are `trodden-earth` (#11423), drawn in the cave silt's map but bound as plain
+walking ground, since all sixteen layers are taken; grass tiles are the country's topsoil; terrain and water tiles are left
 as the country has them (`TownPlanner.Surfaces`, read by `TerrainRecipe.TownTop`). Nothing is draped over
 the ground. `tests/Towns` checks the pieces, the levelling, the plans and the tiles. `tests/WorldMap`
-checks, on generated continents, the seams, that every town gets a sound plan with its streets paved, and
+checks, on generated continents, the seams, that every town gets a sound plan with its streets paved, its
+lanes, yards and gardens trodden earth and its grass the country's topsoil, and
 that every town's buildings, doors, keepers and arrival point stand on its ground (`TownStanding.Problems`).
 
 ## Town blocks
@@ -82,7 +85,9 @@ Town blocks page shows them (`#town-blocks`).
 - **`edges`** per side (`north`, `east`, `south`, `west`): `street` joins a neighbour, `open` does not,
   `water` is the town's water and `rim` a canyon's rim.
 - **`ground`**: 16 rows of 16 letters a block (row 0 is north, letter 0 west), each a 2 m tile:
-  `S` street, `Y` yard, `G` garden, `R` grass, `T` terrain (the natural ground shows), `W` water.
+  `S` street (cobbles), `L` lane (an earthen way off a street), `Y` yard, `G` garden, `R` grass, `T` terrain
+  (the natural ground shows), `W` water. Lanes, yards and gardens are worked town ground; grass is for a
+  block's edges, a verge or a green.
 - **Sockets.** Each side has a street socket at its middle: tiles 7 and 8 of each block's length of it.
   A `street` side has street there, an `open` side has none, so any two blocks join by convention.
   A `water` side's border row is all water; a `rim` side's is ground (`T` or `R`).
@@ -100,18 +105,30 @@ Town blocks page shows them (`#town-blocks`).
 - **Snap.** Positions are on a 0.5 m grid and yaws are multiples of 15 degrees.
 
 The validator (`TownBlock.Problems`) holds every block to these rules, and also checks that:
-- every street tile is joined to a street socket;
-- each building fits its slot, stands off street and water, and its door opens onto a street tile 1 m
-  past its footprint;
+- every street tile is joined to a street socket, and every lane tile to the street;
+- each building fits its slot, stands off street, lane and water, and its door opens onto a street or
+  lane tile 1 m past its footprint;
 - no piece leaves the block, except out over its water by up to a pier's length;
-- no piece blocks a socket or a doorway, and no loose piece stands on the street: a market stall or
-  a barrel stands on yard, off the paving people walk;
+- no piece blocks a socket or a doorway, and no loose piece stands on a street or lane: a market stall
+  or a barrel stands on yard, off the ways people walk;
 - no two placements overlap unless one is `attached`. Overlapping placements are where faces fight,
   rusty-dagger's z-fighting lesson;
 - markers stand on walkable ground, outside buildings, and a counter faces a street tile: the tile
   1 m in front of it, along its yaw, is street, where the customer stands.
 
 Each problem names its block and what is wrong.
+
+### Gardens
+
+```sh
+python3 authoring/tools/towns/garden_pieces.py [block-key ...]
+```
+
+Gardens are placed kit pieces on trodden earth, not terrain. The script replaces a block's `garden-*` and
+`wattle-fence` pieces with a patch per 4 m cell of its garden tiles that are clear of buildings, other
+pieces and markers (cut into the largest rectangles first, so patches stand in rows), each patch's crop
+drawn from the block's key, and a wattle fence along each side that faces a yard or lane. Run it after
+changing a block's ground or its other pieces; `tests/Towns` validates the result.
 
 ## Town plans
 

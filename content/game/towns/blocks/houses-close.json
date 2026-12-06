@@ -1,10 +1,7 @@
 {
  "key": "houses-close",
  "role": "houses",
- "size": [
-  1,
-  1
- ],
+ "size": [1, 1],
  "edges": {
   "north": "open",
   "east": "street",
@@ -19,8 +16,8 @@
   "GGGRYYYYYYYYYYYY",
   "GGGRYYYYYYYYYYYY",
   "GGGRYYYYYYYYYYYY",
-  "GGGRSSSSSSSSSSSS",
-  "GGGRSSSSSSSSSSSS",
+  "GGGRLLLLLLLLLLSS",
+  "GGGRLLLLLLLLLLSS",
   "GGGRYYYYYYYYYYYY",
   "GGGRYYYYYYYYYYYY",
   "GGGRYYYYYYYYYYYY",
@@ -33,15 +30,9 @@
   {
    "slot": "house-north",
    "type": "house",
-   "at": [
-    16,
-    7.5
-   ],
+   "at": [16, 7.5],
    "yaw": 0,
-   "footprint": [
-    9,
-    11.5
-   ],
+   "footprint": [9, 11.5],
    "fill": [
     "landing-house"
    ]
@@ -49,15 +40,9 @@
   {
    "slot": "house-south",
    "type": "house",
-   "at": [
-    16,
-    24.5
-   ],
+   "at": [16, 24.5],
    "yaw": 180,
-   "footprint": [
-    9,
-    11.5
-   ],
+   "footprint": [9, 11.5],
    "fill": [
     "landing-house"
    ]
@@ -66,26 +51,57 @@
  "pieces": [
   {
    "piece": "barrel",
-   "at": [
-    27,
-    4
-   ]
+   "at": [27, 4]
   },
   {
    "piece": "barrel",
-   "at": [
-    27,
-    28
-   ]
+   "at": [27, 28]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 2],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 6],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [2, 10],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [2, 14],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 18],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 22],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 26],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 30],
+   "yaw": 90
   }
  ],
  "markers": [
   {
    "kind": "lamp",
-   "at": [
-    25,
-    13
-   ]
+   "at": [25, 13]
   }
  ]
 }

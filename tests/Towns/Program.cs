@@ -321,8 +321,12 @@ Check.Section("the block validator names what is wrong and where (#11401)", () =
         "an open side a street runs into");
     Check.That(Says(Broken(block => block["ground"] = Ground(block, (row, text) => row == 3 ? text[..14] + "SS" : text)), "not joined to any street socket"),
         "stranded paving");
-    Check.That(Says(Broken(block => block["buildings"]![0]!["at"] = new JsonArray(6, 4)), "does not open onto a street tile"),
+    Check.That(Says(Broken(block => block["buildings"]![0]!["at"] = new JsonArray(6, 4)), "does not open onto a street or lane tile"),
         "a door that opens onto the yard");
+    Check.That(Says(Broken(block => block["ground"] = Ground(block, (row, text) => row == 3 ? text[..14] + "LL" : text)), "lane tiles are not joined to the street"),
+        "a lane off the street");
+    Check.That(Broken(block => block["ground"] = Ground(block, (row, text) => row == 10 ? "LLLLLLL" + text[7..] : text)).Count == 0,
+        "a lane that leads off the street is sound");
     Check.That(Says(Broken(block => block["buildings"]![0]!["footprint"] = new JsonArray(8, 8)), "does not fit its"),
         "a building larger than its slot");
     Check.That(Says(Broken(block => block["buildings"]![0]!["at"] = new JsonArray(28, 9)), "footprint leaves the block"),
@@ -456,7 +460,7 @@ Check.Section("each block's ground tiles are its plan's surfaces, on its block's
                     TownSurface expected = block.Ground[z, x] switch
                     {
                         BlockTile.Street => TownSurface.Paving,
-                        BlockTile.Yard or BlockTile.Garden => TownSurface.Yard,
+                        BlockTile.Lane or BlockTile.Yard or BlockTile.Garden => TownSurface.Earth,
                         BlockTile.Grass => TownSurface.Grass,
                         _ => TownSurface.Natural,
                     };
@@ -470,7 +474,7 @@ Check.Section("each block's ground tiles are its plan's surfaces, on its block's
         Check.That(ground.SurfaceAt(ground.X - ground.ReachMetres, ground.Z) is null, $"{site.Name}: off the grid the plan lays nothing");
     }
 
-    Check.That(new TownGround(0, 0, 1, 0, 10).SurfaceAt(0, 0) == TownSurface.Yard, "a grid no plan laid is yard");
+    Check.That(new TownGround(0, 0, 1, 0, 10).SurfaceAt(0, 0) == TownSurface.Earth, "a grid no plan laid is trodden earth");
 });
 
 Check.Section("a town's identity, frame and grid", () =>

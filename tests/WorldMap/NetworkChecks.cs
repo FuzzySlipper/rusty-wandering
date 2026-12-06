@@ -275,7 +275,8 @@ internal static class NetworkChecks
 
     /// <summary>
     /// Every settlement's town gets a sound plan (#11403): the rules every town keeps, and a rule-laid town's roles too; its streets
-    /// drawn as the terrain's paving and its yards as earth, with no drapes, on a recipe that lays the plans' ground.
+    /// drawn as the terrain's paving, its lanes, yards and gardens as trodden earth (#11423) and its grass as the country's topsoil,
+    /// with no drapes, on a recipe that lays the plans' ground.
     /// </summary>
     internal static void Plans(WorldMap continent)
     {
@@ -293,7 +294,7 @@ internal static class NetworkChecks
             IReadOnlyList<string> problems = [.. TownPlanner.Problems(plan, towns), .. plan.Source == "rules" ? TownPlanner.RoleProblems(plan, towns) : []];
             Check.That(problems.Count == 0, problems.Count == 0 ? $"{settlement.Name}: {plan.Source} {plan.Describe}" : string.Join("; ", problems));
 
-            int streets = 0, paved = 0, yards = 0, earthen = 0;
+            int streets = 0, paved = 0, yards = 0, earthen = 0, grass = 0, grassed = 0;
             TownGround ground = settlement.Ground;
             foreach ((int column, int row, PlanCell cell) in plan.All())
             {
@@ -301,17 +302,19 @@ internal static class NetworkChecks
                 for (int x = 0; x < TownBlock.Tiles; x++)
                     for (int z = 0; z < TownBlock.Tiles; z++)
                     {
-                        if (block.Ground[z, x] is not (BlockTile.Street or BlockTile.Yard)) continue;
+                        if (block.Ground[z, x] is BlockTile.Terrain or BlockTile.Water) continue;
                         System.Numerics.Vector2 middle = TownPlanner.InFrame(ground, column, row, new((x + .5f) * TownBlock.TileMetres, (z + .5f) * TownBlock.TileMetres));
                         (double wx, double wz) = ground.World(middle.X, middle.Y);
                         long cx = (long)Math.Floor(wx), cz = (long)Math.Floor(wz);
                         BlockId? top = recipe.TownTop(cx, cz, recipe.Geography(cx, cz));
                         if (block.Ground[z, x] == BlockTile.Street) { streets++; if (top == BlockId.Paving) paved++; }
-                        else { yards++; if (top == BlockId.Dirt) earthen++; }
+                        else if (block.Ground[z, x] == BlockTile.Grass) { grass++; if (top is BlockId.Grass or BlockId.DryGrass or BlockId.Dirt) grassed++; }
+                        else { yards++; if (top == BlockId.TrodEarth) earthen++; }
                     }
             }
 
-            Check.That(streets > 0 && paved == streets && earthen == yards, $"{settlement.Name}: {paved} of {streets} street tiles paved, {earthen} of {yards} yard tiles earth");
+            Check.That(streets > 0 && paved == streets && earthen == yards && grassed == grass,
+                $"{settlement.Name}: {paved} of {streets} street tiles paved, {earthen} of {yards} lane, yard and garden tiles trodden earth, {grassed} of {grass} grass tiles the country's topsoil");
             report.Add($"{settlement.Name} {plan.Source} {plan.Columns}x{plan.Rows} arrival {plan.Arrival}: {plan.Describe}");
         }
 

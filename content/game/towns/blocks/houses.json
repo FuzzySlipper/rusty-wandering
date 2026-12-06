@@ -11,18 +11,18 @@
  "ground": [
   "GGGGGGGGGGGGGRRR",
   "GGGGGGGGGGGGGRRR",
-  "YYYYYYYYYYYYYRRR",
-  "YYYYYYYYYYYYYRRR",
-  "YYYYYYYYYYYYYRRR",
-  "YYYYYYYYYYYYYRRR",
-  "YYYYYYYYYYYYYRRR",
-  "SSSSSSSSSSSSSSSS",
-  "SSSSSSSSSSSSSSSS",
-  "RRRYYYYYYYYYYYYY",
-  "RRRYYYYYYYYYYYYY",
-  "RRRYYYYYYYYYYYYY",
-  "RRRYYYYYYYYYYYYY",
-  "RRRYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "SSLLLLLLLLLLLLSS",
+  "SSLLLLLLLLLLLLSS",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
   "RRRGGGGGGGGGGGGG",
   "RRRGGGGGGGGGGGGG"
  ],
@@ -52,6 +52,48 @@
   {
    "piece": "barrel",
    "at": [15, 4]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [18, 2]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [22, 2]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [18, 3.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [22, 3.5],
+   "yaw": 180
+  },
+  {
+   "piece": "garden-beans",
+   "at": [8, 30]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [12, 30]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [8, 28.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [12, 28.5]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 30]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [30, 28.5]
   }
  ],
  "markers": [

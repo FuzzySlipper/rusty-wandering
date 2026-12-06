@@ -80,4 +80,7 @@ internal enum BlockId : ushort
 
     /// <summary>A town's street paving (#11403): laid by a town's plan on its streets' ground tiles, in the kit's masonry.</summary>
     Paving = 30,
+
+    /// <summary>A town's trodden earth (#11423): its lanes, working yards and gardens, drawn in the cave silt's map as plain ground.</summary>
+    TrodEarth = 31,
 }

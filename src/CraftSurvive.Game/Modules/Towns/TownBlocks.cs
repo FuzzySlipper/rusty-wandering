@@ -10,8 +10,8 @@ internal enum BlockSide { North, East, South, West }
 /// <summary>What a block's side meets: a street that joins a neighbour, an open side, its water, or a canyon's rim.</summary>
 internal enum BlockEdge { Street, Open, Water, Rim }
 
-/// <summary>What one 2 m ground tile of a block is.</summary>
-internal enum BlockTile { Street, Yard, Garden, Grass, Terrain, Water }
+/// <summary>What one 2 m ground tile of a block is: a lane (#11423) is trodden earth that people walk, joined to the street.</summary>
+internal enum BlockTile { Street, Yard, Garden, Grass, Terrain, Water, Lane }
 
 /// <summary>A building slot: where a building of a type stands, the footprint it may fill, the kit buildings that may
 /// fill it, and the service it offers, if any. An interior block (#11406) fills the same footprint.</summary>
@@ -246,8 +246,8 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             Vector2 half = building.Footprint / 2;
             Vector2[] footprint = Corners(building.At, building.Yaw, -half, half);
             if (!Inside(footprint, Vector4.Zero)) Problem($"{name}'s footprint leaves the block");
-            if (Covered(footprint).Any(tile => Ground[tile.Row, tile.Column] is BlockTile.Street or BlockTile.Water))
-                Problem($"{name}'s footprint covers street or water tiles");
+            if (Covered(footprint).Any(tile => Ground[tile.Row, tile.Column] is BlockTile.Street or BlockTile.Lane or BlockTile.Water))
+                Problem($"{name}'s footprint covers street, lane or water tiles");
             if (building.Service is string service && !services.Contains(service)) Problem($"{name} offers unknown service '{service}'");
             if (building.Fill.Length == 0) Problem($"{name} names no building to fill it");
             foreach (string fill in building.Fill)
@@ -264,7 +264,7 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
                 if (piece.Entrance is Vector3 entrance)
                 {
                     Vector2 step = Place(building.At, building.Yaw, new(entrance.X, half.Y + DoorStep));
-                    if (TileAt(step) != BlockTile.Street) Problem($"{name}: the door of '{fill}' does not open onto a street tile");
+                    if (TileAt(step) is not (BlockTile.Street or BlockTile.Lane)) Problem($"{name}: the door of '{fill}' does not open onto a street or lane tile");
                     else doorTiles.Add(Cell(step));
                 }
 
@@ -295,8 +295,10 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
                 if (doorTiles.Contains(tile)) Problem($"{name} stands in front of a door");
             }
 
-            // Streets stay clear to walk (R11401-1); a piece attached to the quay (a pier, a crane) is part of its edge, not on its way.
-            if (!piece.Attached && touched.Any(tile => Ground[tile.Row, tile.Column] == BlockTile.Street)) Problem($"{name} stands on the street");
+            // Streets and lanes stay clear to walk (R11401-1, #11423); a piece attached to the quay (a pier, a crane) is part of its
+            // edge, not on its way.
+            if (!piece.Attached && touched.Any(tile => Ground[tile.Row, tile.Column] is BlockTile.Street or BlockTile.Lane))
+                Problem($"{name} stands on the street or a lane");
 
             placed.Add((name, corners, piece.Attached, false));
         }
@@ -321,7 +323,7 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
         return problems;
     }
 
-    /// <summary>Every street tile is reached from a street socket, so no paving is stranded.</summary>
+    /// <summary>Every street tile is reached from a street socket, so no paving is stranded, and every lane from the street.</summary>
     private void CheckStreetsJoin(Action<string> problem)
     {
         int rows = Ground.GetLength(0), columns = Ground.GetLength(1);
@@ -342,6 +344,24 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             for (int column = 0; column < columns; column++)
                 if (Ground[row, column] == BlockTile.Street && !reached[row, column]) stranded++;
         if (stranded > 0) problem($"{stranded} street tiles are not joined to any street socket");
+
+        // Lanes (#11423) lead off the joined street: each is reached from it through lanes.
+        for (int row = 0; row < rows; row++)
+            for (int column = 0; column < columns; column++)
+                if (reached[row, column]) open.Enqueue((row, column));
+        while (open.TryDequeue(out (int Row, int Column) tile))
+            foreach ((int row, int column) in new[] { (tile.Row - 1, tile.Column), (tile.Row + 1, tile.Column), (tile.Row, tile.Column - 1), (tile.Row, tile.Column + 1) })
+                if (row >= 0 && column >= 0 && row < rows && column < columns && !reached[row, column] && Ground[row, column] == BlockTile.Lane)
+                {
+                    reached[row, column] = true;
+                    open.Enqueue((row, column));
+                }
+
+        int lost = 0;
+        for (int row = 0; row < rows; row++)
+            for (int column = 0; column < columns; column++)
+                if (Ground[row, column] == BlockTile.Lane && !reached[row, column]) lost++;
+        if (lost > 0) problem($"{lost} lane tiles are not joined to the street");
     }
 
     private bool IsSocket((int Row, int Column) tile) =>
@@ -457,16 +477,17 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             ? parsed
             : throw new InvalidDataException($"Town block '{key}' names '{value}', which is not a {typeof(T).Name}.");
 
-    /// <summary>The ground letters: S street, Y yard, G garden, R grass, T terrain (the natural ground shows), W water.</summary>
+    /// <summary>The ground letters: S street, L lane, Y yard, G garden, R grass, T terrain (the natural ground shows), W water.</summary>
     private static BlockTile Tile(string key, char letter) => letter switch
     {
         'S' => BlockTile.Street,
+        'L' => BlockTile.Lane,
         'Y' => BlockTile.Yard,
         'G' => BlockTile.Garden,
         'R' => BlockTile.Grass,
         'T' => BlockTile.Terrain,
         'W' => BlockTile.Water,
-        _ => throw new InvalidDataException($"Town block '{key}' has ground letter '{letter}'; use S, Y, G, R, T or W."),
+        _ => throw new InvalidDataException($"Town block '{key}' has ground letter '{letter}'; use S, L, Y, G, R, T or W."),
     };
 
     private static IEnumerable<JsonElement> Array(JsonElement root, string name) =>

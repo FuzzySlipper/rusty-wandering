@@ -1,10 +1,7 @@
 {
  "key": "garden-plots",
  "role": "garden",
- "size": [
-  1,
-  1
- ],
+ "size": [1, 1],
  "edges": {
   "north": "open",
   "east": "street",
@@ -19,8 +16,8 @@
   "RGGGGRGGGGGGGGGG",
   "RRRRRRRRRRRRRRRY",
   "RGGGGRGGGYYYYYYY",
-  "RGGGGRGGGSSSSSSS",
-  "RGGGGRGGGSSSSSSS",
+  "RGGGGRGGGLLLLLSS",
+  "RGGGGRGGGLLLLLSS",
   "RGGGGRGGGYYYYYYY",
   "RGGGGRGGGYYYYYYY",
   "RGGGGRGGGGGGGGGG",
@@ -32,34 +29,189 @@
  "pieces": [
   {
    "piece": "market-canopy",
-   "at": [
-    22,
-    12
-   ],
+   "at": [22, 12],
    "yaw": 0
   },
   {
    "piece": "barrel",
-   "at": [
-    20,
-    20
-   ]
+   "at": [20, 20]
   },
   {
    "piece": "barrel",
-   "at": [
-    21,
-    20.5
-   ]
+   "at": [21, 20.5]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [14, 4]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [18, 4]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [22, 4]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [26, 4]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [30, 4]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [14, 8]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [18, 8]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [22, 8]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [26, 8]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 8]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [30, 9.5],
+   "yaw": 180
+  },
+  {
+   "piece": "garden-roots",
+   "at": [14, 24]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [18, 24]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [22, 24]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [26, 24]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [30, 24]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [14, 28]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [18, 28]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [22, 28]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [26, 28]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 28]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [18, 22.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [22, 22.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [26, 22.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [30, 22.5]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [4, 14],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-roots",
+   "at": [8, 14],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-beans",
+   "at": [4, 18],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [8, 18],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [4, 22],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-beans",
+   "at": [8, 22],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [4, 26],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [8, 26],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [4, 4]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [8, 4]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [4, 8]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [8, 8]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [14, 14],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-beans",
+   "at": [14, 18],
+   "yaw": 90
   }
  ],
  "markers": [
   {
    "kind": "lamp",
-   "at": [
-    27,
-    13
-   ]
+   "at": [27, 13]
   }
  ]
 }

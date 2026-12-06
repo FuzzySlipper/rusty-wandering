@@ -175,6 +175,11 @@ internal static class BlockRegistry
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
             Climbable: true),
+
+        // A town's trodden earth (#11423): its lanes, working yards and gardens, laid by its plan; earth as dirt is.
+        new(BlockId.TrodEarth, "trodden-earth", "trodden-earth", null, BlockTransparency.Opaque,
+            Solid: true, Collidable: true, Occludes: true, Replaceable: false,
+            BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f),
     ];
 
     /// <summary>Every block, air first, in definition order (by and large slot order; burnt ground sits with the ground blocks).</summary>

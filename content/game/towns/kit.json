@@ -573,6 +573,96 @@
         "iron",
         "wood"
       ]
+    },
+    "garden-greens": {
+      "kind": "dressing",
+      "bounds": {
+        "min": [
+          -1.8,
+          0.0,
+          -1.55
+        ],
+        "max": [
+          1.8,
+          0.4454,
+          1.55
+        ]
+      },
+      "lamps": [],
+      "chimneys": [],
+      "mesh": "towns/kit/garden-greens.glb",
+      "materials": [
+        "wood",
+        "soil",
+        "leaf"
+      ]
+    },
+    "garden-roots": {
+      "kind": "dressing",
+      "bounds": {
+        "min": [
+          -1.8,
+          0.0,
+          -1.55
+        ],
+        "max": [
+          1.8,
+          0.4699,
+          1.55
+        ]
+      },
+      "lamps": [],
+      "chimneys": [],
+      "mesh": "towns/kit/garden-roots.glb",
+      "materials": [
+        "wood",
+        "soil",
+        "leaf"
+      ]
+    },
+    "garden-beans": {
+      "kind": "dressing",
+      "bounds": {
+        "min": [
+          -1.8,
+          0.0,
+          -1.55
+        ],
+        "max": [
+          1.8,
+          1.9033,
+          1.55
+        ]
+      },
+      "lamps": [],
+      "chimneys": [],
+      "mesh": "towns/kit/garden-beans.glb",
+      "materials": [
+        "wood",
+        "leaf",
+        "soil"
+      ]
+    },
+    "wattle-fence": {
+      "kind": "dressing",
+      "bounds": {
+        "min": [
+          -1.98,
+          0.0,
+          -0.455
+        ],
+        "max": [
+          1.98,
+          1.05,
+          -0.345
+        ]
+      },
+      "lamps": [],
+      "chimneys": [],
+      "mesh": "towns/kit/wattle-fence.glb",
+      "materials": [
+        "wood"
+      ]
     }
   }
 }

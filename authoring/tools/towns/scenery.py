@@ -119,6 +119,67 @@ def market_canopy(position=(0, 0, 0), angle=0):
     return shelter
 
 
+GARDEN_CROPS = ("greens", "roots", "beans")
+
+
+def garden_patch(position=(0, 0, 0), crop="greens", seed=0):
+    """A town garden's 4 m patch (#11423): two raised beds of one crop either side of a trodden path, running along local X.
+
+    Gardens are placed pieces on a block's garden tiles, not terrain; the ground under them is the town's trodden earth.
+    """
+    root = empty("garden.patch", position)
+    draw = random.Random(seed)
+
+    def plant(name, location, scale):
+        obj = rock(name, location, scale, "leaf")
+        obj.parent = root
+        return obj
+
+    for y in (-0.95, 0.95):
+        box("garden.bed.soil", (0, y, 0.1), (3.44, 1.04, 0.2), "soil", root, bevel=0.03)
+        for side in (-0.56, 0.56):
+            box("garden.bed.board", (0, y + side, 0.12), (3.6, 0.08, 0.24), "wood", root)
+        for end in (-1.76, 1.76):
+            box("garden.bed.board", (end, y, 0.12), (0.08, 1.2, 0.24), "wood", root)
+        if crop == "greens":
+            for row in (-0.25, 0.25):
+                for k in range(6):
+                    x = -1.38 + k * 0.55 + draw.uniform(-0.05, 0.05)
+                    size = draw.uniform(0.17, 0.23)
+                    plant("garden.cabbage", (x, y + row, 0.28), (size, size, size * 0.72))
+        elif crop == "roots":
+            for row in (-0.32, 0, 0.32):
+                for k in range(9):
+                    x = -1.5 + k * 0.375 + draw.uniform(-0.04, 0.04)
+                    plant("garden.root.tops", (x, y + row, 0.3), (0.07, 0.07, draw.uniform(0.11, 0.17)))
+        else:
+            # Beans on poles: an A-frame row of hazel poles along the bed, the plants climbing them.
+            for k in range(5):
+                x = -1.4 + k * 0.7
+                for side in (-0.32, 0.32):
+                    beam("garden.bean.pole", (x, y + side, 0.18), (x, y + side * 0.1, 1.9), 0.04, "wood", root)
+                    plant("garden.bean.vine", (x, y + side * 0.6, 0.85), (0.13, 0.13, draw.uniform(0.5, 0.65)))
+            beam("garden.bean.ridge", (-1.55, y, 1.86), (1.55, y, 1.86), 0.04, "wood", root)
+    return root
+
+
+def wattle_fence(position=(0, 0, 0), length=3.9, behind=0.4):
+    """A woven hazel fence along local X (#11423): stakes, and rods woven between them, about a metre high.
+
+    Its line stands `behind` metres behind its origin (toward local -Z in the game's frame), so a piece placed on the 0.5 m
+    grid half a metre inside a garden's edge fences that edge itself, a tenth of a metre in.
+    """
+    root = empty("wattle.fence", position)
+    stakes = int(round(length / 0.5)) + 1
+    for k in range(stakes):
+        x = -length / 2 + k * (length / (stakes - 1))
+        beam("wattle.stake", (x, behind, 0), (x, behind, 1.05), 0.06, "wood", root)
+    for k in range(7):
+        z = 0.16 + k * 0.12
+        box("wattle.rod", (0, behind + (0.035 if k % 2 else -0.035), z), (length - 0.06, 0.04, 0.07), "wood", root, bevel=0.01)
+    return root
+
+
 def background_ridge(name, y_start, height, material):
     columns, rows = 71, 21
     vertices = []

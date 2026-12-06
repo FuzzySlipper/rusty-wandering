@@ -40,7 +40,17 @@ internal static class TerrainLayers
     internal static readonly string[] AllNames = [.. Names, .. Dungeons.CaveMaterials.Blended.Select(b => b.Map)];
 
     private static readonly uint[] Slots = [.. BlockRegistry.MaterialBlocks
-        .Where(block => Layer(block.Id) >= 0).Select(block => (uint)block.Id), .. Dungeons.CaveMaterials.Blended.Select(b => (uint)b.Block)];
+        .Where(block => Layer(block.Id) >= 0).Select(block => (uint)block.Id), .. Dungeons.CaveMaterials.Blended.Select(b => (uint)b.Block),
+        (uint)BlockId.TrodEarth];
+
+    /// <summary>
+    /// The cave map a town's trodden earth is drawn in (#11423). The sixteen layers are all taken, so the earth shares the cave
+    /// silt's map, but as plain walking ground: bound to the walking material, not the cave's shader with its strata and pixels.
+    /// </summary>
+    private const BlockId TownEarthMap = BlockId.CaveSilt;
+
+    /// <summary>Whether a block draws in the walking ground's own material: the overworld's ground, and a town's trodden earth.</summary>
+    internal static bool IsWalkingGround(BlockId block) => Layer(block) >= 0 || block == BlockId.TrodEarth;
     private static readonly uint[] Layers = Slots.Select(slot => (uint)AnyLayer((BlockId)slot)).ToArray();
 
     /// <summary>A block's layer in the walking session: the overworld's ground's, or after them a cave block's.</summary>
@@ -48,6 +58,7 @@ internal static class TerrainLayers
     {
         int ground = Layer(block);
         if (ground >= 0) return ground;
+        if (block == BlockId.TrodEarth) return AnyLayer(TownEarthMap);
         int cave = Array.FindIndex(Dungeons.CaveMaterials.Blended, b => b.Block == block);
         return cave < 0 ? -1 : Names.Length + cave;
     }

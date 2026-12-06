@@ -1,10 +1,7 @@
 {
  "key": "houses-lane",
  "role": "houses",
- "size": [
-  1,
-  1
- ],
+ "size": [1, 1],
  "edges": {
   "north": "street",
   "east": "open",
@@ -14,34 +11,28 @@
  "ground": [
   "YYYYYYYSSYYYGGGG",
   "YYYYYYYSSYYYGGGG",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "YYYYYYYSSYYYYYYY",
-  "GGGGYYYSSYYYRRRR",
-  "GGGGYYYSSYYYRRRR"
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "GGGGYYYSSYYYYYRR",
+  "GGGGYYYSSYYYYYRR"
  ],
  "buildings": [
   {
    "slot": "house-west",
    "type": "house",
-   "at": [
-    7.5,
-    8
-   ],
+   "at": [7.5, 8],
    "yaw": 90,
-   "footprint": [
-    9,
-    11.5
-   ],
+   "footprint": [9, 11.5],
    "fill": [
     "landing-house"
    ]
@@ -49,15 +40,9 @@
   {
    "slot": "house-east",
    "type": "house",
-   "at": [
-    24.5,
-    23
-   ],
+   "at": [24.5, 23],
    "yaw": 270,
-   "footprint": [
-    9,
-    11.5
-   ],
+   "footprint": [9, 11.5],
    "fill": [
     "landing-house"
    ]
@@ -66,26 +51,61 @@
  "pieces": [
   {
    "piece": "barrel",
-   "at": [
-    11,
-    26
-   ]
+   "at": [11, 26]
   },
   {
    "piece": "barrel",
-   "at": [
-    27,
-    7
-   ]
+   "at": [27, 7]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [26, 2]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 2]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [26, 3.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [30, 3.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [24.5, 2],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 30]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [6, 30]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [2, 28.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [6, 28.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [7.5, 30],
+   "yaw": 270
   }
  ],
  "markers": [
   {
    "kind": "lamp",
-   "at": [
-    13,
-    16
-   ]
+   "at": [13, 16]
   }
  ]
 }

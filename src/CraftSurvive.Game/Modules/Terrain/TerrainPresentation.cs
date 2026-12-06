@@ -293,7 +293,7 @@ internal sealed class TerrainPresentation : IDisposable
             Dungeons.CaveMaterials.Blended.Any(b => b.Block == block.Id) && caveLayered is not null ? caveLayered
                 : beddedLayered.TryGetValue(block.Id, out Material? bedded) ? bedded
                 : caveCoats.TryGetValue(block.Id, out Material? coat) ? coat
-                : TerrainLayers.Layer(block.Id) >= 0 && walkingLayered is not null ? walkingLayered
+                : TerrainLayers.IsWalkingGround(block.Id) && walkingLayered is not null ? walkingLayered
                 : ground?.For(block.Id) ?? Atlas.BaseMaterial(block.Id))).ToArray();
 
     /// <param name="skipRock">Leaves rock blocks to their one material (a separate space's cave rock, #10090).</param>

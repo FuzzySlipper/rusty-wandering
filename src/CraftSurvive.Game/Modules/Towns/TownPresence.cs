@@ -25,7 +25,9 @@ internal sealed class TownPresence : IDisposable
     private const float LampIntensity = 7, LampRange = 7, LampDecay = 2;
     private const float SignAmplitude = .055f, SignRadiansPerSecond = 1.35f;
     private const string SmokeSprite = "textures/fire-smoke.png";
-    private const ulong SignOffset = 0x200, FigureOffset = 0xF00;
+    // A town's pieces take ids from its base up (gardens, #11423, bring a port to some hundreds), its signs from SignOffset and
+    // its keepers' figures from FigureOffset, within the town's 0x1000 ids.
+    private const ulong SignOffset = 0x800, FigureOffset = 0xF00;
     // Keepers at their doors (#10027) are parts rigs posed by the Engine: pixel art, upright and turned to the eye. They
     // are lit by the scene on a flat normal: a synthetic dome spans each piece's own frame, so every part would shade apart.
     /// <summary>A figure's pieces are solid where their alpha passes one half; a block of its screen-pixel grid draws where

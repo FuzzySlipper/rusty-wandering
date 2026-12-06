@@ -113,6 +113,8 @@ internal static class FarGroundBlend
         BlockId.BurntGround => 0,
         // A town's streets weigh as the rock their masonry is from afar (#11403).
         BlockId.Paving => 1,
+        // Its lanes and yards too (#11423): a town reads from afar as one patch of worked ground.
+        BlockId.TrodEarth => 1,
         _ => 0,
     };
 

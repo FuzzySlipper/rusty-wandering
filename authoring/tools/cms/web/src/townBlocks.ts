@@ -65,8 +65,8 @@ export const TILE_METRES = 2;
 /** How far in front of a building's footprint its door's street tile is read (TownBlock.DoorStep). */
 export const DOOR_STEP = 1;
 
-export const TILE_NAMES: Record<string, string> = { S: 'street', Y: 'yard', G: 'garden', R: 'grass', T: 'terrain', W: 'water' };
-export const TILE_COLOURS: Record<string, string> = { S: '#b9a888', Y: '#8c7a5e', G: '#5f7f3e', R: '#87a35a', T: '#6e6250', W: '#3f6f9a' };
+export const TILE_NAMES: Record<string, string> = { S: 'street', L: 'lane', Y: 'yard', G: 'garden', R: 'grass', T: 'terrain', W: 'water' };
+export const TILE_COLOURS: Record<string, string> = { S: '#b9a888', L: '#a08a66', Y: '#8c7a5e', G: '#5f7f3e', R: '#87a35a', T: '#6e6250', W: '#3f6f9a' };
 export const EDGE_COLOURS: Record<string, string> = { street: '#e0a83a', open: '#9aa39c', water: '#4aa3e8', rim: '#d0503f' };
 export const MARKER_COLOURS: Record<string, string> = { arrival: '#f2c94c', counter: '#d05ad0', lamp: '#fff27a', camera: '#ffffff', keeper: '#e07a5f' };
 

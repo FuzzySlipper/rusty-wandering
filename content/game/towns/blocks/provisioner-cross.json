@@ -9,8 +9,8 @@
   "west": "street"
  },
  "ground": [
-  "RRRRRRRSSYYYYYYY",
-  "RRRRRRRSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
   "YYYYYYYSSYYYYYYY",
   "YYYYYYYSSYYYYYYY",
   "YYYYYYYSSYYYYYYY",
@@ -57,6 +57,42 @@
   {
    "piece": "barrel",
    "at": [25, 5.5]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 20]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [6, 20]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [10, 20]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 24]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [6, 24]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [10, 24]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 28]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [6, 28]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [10, 28]
   }
  ],
  "markers": [

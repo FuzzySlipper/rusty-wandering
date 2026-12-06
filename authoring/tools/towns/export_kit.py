@@ -28,7 +28,7 @@ from buildings import barrel, building
 from export_runtime import bake, export_runtime, game_point
 from geometry import MATERIALS, materials
 from landmarks import beacon, landing_bell
-from scenery import ferry_shelter, harbour_crane, market_canopy, pier, quay_wall, terrace_steps, terrace_wall
+from scenery import ferry_shelter, garden_patch, harbour_crane, market_canopy, pier, quay_wall, terrace_steps, terrace_wall, wattle_fence
 
 # Shared material images are downscaled once; the fixed town camera never sees
 # a texel of the 1254 px sources at its working distances.
@@ -51,6 +51,11 @@ DRESSING = {
     "terrace-steps": lambda: terrace_steps((0, 0, 0)),
     "market-canopy": lambda: market_canopy((0, 0, 0), 0),
     "barrel": lambda: barrel("barrel", (0, 0, 0.04), scale=0.95),
+    # A town's gardens (#11423): patches of one crop each, and the wattle fencing them from the lanes.
+    "garden-greens": lambda: garden_patch((0, 0, 0), "greens", 11),
+    "garden-roots": lambda: garden_patch((0, 0, 0), "roots", 12),
+    "garden-beans": lambda: garden_patch((0, 0, 0), "beans", 13),
+    "wattle-fence": lambda: wattle_fence((0, 0, 0)),
 }
 
 

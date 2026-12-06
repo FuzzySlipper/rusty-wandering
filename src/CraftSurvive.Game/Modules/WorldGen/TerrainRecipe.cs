@@ -703,8 +703,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
         long slope = column.Slope;
         MapSample geography = column.Geography;
-        // A town's ground (#9895, #11403): its streets paved, its yards trodden earth (the meadow's ground, where no grass, flowers
-        // or stones grow), its grass the country's topsoil, each over earth; a tile its plan leaves natural is the country's own.
+        // A town's ground (#9895, #11403, #11423): its streets paved, its lanes, yards and gardens trodden earth (where no grass,
+        // flowers or stones grow), its grass the country's topsoil, each over dirt; a tile its plan leaves natural is the country's own.
         if (TownTop(address.X, address.Z, geography) is BlockId town)
             return address.Y == top ? (ushort)town : TerrainConstants.DirtMaterial;
         // A ruin canyon's wall (#11248): the buried city's old ground as a band of pale masonry, the burial fill above it in bands.
@@ -1144,7 +1144,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
     private const double ColumnMiddle = .5;
 
     /// <summary>
-    /// The top block a town's plan lays at a column (#11403): paving on a street, earth on a yard, the country's topsoil on grass;
+    /// The top block a town's plan lays at a column (#11403, #11423): paving on a street, trodden earth on a lane, yard or garden,
+    /// the country's topsoil on grass;
     /// none off every grid or where the plan leaves the ground natural.
     /// </summary>
     /// <remarks>A column takes the tile under its middle: a turned town's tile edges cross its corners.</remarks>
@@ -1155,7 +1156,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
                 return surface switch
                 {
                     TownSurface.Paving => BlockId.Paving,
-                    TownSurface.Yard => BlockId.Dirt,
+                    TownSurface.Earth => BlockId.TrodEarth,
                     TownSurface.Grass => Topsoil(x, z, geography),
                     _ => null,
                 };

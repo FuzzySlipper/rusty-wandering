@@ -134,7 +134,7 @@ internal static class TownPlanner
                     surfaces[(((column * TownBlock.Tiles) + x) * across) + (row * TownBlock.Tiles) + z] = ground[z, x] switch
                     {
                         BlockTile.Street => TownSurface.Paving,
-                        BlockTile.Yard or BlockTile.Garden => TownSurface.Yard,
+                        BlockTile.Lane or BlockTile.Yard or BlockTile.Garden => TownSurface.Earth,
                         BlockTile.Grass => TownSurface.Grass,
                         _ => TownSurface.Natural,
                     };
@@ -240,10 +240,11 @@ internal static class TownPlanner
         TownBlock arriving = Block(plan.ArrivalColumn, plan.ArrivalRow);
         if (arriving.Edges[plan.Arrival] != BlockEdge.Street) Problem(plan.ArrivalColumn, plan.ArrivalRow, $"the traveller comes in from the {plan.Arrival} where it has no street");
 
-        // Every street joined to the one the traveller comes in on.
+        // Every street and lane joined to the street the traveller comes in on, through streets and lanes (#11423): a house block's
+        // way may be an earthen lane between its cobbled mouths.
         int across = plan.Rows * TownBlock.Tiles, along = plan.Columns * TownBlock.Tiles;
         bool Street(int x, int z) => x >= 0 && z >= 0 && x < along && z < across
-            && Block(x / TownBlock.Tiles, z / TownBlock.Tiles).Ground[z % TownBlock.Tiles, x % TownBlock.Tiles] == BlockTile.Street;
+            && Block(x / TownBlock.Tiles, z / TownBlock.Tiles).Ground[z % TownBlock.Tiles, x % TownBlock.Tiles] is BlockTile.Street or BlockTile.Lane;
         bool[,] reached = new bool[along, across];
         int entryZ = plan.Arrival == BlockSide.North ? 0 : across - 1;
         Queue<(int X, int Z)> open = new(TownBlock.SocketTiles.Select(tile => ((plan.ArrivalColumn * TownBlock.Tiles) + tile, entryZ)).Where(t => Street(t.Item1, t.Item2)));
@@ -260,7 +261,7 @@ internal static class TownPlanner
         for (int x = 0; x < along; x++)
             for (int z = 0; z < across; z++)
                 if (Street(x, z) && !reached[x, z]) stranded++;
-        if (stranded > 0) problems.Add($"{plan.Source}: {stranded} street tiles are not joined to the street the traveller comes in on");
+        if (stranded > 0) problems.Add($"{plan.Source}: {stranded} street or lane tiles are not joined to the street the traveller comes in on");
         return problems;
     }
 

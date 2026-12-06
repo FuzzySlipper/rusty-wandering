@@ -206,6 +206,8 @@ const painters = {
   'bedded-limestone': (x, y) => tint(sourcePixel(TILE, TILE, x, y), [1.18, 1.14, 1.04]),
   // A town's streets (#11403): the cobbles warmed toward the kit's masonry, which the walking ground draws them in.
   paving: (x, y) => tint(painters.cobblestone(x, y), [1.08, 1.02, 0.92]),
+  // A town's lanes and yards (#11423): the cave mud dried and trodden, as the walking ground draws them in the mud's map.
+  'trodden-earth': (x, y) => tint(painters['cave-mud'](x, y), [1.12, 1.06, 0.98]),
 };
 
 function charred([r, g, b, a]) {
@@ -276,6 +278,7 @@ const layout = [
   { id: 'bedded-sandstone', block: 'bedded-sandstone', face: 'base', at: [0, TILE * 7] },
   { id: 'bedded-limestone', block: 'bedded-limestone', face: 'base', at: [TILE, TILE * 7] },
   { id: 'paving', block: 'paving', face: 'base', at: [TILE * 2, TILE * 7] },
+  { id: 'trodden-earth', block: 'trodden-earth', face: 'base', at: [TILE * 3, TILE * 7] },
 ];
 
 // The source tiles keep their coordinates in every atlas so far (128 and 256 wide), so they copy across.

@@ -33,10 +33,11 @@ internal sealed record TownGrid(int Columns, int Rows, double AcrossMin, double[
 }
 
 /// <summary>
-/// What the ground of one 2 m tile of a town's grid is laid with (#11403): trodden yard earth, a street's paving, grass, or the
-/// natural ground as the country around it has it. A town's plan lays them from its blocks' ground tiles.
+/// What the ground of one 2 m tile of a town's grid is laid with (#11403, #11423): trodden earth (a lane, a working yard or a
+/// garden), a street's paving, grass, or the natural ground as the country around it has it. A town's plan lays them from its
+/// blocks' ground tiles.
 /// </summary>
-internal enum TownSurface : byte { Yard, Paving, Grass, Natural }
+internal enum TownSurface : byte { Earth, Paving, Grass, Natural }
 
 /// <summary>Where two neighbouring blocks of a town meet at different levels (#11402): the line between them, in the town's frame, and the
 /// two levels. <see cref="Along"/> says whether the line runs along the frame (between two rows) or across it (between two columns).</summary>
@@ -186,7 +187,7 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
     {
         (double along, double across) = Local(x, z);
         if (Block(along, across) is null) return null;
-        if (Surfaces is not TownSurface[] surfaces) return TownSurface.Yard;
+        if (Surfaces is not TownSurface[] surfaces) return TownSurface.Earth;
         int across0 = Grid.Rows * BlockTiles;
         int tileAlong = Math.Clamp((int)((along - Landward) / SurfaceTileMetres), 0, (Grid.Columns * BlockTiles) - 1);
         int tileAcross = Math.Clamp((int)((across - Grid.AcrossMin) / SurfaceTileMetres), 0, across0 - 1);
