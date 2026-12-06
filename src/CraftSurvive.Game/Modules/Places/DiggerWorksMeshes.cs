@@ -45,10 +45,7 @@ internal sealed class DiggerWorksMeshes : IDisposable
     private readonly List<Built> standing = [];
     private readonly List<Built> retired = [];
 
-    private (double X, double Z) gatheredAt = (double.NaN, double.NaN);
-
-    /// <summary>Whether the last gathering met a city near the player still laying out its structures in the background.</summary>
-    private bool gatherPending;
+    private readonly WorksGathering gathering = new(GatherStepMetres);
     private (double X, double Z) collidedAt = (double.NaN, double.NaN);
     private (long X, long Y, long Z) collidedOrigin;
     private ulong nextAssetId = CollisionAssetBase;
@@ -71,15 +68,11 @@ internal sealed class DiggerWorksMeshes : IDisposable
         // Gathered again on moving on, or while a city near was still laying out when last gathered: its works show as soon as
         // its plan is done, the player standing still or not (#11398 review).
         PlannedUnderground plan = underground();
-        if (!double.IsNaN(gatheredAt.X) && Math.Max(Math.Abs(player.X - gatheredAt.X), Math.Abs(player.Z - gatheredAt.Z)) < GatherStepMetres
-            && !(gatherPending && plan.StructuresLaidNear(gatheredAt.X, gatheredAt.Z, DrawMetres)))
-        {
-            return;
-        }
+        if (!gathering.Due(player.X, player.Z, (x, z) => plan.StructuresLaidNear(x, z, DrawMetres))) return;
 
-        gatheredAt = (player.X, player.Z);
         List<PlannedUnderground.PlacedStructure> near = [];
-        foreach (PlannedUnderground.PlacedStructure placed in plan.StructuresNearIfLaid(player.X, player.Z, DrawMetres))
+        IReadOnlyList<PlannedUnderground.PlacedStructure> laid = plan.StructuresLaidSoFar(player.X, player.Z, DrawMetres, out bool complete);
+        foreach (PlannedUnderground.PlacedStructure placed in laid)
         {
             CanyonStructure structure = placed.Structure;
             if (structure.Water is null) continue;
@@ -87,7 +80,7 @@ internal sealed class DiggerWorksMeshes : IDisposable
             if ((dx * dx) + (dz * dz) <= DrawMetres * DrawMetres) near.Add(placed);
         }
 
-        gatherPending = !plan.StructuresLaidNear(player.X, player.Z, DrawMetres);
+        gathering.Gathered(player.X, player.Z, complete);
         HashSet<string> keep = [.. near.Select(p => p.Structure.Id)];
         if (keep.SetEquals(standing.Select(b => b.Id))) return;
         standing.Clear();

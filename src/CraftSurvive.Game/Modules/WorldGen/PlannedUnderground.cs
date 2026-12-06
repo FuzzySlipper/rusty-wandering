@@ -628,23 +628,47 @@ internal sealed class PlannedUnderground
     /// The structures of every city near a point that are laid out already, without waiting; a city not yet laid out starts
     /// laying out in the background (the walking session asks from its update, which must never wait on a city's plan).
     /// </summary>
-    internal IEnumerable<PlacedStructure> StructuresNearIfLaid(double x, double z, double reach)
+    internal IEnumerable<PlacedStructure> StructuresNearIfLaid(double x, double z, double reach) => StructuresLaidSoFar(x, z, reach, out _);
+
+    /// <summary>
+    /// <see cref="StructuresNearIfLaid"/>, saying whether it left out a city near still laying out (#11398 review): told by the
+    /// same pass that skipped the city, so a plan completing during or after the gathering cannot hide that it was skipped, and
+    /// a caller that was told so gathers again once <see cref="StructuresLaidNear"/> holds.
+    /// </summary>
+    internal IReadOnlyList<PlacedStructure> StructuresLaidSoFar(double x, double z, double reach, out bool complete)
     {
-        if (canyonsAt is null) yield break;
-        foreach (BuriedCity city in Cities)
+        complete = true;
+        if (canyonsAt is null) return [];
+        return LaidSoFar(CitiesNear(x, z, reach), city =>
+            structures.TryGetValue(city.Id, out Lazy<IReadOnlyList<PlacedStructure>>? known) && known.IsValueCreated ? known.Value : null,
+            city =>
+            {
+                if (layingOut.TryAdd(city.Id, 0)) _ = Task.Run(() => StructuresOf(city));
+            }, out complete);
+    }
+
+    /// <summary>
+    /// What a pass over some cities finds laid out: each city's structures if its plan is done, else it is started and the pass is
+    /// incomplete. Kept apart from the plan so a check can complete a plan between the skip and the caller's reading of the result.
+    /// </summary>
+    internal static List<T> LaidSoFar<TCity, T>(IEnumerable<TCity> cities, Func<TCity, IReadOnlyList<T>?> laid, Action<TCity> startLaying, out bool complete)
+    {
+        complete = true;
+        List<T> found = [];
+        foreach (TCity city in cities)
         {
-            double r = (city.Radius * StructureCityReachShare) + StructureBoxesReachMetres + reach;
-            if (Math.Abs(city.X - x) > r || Math.Abs(city.Z - z) > r) continue;
-            if (structures.TryGetValue(city.Id, out Lazy<IReadOnlyList<PlacedStructure>>? known) && known.IsValueCreated)
+            IReadOnlyList<T>? done = laid(city);
+            if (done is null)
             {
-                foreach (PlacedStructure structure in known.Value) yield return structure;
+                complete = false;
+                startLaying(city);
+                continue;
             }
-            else if (layingOut.TryAdd(city.Id, 0))
-            {
-                BuriedCity laying = city;
-                _ = Task.Run(() => StructuresOf(laying));
-            }
+
+            found.AddRange(done);
         }
+
+        return found;
     }
 
     /// <summary>
@@ -654,10 +678,8 @@ internal sealed class PlannedUnderground
     internal bool StructuresLaidNear(double x, double z, double reach)
     {
         if (canyonsAt is null) return true;
-        foreach (BuriedCity city in Cities)
+        foreach (BuriedCity city in CitiesNear(x, z, reach))
         {
-            double r = (city.Radius * StructureCityReachShare) + StructureBoxesReachMetres + reach;
-            if (Math.Abs(city.X - x) > r || Math.Abs(city.Z - z) > r) continue;
             if (!structures.TryGetValue(city.Id, out Lazy<IReadOnlyList<PlacedStructure>>? known) || !known.IsValueCreated) return false;
         }
 
