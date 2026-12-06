@@ -5,7 +5,8 @@ namespace CraftSurvive.Game.Modules.Water;
 /// <summary>
 /// The water at one place (#9877): its surface and the bed under it (metres), the horizontal current
 /// (m/s; a river's reach velocity along its channel, #9879), which body it belongs to (its kind, and
-/// <see cref="BodyId"/>: the walked network's reach, the lake's id, or 0 for the one sea), the stage
+/// <see cref="BodyId"/>: the walked network's reach, the lake's id - a map lake's, or past them a floodplain oxbow's
+/// (<see cref="WaterModel.OxbowLakeId"/>) - or 0 for the one sea), the stage
 /// offset over its usual surface (0 until the stage is routed, #9878) and whether it is frozen. The
 /// fields match what an Engine water field reports for a region (rusty-engine #9884), so a flood
 /// region can be composed over the static surfaces (#9880) without changing a consumer.
@@ -81,9 +82,17 @@ internal sealed class WaterModel(TerrainRecipe recipe)
         (double ground, MapSample geography) = recipe.GroundAt(x, z);
         double surface = WaterRules.Surface(geography);
         WaterBody body = WaterRules.Body(geography, ground);
-        // The lake is the one whose level the surface came from (WorldMap.LakeAt follows LakeLevelAt).
+        // The lake is the one whose level the surface came from (WorldMap.LakeAt follows LakeLevelAt); off the map's lakes, a
+        // great river's oxbow (#11426).
         Lake? lake = body == WaterBody.Lake ? recipe.Map.LakeAt(x + 0.5, z + 0.5) : null;
-        int id = body switch { WaterBody.River => geography.RiverReach, WaterBody.Lake => lake?.Id ?? NoBody, WaterBody.Sea => TheSea, _ => NoBody };
+        FloodplainWater? oxbow = body == WaterBody.Lake && lake is null ? Oxbow(x + 0.5, z + 0.5) : null;
+        int id = body switch
+        {
+            WaterBody.River => geography.RiverReach,
+            WaterBody.Lake => lake?.Id ?? (oxbow is null ? NoBody : OxbowLakeId(oxbow)),
+            WaterBody.Sea => TheSea,
+            _ => NoBody,
+        };
         if (body == WaterBody.River)
         {
             ReachStage? reach = Stages?.At(geography.RiverReach);
@@ -99,8 +108,30 @@ internal sealed class WaterModel(TerrainRecipe recipe)
 
         if (lake is not null && Stages is IWaterStage stages)
             return new(surface, ground, 0, 0, body, 0, stages.LakeIce(lake), id);
+        if (oxbow is not null) return new(surface, ground, 0, 0, body, 0, OxbowIce(oxbow), id);
         return new(surface, ground, 0, 0, body, 0, false, id);
     }
+
+    /// <summary>
+    /// A floodplain oxbow's lake id (#11426): past the map's lakes, so every lake, map's or oxbow's, has its own. The
+    /// floodplain's backwaters are the trunk's own water and keep its reach.
+    /// </summary>
+    internal int OxbowLakeId(FloodplainWater oxbow) => recipe.Map.Lakes.Count + oxbow.Id;
+
+    /// <summary>The oxbow lake a world point lies in, or null.</summary>
+    private FloodplainWater? Oxbow(double x, double z) =>
+        recipe.Regions?.FloodplainWaters.WaterAt(x, z) is { Kind: FloodplainWaterKind.Oxbow } oxbow ? oxbow : null;
+
+    /// <summary>The oxbow a lake id names, or null where it names a map lake or none.</summary>
+    private FloodplainWater? OxbowOf(int id)
+    {
+        int index = id - recipe.Map.Lakes.Count;
+        IReadOnlyList<FloodplainWater>? waters = recipe.Regions?.FloodplainWaters.Waters;
+        return waters is not null && index >= 0 && index < waters.Count && waters[index] is { Kind: FloodplainWaterKind.Oxbow } oxbow ? oxbow : null;
+    }
+
+    /// <summary>Whether an oxbow is frozen: as the trunk reach it lies by is, the river it was cut from.</summary>
+    private bool OxbowIce(FloodplainWater oxbow) => Stages?.At(oxbow.Reach) is { Ice: true };
 
     /// <summary>
     /// The stage that takes a surface down to the ground: their difference, nudged down where rounding would leave the top a
@@ -134,6 +165,8 @@ internal sealed class WaterModel(TerrainRecipe recipe)
             WaterBody.Sea => new(SeaFetchMetres, 1, coverage),
             WaterBody.Lake when sample.BodyId >= 0 && sample.BodyId < lakes.Count
                 => new(SeaWaves.LakeFetchMetres(lakes[sample.BodyId].AreaSquareKilometres), 0, coverage),
+            WaterBody.Lake when OxbowOf(sample.BodyId) is FloodplainWater oxbow
+                => new(SeaWaves.LakeFetchMetres(oxbow.AreaSquareKilometres), 0, coverage),
             WaterBody.River => new(Math.Max(LeastRiverFetchMetres, RiverFetchWidths * Width(sample.BodyId)), 0, coverage),
             _ => WaveExposure.Still,
         };
@@ -195,7 +228,10 @@ internal sealed class WaterModel(TerrainRecipe recipe)
         if (Stages is not IWaterStage stages) return (false, false);
         double surface = WaterRules.Surface(geography);
         if (geography.InLake && geography.LakeSurface >= surface)
-            return (recipe.Map.LakeAt(x, z) is Lake lake && stages.LakeIce(lake), false);
+        {
+            if (recipe.Map.LakeAt(x, z) is Lake lake) return (stages.LakeIce(lake), false);
+            return (Oxbow(x, z) is FloodplainWater oxbow && OxbowIce(oxbow), false);
+        }
         if (geography.InRiver && geography.RiverSurface >= surface && stages.At(geography.RiverReach) is ReachStage reach)
             return (reach.Ice && !reach.Dry, reach.Dry);
         return (false, false);

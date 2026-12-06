@@ -34,7 +34,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
 
     /// <summary>The stage is saved when it has moved on this many game hours since it last was.</summary>
     internal const double SaveEveryHours = 6;
-    /// <summary>Each reach's area, and the areas of the lakes it freezes, for what must redraw when it changes.</summary>
+    /// <summary>Each reach's area, and the areas of the lakes it freezes (the great river's oxbows too, #11426), for what must redraw when it changes.</summary>
     private WaterBounds[] reachBounds = [];
     private Dictionary<int, List<WaterBounds>> reachLakes = [];
     /// <summary>The stage as last published: everything in play reads this.</summary>
@@ -118,8 +118,11 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
         // Off the update: its own weather field (the live one is the update's), the drainage built with the world.
         building = Task.Run(() =>
         {
-            MapDrainage drainage = MapRegions.For(continent).Drainage;
+            MapRegions regions = MapRegions.For(continent);
+            MapDrainage drainage = regions.Drainage;
             WaterNetwork built = drainage.Network;
+            // Laid here, off the update, for the oxbows' areas below.
+            _ = regions.FloodplainWaters;
             FloodPlains floodPlains = new(built, drainage.ElevationAt);
             RiverStage fresh = new(built, continent, WeatherField.For(continent));
             // A saved stage no later than the clock is carried on to it; any other starts afresh.
@@ -167,6 +170,13 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
                 .Where(pair => pair.Reach >= 0)
                 .GroupBy(pair => pair.Reach)
                 .ToDictionary(group => group.Key, group => group.Select(pair => pair.Area).ToList());
+            // An oxbow freezes and thaws with the trunk reach it lies by (WaterModel).
+            foreach (FloodplainWater oxbow in MapRegions.For(map).FloodplainWaters.Oxbows)
+            {
+                if (!reachLakes.TryGetValue(oxbow.Reach, out List<WaterBounds>? areas)) reachLakes[oxbow.Reach] = areas = [];
+                areas.Add(new(oxbow.Bounds.MinX, oxbow.Bounds.MinZ, oxbow.Bounds.MaxX, oxbow.Bounds.MaxZ));
+            }
+
             nodeReach = new int[network.Grid.Count];
             Array.Fill(nodeReach, -1);
             foreach (Reach reach in network.Reaches)

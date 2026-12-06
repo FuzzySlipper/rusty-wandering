@@ -12,7 +12,8 @@ internal enum FloodplainWaterKind
 
 /// <summary>
 /// One still water on the great river's floodplain: its centreline with the water's half-width at each point (metres), its
-/// depth, and for a backwater the trunk reach it opens off and the trunk's surface where it does.
+/// depth, the trunk reach it lies by (a backwater opens off it, and an oxbow freezes and thaws as it does), and the trunk's
+/// surface there.
 /// </summary>
 internal sealed record FloodplainWater(int Id, FloodplainWaterKind Kind, IReadOnlyList<FloodplainWater.Point> Line, double Depth, int Reach,
     double JoinSurface)
@@ -21,6 +22,27 @@ internal sealed record FloodplainWater(int Id, FloodplainWaterKind Kind, IReadOn
 
     /// <summary>The middle of its line, where it is surely water.</summary>
     internal Point Middle => Line[Line.Count / 2];
+
+    /// <summary>Its open water's area (km²), what a wind's fetch over it is reckoned from.</summary>
+    internal double AreaSquareKilometres { get; } = Area(Line);
+
+    /// <summary>The ground it shapes, water and banks: what must be drawn again when it freezes or thaws.</summary>
+    internal (double MinX, double MinZ, double MaxX, double MaxZ) Bounds { get; } = Extent(Line);
+
+    private static double Area(IReadOnlyList<Point> line)
+    {
+        double area = 0;
+        for (int k = 1; k < line.Count; k++)
+            area += Math.Sqrt(((line[k].X - line[k - 1].X) * (line[k].X - line[k - 1].X)) + ((line[k].Z - line[k - 1].Z) * (line[k].Z - line[k - 1].Z)))
+                * (line[k].HalfWidth + line[k - 1].HalfWidth);
+        return area / 1e6;
+    }
+
+    private static (double, double, double, double) Extent(IReadOnlyList<Point> line)
+    {
+        double reach = line.Max(p => p.HalfWidth) + FloodplainWaters.ShapedMetres;
+        return (line.Min(p => p.X) - reach, line.Min(p => p.Z) - reach, line.Max(p => p.X) + reach, line.Max(p => p.Z) + reach);
+    }
 }
 
 /// <summary>
@@ -85,7 +107,7 @@ internal sealed class FloodplainWaters
     private const double BankWidth = 8;
 
     /// <summary>How far beyond a water's edge it shapes the ground: its bank and the quiet beyond (m).</summary>
-    private const double Shaped = 3 * BankWidth;
+    internal const double ShapedMetres = 3 * BankWidth;
 
     /// <summary>The lookup's cell (m).</summary>
     private const double CellSize = 256;
@@ -109,7 +131,7 @@ internal sealed class FloodplainWaters
             for (int s = 0; s + 1 < water.Line.Count; s++)
             {
                 FloodplainWater.Point a = water.Line[s], b = water.Line[s + 1];
-                double reach = Math.Max(a.HalfWidth, b.HalfWidth) + Shaped;
+                double reach = Math.Max(a.HalfWidth, b.HalfWidth) + ShapedMetres;
                 long x0 = Cell(Math.Min(a.X, b.X) - reach), x1 = Cell(Math.Max(a.X, b.X) + reach);
                 long z0 = Cell(Math.Min(a.Z, b.Z) - reach), z1 = Cell(Math.Max(a.Z, b.Z) + reach);
                 for (long cz = z0; cz <= z1; cz++)
@@ -133,7 +155,35 @@ internal sealed class FloodplainWaters
     /// <summary>The walked geography with a floodplain water drawn over it, where one reaches: <paramref name="shaped"/> is the sample with the rivers drawn.</summary>
     internal MapSample Shape(MapSample shaped, double x, double z)
     {
-        if (cells.Count == 0 || shaped.InRiver || !cells.TryGetValue(Key(Cell(x), Cell(z)), out (int Water, int Segment)[]? entries)) return shaped;
+        if (shaped.InRiver || Nearest(x, z) is not (FloodplainWater best, var near) || near.Distance >= near.HalfWidth + ShapedMetres) return shaped;
+        double level = levels[best.Id].Value;
+        if (best.Kind == FloodplainWaterKind.Backwater) level += (best.JoinSurface - level) * (1 - Ease(0, MouthEase, near.Along));
+        // On land that has fallen to the sea's level the water is the sea's, and a water whose level would stand over the
+        // walked ground about it (a channel's bank) draws nothing.
+        if (level < GenerationConstants.WaterLevel + Drop || level > shaped.Elevation + Drop) return shaped;
+        double quiet = Ease(near.HalfWidth + BankWidth, near.HalfWidth + ShapedMetres, near.Distance);
+        if (near.Distance >= near.HalfWidth)
+        {
+            double bank = Ease(near.HalfWidth, near.HalfWidth + BankWidth, near.Distance);
+            return shaped with { Elevation = Math.Min(shaped.Elevation, level + ((shaped.Elevation - level) * bank)), Detail = shaped.Detail * quiet };
+        }
+
+        double across = near.Distance / near.HalfWidth;
+        double bed = Math.Max(GenerationConstants.MinimumTerrainHeight, level - (best.Depth * (1 - (across * across))));
+        MapSample cut = shaped with { Elevation = Math.Min(shaped.Elevation, bed), Rock = 0, Detail = 0 };
+        return best.Kind == FloodplainWaterKind.Oxbow
+            ? cut with { LakeSurface = Math.Max(level, cut.LakeSurface) }
+            : cut with { RiverSurface = level, RiverReach = best.Reach, RiverFlowX = 0, RiverFlowZ = 0 };
+    }
+
+    /// <summary>The floodplain water a world point lies in, or null where it lies in none (its banks are not in it).</summary>
+    internal FloodplainWater? WaterAt(double x, double z) =>
+        Nearest(x, z) is (FloodplainWater water, var near) && near.Distance < near.HalfWidth ? water : null;
+
+    /// <summary>The water whose edge a point lies furthest inside (or nearest outside), with the point's distance from its line, its half-width and how far along it.</summary>
+    private (FloodplainWater Water, (double Distance, double HalfWidth, double Along) Near)? Nearest(double x, double z)
+    {
+        if (cells.Count == 0 || !cells.TryGetValue(Key(Cell(x), Cell(z)), out (int Water, int Segment)[]? entries)) return null;
         FloodplainWater? best = null;
         (double Distance, double HalfWidth, double Along) near = (double.MaxValue, 0, 0);
         foreach ((int w, int s) in entries)
@@ -150,25 +200,7 @@ internal sealed class FloodplainWaters
             near = (distance, halfWidth, a.Along + ((b.Along - a.Along) * t));
         }
 
-        if (best is null || near.Distance >= near.HalfWidth + Shaped) return shaped;
-        double level = levels[best.Id].Value;
-        if (best.Kind == FloodplainWaterKind.Backwater) level += (best.JoinSurface - level) * (1 - Ease(0, MouthEase, near.Along));
-        // On land that has fallen to the sea's level the water is the sea's, and a water whose level would stand over the
-        // walked ground about it (a channel's bank) draws nothing.
-        if (level < GenerationConstants.WaterLevel + Drop || level > shaped.Elevation + Drop) return shaped;
-        double quiet = Ease(near.HalfWidth + BankWidth, near.HalfWidth + Shaped, near.Distance);
-        if (near.Distance >= near.HalfWidth)
-        {
-            double bank = Ease(near.HalfWidth, near.HalfWidth + BankWidth, near.Distance);
-            return shaped with { Elevation = Math.Min(shaped.Elevation, level + ((shaped.Elevation - level) * bank)), Detail = shaped.Detail * quiet };
-        }
-
-        double across = near.Distance / near.HalfWidth;
-        double bed = Math.Max(GenerationConstants.MinimumTerrainHeight, level - (best.Depth * (1 - (across * across))));
-        MapSample cut = shaped with { Elevation = Math.Min(shaped.Elevation, bed), Rock = 0, Detail = 0 };
-        return best.Kind == FloodplainWaterKind.Oxbow
-            ? cut with { LakeSurface = Math.Max(level, cut.LakeSurface) }
-            : cut with { RiverSurface = level, RiverReach = best.Reach, RiverFlowX = 0, RiverFlowZ = 0 };
+        return best is null ? null : (best, near);
     }
 
     /// <summary>The great river's floodplain waters on a continent's walked drainage; none where there is no great river.</summary>
@@ -222,7 +254,7 @@ internal sealed class FloodplainWaters
                 double clearFrom = oxbow ? 0 : at.HalfWidth + MapRivers.Bank(at.HalfWidth) + Margin + drawn[0].HalfWidth;
                 if (!Clear(map, drainage, network, course, sites, stem, waters, drawn, clearFrom)) continue;
                 waters.Add(new(waters.Count, oxbow ? FloodplainWaterKind.Oxbow : FloodplainWaterKind.Backwater, drawn,
-                    Between(seed, candidate, 3, LeastDepth, MostDepth), oxbow ? -1 : line[k].Reach, at.Surface));
+                    Between(seed, candidate, 3, LeastDepth, MostDepth), line[k].Reach, at.Surface));
                 laid = true;
             }
         }
@@ -323,7 +355,7 @@ internal sealed class FloodplainWaters
             foreach (FloodplainWater.Point q in other.Line)
                 if (q.X >= x0 - CellSize && q.X <= x1 + CellSize && q.Z >= z0 - CellSize && q.Z <= z1 + CellSize)
                     foreach (FloodplainWater.Point p in drawn)
-                        if (Square(p.X - q.X) + Square(p.Z - q.Z) < Square(p.HalfWidth + q.HalfWidth + (2 * Shaped) + Margin)) return false;
+                        if (Square(p.X - q.X) + Square(p.Z - q.Z) < Square(p.HalfWidth + q.HalfWidth + (2 * ShapedMetres) + Margin)) return false;
 
         double reach = CellSize;
         foreach (int r in drainage.ReachesWithin(x0 - reach, z0 - reach, x1 + reach, z1 + reach))

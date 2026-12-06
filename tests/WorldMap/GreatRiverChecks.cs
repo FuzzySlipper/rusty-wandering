@@ -1,4 +1,5 @@
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 
@@ -142,6 +143,62 @@ internal static class GreatRiverChecks
         double keep = FloodplainWaters.SiteClearance - SeatedSlack;
         Check.That(waters.Waters.All(water => water.Line.All(p => Settlements.For(map).All(town => Square(town.X - p.X) + Square(town.Z - p.Z) >= keep * keep))),
             $"seed {seed}: no floodplain water comes within {keep / 1000:F1} km of a town");
+        WaterOwnerKnowsTheWaters(map, waters);
+    }
+
+    /// <summary>
+    /// The water owner tells each oxbow as a lake of its own, past the map's lakes, whose waves a wind raises over its own area
+    /// and which freezes as the trunk reach it lies by does; a backwater is that reach's still water.
+    /// </summary>
+    private static void WaterOwnerKnowsTheWaters(WorldMap map, FloodplainWaters waters)
+    {
+        ulong seed = map.Configuration.Seed;
+        WaterModel water = new(map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, map));
+        int lakes = map.Lakes.Count, known = 0, oxbows = 0, waving = 0, frozen = 0, stilled = 0, thawed = 0, backwaters = 0, still = 0;
+        HashSet<int> ids = [];
+        foreach (FloodplainWater oxbow in waters.Oxbows)
+        {
+            oxbows++;
+            FloodplainWater.Point middle = oxbow.Middle;
+            StubStage stage = new(oxbow.Reach);
+            water.Stages = stage;
+            WaterSample open = water.Sample(middle.X, middle.Z);
+            if (open.Body == WaterBody.Lake && open.BodyId == water.OxbowLakeId(oxbow) && open.BodyId >= lakes && open.Wet) known++;
+            ids.Add(open.BodyId);
+            WaveExposure exposure = water.Exposure(open);
+            if (exposure.FetchMetres > 0 && exposure.Coverage > 0) waving++;
+            stage.Now = new(1, 1, 1, 0, Ice: true, Dry: false);
+            WaterSample iced = water.Sample(middle.X, middle.Z);
+            MapSample geography = MapRegions.For(map).Sample(middle.X, middle.Z);
+            if (iced.Ice && water.State(geography, middle.X, middle.Z).Ice) frozen++;
+            if (water.Exposure(iced) == WaveExposure.Still) stilled++;
+            stage.Now = new(1, 1, 1, 0, Ice: false, Dry: false);
+            if (!water.Sample(middle.X, middle.Z).Ice && !water.State(geography, middle.X, middle.Z).Ice) thawed++;
+        }
+
+        foreach (FloodplainWater backwater in waters.Backwaters)
+        {
+            backwaters++;
+            water.Stages = null;
+            WaterSample sample = water.Sample(backwater.Middle.X, backwater.Middle.Z);
+            if (sample.Body == WaterBody.River && sample.BodyId == backwater.Reach && sample.CurrentX == 0 && sample.CurrentZ == 0) still++;
+        }
+
+        Check.That(oxbows > 0 && known == oxbows && ids.Count == oxbows,
+            $"seed {seed}: the water owner tells every oxbow as a lake of its own past the map's {lakes} ({known} of {oxbows}, {ids.Count} distinct ids)");
+        Check.That(waving == oxbows, $"seed {seed}: a wind raises waves over every open oxbow from its own area ({waving} of {oxbows})");
+        Check.That(frozen == oxbows && stilled == oxbows && thawed == oxbows,
+            $"seed {seed}: an oxbow freezes and thaws as the trunk reach it lies by, and its ice lies still ({frozen}, {stilled} and {thawed} of {oxbows})");
+        Check.That(still == backwaters, $"seed {seed}: a backwater is the trunk reach's still water ({still} of {backwaters})");
+    }
+
+    private sealed class StubStage(int reach) : IWaterStage
+    {
+        internal ReachStage? Now { get; set; }
+
+        public ReachStage? At(int asked) => asked == reach ? Now : null;
+
+        public bool LakeIce(Lake lake) => false;
     }
 
     private static double Square(double v) => v * v;
