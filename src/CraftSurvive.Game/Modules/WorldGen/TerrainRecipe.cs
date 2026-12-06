@@ -1163,6 +1163,24 @@ internal sealed class TerrainRecipe : ITerrainColumns
         return null;
     }
 
+    /// <summary>
+    /// The worked ground a town's plan lays at a point, paving or trodden earth, as the far field draws it (#11423); none on
+    /// its grass (which the far field draws as the country's own), off every grid, or where the plan leaves the ground natural.
+    /// Safe on workers (the towns are built once).
+    /// </summary>
+    internal BlockId? TownWorkedGround(double x, double z)
+    {
+        foreach (TownGround town in Towns)
+            if (town.SurfaceAt(x, z) is TownSurface surface)
+                return surface switch
+                {
+                    TownSurface.Paving => BlockId.Paving,
+                    TownSurface.Earth => BlockId.TrodEarth,
+                    _ => null,
+                };
+        return null;
+    }
+
     private long CardinalSlope(long x, long z, long top)
     {
         long west = Math.Abs(top - TerrainSurface(x - 1, z));

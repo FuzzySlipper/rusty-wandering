@@ -71,5 +71,14 @@
     "sha256": "57ba35f9a91741dfdb58519256af43f2c00ccc3ce6d96ba3e30e83218d3c833a",
     "metresPerTile": 6,
     "triplanarSharpness": 4
+  },
+  {
+    "id": "trodden-earth",
+    "path": "textures/cave-materials/silt.png",
+    "width": 128,
+    "height": 128,
+    "sha256": "1f9b7809b8f173f2a1eafc900a75930f6abd8e0c73db4f93b9d36de0f47eb3f6",
+    "metresPerTile": 5,
+    "triplanarSharpness": 4
   }
 ]

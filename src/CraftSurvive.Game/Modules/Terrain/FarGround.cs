@@ -87,51 +87,87 @@ internal static class FarGround
         if (Soils.DeepDesert(geography)) return BlockId.Sand;
         return Soils.Dry(geography) ? BlockId.DryGrass : BlockId.Grass;
     }
+
+    /// <summary>
+    /// A far cell's ground at a vertex (<paramref name="x"/>, <paramref name="z"/>): the paving or trodden earth a town's plan
+    /// lays there (#11423), so a town keeps its worked ground from afar, else its <see cref="Natural"/> ground.
+    /// </summary>
+    internal static BlockId At(TerrainRecipe recipe, double x, double z, MapSample geography, double rise, double height, double cellMetres) =>
+        recipe.TownWorkedGround(x, z) ?? Natural(geography, rise, height, cellMetres);
+}
+
+/// <summary>The four-layer set a far vertex draws with (<see cref="FarGroundBlend"/>).</summary>
+internal enum FarLayerSet
+{
+    Lush,
+    Dry,
+    Town,
 }
 
 /// <summary>
 /// How the far field's ground blends (#10041 review). A heightfield weighs only the first four layers of a terrain
-/// layer material, and the walking ground now has five, so the far field draws with two four-layer sets that share
-/// their first three: lush (meadow, rock, sand, frost) and dry (meadow, rock, sand, dry meadow). A vertex takes the
-/// dry set when dry meadow lies within one cell beyond its blend reach. Then every vertex carrying dry meadow's
-/// weight stands among dry-set vertices, and where the sets meet only the shared layers carry weight, so the two
-/// draw alike and leave no seam. Frost in a dry set (cold and dry rarely meet) weighs as rock.
+/// layer material, and the walking ground has more, so the far field draws with three four-layer sets that share
+/// their first three: lush (meadow, rock, sand, frost), dry (meadow, rock, sand, dry meadow) and town (meadow, rock,
+/// sand, trodden earth, #11423). A vertex takes the town set when a town's trodden earth lies within one cell beyond
+/// its blend reach, else the dry set when dry meadow does. Then every vertex carrying the fourth layer's weight stands
+/// among vertices of its set, and where the sets meet only the shared layers carry weight, so they draw alike and
+/// leave no seam. Frost outside the lush set (cold and dry rarely meet) weighs as rock, and dry meadow in a town's
+/// set as meadow: in dry or frozen country the ground within a few cells of a town's earth draws as meadow or rock, and
+/// meets the country's own dry meadow or frost at a seam there.
 /// </summary>
 internal static class FarGroundBlend
 {
     internal static readonly string[] LushLayers = ["sage-ground", "ochre-rock", "dune-sand", "frost-stone"];
     internal static readonly string[] DryLayers = ["sage-ground", "ochre-rock", "dune-sand", "dry-meadow"];
+    internal static readonly string[] TownLayers = ["sage-ground", "ochre-rock", "dune-sand", "trodden-earth"];
+
+    /// <summary>A set's four layers, in channel order.</summary>
+    internal static string[] Layers(FarLayerSet set) => set switch
+    {
+        FarLayerSet.Dry => DryLayers,
+        FarLayerSet.Town => TownLayers,
+        _ => LushLayers,
+    };
 
     /// <summary>The channel (0 to 3) a far ground block weighs into in a set.</summary>
-    internal static int Channel(BlockId ground, bool drySet) => ground switch
+    internal static int Channel(BlockId ground, FarLayerSet set) => ground switch
     {
         BlockId.Stone or BlockId.BeddedSandstone or BlockId.BeddedLimestone => 1,
         BlockId.Sand => 2,
-        BlockId.Snow or BlockId.Gravel => drySet ? 1 : 3,
-        BlockId.DryGrass => drySet ? 3 : 0,
+        BlockId.Snow or BlockId.Gravel => set == FarLayerSet.Lush ? 3 : 1,
+        BlockId.DryGrass => set == FarLayerSet.Dry ? 3 : 0,
         // A fire's scar is too small to read from afar (#10296): it weighs as the meadow it burnt.
         BlockId.BurntGround => 0,
         // A town's streets weigh as the rock their masonry is from afar (#11403).
         BlockId.Paving => 1,
-        // Its lanes and yards too (#11423): a town reads from afar as one patch of worked ground.
-        BlockId.TrodEarth => 1,
+        // Its lanes, yards and gardens are their trodden earth in the town set (#11423), the set every vertex near them takes.
+        BlockId.TrodEarth => set == FarLayerSet.Town ? 3 : 1,
         _ => 0,
     };
 
-    /// <summary>Whether a vertex takes the dry set: dry meadow within <paramref name="reach"/> + 1 cells (null for water or none).</summary>
-    internal static bool UsesDrySet(Func<int, int, BlockId?> groundAt, int reach)
+    /// <summary>
+    /// The set a vertex takes: the town set with trodden earth within <paramref name="reach"/> + 1 cells, else the dry set
+    /// with dry meadow there, else the lush set (<paramref name="groundAt"/> gives null for water or none).
+    /// </summary>
+    internal static FarLayerSet SetOf(Func<int, int, BlockId?> groundAt, int reach)
     {
+        bool dry = false;
         for (int dz = -(reach + 1); dz <= reach + 1; dz++)
         for (int dx = -(reach + 1); dx <= reach + 1; dx++)
-            if (groundAt(dx, dz) == BlockId.DryGrass) return true;
-        return false;
+        {
+            BlockId? ground = groundAt(dx, dz);
+            if (ground == BlockId.TrodEarth) return FarLayerSet.Town;
+            dry |= ground == BlockId.DryGrass;
+        }
+
+        return dry ? FarLayerSet.Dry : FarLayerSet.Lush;
     }
 
     /// <summary>
     /// A vertex's layer weights in its set: each land cell within <paramref name="reach"/> weighs reach + 1 at the vertex,
     /// one less a cell outward (Chebyshev), as a voxel chunk's layers do. Zero when no land is near.
     /// </summary>
-    internal static Vector4 Weights(Func<int, int, BlockId?> groundAt, int reach, bool drySet)
+    internal static Vector4 Weights(Func<int, int, BlockId?> groundAt, int reach, FarLayerSet set)
     {
         Vector4 weights = Vector4.Zero;
         for (int dz = -reach; dz <= reach; dz++)
@@ -139,7 +175,7 @@ internal static class FarGroundBlend
         {
             if (groundAt(dx, dz) is not BlockId ground) continue;
             float weight = reach + 1 - Math.Max(Math.Abs(dx), Math.Abs(dz));
-            weights += Channel(ground, drySet) switch { 0 => Vector4.UnitX, 1 => Vector4.UnitY, 2 => Vector4.UnitZ, _ => Vector4.UnitW } * weight;
+            weights += Channel(ground, set) switch { 0 => Vector4.UnitX, 1 => Vector4.UnitY, 2 => Vector4.UnitZ, _ => Vector4.UnitW } * weight;
         }
 
         float total = weights.X + weights.Y + weights.Z + weights.W;

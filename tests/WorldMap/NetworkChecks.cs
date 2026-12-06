@@ -294,7 +294,7 @@ internal static class NetworkChecks
             IReadOnlyList<string> problems = [.. TownPlanner.Problems(plan, towns), .. plan.Source == "rules" ? TownPlanner.RoleProblems(plan, towns) : []];
             Check.That(problems.Count == 0, problems.Count == 0 ? $"{settlement.Name}: {plan.Source} {plan.Describe}" : string.Join("; ", problems));
 
-            int streets = 0, paved = 0, yards = 0, earthen = 0, grass = 0, grassed = 0;
+            int streets = 0, paved = 0, yards = 0, earthen = 0, grass = 0, grassed = 0, farKept = 0;
             TownGround ground = settlement.Ground;
             foreach ((int column, int row, PlanCell cell) in plan.All())
             {
@@ -306,15 +306,21 @@ internal static class NetworkChecks
                         System.Numerics.Vector2 middle = TownPlanner.InFrame(ground, column, row, new((x + .5f) * TownBlock.TileMetres, (z + .5f) * TownBlock.TileMetres));
                         (double wx, double wz) = ground.World(middle.X, middle.Y);
                         long cx = (long)Math.Floor(wx), cz = (long)Math.Floor(wz);
-                        BlockId? top = recipe.TownTop(cx, cz, recipe.Geography(cx, cz));
-                        if (block.Ground[z, x] == BlockTile.Street) { streets++; if (top == BlockId.Paving) paved++; }
-                        else if (block.Ground[z, x] == BlockTile.Grass) { grass++; if (top is BlockId.Grass or BlockId.DryGrass or BlockId.Dirt) grassed++; }
-                        else { yards++; if (top == BlockId.TrodEarth) earthen++; }
+                        MapSample geography = recipe.Geography(cx, cz);
+                        BlockId? top = recipe.TownTop(cx, cz, geography);
+                        // The far field's ground at the tile, as its sampler decides a vertex there (#11423): the same paving
+                        // and trodden earth, and the country's own ground on grass.
+                        BlockId far = FarGround.At(recipe, wx, wz, geography, 0, recipe.ContinuousHeightAt(cx, cz), FarGround.CellMetres);
+                        if (block.Ground[z, x] == BlockTile.Street) { streets++; if (top == BlockId.Paving) paved++; if (far == BlockId.Paving) farKept++; }
+                        else if (block.Ground[z, x] == BlockTile.Grass) { grass++; if (top is BlockId.Grass or BlockId.DryGrass or BlockId.Dirt) grassed++; if (far is not (BlockId.Paving or BlockId.TrodEarth)) farKept++; }
+                        else { yards++; if (top == BlockId.TrodEarth) earthen++; if (far == BlockId.TrodEarth) farKept++; }
                     }
             }
 
             Check.That(streets > 0 && paved == streets && earthen == yards && grassed == grass,
                 $"{settlement.Name}: {paved} of {streets} street tiles paved, {earthen} of {yards} lane, yard and garden tiles trodden earth, {grassed} of {grass} grass tiles the country's topsoil");
+            Check.That(farKept == streets + yards + grass,
+                $"{settlement.Name}: the far field keeps {farKept} of {streets + yards + grass} tiles' town ground (paving, trodden earth, the country's own on grass)");
             report.Add($"{settlement.Name} {plan.Source} {plan.Columns}x{plan.Rows} arrival {plan.Arrival}: {plan.Describe}");
         }
 

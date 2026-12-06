@@ -26,57 +26,65 @@ internal static class FarGroundBlendChecks
         Check.That(dryGround == BlockId.DryGrass && lushGround == BlockId.Grass && snowGround == BlockId.Snow,
             $"far ground by climate: dry {dryGround}, lush {lushGround}, frozen {snowGround}");
 
-        Check.That(FarGroundBlend.DryLayers[FarGroundBlend.Channel(dryGround, drySet: true)] == "dry-meadow",
+        Check.That(FarGroundBlend.DryLayers[FarGroundBlend.Channel(dryGround, FarLayerSet.Dry)] == "dry-meadow",
             "dry meadow far away draws the dry-meadow texture");
-        Check.That(FarGroundBlend.LushLayers[FarGroundBlend.Channel(snowGround, drySet: false)] == "frost-stone",
+        Check.That(FarGroundBlend.LushLayers[FarGroundBlend.Channel(snowGround, FarLayerSet.Lush)] == "frost-stone",
             "snow far away draws frost-stone");
-        Check.That(FarGroundBlend.LushLayers[FarGroundBlend.Channel(lushGround, false)] == "sage-ground"
-            && FarGroundBlend.DryLayers[FarGroundBlend.Channel(lushGround, true)] == "sage-ground",
+        Check.That(FarGroundBlend.LushLayers[FarGroundBlend.Channel(lushGround, FarLayerSet.Lush)] == "sage-ground"
+            && FarGroundBlend.DryLayers[FarGroundBlend.Channel(lushGround, FarLayerSet.Dry)] == "sage-ground",
             "meadow draws sage-ground in either set");
         for (int channel = 0; channel < 3; channel++)
-            Check.That(FarGroundBlend.LushLayers[channel] == FarGroundBlend.DryLayers[channel], "the two sets share their first three layers");
+            Check.That(FarGroundBlend.LushLayers[channel] == FarGroundBlend.DryLayers[channel]
+                && FarGroundBlend.LushLayers[channel] == FarGroundBlend.TownLayers[channel], "the three sets share their first three layers");
+        // A town's worked ground from afar (#11423): its trodden earth draws the trodden-earth map in the town set, its paving
+        // the rock its masonry is.
+        Check.That(FarGroundBlend.TownLayers[FarGroundBlend.Channel(BlockId.TrodEarth, FarLayerSet.Town)] == "trodden-earth"
+            && FarGroundBlend.TownLayers[FarGroundBlend.Channel(BlockId.Paving, FarLayerSet.Town)] == "ochre-rock",
+            "trodden earth far away draws trodden-earth in the town set, paving ochre-rock");
 
         // A meadow with a dry patch on one side and snow on the other: the vertices' sets and weights as the sampler
         // gives them.
         BlockId?[,] grid = new BlockId?[Side, Side];
         for (int z = 0; z < Side; z++)
         for (int x = 0; x < Side; x++)
-            grid[x, z] = x < 12 ? snowGround : x >= 24 && z >= 10 && z < 30 ? dryGround : lushGround;
+            grid[x, z] = x < 12 ? snowGround : x >= 24 && z >= 10 && z < 30 ? dryGround
+                : x >= 18 && x < 22 && z >= 36 ? BlockId.TrodEarth : lushGround;
         BlockId? At(int x, int z) => x < 0 || z < 0 || x >= Side || z >= Side ? null : grid[x, z];
-        bool[,] drySet = new bool[Side, Side];
+        FarLayerSet[,] sets = new FarLayerSet[Side, Side];
         System.Numerics.Vector4[,] weights = new System.Numerics.Vector4[Side, Side];
         for (int z = 0; z < Side; z++)
         for (int x = 0; x < Side; x++)
         {
             int vx = x, vz = z;
             BlockId? Around(int dx, int dz) => At(vx + dx, vz + dz);
-            drySet[x, z] = FarGroundBlend.UsesDrySet(Around, Reach);
-            weights[x, z] = FarGroundBlend.Weights(Around, Reach, drySet[x, z]);
+            sets[x, z] = FarGroundBlend.SetOf(Around, Reach);
+            weights[x, z] = FarGroundBlend.Weights(Around, Reach, sets[x, z]);
         }
 
-        int dryWeighted = 0, snowWeighted = 0, seams = 0, wrongSet = 0;
+        int dryWeighted = 0, snowWeighted = 0, earthWeighted = 0, seams = 0, wrongSet = 0;
         for (int z = 0; z < Side; z++)
         for (int x = 0; x < Side; x++)
         {
-            bool weighsDry = drySet[x, z] && weights[x, z].W > 0;
-            bool weighsSnow = !drySet[x, z] && weights[x, z].W > 0;
-            if (weighsDry) dryWeighted++;
-            if (weighsSnow) snowWeighted++;
-            // A vertex weighing dry meadow, and every vertex a cell from it, draw the dry set.
-            if (weighsDry)
+            bool fourth = weights[x, z].W > 0;
+            if (fourth && sets[x, z] == FarLayerSet.Dry) dryWeighted++;
+            if (fourth && sets[x, z] == FarLayerSet.Lush) snowWeighted++;
+            if (fourth && sets[x, z] == FarLayerSet.Town) earthWeighted++;
+            // A vertex weighing its set's fourth layer, and every vertex a cell from it, draw that set.
+            if (fourth && sets[x, z] != FarLayerSet.Lush)
                 for (int dz = -1; dz <= 1; dz++)
                 for (int dx = -1; dx <= 1; dx++)
-                    if (At(x + dx, z + dz) is not null && !drySet[x + dx, z + dz]) wrongSet++;
+                    if (At(x + dx, z + dz) is not null && sets[x + dx, z + dz] != sets[x, z]) wrongSet++;
             // Where the sets meet, the fourth layer carries no weight on either side: no seam.
             for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++)
-                if (At(x + dx, z + dz) is not null && drySet[x + dx, z + dz] != drySet[x, z] && (weights[x, z].W > 0 || weights[x + dx, z + dz].W > 0))
+                if (At(x + dx, z + dz) is not null && sets[x + dx, z + dz] != sets[x, z] && (fourth || weights[x + dx, z + dz].W > 0))
                     seams++;
         }
 
-        Check.That(dryWeighted > 0 && snowWeighted > 0, $"the patch weighs dry meadow ({dryWeighted}) and snow ({snowWeighted}) vertices");
-        Check.That(wrongSet == 0, $"a vertex weighing dry meadow and its neighbours draw the dry set ({wrongSet} do not)");
-        Check.That(seams == 0, $"where the lush and dry sets meet only shared layers carry weight ({seams} seams)");
-        Console.WriteLine($"Far ground: dry meadow {dryWeighted} and snow {snowWeighted} vertices weighed in their own sets, no seams.");
+        Check.That(dryWeighted > 0 && snowWeighted > 0 && earthWeighted > 0,
+            $"the patch weighs dry meadow ({dryWeighted}), snow ({snowWeighted}) and trodden earth ({earthWeighted}) vertices");
+        Check.That(wrongSet == 0, $"a vertex weighing dry meadow or trodden earth and its neighbours draw its set ({wrongSet} do not)");
+        Check.That(seams == 0, $"where the lush, dry and town sets meet only shared layers carry weight ({seams} seams)");
+        Console.WriteLine($"Far ground: dry meadow {dryWeighted}, snow {snowWeighted} and trodden earth {earthWeighted} vertices weighed in their own sets, no seams.");
     }
 }

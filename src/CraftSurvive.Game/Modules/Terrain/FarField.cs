@@ -37,6 +37,9 @@ internal sealed class FarField : IDisposable
 
     /// <summary>A canyon's far walls (#11288): each bedded rock's cliff material, banded by its beds.</summary>
     private const uint SandstoneCliffIndex = 5, LimestoneCliffIndex = 6;
+
+    /// <summary>A town's ground from afar (#11423): the town set, its trodden earth in the fourth layer (FarGroundBlend).</summary>
+    private const uint TownGroundIndex = 7;
     /// <summary>The far cliffs' shader (#11246): the stone map laid by each facet's own plane.</summary>
     internal const string CliffShaderPath = "shaders/far-cliff.wgsl";
     /// <summary>
@@ -204,6 +207,7 @@ internal sealed class FarField : IDisposable
             {
                 new(GroundIndex, ground.LayeredOf(FarGroundBlend.LushLayers)), new(WaterIndex, water), new(IceIndex, ice),
                 new(DryGroundIndex, ground.LayeredOf(FarGroundBlend.DryLayers)), new(CliffIndex, cliff),
+                new(TownGroundIndex, ground.LayeredOf(FarGroundBlend.TownLayers)),
                 new(SandstoneCliffIndex, sandstoneCliff), new(LimestoneCliffIndex, limestoneCliff),
             },
             RenderLayer.Scene, Vector3.Zero, 1f, HeightfieldFocus.At(worldX, worldZ))
@@ -356,7 +360,8 @@ internal sealed class FarField : IDisposable
                 if (!double.IsNaN(height) && waterTop[at] <= height && !traced[at])
                 {
                     double rise = Rise(ground, at, span);
-                    natural = FarGround.Natural(geography[at], rise, height - FarGround.GroundTopFace, tile.CellSize);
+                    natural = FarGround.At(recipe, tile.SampleX(i), tile.SampleZ(j), geography[at], rise, height - FarGround.GroundTopFace,
+                        tile.CellSize);
                     // A canyon's wall, its cliffs and ledges alike, is its bedded rock's cliff material (#11288): the far
                     // field's eight-metre cells would otherwise switch between rock and ground at every step of the wall.
                     cliffs[cell] = geography[at].CanyonWall > 0
@@ -379,12 +384,14 @@ internal sealed class FarField : IDisposable
                     continue;
                 }
 
-                // Two four-layer sets, dry meadow in the second (FarGroundBlend): the heightfield weighs four layers a material.
-                // A cliff (#11246) draws in the cliff material instead, which lays the rock's map by each facet's own plane.
-                bool dry = FarGroundBlend.UsesDrySet(GroundAt, reach);
+                // Three four-layer sets, dry meadow in the second and a town's trodden earth in the third (FarGroundBlend): the
+                // heightfield weighs four layers a material. A cliff (#11246) draws in the cliff material instead, which lays the
+                // rock's map by each facet's own plane.
+                FarLayerSet set = FarGroundBlend.SetOf(GroundAt, reach);
                 if (cliffs[((vj + margin) * layerSpan) + vi + margin] is uint cliffIndex) samples.SetMaterial(i, j, cliffIndex);
-                else if (dry) samples.SetMaterial(i, j, DryGroundIndex);
-                samples.SetLayerWeights(i, j, FarGroundBlend.Weights(GroundAt, reach, dry));
+                else if (set == FarLayerSet.Dry) samples.SetMaterial(i, j, DryGroundIndex);
+                else if (set == FarLayerSet.Town) samples.SetMaterial(i, j, TownGroundIndex);
+                samples.SetLayerWeights(i, j, FarGroundBlend.Weights(GroundAt, reach, set));
             }
         }
 
