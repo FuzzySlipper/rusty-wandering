@@ -112,8 +112,11 @@ internal static class DiggerWaterWorksPlanner
     /// <summary>The piece's trestles stand this far along its span from its middle, their legs this far either side.</summary>
     internal const float TrestleAlong = 2.4f, TrestleAside = 1.05f;
 
-    /// <summary>The flume runs at least this far over the ground on the plateau, falling at least this much a metre.</summary>
-    private const double PlateauClear = 1.0, PlateauFall = 0.003;
+    /// <summary>
+    /// The flume runs at least this far over the ground on the plateau, all along it (read at most this far apart), falling at
+    /// least this much a metre.
+    /// </summary>
+    internal const double PlateauClear = 1.0, PlateauClearStep = 1.0, PlateauFall = 0.003;
 
     /// <summary>No trestle under the flume on its way to the rim stands taller than this.</summary>
     private const double MostTrestle = 18;
@@ -330,33 +333,156 @@ internal static class DiggerWaterWorksPlanner
         }
     }
 
+    /// <summary>The plateau's route is searched on a grid of this step, over the run's box and this much about it, of at most so many points.</summary>
+    private const double RouteStep = 6, RouteMargin = 160;
+    private const int MostRoutePoints = 80_000;
+
     /// <summary>
-    /// The flume from the dam's intake to the rim above the portal, falling evenly at least so much and running a metre over the
-    /// ground at least; false where a trestle on the way would stand too tall (a valley or the canyon between).
+    /// The flume from the dam's intake to the rim above the portal (#11398 review: a straight run buried itself in a hill between):
+    /// routed over the ground as a flume follows its contours, falling at least so much a metre and running at least a metre over
+    /// the ground all the way, no trestle under it taller than the tallest; false where no such way leads to the rim. A grid
+    /// search keeps the trough as high as each point allows, the way is pulled straight where the ground lets it run straight,
+    /// its fall spread evenly where it can be, and it is cut into spans.
     /// </summary>
-    private static bool Plateau(Vector3 intake, Vector3 rim, Func<double, double, double> ground, List<FlumeSpan> flume)
+    internal static bool Plateau(Vector3 intake, Vector3 rim, Func<double, double, double> ground, List<FlumeSpan> flume)
     {
-        Vector2 run = new(rim.X - intake.X, rim.Z - intake.Z);
-        double length = run.Length();
-        int spans = Math.Max(1, (int)Math.Round(length / SpanMetres));
-        double fall = Math.Max(intake.Y - rim.Y, length * PlateauFall);
-        Vector3 Point(int k)
+        double top = MostTrestle + TroughOverFoot;
+        double x0 = Math.Min(intake.X, rim.X) - RouteMargin, z0 = Math.Min(intake.Z, rim.Z) - RouteMargin;
+        // The grid has a point on the intake.
+        x0 = intake.X - (Math.Ceiling((intake.X - x0) / RouteStep) * RouteStep);
+        z0 = intake.Z - (Math.Ceiling((intake.Z - z0) / RouteStep) * RouteStep);
+        int nx = (int)Math.Ceiling((Math.Max(intake.X, rim.X) + RouteMargin - x0) / RouteStep) + 1;
+        int nz = (int)Math.Ceiling((Math.Max(intake.Z, rim.Z) + RouteMargin - z0) / RouteStep) + 1;
+        if ((long)nx * nz > MostRoutePoints) return false;
+
+        // The ground on the half-step grid (points and the middles of moves between them), read once each.
+        int hx = (2 * nx) - 1, hz = (2 * nz) - 1;
+        double[] read = new double[hx * hz];
+        Array.Fill(read, double.NaN);
+        double G(int i2, int k2)
         {
-            double s = k / (double)spans;
-            double x = intake.X + (run.X * s), z = intake.Z + (run.Y * s);
-            return new Vector3((float)x, (float)(intake.Y - (fall * s)), (float)z);
+            int at = (k2 * hx) + i2;
+            if (double.IsNaN(read[at])) read[at] = ground(x0 + (i2 * RouteStep / 2), z0 + (k2 * RouteStep / 2));
+            return read[at];
         }
 
-        for (int k = 0; k < spans; k++)
+        int start = (int)Math.Round((intake.Z - z0) / RouteStep) * nx + (int)Math.Round((intake.X - x0) / RouteStep);
+        int ti = (int)Math.Round((rim.X - x0) / RouteStep), tk = (int)Math.Round((rim.Z - z0) / RouteStep);
+        int target = (tk * nx) + ti;
+        float[] best = new float[nx * nz];
+        Array.Fill(best, float.NegativeInfinity);
+        int[] from = new int[nx * nz];
+        best[start] = intake.Y;
+        from[start] = -1;
+        PriorityQueue<int, float> open = new();
+        open.Enqueue(start, -intake.Y);
+        ReadOnlySpan<(int Di, int Dk)> moves = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+        bool reached = false;
+        while (open.TryDequeue(out int c, out float priority))
         {
-            Vector3 from = Point(k), to = Point(k + 1);
-            Vector3 mid = (from + to) / 2;
-            if (mid.Y - ground(mid.X, mid.Z) > MostTrestle + TroughOverFoot) return false;
-            flume.Add(new FlumeSpan(from, to, FlumeState.Standing));
+            float h = -priority;
+            if (h < best[c]) continue;
+            if (c == target)
+            {
+                reached = true;
+                break;
+            }
+
+            int ci = c % nx, ck = c / nx;
+            foreach ((int di, int dk) in moves)
+            {
+                int ni = ci + di, nk = ck + dk;
+                if (ni < 0 || nk < 0 || ni >= nx || nk >= nz) continue;
+                double d = RouteStep * ((di != 0 && dk != 0) ? Math.Sqrt(2) : 1);
+                double g = G(2 * ni, 2 * nk), gm = G((2 * ci) + di, (2 * ck) + dk);
+                // As high as the trough can stay: falling at least so much, no taller over the ground than the tallest trestle.
+                double next = Math.Min(h - (PlateauFall * d), g + top);
+                double mid = (h + next) / 2;
+                if (next < rim.Y || next - g < PlateauClear || mid - gm < PlateauClear || mid - gm > top) continue;
+                int n = (nk * nx) + ni;
+                if (next <= best[n] + 1e-3) continue;
+                best[n] = (float)next;
+                from[n] = c;
+                open.Enqueue(n, (float)-next);
+            }
+        }
+
+        if (!reached) return false;
+        List<Vector3> way = [];
+        for (int c = target; c >= 0; c = from[c]) way.Add(new Vector3((float)(x0 + ((c % nx) * RouteStep)), best[c], (float)(z0 + ((c / nx) * RouteStep))));
+        way.Reverse();
+        way.Add(rim);
+        if (!Clear(way[^2], way[^1], ground)) return false;
+
+        // The fall spread evenly along the way where the ground allows: between the lowest the trough may run at each point
+        // (clear of the ground, with the fall still to come) and the highest the search found.
+        double[] along = new double[way.Count];
+        for (int i = 1; i < way.Count; i++) along[i] = along[i - 1] + Flat(way[i - 1], way[i]);
+        float[] low = new float[way.Count];
+        low[^1] = rim.Y;
+        for (int i = way.Count - 2; i >= 0; i--)
+        {
+            low[i] = (float)Math.Max(ground(way[i].X, way[i].Z) + PlateauClear, low[i + 1] + (PlateauFall * Flat(way[i], way[i + 1])));
+        }
+
+        List<Vector3> even = [.. way.Select((p, i) => p with
+        {
+            Y = Math.Max(low[i], Math.Min(p.Y, (float)(intake.Y + ((rim.Y - intake.Y) * along[i] / along[^1])))),
+        })];
+        even[0] = intake;
+        even[^1] = rim;
+        bool evenClear = true;
+        for (int i = 0; i + 1 < even.Count && evenClear; i++) evenClear = Clear(even[i], even[i + 1], ground);
+        if (evenClear) way = even;
+
+        // Pulled straight: from each kept point, on to the farthest point the trough reaches in a straight run clear of the ground.
+        List<Vector3> kept = [way[0]];
+        int at0 = 0;
+        while (at0 < way.Count - 1)
+        {
+            int far = at0 + 1;
+            for (int j = way.Count - 1; j > at0 + 1; j--)
+            {
+                if (Clear(way[at0], way[j], ground))
+                {
+                    far = j;
+                    break;
+                }
+            }
+
+            kept.Add(way[far]);
+            at0 = far;
+        }
+
+        // Cut into spans about a section long.
+        for (int i = 0; i + 1 < kept.Count; i++)
+        {
+            int spans = Math.Max(1, (int)Math.Round(Flat(kept[i], kept[i + 1]) / SpanMetres));
+            for (int s = 0; s < spans; s++)
+            {
+                flume.Add(new FlumeSpan(Vector3.Lerp(kept[i], kept[i + 1], s / (float)spans), Vector3.Lerp(kept[i], kept[i + 1], (s + 1) / (float)spans),
+                    FlumeState.Standing));
+            }
         }
 
         return true;
     }
+
+    /// <summary>Whether a straight run of trough stays clear of the ground all along it and no taller over it than the tallest trestle.</summary>
+    private static bool Clear(Vector3 a, Vector3 b, Func<double, double, double> ground)
+    {
+        int reads = Math.Max(1, (int)Math.Ceiling(Flat(a, b) / PlateauClearStep));
+        for (int i = 0; i <= reads; i++)
+        {
+            Vector3 at = Vector3.Lerp(a, b, i / (float)reads);
+            double over = at.Y - ground(at.X, at.Z);
+            if (over < PlateauClear || over > MostTrestle + TroughOverFoot) return false;
+        }
+
+        return true;
+    }
+
+    private static double Flat(Vector3 a, Vector3 b) => Math.Sqrt(((b.X - a.X) * (b.X - a.X)) + ((b.Z - a.Z) * (b.Z - a.Z)));
 
     /// <summary>
     /// The flume down the canyon's wall from the rim: switchbacks across the portal's line, each falling evenly, every point as far

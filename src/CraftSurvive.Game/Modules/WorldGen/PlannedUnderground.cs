@@ -647,6 +647,23 @@ internal sealed class PlannedUnderground
         }
     }
 
+    /// <summary>
+    /// Whether every city near a point has its structures laid out (#11398 review): a caller that met a city still laying out
+    /// in the background asks again until it is, rather than only when it moves on.
+    /// </summary>
+    internal bool StructuresLaidNear(double x, double z, double reach)
+    {
+        if (canyonsAt is null) return true;
+        foreach (BuriedCity city in Cities)
+        {
+            double r = (city.Radius * StructureCityReachShare) + StructureBoxesReachMetres + reach;
+            if (Math.Abs(city.X - x) > r || Math.Abs(city.Z - z) > r) continue;
+            if (!structures.TryGetValue(city.Id, out Lazy<IReadOnlyList<PlacedStructure>>? known) || !known.IsValueCreated) return false;
+        }
+
+        return true;
+    }
+
     private readonly ConcurrentDictionary<int, byte> layingOut = new();
 
     /// <summary>
