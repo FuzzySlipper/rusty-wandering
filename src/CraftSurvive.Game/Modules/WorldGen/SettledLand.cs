@@ -26,17 +26,17 @@ internal static class SettledLand
 
     /// <summary>A village's candidates: a ford is looked for every this many nodes along a canoe river, where it runs gentler than this.</summary>
     private const int FordStepNodes = 16;
-    private const double FordGradient = 0.002;
+    internal const double FordGradient = 0.002;
 
     /// <summary>A hamlet's candidates: every this many nodes along a river or stream carrying at least this (m³/s).</summary>
     private const int HamletStepNodes = 8;
-    private const double HamletFlow = 0.5;
+    internal const double HamletFlow = 0.5;
 
     /// <summary>A farmstead's candidates: this many bearings on rings across its outfield, this many rings.</summary>
     private const int FarmBearings = 18, FarmRings = 5;
 
     /// <summary>A farmstead stands within this many cells of its ring point; a settlement elsewhere within this many of its candidate.</summary>
-    private const int FarmStandCells = 2, StandCells = 8;
+    internal const int FarmStandCells = 2, StandCells = 8;
 
     /// <summary>A tower peak's approach is looked for on this many bearings, this share past its flank's reach.</summary>
     private const int ApproachBearings = 8;
@@ -115,6 +115,45 @@ internal static class SettledLand
         double x = network.Grid.X(reach.SeaNode), z = network.Grid.Z(reach.SeaNode);
         return continent.Broad(x, z).Elevation < GenerationConstants.WaterLevel && continent.LakeAt(x, z) is null;
     }
+
+    /// <summary>The node a mouth's settlement looks to stand by: the last land node before the sea.</summary>
+    internal static int Shore(Reach reach) => reach.Nodes.Length > 1 ? reach.Nodes[^2] : reach.Outlet;
+
+    /// <summary>Whether a reach runs gentle enough to ford about its node at <paramref name="k"/> (which has a node either side).</summary>
+    internal static bool Fordable(MapDrainage drainage, Reach reach, int k) =>
+        k >= 1 && k + 1 < reach.Nodes.Length
+        && (drainage.ElevationAt(reach.Nodes[k - 1]) - drainage.ElevationAt(reach.Nodes[k + 1])) / (2 * drainage.Grid.Spacing) <= FordGradient;
+
+    /// <summary>Whether a confluence is where a stream joins a canoe river.</summary>
+    internal static bool StreamMeeting(WaterNetwork network, Confluence confluence) =>
+        network.Reaches[confluence.Outflow].Class >= Navigability.Canoe && confluence.Inflows.Any(r => network.Reaches[r].Class == Navigability.None);
+
+    /// <summary>The foot of each open pass in the design (world metres): a little from its saddle toward the peninsula's middle.</summary>
+    internal static IEnumerable<(double X, double Z)> PassFeet(ContinentDesign design, double radius)
+    {
+        foreach (DesignPass pass in design.Passes.Where(pass => !pass.Gorge))
+        {
+            double length = Math.Sqrt((pass.At[0] * pass.At[0]) + (pass.At[1] * pass.At[1]));
+            if (length <= 0) continue;
+            yield return ((pass.At[0] - (pass.At[0] / length * PassFootUnits)) * radius, (pass.At[1] - (pass.At[1] / length * PassFootUnits)) * radius);
+        }
+    }
+
+    /// <summary>The approaches to each ancient tower peak (world metres): on bearings about it, a little past its flank's reach.</summary>
+    internal static IEnumerable<(double X, double Z)> TowerApproaches(ContinentDesign design, double radius)
+    {
+        foreach (DesignPeak peak in design.Peaks.Where(peak => peak.Kind == nameof(DesignPeakKind.AncientTower)))
+            for (int b = 0; b < ApproachBearings; b++)
+            {
+                double angle = 2 * Math.PI * b / ApproachBearings, reach = peak.Radius * peak.Flank * ApproachBeyond;
+                double u = peak.At[0] + (Math.Cos(angle) * reach), v = peak.At[1] + (Math.Sin(angle) * reach);
+                if (Math.Abs(u) < 1 && Math.Abs(v) < 1) yield return (u * radius, v * radius);
+            }
+    }
+
+    /// <summary>A shore point of each map lake (world metres), where a far-shore trading post looks to stand.</summary>
+    internal static IEnumerable<(double X, double Z)> LakeShores(WorldMap continent) =>
+        continent.Lakes.Where(lake => lake.Nodes.Length > 0).Select(lake => (continent.Grid.X(lake.Nodes[0]), continent.Grid.Z(lake.Nodes[0])));
 
     /// <summary>Lays the settled land about a continent's seated ports and towns.</summary>
     internal static IReadOnlyList<Settlement> Lay(WorldMap continent, ContinentDesign design, MapDrainage drainage, IReadOnlyList<Settlement> towns)
@@ -201,8 +240,6 @@ internal static class SettledLand
             }
         }
 
-        int Shore(Reach reach) => reach.Nodes.Length > 1 ? reach.Nodes[^2] : reach.Outlet;
-
         // Further port cities: calm, sheltered mouths on the open sea, by their river's flow.
         Choose(SettlementKind.Port,
             network.Mouths.Where(reach => reach.Class >= Navigability.Canoe && OnSaltWater(continent, network, reach)
@@ -214,16 +251,13 @@ internal static class SettledLand
         IEnumerable<(int, int, SettlementReason, double, int)> VillageSites()
         {
             foreach (Confluence confluence in network.Confluences)
-                if (network.Reaches[confluence.Outflow].Class >= Navigability.Canoe && confluence.Inflows.Any(r => network.Reaches[r].Class == Navigability.None))
+                if (StreamMeeting(network, confluence))
                     yield return (confluence.Node, confluence.Outflow, SettlementReason.StreamMeeting, StreamMeetingWeight, StandCells);
             foreach (Reach reach in network.Reaches)
             {
                 if (reach.Class != Navigability.Canoe) continue;
                 for (int k = FordStepNodes / 2; k + 1 < reach.Nodes.Length; k += FordStepNodes)
-                {
-                    double fall = drainage.ElevationAt(reach.Nodes[k - 1]) - drainage.ElevationAt(reach.Nodes[k + 1]);
-                    if (fall / (2 * grid.Spacing) <= FordGradient) yield return (reach.Nodes[k], reach.Id, SettlementReason.Ford, FordWeight, StandCells);
-                }
+                    if (Fordable(drainage, reach, k)) yield return (reach.Nodes[k], reach.Id, SettlementReason.Ford, FordWeight, StandCells);
             }
         }
 
@@ -283,25 +317,12 @@ internal static class SettledLand
         {
             foreach (int head in network.BoatHeads.Concat(network.CanoeHeads).Distinct())
                 yield return (network.Reaches[head].Source, head, SettlementReason.HeadPastTowns, HeadWeight, StandCells);
-            foreach (DesignPass pass in design.Passes.Where(pass => !pass.Gorge))
-            {
-                double length = Math.Sqrt((pass.At[0] * pass.At[0]) + (pass.At[1] * pass.At[1]));
-                if (length <= 0) continue;
-                double u = pass.At[0] - (pass.At[0] / length * PassFootUnits), v = pass.At[1] - (pass.At[1] / length * PassFootUnits);
-                yield return (grid.Nearest(u * radius, v * radius), -1, SettlementReason.PassFoot, PassFootWeight, StandCells);
-            }
-
-            foreach (DesignPeak peak in design.Peaks.Where(peak => peak.Kind == nameof(DesignPeakKind.AncientTower)))
-                for (int b = 0; b < ApproachBearings; b++)
-                {
-                    double angle = 2 * Math.PI * b / ApproachBearings, reach = peak.Radius * peak.Flank * ApproachBeyond;
-                    double u = peak.At[0] + (Math.Cos(angle) * reach), v = peak.At[1] + (Math.Sin(angle) * reach);
-                    if (Math.Abs(u) < 1 && Math.Abs(v) < 1) yield return (grid.Nearest(u * radius, v * radius), -1, SettlementReason.TowerApproach, TowerApproachWeight, StandCells);
-                }
-
-            foreach (Lake lake in continent.Lakes)
-                if (lake.Nodes.Length > 0)
-                    yield return (grid.Nearest(continent.Grid.X(lake.Nodes[0]), continent.Grid.Z(lake.Nodes[0])), -1, SettlementReason.FarShore, FarShoreWeight, StandCells);
+            foreach ((double x, double z) in PassFeet(design, radius))
+                yield return (grid.Nearest(x, z), -1, SettlementReason.PassFoot, PassFootWeight, StandCells);
+            foreach ((double x, double z) in TowerApproaches(design, radius))
+                yield return (grid.Nearest(x, z), -1, SettlementReason.TowerApproach, TowerApproachWeight, StandCells);
+            foreach ((double x, double z) in LakeShores(continent))
+                yield return (grid.Nearest(x, z), -1, SettlementReason.FarShore, FarShoreWeight, StandCells);
         }
 
         // A trading post takes the field's thin edge: its most field value keeps it out of the settled heart.

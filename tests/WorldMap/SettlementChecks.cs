@@ -60,32 +60,95 @@ internal static class SettlementChecks
         Check.That(ports.Length > 0 && ports.All(p => p.Reach >= 0 && SettledLand.OnSaltWater(map, network, network.Reaches[p.Reach])),
             $"seed {seed}: every port city stands at a mouth on the open sea, never a lake ({ports.Length} ports)");
 
-        bool Rule(Settlement place)
+        // Each laid settlement's site rule, read from the land where it stands, not from the reason it carries: its ground and its
+        // field there, and the junction, ford, river, mouth, landmark or farm it stands by, within the cells its stand search may
+        // move it. A failure says what is missing.
+        MapGrid grid = drainage.Grid;
+        (double X, double Z)[] passFeet = [.. SettledLand.PassFeet(design, radius)], approaches = [.. SettledLand.TowerApproaches(design, radius)];
+        (double X, double Z)[] shores = [.. SettledLand.LakeShores(map)];
+        HashSet<int> heads = [.. network.BoatHeads.Concat(network.CanoeHeads)];
+        string? Wrong(Settlement place)
         {
             DesignSettlementKind targets = settled.Of(place.Kind)!;
+            int node = grid.Nearest(place.X, place.Z);
+            double slack = ((place.Kind == SettlementKind.Farmstead ? SettledLand.FarmStandCells : SettledLand.StandCells) * grid.Spacing * Math.Sqrt(2)) + 1;
+            bool Near(double x, double z) => Math.Sqrt(((x - place.X) * (x - place.X)) + ((z - place.Z) * (z - place.Z))) <= slack;
+            bool NearNode(int n) => Near(grid.X(n), grid.Z(n));
+            bool NearPoint((double X, double Z) point) => NearNode(grid.Nearest(point.X, point.Z));
+            Reach? reach = place.Reach >= 0 && place.Reach < network.Reaches.Count ? network.Reaches[place.Reach] : null;
+
+            if (drainage.ElevationAt(node) < GenerationConstants.WaterLevel + 1 || network.OnFloodplain(node)) return "not on dry ground off the floodplain";
+            if (field.Fitness(node) <= 0) return "on land unfit to live on";
+            double at = field.At(node, place.Kind);
+            if (at < targets.LeastField || at > targets.MostField) return FormattableString.Invariant($"the field where it stands is {at:F2}, outside {targets.LeastField:F2}-{targets.MostField:F2}");
+            if (Math.Abs(at - place.Field) > 1e-9) return FormattableString.Invariant($"its field {place.Field:F2} is not the land's {at:F2}");
             SettlementKind[] about = SettledLand.GathersAbout(place.Kind);
             if (about.Length > 0)
             {
-                double nearest = places.Where(p => about.Contains(p.Kind)).Min(p => Distance(p, place));
-                if (targets.WithinMetres is [double least, double most] && (nearest < least - SeatedSlackMetres || nearest > most)) return false;
+                Settlement nearest = places.Where(p => about.Contains(p.Kind) && SettledLand.Rank(p.Kind) < SettledLand.Rank(place.Kind)).MinBy(p => Distance(p, place))!;
+                if (targets.WithinMetres is [double least, double most] && (Distance(nearest, place) < least - SeatedSlackMetres || Distance(nearest, place) > most))
+                    return FormattableString.Invariant($"{Distance(nearest, place) / 1000:F1} km from {nearest.Name}, outside its band");
             }
 
-            bool reason = place.Kind switch
+            return place.Kind switch
             {
-                SettlementKind.Port => place.Reason == SettlementReason.Mouth,
-                SettlementKind.Village => place.Reason is SettlementReason.StreamMeeting or SettlementReason.Ford,
-                SettlementKind.Hamlet => place.Reason == SettlementReason.FarmingGround,
-                SettlementKind.Farmstead => place.Reason == SettlementReason.Outfield,
-                SettlementKind.TradingPost => place.Reason is SettlementReason.HeadPastTowns or SettlementReason.PassFoot or SettlementReason.TowerApproach or SettlementReason.FarShore,
-                _ => true,
+                SettlementKind.Port when place.Reason != SettlementReason.Mouth || reach is null => "a port not at a mouth",
+                SettlementKind.Port when !SettledLand.OnSaltWater(map, network, reach) => "a port whose mouth is not on the open sea",
+                SettlementKind.Port when !NearNode(SettledLand.Shore(reach)) => "a port away from its river's mouth",
+                SettlementKind.Village when reach is null || reach.Class < Navigability.Canoe => "a village on no canoe river",
+                SettlementKind.Village when place.Reason == SettlementReason.StreamMeeting
+                    && !network.Confluences.Any(c => c.Outflow == reach.Id && SettledLand.StreamMeeting(network, c) && NearNode(c.Node)) => "a village with no stream meeting its river beside it",
+                SettlementKind.Village when place.Reason == SettlementReason.Ford
+                    && (reach.Class != Navigability.Canoe || !Enumerable.Range(0, reach.Nodes.Length).Any(k => NearNode(reach.Nodes[k]) && SettledLand.Fordable(drainage, reach, k))) => "a village with no ford beside it",
+                SettlementKind.Village when place.Reason is not (SettlementReason.StreamMeeting or SettlementReason.Ford) => "a village at neither a stream meeting nor a ford",
+                SettlementKind.Hamlet when place.Reason != SettlementReason.FarmingGround || reach is null || reach.Flow < SettledLand.HamletFlow || !reach.Nodes.Any(NearNode)
+                    => "a hamlet by no river or stream to farm beside",
+                SettlementKind.Farmstead when place.Reason != SettlementReason.Outfield
+                    || places.FirstOrDefault(p => p.Name == place.Parent && about.Contains(p.Kind)) is not Settlement parent
+                    || places.Where(p => about.Contains(p.Kind)).MinBy(p => Distance(p, place)) != parent => "a farmstead outside the outfield of the settlement it names",
+                SettlementKind.TradingPost when place.Reason == SettlementReason.HeadPastTowns && (reach is null || !heads.Contains(reach.Id) || !NearNode(reach.Source))
+                    => "a trading post at no head of navigation",
+                SettlementKind.TradingPost when place.Reason == SettlementReason.PassFoot && !passFeet.Any(NearPoint) => "a trading post at no pass's foot",
+                SettlementKind.TradingPost when place.Reason == SettlementReason.TowerApproach && !approaches.Any(NearPoint) => "a trading post on no tower's approach",
+                SettlementKind.TradingPost when place.Reason == SettlementReason.FarShore && !shores.Any(NearPoint) => "a trading post on no lake's far shore",
+                SettlementKind.TradingPost when place.Reason is not (SettlementReason.HeadPastTowns or SettlementReason.PassFoot or SettlementReason.TowerApproach or SettlementReason.FarShore)
+                    => "a trading post where the settled country meets no wild",
+                _ => null,
             };
-            return reason && place.Field >= targets.LeastField && place.Field <= targets.MostField;
         }
 
         Settlement[] laid = [.. SettledLand.For(map)];
-        Settlement[] broken = [.. laid.Where(place => !Rule(place))];
+        string[] broken = [.. laid.Select(place => Wrong(place) is string why ? $"{place.Kind} {place.Name}: {why}" : null).OfType<string>()];
         Check.That(laid.Length > 0 && broken.Length == 0,
-            $"seed {seed}: each laid settlement stands by its kind's site rule and field ({broken.Length} of {laid.Length} do not{(broken.Length > 0 ? $", first {broken[0].Kind} {broken[0].Name}" : "")})");
+            $"seed {seed}: each laid settlement stands by its kind's site rule on the land ({broken.Length} of {laid.Length} do not{(broken.Length > 0 ? $"; first {broken[0]}" : "")})");
+
+        // The rule reads the land: a settlement told to another river, another reason or another farm is turned away.
+        Reach Far(Settlement place) => network.Reaches.Where(r => r.Class >= Navigability.Canoe && r.Flow >= SettledLand.HamletFlow)
+            .MaxBy(r => r.Nodes.Min(n => Math.Abs(grid.X(n) - place.X) + Math.Abs(grid.Z(n) - place.Z)))!;
+        List<string> accepted = [];
+        foreach (SettlementKind kind in SettledLand.Order)
+        {
+            if (laid.FirstOrDefault(p => p.Kind == kind) is not Settlement place) continue;
+            List<(string What, Settlement Broken)> wrongs = [];
+            if (kind is SettlementKind.Port or SettlementKind.Village or SettlementKind.Hamlet)
+            {
+                wrongs.Add(("with no reach", place with { Reach = -1 }));
+                wrongs.Add(("on a far river", place with { Reach = Far(place).Id }));
+            }
+
+            if (kind == SettlementKind.Village) wrongs.Add(("as a trading post's reason", place with { Reason = SettlementReason.FarShore }));
+            if (kind == SettlementKind.Farmstead && laid.FirstOrDefault(p => p.Kind == SettlementKind.Farmstead && p.Parent != place.Parent) is Settlement other)
+                wrongs.Add(("in another settlement's outfield", place with { Parent = other.Parent }));
+            if (kind == SettlementKind.TradingPost)
+            {
+                wrongs.Add(("on a far river's head", place with { Reason = SettlementReason.HeadPastTowns, Reach = Far(place).Id }));
+                wrongs.Add(("given a field of its own", place with { Field = Math.Min(1, place.Field + 0.05) }));
+            }
+
+            accepted.AddRange(wrongs.Where(w => Wrong(w.Broken) is null).Select(w => $"{kind} {place.Name} {w.What}"));
+        }
+
+        Check.That(accepted.Count == 0, $"seed {seed}: a settlement whose river, reason, farm or field the land does not bear out is turned away ({(accepted.Count == 0 ? "every one" : string.Join(", ", accepted))})");
         double clear = settled.Of(SettlementKind.TradingPost)?.ClearOfTownsMetres ?? 0;
         Check.That(laid.Where(p => p.Kind == SettlementKind.TradingPost).All(post => places.Where(p => Settlement.IsTown(p.Kind)).All(town => Distance(town, post) >= clear)),
             $"seed {seed}: every trading post stands at least {clear / 1000:F0} km from any port or town");
@@ -99,7 +162,7 @@ internal static class SettlementChecks
         Check.That(dense >= lived.Length * LeastDenseShare,
             $"seed {seed}: the settled land clusters in the densest country ({dense} of {lived.Length}, at least {LeastDenseShare:P0})");
         Check.That(wild == 0, $"seed {seed}: nothing is laid in the frontier, the neck, the high country or where the design's areas give no density ({wild})");
-        Check.That(SettledLand.Lay(map, design, drainage, Settlements.For(map)).Select(p => p.Key).SequenceEqual(laid.Select(p => p.Key)),
+        Check.That(SettledLand.Lay(map, design, drainage, Settlements.For(map)).SequenceEqual(laid),
             $"seed {seed}: the settled land is laid the same way every time");
         Check.That(places.Select(p => p.Key).Distinct().Count() == places.Length, $"seed {seed}: every settlement's key is its own");
     }
