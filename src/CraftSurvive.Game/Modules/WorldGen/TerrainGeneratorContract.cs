@@ -204,9 +204,13 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// it; the plan lays its streets in the terrain as paving and its yards as earth, its grass the country's topsoil (#11403);
     /// version 90 draws a town's lanes, yards and gardens as trodden earth, a ground of their own in the cave silt's map bound as
     /// plain walking ground, so worked town ground reads apart from the country's grass and dirt; a block's lanes lead off its
-    /// streets (#11423).
+    /// streets (#11423);
+    /// version 91 gives the continent its great central river (#11426): a broad basin about a course the seed draws from the
+    /// design's courses, its starting relief tilted to a flat, soft valley floor laid falling to the coast, so one trunk drains a
+    /// large share of the interior across a wide floodplain no canyon cuts, no closed salt basin in its basin and no deep valley
+    /// cut into its floor, to an estuary where the sea runs inland; a settlement is looked for past a great river's floodplain.
     /// </summary>
-    internal const uint CurrentVersion = 90;
+    internal const uint CurrentVersion = 91;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

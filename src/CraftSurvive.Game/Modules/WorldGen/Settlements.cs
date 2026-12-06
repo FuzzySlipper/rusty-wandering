@@ -35,12 +35,18 @@ internal static class Settlements
     private const int FlatCells = 8;
     private const double FlatGradient = 0.03, ShelterWeight = 1, FlatFloor = 0.4;
 
-    /// <summary>A settlement stands on dry ground off the floodplain within this many lattice cells of its candidate.</summary>
+    /// <summary>
+    /// A settlement stands on dry ground off the floodplain within this many lattice cells of its candidate, or a cell past its
+    /// river's floodplain where that reaches farther: a great river's floodplain is kilometres wide (#11426).
+    /// </summary>
     private const int StandSearchCells = 8;
     private const double DryMetres = 1;
 
-    /// <summary>The farthest a settlement is chosen from its candidate on the water (m): the stand search's corner.</summary>
-    internal static readonly double StandReachMetres = StandSearchCells * MapDrainage.Spacing * Math.Sqrt(2);
+    /// <summary>How many lattice cells a settlement on a reach is looked for about its candidate.</summary>
+    internal static int StandCells(WaterNetwork network, int reach) => Math.Max(StandSearchCells, network.FloodplainCells(network.Reaches[reach]) + 1);
+
+    /// <summary>The farthest a settlement on a reach is chosen from its candidate on the water (m): the stand search's corner.</summary>
+    internal static double StandReachMetres(WaterNetwork network, int reach) => StandCells(network, reach) * MapDrainage.Spacing * Math.Sqrt(2);
 
     /// <summary>How far past the river's half width its bank is taken to begin (m).</summary>
     private const double BankMarginMetres = 2;
@@ -307,7 +313,9 @@ internal static class Settlements
         }
 
         // The port: a calm, playable river mouth, scored on its river's flow, its shelter from the open
-        // sea and the flat land about it for a city (#9875 review).
+        // sea and the flat land about it for a city (#9875 review); the great river's mouth first where it is one (#11426).
+        int trunkMouth = GreatRiverCourse.For(design, continent.Configuration.Contract.GeographyNoiseSeed) is GreatRiverCourse river
+            && GreatRiverTrunk.MouthOf(network, river, radius) is Reach trunk ? trunk.Id : -1;
         List<(Reach Reach, double Shelter, double Flat, double Score)> harbours = [.. network.Mouths
             .Where(reach => reach.Class >= Navigability.Canoe && Playable(grid.X(Shore(reach)), grid.Z(Shore(reach)))
                 && Temperature(Shore(reach)) is >= CalmCoolest and <= CalmWarmest)
@@ -316,7 +324,7 @@ internal static class Settlements
                 double shelter = 1 - Exposure(reach.SeaNode), flat = Flatness(Shore(reach));
                 return (reach, shelter, flat, reach.Flow * (1 + (ShelterWeight * shelter)) * (FlatFloor + ((1 - FlatFloor) * flat)));
             })
-            .OrderByDescending(h => h.Item4).ThenBy(h => h.reach.Id)];
+            .OrderByDescending(h => h.reach.Id == trunkMouth).ThenByDescending(h => h.Item4).ThenBy(h => h.reach.Id)];
         if (harbours.Count == 0)
             harbours = [.. network.Mouths.Where(reach => Playable(grid.X(Shore(reach)), grid.Z(Shore(reach))))
                 .OrderByDescending(reach => reach.Flow).Select(reach => (reach, 0.0, 0.0, reach.Flow))];
@@ -337,7 +345,7 @@ internal static class Settlements
         Reach? port = null;
         foreach ((Reach reach, double shelter, double flat, double score) in harbours)
         {
-            if (Stand(grid, Shore(reach), Usable) is not int site) continue;
+            if (Stand(grid, Shore(reach), Usable, StandCells(network, reach.Id)) is not int site) continue;
             Settlement chosenPort = new(Pick(PortNames, seed, 0), SettlementKind.Port, grid.X(site), grid.Z(site), reach.Id, SettlementReason.Mouth, score,
                 shelter, flat, reach.Flow >= largestFlow);
             if (!Seatable(chosenPort)) continue;
@@ -378,7 +386,7 @@ internal static class Settlements
             .OrderByDescending(c => network.MouthOf(c.Reach) == port.Id).ThenByDescending(c => c.Score).ThenBy(c => c.Node))
         {
             if (chosen.Count >= TownCount + 1) break;
-            if (Temperature(node) < TownCoolest || Stand(grid, node, Usable) is not int site) continue;
+            if (Temperature(node) < TownCoolest || Stand(grid, node, Usable, StandCells(network, reach)) is not int site) continue;
             Settlement town = new(Pick(TownNames, seed, named + 1), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score);
             if (!Seatable(town)) continue;
             named++;
@@ -388,13 +396,13 @@ internal static class Settlements
         return chosen;
     }
 
-    /// <summary>The nearest lattice node to a candidate (within a few cells) where a settlement may stand, or null if none is near.</summary>
-    internal static int? Stand(MapGrid grid, int node, Func<int, bool> usable)
+    /// <summary>The nearest lattice node to a candidate (within <paramref name="cells"/>) where a settlement may stand, or null if none is near.</summary>
+    internal static int? Stand(MapGrid grid, int node, Func<int, bool> usable, int cells = StandSearchCells)
     {
         int cx = node % grid.Side, cz = node / grid.Side, best = -1;
         int bestDistance = int.MaxValue;
-        for (int dz = -StandSearchCells; dz <= StandSearchCells; dz++)
-        for (int dx = -StandSearchCells; dx <= StandSearchCells; dx++)
+        for (int dz = -cells; dz <= cells; dz++)
+        for (int dx = -cells; dx <= cells; dx++)
         {
             int x = cx + dx, z = cz + dz, distance = (dx * dx) + (dz * dz);
             if (x < 0 || z < 0 || x > grid.Segments || z > grid.Segments || distance >= bestDistance) continue;

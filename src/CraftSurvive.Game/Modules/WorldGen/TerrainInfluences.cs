@@ -159,6 +159,19 @@ internal static class TerrainInfluences
                 [S("Kind", site.Kind), S("At", $"{N(site.At[0])}, {N(site.At[1])}")]));
         }
 
+        if (design.GreatRiver is DesignGreatRiver river)
+        {
+            all.Add(new("great-river", Water, river.Name, "The great central river (#11426, Patch 2026-12-06): one trunk river draining much of the interior to an estuary. A broad basin about its course takes a share of the plain's uplift and a flat valley floor along it nearly all, on softer rock, so erosion gathers the tributaries from either side into one river on a wide, gentle floodplain where no canyon cuts; at its mouth the sea runs inland as an estuary. The seed moves its waypoints, its wander and the width of each side's catchment.",
+                [.. river.Courses.Select((course, c) => S($"Course {c + 1}", string.Join(" → ", course.Select(point => $"{N(point[0])}, {N(point[1])} (±{N(point[2])})")))),
+                 S("Basin", $"half-width {N(river.BasinHalfWidth)} ±{Pct(river.BasinVary)} a side, lift {N(river.BasinLift)}, drawn {Pct(river.BasinDraw)} down toward the floor"),
+                 S("Floor", $"half-width {N(river.FloorHalfWidth)}, lift {N(river.FloorLift)}, climbing at {Pct(river.FloorRise)} of the land's rise inland, rock {N(river.SoftRock)} softer, the trunk at most {M(river.FloodplainDepth)} below it"),
+                 S("Wander", $"{N(river.Wander)} over {N(river.WanderWavelength)}"),
+                 S("Estuary", $"half-width {N(river.EstuaryHalfWidth)}, {N(river.EstuaryLength)} inland, ±{Pct(river.EstuaryVary)}"),
+                 S("Clearance", $"{N(river.Clearance)} off ranges and peaks")],
+                p => GreatRiverCourse.For(design, p.Map.Configuration.Contract.GeographyNoiseSeed)?.Weight(p.U, p.V) ?? 0,
+                s => s with { Design = s.Design! with { GreatRiver = null } }));
+        }
+
         all.Add(new("belt-hardness", RockGroup, "Harder rock in the ranges", "The rock is harder toward a range's crest and across rugged areas, so they stand taller and sharper under erosion.",
             [S("Belt hardness", N(design.BeltHardness))],
             p => Math.Max(design.Crest(p.U, p.V) / Math.Max(1, design.HighestAsked), design.Ruggedness(p.U, p.V)),

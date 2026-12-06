@@ -76,11 +76,18 @@ internal sealed class MapDrainage
         if (valleys.Incision > 0)
         {
             double[] landRelief = ValleyRules.Relief(Grid, surface, (int)Math.Round(ValleyRules.ReliefReachMetres / Grid.Spacing));
+            // The great river's floor (#11426) is its floodplain: the trunk runs across it, no deeper than a bank below.
+            GreatRiverCourse? river = continent.RegionFrame is null && continent.Scale.Continental
+                ? GreatRiverCourse.For(design ?? ContinentDesign.For(continent.Configuration.Size), continent.Configuration.Contract.GeographyNoiseSeed)
+                : null;
             sideSlope = new double[count];
             for (int i = 0; i < count; i++)
             {
                 sideSlope[i] = ValleyRules.SideSlope(incision[i]) * ValleyRules.DrainageSideShare;
-                incision[i] = Math.Max(incision[i], ValleyRules.AllowedDepth(landRelief[i], eroded.Discharge[i] * cellKm2, valleys.Incision));
+                double allowed = ValleyRules.AllowedDepth(landRelief[i], eroded.Discharge[i] * cellKm2, valleys.Incision);
+                if (river?.FloorWeight(grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius) is double floor and > 0)
+                    allowed += (Math.Min(allowed, river.River.FloodplainDepth) - allowed) * floor;
+                incision[i] = Math.Max(incision[i], allowed);
             }
         }
 

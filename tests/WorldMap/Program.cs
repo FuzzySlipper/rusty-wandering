@@ -126,6 +126,7 @@ try
         Check.Section("the continent's bounds", () => FrontierChecks.Continent(continent.Map));
         Check.Section("the horizon's heightfield ground", () => HorizonGroundChecks.Run(continent.Map));
         Check.Section("the water network and its settlements", () => NetworkChecks.Run(continent.Map));
+        Check.Section("the great river's trunk (#11426)", () => GreatRiverChecks.Continent(continent.Map));
         Check.Section("lakes", () => LakeChecks.Run(continent.Map));
         Check.Section("small rivers in the land", () => RiverSeatChecks.Run(continent.Map));
         TerrainRecipe continentRecipe = continent.Map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent.Map);
@@ -167,6 +168,8 @@ Check.Section("continent design", RecipeChecks.DesignsDrawTheContinent);
 Check.Section("continent design topology", RecipeChecks.DesignTopologyIsEnforced);
 Check.Section("continent design frontier", FrontierChecks.DesignsKeepTheirWayOpen);
 Check.Section("rock model and influence rules", InfluenceChecks.Rules);
+Check.Section("the great river's course (#11426)", GreatRiverChecks.Rules);
+Check.Section("the great river's trunk on the golden seed (#11426)", GreatRiverChecks.Golden);
 Check.Section("design areas' rock and dryness on a continent", InfluenceChecks.Continent);
 Check.Section("the range network and its peaks", PeakChecks.Design);
 Check.Section("ancient tower peaks on the golden continent", PeakChecks.Continent);
@@ -207,7 +210,7 @@ return Check.Finish("WorldMap");
 partial class Program
 {
     /// <summary>Region tile (0, 0) of the <see cref="ContinentSeed"/> continent (geography version 17, #11184); only geography changes update it.</summary>
-    private const ulong RegionTileGolden = 0xbb5e95c10af5a55aUL;
+    private const ulong RegionTileGolden = 0xf7274351182b343dUL;
     /// <summary>
     /// A tile builds in about 1.5 s in Release on an idle machine; this wall-clock bound leaves room for a
     /// heavily shared runner (5.6 s was seen at a load average of 40) while still catching a regression.
@@ -477,5 +480,5 @@ partial class Program
 
     private const ulong ContinentSeed = 12345;
     /// <summary>Map fingerprint of the 390 km continent for <see cref="ContinentSeed"/> (geography version 17, #11184); only geography changes update it.</summary>
-    private const ulong ContinentGolden = 0xabcf4d463ec234b5UL;
+    private const ulong ContinentGolden = 0xf11ab4177ac797c8UL;
 }

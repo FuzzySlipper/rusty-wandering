@@ -196,6 +196,7 @@ internal static class MapSimulation
         int[] line = new int[grid.Count];
         double[] asked = new double[grid.Count];
         bool[] lowland = new bool[grid.Count];
+        GreatRiverCourse? river = GreatRiverCourse.For(design, seed);
         for (int i = 0; i < grid.Count; i++)
         {
             double u = grid.X(i) / grid.Radius, v = grid.Z(i) / grid.Radius;
@@ -213,7 +214,8 @@ internal static class MapSimulation
             }
 
             // The lowland the scale is measured on is land no belt, peak or area shapes, so changing one region never rescales the rest.
-            lowland[i] = !inBelt && design.Peaks.All(peak => peak.Profile(u, v) <= 0) && design.Areas.All(area => area.Weight(u, v) < AreaEdge);
+            lowland[i] = !inBelt && design.Peaks.All(peak => peak.Profile(u, v) <= 0) && design.Areas.All(area => area.Weight(u, v) < AreaEdge)
+                && (river is null || river.Weight(u, v) < AreaEdge);
         }
 
         // Each area with a height is measured over its core.

@@ -38,6 +38,7 @@ internal sealed partial class MapRelief
         // Shares are of the design's own highest crest, so a gain above 1 lifts a belt beyond it.
         double highest = Math.Max(1, design.HighestAsked);
         double band = design.CoastBand / 2;
+        GreatRiverCourse? river = GreatRiverCourse.For(design, seed);
         MapRelief relief = new(grid);
         for (int i = 0; i < grid.Count; i++)
         {
@@ -55,8 +56,11 @@ internal sealed partial class MapRelief
             double share = design.Crest(u, v, gains, passGains, peakGains: peakGains) / highest;
             double upland = r.UplandUplift * (0.5 + 0.5 * MapNoise.Fbm(seed ^ UplandSalt, wx / uplandWavelength, wz / uplandWavelength, 3, r.FractalPersistence));
             double areas = design.AreaUplift(u, v, areaGains, highest, ridges);
-            relief.Uplift[i] = Math.Max(0, ((r.PlainUplift + upland) * (1 + design.AreaLift(u, v))) + (r.BeltUplift * Math.Max(belts, areas)));
+            // The great river's basin and floor (#11426) take the plain's uplift, never more than all of it.
+            double plain = Math.Max(0, 1 + design.AreaLift(u, v) + (river?.Lift(u, v) ?? 0));
+            relief.Uplift[i] = Math.Max(0, ((r.PlainUplift + upland) * plain) + (r.BeltUplift * Math.Max(belts, areas)));
             relief.Hardness[i] = Lithology.DesignedHardness(relief.Hardness[i], design, share, u, v);
+            if (river is not null) relief.Hardness[i] = Math.Max(0, relief.Hardness[i] - (river.River.SoftRock * river.FloorWeight(u, v)));
         }
 
         // The land must meet the mainland only through the neck (R9815-1): a stray bridge is drowned, a world that cannot be repaired refused.
@@ -79,6 +83,14 @@ internal sealed partial class MapRelief
             relief.Uplift[i] *= ramp;
             relief.Height[i] += relief.Uplift[i] * r.InitialRelief + 1;
             relief.Height[i] += r.InlandRise * shore[i] / (1000 * l);
+
+            // The great river's floor (#11426) is laid low and falling all the way to its mouth, so its head drains along it, and
+            // its basin is drawn down toward the floor's level, so the country about it tilts to the trunk from the start.
+            if (river is null) continue;
+            (double floor, double basin, double fromMouth) = river.Laid(grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius);
+            double laid = 1 + (river.River.FloorRise * r.InlandRise * fromMouth * grid.Radius / (1000 * l));
+            double toward = Math.Max(floor, river.River.BasinDraw * basin);
+            if (toward > 0) relief.Height[i] += (Math.Min(relief.Height[i], laid) - relief.Height[i]) * toward;
         }
 
         return relief;
@@ -133,6 +145,8 @@ internal sealed partial class MapRelief
     {
         if (design.FixedAt(u, v) is bool forced) return forced;
         double distance = design.LandDistance(u, v);
+        // The great river's estuary (#11426): the sea runs inland up its mouth.
+        if (GreatRiverCourse.For(design, seed) is GreatRiverCourse river && river.InEstuary(u, v, distance)) return false;
         if (distance >= band) return true;
         if (distance <= -band) return false;
         double fx = u / design.CoastWavelength, fz = v / design.CoastWavelength;

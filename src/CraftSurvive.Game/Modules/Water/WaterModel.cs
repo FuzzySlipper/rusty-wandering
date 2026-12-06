@@ -93,13 +93,24 @@ internal sealed class WaterModel(TerrainRecipe recipe)
             (double currentX, double currentZ) = (geography.RiverFlowX * speed, geography.RiverFlowZ * speed);
             // A dry reach leaves its bed bare: the stage takes the water down to the ground; ice stills the current.
             if (reach is ReachStage now)
-                return new(surface, ground, now.Ice ? 0 : currentX, now.Ice ? 0 : currentZ, body, now.Dry ? ground - surface : now.Stage, now.Ice && !now.Dry, id);
+                return new(surface, ground, now.Ice ? 0 : currentX, now.Ice ? 0 : currentZ, body, now.Dry ? DownTo(surface, ground) : now.Stage, now.Ice && !now.Dry, id);
             return new(surface, ground, currentX, currentZ, body, 0, false, id);
         }
 
         if (lake is not null && Stages is IWaterStage stages)
             return new(surface, ground, 0, 0, body, 0, stages.LakeIce(lake), id);
         return new(surface, ground, 0, 0, body, 0, false, id);
+    }
+
+    /// <summary>
+    /// The stage that takes a surface down to the ground: their difference, nudged down where rounding would leave the top a
+    /// hair over the ground, so a dry reach is not wet by a rounding error.
+    /// </summary>
+    private static double DownTo(double surface, double ground)
+    {
+        double stage = ground - surface;
+        while (surface + stage > ground) stage = Math.BitDecrement(stage);
+        return stage;
     }
 
     /// <summary>The open sea's fetch (metres): long enough that its waves are as high as the wind can raise.</summary>

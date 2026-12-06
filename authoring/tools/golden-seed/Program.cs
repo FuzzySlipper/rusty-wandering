@@ -28,6 +28,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- karst-surface [--every N] [--workers N] [--system ID] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N] [--tiles X:Z,X:Z]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- deep-drains [--systems [--every N] [--workers N]] [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- great-river [--seed N] [--picture FILE.ppm]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -47,6 +48,8 @@ using Rusty.Engine;
 // deep-drains/ into the export folder: drains.tsv, carved.tsv, resurgences.tsv and the field's rasters; it checks the plan's
 // invariants against the game's, reports the towers' underways, and with --systems builds every system (minutes) to measure
 // the floors the plan estimates and check that no joined system keeps a spring of its own (see DeepDrainCensus.cs).
+// great-river measures the great river's trunk (#11426) on the walked drainage: the course the seed drew, the trunk's length,
+// catchment share, mouth discharge, floodplain width and tributaries (see GreatRiverCensus.cs).
 
 const int RasterRows = 256;
 // Region tiles kept built while exporting (#11126; about 30 MB each): the tiles are made a row at a time, each reaching into its
@@ -304,6 +307,15 @@ if (command == "karst-streams")
     JsonObject karstConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
     TerrainConfiguration karstConfiguration = new(karstConfig["seed"]!.GetValue<ulong>(), karstConfig["size"]!.GetValue<int>());
     return KarstStreamCensus.Run(WorldMapGenerator.Generate(karstConfiguration), Console.WriteLine);
+}
+
+if (command == "great-river")
+{
+    // The great river's trunk on the walked drainage (#11426): length, catchment share, discharge, floodplain and tributaries.
+    JsonObject riverConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    ulong riverSeed = options.TryGetValue("seed", out string? riverSeedText) ? ulong.Parse(riverSeedText, CultureInfo.InvariantCulture) : riverConfig["seed"]!.GetValue<ulong>();
+    TerrainConfiguration riverConfiguration = new(riverSeed, riverConfig["size"]!.GetValue<int>());
+    return GreatRiverCensus.Run(WorldMapGenerator.Generate(riverConfiguration), Console.WriteLine, options.GetValueOrDefault("picture"));
 }
 
 if (command == "ruin-gates")

@@ -115,7 +115,7 @@ internal static class NetworkChecks
             double toCentre = Math.Sqrt(Math.Pow(nearest.X - frontX, 2) + Math.Pow(nearest.Z - frontZ, 2));
             // A measured town stands on the drawn shore, which may lie well off the reach's centre line; Shores checks it there.
             seated &= ground.X == seat.X && ground.Z == seat.Z && Math.Abs(Math.Sqrt((ground.FacingX * ground.FacingX) + (ground.FacingZ * ground.FacingZ)) - 1) < 1e-9
-                && fromSite <= Settlements.StandReachMetres + MapDrainage.Spacing + nearest.HalfWidth && (seat.ShoreMeasured || toCentre <= nearest.HalfWidth + EstimatedSeatMetres)
+                && fromSite <= Settlements.StandReachMetres(network, seat.Reach) + MapDrainage.Spacing + nearest.HalfWidth && (seat.ShoreMeasured || toCentre <= nearest.HalfWidth + EstimatedSeatMetres)
                 && ground.Height >= GenerationConstants.WaterLevel + TownGround.QuayMetres - 1e-9;
         }
 

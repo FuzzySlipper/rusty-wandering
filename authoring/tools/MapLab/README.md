@@ -33,6 +33,11 @@ dotnet run --project authoring/tools/MapLab -c Release -- --seed 4242 --size 551
   summits, `{ "Name": "The knot", "At": [0.26, 0.47], "Height": 4300, "Radius": 0.045 }`, with a `Flank` (1 a smooth
   hill, more a cone rising from broad skirts) and a `Ruggedness`; `"Kind": "AncientTower"` marks an ancient tower peak,
   whose crown `AncientTowers` finds for the tower interiors (#11254). Each peak is calibrated by its summit.
+  `GreatRiver` (#11426) asks for one trunk river: `Courses`, each a list of `[x, z, wander]` waypoints from head to mouth
+  (the seed draws a course and moves each waypoint within its wander, clear of ranges and peaks; the mouth slides along the
+  coast), the basin about it (`BasinHalfWidth`, `BasinLift`, `BasinDraw`, `BasinVary`), its flat valley floor (`FloorHalfWidth`,
+  `FloorLift`, `FloorRise`, `SoftRock`, `FloodplainDepth`), its `Wander` and its estuary (`EstuaryHalfWidth`, `EstuaryLength`).
+  `golden-seed great-river [--seed N] [--picture FILE.ppm]` measures the trunk on the walked drainage.
   Belts and height areas are calibrated by their higher ground (90th percentile), passes to the
   saddle their depth asks for. The lowland's scale is measured outside every belt
   and area, so editing one region does not rescale the rest.

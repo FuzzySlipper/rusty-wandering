@@ -11,7 +11,7 @@ internal enum CanyonCondition : byte
     Dry = 2,
     /// <summary>High: well above the river's base level.</summary>
     High = 4,
-    /// <summary>Inside canyon country the design marks, or no design marks any.</summary>
+    /// <summary>Inside canyon country the design marks, or no design marks any; never on the great river's floodplain (#11426).</summary>
     Country = 8,
     All = Layered | Dry | High | Country,
 }
@@ -63,6 +63,9 @@ internal static class CanyonRule
     internal const double TaperMetres = 600;
     /// <summary>Canyon country starts where the design's mark weighs this much.</summary>
     internal const double CountryWeight = 0.3;
+
+    /// <summary>The great river's valley floor weighs at least this on its floodplain, which no canyon cuts (#11426).</summary>
+    internal const double FloodplainWeight = 0.5;
     /// <summary>The land about a river, for its depth limit: the highest smooth ground this far either side.</summary>
     internal const double PlateauProbeMetres = 1500;
     private const int PlateauProbes = 8;
@@ -85,7 +88,10 @@ internal static class CanyonRule
         MapSample broad = continent.Broad(x, z);
         if (broad.Moisture <= DryMoisture && !WorldMap.Frozen(broad)) met |= CanyonCondition.Dry;
         if (heightAboveBase >= LeastHeightAboveBase) met |= CanyonCondition.High;
-        if (!MarksCountry(design) || design!.LandformAt(x / continent.Radius, z / continent.Radius, DesignLandform.CanyonCountry) >= CountryWeight)
+        // The great river's floodplain is never canyon country (#11426).
+        bool floodplain = GreatRiverCourse.For(design, continent.Configuration.Contract.GeographyNoiseSeed) is GreatRiverCourse river
+            && river.FloorWeight(x / continent.Radius, z / continent.Radius) >= FloodplainWeight;
+        if (!floodplain && (!MarksCountry(design) || design!.LandformAt(x / continent.Radius, z / continent.Radius, DesignLandform.CanyonCountry) >= CountryWeight))
             met |= CanyonCondition.Country;
         return met;
     }

@@ -105,10 +105,13 @@ internal static class MapLakes
             valleys++;
         }
 
-        // Closed basins: dry country far from the sea, between rivers rather than on one.
+        // Closed basins: dry country far from the sea, between rivers rather than on one, and never in the great river's basin,
+        // whose country drains to it (#11426).
+        GreatRiverCourse? river = GreatRiverCourse.For(design, seed);
         IEnumerable<int> dry = Enumerable.Range(0, grid.Count)
             .Where(i => !sea[i] && rain[i] <= recipe.ClosedRain && fromSea[i] * grid.Spacing >= recipe.SeaDistance
-                && flow.Discharge[i] * cellKm2 <= recipe.ClosedCatchment)
+                && flow.Discharge[i] * cellKm2 <= recipe.ClosedCatchment
+                && (river is null || river.BasinWeight(grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius) < GreatRiverCourse.ClosedBasinWeight))
             .OrderBy(i => rain[i]).ThenByDescending(i => fromSea[i]).ThenBy(i => i);
         int basins = 0;
         foreach (int centre in dry)
@@ -323,7 +326,7 @@ internal static class MapLakes
 
         if (rim == double.MaxValue) return;
         foreach ((int node, double r) in inside)
-            height[node] = Math.Min(height[node], rim - 1 - (depth * (1 - (r * r))));
+            height[node] = Math.Max(GenerationConstants.MinimumTerrainHeight, Math.Min(height[node], rim - 1 - (depth * (1 - (r * r)))));
     }
 
     /// <summary>
@@ -345,7 +348,7 @@ internal static class MapLakes
                 int i = (z * grid.Side) + x;
                 double across = Math.Sqrt((dx * dx) + (dz * dz)) * grid.Spacing / recipe.ValleyHalfWidth;
                 if (sea[i] || across >= 1 || height[i] > level + recipe.ValleyRise) continue;
-                height[i] = Math.Min(height[i], level - 1 - (recipe.ValleyDepth * along * (1 - (across * across))));
+                height[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, Math.Min(height[i], level - 1 - (recipe.ValleyDepth * along * (1 - (across * across)))));
             }
         }
     }

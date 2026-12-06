@@ -141,6 +141,32 @@
     { "Name": "The spine's eastern tableland, south", "At": [0.48, 0.15], "Radius": 0.09, "Height": 1600, "Ruggedness": 0.05, "Rock": "Sandstone", "Dryness": 0.3, "Landform": "Plateau" },
     { "Name": "The tableland above the southern gorge", "At": [0.20, 0.30], "Radius": 0.09, "Height": 1600, "Ruggedness": 0.05, "Rock": "Sandstone", "Dryness": 0.3, "Landform": "Plateau" }
   ],
+  // The great central river (#11426, Patch 2026-12-06): one trunk from the north interior to an estuary on the calm
+  // west or south-west coast, where the start's port belongs. The seed draws one of the courses: south past the plateau
+  // tower's east side and west across the western lowland; the same, then south-west between the western forests' tower
+  // and the coast; or west through the gap between the plateau tower and the northern chain's tail. Each waypoint is
+  // [x, z, wander]: the seed moves it that far, clear of the ranges and peaks; the mouth slides along the coast. The basin
+  // and floor lifts lower the plain's uplift about the course, so erosion makes the trunk.
+  "GreatRiver": {
+    "Name": "The great river",
+    "Courses": [
+      [ [0.12, -0.45, 0.08], [0.14, -0.10, 0.06], [0.05, 0.14, 0.05], [-0.35, 0.18, 0.12], [-0.82, 0.24, 0.16] ],
+      [ [0.12, -0.45, 0.08], [0.15, -0.08, 0.06], [0.02, 0.19, 0.04], [-0.33, 0.30, 0.06], [-0.55, 0.44, 0.05], [-0.70, 0.58, 0.10] ],
+      [ [0.10, -0.42, 0.08], [0.13, -0.16, 0.05], [0.05, 0.08, 0.02], [-0.12, 0.05, 0.02], [-0.45, 0.02, 0.08], [-0.84, 0.00, 0.10] ]
+    ],
+    "BasinHalfWidth": 0.18,
+    "BasinLift": -0.6,
+    "BasinDraw": 0.7,
+    "BasinVary": 0.25,
+    "FloorHalfWidth": 0.02,
+    "FloorLift": -0.6,
+    "SoftRock": 0.3,
+    "Wander": 0.025,
+    "WanderWavelength": 0.25,
+    "EstuaryHalfWidth": 0.012,
+    "EstuaryLength": 0.05,
+    "EstuaryVary": 0.4
+  },
   "Sites": [
     // The towns follow the rivers up from the start's sea port (#9875, Settlements); the neck keeps only its hold.
     { "Name": "Gatehold", "Kind": "Hold", "At": [0.32, -0.66] }
