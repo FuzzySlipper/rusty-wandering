@@ -83,7 +83,7 @@ internal static class NetworkChecks
         ContinentDesign design = ContinentDesign.For(continent.Configuration.Size)!;
         Settlement[] ports = [.. settlements.Where(s => s.Kind == SettlementKind.Port)], towns = [.. settlements.Where(s => s.Kind == SettlementKind.Town)];
         Check.That(ports.Length == 1 && network.Reaches[ports[0].Reach].Mouth && network.Reaches[ports[0].Reach].SeaNode >= 0, "one sea port stands at a river's mouth on the open sea");
-        Check.That(towns.Length == Settlements.TownCount, $"the continent has its {Settlements.TownCount} river towns ({towns.Length})");
+        Check.That(towns.Length == Settlements.TownCountFor(design), $"the continent has its {Settlements.TownCountFor(design)} river towns ({towns.Length})");
         double radius = continent.Radius;
         Check.That(settlements.All(s => !design.InNeck(s.X / radius, s.Z / radius) && !design.BeyondFrontier(s.X / radius, s.Z / radius)
             && design.LandAt(s.X / radius, s.Z / radius) is not { Forbidden: true }), "every settlement stands on the playable peninsula, out of the neck");
@@ -95,10 +95,10 @@ internal static class NetworkChecks
         bool spaced = true;
         for (int a = 0; a < chosen.Count; a++)
             for (int b = a + 1; b < chosen.Count; b++)
-                spaced &= Math.Sqrt(Math.Pow(chosen[a].X - chosen[b].X, 2) + Math.Pow(chosen[a].Z - chosen[b].Z, 2)) >= Settlements.SpacingMetres;
+                spaced &= Math.Sqrt(Math.Pow(chosen[a].X - chosen[b].X, 2) + Math.Pow(chosen[a].Z - chosen[b].Z, 2)) >= Settlements.SpacingFor(design);
         foreach (PlacedSite hold in FrontierBound.For(continent)!.Sites.Where(site => site.Kind == nameof(SettlementKind.Hold)))
-            spaced &= chosen.Where(t => t.Kind == SettlementKind.Town).All(t => Math.Sqrt(Math.Pow(t.X - hold.X, 2) + Math.Pow(t.Z - hold.Z, 2)) >= Settlements.SpacingMetres);
-        Check.That(spaced, $"settlements, and the hold, are chosen at least {Settlements.SpacingMetres / 1000:F0} km apart");
+            spaced &= chosen.Where(t => t.Kind == SettlementKind.Town).All(t => Math.Sqrt(Math.Pow(t.X - hold.X, 2) + Math.Pow(t.Z - hold.Z, 2)) >= Settlements.SpacingFor(design));
+        Check.That(spaced, $"settlements, and the hold, are chosen at least {Settlements.SpacingFor(design) / 1000:F0} km apart");
         Check.That(settlements.Select(s => s.Name).Distinct().Count() == settlements.Count, "every settlement has its own name");
         Check.That(Settlements.Choose(continent, design, drainage).SequenceEqual(chosen), "settlements are chosen the same way every time");
         Check.That(settlements.Select(s => s with { X = 0, Z = 0, Ground = default, ShoreMeasured = false }).SequenceEqual(chosen.Select(s => s with { X = 0, Z = 0, Ground = default })),

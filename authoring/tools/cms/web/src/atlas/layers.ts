@@ -10,11 +10,13 @@ export interface ContinentRaster {
   moisture: Float32Array;
   rock: Float32Array;
   solubility?: Float32Array;
+  /** The settlement field for a village (#11425), 0 to 1; absent in an older export. */
+  settled?: Float32Array;
   biome: Uint8Array;
   water: Uint8Array;
 }
 
-export type BaseMode = 'relief' | 'elevation' | 'biome' | 'temperature' | 'moisture' | 'rock' | 'water' | 'solubility';
+export type BaseMode = 'relief' | 'elevation' | 'biome' | 'temperature' | 'moisture' | 'rock' | 'water' | 'solubility' | 'settled';
 
 export const BASE_MODES: Array<{ id: BaseMode; label: string; about: string }> = [
   { id: 'relief', label: 'Relief', about: 'Biome colours greyed toward stone where rock is exposed, sea and fresh water, under a north-west hillshade.' },
@@ -25,6 +27,11 @@ export const BASE_MODES: Array<{ id: BaseMode; label: string; about: string }> =
   { id: 'rock', label: 'Exposed rock', about: 'How much rock the ground exposes, 0 to 1.' },
   { id: 'water', label: 'Water', about: 'Sea, lake and river pixels as the map samples them.' },
   { id: 'solubility', label: 'Karst solubility (plan)', about: 'Plan-only limestone/carbonate solubility field (#11209), 0 to 1.' },
+  {
+    id: 'settled',
+    label: 'Settlement field',
+    about: 'Where people are (#11425): the design\'s area density times how fit the land is to live on times the clumping, for a village, 0 to 1, over the relief.',
+  },
 ];
 
 const FALLBACK_BIOME = '#6f6a62';
@@ -68,6 +75,7 @@ export const RAMPS = {
   moisture: ramp(['#c9a66b', '#d9d59c', '#6fae7a', '#2c7f8a', '#1d3f6e']),
   rock: ramp(['#2b332c', '#6f6a62', '#d8d2c4']),
   solubility: ramp(['#1d2420', '#314f4e', '#49a89a', '#f2cf66', '#ff825c']),
+  settled: ramp(['#2b2f2a', '#5d6b3a', '#a8b84a', '#f2d36b', '#ff8a5c']),
 };
 
 export async function loadContinent(manifest: GoldenManifest, mediaBase: string): Promise<ContinentRaster> {
@@ -81,7 +89,7 @@ export async function loadContinent(manifest: GoldenManifest, mediaBase: string)
       return null;
     }
   };
-  const [elevation, temperature, moisture, rock, biome, water, solubilityBuf] = await Promise.all([
+  const [elevation, temperature, moisture, rock, biome, water, solubilityBuf, settledBuf] = await Promise.all([
     read('elevation.f32'),
     read('temperature.f32'),
     read('moisture.f32'),
@@ -89,8 +97,10 @@ export async function loadContinent(manifest: GoldenManifest, mediaBase: string)
     read('biome.u8'),
     read('water.u8'),
     readOptional('underground/solubility.f32'),
+    readOptional('continent/settled.f32'),
   ]);
   const solubility = solubilityBuf && solubilityBuf.byteLength === pixels * pixels * 4 ? new Float32Array(solubilityBuf) : undefined;
+  const settled = settledBuf && settledBuf.byteLength === pixels * pixels * 4 ? new Float32Array(settledBuf) : undefined;
   return {
     pixels,
     radius: manifest.world.radius,
@@ -100,6 +110,7 @@ export async function loadContinent(manifest: GoldenManifest, mediaBase: string)
     moisture: new Float32Array(moisture),
     rock: new Float32Array(rock),
     solubility,
+    settled,
     biome: new Uint8Array(biome),
     water: new Uint8Array(water),
   };
@@ -185,6 +196,17 @@ export function paintContinent(raster: ContinentRaster, world: GoldenWorld, mode
         case 'water':
           colour = water === 1 ? sea : water === 2 ? lake : water === 3 ? [120, 200, 230] : [43, 51, 44];
           break;
+        case 'settled': {
+          // The field over a grey hillshade, so the pockets read against the land.
+          if (water !== 0) colour = water === 1 ? [20, 32, 36] : [40, 70, 90];
+          else {
+            const light = shade(raster.elevation, pixels, x, y, raster.metresPerPixel, RELIEF_EXAGGERATION);
+            const field = raster.settled ? raster.settled[i] : 0;
+            const base = field > 0 ? RAMPS.settled(field) : ([70, 70, 66] as [number, number, number]);
+            colour = [base[0] * light, base[1] * light, base[2] * light];
+          }
+          break;
+        }
         case 'solubility': {
           const val = raster.solubility ? raster.solubility[i] : 0;
           colour = water === 1 ? [20, 32, 36] : RAMPS.solubility(val);
@@ -221,6 +243,11 @@ export function paintContinent(raster: ContinentRaster, world: GoldenWorld, mode
       break;
     case 'elevation':
       legend = { kind: 'ramp', stops: ['#3f6b3c', '#8a9a55', '#c9b77a', '#9c7b5b', '#e8e4dc'], low: `${world.waterLevel} m`, high: `${Math.round(highest)} m` };
+      break;
+    case 'settled':
+      legend = raster.settled
+        ? { kind: 'ramp', stops: ['#2b2f2a', '#5d6b3a', '#a8b84a', '#f2d36b', '#ff825c'], low: '0 (wild)', high: '1 (densest)' }
+        : { kind: 'swatches', items: [{ label: 'No settlement field in this export: rerun golden-seed', colour: '#464642' }] };
       break;
     case 'solubility':
       legend = { kind: 'ramp', stops: ['#1d2420', '#314f4e', '#49a89a', '#f2cf66', '#ff825c'], low: '0.00 (insoluble)', high: '1.00 (karst belt)' };

@@ -19,7 +19,7 @@ import type {
 /** One thing on the atlas a click can select, and how to refer to it in a design task. */
 export interface Pick {
   ref: string;
-  kind: 'town' | 'lake' | 'site' | 'reach' | 'place' | 'crossing' | 'window' | 'map-river' | 'underground' | 'census';
+  kind: 'town' | 'settlement' | 'lake' | 'site' | 'reach' | 'place' | 'crossing' | 'window' | 'map-river' | 'underground' | 'census';
   label: string;
   x: number;
   z: number;
@@ -40,6 +40,8 @@ export interface AtlasToggles {
   census: boolean;
   lakes: boolean;
   towns: boolean;
+  /** The settled land (#11425) by kind: the ports and towns beyond the walkable ones, and the map-only kinds. */
+  settled?: Record<string, boolean>;
   sites: boolean;
   windows: boolean;
   detail: boolean;
@@ -71,6 +73,18 @@ export const CAVE_Z = 2;
 const NAVIGABILITY_WIDTH = [0.6, 1.4, 2.4, 3.6];
 const NAVIGABILITY_COLOUR = ['#4f8fa0', '#6fb6c9', '#8fd3ea', '#b5ecff'];
 const TOWN_COLOUR = '#ffd166';
+/** The settled land's kinds (#11425), biggest first, with the colour and radius (px) each is drawn at. */
+export const SETTLEMENT_KINDS: Array<{ kind: string; colour: string; radius: number }> = [
+  { kind: 'Port', colour: '#ffffff', radius: 7 },
+  { kind: 'Town', colour: TOWN_COLOUR, radius: 5.5 },
+  { kind: 'Hold', colour: '#4de0e6', radius: 5 },
+  { kind: 'Village', colour: '#ff9a3c', radius: 4.5 },
+  { kind: 'Hamlet', colour: '#f2e25c', radius: 3.2 },
+  { kind: 'Farmstead', colour: '#c8ffa0', radius: 2 },
+  { kind: 'TradingPost', colour: '#ff5cf0', radius: 4.5 },
+];
+/** The smaller kinds are labelled only once a pixel is this many metres or less, so the continent view stays legible. */
+const SETTLEMENT_LABEL_METRES_PER_PIXEL: Record<string, number> = { Village: 150, Hamlet: 60, Farmstead: 20, TradingPost: 400 };
 const SELECT_COLOUR = '#ffffff';
 const DEPTH_BAND_COLOURS = ['#4de0c9', '#f2b84b', '#d96be6'];
 const LINK_KIND_COLOURS = ['#7ef0e6', '#56b4ff', '#3a6fe6', '#ff9e64'];
@@ -520,6 +534,39 @@ export function AtlasView({
         context.stroke();
       }
     }
+    if (places?.settlements && toggles.settled) {
+      // The settled land (#11425), smallest first so the bigger kinds draw over them; the walkable towns draw on top below.
+      const walkable = new Set(places.towns.map(town => town.key));
+      for (const style of [...SETTLEMENT_KINDS].reverse()) {
+        if (!toggles.settled[style.kind]) continue;
+        for (const settlement of places.settlements) {
+          if (settlement.kind !== style.kind || (toggles.towns && walkable.has(settlement.key))) continue;
+          const p = toScreen(settlement.x, settlement.z);
+          if (p.sx < -20 || p.sy < -20 || p.sx > width + 20 || p.sy > height + 20) continue;
+          context.fillStyle = style.colour;
+          context.strokeStyle = '#1b1712';
+          context.lineWidth = 1.2;
+          context.beginPath();
+          if (style.kind === 'TradingPost') {
+            context.moveTo(p.sx, p.sy - style.radius);
+            context.lineTo(p.sx + style.radius, p.sy);
+            context.lineTo(p.sx, p.sy + style.radius);
+            context.lineTo(p.sx - style.radius, p.sy);
+            context.closePath();
+          } else context.arc(p.sx, p.sy, style.radius, 0, Math.PI * 2);
+          context.fill();
+          context.stroke();
+          if (toggles.labels && c.metresPerPixel <= (SETTLEMENT_LABEL_METRES_PER_PIXEL[style.kind] ?? Infinity)) {
+            context.font = '12px system-ui, sans-serif';
+            context.strokeStyle = 'rgba(16, 20, 18, 0.85)';
+            context.lineWidth = 3;
+            context.strokeText(settlement.name, p.sx + 7, p.sy);
+            context.fillStyle = '#f2eee5';
+            context.fillText(settlement.name, p.sx + 7, p.sy);
+          }
+        }
+      }
+    }
     if (places && toggles.towns) {
       for (const town of places.towns) {
         const p = toScreen(town.x, town.z);
@@ -597,6 +644,10 @@ export function AtlasView({
     const candidates: Pick[] = [];
     if (places && toggles.towns)
       for (const town of places.towns) candidates.push({ ref: town.key, kind: 'town', label: town.name, x: town.x, z: town.z, data: town });
+    if (places?.settlements && toggles.settled)
+      for (const settlement of places.settlements)
+        if (toggles.settled[settlement.kind])
+          candidates.push({ ref: settlement.key, kind: 'settlement', label: `${settlement.kind} ${settlement.name}`, x: settlement.x, z: settlement.z, data: settlement });
     if (toggles.census && census) {
       for (const crossing of census.crossings)
         candidates.push({ ref: crossing.id, kind: 'census', label: `Crossing ${crossing.id} (${crossing.case})`, x: crossing.x, z: crossing.z, data: crossing });

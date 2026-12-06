@@ -14,7 +14,7 @@ import type {
   UndergroundSystemSummary,
   UndergroundDrains,
 } from '../types';
-import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
+import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, SETTLEMENT_KINDS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
 import { placeCellOf } from '../atlas/placeKeys';
 import { digitsFor, gridRef } from '../atlas/gridRef';
 import { BASE_MODES, loadContinent, paintContinent, paintWindow, sampleAt, type BaseMode, type ContinentRaster, type Legend } from '../atlas/layers';
@@ -32,7 +32,7 @@ const NAVIGABILITY_OPTIONS = [
   { value: 3, label: 'Great rivers' },
 ];
 /** How close a deep link flies: a place to read its surroundings, a town to see its whole window, anything else the region. */
-const FLY_ZOOM: Record<string, number> = { place: 3, crossing: 3, town: 10, reach: 60, lake: 120, site: 120, underground: 6 };
+const FLY_ZOOM: Record<string, number> = { place: 3, crossing: 3, town: 10, settlement: 10, reach: 60, lake: 120, site: 120, underground: 6 };
 
 const DEFAULT_TOGGLES: AtlasToggles = {
   drainage: 0,
@@ -41,6 +41,7 @@ const DEFAULT_TOGGLES: AtlasToggles = {
   census: true,
   lakes: true,
   towns: true,
+  settled: { Port: true, Town: true, Hold: true, Village: true, Hamlet: true, Farmstead: false, TradingPost: true },
   sites: false,
   windows: true,
   detail: true,
@@ -164,7 +165,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
   const [ugDrains, setUgDrains] = useState<UndergroundDrains | null>(null);
   const [mode, setMode] = useSessionState<BaseMode>('atlas:mode', 'relief');
   const [storedToggles, setToggles] = useSessionState<AtlasToggles>('atlas:toggles', DEFAULT_TOGGLES);
-  const toggles: AtlasToggles = { ...DEFAULT_TOGGLES, ...storedToggles, places: { ...DEFAULT_TOGGLES.places, ...storedToggles.places } };
+  const toggles: AtlasToggles = { ...DEFAULT_TOGGLES, ...storedToggles, places: { ...DEFAULT_TOGGLES.places, ...storedToggles.places }, settled: { ...DEFAULT_TOGGLES.settled, ...storedToggles.settled } };
   const [minFlow, setMinFlow] = useSessionState('atlas:minFlow', DEFAULT_MIN_FLOW);
   const [camera, setCamera] = useState<Camera | null>(null);
   const [selected, setSelected] = useState<Pick | null>(null);
@@ -366,6 +367,8 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
     }
     const town = places.towns.find(item => item.key === ref);
     if (town) return { ref, kind: 'town', label: town.name, x: town.x, z: town.z, data: town };
+    const settlement = places.settlements?.find(item => item.key === ref);
+    if (settlement) return { ref, kind: 'settlement', label: `${settlement.kind} ${settlement.name}`, x: settlement.x, z: settlement.z, data: settlement };
     if (ref.startsWith('lake:')) {
       const lake = places.lakes.find(item => item.key === ref);
       if (lake) return { ref, kind: 'lake', label: lake.name || `${lake.kind} lake ${lake.key}`, x: lake.x, z: lake.z, data: lake };
@@ -514,7 +517,26 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
           ) : null}
           <Toggle label="Lakes" value={toggles.lakes} onChange={value => setToggle('lakes', value)} />
           <h3>Settlement</h3>
-          <Toggle label="Towns" value={toggles.towns} onChange={value => setToggle('towns', value)} />
+          <Toggle label="Walkable towns" value={toggles.towns} onChange={value => setToggle('towns', value)} />
+          {places?.settlements ? (
+            <>
+              <small class="muted">The settled land by kind (#11425); the walkable towns draw over their own seats.</small>
+              {SETTLEMENT_KINDS.map(style => {
+                const count = places.settlements!.filter(item => item.kind === style.kind).length;
+                return count ? (
+                  <Toggle
+                    key={style.kind}
+                    label={`${style.kind === 'TradingPost' ? 'Trading posts' : `${style.kind}s`} (${count})`}
+                    swatch={style.colour}
+                    value={Boolean(toggles.settled?.[style.kind])}
+                    onChange={value => setToggle('settled', { ...toggles.settled, [style.kind]: value })}
+                  />
+                ) : null;
+              })}
+            </>
+          ) : (
+            <small class="muted">No settled land in this export: rerun golden-seed.</small>
+          )}
           <Toggle label="Representative sites" value={toggles.sites} onChange={value => setToggle('sites', value)} />
           <Toggle label="Labels" value={toggles.labels} onChange={value => setToggle('labels', value)} />
           <Toggle label="Grid squares" value={toggles.grid} onChange={value => setToggle('grid', value)} />

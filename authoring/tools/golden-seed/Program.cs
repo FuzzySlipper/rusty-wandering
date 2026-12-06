@@ -30,6 +30,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- relief [--step METRES] [--out DIR] [--workers N] [--tiles X:Z,X:Z]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- deep-drains [--systems [--every N] [--workers N]] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- great-river [--seed N] [--picture FILE.ppm]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- settlements [--seed N] [--picture FILE.ppm]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -55,6 +56,8 @@ using Rusty.Engine;
 // patch of the walked ground and water about it (see TownCensus.cs).
 // great-river measures the great river's trunk (#11426) on the walked drainage: the course the seed drew, the trunk's length,
 // catchment share, mouth discharge, floodplain width and tributaries (see GreatRiverCensus.cs).
+// settlements lists the settled land (#11425): every settlement kind against its design target, why each stands where it does,
+// its spacing and what it gathers about, and how the land is clustered (see SettlementCensus.cs).
 
 const int RasterRows = 256;
 // Region tiles kept built while exporting (#11126; about 30 MB each): the tiles are made a row at a time, each reaching into its
@@ -335,6 +338,15 @@ if (command == "great-river")
     return GreatRiverCensus.Run(WorldMapGenerator.Generate(riverConfiguration), Console.WriteLine, options.GetValueOrDefault("picture"));
 }
 
+if (command == "settlements")
+{
+    // The settled land (#11425): every kind against its target, its reasons, spacing and clustering.
+    JsonObject settledConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    ulong settledSeed = options.TryGetValue("seed", out string? settledSeedText) ? ulong.Parse(settledSeedText, CultureInfo.InvariantCulture) : settledConfig["seed"]!.GetValue<ulong>();
+    TerrainConfiguration settledConfiguration = new(settledSeed, settledConfig["size"]!.GetValue<int>());
+    return SettlementCensus.Run(WorldMapGenerator.Generate(settledConfiguration), Console.WriteLine, options.GetValueOrDefault("picture"));
+}
+
 if (command == "ruin-gates")
 {
     // The ruin canyons' gate points (#11286, #11287): city, depth, cover and the cave that takes each, plan only.
@@ -553,6 +565,21 @@ string pair = EnginePair(repo);
 
     for (int k = 0; k < rasterLayers.Length; k++) File.WriteAllBytes(Path.Combine(work, "continent", $"{rasterLayers[k]}.{rasterKinds[k]}"), layers[k].ToArray());
     Lap("raster");
+
+    // The settlement field (#11425) for a village, at each pixel's nearest lattice node, for the atlas's settled land base layer.
+    if (map.Scale.Continental && SettlementField.For(map, ContinentDesign.For(size), MapRegions.For(map).Drainage) is SettlementField settledField)
+    {
+        float[] settled = new float[pixels * pixels];
+        MapGrid lattice = MapRegions.For(map).Drainage.Grid;
+        double pixel = map.Radius * 2 / pixels;
+        Parallel.For(0, pixels, row =>
+        {
+            for (int column = 0; column < pixels; column++)
+                settled[(row * pixels) + column] = (float)settledField.At(lattice.Nearest(-map.Radius + ((column + 0.5) * pixel), -map.Radius + ((row + 0.5) * pixel)), SettlementKind.Village);
+        });
+        File.WriteAllBytes(Path.Combine(work, "continent", "settled.f32"), System.Runtime.InteropServices.MemoryMarshal.AsBytes(settled.AsSpan()).ToArray());
+        Lap("settlement field");
+    }
 
     File.WriteAllText(Path.Combine(work, "map-rivers.json"), Paged(export.MapRivers));
     File.WriteAllText(Path.Combine(work, "canyons.json"), Paged(export.Canyons));

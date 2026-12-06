@@ -89,6 +89,9 @@ internal sealed record ContinentDesign
     /// <summary>The great central river (#11426): one trunk draining much of the interior to an estuary; none if null.</summary>
     public DesignGreatRiver? GreatRiver { get; init; }
 
+    /// <summary>The settled land (#11425): the settlement field and each kind's targets; none leaves the ports and towns as they were.</summary>
+    public DesignSettlements? Settlements { get; init; }
+
     /// <summary>The highest crest any belt or peak asks for, in metres.</summary>
     internal double HighestCrest => Math.Max(
         Belts.SelectMany(belt => belt.Points).Select(point => point.Length > 2 ? point[2] : 0).DefaultIfEmpty(0).Max(),
@@ -164,6 +167,7 @@ internal sealed record ContinentDesign
         foreach (DesignSite site in Sites)
             if (BeyondFrontier(site.At[0], site.At[1])) throw new InvalidDataException($"Site '{site.Name}' lies beyond the frontier.");
         GreatRiver?.Validate(this);
+        Settlements?.Validate();
 
         return this;
     }

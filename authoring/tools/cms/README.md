@@ -35,5 +35,7 @@ region tile at a time by `/api/golden/relief/X/Z` as the gzip file it is; the sc
 nearer ones finer grids, cuts the raster away under them through a one-texel-a-tile mask, and joins each tile's edge to
 the raster with a wall. The atlas's canyon census overlay reads `canyon-census.json` from the export folder, which
 `golden-seed canyon-census` writes there in a minute without a full export: each crossing and town pad a canyon reaches,
-coloured by where it stands against it. To test against scratch data, pass `--repo`, `--reviews` and `--golden`, and `--exporter` for a scratch build of the
+coloured by where it stands against it. The atlas's settled land (#11425) reads every settlement of every kind from
+`places.json` and the village's settlement field from `continent/settled.f32` (its base layer); an export older than the
+field shows neither. To test against scratch data, pass `--repo`, `--reviews` and `--golden`, and `--exporter` for a scratch build of the
 exporter.

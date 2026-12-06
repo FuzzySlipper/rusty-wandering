@@ -201,8 +201,25 @@ export interface GoldenSite {
   biome: string;
 }
 
+/** A settlement of any kind (#11425): ports and towns as chosen, and the map-only villages, hamlets, farmsteads and trading posts. */
+export interface GoldenSettlement {
+  key: string;
+  name: string;
+  kind: string;
+  reason: string;
+  x: number;
+  z: number;
+  reach: number;
+  /** The settlement field where it was chosen (0 to 1); 0 for a town seated before the field existed. */
+  field: number;
+  /** The bigger settlement a farmstead gathers about. */
+  parent?: string;
+}
+
 export interface GoldenPlaces {
   towns: GoldenTown[];
+  /** Every settlement of every kind (#11425); absent in an older export. */
+  settlements?: GoldenSettlement[];
   lakes: GoldenLake[];
   sites: GoldenSite[];
 }

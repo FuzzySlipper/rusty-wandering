@@ -33,7 +33,7 @@ internal static class TownCensus
             table.AppendLine(text);
         }
 
-        Line(Invariant($"network and settlement census: size={size}m design={design?.Name ?? "none"} budget={WaterBudget.RunoffMetresPerYear * 1000:F0} mm; canoe>={WaterNetwork.CanoeFlow} boat>={WaterNetwork.BoatFlow} great>={WaterNetwork.GreatFlow} m3/s; {Settlements.TownCount} towns, {Settlements.SpacingMetres / 1000:F0} km apart"));
+        Line(Invariant($"network and settlement census: size={size}m design={design?.Name ?? "none"} budget={WaterBudget.RunoffMetresPerYear * 1000:F0} mm; canoe>={WaterNetwork.CanoeFlow} boat>={WaterNetwork.BoatFlow} great>={WaterNetwork.GreatFlow} m3/s; {Settlements.TownCountFor(design)} towns, {Settlements.SpacingFor(design) / 1000:F0} km apart"));
         Line("seed   | s     | reaches | canoe/boat/great km | mouths c/b/g | confluences | heads boat/canoe | floodplain km2 | port m3/s @ km, shelter, flat (* not the largest flow) | towns (reason, m3/s, up the port river?)");
         foreach (Row r in rows)
         {
@@ -61,14 +61,14 @@ internal static class TownCensus
             }
         }
 
-        int full = rows.Count(r => r.Settlements.Count(s => s.Kind == SettlementKind.Town) == Settlements.TownCount);
+        int full = rows.Count(r => r.Settlements.Count(s => s.Kind == SettlementKind.Town) == Settlements.TownCountFor(design));
         double upShare = rows.Average(r =>
         {
             Settlement? port = r.Settlements.FirstOrDefault(s => s.Kind == SettlementKind.Port);
             Settlement[] towns = [.. r.Settlements.Where(s => s.Kind == SettlementKind.Town)];
             return port is null || towns.Length == 0 ? 0 : towns.Count(s => r.Network.MouthOf(s.Reach) == port.Reach) / (double)towns.Length;
         });
-        Line(Invariant($"seeds with a port: {rows.Count(r => r.Settlements.Any(s => s.Kind == SettlementKind.Port))}/{rows.Length}; with all {Settlements.TownCount} towns: {full}/{rows.Length}; share of towns up the port's own river: {upShare:P0}"));
+        Line(Invariant($"seeds with a port: {rows.Count(r => r.Settlements.Any(s => s.Kind == SettlementKind.Port))}/{rows.Length}; with all {Settlements.TownCountFor(design)} towns: {full}/{rows.Length}; share of towns up the port's own river: {upShare:P0}"));
         foreach (SettlementReason reason in Enum.GetValues<SettlementReason>())
             Line(Invariant($"  towns at a {reason}: {rows.Sum(r => r.Settlements.Count(s => s.Kind == SettlementKind.Town && s.Reason == reason))}"));
         File.WriteAllText(Path.Combine(output, "towns.txt"), table.ToString());

@@ -203,6 +203,11 @@ internal static class GreatRiverChecks
 
     private static double Square(double v) => v * v;
 
+    /// <summary>The golden seed's continent, generated once for the checks that read a second seed.</summary>
+    internal static WorldMap GoldenMap => golden ??= WorldMapGenerator.Generate(new TerrainConfiguration(GoldenSeed, MapScale.DefaultContinentalSize));
+
+    private static WorldMap? golden;
+
     /// <summary>The trunk on the golden seed's continent, besides the lane's own.</summary>
-    internal static void Golden() => Continent(WorldMapGenerator.Generate(new TerrainConfiguration(GoldenSeed, MapScale.DefaultContinentalSize)));
+    internal static void Golden() => Continent(GoldenMap);
 }

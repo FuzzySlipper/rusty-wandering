@@ -11,14 +11,21 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// </summary>
 internal static class Settlements
 {
-    /// <summary>How many river towns, besides the port.</summary>
+    /// <summary>How many river towns, besides the port, where the design sets no count (#11425 sets it in the design's settled land).</summary>
     internal const int TownCount = 5;
 
-    /// <summary>The least distance between any two settlements (m): a day or more on foot.</summary>
+    /// <summary>The least distance between any two ports and towns (m), a day or more on foot, where the design sets none.</summary>
     internal const double SpacingMetres = 25_000;
 
+    /// <summary>How many river towns a design asks for: its settled land's town count (#11425), or <see cref="TownCount"/>.</summary>
+    internal static int TownCountFor(ContinentDesign? design) => design?.Settlements?.Of(SettlementKind.Town)?.Count ?? TownCount;
+
+    /// <summary>How far apart a design's ports and towns stand (m): its settled land's town spacing (#11425), or <see cref="SpacingMetres"/>.</summary>
+    internal static double SpacingFor(ContinentDesign? design) => design?.Settlements?.Of(SettlementKind.Town)?.SpacingMetres ?? SpacingMetres;
+
     /// <summary>A port wants calm climate (temperature 0 polar to 1 tropical); a town avoids the frozen north.</summary>
-    private const double CalmCoolest = 0.4, CalmWarmest = 0.9, TownCoolest = 0.2;
+    internal const double CalmCoolest = 0.4, CalmWarmest = 0.9;
+    private const double TownCoolest = 0.2;
 
     /// <summary>Weights on a candidate's flow: the kind of place, and whether it can be reached from the sea by canoe.</summary>
     private const double ConfluenceWeight = 1, BoatHeadWeight = 0.8, CanoeHeadWeight = 0.5, HarbourWeight = 0.6, LakeOutletWeight = 1.2;
@@ -57,7 +64,7 @@ internal static class Settlements
     private const ulong NameSalt = 0x3C6EF372FE94F82BUL;
     private const int NameStep = 7;
 
-    private static readonly string[] PortNames =
+    internal static readonly string[] PortNames =
         ["Saltmouth", "Westharbour", "Greyhaven", "Brackwater", "Tidesend", "Gullhaven", "Merrow Quay", "Seagate", "Anchorage", "Kelpmouth"];
 
     private static readonly string[] TownNames =
@@ -258,8 +265,17 @@ internal static class Settlements
         return true;
     }
 
+    /// <summary>
+    /// The start's port and the river towns, on the drainage (no region tile is read, so the drainage's own build may ask). A
+    /// design's settled land (#11425) sets how many towns and how far apart, and a town stands only where the settlement field
+    /// reaches its least value; the start port is the start, wherever its mouth is.
+    /// </summary>
     internal static IReadOnlyList<Settlement> Choose(WorldMap continent, ContinentDesign? design, MapDrainage drainage)
     {
+        SettlementField? field = SettlementField.For(continent, design, drainage);
+        DesignSettlementKind? townTargets = field?.Design.Of(SettlementKind.Town);
+        int townCount = TownCountFor(design);
+        double spacing = SpacingFor(design);
         WaterNetwork network = drainage.Network;
         MapGrid grid = network.Grid;
         double radius = continent.Radius;
@@ -335,10 +351,12 @@ internal static class Settlements
         // The design's hold stands apart too: no river town crowds it.
         (double X, double Z)[] holds = [.. (FrontierBound.For(continent)?.Sites ?? []).Where(site => site.Kind == nameof(SettlementKind.Hold)).Select(site => (site.X, site.Z))];
         bool Crowded(double x, double z) =>
-            chosen.Any(s => Math.Sqrt(((s.X - x) * (s.X - x)) + ((s.Z - z) * (s.Z - z))) < SpacingMetres)
-            || holds.Any(h => Math.Sqrt(((h.X - x) * (h.X - x)) + ((h.Z - z) * (h.Z - z))) < SpacingMetres);
+            chosen.Any(s => Math.Sqrt(((s.X - x) * (s.X - x)) + ((s.Z - z) * (s.Z - z))) < spacing)
+            || holds.Any(h => Math.Sqrt(((h.X - x) * (h.X - x)) + ((h.Z - z) * (h.Z - z))) < spacing);
         // Every rule holds where a settlement finally stands, not only at the river it was drawn to (#9875 review).
         bool Usable(int i) => Dry(i) && Playable(grid.X(i), grid.Z(i)) && !Crowded(grid.X(i), grid.Z(i));
+        // A town stands in settled country only (#11425): the field where it stands reaches the town's least.
+        bool TownUsable(int i) => Usable(i) && (field is null || field.At(i, SettlementKind.Town) >= (townTargets?.LeastField ?? 0));
         // And where its town is seated, beside its water: not on a deep canyon's floor or walls (#11247).
         bool Seatable(Settlement settlement) => ClearOfCanyons(drainage.Canyons, Seat(settlement, drainage.Shaped(settlement.Reach)).Ground);
 
@@ -385,8 +403,8 @@ internal static class Settlements
         foreach ((int node, int reach, SettlementReason reason, double score) in candidates
             .OrderByDescending(c => network.MouthOf(c.Reach) == port.Id).ThenByDescending(c => c.Score).ThenBy(c => c.Node))
         {
-            if (chosen.Count >= TownCount + 1) break;
-            if (Temperature(node) < TownCoolest || Stand(grid, node, Usable, StandCells(network, reach)) is not int site) continue;
+            if (chosen.Count >= townCount + 1) break;
+            if (Temperature(node) < TownCoolest || Stand(grid, node, TownUsable, StandCells(network, reach)) is not int site) continue;
             Settlement town = new(Pick(TownNames, seed, named + 1), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score);
             if (!Seatable(town)) continue;
             named++;
@@ -415,8 +433,11 @@ internal static class Settlements
         return best < 0 ? null : best;
     }
 
+    /// <summary>The seed a continent's settlement names are drawn from.</summary>
+    internal static ulong NameSeed(WorldMap continent) => continent.Configuration.Contract.GeographyNoiseSeed ^ NameSalt;
+
     /// <summary>A name from a list, drawn from the seed without repeating within a world.</summary>
-    private static string Pick(string[] names, ulong seed, int index)
+    internal static string Pick(string[] names, ulong seed, int index)
     {
         // A step of 7 is coprime to both lists' lengths, so a world never draws the same name twice.
         int offset = Math.Clamp((int)(MapNoise.Unit(seed, 0, 0) * names.Length), 0, names.Length - 1);

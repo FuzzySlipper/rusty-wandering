@@ -167,6 +167,42 @@
     "EstuaryLength": 0.05,
     "EstuaryVary": 0.4
   },
+  // The settled land (#11425, Patch 2026-12-06): where people live and how many of each kind. The field is the density these
+  // areas give a point (the highest where they overlap; weight 0 empties a circle; "Kinds" counts for those kinds only), times
+  // how fit the land is to live on (flat, moist, warm, near a navigable river, below the high country), times a broad seeded
+  // clumping about 40 km across, so settled country comes in pockets. Kinds are chosen big to small, each needing its least
+  // field value and keeping its spacing from its own kind and every bigger one; "Within" is how far from the nearest bigger
+  // settlement it gathers about; counts are targets. The start port and its hand-laid plan stay as they are.
+  "Settlements": {
+    "Areas": [
+      { "Name": "The river west", "At": [-0.50, 0.15], "Radius": 0.45, "Weight": 1 },
+      { "Name": "The south coast", "At": [-0.05, 0.78], "Radius": 0.30, "Weight": 0.4 },
+      { "Name": "The north-west coast", "At": [-0.55, -0.58], "Radius": 0.22, "Weight": 0.4 },
+      { "Name": "The central plateau", "At": [0.00, 0.15], "Radius": 0.32, "Weight": 0.2 },
+      { "Name": "The eastern desert coast", "At": [0.72, 0.10], "Radius": 0.32, "Weight": 0.1, "Kinds": [ "TradingPost" ] },
+      // The ancient tower peaks' flanks stay wild; a trading post may stand on the approach beyond them.
+      { "Name": "The plateau tower's flanks", "At": [-0.02, -0.03], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The western tower's flanks", "At": [-0.76, -0.20], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The Wall tower's flanks", "At": [0.24, -0.56], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The spine tower's flanks", "At": [0.53, -0.14], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The desert tower's flanks", "At": [0.08, 0.40], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The forest tower's flanks", "At": [-0.30, 0.50], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The south coast tower's flanks", "At": [0.18, 0.71], "Radius": 0.10, "Weight": 0 }
+    ],
+    "GreatRiverWeight": 1,
+    "Elsewhere": 0.05,
+    "ClumpWavelength": 0.15,
+    "ClumpFloor": 0.15,
+    "HighestGroundMetres": 1400,
+    "Kinds": {
+      "Port": { "Count": 3, "SpacingMetres": 80000, "LeastField": 0.1 },
+      "Town": { "Count": 10, "SpacingMetres": 25000, "LeastField": 0.2 },
+      "Village": { "Count": 30, "SpacingMetres": 8000, "LeastField": 0.2, "WithinMetres": [0, 25000] },
+      "Hamlet": { "Count": 40, "SpacingMetres": 3000, "LeastField": 0.15, "WithinMetres": [0, 10000] },
+      "Farmstead": { "Count": 125, "SpacingMetres": 1000, "LeastField": 0.1, "WithinMetres": [500, 5000] },
+      "TradingPost": { "Count": 8, "SpacingMetres": 30000, "LeastField": 0.01, "MostField": 0.3, "ClearOfTownsMetres": 15000 }
+    }
+  },
   "Sites": [
     // The towns follow the rivers up from the start's sea port (#9875, Settlements); the neck keeps only its hold.
     { "Name": "Gatehold", "Kind": "Hold", "At": [0.32, -0.66] }

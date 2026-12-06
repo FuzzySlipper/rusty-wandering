@@ -214,9 +214,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// a dead monitor on the canyon floor below the way in, its plinth and the dam's blocks colliding;
     /// version 93 lays the great river's floodplain waters (#11426), oxbow lakes cut off beside its trunk and backwaters open to
     /// it, each sunk below the floodplain about it, and keeps every river's banks at least at its water across the bank, where
-    /// the blended tiles had drawn a spur's held band below it.
+    /// the blended tiles had drawn a spur's held band below it;
+    /// version 94 settles the land by the design's settlement field (#11425): the continent has ten river towns, each standing
+    /// only where the field says people are, so the towns gather in the river west and none stands in the wild.
     /// </summary>
-    internal const uint CurrentVersion = 93;
+    internal const uint CurrentVersion = 94;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

@@ -1,0 +1,319 @@
+using System.Runtime.CompilerServices;
+
+namespace CraftSurvive.Game.Modules.WorldGen;
+
+/// <summary>
+/// The settled land about the ports and towns (#11425; Patch 2026-12-06, board thread den-01M9270JZFYWH1DADH6P3Y4BWY): the
+/// design's further port cities, and its villages, hamlets, farmsteads and trading posts, placed by the settlement field
+/// (<see cref="SettlementField"/>). Kinds are chosen big to small, each looking to the ones above it:
+/// <list type="bullet">
+/// <item>a port city stands at a sheltered river mouth whose water is the open sea, never a lake;</item>
+/// <item>a village where a stream joins a canoe river, or at a ford, within a day of a port or town;</item>
+/// <item>a hamlet on farming ground near water, within reach of a port, town or village;</item>
+/// <item>a farmstead in a port's, town's or village's outfield;</item>
+/// <item>a trading post where the settled country meets the wild - a boat or canoe head, the foot of a pass, the approach to
+/// a tower peak, a far lake shore - on the field's thin edge and clear of every port and town.</item>
+/// </list>
+/// Each keeps its spacing from its own kind and every bigger one (a trading post its clearance from ports and towns, and each
+/// smaller kind's own spacing from it). These are places on the map; the walked world builds only the seated ports and
+/// towns (<see cref="Settlements.For"/>) so far. A pure function of the map.
+/// </summary>
+internal static class SettledLand
+{
+    /// <summary>The kinds, in the order they are chosen.</summary>
+    internal static readonly SettlementKind[] Order =
+        [SettlementKind.Port, SettlementKind.Town, SettlementKind.Village, SettlementKind.Hamlet, SettlementKind.Farmstead, SettlementKind.TradingPost];
+
+    /// <summary>A village's candidates: a ford is looked for every this many nodes along a canoe river, where it runs gentler than this.</summary>
+    private const int FordStepNodes = 16;
+    private const double FordGradient = 0.002;
+
+    /// <summary>A hamlet's candidates: every this many nodes along a river or stream carrying at least this (m³/s).</summary>
+    private const int HamletStepNodes = 8;
+    private const double HamletFlow = 0.5;
+
+    /// <summary>A farmstead's candidates: this many bearings on rings across its outfield, this many rings.</summary>
+    private const int FarmBearings = 18, FarmRings = 5;
+
+    /// <summary>A farmstead stands within this many cells of its ring point; a settlement elsewhere within this many of its candidate.</summary>
+    private const int FarmStandCells = 2, StandCells = 8;
+
+    /// <summary>A tower peak's approach is looked for on this many bearings, this share past its flank's reach.</summary>
+    private const int ApproachBearings = 8;
+    private const double ApproachBeyond = 1.15;
+
+    /// <summary>A pass's foot is looked for this far (map units) from its saddle toward the peninsula's middle.</summary>
+    private const double PassFootUnits = 0.06;
+
+    /// <summary>How much a candidate's seeded draw sways its score (a share either way), so places vary with the seed.</summary>
+    private const double Sway = 0.5;
+
+    /// <summary>How strongly each reason recommends a site, besides its field.</summary>
+    private const double StreamMeetingWeight = 1, FordWeight = 0.8, HeadWeight = 1, PassFootWeight = 0.9, TowerApproachWeight = 0.8, FarShoreWeight = 0.7;
+
+    private const ulong Salt = 0x2545F4914F6CDD1DUL;
+    private const int NameStep = 7;
+
+    private static readonly string[] VillageNames =
+        ["Ashby", "Bramblecote", "Brockhurst", "Calder", "Cresswell", "Dunmore", "Elmstead", "Fernford", "Foxley", "Galeby", "Hawkridge", "Hazelmere",
+         "Holloway", "Ivybridge", "Kestrel", "Langley", "Lowick", "Marsh Gibbon", "Netherby", "Oakhurst", "Pebworth", "Quarry End", "Redbrook", "Rushmere",
+         "Sedgewick", "Shepcote", "Thornbury", "Tolworth", "Underhill", "Wetherby", "Whitlow", "Wickham", "Yarrow", "Brookend", "Cobham", "Dunstan",
+         "Eastwick", "Goldthorn", "Kettlewell", "Mossdale"];
+
+    private static readonly string[] HamletNames =
+        ["Applegarth", "Barley Close", "Birchet", "Blackthorn", "Bridle End", "Burnside", "Clover Hill", "Cold Harbour", "Crowmere", "Dimmock",
+         "Elderslie", "Furzedown", "Gorsey", "Greenlees", "Hollins", "Honeystreet", "Larch Hill", "Linnet", "Lowfield", "Meadowcroft",
+         "Nettlebed", "Orchard End", "Owlpen", "Pightle", "Quickset", "Rookery", "Rowan Lea", "Sandpit", "Sloe Hill", "Sorrel",
+         "Stackyard", "Teasel", "Thistledown", "Twitchell", "Wadlow", "Warren End", "Whinfell", "Wildmoor", "Withybed", "Yewtree"];
+
+    private static readonly string[] TradingPostNames =
+        ["Far Post", "Lastwater", "Fur Landing", "Wilding", "Edgehold", "Trapper's Rest", "Outbound", "Cairn Post", "Bitterwell", "Highmark",
+         "Lonestake", "Waymark"];
+
+    private static readonly ConditionalWeakTable<WorldMap, IReadOnlyList<Settlement>> Laid = [];
+
+    /// <summary>A designed continent's settled land besides its seated ports and towns, laid once per map; none without a field.</summary>
+    internal static IReadOnlyList<Settlement> For(WorldMap map) =>
+        map.RegionFrame is null && map.Scale.Continental && ContinentDesign.For(map.Configuration.Size) is ContinentDesign design && design.Settlements is not null
+            ? Laid.GetValue(map, continent => Lay(continent, design, MapRegions.For(continent).Drainage, Settlements.For(continent)))
+            : [];
+
+    /// <summary>Every settlement on the map, the seated ports and towns first: what the census, the export and the atlas list.</summary>
+    internal static IEnumerable<Settlement> All(WorldMap map) => Settlements.For(map).Concat(For(map));
+
+    /// <summary>The least distance a settlement of one kind keeps from one of another kind, or its own (m).</summary>
+    internal static double Spacing(DesignSettlements design, SettlementKind kind, SettlementKind other)
+    {
+        double Own(SettlementKind k) => design.Of(k)?.SpacingMetres ?? (Settlement.IsTown(k) ? Settlements.SpacingMetres : 0);
+        if (kind == other) return Own(kind);
+        // A trading post keeps clear of ports, towns and the hold; any smaller kind keeps its own spacing from it.
+        if (kind == SettlementKind.TradingPost || other == SettlementKind.TradingPost)
+        {
+            SettlementKind rest = kind == SettlementKind.TradingPost ? other : kind;
+            return Settlement.IsTown(rest) ? design.Of(SettlementKind.TradingPost)?.ClearOfTownsMetres ?? 0 : Own(rest);
+        }
+
+        // Otherwise the later-chosen, smaller kind's spacing holds between the two.
+        return Rank(kind) > Rank(other) ? Own(kind) : Own(other);
+    }
+
+    /// <summary>The bigger kinds a kind gathers about, whose nearest it must lie within its band of; none for one that gathers about none.</summary>
+    internal static SettlementKind[] GathersAbout(SettlementKind kind) => kind switch
+    {
+        SettlementKind.Village => [SettlementKind.Port, SettlementKind.Town],
+        SettlementKind.Hamlet or SettlementKind.Farmstead => [SettlementKind.Port, SettlementKind.Town, SettlementKind.Village],
+        _ => [],
+    };
+
+    /// <summary>A kind's place in the order kinds are chosen in, the biggest first; the hold ranks with the towns.</summary>
+    internal static int Rank(SettlementKind kind) => kind == SettlementKind.Hold ? 1 : Array.IndexOf(Order, kind);
+
+    /// <summary>Whether a reach is a mouth on the open sea: it meets the continent's sea, not a lake.</summary>
+    internal static bool OnSaltWater(WorldMap continent, WaterNetwork network, Reach reach)
+    {
+        if (!reach.Mouth || reach.SeaNode < 0) return false;
+        double x = network.Grid.X(reach.SeaNode), z = network.Grid.Z(reach.SeaNode);
+        return continent.Broad(x, z).Elevation < GenerationConstants.WaterLevel && continent.LakeAt(x, z) is null;
+    }
+
+    /// <summary>Lays the settled land about a continent's seated ports and towns.</summary>
+    internal static IReadOnlyList<Settlement> Lay(WorldMap continent, ContinentDesign design, MapDrainage drainage, IReadOnlyList<Settlement> towns)
+    {
+        if (SettlementField.For(continent, design, drainage) is not SettlementField field) return [];
+        DesignSettlements settled = field.Design;
+        WaterNetwork network = drainage.Network;
+        MapGrid grid = network.Grid;
+        double radius = continent.Radius;
+        ulong seed = continent.Configuration.Contract.GeographyNoiseSeed ^ Salt;
+
+        List<Settlement> placed = [.. towns];
+        foreach (PlacedSite hold in (FrontierBound.For(continent)?.Sites ?? []).Where(site => site.Kind == nameof(SettlementKind.Hold)))
+            placed.Add(new Settlement(hold.Name, SettlementKind.Hold, hold.X, hold.Z, -1, SettlementReason.Mouth, 0));
+        List<Settlement> laid = [];
+
+        bool Playable(double x, double z) =>
+            design.LandAt(x / radius, z / radius) is not { Forbidden: true } && !design.BeyondFrontier(x / radius, z / radius) && !design.InNeck(x / radius, z / radius);
+        bool Dry(int node) => drainage.ElevationAt(node) >= GenerationConstants.WaterLevel + 1 && !network.OnFloodplain(node);
+        double Distance(double ax, double az, double bx, double bz) => Math.Sqrt(((ax - bx) * (ax - bx)) + ((az - bz) * (az - bz)));
+        bool Spaced(SettlementKind kind, double x, double z) => placed.All(s => Distance(s.X, s.Z, x, z) >= Spacing(settled, kind, s.Kind));
+        // The nearest bigger settlement a kind gathers about, and how far it is.
+        (Settlement? About, double Distance) Nearest(SettlementKind kind, double x, double z)
+        {
+            SettlementKind[] about = GathersAbout(kind);
+            Settlement? best = null;
+            double nearest = double.MaxValue;
+            foreach (Settlement s in placed)
+            {
+                if (!about.Contains(s.Kind)) continue;
+                double d = Distance(s.X, s.Z, x, z);
+                if (d < nearest) (best, nearest) = (s, d);
+            }
+
+            return (best, nearest);
+        }
+
+        bool InBand(DesignSettlementKind targets, double distance) => targets.WithinMetres.Length < 2 || (distance >= targets.WithinMetres[0] && distance <= targets.WithinMetres[1]);
+        double Swayed(SettlementKind kind, int node, double score) => score * (1 + (Sway * ((2 * MapNoise.Unit(seed, (long)kind, node)) - 1)));
+
+        // Each kind: its candidates stood on usable ground, scored on the field there, then taken best first while they keep their spacing.
+        void Choose(SettlementKind kind, IEnumerable<(int Node, int Reach, SettlementReason Reason, double Weight, int Cells)> candidates,
+            Func<int, Settlement?, Settlement> make)
+        {
+            if (settled.Of(kind) is not DesignSettlementKind targets || targets.Count <= 0) return;
+            List<(int Site, int Reach, SettlementReason Reason, double Score, double Field)> scored = [];
+            HashSet<int> seen = [];
+            bool gathers = GathersAbout(kind).Length > 0;
+            foreach ((int node, int reach, SettlementReason reason, double weight, int cells) in candidates)
+            {
+                if (node < 0 || node >= grid.Count) continue;
+                // Cheap first: the areas' density bounds the field from above, and a site stands within a few cells of its candidate.
+                double cx = grid.X(node), cz = grid.Z(node), slack = cells * grid.Spacing * Math.Sqrt(2);
+                if (field.Density(cx, cz, kind) < targets.LeastField) continue;
+                if (gathers && targets.WithinMetres is [_, double most] && Nearest(kind, cx, cz).Distance > most + slack) continue;
+                bool Usable(int i)
+                {
+                    double x = grid.X(i), z = grid.Z(i);
+                    if (!Dry(i) || !Playable(x, z)) return false;
+                    if (gathers && !InBand(targets, Nearest(kind, x, z).Distance)) return false;
+                    if (!Spaced(kind, x, z)) return false;
+                    double value = field.At(i, kind);
+                    return value >= targets.LeastField && value <= targets.MostField;
+                }
+
+                if (Settlements.Stand(grid, node, Usable, cells) is not int site || !seen.Add(site)) continue;
+                double at = field.At(site, kind);
+                scored.Add((site, reach, reason, Swayed(kind, site, weight * at), at));
+            }
+
+            int count = placed.Count(s => s.Kind == kind);
+            foreach ((int site, int reach, SettlementReason reason, double _, double at) in scored.OrderByDescending(c => c.Score).ThenBy(c => c.Site))
+            {
+                if (count >= targets.Count) break;
+                double x = grid.X(site), z = grid.Z(site);
+                // Earlier choices may have crowded it since it was scored, or taken the settlement it gathered about.
+                if (!Spaced(kind, x, z)) continue;
+                (Settlement? about, double distance) = Nearest(kind, x, z);
+                if (GathersAbout(kind).Length > 0 && !InBand(targets, distance)) continue;
+                Settlement made = make(count, about) with { X = x, Z = z, Reach = reach, Reason = reason, Score = at, Parent = about?.Name, Field = at };
+                placed.Add(made);
+                laid.Add(made);
+                count++;
+            }
+        }
+
+        int Shore(Reach reach) => reach.Nodes.Length > 1 ? reach.Nodes[^2] : reach.Outlet;
+
+        // Further port cities: calm, sheltered mouths on the open sea, by their river's flow.
+        Choose(SettlementKind.Port,
+            network.Mouths.Where(reach => reach.Class >= Navigability.Canoe && OnSaltWater(continent, network, reach)
+                    && continent.Sample(grid.X(Shore(reach)), grid.Z(Shore(reach))).Temperature is >= Settlements.CalmCoolest and <= Settlements.CalmWarmest)
+                .Select(reach => (Shore(reach), reach.Id, SettlementReason.Mouth, reach.Flow, StandCells)),
+            (index, _) => new(Settlements.Pick(Settlements.PortNames, Settlements.NameSeed(continent), index), SettlementKind.Port, 0, 0, -1, SettlementReason.Mouth, 0));
+
+        // Villages: where a stream joins a canoe river, and at fords on gentle canoe rivers.
+        IEnumerable<(int, int, SettlementReason, double, int)> VillageSites()
+        {
+            foreach (Confluence confluence in network.Confluences)
+                if (network.Reaches[confluence.Outflow].Class >= Navigability.Canoe && confluence.Inflows.Any(r => network.Reaches[r].Class == Navigability.None))
+                    yield return (confluence.Node, confluence.Outflow, SettlementReason.StreamMeeting, StreamMeetingWeight, StandCells);
+            foreach (Reach reach in network.Reaches)
+            {
+                if (reach.Class != Navigability.Canoe) continue;
+                for (int k = FordStepNodes / 2; k + 1 < reach.Nodes.Length; k += FordStepNodes)
+                {
+                    double fall = drainage.ElevationAt(reach.Nodes[k - 1]) - drainage.ElevationAt(reach.Nodes[k + 1]);
+                    if (fall / (2 * grid.Spacing) <= FordGradient) yield return (reach.Nodes[k], reach.Id, SettlementReason.Ford, FordWeight, StandCells);
+                }
+            }
+        }
+
+        Choose(SettlementKind.Village, VillageSites(), (index, _) => new(Pick(VillageNames, seed, index), SettlementKind.Village, 0, 0, -1, SettlementReason.Ford, 0));
+
+        // Hamlets: farming ground beside a river or stream, near a port, town or village.
+        DesignSettlementKind? hamlet = settled.Of(SettlementKind.Hamlet);
+        double hamletReach = hamlet?.WithinMetres is [_, double most] ? most : double.MaxValue;
+        IEnumerable<(int, int, SettlementReason, double, int)> HamletSites()
+        {
+            foreach (Reach reach in network.Reaches)
+            {
+                if (reach.Flow < HamletFlow) continue;
+                for (int k = HamletStepNodes / 2; k < reach.Nodes.Length; k += HamletStepNodes)
+                {
+                    int node = reach.Nodes[k];
+                    if (Nearest(SettlementKind.Hamlet, grid.X(node), grid.Z(node)).Distance <= hamletReach)
+                        yield return (node, reach.Id, SettlementReason.FarmingGround, 1, StandCells);
+                }
+            }
+        }
+
+        Choose(SettlementKind.Hamlet, HamletSites(), (index, _) => new(Pick(HamletNames, seed, index), SettlementKind.Hamlet, 0, 0, -1, SettlementReason.FarmingGround, 0));
+
+        // Farmsteads: rings across each port's, town's and village's outfield.
+        DesignSettlementKind? farm = settled.Of(SettlementKind.Farmstead);
+        Dictionary<string, int> farms = [];
+        IEnumerable<(int, int, SettlementReason, double, int)> FarmSites()
+        {
+            if (farm?.WithinMetres is not [double inner, double outer]) yield break;
+            foreach (Settlement about in placed.Where(s => GathersAbout(SettlementKind.Farmstead).Contains(s.Kind)).ToArray())
+            {
+                double turn = MapNoise.Unit(seed, about.X.GetHashCode(), about.Z.GetHashCode()) * 2 * Math.PI;
+                for (int ring = 0; ring < FarmRings; ring++)
+                {
+                    double distance = inner + ((outer - inner) * (ring + 0.5) / FarmRings);
+                    for (int b = 0; b < FarmBearings; b++)
+                    {
+                        double angle = turn + (2 * Math.PI * (b + (0.5 * (ring % 2))) / FarmBearings);
+                        double x = about.X + (Math.Cos(angle) * distance), z = about.Z + (Math.Sin(angle) * distance);
+                        if (Math.Abs(x) >= grid.Radius || Math.Abs(z) >= grid.Radius) continue;
+                        yield return (grid.Nearest(x, z), about.Reach, SettlementReason.Outfield, 1, FarmStandCells);
+                    }
+                }
+            }
+        }
+
+        Choose(SettlementKind.Farmstead, FarmSites(), (_, about) =>
+        {
+            string parent = about?.Name ?? "the wild";
+            int n = farms[parent] = farms.GetValueOrDefault(parent) + 1;
+            return new($"{parent} farmstead {n}", SettlementKind.Farmstead, 0, 0, -1, SettlementReason.Outfield, 0);
+        });
+
+        // Trading posts: where the settled country meets the wild.
+        IEnumerable<(int, int, SettlementReason, double, int)> PostSites()
+        {
+            foreach (int head in network.BoatHeads.Concat(network.CanoeHeads).Distinct())
+                yield return (network.Reaches[head].Source, head, SettlementReason.HeadPastTowns, HeadWeight, StandCells);
+            foreach (DesignPass pass in design.Passes.Where(pass => !pass.Gorge))
+            {
+                double length = Math.Sqrt((pass.At[0] * pass.At[0]) + (pass.At[1] * pass.At[1]));
+                if (length <= 0) continue;
+                double u = pass.At[0] - (pass.At[0] / length * PassFootUnits), v = pass.At[1] - (pass.At[1] / length * PassFootUnits);
+                yield return (grid.Nearest(u * radius, v * radius), -1, SettlementReason.PassFoot, PassFootWeight, StandCells);
+            }
+
+            foreach (DesignPeak peak in design.Peaks.Where(peak => peak.Kind == nameof(DesignPeakKind.AncientTower)))
+                for (int b = 0; b < ApproachBearings; b++)
+                {
+                    double angle = 2 * Math.PI * b / ApproachBearings, reach = peak.Radius * peak.Flank * ApproachBeyond;
+                    double u = peak.At[0] + (Math.Cos(angle) * reach), v = peak.At[1] + (Math.Sin(angle) * reach);
+                    if (Math.Abs(u) < 1 && Math.Abs(v) < 1) yield return (grid.Nearest(u * radius, v * radius), -1, SettlementReason.TowerApproach, TowerApproachWeight, StandCells);
+                }
+
+            foreach (Lake lake in continent.Lakes)
+                if (lake.Nodes.Length > 0)
+                    yield return (grid.Nearest(continent.Grid.X(lake.Nodes[0]), continent.Grid.Z(lake.Nodes[0])), -1, SettlementReason.FarShore, FarShoreWeight, StandCells);
+        }
+
+        // A trading post takes the field's thin edge: its most field value keeps it out of the settled heart.
+        Choose(SettlementKind.TradingPost, PostSites(), (index, _) => new(Pick(TradingPostNames, seed, index), SettlementKind.TradingPost, 0, 0, -1, SettlementReason.HeadPastTowns, 0));
+
+        return laid;
+    }
+
+    /// <summary>A name from a list, drawn from the seed without repeating within a world (the list's length is coprime to the step).</summary>
+    private static string Pick(string[] names, ulong seed, int index)
+    {
+        int offset = Math.Clamp((int)(MapNoise.Unit(seed, 0, 0) * names.Length), 0, names.Length - 1);
+        return names[(offset + (index * NameStep)) % names.Length] + (index >= names.Length ? $" {(index / names.Length) + 1}" : "");
+    }
+}

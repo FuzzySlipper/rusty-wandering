@@ -253,7 +253,7 @@ internal sealed class WorldExport
         });
     }
 
-    /// <summary>The world's named things: its towns as the game builds them, the settlements chosen for them, its lakes and its representative sites.</summary>
+    /// <summary>The world's named things: its towns as the game builds them, every settlement of every kind (#11425), its lakes and its representative sites.</summary>
     internal string Places()
     {
         MapDrainage? drainage = Walked;
@@ -286,6 +286,24 @@ internal sealed class WorldExport
                 writer.WriteNumber("flat", Math.Round(town.Flat, 3));
                 Strings(writer, "services", town.Services);
                 Strings(writer, "keepers", town.Keepers);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            // The settled land (#11425): every settlement of every kind, the towns' own seats and the map-only kinds alike.
+            writer.WriteStartArray("settlements");
+            foreach (Settlement settlement in map.Scale.Continental ? SettledLand.All(map) : [])
+            {
+                writer.WriteStartObject();
+                writer.WriteString("key", settlement.Key);
+                writer.WriteString("name", settlement.Name);
+                writer.WriteString("kind", settlement.Kind.ToString());
+                writer.WriteString("reason", settlement.Reason.ToString());
+                writer.WriteNumber("x", Math.Round(settlement.X, 1));
+                writer.WriteNumber("z", Math.Round(settlement.Z, 1));
+                writer.WriteNumber("reach", settlement.Reach);
+                writer.WriteNumber("field", Math.Round(settlement.Field, 3));
+                if (settlement.Parent is not null) writer.WriteString("parent", settlement.Parent);
                 writer.WriteEndObject();
             }
 
