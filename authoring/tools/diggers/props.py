@@ -386,8 +386,12 @@ def flume():
             y = floor + 0.25 + i * 0.25
             zz0, zz1 = sorted((face, face + side * 0.03))
             p.box(-half + 0.1, half - 0.1, y - 0.02, y + 0.02, zz0, zz1, "wood")
+    # The bronze straps: under the floor and up the sides' outer faces, flush with their inner faces, so the channel runs clear.
     for x in (-2.4, 0.0, 2.4):
-        p.box(x - 0.12, x + 0.12, floor - 0.04, floor + depth + 0.04, -width - 0.04, width + 0.04, "bronze")
+        p.box(x - 0.12, x + 0.12, floor - 0.04, floor + wall, -width - 0.04, width + 0.04, "bronze")
+        for side in (-1, 1):
+            z0, z1 = sorted((side * (width - wall), side * (width + 0.04)))
+            p.box(x - 0.12, x + 0.12, floor + wall, floor + depth + 0.04, z0, z1, "bronze")
     # The trestles: splayed legs, a cap under the trough, a sill, an X brace between the legs and a brace along.
     for x in (-2.4, 2.4):
         p.box(x - 0.18, x + 0.18, floor - 0.25, floor, -0.85, 0.85, "wood")
