@@ -282,6 +282,63 @@ public sealed partial class CraftSurviveProduct
         return player.Teleport(x, terrain.GroundAt(x, z) + ArrivalClearance, z) is null ? $"No clear ground at {site.Name}'s arrival view." : site.Describe;
     }
 
+    /// <summary>A town by its key (town:Name), name or slug, any case (#11404).</summary>
+    private TownSite? TownNamed(string text) => townSites.FirstOrDefault(site =>
+        string.Equals(site.Key, text, StringComparison.OrdinalIgnoreCase) || string.Equals(site.Name, text, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(site.Name.Replace(' ', '-'), text, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The town nearest the traveller's feet.</summary>
+    private TownSite? NearestTown()
+    {
+        System.Numerics.Vector3 feet = player.WorldFeetPosition;
+        return townSites.MinBy(site => Math.Pow(site.Frame.X - feet.X, 2) + Math.Pow(site.Frame.Z - feet.Z, 2));
+    }
+
+    /// <summary>
+    /// Stands the traveller at a town's arrival point by its key, name or slug (#11404, debug assistance): a far one waits for its
+    /// ground (craft.player.where says when it has arrived).
+    /// </summary>
+    private string GotoTown(string name)
+    {
+        if (!worldBuilt) return "no world";
+        if (TownNamed(name) is not TownSite site) return $"No town '{name}'; this world's towns: {string.Join(", ", townSites.Select(s => s.Key))}.";
+        (double x, double z) = site.Arrival;
+        return string.Create(CultureInfo.InvariantCulture, $"arrival={x:F1},{z:F1};") + ApproachTown(site.Key);
+    }
+
+    /// <summary>
+    /// A town's grid (#11404): its size and fit, the largest step between blocks, and its plan row by row across the town, each cell
+    /// from land to water with its block's level. "near" reads the town nearest the traveller.
+    /// </summary>
+    private string TownBlocksReadout(string name)
+    {
+        if (!worldBuilt) return "no world";
+        if ((name is "" or "near" ? NearestTown() : TownNamed(name)) is not TownSite site) return $"No town '{name}'.";
+        TownGrid grid = site.Settlement.Ground.Grid;
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{site.Key} grid={grid.Columns}x{grid.Rows} fit={grid.Fit} plan={site.Plan.Source} arrival={site.Plan.Arrival.ToString().ToLowerInvariant()}@{site.Plan.ArrivalColumn} largestStep={grid.LargestStep:F0}\n")
+            + string.Join('\n', site.BlockRows());
+    }
+
+    /// <summary>What a point of a town is (#11404): the block, its level and the ground tile, or how far the nearest town's grid is.</summary>
+    private string TownProbe(long x, long z)
+    {
+        if (!worldBuilt) return "no world";
+        double px = x + 0.5, pz = z + 0.5;
+        foreach (TownSite site in townSites)
+        {
+            if (site.Probe(px, pz, townContent) is not { } at) continue;
+            // The terrain's own worked ground (#11423): what the recipe draws there, paving, trodden earth or the country's.
+            string drawn = terrain.Recipe.TownWorkedGround(px, pz)?.ToString() ?? "natural";
+            return string.Create(CultureInfo.InvariantCulture,
+                $"{site.Key} block={at.Cell.Variant} cell={at.Column},{at.Row} level={at.Level:F0} tile={at.TileX},{at.TileZ} ground={TownBlock.Letter(at.Tile)} drawn={drawn} walked={TownGroundAt(px, pz):F2}");
+        }
+
+        return NearestTown() is TownSite near
+            ? string.Create(CultureInfo.InvariantCulture, $"off every grid; nearest {near.Key}, {near.FromEdge(px, pz):F0} m from its grid's land edge")
+            : "no towns in this world";
+    }
+
     /// <summary>Opens a service, or returns to the overview with "back" (debug assistance; the same path as a door).</summary>
     private string SelectTownService(string service)
     {

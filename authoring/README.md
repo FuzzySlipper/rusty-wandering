@@ -183,6 +183,26 @@ reads `towers.json`, written into the export folder in about a minute, with the 
 dotnet run --project authoring/tools/golden-seed -c Release -- towers
 ```
 
+### Golden-seed towns
+
+The CMS's Golden-seed towns page (`#golden-towns`) shows every town on the golden seed as the game lays it: a list to flick
+through with the arrow keys (or j and k), each town's plan from above (its blocks' ground tiles, names and levels, steps
+between blocks, building footprints and the arrival point; a block opens on the Town blocks page), the town in 3D with
+its pieces where the game stands them on a 1 m patch of the walked ground and water, and its census. It reads `towns/`,
+written into the export folder in about a minute, with the census also in `towns/census.txt` and on stdout:
+
+```bash
+dotnet run --project authoring/tools/golden-seed -c Release -- towns
+```
+
+A town's census line gives its key, kind and grid (shrunk from the size drawn for it, if rows were dropped), each row's
+blocks from land to water with their levels, the largest step between two blocks, how far the water's edge stands past
+the waterfront the measured shore set, by row (+ a dry strip beyond the quay, - water on the grid), the pad's clearance
+from a canyon's walls, the pieces (piers aside) with a corner over water or off the grid, and the plan's and standing's
+problems; sites passed over follow. In a running game, `craft.town.goto <key|name|slug>` stands the traveller at a town's
+arrival point, `craft.town.blocks <town|near>` prints the same rows, and `craft.town.probe <x> <z>` names the block,
+level, ground tile and drawn ground at a point.
+
 ### Caves
 
 The CMS's Caves page lists every cave mouth with a way underground; a cave's page (or Open the cave view from a cave

@@ -17,7 +17,8 @@ export type Route =
   | { page: 'canyon-structures' }
   | { page: 'canyon-structure'; index: number }
   | { page: 'spot'; name: string }
-  | { page: 'town-blocks'; key?: string };
+  | { page: 'town-blocks'; key?: string }
+  | { page: 'golden-towns'; slug?: string };
 
 const encode = (value: string): string => encodeURIComponent(value);
 
@@ -33,6 +34,8 @@ export const towersUrl = (index?: number): string => (index === undefined ? '#to
 export const canyonStructuresUrl = (index?: number): string => (index === undefined ? '#canyon-structures' : `#canyon-structures/${index}`);
 /** The town blocks (#11401), or one of them by its key. */
 export const townBlocksUrl = (key?: string): string => (key ? `#town-blocks/${encode(key)}` : '#town-blocks');
+/** The towns on the golden seed (#11404), or one of them by its slug. */
+export const townsUrl = (slug?: string): string => (slug ? `#golden-towns/${encode(slug)}` : '#golden-towns');
 export const influencesUrl = (): string => '#influences';
 /** The relief view (#11263), looking at x, z (world metres) from km away. */
 export const reliefUrl = (view?: { x: number; z: number; km: number }): string =>
@@ -74,6 +77,8 @@ export function parseHash(hash: string): Route {
       return tail ? { page: 'canyon-structure', index: Number(tail) } : { page: 'canyon-structures' };
     case 'town-blocks':
       return { page: 'town-blocks', key: tail || undefined };
+    case 'golden-towns':
+      return { page: 'golden-towns', slug: tail || undefined };
     case 'system': {
       const level = decodeURIComponent(rest[0] ?? 'fine');
       const id = decodeURIComponent(rest.slice(1).join('/'));

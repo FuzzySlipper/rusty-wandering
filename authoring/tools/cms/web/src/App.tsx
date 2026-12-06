@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiRequest } from './api';
-import { activeSection, atlasUrl, canyonStructuresUrl, influencesUrl, listingUrl, parseHash, reliefUrl, searchUrl, towersUrl, townBlocksUrl, traversalUrl, undergroundUrl, type Route } from './router';
+import { activeSection, atlasUrl, canyonStructuresUrl, influencesUrl, listingUrl, parseHash, reliefUrl, searchUrl, towersUrl, townBlocksUrl, townsUrl, traversalUrl, undergroundUrl, type Route } from './router';
 import { useApp } from './state';
 import { Empty } from './components/ui';
 import { OverviewPage } from './pages/OverviewPage';
@@ -16,6 +16,7 @@ import { InfluencesPage } from './pages/InfluencesPage';
 import { ReliefPage } from './pages/ReliefPage';
 import { TowerPage, TowersPage } from './pages/TowersPage';
 import { TownBlocksPage } from './pages/TownBlocksPage';
+import { TownsPage } from './pages/TownsPage';
 import { CanyonStructurePage, CanyonStructuresPage } from './pages/CanyonStructuresPage';
 
 interface GitStatus {
@@ -63,6 +64,8 @@ function renderRoute(route: Route) {
       return <TraversalSpotPage name={route.name} />;
     case 'town-blocks':
       return <TownBlocksPage blockKey={route.key} />;
+    case 'golden-towns':
+      return <TownsPage slug={route.slug} />;
   }
 }
 
@@ -86,7 +89,7 @@ export function App() {
   }, [route.page]);
 
   const section = activeSection(route);
-  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences' || route.page === 'relief' || route.page === 'town-blocks';
+  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences' || route.page === 'relief' || route.page === 'town-blocks' || route.page === 'golden-towns';
   return (
     <div class={`shell${atlas ? ' wide' : ''}`}>
       <aside class="sidebar">
@@ -121,6 +124,9 @@ export function App() {
           </a>
           <a href={canyonStructuresUrl()} aria-current={section === 'canyon-structures' ? 'page' : undefined}>
             Ruin canyons' structures
+          </a>
+          <a href={townsUrl()} aria-current={section === 'golden-towns' ? 'page' : undefined}>
+            Golden-seed towns
           </a>
           <a href={townBlocksUrl()} aria-current={section === 'town-blocks' ? 'page' : undefined}>
             Town blocks

@@ -6,7 +6,7 @@
     "check": "tsc --noEmit",
     "build": "rm -rf dist && esbuild src/main.tsx --bundle --splitting --format=esm --target=es2022 --jsx=automatic --jsx-import-source=preact --minify --outdir=dist --entry-names=app",
     "watch": "esbuild src/main.tsx --bundle --splitting --format=esm --target=es2022 --jsx=automatic --jsx-import-source=preact --sourcemap --watch --outdir=dist --entry-names=app",
-    "test": "esbuild test/relief.test.mjs test/townBlocks.test.mjs --bundle --platform=node --format=esm --log-level=warning --outdir=node_modules/.cache/cms-tests && node node_modules/.cache/cms-tests/relief.test.js && node node_modules/.cache/cms-tests/townBlocks.test.js"
+    "test": "esbuild test/relief.test.mjs test/townBlocks.test.mjs test/towns.test.mjs --bundle --platform=node --format=esm --log-level=warning --outdir=node_modules/.cache/cms-tests && node node_modules/.cache/cms-tests/relief.test.js && node node_modules/.cache/cms-tests/townBlocks.test.js && node node_modules/.cache/cms-tests/towns.test.js"
   },
   "dependencies": {
     "preact": "10.26.4",

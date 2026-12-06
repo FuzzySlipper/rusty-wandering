@@ -16,6 +16,8 @@ EXPORT_COMMAND = "dotnet run --project authoring/tools/golden-seed -c Release"
 UNDERGROUND_COMMAND = "dotnet run --project authoring/tools/golden-seed -c Release -- underground"
 INFLUENCES_COMMAND = "dotnet run --project authoring/tools/golden-seed -c Release -- influences"
 RELIEF_COMMAND = "dotnet run --project authoring/tools/golden-seed -c Release -- relief"
+TOWNS_COMMAND = "dotnet run --project authoring/tools/golden-seed -c Release -- towns"
+TOWN_SLUG = re.compile(r"^[a-z0-9-]+$")
 # The relief tiles' folder is named by their step in metres.
 RELIEF_FOLDER = re.compile(r"^\d+$")
 BUILD_COMMAND = "dotnet build authoring/tools/golden-seed -c Release"
@@ -121,6 +123,22 @@ class GoldenStore:
                     "reaches": [reach for reach in reaches if reach["flow"] >= min_flow]}
 
         return self.cache.get(("golden-drainage", min_flow), stamp, load)
+
+    def towns(self):
+        """The towns as the game lays them (#11404): written by golden-seed towns into towns/ in the export folder."""
+        index = self.cache.json(self.file("towns/index.json"))
+        if index is None:
+            raise NotFoundError(f"The export has no towns/index.json; run {TOWNS_COMMAND}.")
+        return index | {"command": TOWNS_COMMAND}
+
+    def town(self, slug):
+        if not TOWN_SLUG.match(slug):
+            raise NotFoundError("No such town.")
+        town = self.cache.json(self.file(f"towns/{slug}.json"))
+        if town is None:
+            raise NotFoundError(f"The export has no town {slug}; run {TOWNS_COMMAND}.")
+        patch = town["patch"]
+        return town | {"patch": patch | {"groundUrl": GOLDEN_MOUNT + patch["ground"], "waterUrl": GOLDEN_MOUNT + patch["water"]}}
 
     def window(self, id):
         if not id.replace("-", "").isalnum():
@@ -268,6 +286,9 @@ def register_routes(router, workspace):
     router.get("/api/golden/towers", lambda _req: golden.json_file("towers.json"))
     # The ruin canyons' structures (#11286, #11287): written by golden-seed canyon-structures into the export folder.
     router.get("/api/golden/canyon-structures", lambda _req: golden.json_file("canyon-structures.json"))
+    # The towns as the game lays them (#11404): written by golden-seed towns into the export folder.
+    router.get("/api/golden/towns", lambda _req: golden.towns())
+    router.get("/api/golden/towns/{slug}", lambda req: golden.town(req.params["slug"]))
     router.get("/api/golden/drainage", lambda req: golden.drainage(min_flow(req)))
     router.get("/api/golden/windows/{id}", lambda req: golden.window(req.params["id"]))
     router.get("/api/golden/tiles", lambda _req: golden.json_file("tiles/index.json"))

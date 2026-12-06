@@ -239,6 +239,27 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(missing.exception.code, 404)
             missing.exception.close()
 
+    def test_towns_name_the_census_command_until_written_then_serve_each_town_with_its_ground(self):
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            self.get("/api/golden/towns")
+        self.assertEqual(missing.exception.code, 404)
+        self.assertIn("-- towns", json.loads(missing.exception.read())["error"])
+        missing.exception.close()
+        folder = self.root / "authoring/assets/golden-seed/towns"
+        write(folder / "index.json", {"generatorVersion": 92, "towns": [{"slug": "kelpmouth", "name": "Kelpmouth"}], "rejected": []})
+        write(folder / "kelpmouth.json", {"slug": "kelpmouth", "patch": {"ground": "towns/kelpmouth.ground.f32", "water": "towns/kelpmouth.water.f32"}})
+        index = json.loads(self.get("/api/golden/towns")[1])
+        self.assertEqual(index["towns"][0]["slug"], "kelpmouth")
+        self.assertIn("-- towns", index["command"])
+        town = json.loads(self.get("/api/golden/towns/kelpmouth")[1])
+        self.assertEqual(town["patch"]["groundUrl"], "/media/golden/towns/kelpmouth.ground.f32")
+        self.assertEqual(town["patch"]["waterUrl"], "/media/golden/towns/kelpmouth.water.f32")
+        for path in ("/api/golden/towns/highwater", "/api/golden/towns/..%2Fmanifest", "/api/golden/towns/Kelp_mouth"):
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                self.get(path)
+            self.assertEqual(raised.exception.code, 404, path)
+            raised.exception.close()
+
     def test_a_cave_needs_a_mouth_id_and_the_built_exporter(self):
         for path, code in (("/api/golden/caves/not-a-cave", 404), ("/api/golden/caves/poi:-3:4", 503)):
             with self.assertRaises(urllib.error.HTTPError) as raised:

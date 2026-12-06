@@ -411,6 +411,39 @@ TownSite[] planned = [.. new[] { "Brackwater" }.Select(name => Seated(name, Sett
     .Concat(new[] { "Wending", "Two Waters", "Millbrook", "Otterholt", "Fernford", "Ashby" }.Select(name => Seated(name, SettlementKind.Town, 0, 0, -1.3)))
     .Select(settlement => TownSite.For(settlement, towns, Flat)!)];
 
+Check.Section("a point of a town probes to the block, level and ground tile the plan lays there, and its rows read land to water (#11404)", () =>
+{
+    foreach (TownSite site in planned)
+    {
+        TownGround ground = site.Settlement.Ground;
+        int wrong = 0, tiles = 0;
+        foreach ((int column, int row, PlanCell cell) in site.Plan.All())
+        {
+            BlockTile[,] laid = towns.Variants[cell.Variant].Ground;
+            for (int x = 0; x < TownBlock.Tiles; x++)
+                for (int z = 0; z < TownBlock.Tiles; z++)
+                {
+                    tiles++;
+                    Vector2 local = TownPlanner.InFrame(ground, column, row, new((x + .5f) * (float)TownGround.SurfaceTileMetres, (z + .5f) * (float)TownGround.SurfaceTileMetres));
+                    (double wx, double wz) = ground.World(local.X, local.Y);
+                    if (site.Probe(wx, wz, towns) is not { } at || at.Column != column || at.Row != row || at.TileX != x || at.TileZ != z || at.Tile != laid[z, x]
+                        || at.Level != ground.Grid.Level(column, row)) wrong++;
+                }
+        }
+
+        Check.Equal(0, wrong, $"{site.Name}: every one of {tiles} tiles probes to its own block and tile");
+        (double ox, double oz) = ground.World(ground.Landward - 1, ground.Grid.AcrossMin + 1);
+        Check.That(site.Probe(ox, oz, towns) is null, $"{site.Name}: a point off the grid probes to nothing");
+        string[] rows = [.. site.BlockRows()];
+        Check.Equal(site.Plan.Rows, rows.Length, $"{site.Name}: a row a line");
+        Check.That(rows.Select((line, row) => line.Split(" | ").Length == site.Plan.Columns && line.Contains(site.Plan.At(0, row).Variant, StringComparison.Ordinal)).All(ok => ok),
+            $"{site.Name}: each row lists its columns from land to water");
+    }
+
+    TownGrid stepped = new(2, 2, 0, [4, 5, 3, 4], TownFit.Level);
+    Check.Equal(1.0, stepped.LargestStep, "the largest step is read between neighbours (1 m), not across the grid's diagonal (2 m)");
+});
+
 Check.Section("a plan stands its buildings on its grid, land side, and the traveller arrives outside it on its street (#11403)", () =>
 {
     foreach (TownSite site in planned)

@@ -225,6 +225,37 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
         return null;
     }
 
+    /// <summary>
+    /// The plan row by row across the town, each cell from land to water as its block (turned and flipped) and level (#11404): what
+    /// golden-seed towns and craft.town.blocks print.
+    /// </summary>
+    internal IEnumerable<string> BlockRows()
+    {
+        TownGrid grid = Settlement.Ground.Grid;
+        for (int row = 0; row < Plan.Rows; row++)
+        {
+            int across = row;
+            yield return string.Create(CultureInfo.InvariantCulture, $"row {row}: ") + string.Join(" | ", Enumerable.Range(0, Plan.Columns).Select(column =>
+                string.Create(CultureInfo.InvariantCulture, $"{Plan.At(column, across).Variant} @{grid.Level(column, across):F0}")));
+        }
+    }
+
+    /// <summary>
+    /// What a point of the town is (#11404), none off its grid: the block it falls in, its level, and the 2 m ground tile there with the
+    /// tile's place in the block (column toward the water, row across).
+    /// </summary>
+    internal (int Column, int Row, PlanCell Cell, double Level, int TileX, int TileZ, BlockTile Tile)? Probe(double x, double z, TownContent content)
+    {
+        TownGround ground = Settlement.Ground;
+        (double along, double across) = ground.Local(x, z);
+        if (ground.Block(along, across) is not (int column, int row)) return null;
+        PlanCell cell = Plan.At(column, row);
+        BlockTile[,] tiles = content.Variants[cell.Variant].Ground;
+        int tileX = Math.Clamp((int)Math.Floor((along - ground.Landward - (column * TownGround.BlockMetres)) / TownGround.SurfaceTileMetres), 0, tiles.GetLength(1) - 1);
+        int tileZ = Math.Clamp((int)Math.Floor((across - ground.Grid.AcrossMin - (row * TownGround.BlockMetres)) / TownGround.SurfaceTileMetres), 0, tiles.GetLength(0) - 1);
+        return (column, row, cell, ground.Grid.Level(column, row), tileX, tileZ, tiles[tileZ, tileX]);
+    }
+
     internal string Describe => string.Create(CultureInfo.InvariantCulture,
         $"{Key}|{Settlement.Kind}|{Frame.X:F0},{Frame.Z:F0}|ground={Frame.Y:F1}|facing={Frame.FacingX:F2},{Frame.FacingZ:F2}|{Recipe}");
 

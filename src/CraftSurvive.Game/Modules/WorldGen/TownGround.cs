@@ -25,6 +25,23 @@ internal sealed record TownGrid(int Columns, int Rows, double AcrossMin, double[
 {
     internal double Level(int column, int row) => Levels[(column * Rows) + row];
 
+    /// <summary>The largest difference between two neighbouring blocks' levels (m), for the census (#11404).</summary>
+    internal double LargestStep
+    {
+        get
+        {
+            double largest = 0;
+            for (int column = 0; column < Columns; column++)
+                for (int row = 0; row < Rows; row++)
+                {
+                    if (column + 1 < Columns) largest = Math.Max(largest, Math.Abs(Level(column, row) - Level(column + 1, row)));
+                    if (row + 1 < Rows) largest = Math.Max(largest, Math.Abs(Level(column, row) - Level(column, row + 1)));
+                }
+
+            return largest;
+        }
+    }
+
     public bool Equals(TownGrid? other) =>
         other is not null && Columns == other.Columns && Rows == other.Rows && AcrossMin == other.AcrossMin && Fit == other.Fit
         && Levels.AsSpan().SequenceEqual(other.Levels);

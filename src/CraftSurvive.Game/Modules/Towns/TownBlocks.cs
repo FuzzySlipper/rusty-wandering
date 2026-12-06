@@ -478,6 +478,18 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             : throw new InvalidDataException($"Town block '{key}' names '{value}', which is not a {typeof(T).Name}.");
 
     /// <summary>The ground letters: S street, L lane, Y yard, G garden, R grass, T terrain (the natural ground shows), W water.</summary>
+    /// <summary>A ground tile's letter in a block file (#11404): the census and craft.town.probe print it.</summary>
+    internal static char Letter(BlockTile tile) => tile switch
+    {
+        BlockTile.Street => 'S',
+        BlockTile.Lane => 'L',
+        BlockTile.Yard => 'Y',
+        BlockTile.Garden => 'G',
+        BlockTile.Grass => 'R',
+        BlockTile.Terrain => 'T',
+        _ => 'W',
+    };
+
     private static BlockTile Tile(string key, char letter) => letter switch
     {
         'S' => BlockTile.Street,

@@ -389,7 +389,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, () => worldBuilt ? townSites : [])));
         RequireRegistration(registrar.Register(new MenuDebugModule(PauseReadout)));
         RequireRegistration(registrar.Register(new TownDebugModule(key => EnterTown(key is "" or TownDoorstepKey ? null : key), LeaveTown, () => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none"), TownMotion,
-            () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService)));
+            () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(productDebug));

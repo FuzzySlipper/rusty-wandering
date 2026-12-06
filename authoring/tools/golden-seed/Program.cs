@@ -23,6 +23,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- canyon-census [--out DIR] [--workers N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- towers [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- town-shores [--seed N] [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- towns [--seed N] [--size METRES] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cave-water [--out DIR] [--workers N] [--every N]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- cover [boxes] [--start ROW] [--into METRES] [--trench METRES] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- karst-surface [--every N] [--workers N] [--system ID] [--out DIR]
@@ -48,6 +49,10 @@ using Rusty.Engine;
 // deep-drains/ into the export folder: drains.tsv, carved.tsv, resurgences.tsv and the field's rasters; it checks the plan's
 // invariants against the game's, reports the towers' underways, and with --systems builds every system (minutes) to measure
 // the floors the plan estimates and check that no joined system keeps a spring of its own (see DeepDrainCensus.cs).
+// towns (#11404) lays every town as the game does and writes towns/ into the export folder for the CMS Towns page: index.json, a
+// census.txt line block a town (grid, blocks and levels, largest step, the water's edge against the waterfront, rim clearance,
+// pieces over water or off the pad, sites passed over), and a town's own JSON with its pieces as the game stands them and a 1 m
+// patch of the walked ground and water about it (see TownCensus.cs).
 // great-river measures the great river's trunk (#11426) on the walked drainage: the course the seed drew, the trunk's length,
 // catchment share, mouth discharge, floodplain width and tributaries (see GreatRiverCensus.cs).
 
@@ -243,6 +248,18 @@ if (command == "town-shores")
     MapRegions.For(shoreMap).Capacity = RegionTilesKept;
     return TownShores.Run(shoreMap, shoreConfiguration.CreateRecipe(EngineTerrainDraws.Shared, shoreMap), TownContent.Read(TownContentFiles(repo)),
         options.ContainsKey("out") ? output : Path.Combine(repo, "authoring/assets/town-shores", shoreSeed.ToString(CultureInfo.InvariantCulture)), Console.WriteLine);
+}
+
+if (command == "towns")
+{
+    // The towns as the game lays them (#11404): the census, and towns/ for the CMS Towns page.
+    JsonObject townsConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration townsConfiguration = new(
+        options.TryGetValue("seed", out string? townsSeed) ? ulong.Parse(townsSeed, CultureInfo.InvariantCulture) : townsConfig["seed"]!.GetValue<ulong>(),
+        options.TryGetValue("size", out string? townsSize) ? int.Parse(townsSize, CultureInfo.InvariantCulture) : townsConfig["size"]!.GetValue<int>());
+    WorldMap townsMap = WorldMapGenerator.Generate(townsConfiguration);
+    MapRegions.For(townsMap).Capacity = RegionTilesKept;
+    return TownCensus.Run(townsMap, townsConfiguration.CreateRecipe(EngineTerrainDraws.Shared, townsMap), TownContent.Read(TownContentFiles(repo)), output, Console.WriteLine);
 }
 
 if (command == "canyon-census")
