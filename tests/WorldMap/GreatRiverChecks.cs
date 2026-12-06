@@ -76,7 +76,75 @@ internal static class GreatRiverChecks
         Check.That(trunk.FloodplainMetres.Widest >= 5_000, $"seed {seed}: the trunk's floodplain opens kilometres wide ({trunk.FloodplainMetres.Widest:F0} m at its widest)");
         Check.That(Settlements.For(map).FirstOrDefault(s => s.Kind == SettlementKind.Port) is Settlement port && port.Reach == trunk.Mouth.Id,
             $"seed {seed}: the start's port stands at the trunk's mouth");
+        FloodplainWatersOn(map, trunk);
     }
+
+    /// <summary>What the floodplain must hold of still water: oxbow lakes and backwaters.</summary>
+    private const int LeastOxbows = 4, LeastBackwaters = 3;
+
+    /// <summary>A still water's banks are judged this far beyond its edge, and perched where they stand this far below it (m).</summary>
+    private const double WaterBankProbe = 4, WaterPerched = 0.5;
+
+    /// <summary>A seated town may stand a little off its chosen site; its waters keep this much of their clearance from it (m).</summary>
+    private const double SeatedSlack = 500;
+
+    /// <summary>
+    /// The trunk's floodplain waters on the walked ground: enough oxbows and backwaters, each water where it is drawn (an oxbow
+    /// a lake, a backwater the trunk's own still water), its banks over its water, and clear of every town.
+    /// </summary>
+    private static void FloodplainWatersOn(WorldMap map, GreatRiverTrunk trunk)
+    {
+        ulong seed = map.Configuration.Seed, noise = map.Configuration.Contract.GeographyNoiseSeed;
+        MapRegions regions = MapRegions.For(map);
+        FloodplainWaters waters = regions.FloodplainWaters;
+        int oxbows = waters.Oxbows.Count(), backwaters = waters.Backwaters.Count();
+        Console.WriteLine($"great river floodplain, seed {seed}: {oxbows} oxbow lakes, {backwaters} backwaters");
+        Check.That(oxbows >= LeastOxbows && backwaters >= LeastBackwaters,
+            $"seed {seed}: the trunk's floodplain holds oxbow lakes and backwaters ({oxbows} and {backwaters}, at least {LeastOxbows} and {LeastBackwaters})");
+
+        HashSet<int> stem = [.. trunk.Stem.Select(reach => reach.Id)];
+        int wrong = 0, samples = 0, perched = 0;
+        double deepest = 0;
+        foreach (FloodplainWater water in waters.Waters)
+        {
+            FloodplainWater.Point middle = water.Middle;
+            MapSample at = regions.Sample(middle.X, middle.Z);
+            WaterBody body = WaterRules.Body(at, TerrainRecipe.NaturalGround(noise, at, middle.X, middle.Z));
+            bool right = water.Kind == FloodplainWaterKind.Oxbow
+                ? body == WaterBody.Lake
+                : body == WaterBody.River && stem.Contains(at.RiverReach) && at.RiverFlowX == 0 && at.RiverFlowZ == 0;
+            if (!right) wrong++;
+
+            for (int k = 1; k + 1 < water.Line.Count; k += 4)
+            {
+                FloodplainWater.Point p = water.Line[k], before = water.Line[k - 1], after = water.Line[k + 1];
+                double tx = after.X - before.X, tz = after.Z - before.Z, tl = Math.Sqrt((tx * tx) + (tz * tz));
+                MapSample centre = regions.Sample(p.X, p.Z);
+                double surface = WaterRules.Surface(centre);
+                if (tl == 0 || surface <= GenerationConstants.WaterLevel || centre.InRiver && water.Kind == FloodplainWaterKind.Backwater && centre.RiverReach != water.Reach)
+                    continue;
+                foreach (int side in (int[])[-1, 1])
+                {
+                    double bx = p.X - (tz / tl * side * (p.HalfWidth + WaterBankProbe)), bz = p.Z + (tx / tl * side * (p.HalfWidth + WaterBankProbe));
+                    MapSample beside = regions.Sample(bx, bz);
+                    // A backwater's mouth opens into the trunk: its water there is the trunk's, not a bank.
+                    if (beside.InRiver && WaterRules.Surface(beside) >= surface - WaterPerched) continue;
+                    samples++;
+                    double perch = surface - TerrainRecipe.NaturalGround(noise, beside, bx, bz);
+                    if (perch > WaterPerched) perched++;
+                    deepest = Math.Max(deepest, perch);
+                }
+            }
+        }
+
+        Check.That(wrong == 0, $"seed {seed}: every floodplain water is water where it is drawn, an oxbow a lake and a backwater the trunk's still water ({wrong} not)");
+        Check.That(samples > 0 && perched == 0, $"seed {seed}: the floodplain waters' banks stand over their water ({perched} of {samples} bank samples below it, deepest {deepest:F1} m)");
+        double keep = FloodplainWaters.SiteClearance - SeatedSlack;
+        Check.That(waters.Waters.All(water => water.Line.All(p => Settlements.For(map).All(town => Square(town.X - p.X) + Square(town.Z - p.Z) >= keep * keep))),
+            $"seed {seed}: no floodplain water comes within {keep / 1000:F1} km of a town");
+    }
+
+    private static double Square(double v) => v * v;
 
     /// <summary>The trunk on the golden seed's continent, besides the lane's own.</summary>
     internal static void Golden() => Continent(WorldMapGenerator.Generate(new TerrainConfiguration(GoldenSeed, MapScale.DefaultContinentalSize)));

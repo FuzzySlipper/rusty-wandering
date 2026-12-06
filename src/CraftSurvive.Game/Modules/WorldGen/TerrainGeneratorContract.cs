@@ -211,9 +211,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// cut into its floor, to an estuary where the sea runs inland; a settlement is looked for past a great river's floodplain;
     /// version 92 gives an excavation the diggers' dead water works (#11398) where a stream or a dry gully runs behind its rim: a
     /// dry masonry dam with its sluice gate and silt, a flume down the canyon wall on trestles, broken and sagging in places, and
-    /// a dead monitor on the canyon floor below the way in, its plinth and the dam's blocks colliding.
+    /// a dead monitor on the canyon floor below the way in, its plinth and the dam's blocks colliding;
+    /// version 93 lays the great river's floodplain waters (#11426), oxbow lakes cut off beside its trunk and backwaters open to
+    /// it, each sunk below the floodplain about it, and keeps every river's banks at least at its water across the bank, where
+    /// the blended tiles had drawn a spur's held band below it.
     /// </summary>
-    internal const uint CurrentVersion = 92;
+    internal const uint CurrentVersion = 93;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

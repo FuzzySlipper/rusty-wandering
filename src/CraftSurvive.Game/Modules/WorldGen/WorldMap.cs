@@ -312,9 +312,15 @@ internal sealed class WorldMap
         }
         double bank = Ease(river.HalfWidth, river.HalfWidth + river.Bank, river.Distance);
         double shore = river.Surface + BankFreeboard;
+        double elevation = shore + (broad.Elevation - shore) * bank;
+        // The banks stand at least at the water (#11426): a region tile holds the ground beside a river at its surface, but
+        // its lattice is blended smoothly, which draws a held band one node wide on a spur below the water; across the bank
+        // the ground keeps to the surface, easing out to the land by the quiet distance. A sea or lake bed is not raised.
+        if (elevation < river.Surface && broad.Elevation >= GenerationConstants.WaterLevel && !broad.InLake)
+            elevation += (river.Surface - elevation) * (1 - quiet);
         return broad with
         {
-            Elevation = shore + (broad.Elevation - shore) * bank,
+            Elevation = elevation,
             Rock = broad.Rock * bank,
             Detail = broad.Detail * quiet,
         };

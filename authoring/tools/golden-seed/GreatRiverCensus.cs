@@ -31,6 +31,18 @@ internal static class GreatRiverCensus
         log(FormattableString.Invariant($"  floodplain width median {trunk.FloodplainMetres.Median / 1000:F2} km, widest {trunk.FloodplainMetres.Widest / 1000:F2} km at {At(trunk.WidestFloodplainNode)}; low ground (within {GreatRiverTrunk.LowGroundRise:F0} m of the water) median {trunk.LowGroundMetres.Median / 1000:F2} km, widest {trunk.LowGroundMetres.Widest / 1000:F2} km"));
         log(FormattableString.Invariant($"  tributaries joining: {trunk.Confluences.Count} confluences, {trunk.Tributaries.Canoe} canoe rivers ({trunk.Tributaries.Boat} boat rivers) among them"));
         log(FormattableString.Invariant($"  canyon on the trunk: {trunk.CanyonNodes} nodes"));
+        // Its floodplain's still waters: the loops it has cut off and the side arms open to it.
+        FloodplainWaters waters = MapRegions.For(map).FloodplainWaters;
+        string Spread(IEnumerable<double> values)
+        {
+            double[] sorted = [.. values.Order()];
+            return sorted.Length == 0 ? "none" : FormattableString.Invariant($"{sorted[0]:F0}-{sorted[^1]:F0} m, median {sorted[sorted.Length / 2]:F0} m");
+        }
+
+        FloodplainWater[] oxbows = [.. waters.Oxbows], backwaters = [.. waters.Backwaters];
+        log(FormattableString.Invariant($"  floodplain waters: {oxbows.Length} oxbow lakes (loop length {Spread(oxbows.Select(w => w.Line[^1].Along))}, water width {Spread(oxbows.Select(w => 2 * w.Middle.HalfWidth))}), {backwaters.Length} backwaters (length {Spread(backwaters.Select(w => w.Line[^1].Along))})"));
+        foreach (FloodplainWater water in waters.Waters)
+            log(FormattableString.Invariant($"    {water.Kind} {water.Id} at ({water.Middle.X:F0}, {water.Middle.Z:F0}), {water.Line[^1].Along:F0} m long, {2 * water.Middle.HalfWidth:F0} m wide, {water.Depth:F1} m deep"));
         // The settlements the trunk carries (#11425 builds on it): the port at its mouth, and the towns on its reaches.
         HashSet<int> stem = [.. trunk.Stem.Select(reach => reach.Id)];
         IReadOnlyList<Settlement> settlements = Settlements.For(map);
@@ -90,6 +102,8 @@ internal static class GreatRiverCensus
         }
 
         foreach ((double u, double v) in trunk.Course.Points) Plot(u * radius, v * radius, 240, 220, 40);
+        foreach (FloodplainWater water in MapRegions.For(map).FloodplainWaters.Waters)
+            foreach (FloodplainWater.Point point in water.Line) Plot(point.X, point.Z, 250, 250, 250, 2);
         foreach (Reach reach in trunk.Stem)
             foreach (int node in reach.Nodes) Plot(grid.X(node), grid.Z(node), 230, 40, 40, 2);
 

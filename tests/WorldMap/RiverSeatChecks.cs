@@ -23,13 +23,11 @@ internal static class RiverSeatChecks
     /// <summary>
     /// Before #10180 an eighth to a quarter of small-river samples were perched, by up to 26 m on seed 13. #11270 allowed 3 m
     /// for a stream crossing the steep flank of the tower over the plateau; since #11271 a region tile keeps the ground near a
-    /// river at least at its water, which seats such streams (1.4 m at worst), so the allowance was 2 m again. #11426's great
-    /// river lowers the basin about the tower over the plateau, steepening the torrents on its flank by the arrival (slopes of
-    /// 0.3 to 0.4): where one runs down a spur the tile's held band is about one 32 m node wide, and the blend's cubic smoothing
-    /// draws its banks below the water, 5.1 m at worst on seed 12345. The allowance covers that until #11436 seats them; the
-    /// share of perched samples still holds.
+    /// river at least at its water, which seats such streams (1.4 m at worst), so the allowance is 2 m again. #11426's great
+    /// river steepened the torrents on the tower's flank by the arrival (slopes of 0.3 to 0.4), where a held band one 32 m node
+    /// wide on a spur was blended below the water by up to 5.1 m; the walked channel now keeps its banks at the water.
     /// </summary>
-    private const double MostPerchedShare = 0.03, DeepestPerch = 5.5;
+    private const double MostPerchedShare = 0.03, DeepestPerch = 2;
     /// <summary>Float storage of the network's surface (m).</summary>
     private const double LevelTolerance = 0.01;
     private const double ShapedSpacing = 6;

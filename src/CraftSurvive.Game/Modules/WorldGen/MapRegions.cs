@@ -48,6 +48,7 @@ internal sealed class MapRegions
 
     private readonly WorldMap continent;
     private readonly Lazy<MapDrainage> drainage;
+    private readonly Lazy<FloodplainWaters> floodplainWaters;
     private readonly TerrainConfiguration tileConfiguration;
     private readonly MapScale tileScale;
     private readonly ConcurrentDictionary<(int X, int Z), Lazy<RegionTile>> tiles = new();
@@ -66,6 +67,7 @@ internal sealed class MapRegions
         if (!continent.Scale.Continental) throw new ArgumentException("Only a continent is refined into regions.", nameof(continent));
         this.continent = continent;
         drainage = new(() => new MapDrainage(continent), LazyThreadSafetyMode.ExecutionAndPublication);
+        floodplainWaters = new(() => FloodplainWaters.Build(continent, Drainage, LandBeside), LazyThreadSafetyMode.ExecutionAndPublication);
         tileConfiguration = continent.Configuration with { Size = TileExtent };
         // A tile simulates at regional resolution but stands at continental elevations.
         tileScale = MapScale.Regional with { PeakElevation = continent.Scale.PeakElevation, MaximumElevation = continent.Scale.MaximumElevation };
@@ -95,6 +97,9 @@ internal sealed class MapRegions
 
     /// <summary>The continent's drainage network, built on first use (seconds; once per world).</summary>
     internal MapDrainage Drainage => drainage.Value;
+
+    /// <summary>The great river's oxbows and backwaters (#11426), laid on the drainage on first use and drawn after its rivers.</summary>
+    internal FloodplainWaters FloodplainWaters => floodplainWaters.Value;
 
     /// <summary>The canyons the walked ground is cut by (#11227): the drainage's natural canyons, applied per sample after the tiles, as the rivers are.</summary>
     internal MapCanyons Canyons => Drainage.Canyons;
@@ -249,7 +254,9 @@ internal sealed class MapRegions
         MapCanyons canyons = Canyons;
         if (canyons.Any) blended = canyons.Cut(blended, x, z, LandBeside);
         // Every tile shapes the network's reaches identically, so the owning tile's share answers for all.
-        return Tile(TileAt(x, z)).Rivers.Nearest(x, z) is RiverInfluence river ? WorldMap.Channel(blended, river) : blended;
+        MapSample shaped = Tile(TileAt(x, z)).Rivers.Nearest(x, z) is RiverInfluence river ? WorldMap.Channel(blended, river) : blended;
+        // The great river's still waters (#11426) are drawn after the rivers, each level taken from the land about it.
+        return FloodplainWaters.Shape(shaped, x, z);
     }
 
     /// <summary>
@@ -258,7 +265,7 @@ internal sealed class MapRegions
     /// </summary>
     internal CanyonInfluence? CanyonAt(double x, double z) => Canyons.At(x, z, LandBeside);
 
-    /// <summary>The tiles' ground at a point beside a canyon, before canyons and rivers; off the map, no land.</summary>
+    /// <summary>The tiles' ground before canyons and rivers, read beside a canyon and about a floodplain water; off the map, no land.</summary>
     private double LandBeside(double x, double z) => continent.Contains(x, z) ? Blended(x, z).Elevation : double.NaN;
 
     /// <summary>The tiles' blended geography at a world position, before the network's rivers are drawn over it.</summary>
