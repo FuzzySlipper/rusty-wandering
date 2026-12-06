@@ -86,6 +86,34 @@ internal enum KitPiece
 
     /// <summary>The cache's seal insert, drawn in its own emissive material (amber).</summary>
     TowerCacheSeal,
+
+    /// <summary>
+    /// The diggers' dress over an excavation's portal (#11397): bronze-clad hardwood posts either side of the opening, a
+    /// stepped bronze lintel over it, a torch bracket on each post and the sluice gate raised in its guides. In the portal's
+    /// frame: the origin on the threshold's middle at the frame's outer face, its front to -z.
+    /// </summary>
+    DiggerPortal,
+
+    /// <summary>The portal's two bracket torches' cold flames, drawn in their own emissive material.</summary>
+    DiggerPortalGlow,
+
+    /// <summary>A section of the diggers' dry dam (#11397): dressed stone blocks, a bronze sluice gate and its lever beam.</summary>
+    DiggerSluiceGate,
+
+    /// <summary>A section of the diggers' flume (#11397): a carved hardwood trough 6 m long on two braced trestles, 3 m up.</summary>
+    DiggerFlume,
+
+    /// <summary>The diggers' water monitor (#11397): a stone base, a bronze goose-neck and a long tapering barrel aimed -z.</summary>
+    DiggerMonitor,
+
+    /// <summary>A digger valve stand (#11397): a waist-high bronze post with a valve ring, a pipe through its foot along x.</summary>
+    DiggerValveStand,
+
+    /// <summary>A digger torch standard (#11397): a tall bronze stand with an open ribbed cup and a pale shard in it.</summary>
+    DiggerTorchStandard,
+
+    /// <summary>The standard's cold flame, drawn in its own emissive material.</summary>
+    DiggerTorchGlow,
 }
 
 /// <summary>
@@ -635,7 +663,7 @@ internal static class DungeonKit
     /// </summary>
     internal static bool Collides(KitPiece piece) => piece is not (KitPiece.Floor or KitPiece.FloorHeaved or KitPiece.Vault or KitPiece.Stair
         or KitPiece.Sphere or KitPiece.SphereGreat or KitPiece.Relic or KitPiece.RelicGlow or KitPiece.BreachRubble or KitPiece.RubbleSlope or KitPiece.RubbleHeap
-        or KitPiece.Ledge1 or KitPiece.Ledge2 or KitPiece.Ledge4 or KitPiece.TowerCacheSeal);
+        or KitPiece.Ledge1 or KitPiece.Ledge2 or KitPiece.Ledge4 or KitPiece.TowerCacheSeal or KitPiece.DiggerPortalGlow or KitPiece.DiggerTorchGlow);
 
     /// <summary>
     /// The piece whose shape a piece collides as: an alcove or roundel wall as the plain wall, a broken rib as the whole
@@ -719,6 +747,14 @@ internal static class DungeonKit
         KitPiece.Ledge4 => "ledge-4",
         KitPiece.TowerCache => "tower-cache",
         KitPiece.TowerCacheSeal => "tower-cache-seal",
+        KitPiece.DiggerPortal => "digger-portal",
+        KitPiece.DiggerPortalGlow => "digger-portal-glow",
+        KitPiece.DiggerSluiceGate => "digger-sluice-gate",
+        KitPiece.DiggerFlume => "digger-flume",
+        KitPiece.DiggerMonitor => "digger-monitor",
+        KitPiece.DiggerValveStand => "digger-valve-stand",
+        KitPiece.DiggerTorchStandard => "digger-torch-standard",
+        KitPiece.DiggerTorchGlow => "digger-torch-glow",
         _ => "corner",
     };
 

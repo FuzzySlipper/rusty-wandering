@@ -10,13 +10,15 @@ namespace CraftSurvive.Game.Modules.Dungeons;
 /// fill and buildings) and everywhere else passes through to the ground (<see cref="CaveInterior.PassThrough"/>).
 /// <list type="bullet">
 /// <item><b>The approach box:</b> the diggers' portal at the wall's foot, a dressed frame of cut stone with a timber lintel
-/// and a threshold, two cut steps up to it with a ramp of washed-out spoil banked beside them, and the dug passage behind it,
-/// five metres square with a rounded roof and timber props, climbing by cut steps to the old ground; their sluice channel down
+/// and a threshold, dressed in their bronze (#11397: clad posts, a stepped lintel, bracket torches and the raised sluice
+/// gate, as kit pieces), two cut steps up to it with a ramp of washed-out spoil banked beside them, and the dug passage
+/// behind it, five metres square with a rounded roof and timber props, climbing by cut steps to the old ground; their sluice channel down
 /// the middle of its floor, out over the threshold and the steps.</item>
 /// <item><b>The hall box:</b> a broad vault the diggers' jets cut out of the burial fill at the old ground, its floor the city's
 /// paving, its walls and roof the fill's earth and gravel beds, scalloped and fluted where the water cut them, pillars of fill
-/// left standing, the sluice channel's head by the way in and the diggers' cold hearth beside it; and the Ancient buildings
-/// standing in it, built from the ruin kit, the far one still half in the fill.</item>
+/// left standing, the sluice channel's head by the way in and the diggers' cold hearth beside it, their gear left behind (#11397:
+/// torch standards by the way in, valve stands by the channel, a dead monitor aimed at the wall it cut); and the Ancient
+/// buildings standing in it, built from the ruin kit, the far one still half in the fill.</item>
 /// <item><b>The spoil box:</b> out in the canyon before the portal, the fan of fill the water carried out, spread over the
 /// canyon's floor in low braided bars of sand and gravel, a trench cut through its head to the portal's steps.</item>
 /// </list>
@@ -95,6 +97,19 @@ internal static class ExcavationBoxes
 
     /// <summary>The relic beside a building's doorway: this far out from its wall, and this far aside of the doorway.</summary>
     private const float DoorRelicOut = 2f, DoorRelicAside = 2.5f;
+
+    /// <summary>
+    /// The diggers' gear in the hall (#11397): a torch standard this far in from the way in, this far either side of the
+    /// passage's middle; a valve stand this far to the side of the sluice channel at each of these runs in from the way in;
+    /// a dead monitor this far back from the dug wall it is aimed at, kept this far from a building, a doorway's front, the
+    /// way in and the hearth, its footprint (back to front along its aim, and either side) clear to this height.
+    /// </summary>
+    private const float TorchIn = 3f, TorchAside = 4f, ValveAside = 1.5f;
+
+    private static readonly float[] ValvesIn = [6.5f, 13.5f];
+    private const float MonitorBack = 7f, MonitorClearOfBuildings = 3f, MonitorClearOfDoors = 7f, MonitorClearOfWayIn = 12f, MonitorClearOfHearth = 6f;
+    private const float MonitorFootBack = 4.2f, MonitorFootFront = 3.8f, MonitorFootAside = 1.6f;
+    private const int MonitorClearHeight = 3, MonitorAims = 24;
 
     /// <summary>A building's doorway onto the hall, as the kit's joins are: two wide and three tall.</summary>
     private const int DoorHalf = 1, DoorHeight = 3;
@@ -291,8 +306,13 @@ internal static class ExcavationBoxes
 
         Vector3 portal = new(foot - FrameDepth - 1, floor0, Middle + 0.5f);
         Vector3 top = new(SizeX - 1, floor0 + rise, Middle + 0.5f);
-        DungeonLayout layout = new($"{structure.Id}-approach", canvas.Volume, portal, top, []);
-        string readout = $"{structure.Id} approach: portal at the wall's foot, passage climbing {rise} m to the old ground";
+        // The diggers' dress over the portal (#11397), on the frame's outer face over the threshold's middle, facing out (-x).
+        KitPlacement dress = new(KitPiece.DiggerPortal, new Vector3(fx0, floor0, Middle + 0.5f), MathF.PI / 2, Vector2.One, Vector2.Zero);
+        DungeonLayout layout = new($"{structure.Id}-approach", canvas.Volume, portal, top, [])
+        {
+            Kit = [dress, dress with { Piece = KitPiece.DiggerPortalGlow }],
+        };
+        string readout = $"{structure.Id} approach: portal at the wall's foot in the diggers' bronze dress, passage climbing {rise} m to the old ground";
         return Finish(canvas, layout, readout) with { Ramp = ramp };
     }
 
@@ -490,9 +510,10 @@ internal static class ExcavationBoxes
         (int ox, int oz) = faceDoor switch { 0 => (1, 0), 1 => (-1, 0), 2 => (0, 1), _ => (0, -1) };
         Vector3 mouth = new((mxDoor * Cell) + (Cell / 2f) + (ox * Cell), floor, (mzDoor * Cell) + (Cell / 2f) + (oz * Cell));
         RuinSize size = plan.Buildings.Count >= 3 ? RuinSize.Large : RuinSize.Wing;
+        (List<KitPlacement> works, bool monitor) = DiggerWorks(canvas, plan, doors, floor, (x, z) => x >= 0 && x < SizeX && z >= 0 && z < SizeZ && roof[x, z] >= 0);
         DungeonLayout layout = new($"{structure.Id}-hall", drawn, arrival, mouth, lights)
         {
-            Kit = kit,
+            Kit = [.. kit, .. works],
             KitDrawn = drawn,
             Relics = relics,
             Modules = placed,
@@ -504,8 +525,87 @@ internal static class ExcavationBoxes
             RuinVault = vault,
             RuinDoorways = ModularDungeon.Doorways(joins),
         };
-        string readout = $"{structure.Id} hall: {plan.HallHeight} m vault, {plan.Buildings.Count} buildings ({placed.Count} modules, {kit.Count} kit pieces), {plan.Pillars.Count} pillars, ruin life {size}";
+        string readout = $"{structure.Id} hall: {plan.HallHeight} m vault, {plan.Buildings.Count} buildings ({placed.Count} modules, {kit.Count} kit pieces), {plan.Pillars.Count} pillars, {works.Count(w => w.Piece == KitPiece.DiggerTorchStandard)} torch standards, {works.Count(w => w.Piece == KitPiece.DiggerValveStand)} valve stands, {(monitor ? "a dead monitor" : "no monitor")}, ruin life {size}";
         return Finish(canvas, layout, readout, placed, vault);
+    }
+
+    /// <summary>
+    /// The gear the diggers left in the hall (#11397): torch standards either side of the way in, valve stands beside the
+    /// sluice channel where their pipe crossed the floor, and a dead monitor aimed at the scalloped wall its jet cut, at the
+    /// first spot round the hall (from an angle the seed picks) clear of the buildings, their doorways, the way in and the
+    /// hearth. Each stands only on clear floor; whether the monitor found a place.
+    /// </summary>
+    private static (List<KitPlacement> Works, bool Monitor) DiggerWorks(Canvas canvas, ExcavationPlan plan, IReadOnlyList<(int X, int Z, int Face)> doors, int floor,
+        Func<int, int, bool> dug)
+    {
+        List<KitPlacement> works = [];
+        // Whether the floor is clear over a turned rectangle of the hall: solid underfoot and air to a height over every column.
+        bool Clear(Vector2 at, Vector2 along, float back, float front, float aside, int height)
+        {
+            Vector2 across = new(-along.Y, along.X);
+            for (float t = -back; t <= front; t += 0.5f)
+            for (float u = -aside; u <= aside; u += 0.5f)
+            {
+                Vector2 p = at + (along * t) + (across * u);
+                int x = (int)MathF.Floor(p.X), z = (int)MathF.Floor(p.Y);
+                if (!Canvas.Inside(x, floor, z) || !dug(x, z) || canvas.At(x, floor - 1, z) == BlockId.Air) return false;
+                for (int y = floor; y < floor + height; y++)
+                {
+                    if (canvas.At(x, y, z) != BlockId.Air) return false;
+                }
+            }
+
+            return true;
+        }
+
+        foreach (float side in new[] { -1f, 1f })
+        {
+            Vector2 at = new(TorchIn, Middle + 0.5f + (side * TorchAside));
+            if (!Clear(at, Vector2.UnitX, 0.5f, 0.5f, 0.5f, MonitorClearHeight)) continue;
+            Vector3 foot = new(at.X, floor, at.Y);
+            works.Add(new KitPlacement(KitPiece.DiggerTorchStandard, foot, 0f, Vector2.One, Vector2.Zero));
+            works.Add(new KitPlacement(KitPiece.DiggerTorchGlow, foot, 0f, Vector2.One, Vector2.Zero));
+        }
+
+        foreach (float valveIn in ValvesIn)
+        {
+            // Its pipe runs along x, beside the channel on the side away from the way's middle.
+            Vector2 at = new(valveIn, ChannelZ + 0.5f - ValveAside);
+            if (!Clear(at, Vector2.UnitX, 1f, 1f, 0.4f, 2)) continue;
+            works.Add(new KitPlacement(KitPiece.DiggerValveStand, new Vector3(at.X, floor, at.Y), 0f, Vector2.One, Vector2.Zero));
+        }
+
+        Vector2 centre = new(plan.HallReach / 2f, Middle + 0.5f), wayIn = new(0f, Middle + 0.5f), hearth = new(HearthIn, Middle + HearthOff);
+        int first = (int)(CavePlacement.Mix(canvas.Seed ^ 0x3D15_70A5UL) % MonitorAims);
+        for (int k = 0; k < MonitorAims; k++)
+        {
+            float angle = 2f * MathF.PI * ((first + k) % MonitorAims) / MonitorAims;
+            Vector2 aim = new(MathF.Cos(angle), MathF.Sin(angle));
+            // Out from the hall's middle to its dug wall.
+            float reach = 0f;
+            while (reach < SizeX && dug((int)MathF.Floor(centre.X + (aim.X * reach)), (int)MathF.Floor(centre.Y + (aim.Y * reach)))) reach += 0.5f;
+            Vector2 at = centre + (aim * (reach - MonitorBack));
+            if (reach <= MonitorBack + MonitorFootBack || Vector2.Distance(at, wayIn) < MonitorClearOfWayIn || Vector2.Distance(at, hearth) < MonitorClearOfHearth)
+            {
+                continue;
+            }
+
+            bool nearBuilding = plan.Buildings.Any(b => at.X > (b.CellX * Cell) - MonitorClearOfBuildings - MonitorFootFront
+                && at.X < ((b.CellX + b.Width) * Cell) + MonitorClearOfBuildings + MonitorFootFront
+                && at.Y > (b.CellZ * Cell) - MonitorClearOfBuildings - MonitorFootFront
+                && at.Y < ((b.CellZ + b.Depth) * Cell) + MonitorClearOfBuildings + MonitorFootFront);
+            bool nearDoor = doors.Any(d =>
+            {
+                (int sx, int sz) = d.Face switch { 0 => (1, 0), 1 => (-1, 0), 2 => (0, 1), _ => (0, -1) };
+                Vector2 front = new((d.X * Cell) + (Cell / 2f) + (sx * Cell), (d.Z * Cell) + (Cell / 2f) + (sz * Cell));
+                return Vector2.Distance(at, front) < MonitorClearOfDoors;
+            });
+            if (nearBuilding || nearDoor || !Clear(at, aim, MonitorFootBack, MonitorFootFront, MonitorFootAside, MonitorClearHeight)) continue;
+            works.Add(new KitPlacement(KitPiece.DiggerMonitor, new Vector3(at.X, floor, at.Y), MathF.Atan2(-aim.X, -aim.Y), Vector2.One, Vector2.Zero));
+            return (works, true);
+        }
+
+        return (works, false);
     }
 
     /// <summary>

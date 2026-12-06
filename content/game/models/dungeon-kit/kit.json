@@ -157,6 +157,62 @@
         0.16
       ],
       "made": "Provisional (#11254): the cache's seal insert, glowing amber; made by authoring/tools/generators/make-tower-cache.py."
+    },
+    {
+      "name": "digger-portal",
+      "model": "models/dungeon-kit/digger-portal.prop-mesh.json",
+      "collider": "models/dungeon-kit/digger-portal.collider.json",
+      "made": "The diggers' props (#11397: hydraulic miners in ornate cast bronze over carved hardwood and oiled leather; den-wiki wandering-years/diggers): authored in Blender by authoring/tools/diggers/props.py, painted by Qwen on lit views after crops of the round-three works sheet with the light divided out, and reduced as pixel art at 32 texels/m (authoring/tools/diggers/build.sh)."
+    },
+    {
+      "name": "digger-portal-glow",
+      "model": "models/dungeon-kit/digger-portal-glow.prop-mesh.json",
+      "emission": [
+        0.7,
+        0.85,
+        1.0
+      ],
+      "made": "The portal's bracket torches' cold blue-white flame over its pale Ancient shard (#11397), drawn in its own emissive material; made by authoring/tools/diggers/props.py."
+    },
+    {
+      "name": "digger-sluice-gate",
+      "model": "models/dungeon-kit/digger-sluice-gate.prop-mesh.json",
+      "collider": "models/dungeon-kit/digger-sluice-gate.collider.json",
+      "made": "The diggers' props (#11397: hydraulic miners in ornate cast bronze over carved hardwood and oiled leather; den-wiki wandering-years/diggers): authored in Blender by authoring/tools/diggers/props.py, painted by Qwen on lit views after crops of the round-three works sheet with the light divided out, and reduced as pixel art at 32 texels/m (authoring/tools/diggers/build.sh)."
+    },
+    {
+      "name": "digger-flume",
+      "model": "models/dungeon-kit/digger-flume.prop-mesh.json",
+      "collider": "models/dungeon-kit/digger-flume.collider.json",
+      "made": "The diggers' props (#11397: hydraulic miners in ornate cast bronze over carved hardwood and oiled leather; den-wiki wandering-years/diggers): authored in Blender by authoring/tools/diggers/props.py, painted by Qwen on lit views after crops of the round-three works sheet with the light divided out, and reduced as pixel art at 32 texels/m (authoring/tools/diggers/build.sh)."
+    },
+    {
+      "name": "digger-monitor",
+      "model": "models/dungeon-kit/digger-monitor.prop-mesh.json",
+      "collider": "models/dungeon-kit/digger-monitor.collider.json",
+      "made": "The diggers' props (#11397: hydraulic miners in ornate cast bronze over carved hardwood and oiled leather; den-wiki wandering-years/diggers): authored in Blender by authoring/tools/diggers/props.py, painted by Qwen on lit views after crops of the round-three works sheet with the light divided out, and reduced as pixel art at 32 texels/m (authoring/tools/diggers/build.sh)."
+    },
+    {
+      "name": "digger-valve-stand",
+      "model": "models/dungeon-kit/digger-valve-stand.prop-mesh.json",
+      "collider": "models/dungeon-kit/digger-valve-stand.collider.json",
+      "made": "The diggers' props (#11397: hydraulic miners in ornate cast bronze over carved hardwood and oiled leather; den-wiki wandering-years/diggers): authored in Blender by authoring/tools/diggers/props.py, painted by Qwen on lit views after crops of the round-three works sheet with the light divided out, and reduced as pixel art at 32 texels/m (authoring/tools/diggers/build.sh)."
+    },
+    {
+      "name": "digger-torch-standard",
+      "model": "models/dungeon-kit/digger-torch-standard.prop-mesh.json",
+      "collider": "models/dungeon-kit/digger-torch-standard.collider.json",
+      "made": "The diggers' props (#11397: hydraulic miners in ornate cast bronze over carved hardwood and oiled leather; den-wiki wandering-years/diggers): authored in Blender by authoring/tools/diggers/props.py, painted by Qwen on lit views after crops of the round-three works sheet with the light divided out, and reduced as pixel art at 32 texels/m (authoring/tools/diggers/build.sh)."
+    },
+    {
+      "name": "digger-torch-glow",
+      "model": "models/dungeon-kit/digger-torch-glow.prop-mesh.json",
+      "emission": [
+        0.7,
+        0.85,
+        1.0
+      ],
+      "made": "The torch standard's cold blue-white flame over its pale Ancient shard (#11397), drawn in its own emissive material; made by authoring/tools/diggers/props.py."
     }
   ]
 }
