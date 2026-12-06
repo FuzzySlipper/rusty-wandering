@@ -174,6 +174,17 @@ internal sealed partial class DungeonModule
                 text.Append(CultureInfo.InvariantCulture,
                     $" {s.Id} city {s.Site.City} at {s.Site.OriginX},{s.Site.FootY},{s.Site.OriginZ} in {s.Site.InX},{s.Site.InZ} rise {s.Site.Rise} m {across:F0}m across");
                 if (s.Excavation is ExcavationPlan e) text.Append(CultureInfo.InvariantCulture, $" (hall {e.HallHeight} m, {e.Buildings.Count} buildings)");
+                // The diggers' water works above it (#11398): where its dam's gate stands (for craft.player.teleport), or why it has none.
+                if (s.Water is DiggerWaterWorks w)
+                {
+                    text.Append(CultureInfo.InvariantCulture,
+                        $" water: dam {w.Crest - w.Gate.Y:F0} m by {w.DamLength:F0} m at {w.Gate.X:F0},{w.Crest:F0},{w.Gate.Z:F0}, flume {w.FlumeMetres:F0} m in {w.Flume.Count} spans");
+                }
+                else if (s.Excavation is not null)
+                {
+                    text.Append(CultureInfo.InvariantCulture, $" no water: {s.NoWater}");
+                }
+
                 if (s.Megastructure is MegastructurePlan m) text.Append(CultureInfo.InvariantCulture, $" ({m.Kind}, {m.CellsIn}x{m.CellsAcross} cells, {m.Storeys} storeys, torn at {m.TornSillY} m)");
                 if (across > PrefetchMetres) continue;
                 int asked = placed.Boxes.Count(b => underCaves.ContainsKey(b.Key));

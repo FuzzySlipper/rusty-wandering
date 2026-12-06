@@ -88,6 +88,8 @@ internal sealed class TerrainWorld : IDisposable
             (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + PlaceGroundTopFace);
         // A deep drain's water on its streamway's floor (#11290), a look from the plan.
         drainStreamways = new Water.DrainStreamways(engine, frame, () => recipe.Underground);
+        // The diggers' dams and flumes above the excavations (#11398), drawn far past the near ground.
+        diggerWorks = new Places.DiggerWorksMeshes(engine, frame, content, () => recipe.Underground);
         Water = new Water.WaterModel(recipe);
         Ice = new Water.IceLook(engine, frame);
         waterSurfaces = new Water.WaterSurfaces(engine, frame, Water, Ice);
@@ -187,10 +189,11 @@ internal sealed class TerrainWorld : IDisposable
     private readonly Places.CrossingMeshes crossings;
     private readonly Water.SpringRunnels springs;
     private readonly Water.DrainStreamways drainStreamways;
+    private readonly Places.DiggerWorksMeshes diggerWorks;
     private const double PlaceGroundTopFace = 1.0;
 
     /// <summary>The places' and crossings' pieces standing about the player, for the appearance snapshot.</summary>
-    internal IEnumerable<AppearanceFact> PlaceFacts => [.. places.Facts, .. places.BlanketFacts, .. places.CardFacts, .. crossings.Facts, .. springs.Facts, .. drainStreamways.Facts];
+    internal IEnumerable<AppearanceFact> PlaceFacts => [.. places.Facts, .. places.BlanketFacts, .. places.CardFacts, .. crossings.Facts, .. springs.Facts, .. drainStreamways.Facts, .. diggerWorks.Facts];
 
     /// <summary>Sets a site's overgrowth (#10044): its moss deepens, its walls take the ivy blanket.</summary>
     internal string SetOvergrowth(string siteId, float extra) => places.SetOvergrowth(siteId, extra);
@@ -198,14 +201,17 @@ internal sealed class TerrainWorld : IDisposable
     /// <summary>Whether a site's place meshes stand at a world point (x, z) now (#9992 review): the horizon hides its silhouette exactly then.</summary>
     internal bool PlaceStands(System.Numerics.Vector2 at) => places.Stands(at);
 
-    internal string PlacesReadout() => places.Readout() + " " + crossings.Readout() + " " + springs.Readout() + " " + drainStreamways.Readout()
-        + string.Create(CultureInfo.InvariantCulture, $" colliders={PlaceColliders} crossingColliders={CrossingColliders}");
+    internal string PlacesReadout() => places.Readout() + " " + crossings.Readout() + " " + springs.Readout() + " " + drainStreamways.Readout() + " " + diggerWorks.Readout()
+        + string.Create(CultureInfo.InvariantCulture, $" colliders={PlaceColliders} crossingColliders={CrossingColliders} diggerWorksColliders={DiggerWorksColliders}");
 
     /// <summary>How many place pieces the walking collision holds, for the readout.</summary>
     internal int PlaceColliders { get; private set; }
 
     /// <summary>How many river bridges the walking collision holds (#11186), for the readout.</summary>
     internal int CrossingColliders { get; private set; }
+
+    /// <summary>The diggers' works near enough to collide (#11398).</summary>
+    internal int DiggerWorksColliders { get; private set; }
 
     /// <summary>The near water surfaces' draw facts (#9877).</summary>
     internal AppearanceFact[] WaterFacts => waterSurfaces.Facts;
@@ -259,6 +265,7 @@ internal sealed class TerrainWorld : IDisposable
         crossings.AfterAppearanceSnapshot();
         springs.AfterAppearanceSnapshot();
         drainStreamways.AfterAppearanceSnapshot();
+        diggerWorks.AfterAppearanceSnapshot();
     }
 
     internal LandscapeSampleSpace CreateLandscapeStudy(LandscapeStudy study) =>
@@ -488,6 +495,7 @@ internal sealed class TerrainWorld : IDisposable
         crossings.Dispose();
         springs.Dispose();
         drainStreamways.Dispose();
+        diggerWorks.Dispose();
         waterSurfaces.Dispose();
         Ice.Dispose();
         study?.Dispose();
@@ -611,6 +619,7 @@ internal sealed class TerrainWorld : IDisposable
         crossings.Follow(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f), NearEdgeMetres);
         springs.Follow(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f));
         drainStreamways.Follow(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f));
+        diggerWorks.Follow(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f));
         SyncMark($"places{places.LastTiming}");
         // The field stones' scatter copies keep the moss origin they were grown with (#10044 review): after a rebase they
         // are grown again from the refreshed materials, so the stain and lichen stay put on the stones.
@@ -658,7 +667,8 @@ internal sealed class TerrainWorld : IDisposable
         // So are fallen logs and stumps (#10034): compose again when deadwood near the player changed, or they moved on.
         // So are the places' pieces (#9992): compose again when they were laid out again or the player walked on.
         else if (surfaceFollowed && (places.CollisionStale(new Vector3(centerVoxel.X + 0.5f, 0, centerVoxel.Z + 0.5f))
-            || crossings.CollisionStale(new Vector3(centerVoxel.X + 0.5f, 0, centerVoxel.Z + 0.5f)))) ComposeStaticCollision();
+            || crossings.CollisionStale(new Vector3(centerVoxel.X + 0.5f, 0, centerVoxel.Z + 0.5f))
+            || diggerWorks.CollisionStale(new Vector3(centerVoxel.X + 0.5f, 0, centerVoxel.Z + 0.5f)))) ComposeStaticCollision();
         else if (surfaceFollowed && plantTiles is PlantTiles flora && (flora.DeadwoodRevision != composedDeadwood
             || Math.Max(Math.Abs(centerVoxel.X - composedDeadwoodAt.X), Math.Abs(centerVoxel.Z - composedDeadwoodAt.Z)) >= DeadwoodStepMetres
             || (DeadwoodColliders > 0 && composedOrigin != frame.Origin)))
@@ -803,6 +813,7 @@ internal sealed class TerrainWorld : IDisposable
 
         PlaceColliders = places.AddCollision(new Vector3(lastCentre.X + 0.5f, 0, lastCentre.Z + 0.5f), assets, vertices, triangles, instances);
         CrossingColliders = crossings.AddCollision(new Vector3(lastCentre.X + 0.5f, 0, lastCentre.Z + 0.5f), assets, vertices, triangles, instances);
+        DiggerWorksColliders = diggerWorks.AddCollision(new Vector3(lastCentre.X + 0.5f, 0, lastCentre.Z + 0.5f), assets, vertices, triangles, instances);
         // A cave's pieces (#10889), given in world metres and moved to the session's frame here.
         if (caveCollision is not null)
         {

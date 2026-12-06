@@ -43,6 +43,7 @@ internal sealed class PlannedUnderground
     {
         this.surface = surface ?? walkedGround;
         planner = new UndergroundPlanner(map, UndergroundPlan.Preset(Level), walkedGround, canyons, water);
+        this.water = water;
         this.map = map;
         ground = walkedGround;
         canyonsAt = canyons;
@@ -585,6 +586,7 @@ internal sealed class PlannedUnderground
 
     private readonly Func<double, double, double> ground;
     private readonly Func<MapCanyons>? canyonsAt;
+    private readonly Func<UndergroundWater>? water;
     private readonly Lazy<IReadOnlyList<BuriedCity>> cities;
     private readonly ConcurrentDictionary<int, Lazy<IReadOnlyList<PlacedStructure>>> structures = new();
 
@@ -699,6 +701,8 @@ internal sealed class PlannedUnderground
         {
             if (Excavations.Lay(site, ground) is not (IReadOnlyList<StructureBoxPlan> boxes, ExcavationPlan plan)) return null;
             structure = new(index, site, boxes, plan);
+            DiggerWaterWorks? works = DiggerWaterWorksPlanner.Plan(structure, ground, water?.Invoke().Drainage?.Invoke(), out string why);
+            structure = structure with { Water = works, NoWater = works is null ? why : null };
         }
         else
         {

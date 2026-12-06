@@ -257,6 +257,11 @@ internal static class ProductIds
 
     internal const ulong DrainStreamwayLimit = 0x100UL;
 
+    /// <summary>The diggers' dams and flumes above the excavations (#11398), one mesh per excavation's works, at most <see cref="DiggerWorksLimit"/>.</summary>
+    internal const ulong DiggerWorksBase = 0xA_8600UL;
+
+    internal const ulong DiggerWorksLimit = 0x100UL;
+
     /// <summary>The overgrown places' ivy blankets (#10044), one per piece standing, at most <see cref="PlaceMeshLimit"/>.</summary>
     internal const ulong PlaceBlanketBase = 0x9_C000UL;
 

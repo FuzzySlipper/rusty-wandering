@@ -208,9 +208,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 91 gives the continent its great central river (#11426): a broad basin about a course the seed draws from the
     /// design's courses, its starting relief tilted to a flat, soft valley floor laid falling to the coast, so one trunk drains a
     /// large share of the interior across a wide floodplain no canyon cuts, no closed salt basin in its basin and no deep valley
-    /// cut into its floor, to an estuary where the sea runs inland; a settlement is looked for past a great river's floodplain.
+    /// cut into its floor, to an estuary where the sea runs inland; a settlement is looked for past a great river's floodplain;
+    /// version 92 gives an excavation the diggers' dead water works (#11398) where a stream or a dry gully runs behind its rim: a
+    /// dry masonry dam with its sluice gate and silt, a flume down the canyon wall on trestles, broken and sagging in places, and
+    /// a dead monitor on the canyon floor below the way in, its plinth and the dam's blocks colliding.
     /// </summary>
-    internal const uint CurrentVersion = 91;
+    internal const uint CurrentVersion = 92;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

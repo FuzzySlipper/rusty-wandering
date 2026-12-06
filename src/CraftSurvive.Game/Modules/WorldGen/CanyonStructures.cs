@@ -63,10 +63,10 @@ internal sealed record StructureBoxPlan(int Index, StructureBoxRole Role, int Of
 /// <summary>
 /// A ruin canyon's structure (#11286, #11287): its site, the boxes it is built in, its kind's plan, and its key among the world's
 /// structures (<see cref="Index"/>: its city's id times <see cref="PerCityStride"/> plus its place among the city's, stable while
-/// the city's gates are).
+/// the city's gates are). An excavation may have the diggers' water works above it (#11398), or why it has none.
 /// </summary>
 internal sealed record CanyonStructure(int Index, CanyonStructureSite Site, IReadOnlyList<StructureBoxPlan> Boxes, ExcavationPlan? Excavation = null,
-    MegastructurePlan? Megastructure = null)
+    MegastructurePlan? Megastructure = null, DiggerWaterWorks? Water = null, string? NoWater = null)
 {
     /// <summary>A city's structures' indices start at its id times this.</summary>
     internal const int PerCityStride = 16;

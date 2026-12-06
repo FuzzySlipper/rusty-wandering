@@ -628,9 +628,75 @@ internal static class ExcavationBoxes
         CanyonStructureSite site = structure.Site;
         float head = site.FootY - box.BaseY;
         Vector3 apex = new(SizeX - 1, head, Middle + 0.5f);
-        DungeonLayout layout = new($"{structure.Id}-spoil", canvas.Volume, apex, apex, []);
-        string readout = $"{structure.Id} spoil: fan over {columns} columns of the canyon's floor";
+        KitPlacement? monitor = structure.Water is DiggerWaterWorks works ? FloorMonitor(structure, works, box, canvas, ground) : null;
+        DungeonLayout layout = new($"{structure.Id}-spoil", canvas.Volume, apex, apex, [])
+        {
+            Kit = monitor is KitPlacement m ? [m] : [],
+        };
+        string readout = $"{structure.Id} spoil: fan over {columns} columns of the canyon's floor"
+            + (monitor is null ? "" : ", a dead monitor on its plinth aimed at the wall");
         return Finish(canvas, layout, readout);
+    }
+
+    /// <summary>The floor monitor stands this far out before the portal's steps and this far aside of its line (#11398).</summary>
+    private const int FloorMonitorOut = 20, FloorMonitorAside = 15;
+
+    /// <summary>It is aimed at the wall this far aside of the portal's line.</summary>
+    private const int FloorMonitorAimAside = 30;
+
+    /// <summary>Its plinth reaches this far either side of it and this far before and behind it (its hose lies behind), a metre over the floor at least.</summary>
+    private const float PlinthAside = 1.8f, PlinthFront = 1.4f, PlinthBack = 4.2f;
+
+    /// <summary>
+    /// The dead monitor on the canyon's floor where the diggers brought their water down (#11398): out before the portal on the
+    /// side away from the flume's broken end, aimed at the wall beside the portal, on a plinth of dressed stone laid on the floor
+    /// and the spoil over it. Null where its plinth would leave the box.
+    /// </summary>
+    private static KitPlacement? FloorMonitor(CanyonStructure structure, DiggerWaterWorks works, StructureBoxPlan box, Canvas canvas, Func<double, double, double> ground)
+    {
+        CanyonStructureSite site = structure.Site;
+        Vector3 end = works.Flume[^1].From;
+        double endAcross = ((end.X - site.OriginX) * site.Across.X) + ((end.Z - site.OriginZ) * site.Across.Z);
+        int side = endAcross >= 0 ? -1 : 1;
+        float t = -FrameDepth - StepsOut - FloorMonitorOut, a = side * FloorMonitorAside;
+        Vector2 aim = Vector2.Normalize(new Vector2(0 - t, (side * FloorMonitorAimAside) - a));
+        Vector2 back = -aim, aside = new(-aim.Y, aim.X);
+        float cx = t - box.OffsetIn, cz = a - box.OffsetAcross;
+        // The plinth's columns: those whose middles lie in its turned footprint.
+        List<(int X, int Z)> footprint = [];
+        int reach = (int)MathF.Ceiling(PlinthBack + PlinthAside);
+        int highest = int.MinValue;
+        for (int x = (int)cx - reach; x <= (int)cx + reach; x++)
+        for (int z = (int)cz - reach; z <= (int)cz + reach; z++)
+        {
+            Vector2 d = new(x + 0.5f - cx, z + 0.5f - cz);
+            float along = Vector2.Dot(d, back), across = Vector2.Dot(d, aside);
+            if (along < -PlinthFront || along > PlinthBack || Math.Abs(across) > PlinthAside) continue;
+            if (x < 0 || x >= SizeX || z < 0 || z >= SizeZ) return null;
+            footprint.Add((x, z));
+            Vector3 w = site.ToWorld(x + box.OffsetIn + 0.5, 0, z + box.OffsetAcross + 0.5);
+            int surface = (int)Math.Round(ground(w.X, w.Z)) - box.BaseY;
+            for (int y = SizeY - 1; y > surface; y--)
+            {
+                if (canvas.At(x, y - 1, z) != BlockId.Air && canvas.IsAuthored(x, y - 1, z))
+                {
+                    surface = y;
+                    break;
+                }
+            }
+
+            highest = Math.Max(highest, surface);
+        }
+
+        int top = highest + 1;
+        if (top >= SizeY - 4) return null;
+        foreach ((int x, int z) in footprint)
+        {
+            Vector3 w = site.ToWorld(x + box.OffsetIn + 0.5, 0, z + box.OffsetAcross + 0.5);
+            for (int y = (int)Math.Round(ground(w.X, w.Z)) - box.BaseY - 1; y < top; y++) canvas.Set(x, y, z, BlockId.Brick);
+        }
+
+        return new KitPlacement(KitPiece.DiggerMonitor, new Vector3(cx, top, cz), MathF.Atan2(-aim.X, -aim.Y), Vector2.One, Vector2.Zero);
     }
 
     /// <summary>

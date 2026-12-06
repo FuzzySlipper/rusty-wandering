@@ -388,6 +388,9 @@ internal sealed class MapDrainage
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, RiverPoint[]> shapedKept = new();
 
+    /// <summary>A reach's shaped centreline (#11398), shaped once and kept as <see cref="RunningWaterNear"/> keeps it.</summary>
+    internal RiverPoint[] ShapedReach(int reach) => shapedKept.GetOrAdd(reach, Shaped);
+
     /// <summary>How far down a dry stretch its rising is looked for (#11330), in metres.</summary>
     private const double RisingReachMetres = 6_000;
 

@@ -165,6 +165,8 @@ internal static class GeneratorChecks
                 [(90, 12345UL)] = 0x0b62a974b6436f7eUL,
                 [(91, TerrainConstants.DefaultSeed)] = 0x06289942ec498ca9UL,
                 [(91, 12345UL)] = 0xf6aa9f947c0c5affUL,
+                [(92, TerrainConstants.DefaultSeed)] = 0xe8b3a6d35226ac62UL,
+                [(92, 12345UL)] = 0x625e81cbed1296d0UL,
                 [(19, TerrainConstants.DefaultSeed)] = 0xe808453fe4c8386cUL,
                 [(19, 12345UL)] = 0xf439dc53c78a57d1UL,
                 [(18, TerrainConstants.DefaultSeed)] = 0x8780952811978cd6UL,

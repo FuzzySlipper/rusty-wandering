@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -103,6 +104,7 @@ internal static class StructureCensus
 
         bool passes = true;
         StringBuilder summary = new(FormattableString.Invariant($"{structure.Id} city {site.City} at {site.OriginX},{site.FootY},{site.OriginZ} rise {site.Rise} m"));
+        string water = "";
         if (structure.Excavation is ExcavationPlan plan)
         {
             row["excavation"] = new JsonObject
@@ -114,6 +116,32 @@ internal static class StructureCensus
                 })]),
                 ["pillars"] = new JsonArray([.. plan.Pillars.Select(p => (JsonNode)new JsonArray(p.X, p.Z, p.Radius))]),
             };
+
+            // The diggers' water works above it (#11398): its dam and flume, or why it has none.
+            if (structure.Water is DiggerWaterWorks works)
+            {
+                int Spans(FlumeState state) => works.Flume.Count(f => f.State == state);
+                Vector3 end = works.Flume[^1].From;
+                row["water"] = new JsonObject
+                {
+                    ["reach"] = works.Reach, ["gate"] = new JsonArray(Math.Round(works.Gate.X, 1), Math.Round(works.Gate.Y, 1), Math.Round(works.Gate.Z, 1)),
+                    ["crestOverBed"] = Math.Round(works.Crest - works.Gate.Y, 1), ["damLength"] = Math.Round(works.DamLength, 1),
+                    ["damFromPortal"] = Math.Round(Math.Sqrt(((works.Gate.X - site.OriginX) * (works.Gate.X - site.OriginX)) + ((works.Gate.Z - site.OriginZ) * (works.Gate.Z - site.OriginZ)))),
+                    ["flumeMetres"] = Math.Round(works.FlumeMetres), ["spans"] = works.Flume.Count, ["sagging"] = Spans(FlumeState.Sagging),
+                    ["fallen"] = Spans(FlumeState.Fallen), ["hanging"] = Spans(FlumeState.Hanging),
+                    ["blocks"] = works.Boxes.Count(b => b.Material == WorksMaterial.Masonry), ["silt"] = works.Boxes.Count(b => b.Material == WorksMaterial.Silt),
+                    ["posts"] = works.Boxes.Count(b => b.Material == WorksMaterial.Timber && b.Collides),
+                    ["tallestPost"] = Math.Round(works.Boxes.Where(b => b.Material == WorksMaterial.Timber).Select(b => 2 * b.Half.Y).DefaultIfEmpty(0).Max(), 1),
+                    ["flumeEnd"] = new JsonArray(Math.Round(end.X, 1), Math.Round(end.Y, 1), Math.Round(end.Z, 1)),
+                };
+                water = FormattableString.Invariant(
+                    $"; dam {works.Crest - works.Gate.Y:F0} m by {works.DamLength:F0} m on {(works.Reach < 0 ? "a dry gully" : $"reach {works.Reach}")}, {Math.Sqrt(((works.Gate.X - site.OriginX) * (works.Gate.X - site.OriginX)) + ((works.Gate.Z - site.OriginZ) * (works.Gate.Z - site.OriginZ))):F0} m from the portal, flume {works.FlumeMetres:F0} m in {works.Flume.Count} spans");
+            }
+            else
+            {
+                row["water"] = new JsonObject { ["none"] = structure.NoWater };
+                water = "; no water works: " + structure.NoWater;
+            }
 
             // The approach: walked from inside the portal to the passage's top.
             ExcavationBoxes.Built approach = ExcavationBoxes.Build(structure, 0, ground);
@@ -179,6 +207,7 @@ internal static class StructureCensus
                 $": hall {plan.HallHeight} m, {plan.Buildings.Count} buildings ({string.Join("/", plan.Buildings.Select(b => $"{b.Width}x{b.Depth}x{b.Storeys}{(b.HalfDug ? " half-dug" : "")}"))}), {plan.Pillars.Count} pillars; passage {(climbs && returns ? "walks" : "FAILS")}, rooms {anchorsReached}/{anchors.Count}, vault {(vaultReached ? "reached" : "NOT reached")}; {fan}"));
         }
 
+        summary.Append(water);
         row["summary"] = summary.ToString();
         return (row, passes);
     }
