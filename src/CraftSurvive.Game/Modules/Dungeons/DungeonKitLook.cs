@@ -70,7 +70,7 @@ internal sealed class DungeonKitLook : IDisposable
     private RenderResource? blanketShader, blanketTexture;
     private Material? blanketMaterial;
 
-    private static bool Blanketed(KitPiece piece) => piece is KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel
+    private static bool Blanketed(KitPiece piece) => piece is KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallRoundelRobbed
         or KitPiece.WallTall or KitPiece.WallTallDoor or KitPiece.WallTallRoundel or KitPiece.WallBreach or KitPiece.Corner or KitPiece.CornerTall
         or KitPiece.CornerBroken or KitPiece.Pillar or KitPiece.PillarGreat;
 

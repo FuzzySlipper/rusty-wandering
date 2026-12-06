@@ -22,6 +22,11 @@ ceramic a torch burns) and glow (a flame: its own piece, drawn emissive in game)
   digger-valve-stand   a waist-high bronze post with a valve ring on top, a pipe through its foot along x half sunk in the floor
   digger-torch-standard  a tall bronze stand with an open ribbed cup, a pale shard in it
   digger-torch-glow    the standard's flame, in its frame
+  digger-barricade     the diggers' last stand (#11399): a rough wall of stacked fieldstones under two timber beams, built
+                       across an uncovered building's doorway onto the hall and broken open from inside, its middle gone
+                       and its stones and a snapped timber fallen outward. The origin is the doorway's middle on the
+                       building's outer face, the hall to -z; the gap is the doorway's slot (2 m wide, 3 m clear), so the
+                       way through stays as walkable as the doorway's voxels
 
 Ornament: straight running-water grooves (raised parallel strips) and plain bands where the paint lays its scale relief.
 Never curling crests (they read as seigaiha), never a lantern.
@@ -29,6 +34,7 @@ Never curling crests (they read as seigaiha), never a lantern.
 usage: blender -b --factory-startup --python-exit-code 1 --python authoring/tools/diggers/props.py -- OUT_DIR [PIECE ...]
 """
 import math
+import random
 import sys
 from pathlib import Path
 
@@ -331,6 +337,93 @@ def dressed_blocks(p, x0, x1, y0, y1, z0, z1, course, seed, gap=0.04):
             k += 1
 
 
+# The barricade (#11399): the doorway slot's half width and the clear height left under its lower beam (the doorway's
+# voxels: 2 m wide, 3 m clear), how far the stacks reach either side, its depth before the building's face, the beams'
+# height and depth, and where its fallen stones lie before it.
+SLOT_HALF, SLOT_CLEAR, STACK_TO, BARRICADE_DEPTH = 1.0, 3.05, 2.15, 0.8
+BEAM_LOW, BEAM_HIGH, BEAM_THICK, BEAM_HALF = 3.05, 3.68, 0.34, 2.3
+# What may lie in the way through: a stone on the threshold no higher than this, so a body steps over it.
+THRESHOLD_STONE = 0.3
+
+
+def rough_stone(p, cx, y0, cz, sx, sy, sz, seed, mat="stone", tilt=0.0):
+    """A rough fieldstone: a block standing on y0 with its corners pulled in by different amounts, turned tilt radians
+    about the vertical."""
+    def j(k):
+        return 0.5 + 0.5 * math.sin(seed * 12.9898 + k * 78.233)
+    c, s_ = math.cos(tilt), math.sin(tilt)
+    v = []
+    for k, (ix, iy, iz) in enumerate([(-1, 0, -1), (1, 0, -1), (1, 1, -1), (-1, 1, -1), (-1, 0, 1), (1, 0, 1), (1, 1, 1), (-1, 1, 1)]):
+        pull = 0.82 + 0.18 * j(k) if iy else 0.92 + 0.08 * j(k)
+        x, z = ix * sx / 2 * pull, iz * sz / 2 * (0.85 + 0.15 * j(k + 9))
+        y = y0 + iy * sy * (0.85 + 0.15 * j(k + 17))
+        v.append((cx + x * c - z * s_, y, cz + x * s_ + z * c))
+    p.faces(v, [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], mat)
+
+
+def timber(p, a, b, half, seed):
+    """An adzed timber from a to b (on the floor or across), square in section, its ends a little ragged."""
+    p.cylinder(a, b, half * (1.0 + 0.08 * math.sin(seed)), half, "wood", sides=4)
+
+
+def barricade():
+    p = Piece("digger-barricade")
+    z0, z1 = -BARRICADE_DEPTH, 0.0
+    # The two stacks either side of the slot, course on course against the building's face, their inner ends ragged
+    # where the middle was torn out (never into the slot under the beams).
+    rng = random.Random(11399)
+    for side in (-1, 1):
+        y, row = 0.0, 0
+        while y < BEAM_LOW - 0.25:
+            h = min(rng.uniform(0.34, 0.66), BEAM_LOW - y)
+            x = SLOT_HALF + 0.02 + rng.uniform(0.0, 0.16)
+            # The stack's outer end is ragged too, and the courses narrow a little as they rise.
+            end = STACK_TO - rng.uniform(0.0, 0.3) - 0.1 * y / BEAM_LOW
+            k = 0
+            while x < end - 0.15:
+                length = min(rng.uniform(0.42, 0.95), end - x)
+                depth = BARRICADE_DEPTH - rng.uniform(0.0, 0.14)
+                rough_stone(p, side * (x + length / 2), y, z1 - depth / 2 - rng.uniform(0.0, 0.06), length - 0.03, h - 0.02, depth,
+                            seed=row * 7 + k * 3 + side * 31, tilt=rng.uniform(-0.1, 0.1))
+                x += length
+                k += 1
+            y += h - 0.02
+            row += 1
+    # The beams across the slot, the lower one over the way through, wedged with small stones and stones over them.
+    for (y, seed) in ((BEAM_LOW, 1.0), (BEAM_HIGH, 2.0)):
+        timber(p, (-BEAM_HALF, y + BEAM_THICK / 2, -0.4), (BEAM_HALF, y + BEAM_THICK / 2 + 0.04 * seed, -0.4), BEAM_THICK / 2, seed)
+    x = -BEAM_HALF + 0.15
+    while x < BEAM_HALF - 0.4:
+        length = rng.uniform(0.4, 0.75)
+        rough_stone(p, x + length / 2, BEAM_LOW + BEAM_THICK, -0.4 + rng.uniform(-0.05, 0.05), length - 0.03, BEAM_HIGH - BEAM_LOW - BEAM_THICK,
+                    0.7, seed=50 + x, tilt=rng.uniform(-0.12, 0.12))
+        x += length
+    # Over the upper beam the stones stand ragged, a few gone.
+    x = -BEAM_HALF + 0.3
+    while x < BEAM_HALF - 0.5:
+        length = rng.uniform(0.45, 0.8)
+        if rng.random() > 0.25:
+            rough_stone(p, x + length / 2, BEAM_HIGH + BEAM_THICK, -0.4 + rng.uniform(-0.06, 0.06), length - 0.04, rng.uniform(0.25, 0.5),
+                        0.66, seed=70 + x, tilt=rng.uniform(-0.15, 0.15))
+        x += length
+    # The torn-out middle: its stones thrown out over the hall's floor in a fan, the biggest to the sides, only flat ones
+    # in the way through; and the middle beam snapped, a half lying out on the floor.
+    fallen = [(-1.55, -1.3, 0.62, 0.5, 0.6, 0.5), (1.6, -1.1, 0.58, 0.46, 0.55, 1.2), (-1.85, -2.4, 0.5, 0.36, 0.45, 2.0),
+              (1.25, -2.6, 0.48, 0.34, 0.5, 0.3), (2.0, -1.9, 0.44, 0.3, 0.4, 0.9), (-1.2, -0.95, 0.5, 0.42, 0.5, 2.6),
+              (1.3, -0.9, 0.45, 0.4, 0.5, 1.7)]
+    flat = [(-0.45, -1.4, 0.46, 0.2, 0.42, 0.6), (0.35, -2.1, 0.5, 0.22, 0.38, 1.4), (0.6, -1.0, 0.36, 0.18, 0.34, 0.2),
+            (-0.2, -2.9, 0.4, 0.2, 0.36, 2.2), (-0.8, -3.3, 0.34, 0.16, 0.3, 1.0), (0.85, -3.4, 0.3, 0.15, 0.28, 0.5),
+            (0.1, -0.55, 0.32, 0.16, 0.3, 1.9)]
+    for k, (x, z, sx, sy, sz, tilt) in enumerate(fallen):
+        rough_stone(p, x, 0.0, z, sx, sy, sz, seed=90 + k, tilt=tilt)
+    for k, (x, z, sx, sy, sz, tilt) in enumerate(flat):
+        assert sy <= THRESHOLD_STONE
+        rough_stone(p, x, 0.0, z, sx, sy, sz, seed=110 + k, tilt=tilt)
+    timber(p, (-1.25, 0.12, -0.75), (-0.15, 0.13, -2.35), 0.12, 3.0)
+    timber(p, (1.95, 0.12, -0.6), (1.45, 0.42, -1.25), 0.12, 4.0)
+    p.export()
+
+
 def sluice_gate():
     p = Piece("digger-sluice-gate")
     half, height, thick, opening = 2.5, 3.5, 1.0, 0.8
@@ -500,7 +593,7 @@ def torch_standard():
 
 
 PIECES = {"digger-portal": portal, "digger-sluice-gate": sluice_gate, "digger-flume": flume, "digger-monitor": monitor,
-          "digger-valve-stand": valve_stand, "digger-torch-standard": torch_standard}
+          "digger-valve-stand": valve_stand, "digger-torch-standard": torch_standard, "digger-barricade": barricade}
 
 OUT.mkdir(parents=True, exist_ok=True)
 for name, make in PIECES.items():

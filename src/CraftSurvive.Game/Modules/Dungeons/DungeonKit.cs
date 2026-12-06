@@ -114,6 +114,19 @@ internal enum KitPiece
 
     /// <summary>The standard's cold flame, drawn in its own emissive material.</summary>
     DiggerTorchGlow,
+
+    /// <summary>
+    /// The roundel wall robbed by the diggers (#11399): its ceramic disc and the pilasters' small roundels pried out, an
+    /// empty socket with a ragged, chipped rim cut deeper where the disc was set, the brass cups left empty.
+    /// </summary>
+    WallRoundelRobbed,
+
+    /// <summary>
+    /// The diggers' last barricade (#11399): rough fieldstones stacked under two timber beams across a building's doorway,
+    /// broken open from inside, its stones and a snapped timber fallen outward. In the doorway's frame: the origin on the
+    /// floor at the slot's middle on the building's outer face, the hall to -z; the slot under its beams stays clear.
+    /// </summary>
+    DiggerBarricade,
 }
 
 /// <summary>
@@ -671,7 +684,7 @@ internal static class DungeonKit
     /// </summary>
     internal static KitPiece Collider(KitPiece piece) => piece switch
     {
-        KitPiece.WallAlcove or KitPiece.WallRoundel => KitPiece.Wall,
+        KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallRoundelRobbed => KitPiece.Wall,
         KitPiece.CornerBroken => KitPiece.Corner,
         KitPiece.WallTallRoundel => KitPiece.WallTall,
         _ => piece,
@@ -685,7 +698,7 @@ internal static class DungeonKit
     {
         Vector3 local = placement.Piece switch
         {
-            KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallBreach
+            KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallRoundelRobbed or KitPiece.WallBreach
                 or KitPiece.WallTall or KitPiece.WallTallDoor or KitPiece.WallTallRoundel => new(0f, 2f, -2f),
             KitPiece.Corner or KitPiece.CornerBroken or KitPiece.CornerTall => new(-2f, 2f, -2f),
             KitPiece.Vault => new(0f, 4f, 0f),
@@ -755,6 +768,8 @@ internal static class DungeonKit
         KitPiece.DiggerValveStand => "digger-valve-stand",
         KitPiece.DiggerTorchStandard => "digger-torch-standard",
         KitPiece.DiggerTorchGlow => "digger-torch-glow",
+        KitPiece.WallRoundelRobbed => "wall-roundel-robbed",
+        KitPiece.DiggerBarricade => "digger-barricade",
         _ => "corner",
     };
 

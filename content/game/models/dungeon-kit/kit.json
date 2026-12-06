@@ -213,6 +213,18 @@
         1.0
       ],
       "made": "The torch standard's cold blue-white flame over its pale Ancient shard (#11397), drawn in its own emissive material; made by authoring/tools/diggers/props.py."
+    },
+    {
+      "name": "wall-roundel-robbed",
+      "model": "models/dungeon-kit/wall-roundel-robbed.prop-mesh.json",
+      "emissionMap": "textures/dungeon-kit/emission/wall-roundel.png",
+      "made": "The roundel wall with its Ancient inserts pried out by the diggers (#11399): wall-roundel's mesh less its ceramic disc, brass ring and the pilasters' small roundels, with a deeper socket where the disc was set, its rim ragged and chipped and its paint taken from the panel's own stone (authoring/tools/diggers/robbed_socket.py). It shares wall-roundel's texture and emission map and collides as the plain wall."
+    },
+    {
+      "name": "digger-barricade",
+      "model": "models/dungeon-kit/digger-barricade.prop-mesh.json",
+      "collider": "models/dungeon-kit/digger-barricade.collider.json",
+      "made": "The diggers' last barricade (#11399): rough fieldstones under two timber beams, broken open from inside. Authored in Blender by authoring/tools/diggers/props.py, painted by Qwen on lit views after the barricade on the round-one traces sheet with the light divided out, and reduced as pixel art at 32 texels/m (authoring/tools/diggers/build.sh)."
     }
   ]
 }

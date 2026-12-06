@@ -95,7 +95,7 @@ internal static class KitMoss
                         }
 
                     break;
-                case KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallTall
+                case KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallRoundelRobbed or KitPiece.WallTall
                     or KitPiece.WallTallDoor or KitPiece.WallTallRoundel:
                     // Leaf clusters standing out of the blanket where it is thickest.
                     for (float x = -PanelHalf + 0.2f; Dampness(p.Wet) >= 1f && x <= PanelHalf - 0.2f; x += ClusterStep)

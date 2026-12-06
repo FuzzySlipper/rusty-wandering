@@ -85,7 +85,7 @@ internal static class DungeonDrips
         }
 
         // A damp wash at the foot of the wettest walls.
-        foreach (KitPlacement p in kit.Where(p => p.Piece is KitPiece.Wall or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallTall && p.Wet >= WashWet))
+        foreach (KitPlacement p in kit.Where(p => p.Piece is KitPiece.Wall or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallRoundelRobbed or KitPiece.WallTall && p.Wet >= WashWet))
         {
             index++;
             if (Hash(seed, index) > WashShare)

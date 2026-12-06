@@ -72,7 +72,7 @@ internal static class KitOvergrowth
         List<OvergrowthPlacement> grown = [];
         // Which way each cell's walls face into its room, by the cell (its pieces share its origin).
         Dictionary<(int, int, int), List<Vector3>> walls = [];
-        foreach (KitPlacement w in kit.Where(w => w.Piece is KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel
+        foreach (KitPlacement w in kit.Where(w => w.Piece is KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallRoundelRobbed
             or KitPiece.WallTall or KitPiece.WallTallDoor or KitPiece.WallTallRoundel or KitPiece.WallBreach))
         {
             (int, int, int) cell = Cell(w.Origin);
@@ -97,7 +97,7 @@ internal static class KitOvergrowth
             float damp = KitMoss.Dampness(p.Wet);
             switch (p.Piece)
             {
-                case KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallTall
+                case KitPiece.Wall or KitPiece.WallDoor or KitPiece.WallAlcove or KitPiece.WallRoundel or KitPiece.WallRoundelRobbed or KitPiece.WallTall
                     or KitPiece.WallTallDoor or KitPiece.WallTallRoundel:
                     Wall(grown, p, damp, seed);
                     break;
@@ -166,7 +166,7 @@ internal static class KitOvergrowth
     {
         bool tall = p.Piece is KitPiece.WallTall or KitPiece.WallTallDoor or KitPiece.WallTallRoundel;
         bool door = p.Piece is KitPiece.WallDoor or KitPiece.WallTallDoor;
-        bool feature = p.Piece is KitPiece.WallRoundel or KitPiece.WallTallRoundel or KitPiece.WallAlcove;
+        bool feature = p.Piece is KitPiece.WallRoundel or KitPiece.WallRoundelRobbed or KitPiece.WallTallRoundel or KitPiece.WallAlcove;
         float ceiling = tall ? TallCeiling : Ceiling;
 
         // Vines draped from the cove.

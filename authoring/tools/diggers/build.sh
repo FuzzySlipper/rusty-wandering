@@ -25,7 +25,7 @@ STELE=$AP/live-evidence/stele-place-study-20261017/scripts
 BLENDER="blender -b --factory-startup --python-exit-code 1 --python"
 
 STEP=${1:-all}; shift || true
-ALL="digger-portal digger-sluice-gate digger-flume digger-monitor digger-valve-stand digger-torch-standard"
+ALL="digger-portal digger-sluice-gate digger-flume digger-monitor digger-valve-stand digger-torch-standard digger-barricade"
 PIECES=${*:-$ALL}
 
 # Per piece: the paint master's size, the views (view_paint.py render options), the reduction's target luminance and
@@ -39,6 +39,8 @@ views() {
   esac
 }
 luminance() { case $1 in digger-sluice-gate) echo 0.4 ;; *) echo 0.33 ;; esac; }
+# The Den task a piece's Qwen work is ledgered under.
+task() { case $1 in digger-barricade) echo 11399 ;; *) echo 11397 ;; esac; }
 
 for X in $PIECES; do
   W=$A/work/$X; Q=$W/qwen; mkdir -p "$W" "$Q"
@@ -57,17 +59,23 @@ for X in $PIECES; do
   fi
   if [[ $STEP == refs || $STEP == all ]] && [[ ! -f $A/refs-straight/$X.png ]]; then
     mkdir -p "$A/refs" "$A/refs-straight"
-    python3 -I -c 'import json, sys; from PIL import Image
-box = json.load(open(sys.argv[1]))[sys.argv[2]]
-Image.open(sys.argv[3]).convert("RGB").crop(tuple(box)).save(sys.argv[4])' "$TOOLS/crops.json" "$X" \
-      "$ROOT/authoring/assets/creatures/digger/concept/round3/works.png" "$A/refs/$X.png"
-    (cd "$AP" && python3 tools/texture-edit/qwen_edit.py --image "$A/refs/$X.png" --prompt "$(cat "$TOOLS/straighten-prompt.txt")" \
-      --out "$A/refs-straight/$X.png" --seed 11397 --ledger craftsurvive --ledger-tag project=craftsurvive --ledger-tag task=11397 \
-      --ledger-tag family=digger-bronze --ledger-tag role=reference-edit --ledger-tag "subject=$X" | tail -1)
+    # A crop is a box of the round-three works sheet, or {"sheet", "box", "straight"} for another sheet's piece.
+    straight=$(python3 -I -c 'import json, sys; from PIL import Image
+crop = json.load(open(sys.argv[1]))[sys.argv[2]]
+crop = crop if isinstance(crop, dict) else {"box": crop}
+Image.open(sys.argv[3] + "/" + crop.get("sheet", "round3/works.png")).convert("RGB").crop(tuple(crop["box"])).save(sys.argv[4])
+print("yes" if crop.get("straight", True) else "no")' "$TOOLS/crops.json" "$X" "$ROOT/authoring/assets/creatures/digger/concept" "$A/refs/$X.png")
+    if [[ $straight == yes ]]; then
+      (cd "$AP" && python3 tools/texture-edit/qwen_edit.py --image "$A/refs/$X.png" --prompt "$(cat "$TOOLS/straighten-prompt.txt")" \
+        --out "$A/refs-straight/$X.png" --seed "$(task "$X")" --ledger craftsurvive --ledger-tag project=craftsurvive --ledger-tag "task=$(task "$X")" \
+        --ledger-tag family=digger-bronze --ledger-tag role=reference-edit --ledger-tag "subject=$X" | tail -1)
+    else
+      cp "$A/refs/$X.png" "$A/refs-straight/$X.png"
+    fi
   fi
   if [[ $STEP == qwen || $STEP == all ]]; then
-    (cd "$AP" && QWEN_TASK=11397 QWEN_FAMILY=digger-bronze QWEN_PROMPT="$(grep "^$X:" "$TOOLS/materials.txt" | cut -d: -f2-) $(cat "$TOOLS/repaint-prompt.txt")" \
-      python3 "$KIT/qwen_views.py" "$Q" "$A/refs-straight/$X.png" 11397 | grep -c edited)
+    (cd "$AP" && QWEN_TASK=$(task "$X") QWEN_FAMILY=digger-bronze QWEN_PROMPT="$(grep "^$X:" "$TOOLS/materials.txt" | cut -d: -f2-) $(cat "$TOOLS/repaint-prompt.txt")" \
+      python3 "$KIT/qwen_views.py" "$Q" "$A/refs-straight/$X.png" "$(task "$X")" | grep -c edited)
   fi
   if [[ $STEP == bake || $STEP == all ]]; then
     (cd "$AP" && $BLENDER tools/texture-edit/view_paint.py -- bake "$W/$X-painted.glb" "$Q" "$Q/$X-qwen.glb" --uv keep --mode replace \

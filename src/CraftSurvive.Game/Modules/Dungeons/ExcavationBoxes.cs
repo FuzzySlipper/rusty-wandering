@@ -95,8 +95,14 @@ internal static class ExcavationBoxes
     /// <summary>The diggers' hearth: a ring of stones about a burnt floor, this far in from the hall's near edge.</summary>
     private const int HearthIn = 10, HearthOff = 8, HearthRadius = 2;
 
-    /// <summary>The relic beside a building's doorway: this far out from its wall, and this far aside of the doorway.</summary>
-    private const float DoorRelicOut = 2f, DoorRelicAside = 2.5f;
+    /// <summary>The relic beside a building's doorway: this far out from its wall, and this far aside of the doorway (clear of its barricade's stacks and fallen stones).</summary>
+    private const float DoorRelicOut = 2f, DoorRelicAside = 3f;
+
+    /// <summary>
+    /// The storeys whose roundels the diggers pried out (#11399): what they could reach from the hall's floor by ladder or
+    /// scaffold. Higher up the inserts are whole.
+    /// </summary>
+    private const int RobbedStoreys = 1;
 
     /// <summary>
     /// The diggers' gear in the hall (#11397): a torch standard this far in from the way in, this far either side of the
@@ -503,6 +509,25 @@ internal static class ExcavationBoxes
             hallRelics.Add(at + new Vector3(0f, DungeonKit.GlowHeight, 0f));
         }
 
+        // The diggers' last stand (#11399): a barricade across each doorway onto the hall, broken open from inside, its stones
+        // fallen out into the hall; and the roundels they could reach on the ground storey pried out of their walls.
+        foreach ((int dxCell, int dzCell, int face) in doors)
+        {
+            (int sx, int sz) = face switch { 0 => (1, 0), 1 => (-1, 0), 2 => (0, 1), _ => (0, -1) };
+            Vector3 at = new((dxCell * Cell) + (Cell / 2f) + (sx * Cell / 2f), Walked(0), (dzCell * Cell) + (Cell / 2f) + (sz * Cell / 2f));
+            withRelics.Add(new KitPlacement(KitPiece.DiggerBarricade, at, MathF.Atan2(-sx, -sz), Vector2.One, Vector2.Zero));
+        }
+
+        int robbed = 0;
+        for (int i = 0; i < withRelics.Count; i++)
+        {
+            if (withRelics[i].Piece == KitPiece.WallRoundel && withRelics[i].Origin.Y < SlabY(RobbedStoreys))
+            {
+                withRelics[i] = withRelics[i] with { Piece = KitPiece.WallRoundelRobbed, Lit = false };
+                robbed++;
+            }
+        }
+
         kit = withRelics;
         relics = [.. hallRelics, .. relics];
         Vector3 arrival = new(2f, floor, Middle + 0.5f);
@@ -525,7 +550,7 @@ internal static class ExcavationBoxes
             RuinVault = vault,
             RuinDoorways = ModularDungeon.Doorways(joins),
         };
-        string readout = $"{structure.Id} hall: {plan.HallHeight} m vault, {plan.Buildings.Count} buildings ({placed.Count} modules, {kit.Count} kit pieces), {plan.Pillars.Count} pillars, {works.Count(w => w.Piece == KitPiece.DiggerTorchStandard)} torch standards, {works.Count(w => w.Piece == KitPiece.DiggerValveStand)} valve stands, {(monitor ? "a dead monitor" : "no monitor")}, ruin life {size}";
+        string readout = $"{structure.Id} hall: {plan.HallHeight} m vault, {plan.Buildings.Count} buildings ({placed.Count} modules, {kit.Count} kit pieces), {plan.Pillars.Count} pillars, {works.Count(w => w.Piece == KitPiece.DiggerTorchStandard)} torch standards, {works.Count(w => w.Piece == KitPiece.DiggerValveStand)} valve stands, {(monitor ? "a dead monitor" : "no monitor")}, {doors.Count} broken barricades, {robbed} robbed roundels, ruin life {size}";
         return Finish(canvas, layout, readout, placed, vault);
     }
 

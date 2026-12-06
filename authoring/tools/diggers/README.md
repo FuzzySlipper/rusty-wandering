@@ -2,9 +2,11 @@
 
 The editable source of the diggers' works in the ruin canyons' excavations: the bronze dress of an excavation's way
 in, the sluice gate, a flume section, the hydraulic monitor, the valve stand and the torch standard, in cast bronze,
-hardwood and leather. The design is on den-wiki under
-[Wandering Years](https://wiki.dragonden.stream/wiki/wandering-years); the round-three works sheet in
-`authoring/assets/creatures/digger/concept/round3/works.png` is the reference each piece is painted after.
+hardwood and leather; and their last stand, a broken barricade of rough stone and timber and the ruin kit's roundel wall
+with its inserts pried out. The design is on den-wiki under
+[Wandering Years](https://wiki.dragonden.stream/wiki/wandering-years). Each piece is painted after its crop of a concept
+sheet in `authoring/assets/creatures/digger/concept/` (`crops.json`): the round-three works sheet `round3/works.png`, and
+the barricade on the round-one traces sheet `round1/traces.png`.
 
 ## Contents
 
@@ -23,6 +25,10 @@ hardwood and leather. The design is on den-wiki under
   `crops.json` places each piece in the works sheet; `portal-cameras.json` holds the way in's views.
 - `preview.py` and `sheet.py` render quick looks and a contact sheet for iterating. The game is where a look is
   judged.
+- `robbed_socket.py` (plain Python) makes `wall-roundel-robbed` from the ruin kit's `wall-roundel` mesh: the ceramic disc,
+  its ring and the pilasters' small roundels taken out and a ragged socket cut where the disc was set, painted from the
+  panel's own stone, so it shares `wall-roundel`'s texture and emission map. Run it again whenever `wall-roundel` changes:
+  `python3 -I authoring/tools/diggers/robbed_socket.py`.
 
 ## Running
 
@@ -38,7 +44,7 @@ Each piece runs these steps in order: `author`, `paint`, `views`, `refs`, `qwen`
 
 - New UVs (`paint`) clear the piece's Qwen work, so every later step must run again.
 - `refs` runs once per piece. Qwen first redraws the crop's curling wave ornament as straight grooves, because a
-  repaint copies the reference's curls whatever its prompt says.
+  repaint copies the reference's curls whatever its prompt says; a crop marked `"straight": false` is used as cut.
 - To leave a view Qwen got wrong out of the bake, move its `edit_N.png` into `left-out/` beside it.
 
 The working files land in `authoring/assets/props/diggers/`, which is ignored; back them up with

@@ -1,9 +1,10 @@
 {
- "$comment": "Each piece's crop (left, top, right, bottom in pixels) of the round-three works sheet, authoring/assets/creatures/digger/concept/round3/works.png: build.sh refs cuts them into authoring/assets/props/diggers/refs/.",
+ "$comment": "Each piece's crop of a concept sheet under authoring/assets/creatures/digger/concept/: a box (left, top, right, bottom in pixels) of the round-three works sheet, round3/works.png, or {sheet, box, straight} for another sheet's piece (straight false skips straightening its ornament, for a piece with none). build.sh refs cuts them into authoring/assets/props/diggers/refs/.",
  "digger-portal": [90, 300, 540, 800],
  "digger-sluice-gate": [580, 90, 1040, 470],
  "digger-flume": [1075, 120, 1530, 475],
  "digger-monitor": [595, 510, 1060, 850],
  "digger-valve-stand": [1045, 570, 1300, 910],
- "digger-torch-standard": [1340, 520, 1510, 910]
+ "digger-torch-standard": [1340, 520, 1510, 910],
+ "digger-barricade": {"sheet": "round1/traces.png", "box": [880, 530, 1520, 960], "straight": false}
 }
