@@ -6,16 +6,19 @@ using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Towns;
 
-/// <summary>A service building as placed: its stable id, entrance and selection box in world metres.</summary>
+/// <summary>
+/// A service building as placed, in world metres: its stable id, entrance and selection box, and where its keeper stands at the
+/// door (none without one).
+/// </summary>
 internal sealed record PlacedService(ulong Id, string Service, string Name, (double X, double Y, double Z) Entrance,
-    (double X, double Y, double Z) Min, (double X, double Y, double Z) Max, TownView? Close);
+    (double X, double Y, double Z) Min, (double X, double Y, double Z) Max, (double X, double Y, double Z)? Keeper);
 
 /// <summary>
 /// A town standing in the world (#9895, #11403): the nearest town's kit pieces on its blocks, each on its block's level, with
 /// hanging signs, lamps and chimney smoke; its streets and yards are the terrain's own ground, laid by its plan. One town is
-/// placed at a time (settlements stand days apart) while the traveller is within reach; it is seen from outside its grid and is
-/// the scene of a visit. The kit's meshes are opened once and shared; each timber palette is one
-/// tinted appearance per mesh.
+/// placed at a time (settlements stand days apart) while the traveller is within reach, and walked like anywhere else (#11405):
+/// its pieces collide (<see cref="Solids"/>) and its keepers are talked to at their doors. The kit's meshes are opened once and
+/// shared; each timber palette is one tinted appearance per mesh.
 /// </summary>
 internal sealed class TownPresence : IDisposable
 {
@@ -34,6 +37,11 @@ internal sealed class TownPresence : IDisposable
     /// the figure covers one half of it, a hard pixel-art edge.</summary>
     private const float FigureAlphaCutoff = .5f, FigureNormalStrength = 0, FigureBlockCoverage = .5f;
     private const int FigureRenderOrder = 0;
+    // A building's doorway is a recess into its shell, which is not walked until it has an inside (#11406): a box closes it
+    // behind the porch, this wide and high, from this far in front of the shell's back to this far behind the entrance.
+    private const float DoorPlugWidth = 1.6f, DoorPlugHeight = 2.5f, DoorPlugBack = .3f, DoorPlugFront = .5f;
+    /// <summary>A keeper at their door is solid, a body this wide and tall: walked up to, not through.</summary>
+    private static readonly Vector3 KeeperBody = new(.6f, 1.7f, .6f);
     private const float SmokeRate = 2, SmokeLifeMin = 3.5f, SmokeLifeMax = 5.5f, SmokeSoftness = .5f;
     private const uint SmokeParticles = 24;
     private static readonly Vector3 LampColour = new(1, .63f, .27f);
@@ -59,6 +67,7 @@ internal sealed class TownPresence : IDisposable
         internal List<(double X, double Y, double Z)> Lamps { get; } = [];
         internal List<(double X, double Y, double Z)> Chimneys { get; } = [];
         internal List<PlacedService> Services { get; } = [];
+        internal List<TownSolid> Solids { get; } = [];
         internal List<((double X, double Y, double Z) Min, (double X, double Y, double Z) Max)> Blockers { get; } = [];
         internal List<Light> Lights { get; } = [];
         internal List<PresentationEmitter> Smoke { get; } = [];
@@ -92,14 +101,20 @@ internal sealed class TownPresence : IDisposable
     /// <summary>The visible ground at the placed town's seat (m): the pad its pieces stand on.</summary>
     internal double Pad { get; private set; }
 
-    /// <summary>The placed town's service buildings, for a visit's selection.</summary>
+    /// <summary>The placed town's kit pieces as walking collision, in world metres; none while no town stands.</summary>
+    internal IReadOnlyList<TownSolid> Solids => placed?.Solids ?? [];
+
+    /// <summary>How many times a town has stood or been withdrawn: the walking collision follows it.</summary>
+    internal ulong Revision { get; private set; }
+
+    /// <summary>The placed town's service buildings, for talking to their keepers.</summary>
     internal IReadOnlyList<PlacedService> Services => placed?.Services ?? [];
 
-    /// <summary>The placed town's solid shapes a selection ray must not see through (world metres).</summary>
+    /// <summary>The placed town's solid shapes a keeper must be seen past (world metres).</summary>
     internal IReadOnlyList<((double X, double Y, double Z) Min, (double X, double Y, double Z) Max)> Blockers =>
         placed?.Blockers ?? [];
 
-    internal string Readout => $"placed={placed?.Site.Key ?? "none"};pieces={Pieces};lights={Lights};emitters={Emitters}";
+    internal string Readout => $"placed={placed?.Site.Key ?? "none"};pieces={Pieces};figures={placed?.Figures.Count ?? 0};lights={Lights};emitters={Emitters}";
 
     internal int Lights => placed?.Lights.Count ?? 0;
     internal int Emitters => placed?.Smoke.Count ?? 0;
@@ -161,9 +176,11 @@ internal sealed class TownPresence : IDisposable
         foreach (StoodPiece edge in TownStanding.Edges(site, towns.Kit, drawn))
         {
             town.Pieces.Add(new(next++, Look(edge.Kit.Mesh, edge.Kit.Materials, site.Palette), edge.Origin, edge.Turn));
+            town.Solids.Add(new(edge.Kit.Mesh, edge.Origin, edge.Turn));
             town.Blockers.Add(Box(edge.Origin, edge.Turn, (edge.Kit.Min + edge.Kit.Max) / 2, edge.Kit.Max - edge.Kit.Min));
         }
 
+        Revision++;
         Relight();
 
         void Add(Placed town, StoodPiece stood, ref ulong id)
@@ -173,18 +190,28 @@ internal sealed class TownPresence : IDisposable
             string? service = stood.Placed?.Service;
             ulong pieceId = id++;
             town.Pieces.Add(new(pieceId, Look(piece.Mesh, piece.Materials, site.Palette), origin, turn));
+            town.Solids.Add(new(piece.Mesh, origin, turn));
             foreach (Vector3 lamp in piece.Lamps) town.Lamps.Add(stood.At(lamp));
             foreach (Vector3 chimney in piece.Chimneys) town.Chimneys.Add(stood.At(chimney));
-            // Other pieces hide an entrance behind them; a service building is selected by its own box.
+            // Other pieces hide a keeper behind them; a service building is talked to at its own door.
             if (service is null) town.Blockers.Add(Box(origin, turn, (piece.Min + piece.Max) / 2, piece.Max - piece.Min));
             if (piece.Sign is KitSign sign)
                 town.Signs.Add(new(ProductIds.TownAppearanceBase + SignOffset + (ulong)town.Signs.Count, Look(sign.Mesh, sign.Materials, site.Palette),
                     stood.At(sign.Pivot), Vector3.Transform(sign.Axis, turn), turn));
+            if (piece.Entrance is Vector3 door)
+            {
+                float back = DoorPlugBack, front = door.Z - DoorPlugFront;
+                town.Solids.Add(new(TownCollision.Box, stood.At(new(0, DoorPlugHeight / 2, (back + front) / 2)), turn,
+                    new(DoorPlugWidth, DoorPlugHeight, front - back)));
+            }
+
             if (service is not null && piece.Entrance is Vector3 entrance)
             {
                 var box = Box(origin, turn, piece.SelectionCentre, piece.SelectionSize);
                 town.Services.Add(new(ProductIds.TownServiceBase + (ulong)town.Services.Count, service, site.ServiceNames[service],
-                    stood.At(entrance), box.Min, box.Max, stood.Placed!.Close));
+                    stood.At(entrance), box.Min, box.Max, piece.Keeper is Vector3 standing ? stood.At(standing) : null));
+                if (piece.Keeper is Vector3 body)
+                    town.Solids.Add(new(TownCollision.Box, stood.At(body + new Vector3(0, KeeperBody.Y / 2, 0)), turn, KeeperBody));
                 if (piece.Keeper is Vector3 spot && site.Keepers[service].Figure is TownFigure figure)
                     town.Figures.Add(new(ProductIds.TownAppearanceBase + FigureOffset + (ulong)town.Figures.Count, FigureLook(figure),
                         figure.Clip, stood.At(spot)));
@@ -308,6 +335,7 @@ internal sealed class TownPresence : IDisposable
         if (placed is null) return;
         Unlight(placed);
         placed = null;
+        Revision++;
     }
 
     /// <summary>Starts the clips of the figures a snapshot first published.</summary>

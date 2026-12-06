@@ -449,6 +449,9 @@ internal sealed class PlayerController : IDisposable
     /// <summary>Where the player last looked, as a view direction in world axes; zero before the first look.</summary>
     internal Vector3 AimForward => aimForward;
 
+    /// <summary>The player's eyes in the session's local frame.</summary>
+    internal Vector3 LocalEyePosition => EyePosition();
+
     /// <summary>A point some metres in front of the player's eyes, along where they look, in the session's local frame.</summary>
     internal Vector3 LocalAhead(float metres) => EyePosition() + (aimForward * metres);
 

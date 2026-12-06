@@ -32,10 +32,9 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Holds the new world's player inside its bounds.</summary>
     private void BindBounds()
     {
-        // A town's bubble (#9895) holds the traveller at its edge, inside the frontier's bounds.
+        // Towns are walked into like anywhere else (#11405): only the frontier holds the traveller.
         FrontierBound? frontier = Bounds;
-        player.Bound = (x, z) => frontier?.At(x, z) is BoundSide side && side != BoundSide.Open ? side
-            : InTownBubble(x, z) ? BoundSide.Town : BoundSide.Open;
+        player.Bound = (x, z) => frontier?.At(x, z) ?? BoundSide.Open;
         turnBacksSeen = 0;
         turnedBackSeconds = double.PositiveInfinity;
     }
@@ -58,7 +57,6 @@ public sealed partial class CraftSurviveProduct
         {
             BoundSide.OpenSea => OpenSeaTurnBack,
             BoundSide.BeyondFrontier => FrontierTurnBack,
-            // A town's edge offers entry instead (FollowTowns).
             _ => null,
         };
 

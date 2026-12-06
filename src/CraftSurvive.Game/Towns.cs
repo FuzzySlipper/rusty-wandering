@@ -12,12 +12,11 @@ using Rusty.Engine;
 namespace CraftSurvive.Game;
 
 /// <summary>
-/// Towns in the expedition (#9895; owner decisions 2026-10-14). Each settlement's town stands beside
-/// its water and is seen from outside; on foot the traveller is held at its bubble's edge and offered
-/// entry, and a map journey to it ends at its arrival view. Entering opens the composed visit from
-/// where the traveller stands; leaving returns them there. Browsing a town costs no time; a service's
-/// real action (a meal, a rest, supplies) goes through the survival and inventory owners. Being in a
-/// town is not saved: a restored game resumes at the arrival view, outside the bubble.
+/// Towns in the expedition (#9895; Patch, 2026-12-05: walkable, #11405). Each settlement's town stands beside its water and is
+/// walked into like anywhere else: its pieces collide, and a map journey to it, or a new game at the port, ends at its arrival
+/// point. Facing a keeper at their door within reach, the use key opens their conversation; talking costs no time and Back
+/// returns the traveller to walking where they stand. A service's real action (a meal, a rest, supplies) goes through the
+/// survival and inventory owners. A game saved in a town resumes there.
 /// </summary>
 public sealed partial class CraftSurviveProduct
 {
@@ -28,11 +27,10 @@ public sealed partial class CraftSurviveProduct
     private const double SanctuaryMetres = 160;
 
 
-    private const string NoTownHere = "No town is near enough to enter.";
-    private const string TravellingOn = "The expedition is on the move; stop at a town to go in.";
-    /// <summary>The live-debug word for "the town offered here", as Enter takes it.</summary>
-    private const string TownDoorstepKey = "doorstep";
-    private const string LeaveTownFirst = "Leave the town view before changing the expedition.";
+    private const string NoTownHere = "No town by that name in this world.";
+    private const string LeaveTownFirst = "Finish talking before changing the expedition.";
+    /// <summary>How far in front of a door (m) the traveller is stood to talk to its keeper (debug assistance).</summary>
+    private const double DoorstepMetres = 2.2;
 
     private static readonly byte[] TownContractUtf8 = Encoding.UTF8.GetBytes(TownContract);
     private const string TownContract = "craftsurvive.town.action.v1";
@@ -41,10 +39,12 @@ public sealed partial class CraftSurviveProduct
     private readonly TownModule town;
     private TownPresence? townPresence;
     private TownSite[] townSites = [];
+    private readonly TownCollision townCollision;
+    private ulong townCollided;
 
     /// <summary>
     /// This world's town sites, read from its settlements before the player stands anywhere: a new
-    /// expedition starts at the sea port's arrival view.
+    /// expedition starts at the sea port's arrival point.
     /// </summary>
     private void LocateTowns() => townSites = [.. Settlements.For(worlds.Current.Map)
         .Select(settlement => TownSite.For(settlement, townContent, TownGroundAt, WaterDepthAt))
@@ -64,7 +64,7 @@ public sealed partial class CraftSurviveProduct
         return terrain.Recipe.WaterSurfaceAt(column, row) - terrain.Recipe.ContinuousHeightAt(column, row);
     }
 
-    /// <summary>Where a new expedition starts: the sea port's arrival view, or the spawn column without one.</summary>
+    /// <summary>Where a new expedition starts: the sea port's arrival point, or the spawn column without one.</summary>
     private System.Numerics.Vector2 StartColumn() => townSites.FirstOrDefault(site => site.Port) is TownSite port
         ? new((float)port.Arrival.X, (float)port.Arrival.Z)
         : PlayerConstants.SpawnColumn;
@@ -74,6 +74,7 @@ public sealed partial class CraftSurviveProduct
     {
         townPresence = new TownPresence(engine, townContent, frame, TownGroundAt);
         town.Blocked = TownBlocked;
+        town.ConditionsNow = TownConditionsNow;
         creatures.Sanctuary = (x, z) => townSites.Any(site =>
             ((site.Frame.X - x) * (site.Frame.X - x)) + ((site.Frame.Z - z) * (site.Frame.Z - z)) < SanctuaryMetres * SanctuaryMetres);
         // Herds neither make their home nor graze there (#10567).
@@ -83,9 +84,11 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Withdraws this world's towns; the caller publishes the empty snapshot and then disposes.</summary>
     private void ReleaseTowns()
     {
-        town.Leave();
-        town.Offer("");
+        town.Back();
         townPresence?.Release();
+        if (townPresence is not null) town.Stand(townPresence, frame);
+        terrain.TownCollision = null;
+        townCollided = 0;
     }
 
     private void DisposeTowns()
@@ -95,29 +98,20 @@ public sealed partial class CraftSurviveProduct
         townSites = [];
     }
 
-    /// <summary>Whether a point is inside a town's bubble, for the composed walking bound.</summary>
-    private bool InTownBubble(double x, double z) => townSites.Any(site => site.Holds(x, z));
-
     /// <summary>The standing town's draw facts; none from a separate space.</summary>
     private AppearanceFact[] TownFacts() => player.InSeparateSpace || townPresence is null ? [] : [.. townPresence.Facts, .. town.PortraitFacts];
 
-    /// <summary>
-    /// The town the traveller may enter now: walking, where they stand; with the map open, where the
-    /// party stands still (never while it travels).
-    /// </summary>
-    private TownSite? OfferedTown()
+    /// <summary>Whether the traveller stands on a town's grid, where its sounds are heard.</summary>
+    private bool InTown()
     {
+        if (!worldBuilt || player.InSeparateSpace || town.Site is not TownSite site) return false;
         System.Numerics.Vector3 feet = player.WorldFeetPosition;
-        return player.InSeparateSpace ? null : TownEntry.Offered(townSites, mapOpen, (feet.X, feet.Z),
-            party is null ? null : (party.Position.X, party.Position.Y), party is { State: TravelState.Travelling });
+        return site.Holds(feet.X, feet.Z);
     }
 
-    /// <summary>Keeps the map's offer with the party: shown while it stands at a town, withdrawn as it travels on.</summary>
-    private void OfferAtParty() => town.Offer(town.Open ? "" : OfferedTown()?.Name ?? "");
-
     /// <summary>
-    /// The walking update's towns: the nearest stands in the world, its signs swing, and at its doorstep
-    /// (where a turn-back at its edge also leaves the traveller) entry is offered.
+    /// The walking update's towns: the nearest stands in the world, collides and swings its signs, and the keeper the traveller
+    /// faces within reach is offered.
     /// </summary>
     private void FollowTowns(double hostSeconds)
     {
@@ -125,68 +119,34 @@ public sealed partial class CraftSurviveProduct
         System.Numerics.Vector3 feet = player.WorldFeetPosition;
         townPresence.Follow(townSites, feet.X, feet.Z);
         townPresence.Advance(hostSeconds);
-        town.Offer(OfferedTown()?.Name ?? "");
+        town.Stand(townPresence, frame);
+        if (townPresence.Revision != townCollided)
+        {
+            townCollided = townPresence.Revision;
+            TownSolid[] solids = [.. townPresence.Solids];
+            terrain.TownCollision = solids.Length == 0 ? null
+                : (assets, vertices, triangles, instances) => townCollision.Add(solids, assets, vertices, triangles, instances);
+        }
+
+        town.Aim(player.InSeparateSpace ? null : player.LocalEyePosition, player.AimForward);
+    }
+
+    /// <summary>Talks to the keeper the traveller faces, for the use key; false when there is none.</summary>
+    private bool TalkInTown() => worldBuilt && !player.InSeparateSpace && town.Talk() && OpenedTownTalk();
+
+    /// <summary>A conversation opened: walking waits, and held keys are let go.</summary>
+    private bool OpenedTownTalk()
+    {
+        player.ClearInput();
+        PublishAppearanceSnapshot();
+        return true;
     }
 
     /// <summary>The conditions a visit answers to: the weather falling or the traveller soaked, the hour and the kind of place.</summary>
     private TownConditions TownConditionsNow(TownSite site) => new(
         sky.Look.Precipitation >= WetPrecipitation || survival.State.Wetness >= SoakedWetness, conditions.IsNight, site.Port);
 
-    /// <summary>
-    /// Opens a visit to the town at the doorstep, or the one a map journey arrived at. The traveller is
-    /// brought to its arrival view first, so the composed view stands where they do.
-    /// </summary>
-    private string EnterTown(string? key = null)
-    {
-        if (!worldBuilt || worlds.Preparing || townPresence is null) return "Towns are open once the world is ready.";
-        if (town.Open) return town.Readout();
-        // An offer is checked again when it is taken: a journey under way never opens a town behind it.
-        if (mapOpen && party is { State: TravelState.Travelling }) return TravellingOn;
-        TownSite? site = key is not null ? townSites.FirstOrDefault(s => s.Key == key || s.Name == key) : OfferedTown();
-        if (site is null || player.InSeparateSpace) return NoTownHere;
-        if (mapOpen) CloseMap();
-        (double x, double z) = site.Arrival;
-        if (player.Teleport(x, terrain.GroundAt(x, z) + ArrivalClearance, z) is null) return $"No clear ground at {site.Name}'s arrival view.";
-        // The party stands where the traveller does, so the map finds the expedition at the town.
-        party?.Relocate(new((float)x, (float)z));
-        player.ClearInput();
-        mapView?.ClearInput();
-        townPresence.Follow(townSites, x, z);
-        if (!town.Enter(site, townPresence, TownConditionsNow(site), frame, player.FarDistance)) return town.Readout();
-        player.SaveContinuationNow();
-        PublishAppearanceSnapshot();
-        return town.Readout();
-    }
-
-    /// <summary>Ends the visit: the traveller stands at the arrival view with their own camera again.</summary>
-    private string LeaveTown()
-    {
-        if (!town.Open) return town.Readout();
-        town.Leave();
-        player.ClearInput();
-        player.ActivateCamera();
-        PublishAppearanceSnapshot();
-        return town.Readout();
-    }
-
-    /// <summary>
-    /// A map journey settles outside every town's bubble: arriving at a town (or a waypoint inside one)
-    /// stands the party at its arrival view and offers entry.
-    /// </summary>
-    private void SettleOutsideTowns()
-    {
-        if (party is null) return;
-        if (townSites.FirstOrDefault(site => site.Holds(party.Position.X, party.Position.Y)
-            || site.Welcomes(party.Position.X, party.Position.Y)) is TownSite site)
-        {
-            (double x, double z) = site.Arrival;
-            party.Relocate(new((float)x, (float)z));
-        }
-
-        OfferAtParty();
-    }
-
-    /// <summary>Plans a journey to a known place, as the map's place list does; a town's journey ends at its arrival view (#9895).</summary>
+    /// <summary>Plans a journey to a known place, as the map's place list does; a town's journey ends at its arrival point (#9895).</summary>
     private void PlanToPlace(string key)
     {
         if (KnownPlacesNow().FirstOrDefault(known => known.Key == key) is not { Key: not null } place)
@@ -203,7 +163,7 @@ public sealed partial class CraftSurviveProduct
         return $"{worldMessage} | {TravelReadout()}";
     }
 
-    /// <summary>The arrival view of a town by its known-place key, for planning a journey there.</summary>
+    /// <summary>The arrival point of a town by its known-place key, for planning a journey there.</summary>
     private (double X, double Z)? TownArrival(string key) => townSites.FirstOrDefault(site => site.Key == key)?.Arrival;
 
     /// <summary>The live reasons a service choice cannot be taken now.</summary>
@@ -262,24 +222,18 @@ public sealed partial class CraftSurviveProduct
         static string Change(double before, double after) => string.Create(CultureInfo.InvariantCulture, $"{before:F0}% → {after:F0}%");
     }
 
-    private string TownMotion(string state)
-    {
-        if (state is "on" or "off") town.SetMotion(state == "on");
-        return town.Readout();
-    }
-
     /// <summary>This world's towns: key, kind, seat, pad, facing and recipe, one per line.</summary>
     private string TownSites() => townSites.Length == 0 ? "no towns in this world"
         : string.Join('\n', townSites.Select(site => site.Describe));
 
-    /// <summary>Stands the traveller at a town's arrival view (debug assistance), without entering.</summary>
+    /// <summary>Stands the traveller at a town's arrival point (debug assistance).</summary>
     private string ApproachTown(string key)
     {
         if (!worldBuilt || town.Open) return town.Readout();
-        if (townSites.FirstOrDefault(s => s.Key == key || s.Name == key) is not TownSite site) return NoTownHere;
+        if (TownNamed(key) is not TownSite site) return NoTownHere;
         if (mapOpen) CloseMap();
         (double x, double z) = site.Arrival;
-        return player.Teleport(x, terrain.GroundAt(x, z) + ArrivalClearance, z) is null ? $"No clear ground at {site.Name}'s arrival view." : site.Describe;
+        return player.Teleport(x, terrain.GroundAt(x, z) + ArrivalClearance, z) is null ? $"No clear ground at {site.Name}'s arrival point." : site.Describe;
     }
 
     /// <summary>A town by its key (town:Name), name or slug, any case (#11404).</summary>
@@ -303,7 +257,10 @@ public sealed partial class CraftSurviveProduct
         if (!worldBuilt) return "no world";
         if (TownNamed(name) is not TownSite site) return $"No town '{name}'; this world's towns: {string.Join(", ", townSites.Select(s => s.Key))}.";
         (double x, double z) = site.Arrival;
-        return string.Create(CultureInfo.InvariantCulture, $"arrival={x:F1},{z:F1};") + ApproachTown(site.Key);
+        string stood = ApproachTown(site.Key);
+        // Looking into the town, toward its seat.
+        player.LookTo(Math.Atan2(site.Frame.X - x, -(site.Frame.Z - z)), 0);
+        return string.Create(CultureInfo.InvariantCulture, $"arrival={x:F1},{z:F1};") + stood;
     }
 
     /// <summary>
@@ -339,13 +296,52 @@ public sealed partial class CraftSurviveProduct
             : "no towns in this world";
     }
 
-    /// <summary>Opens a service, or returns to the overview with "back" (debug assistance; the same path as a door).</summary>
+    /// <summary>
+    /// Talks to a service's keeper in the standing town as the use key does, or ends the conversation with "back" (debug
+    /// assistance): only within reach and in sight, so stand at the door first (craft.town.door).
+    /// </summary>
     private string SelectTownService(string service)
     {
-        if (!town.Open) return town.Readout();
         if (service == "back") town.Back();
-        else town.Select(service);
+        else if (!town.Open && town.Select(service)) OpenedTownTalk();
         return town.Readout();
+    }
+
+    /// <summary>
+    /// Stands the traveller in front of a service's door in the standing town, looking at its keeper (debug assistance), so the
+    /// use key or craft.town.select talks to them; "inn:12" stands them 12 m out, to walk up on held keys.
+    /// </summary>
+    private string StandAtTownDoor(string spec)
+    {
+        string[] parts = spec.Split(':');
+        string service = parts[0];
+        double outward = parts.Length > 1 && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double metres) ? metres : DoorstepMetres;
+        if (!worldBuilt || town.Open) return town.Readout();
+        if (townPresence?.Services.FirstOrDefault(s => s.Service == service) is not PlacedService place)
+            return $"No {service} stands near; craft.town.goto a town first.";
+        (double kx, double ky, double kz) = place.Keeper ?? place.Entrance;
+        (double ex, _, double ez) = place.Entrance;
+        // Out from the door, away from the building's middle.
+        double cx = (place.Min.X + place.Max.X) / 2, cz = (place.Min.Z + place.Max.Z) / 2;
+        double ox = ex - cx, oz = ez - cz, length = Math.Max(1e-6, Math.Sqrt((ox * ox) + (oz * oz)));
+        double x = kx + (ox / length * outward), z = kz + (oz / length * outward);
+        if (player.Teleport(x, terrain.GroundAt(x, z) + ArrivalClearance, z) is null) return $"No clear ground at {place.Name}'s door.";
+        player.LookTo(Math.Atan2(kx - x, -(kz - z)), 0);
+        return string.Create(CultureInfo.InvariantCulture, $"door={place.Service};at={x:F1},{z:F1};keeper={kx:F1},{ky:F1},{kz:F1}");
+    }
+
+    /// <summary>The standing town's services (#11405): each keeper's spot and door, and how far the traveller's eye is from them.</summary>
+    private string TownKeepers()
+    {
+        if (!worldBuilt || townPresence?.Site is not TownSite site) return "no town stands near";
+        System.Numerics.Vector3 eye = player.WorldEyePosition;
+        return $"{site.Key} focused={(town.Focused.Length > 0 ? town.Focused : "none")}\n" + string.Join('\n', townPresence.Services.Select(place =>
+        {
+            (double kx, double ky, double kz) = place.Keeper ?? place.Entrance;
+            double distance = Math.Sqrt(Math.Pow(kx - eye.X, 2) + Math.Pow(ky - eye.Y, 2) + Math.Pow(kz - eye.Z, 2));
+            return string.Create(CultureInfo.InvariantCulture,
+                $"{place.Service} '{place.Name}' keeper={site.Keepers[place.Service].Name}@{kx:F1},{ky:F1},{kz:F1} door={place.Entrance.X:F1},{place.Entrance.Y:F1},{place.Entrance.Z:F1} eyeDistance={distance:F1}");
+        }));
     }
 
     /// <summary>Takes a choice in the open service as the menu does, and reads what was said and done.</summary>
@@ -372,15 +368,7 @@ public sealed partial class CraftSurviveProduct
                 string destination = root.TryGetProperty("destination", out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
                 switch (action.GetString())
                 {
-                    case "enter":
-                        string entered = EnterTown();
-                        if (!town.Open) { worldMessage = entered; PublishWorld(); }
-                        break;
-                    case "leave": LeaveTown(); break;
                     case "back" when town.Open: town.Back(); break;
-                    case "focus" when town.Open: town.FocusDestination(destination); break;
-                    case "select" when town.Open: town.Select(destination); break;
-                    case "motion" when town.Open: town.SetMotion(!town.Motion); break;
                     case "choose" when town.Open:
                         if (root.TryGetProperty("service", out JsonElement service) && service.ValueKind == JsonValueKind.String
                             && root.TryGetProperty("visit", out JsonElement visit) && visit.ValueKind == JsonValueKind.String

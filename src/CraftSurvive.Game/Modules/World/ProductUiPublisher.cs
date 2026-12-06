@@ -108,12 +108,10 @@ internal readonly record struct SledUiFacts(bool Near, int Load, int Limit, stri
 internal readonly record struct GameMenuUiFacts(bool Paused, bool QuitAvailable);
 
 /// <summary>
-/// A town visit or its doorstep (#9895): whether a visit is open, the town and its conditions, the
-/// selected service, the projected entrance labels (service|name|summary|x|y|visible, ';' between),
-/// and, outside a visit, the offer to enter.
+/// Talking in a walked town (#9895, #11405): whether a conversation is open, the service and its place, the conversation's
+/// identity, what is said, and, while walking, the keeper the traveller faces ("Mara at The Gull's Rest"), or none.
 /// </summary>
-internal readonly record struct TownUiFacts(bool Open, string Title, string Subtitle, string Selected, string SelectedName,
-    string Hover, bool Motion, string Anchors, string Visit, TownServiceUiFacts? Service, string Prompt);
+internal readonly record struct TownUiFacts(bool Open, string Selected, string SelectedName, string Visit, TownServiceUiFacts? Service, string Prompt);
 
 /// <summary>
 /// A service conversation: who speaks, what is said, the name the UI anchors its portrait window under (empty when the

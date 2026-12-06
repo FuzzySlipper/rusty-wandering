@@ -43,13 +43,8 @@ internal static class ProductUiProjection
         if (town is TownUiFacts visit)
         {
             values.Add("townOpen", visit.Open ? 1 : 0);
-            values.Add("townMotion", visit.Motion ? 1 : 0);
-            values.AddText("townTitle", visit.Title);
-            values.AddText("townSubtitle", visit.Subtitle);
             values.AddText("townSelected", visit.Selected);
             values.AddText("townSelectedName", visit.SelectedName);
-            values.AddText("townHover", visit.Hover);
-            values.AddText("townAnchors", visit.Anchors);
             values.AddText("townVisit", visit.Visit);
             values.AddText("townPrompt", visit.Prompt);
             if (visit.Service is TownServiceUiFacts service)

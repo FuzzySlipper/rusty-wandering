@@ -42,11 +42,11 @@ internal readonly record struct TownFrame(double X, double Y, double Z, double F
 /// <para>
 /// <see cref="Pieces"/> are the plan's buildings and loose pieces in the town's frame: each block's buildings filled as the plan drew
 /// them, and its piers fitted to the water it measured (#10004), slid along the waterfront until their far end stands over water deep
-/// enough to tie up at, and dropped where no slide within reach finds it, never left on land. <see cref="View"/> is the composed
-/// overview, framed on the town's services from over the water on the arrival side, until walking in retires it (#11405).
+/// enough to tie up at, and dropped where no slide within reach finds it, never left on land. A town is walked like anywhere else
+/// (#11405): the traveller comes in on its arrival street and talks to a keeper at their door or counter.
 /// </para>
 internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame Frame, string Palette,
-    IReadOnlyDictionary<string, string> ServiceNames, IReadOnlyDictionary<string, TownPerson> Keepers, IReadOnlyList<TownPiece> Pieces, TownView View)
+    IReadOnlyDictionary<string, string> ServiceNames, IReadOnlyDictionary<string, TownPerson> Keepers, IReadOnlyList<TownPiece> Pieces)
 {
     /// <summary>The least water (m) under a pier's far end: enough to tie a canoe or a boat up at.</summary>
     internal const double PierDepthMetres = 0.6;
@@ -54,34 +54,8 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     /// <summary>How far a pier may slide either way along the waterfront (m), and the step it is tried at.</summary>
     internal const float PierSlideMetres = 6, PierSlideStep = 1;
 
-    /// <summary>How near the grid's edge (m) the traveller is offered entry.</summary>
-    internal const double DoorstepMetres = 6;
-
-    /// <summary>How near the arrival point (m) the traveller is offered entry: a journey or a new game stands them there.</summary>
-    internal const double ArrivalReachMetres = 4;
-
-    /// <summary>How far outside the arrival street's socket (m) the traveller stands to enter, and stands on leaving.</summary>
+    /// <summary>How far outside the arrival street's socket (m) a journey or a new game stands the traveller.</summary>
     internal const float ArrivalOutsideMetres = 3;
-
-    /// <summary>A service's close view, from its building's entrance (m in the building's frame): the eye to one side in front, the focus on its door.</summary>
-    private static readonly Vector3 CloseEye = new(3.8f, 2.6f, 9.4f), CloseFocus = new(0, 2.1f, -1.4f);
-
-    /// <summary>The close view's vertical field of view (degrees).</summary>
-    private const double CloseFieldOfView = 31.4;
-
-    /// <summary>
-    /// The overview's vertical field of view (degrees); half the width (degrees) its services and a margin (m) about them fill, on a
-    /// wide screen; the nearest and farthest (m) its eye stands from them, well within a visit's selection reach; how steeply it
-    /// looks down (rise a metre out) and the height (m) it looks at.
-    /// </summary>
-    private const double OverviewFieldOfView = 30, OverviewHalfWidth = 24, OverviewMarginMetres = 6, OverviewNearest = 30, OverviewFarthest = 75;
-    private const double OverviewRise = .6, OverviewFocusMetres = 2.5;
-
-    /// <summary>
-    /// The overview eye's lean toward the arrival side, on top of its bearing square to the line between the services on their
-    /// water side, so the two stand side by side in the view and never one behind the other.
-    /// </summary>
-    private const float OverviewArrival = .35f;
 
     private const ulong HashBasis = 0xCBF29CE484222325UL, HashPrime = 0x100000001B3UL;
     private const ulong MixGolden = 0x9E3779B97F4A7C15UL, MixFirst = 0xBF58476D1CE4E5B9UL, MixSecond = 0x94D049BB133111EBUL;
@@ -90,7 +64,7 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     internal string Name => Settlement.Name;
     internal bool Port => Settlement.Kind == SettlementKind.Port;
 
-    /// <summary>Where the traveller stands to enter, and stands on leaving: on land, just outside the street they come in on.</summary>
+    /// <summary>Where a map journey and a new game stand the traveller: on land, just outside the street they come in on.</summary>
     internal (double X, double Z) Arrival
     {
         get
@@ -105,19 +79,8 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     /// <summary>The reproducible choices, for readouts and tests.</summary>
     internal string Recipe => $"{Plan.Source}/{Palette}";
 
-    /// <summary>Whether a point lies on the town's grid, where the traveller is held at its edge until walking in (#11405).</summary>
+    /// <summary>Whether a point lies on the town's grid, the land side of its waterfront: in the town, for its sounds.</summary>
     internal bool Holds(double x, double z) => Settlement.Ground.InYard(x, z);
-
-    /// <summary>
-    /// Whether the traveller at a point is offered entry: at the doorstep, close to the grid's edge,
-    /// or at the arrival point, where a journey, a new game or leaving the town stands them.
-    /// </summary>
-    internal bool Welcomes(double x, double z)
-    {
-        (double ax, double az) = Arrival;
-        return !Holds(x, z) && (FromEdge(x, z) <= DoorstepMetres
-            || ((x - ax) * (x - ax)) + ((z - az) * (z - az)) <= ArrivalReachMetres * ArrivalReachMetres);
-    }
 
     /// <summary>How far a point is from the grid's edge on its land side (m); 0 on it.</summary>
     internal double FromEdge(double x, double z)
@@ -138,7 +101,6 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
         string[] palettes = [.. content.Palettes.Keys.Order(StringComparer.Ordinal)];
         TownGround ground = settlement.Ground;
         TownFrame frame = new(ground.X, ground.Height, ground.Z, ground.FacingX, ground.FacingZ);
-        double seat = ground.NearestLevel(ground.X, ground.Z);
         List<TownPiece> pieces = [];
         foreach ((int column, int row, PlanCell cell) in plan.All())
         {
@@ -147,14 +109,13 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
             {
                 string fill = plan.Fills[(column, row, building.Slot)];
                 Vector2 at = TownPlanner.InFrame(ground, column, row, building.At);
-                pieces.Add(new(fill, new(at.X, 0, at.Y), building.Yaw, building.Service,
-                    building.Service is null ? null : Close(content.Kit[fill], at, building.Yaw, Rise(at))));
+                pieces.Add(new(fill, new(at.X, 0, at.Y), building.Yaw, building.Service));
             }
 
             foreach (BlockPiece loose in block.Pieces)
             {
                 Vector2 at = TownPlanner.InFrame(ground, column, row, loose.At);
-                TownPiece placed = new(loose.Piece, new(at.X, 0, at.Y), loose.Yaw, null, null, loose.Pier);
+                TownPiece placed = new(loose.Piece, new(at.X, 0, at.Y), loose.Yaw, null, loose.Pier);
                 TownPiece? stood = loose.Pier && depthAt is not null ? FitPier(placed, content.Kit[loose.Piece], frame, depthAt) : placed;
                 if (stood is not null) pieces.Add(stood);
             }
@@ -170,42 +131,7 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
             keepers[service] = Draw(content.People[service], identity, service + ".keeper");
         }
 
-        return new(settlement, plan, frame, Draw(palettes, identity, "palette"), names, keepers, pieces, Overview(plan, pieces, Rise));
-
-        // How far a point of the frame's block stands over the seat's (m): the views are drawn from the seat's pad.
-        double Rise(Vector2 at)
-        {
-            (double x, double z) = ground.World(at.X, at.Y);
-            return ground.NearestLevel(x, z) - seat;
-        }
-    }
-
-    /// <summary>A service building's close view, in the town's frame: in front of its entrance, to one side, looking at the door.</summary>
-    private static TownView Close(KitPiece building, Vector2 at, float yawDegrees, double rise)
-    {
-        Vector3 entrance = (building.Entrance ?? Vector3.Zero) with { Y = 0 };
-        Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawDegrees * MathF.PI / 180);
-        Vector3 origin = new(at.X, (float)rise, at.Y);
-        return new(origin + Vector3.Transform(entrance + CloseEye, turn), origin + Vector3.Transform(entrance + CloseFocus, turn), CloseFieldOfView);
-    }
-
-    /// <summary>
-    /// The composed overview (#9895), in the town's frame: the town's services seen from over the water on its arrival side, far
-    /// enough that their spread and a margin fill the view's width.
-    /// </summary>
-    private static TownView Overview(TownPlan plan, IReadOnlyList<TownPiece> pieces, Func<Vector2, double> rise)
-    {
-        Vector2[] services = [.. pieces.Where(piece => piece.Service is not null).Select(piece => new Vector2(piece.At.X, piece.At.Z))];
-        Vector2 middle = services.Aggregate(Vector2.Zero, (sum, at) => sum + at) / services.Length;
-        double spread = services.Max(at => Vector2.Distance(at, middle)) + OverviewMarginMetres;
-        double distance = Math.Clamp(spread / Math.Tan(OverviewHalfWidth * Math.PI / 180), OverviewNearest, OverviewFarthest);
-        Vector2 apart = services[^1] - services[0];
-        Vector2 square = apart.LengthSquared() > 1 ? Vector2.Normalize(new(apart.Y, -apart.X)) : Vector2.UnitX;
-        if (square.X < 0) square = -square;
-        Vector2 bearing = Vector2.Normalize(square + new Vector2(0, plan.Arrival == BlockSide.North ? -OverviewArrival : OverviewArrival));
-        Vector2 eye = middle + (bearing * (float)distance);
-        float floor = (float)rise(middle);
-        return new(new(eye.X, floor + (float)(distance * OverviewRise), eye.Y), new(middle.X, floor + (float)OverviewFocusMetres, middle.Y), OverviewFieldOfView);
+        return new(settlement, plan, frame, Draw(palettes, identity, "palette"), names, keepers, pieces);
     }
 
     /// <summary>

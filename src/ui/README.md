@@ -41,19 +41,20 @@ menu and the developer tools. While any is open the page is in interface mode
 (`context.ui.setInteractionMode('interface')`), which frees the pointer; when the
 last closes the page returns to gameplay and calls `context.ui.focusGameplay()`, so
 the pointer comes back without a click (in a browser, only on a click or key the
-browser counts as a gesture; Escape is not one). The world map and the town are
-free-cursor scenes whose clicks reach C# as canvas positions, so they stay in
-gameplay with `context.ui.setCursorMode('unlocked')` and return to
-`'pointer-lock'` when they close. `world.ts` marks such a scene (`layers.scene`)
-before it releases the pointer, so the interaction owner does not take that
-release for Escape and open the menu over the town or the map.
+browser counts as a gesture; Escape is not one). The world map and a town
+conversation are free-cursor scenes (the map's clicks reach C# as canvas
+positions), so they stay in gameplay with `context.ui.setCursorMode('unlocked')`
+and return to `'pointer-lock'` when they close. `world.ts` marks such a scene
+(`layers.scene`) before it releases the pointer, so the interaction owner does
+not take that release for Escape and open the menu over the conversation or the
+map. Towns are walked (#11405): facing a keeper within reach shows the use key
+(R) that talks to them, which C# reads as gameplay input.
 
 **Escape.** Under pointer lock the browser and the desktop shell spend Escape on
 ending the lock, and the page sees only the lock end. A lock lost in play with no
 surface open is the player asking for the menu, so one press opens it. Escape from
 an open surface closes only that surface, innermost first: the developer tools,
-then the casting ring, the pack or journal, a town conversation, then the town
-itself. In the menu it steps back out of a page, then closes the menu.
+then the casting ring, the pack or journal, then a town conversation. In the menu it steps back out of a page, then closes the menu.
 
 **Claims around a lock change.** The Engine keeps a claim the page makes as the
 lock is lost or taken back, in the window as in a browser, and delivers it once.

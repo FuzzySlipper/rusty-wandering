@@ -392,8 +392,6 @@ public sealed partial class CraftSurviveProduct
         // found past them stands on the nearest ground the expedition may cross.
         if (BoundRefusal(party.Position.X, party.Position.Y) is not null && TravelRouter.Nearest(TravelCost, party.Position) is int inside and >= 0)
             party.Relocate(new((float)worlds.Current.Map.Grid.X(inside), (float)worlds.Current.Map.Grid.Z(inside)));
-        // Nor inside a town's bubble: a journey to a town stops at its arrival view and offers entry (#9895).
-        SettleOutsideTowns();
         Vector3 feet = player.WorldFeetPosition;
         bool relocating = Vector2.Distance(party.Position, new(feet.X, feet.Z)) > PartyRelocateMetres;
         // Ground the party stops on that is not made yet is made ready first, off the update (#11390), afloat too (the boat

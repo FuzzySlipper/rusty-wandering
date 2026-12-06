@@ -29,6 +29,8 @@ internal static class CraftPlaytest
         ["attack"] = new("attack", "key-j", TapMilliseconds, Hold: false),
         ["clear-terrain"] = new("clear-terrain", "key-f", TapMilliseconds, Hold: false),
         ["place-terrain"] = new("place-terrain", "key-g", TapMilliseconds, Hold: false),
+        // The use key: the hotbar's item, or the town keeper faced (#11405).
+        ["use"] = new("use", "key-r", TapMilliseconds, Hold: false),
     };
 
     internal static PlaytestDebugModule Create(Func<PlayerController> player)

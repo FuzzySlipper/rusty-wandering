@@ -67,11 +67,14 @@ internal sealed class PlayerActionModule
     /// <summary>Changes one of the game's own options (#9759) and says what it now is; refuses with <see cref="FormatException"/>.</summary>
     internal Func<string, int, string>? ChooseOption { get; set; }
 
+    /// <summary>Talks to the town keeper the player faces (#11405), before the use key uses what the hotbar holds; false when none is faced.</summary>
+    internal Func<bool>? Talk { get; set; }
+
     /// <summary>The development magic compiler (#10529), which composes, casts and shows the field's quantities.</summary>
     internal Chemistry.ChemistryCasting? Casting { get; set; }
 
     /// <summary>
-    /// Applies the player's hotbar keys - a slot picked or stepped to, and the use of what it holds -
+    /// Applies the player's hotbar keys - a slot picked or stepped to, and the use of what it holds, unless it talks to a keeper -
     /// then every action the UI claimed in this update, in the order it claimed them. The game's
     /// options are not among them: <see cref="UpdateOptions"/> takes those on every update.
     /// </summary>
@@ -79,7 +82,7 @@ internal sealed class PlayerActionModule
     {
         (int pick, int steps, bool use) = player.HotbarRequests;
         inventory.Select(pick, steps);
-        if (use)
+        if (use && Talk?.Invoke() != true)
         {
             UseSelected();
         }

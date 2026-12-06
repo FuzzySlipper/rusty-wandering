@@ -459,17 +459,12 @@ Check.Section("a plan stands its buildings on its grid, land side, and the trave
                 $"{site.Name}: {placed.Piece} stands on the grid, on the land side of the waterfront");
         }
 
-        Check.Equal(2, site.Pieces.Count(piece => piece.Service is not null), $"{site.Name}: an inn and a provisioner can be entered");
-        Check.That(site.Pieces.Where(piece => piece.Service is not null).All(piece => piece.Close is not null), $"{site.Name}: each service has its close view");
+        Check.Equal(2, site.Pieces.Count(piece => piece.Service is not null), $"{site.Name}: an inn and a provisioner are kept");
         (double ax, double az) = site.Arrival;
         (double along, double across) = ground.Local(ax, az);
         Check.That(!site.Holds(ax, az) && along > ground.Landward && along < TownGround.Waterfront - TownGround.ShoreFade
             && Math.Abs(ground.Outside(along, across) - TownSite.ArrivalOutsideMetres) < 1e-6,
             $"{site.Name}: the traveller arrives on land just outside the grid, from the {site.Plan.Arrival}");
-        Vector3 focus = site.View.Focus;
-        Check.That(site.View.Eye.X >= focus.X && site.View.Eye.Y > focus.Y + 5
-            && Vector2.Distance(new(site.View.Eye.X, site.View.Eye.Z), new(focus.X, focus.Z)) <= 80,
-            $"{site.Name}: the overview looks down on its services from their water side, within a visit's reach ({site.View.Eye})");
     }
 });
 
@@ -521,14 +516,7 @@ Check.Section("a town's identity, frame and grid", () =>
         Check.That(towns.Services["inn"].Names[site.Settlement.Kind].Contains(site.ServiceNames["inn"]), $"{site.Name}: the inn's name suits a {site.Settlement.Kind}");
         Check.That(site.Holds(site.Frame.X, site.Frame.Z), $"{site.Name}: its seat is on the grid");
         (double ax, double az) = site.Arrival;
-        Check.That(!site.Holds(ax, az), $"{site.Name}: the arrival point is off the grid");
-        Check.That(site.Welcomes(ax, az), $"{site.Name}: a journey, a new game or leaving stands the traveller where entry is offered");
-        double landward = site.Settlement.Ground.Landward;
-        (double ox, _, double oz) = site.Frame.World(new((float)(landward - TownSite.DoorstepMetres - 20), 0, 0));
-        Check.That(!site.Welcomes(ox, oz), $"{site.Name}: well beyond the doorstep, nothing is offered");
-        (double ex, _, double ez) = site.Frame.World(new((float)(landward - (TownSite.DoorstepMetres / 2)), 0, 0));
-        Check.That(site.Welcomes(ex, ez), $"{site.Name}: walking up to the edge from inland offers entry");
-        Check.That(!site.Welcomes(site.Frame.X, site.Frame.Z), $"{site.Name}: no offer is made from on the grid");
+        Check.That(!site.Holds(ax, az), $"{site.Name}: a journey or a new game stands the traveller just off the grid");
         (double wx, _, double wz) = site.Frame.World(new((float)TownGround.Waterfront + 6, 0, 0));
         Check.That(!site.Holds(wx, wz), $"{site.Name}: the water beside the quay is open to a swimmer or a boat");
         (double fx, _, double fz) = site.Frame.World(Vector3.UnitX);
@@ -545,19 +533,16 @@ Check.Section("a town's identity, frame and grid", () =>
     Check.Equal(PadHeight, ground.Level(55, ground.X - 3, ground.Z + 4), "ground on the pad is held to its level");
 });
 
-Check.Section("entry follows the expedition: walking, where the traveller stands; on the map, where the party stands still", () =>
+Check.Section("a kit mesh collides as its drawn triangles (#11405)", () =>
 {
-    TownSite port = sites[0];
-    (double ax, double az) = port.Arrival;
-    (double fx, _, double fz) = port.Frame.World(new(-300, 0, 300));
-    Check.Equal(port.Key, TownEntry.Offered(sites, false, (ax, az), null, false)?.Key, "walking up to the arrival point offers the town");
-    Check.Equal(port.Key, TownEntry.Offered(sites, true, (ax, az), (ax, az), false)?.Key, "opening the map at the town offers it");
-    Check.Equal(port.Key, TownEntry.Offered(sites, true, (fx, fz), (ax, az), false)?.Key, "a journey that stopped at the town offers it");
-    Check.That(TownEntry.Offered(sites, true, (ax, az), (ax, az), true) is null, "setting out withdraws the offer at once");
-    Check.That(TownEntry.Offered(sites, true, (ax, az), (fx, fz), true) is null, "a party travelling on is offered nothing");
-    Check.That(TownEntry.Offered(sites, true, (ax, az), (fx, fz), false) is null,
-        "a party stopped beyond the town is offered nothing, though the walking player's last position is still at it");
-    Check.Equal(port.Key, TownEntry.Offered(sites, false, (ax, az), (fx, fz), false)?.Key, "walking again, the traveller's own position decides");
+    foreach (KitPiece piece in towns.Kit.Values)
+    {
+        (Vector3[] vertices, Triangle[] triangles) = TownCollision.Read(files[piece.Mesh].Span, piece.Mesh);
+        Check.That(triangles.Length > 0 && triangles.All(t => t.A < vertices.Length && t.B < vertices.Length && t.C < vertices.Length),
+            $"{piece.Key}: {triangles.Length} triangles, each naming its own vertices");
+        Vector3 low = vertices.Aggregate(Vector3.Min), high = vertices.Aggregate(Vector3.Max);
+        Check.That(Vector3.Distance(low, piece.Min) < .01f && Vector3.Distance(high, piece.Max) < .01f, $"{piece.Key}: the collision fills the kit's own bounds");
+    }
 });
 
 Check.Section("services come from data and answer to the visit's conditions", () =>
@@ -626,63 +611,149 @@ host.Call(engine =>
         Check.Equal(baseline, engine.Graphics.ReadPresentation(), "standing a town twice and disposing leaves nothing behind");
     });
 
-    Check.Section("a visit selects, converses, applies and leaves", () =>
+    Check.Section("a town's pieces collide as drawn, and its streets, doors, keepers and arrival stay walkable (#11405)", () =>
+    {
+        foreach (TownSite site in sites)
+        {
+            TownPresence presence = new(engine, towns, frame, Flat);
+            presence.Follow(sites, site.Frame.X + 1, site.Frame.Z);
+            using SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1, 16, VoxelSurfaceMode.GreedyCubes));
+            // The pad's ground, then the standing pieces as the walking world composes them, about the seat at the pad's height.
+            Vector3 origin = new((float)site.Frame.X, (float)PadHeight, (float)site.Frame.Z);
+            const float Reach = 220;
+            List<StaticMeshAsset> assets = [new(1, 0, 4, 0, 2)];
+            List<Vector3> vertices = [new(-Reach, 0, -Reach), new(Reach, 0, -Reach), new(Reach, 0, Reach), new(-Reach, 0, Reach)];
+            List<Triangle> triangles = [new(0, 2, 1), new(0, 3, 2)];
+            List<StaticMeshInstance> instances = [new(1, 1, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One))];
+            new TownCollision(content).Add(presence.Solids, assets, vertices, triangles, instances);
+            Check.Equal(presence.Solids.Count + 1, instances.Count, $"{site.Name}: every standing piece collides");
+            for (int i = 1; i < instances.Count; i++)
+                instances[i] = instances[i] with { Transform = instances[i].Transform with { Translation = instances[i].Transform.Translation - origin } };
+            engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(session, assets.ToArray(), vertices.ToArray(), triangles.ToArray(), instances.ToArray()));
+
+            CollisionNavigationConfig defaults = engine.Spatial.DefaultCollisionNavigationConfig();
+            CollisionNavigationConfig navigation = defaults with
+            {
+                GridId = 1, CellSize = 1, ChunkSize = 16, MaximumCells = 400_000,
+                Character = defaults.Character with { Shape = defaults.Character.Shape with { Radius = 0.3f, StandingHeight = 1.8f } },
+            };
+            engine.Spatial.ReplaceCollisionNavigation(new CollisionNavigationReplaceRequest(session, new Vector3(-Reach, -4, -Reach), new Vector3(Reach, 12, Reach), navigation));
+            Vector3 Local((double X, double Y, double Z) world) => new((float)(world.X - origin.X), 0, (float)(world.Z - origin.Z));
+            bool Walkable(Vector3 at) => engine.Spatial.ExplainCollisionNavigationColumn(new CollisionNavigationColumnRequest(session,
+                (long)Math.Floor(at.X), (long)Math.Floor(at.Z), navigation.GridId)).Samples.ToArray()
+                .Any(sample => sample.Outcome == CollisionNavigationSampleOutcome.Support && sample.StandingY < 1.2f);
+
+            (double ax, double az) = site.Arrival;
+            Vector3 arrival = Local((ax, PadHeight, az));
+            Check.That(Walkable(arrival), $"{site.Name}: the arrival point is walkable");
+            foreach (PlacedService service in presence.Services)
+            {
+                Vector3 door = Local(service.Entrance);
+                Vector3 middle = Local(((service.Min.X + service.Max.X) / 2, 0, (service.Min.Z + service.Max.Z) / 2));
+                Vector3 outward = Vector3.Normalize(door - middle);
+                Vector3 keeper = service.Keeper is { } spot ? Local(spot) : door + outward;
+                Vector3 doorstep = keeper + (outward * 2);
+                Check.That(Walkable(doorstep), $"{site.Name}: the ground before {service.Name}'s door is walkable");
+                NavigationStepResult route = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(session, arrival, doorstep, 400f, 400_000U));
+                Check.Equal(NavigationPathOutcome.Reached, route.Outcome, $"{site.Name}: the streets lead from the arrival to {service.Name}'s door");
+                SpatialHit above = engine.Spatial.CastRay(new SpatialRaycastRequest(session, keeper + new Vector3(0, 2.2f, 0), -Vector3.UnitY, 3,
+                    new(uint.MaxValue, uint.MaxValue), ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
+                Check.That(above.Present && above.Point.Y > 1.5f && above.Point.Y < 2f, $"{site.Name}: {site.Keepers[service.Service].Name} stands solid at {service.Name}'s door, walked up to and not through ({above.Point.Y:F2} m)");
+                SpatialHit inward = engine.Spatial.CastRay(new SpatialRaycastRequest(session, doorstep + new Vector3(0, 1, 0), -outward, 8,
+                    new(uint.MaxValue, uint.MaxValue), ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
+                float doorway = Vector3.Dot(doorstep - inward.Point, outward) - Vector3.Dot(doorstep - door, outward);
+                Check.That(inward.Present && doorway < 1, $"{site.Name}: {service.Name}'s doorway is closed until it has an inside (#11406) ({doorway:F2} m past the door)");
+            }
+
+            presence.Dispose();
+        }
+    });
+
+    Check.Section("walking up to a keeper offers them, the use key talks, Back walks on (#11405)", () =>
     {
         TownUiFacts latest = default;
         TownPresence presence = new(engine, towns, frame, Flat);
-        TownModule town = new(engine, towns, facts => latest = facts);
-        presence.Follow(sites, port.Frame.X + 60, port.Frame.Z);
-        Check.That(!town.Enter(sites[1], presence, new(false, false, false), frame, 1000), "a town that does not stand in the world cannot be entered");
+        TownModule town = new(engine, towns, facts => latest = facts) { ConditionsNow = site => new(false, false, site.Port) };
+        presence.Follow(sites, port.Frame.X + 1, port.Frame.Z);
+        town.Stand(presence, frame);
+        Check.Equal(port.Key, town.Site?.Key, "the standing town is the one talked in");
         uint voices = engine.Audio.Read().ActiveVoices;
-        InteractionTarget? earlier = null;
-        for (int visit = 0; visit < 2; visit++)
-        {
-            Check.That(town.Enter(port, presence, new(false, false, true), frame, 1000), "the standing town opens");
-            engine.Graphics.PublishSnapshot(presence.Facts);
-            for (int i = 0; i < 120; i++) town.Present(Step);
-            Check.That(town.OutdoorGain < Tolerance, "arrival completes the outdoor crossfade");
-            Check.Equal(voices + 4, engine.Audio.Read().ActiveVoices, "one soundscape owns its four voices");
-            Check.That(latest.Open && latest.Title == port.Name && latest.Anchors.Contains("inn|") && latest.Anchors.Contains("provisioner|"),
-                "the town and both entrances are published");
-            if (earlier is InteractionTarget old)
-                Check.That(!town.Interactions.UseTarget(old).Performed, "a target from an earlier visit cannot select in a new one");
-            earlier = town.ReadInteraction().Candidates.Span[0].Target;
-            ulong id = ulong.Parse(latest.Visit, CultureInfo.InvariantCulture);
-            foreach (string anchor in latest.Anchors.Split(';'))
-            {
-                string[] fields = anchor.Split('|');
-                Check.Equal("1", fields[5], $"{fields[0]}'s entrance is in view");
-                Vector2 label = new(float.Parse(fields[3], CultureInfo.InvariantCulture), float.Parse(fields[4], CultureInfo.InvariantCulture));
-                town.Click(label - new Vector2(0, .03f));
-                Check.Equal(fields[0], town.Selected?.Service, $"clicking just under {fields[0]}'s label selects it");
-                for (int i = 0; i < 240; i++) town.Advance(Step);
-                Check.Equal(Vector2.Zero, town.CameraOffset, "reading settles the camera");
-                town.Back();
-                // Every service has its close view (#11403): the camera eases back to the overview before the next label is clicked.
-                for (int i = 0; i < 240; i++) town.Advance(Step);
-            }
+        for (int i = 0; i < 120; i++) town.Present(Step, inTown: true);
+        Check.That(town.OutdoorGain < Tolerance, "walking into the town brings up its soundscape");
+        Check.Equal(voices + 4, engine.Audio.Read().ActiveVoices, "one soundscape owns its four voices");
 
-            town.Select("inn");
-            Check.That(latest.Service is TownServiceUiFacts inn && inn.Speaker == port.Keepers["inn"].Name, "the inn's keeper speaks");
-            Check.That(town.Choose("inn", "news", id) is null && latest.Service!.Value.Text.Length > 0, "talk only replies");
-            Check.That(town.Choose("provisioner", "rations", id) is null, "a different counter cannot accept a hidden action");
-            Check.That(town.Choose("inn", "meal", id + 1) is null, "a delayed choice from another visit is refused");
-            TownServiceRequest? meal = town.Choose("inn", "meal", id);
-            Check.That(meal is { Choice.Action: "meal" }, "a meal is handed to the product to apply");
-            town.Record(meal!.Value, new(true, "Food 20% → 60%"), new(false, false, true));
-            Check.Equal("Food 20% → 60%", latest.Service!.Value.Outcome, "the product's outcome is shown");
-            Check.That(town.Choose("inn", "meal", id) is null, "a meal taken is not offered twice");
-            town.Back();
-            Check.That(town.Open && town.Selected is null, "Back never departs");
-            town.Leave();
-            Check.That(!latest.Open, "leaving publishes a closed view");
-            for (int i = 0; i < 180; i++) town.Present(Step);
-            Check.Equal(voices, engine.Audio.Read().ActiveVoices, "departure releases the soundscape after fading");
-            Check.Equal(1f, town.OutdoorGain, "the outdoors regains its sound");
+        Vector3 Local((double X, double Y, double Z) world) => frame.ToLocal(world.X, world.Y, world.Z);
+        (Vector3 Eye, Vector3 Forward) Facing(PlacedService service, float metres)
+        {
+            Vector3 door = Local(service.Entrance), middle = Local(((service.Min.X + service.Max.X) / 2, service.Entrance.Y, (service.Min.Z + service.Max.Z) / 2));
+            Vector3 outward = Vector3.Normalize((door - middle) with { Y = 0 });
+            Vector3 keeper = Local(service.Keeper!.Value) + new Vector3(0, 1.5f, 0);
+            Vector3 eye = keeper + (outward * metres) + new Vector3(0, .1f, 0);
+            return (eye, Vector3.Normalize(keeper - eye));
         }
 
-        town.Offer(port.Name);
-        Check.Equal(port.Name, latest.Prompt, "the doorstep offers entry by name");
+        InteractionTarget? earlier = null;
+        ulong lastVisit = 0;
+        foreach (PlacedService service in presence.Services)
+        {
+            string keeper = port.Keepers[service.Service].Name;
+            (Vector3 far, Vector3 farLook) = Facing(service, 8);
+            town.Aim(far, farLook);
+            Check.That(town.Focused == "" && latest.Prompt == "", $"{keeper} is not offered from 8 m away");
+            (Vector3 eye, Vector3 look) = Facing(service, 2);
+            town.Aim(eye, -look);
+            Check.That(town.Focused == "", $"{keeper} is not offered to a traveller looking away");
+            town.Aim(eye, look);
+            Check.Equal(service.Service, town.Focused, $"facing {keeper} within reach focuses them");
+            Check.Equal($"{keeper} at {service.Name}", latest.Prompt, $"the prompt names {keeper} and where they keep");
+            earlier ??= town.ReadInteraction().Candidates.Span[0].Target;
+            Check.That(town.Talk() && town.Open && latest.Open && town.Selected?.Service == service.Service, $"the use key talks to {keeper}");
+            Check.That(latest.Service is TownServiceUiFacts said && said.Speaker == keeper && latest.Prompt == "", $"{keeper} speaks; nothing else is offered meanwhile");
+            ulong id = ulong.Parse(latest.Visit, CultureInfo.InvariantCulture);
+            Check.That(id > lastVisit, "each conversation has its own identity");
+            lastVisit = id;
+            town.Aim(eye, look);
+            Check.That(!town.Talk(), "a conversation does not open twice");
+            town.Back();
+            Check.That(!town.Open && !latest.Open, "Back ends the conversation; the traveller walks on");
+            town.Aim(eye, look);
+            Check.Equal(service.Service, town.Focused, $"{keeper} is offered again");
+        }
+
+        PlacedService inn = presence.Services.First(s => s.Service == "inn");
+        (Vector3 at, Vector3 toward) = Facing(inn, 2);
+        town.Aim(at, toward);
+        Check.That(town.Talk(), "talking to the inn's keeper");
+        ulong visit = ulong.Parse(latest.Visit, CultureInfo.InvariantCulture);
+        Check.That(town.Choose("inn", "news", visit) is null && latest.Service!.Value.Text.Length > 0, "talk only replies");
+        Check.That(town.Choose("provisioner", "rations", visit) is null, "a different counter cannot accept a hidden action");
+        Check.That(town.Choose("inn", "meal", visit - 1) is null, "a delayed choice from an earlier conversation is refused");
+        TownServiceRequest? meal = town.Choose("inn", "meal", visit);
+        Check.That(meal is { Choice.Action: "meal" }, "a meal is handed to the product to apply");
+        town.Record(meal!.Value, new(true, "Food 20% → 60%"), new(false, false, true));
+        Check.Equal("Food 20% → 60%", latest.Service!.Value.Outcome, "the product's outcome is shown");
+        Check.That(town.Choose("inn", "meal", visit) is null, "a meal taken is not offered twice");
+        town.Back();
+        town.Aim(at, toward);
+        town.Talk();
+        Check.That(town.Choose("inn", "meal", ulong.Parse(latest.Visit, CultureInfo.InvariantCulture)) is null, "nor in the next conversation in the same stay");
+        town.Back();
+
+        presence.Follow(sites, port.Frame.X + 5_000, port.Frame.Z);
+        town.Stand(presence, frame);
+        town.Aim(at, toward);
+        Check.That(town.Site is null && town.Focused == "" && !town.Interactions.UseTarget(earlier!.Value).Performed,
+            "a town left behind offers nothing, and a target from it cannot be talked to");
+        presence.Follow(sites, port.Frame.X + 1, port.Frame.Z);
+        town.Stand(presence, frame);
+        town.Aim(at, toward);
+        Check.That(town.Talk() && town.Choose("inn", "meal", ulong.Parse(latest.Visit, CultureInfo.InvariantCulture)) is not null,
+            "coming back to the town, its keepers serve again");
+        town.Back();
+        for (int i = 0; i < 180; i++) town.Present(Step, inTown: false);
+        Check.Equal(voices, engine.Audio.Read().ActiveVoices, "walking out releases the soundscape after fading");
+        Check.Equal(1f, town.OutdoorGain, "the outdoors regains its sound");
+
         presence.Follow(sites, port.Frame.X + 5_000, port.Frame.Z);
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
         presence.AfterAppearanceSnapshot();

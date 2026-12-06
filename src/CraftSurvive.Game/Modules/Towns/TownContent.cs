@@ -16,14 +16,11 @@ internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] M
     Vector3[] Lamps, Vector3[] Chimneys, Vector3? Entrance = null, Vector3 SelectionCentre = default, Vector3 SelectionSize = default,
     KitSign? Sign = null, Vector3? Keeper = null);
 
-/// <summary>A composed camera: where the eye stands and looks, in a town's frame, and its vertical field of view.</summary>
-internal sealed record TownView(Vector3 Eye, Vector3 Focus, double FieldOfView);
-
 /// <summary>
-/// A piece as a town's plan places it, in the town's frame (#11403); a service piece is a destination the traveller can enter, with its
-/// close view. A pier reaches out over the water along its +X and is fitted to the measured shore when its town stands (#10004).
+/// A piece as a town's plan places it, in the town's frame (#11403); a service piece is kept by a keeper the traveller talks to at
+/// its door (#11405). A pier reaches out over the water along its +X and is fitted to the measured shore when its town stands (#10004).
 /// </summary>
-internal sealed record TownPiece(string Piece, Vector3 At, float Yaw, string? Service, TownView? Close, bool Pier = false);
+internal sealed record TownPiece(string Piece, Vector3 At, float Yaw, string? Service, bool Pier = false);
 
 /// <summary>Text that holds under some conditions (all of its tags), or always when it names none.</summary>
 internal sealed record TownLine(string[] When, string Text);

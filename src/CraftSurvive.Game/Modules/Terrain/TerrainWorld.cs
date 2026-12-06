@@ -158,6 +158,25 @@ internal sealed class TerrainWorld : IDisposable
 
     private Action<List<StaticMeshAsset>, List<Vector3>, List<Triangle>, List<StaticMeshInstance>>? caveCollision;
 
+    /// <summary>
+    /// The standing town's kit pieces (#11405), composed with the rest of the walking session's static collision, as the
+    /// caves' are; each instance's transform is in world metres.
+    /// </summary>
+    internal Action<List<StaticMeshAsset>, List<Vector3>, List<Triangle>, List<StaticMeshInstance>>? TownCollision
+    {
+        get => townCollision;
+        set
+        {
+            townCollision = value;
+            if (started) ComposeStaticCollision();
+        }
+    }
+
+    private Action<List<StaticMeshAsset>, List<Vector3>, List<Triangle>, List<StaticMeshInstance>>? townCollision;
+
+    /// <summary>How many of the standing town's pieces the walking collision last composed.</summary>
+    internal int TownColliders { get; private set; }
+
     /// <summary>The walking session's static collision as handed to the Engine: instance transforms in the session's frame then.</summary>
     internal sealed record StaticCollision(StaticMeshAsset[] Assets, Vector3[] Vertices, Triangle[] Triangles, StaticMeshInstance[] Instances);
 
@@ -663,7 +682,7 @@ internal sealed class TerrainWorld : IDisposable
         // Deep in a cave (#10889) the surface's ice, places and deadwood are not followed: recomposing the one static collision
         // waits on the Engine's deferred chunk meshing, and nothing up there can be touched; the origin moving still recomposes.
         bool surfaceFollowed = !deepHidden && !caves.HoldsSurface;
-        if ((surfaceFollowed && waterSurfaces.IceRevision != composedIce) || ((composedIceAny || caveCollision is not null) && composedOrigin != frame.Origin)) ComposeStaticCollision();
+        if ((surfaceFollowed && waterSurfaces.IceRevision != composedIce) || ((composedIceAny || caveCollision is not null || townCollision is not null) && composedOrigin != frame.Origin)) ComposeStaticCollision();
         // So are fallen logs and stumps (#10034): compose again when deadwood near the player changed, or they moved on.
         // So are the places' pieces (#9992): compose again when they were laid out again or the player walked on.
         else if (surfaceFollowed && (places.CollisionStale(new Vector3(centerVoxel.X + 0.5f, 0, centerVoxel.Z + 0.5f))
@@ -814,11 +833,14 @@ internal sealed class TerrainWorld : IDisposable
         PlaceColliders = places.AddCollision(new Vector3(lastCentre.X + 0.5f, 0, lastCentre.Z + 0.5f), assets, vertices, triangles, instances);
         CrossingColliders = crossings.AddCollision(new Vector3(lastCentre.X + 0.5f, 0, lastCentre.Z + 0.5f), assets, vertices, triangles, instances);
         DiggerWorksColliders = diggerWorks.AddCollision(new Vector3(lastCentre.X + 0.5f, 0, lastCentre.Z + 0.5f), assets, vertices, triangles, instances);
-        // A cave's pieces (#10889), given in world metres and moved to the session's frame here.
-        if (caveCollision is not null)
+        // A cave's pieces (#10889) and a town's (#11405), given in world metres and moved to the session's frame here.
+        foreach (Action<List<StaticMeshAsset>, List<Vector3>, List<Triangle>, List<StaticMeshInstance>>? owner in (ReadOnlySpan<Action<List<StaticMeshAsset>, List<Vector3>, List<Triangle>, List<StaticMeshInstance>>?>)[caveCollision, townCollision])
         {
             int first = instances.Count;
-            caveCollision(assets, vertices, triangles, instances);
+            if (owner == townCollision) TownColliders = 0;
+            if (owner is null) continue;
+            owner(assets, vertices, triangles, instances);
+            if (owner == townCollision) TownColliders = instances.Count - first;
             for (int i = first; i < instances.Count; i++)
             {
                 StaticMeshInstance piece = instances[i];

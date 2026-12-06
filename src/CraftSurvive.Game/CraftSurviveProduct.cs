@@ -141,6 +141,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ui = new ProductUiPublisher(context.Engine);
         townContent = TownContent.Read(context.Content);
         town = new TownModule(engine, townContent, ui.PublishTown);
+        townCollision = new TownCollision(context.Content);
         optionsStore = new GameOptionsStore(context.Engine);
         gameOptions = optionsStore.Load();
         ui.PublishOptions(gameOptions.Describe());
@@ -290,6 +291,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         creatureStyle = new CreatureStyleTest(context.Engine, context.Content, frame, (x, z) => terrain.GroundAt(x, z), () => player.WorldFeetPosition);
         placeStudy = new PlaceStudyTest(context.Engine, context.Content, frame, (x, z) => terrain.GroundAt(x, z), () => player.WorldFeetPosition, terrain.Moss);
         actions.ChooseOption = ChooseOption;
+        actions.Talk = TalkInTown;
         actions.Casting = casting;
         worldBuilt = true;
         ApplyOptions();
@@ -388,8 +390,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             view => worldBuilt ? MapViewReadout(view) : "no world")));
         RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, () => worldBuilt ? townSites : [])));
         RequireRegistration(registrar.Register(new MenuDebugModule(PauseReadout)));
-        RequireRegistration(registrar.Register(new TownDebugModule(key => EnterTown(key is "" or TownDoorstepKey ? null : key), LeaveTown, () => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none"), TownMotion,
-            () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe)));
+        RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
+            () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
+            StandAtTownDoor, TownKeepers)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(productDebug));
@@ -451,7 +454,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     public ProductUpdateResult Update(ProductUpdate update)
     {
         RequireState(ProductLifecycleState.Running, nameof(Update));
-        town.Present(update.Facts.HostElapsedSeconds);
+        town.Present(update.Facts.HostElapsedSeconds, InTown());
         if (worldBuilt) feedback.SceneGain(town.OutdoorGain);
         bool watching = engine.CameraView.ReadSurface().Watching;
         watched = watching;
@@ -482,15 +485,16 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
         if (town.Open)
         {
-            // A visit costs no expedition time: the clock, survival and creatures wait. The town's
-            // presentation moves on, and the ground around the traveller keeps streaming in.
-            ProductStep visit = ProductStep.From(update.Facts);
-            town.Update(update.Input, visit.ElapsedSeconds);
+            // Talking costs no expedition time (#11405): the clock, survival and creatures wait while the traveller stands
+            // where they talked. The town's presentation moves on, and the ground around them stays resident.
+            ProductStep talk = ProductStep.From(update.Facts);
+            player.ClearInput();
+            town.Advance(update.Facts.HostElapsedSeconds);
             townPresence?.Advance(update.Facts.HostElapsedSeconds);
             styleTest.Advance(update.Facts.HostElapsedSeconds);
             creatureStyle.Advance(update.Facts.HostElapsedSeconds);
-            terrain.AdvanceSea(visit.ElapsedSeconds, weather.Hours, sky.Look.Wind, sky.Look.Flow, player.WorldPosition);
-            sky.Sway(visit.ElapsedSeconds);
+            terrain.AdvanceSea(talk.ElapsedSeconds, weather.Hours, sky.Look.Wind, sky.Look.Flow, player.WorldPosition);
+            sky.Sway(talk.ElapsedSeconds);
             player.HoldResidency();
             PublishAppearanceSnapshot();
             return ProductUpdateResult.None;
@@ -508,7 +512,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             AdvanceTravel(ProductStep.From(update.Facts).ElapsedSeconds);
             // A party that stopped where the ground was not made yet settles once it is (#11390).
             player.ArriveIfReady();
-            OfferAtParty();
             // The walking modules rest while the map is open; the river stage follows the clock regardless (#9878 review).
             riverStage.Follow();
             ShowWeatherOnMap();
@@ -575,7 +578,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// </summary>
     private string? WalkingRests() =>
         mapOpen ? "the map is open (craft.world.view close)"
-        : town.Open ? "a town is open"
+        : town.Open ? "a keeper is talking (craft.town.select back)"
         : paused ? "the game is paused (craft.menu.pause off)"
         : !watched ? "nobody is watching"
         : null;
@@ -612,7 +615,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             return;
         }
 
-        LeaveTown();
+        town.Back();
         terrain.Restart();
         player.Restart();
         actions.Restart();
@@ -633,7 +636,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             throw new ObjectDisposedException(nameof(CraftSurviveProduct));
         }
 
-        if (worldBuilt) { LeaveTown(); sky.Dispose(); }
+        if (worldBuilt) { town.Back(); sky.Dispose(); }
         lifecycle = ProductLifecycleState.Shutdown;
     }
 
@@ -650,7 +653,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         // The snapshot lets go of the map's appearances before they are disposed.
-        town.Leave();
+        town.Back();
         townPresence?.Release();
         if (worldBuilt)
         {
