@@ -53,8 +53,10 @@ Check.Section("town content is complete and every reference resolves", () =>
     foreach ((string palette, IReadOnlyDictionary<string, Color> tints) in towns.Palettes)
         foreach (string material in tints.Keys)
             Check.That(towns.Kit.Values.Any(piece => piece.Materials.Contains(material)), $"palette {palette} tints a material the kit uses ({material})");
-    Check.That(towns.Kit.Values.Where(piece => piece.Kind == "building").All(piece => piece.Entrance is not null && piece.Sign is not null),
-        "every building has an entrance and a hanging sign");
+    Check.That(towns.Kit.Values.Where(piece => piece.Kind == "building" && !piece.Counter).All(piece => piece.Entrance is not null && piece.Sign is not null),
+        "every building with a door has an entrance and a hanging sign");
+    Check.That(towns.Kit.Values.Where(piece => piece.Counter).All(piece => piece.Entrance is not null && piece.Keeper is not null && piece.Space is not null),
+        "every market stall has a counter to stand at, a keeper behind it and a room for its interior (#11406)");
     Check.Equal(towns.Kit.Count + towns.Kit.Values.Count(piece => piece.Sign is not null), files.Keys.Count(file => file.EndsWith(".glb", StringComparison.Ordinal)),
         "the kit stages exactly its own pieces; nothing from the old composed stage remains");
 });
@@ -301,6 +303,92 @@ Check.Section("every town block passes the block validator (#11401)", () =>
     Check.That(TownBlock.Metres % 8 == 0, "a block is whole cells of the dungeon lattice's 8 m");
 });
 
+Check.Section("interior blocks pass their validator and stand clear in every building whose room they fit (#11406)", () =>
+{
+    foreach (string trade in new[] { "provisioner", "butcher", "goods", "inn" })
+        Check.That(towns.Interiors.Values.Any(interior => interior.Trade == trade), $"a {trade} interior is authored");
+    KitPiece[] rooms = [.. towns.Kit.Values.Where(piece => piece.Space is not null)];
+    Check.That(rooms.Count(piece => piece.Counter) >= 3 && rooms.Any(piece => piece.Key == "inn"), "three market stalls and the inn have rooms");
+    foreach (TownInterior interior in towns.Interiors.Values)
+    {
+        IReadOnlyList<string> problems = interior.Problems(towns.Kit, [.. towns.Services.Keys]);
+        Check.That(problems.Count == 0, problems.Count == 0 ? $"{interior.Key} is a sound interior" : string.Join("; ", problems));
+        KitPiece[] fits = [.. rooms.Where(interior.Fits)];
+        Check.That(fits.Length > 0, $"{interior.Key} fits some building's room");
+        foreach (KitPiece building in fits)
+        {
+            IReadOnlyList<string> clear = interior.ProblemsIn(building, towns.Kit);
+            Check.That(clear.Count == 0, clear.Count == 0 ? $"{interior.Key} stands clear of what {building.Key} keeps clear" : string.Join("; ", clear));
+        }
+    }
+
+    foreach (KitPiece stall in rooms.Where(piece => piece.Counter))
+    {
+        KitBox room = stall.Space!.Value;
+        Vector3 keeper = stall.Keeper!.Value;
+        Check.That(keeper.X >= room.Min.X && keeper.X <= room.Max.X && keeper.Z >= room.Min.Z && keeper.Z <= room.Max.Z && stall.Entrance!.Value.Z > room.Max.Z + 0.5f,
+            $"{stall.Key}: its keeper stands in its room behind the counter, and the customer before the counter");
+        Check.That(stall.Clear.Any(box => keeper.X > box.Min.X && keeper.X < box.Max.X && keeper.Z > box.Min.Z && keeper.Z < box.Max.Z), $"{stall.Key}: its keeper's place is kept clear");
+        Check.That(stall.Sign is null, $"{stall.Key}: a stall shows its trade behind its counter, not on a hanging sign");
+    }
+
+    // The validator names an interior that leaves its room, pieces that fight, a piece in the keeper's place and a missing trade.
+    TownInterior pantry = towns.Interiors["provisioner-pantry"];
+    TownInterior broken = pantry with
+    {
+        Pieces = [.. pantry.Pieces, new InteriorPiece("crates", new(pantry.Space.X / 2, 0.4f), 0), new InteriorPiece("sacks", pantry.Pieces[0].At, 0)],
+    };
+    string[] said = [.. broken.Problems(towns.Kit, [.. towns.Services.Keys])];
+    Check.That(said.Any(problem => problem.Contains("leaves its", StringComparison.Ordinal)), "an interior piece out past its room is named");
+    Check.That(said.Any(problem => problem.Contains("overlap", StringComparison.Ordinal)), "interior pieces that overlap are named");
+    TownInterior forward = pantry with { Space = pantry.Space with { Z = 4 }, Pieces = [new InteriorPiece("crates", new(0, 3.5f), 0)] };
+    Check.That(forward.ProblemsIn(towns.Kit["stall-timber"], towns.Kit).Any(problem => problem.Contains("keeps clear", StringComparison.Ordinal)),
+        "an interior piece standing in the keeper's place behind the counter is named");
+    Dictionary<string, TownInterior> noButcher = towns.Interiors.Where(entry => entry.Value.Trade != "butcher").ToDictionary();
+    Check.That(towns.Blocks["market-square"].Problems(towns.Kit, [.. towns.Services.Keys], noButcher).Any(problem => problem.Contains("no butcher interior fits", StringComparison.Ordinal)),
+        "a stall slot whose trade has no interior to fill its room is named");
+});
+
+Check.Section("the port keeps three counter shops, each a building and an interior drawn for its trade (#11406)", () =>
+{
+    TownSite port = sites[0];
+    TownPlan plan = port.Plan;
+    List<(string Trade, string Building, string Interior)> shops = [];
+    foreach ((int column, int row, PlanCell cell) in plan.All())
+        foreach (BlockBuilding building in towns.Variants[cell.Variant].Buildings)
+        {
+            string fill = plan.Fills[(column, row, building.Slot)];
+            if (!towns.Kit[fill].Counter) continue;
+            Check.That(plan.Interiors.TryGetValue((column, row, building.Slot), out string? interior), $"the port's {building.Service} stall has its interior drawn");
+            Check.That(interior is not null && towns.Interiors[interior].Trade == building.Service && towns.Interiors[interior].Fits(towns.Kit[fill]),
+                $"the port's {building.Service} interior is of its trade and fits its {fill}");
+            shops.Add((building.Service!, fill, interior ?? ""));
+        }
+
+    Check.That(shops.Count >= 3, $"the port has at least three counter shops ({shops.Count})");
+    Check.Equal(shops.Count, shops.Select(shop => (shop.Building, shop.Interior)).Distinct().Count(), "each counter shop is its own building and interior pair");
+    Check.Equal(plan.Interiors, TownSite.For(port.Settlement, towns, Flat)!.Plan.Interiors, "the same town draws the same interiors");
+    // Each interior's fittings stand in the port's pieces, inside their building's room.
+    foreach ((int column, int row, PlanCell cell) in plan.All())
+        foreach (BlockBuilding building in towns.Variants[cell.Variant].Buildings)
+        {
+            if (!plan.Interiors.TryGetValue((column, row, building.Slot), out string? key)) continue;
+            KitPiece kit = towns.Kit[plan.Fills[(column, row, building.Slot)]];
+            KitBox room = kit.Space!.Value;
+            Vector2 at = TownPlanner.InFrame(port.Settlement.Ground, column, row, building.At);
+            TownPiece stood = port.Pieces.Single(piece => piece.Service == building.Service);
+            foreach (InteriorPiece fitting in towns.Interiors[key].Pieces)
+            {
+                TownPiece placed = port.Pieces.Single(piece => piece.Piece == fitting.Piece && Vector2.Distance(new(piece.At.X, piece.At.Z),
+                    TownBlock.Place(at, building.Yaw, new(((room.Min.X + room.Max.X) / 2) + fitting.At.X, room.Min.Z + fitting.At.Y))) < Tolerance);
+                Check.That(Math.Abs(placed.At.Y - room.Min.Y) < Tolerance && Math.Abs(placed.Yaw - (building.Yaw + fitting.Yaw)) < Tolerance && placed.Service is null,
+                    $"{key}: {fitting.Piece} stands on {kit.Key}'s floor, turned with it");
+                float reach = new Vector2(Math.Max(-room.Min.X, room.Max.X), Math.Max(-room.Min.Z, room.Max.Z)).Length();
+                Check.That(Vector2.Distance(new(placed.At.X, placed.At.Z), new(stood.At.X, stood.At.Z)) <= reach + Tolerance, $"{key}: {fitting.Piece} stands inside {kit.Key}");
+            }
+        }
+});
+
 Check.Section("the block validator names what is wrong and where (#11401)", () =>
 {
     string source = Encoding.UTF8.GetString(files[TownBlock.Directory + "inn-yard.json"].Span);
@@ -459,7 +547,10 @@ Check.Section("a plan stands its buildings on its grid, land side, and the trave
                 $"{site.Name}: {placed.Piece} stands on the grid, on the land side of the waterfront");
         }
 
-        Check.Equal(2, site.Pieces.Count(piece => piece.Service is not null), $"{site.Name}: an inn and a provisioner are kept");
+        string[] kept = [.. site.Pieces.Select(piece => piece.Service).OfType<string>().Order(StringComparer.Ordinal)];
+        bool market = site.Plan.All().Any(cell => towns.Variants[cell.Cell.Variant].Role == TownPlanner.Market);
+        Check.Equal(market ? "butcher,goods,inn,provisioner" : "inn,provisioner", string.Join(",", kept),
+            $"{site.Name}: an inn and a provisioner are kept, and a market's butcher and goods stalls (#11406)");
         (double ax, double az) = site.Arrival;
         (double along, double across) = ground.Local(ax, az);
         Check.That(!site.Holds(ax, az) && along > ground.Landward && along < TownGround.Waterfront - TownGround.ShoreFade
@@ -593,7 +684,7 @@ host.Call(engine =>
             int chimneys = port.Pieces.Sum(piece => towns.Kit[piece.Piece].Chimneys.Length);
             Check.Equal(lamps, presence.Lights, "every lamp is lit");
             Check.Equal(emitters + (uint)chimneys, engine.Presentation.Read().ActiveEmitters, "every chimney smokes, once");
-            Check.Equal(2, presence.Services.Count, "the inn and the provisioner can be selected");
+            Check.Equal(port.Pieces.Count(piece => piece.Service is not null), presence.Services.Count, "every service can be talked to: the inn, the provisioner and the market's stalls");
             AppearanceFact[] facts = presence.Facts;
             Check.That(facts.Select(fact => fact.ObjectId).Distinct().Count() == facts.Length, "each drawn piece has its own id");
             Check.That(facts.Length >= port.Pieces.Count + 2, "the plan's pieces and the services' signs are drawn");
@@ -662,7 +753,7 @@ host.Call(engine =>
                 SpatialHit inward = engine.Spatial.CastRay(new SpatialRaycastRequest(session, doorstep + new Vector3(0, 1, 0), -outward, 8,
                     new(uint.MaxValue, uint.MaxValue), ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
                 float doorway = Vector3.Dot(doorstep - inward.Point, outward) - Vector3.Dot(doorstep - door, outward);
-                Check.That(inward.Present && doorway < 1, $"{site.Name}: {service.Name}'s doorway is closed until it has an inside (#11406) ({doorway:F2} m past the door)");
+                Check.That(inward.Present && doorway < 1, $"{site.Name}: {service.Name}'s doorway is closed, or its counter stands before its keeper (#11406) ({doorway:F2} m past the door)");
             }
 
             presence.Dispose();

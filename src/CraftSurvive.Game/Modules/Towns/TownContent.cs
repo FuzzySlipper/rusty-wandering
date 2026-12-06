@@ -10,11 +10,17 @@ internal sealed record KitSign(string Mesh, string[] Materials, Vector3 Pivot, V
 
 /// <summary>
 /// One placeable piece of the town kit (authoring/tools/towns/export_kit.py), in its own frame: glTF Y-up, front
-/// facing +Z. A building also has an entrance, a selection box and a sign.
+/// facing +Z. A building also has an entrance, a selection box and a sign. A market stall (#11406) is a <see cref="Counter"/>
+/// building: its entrance is where the customer stands at its counter, not a doorway. A building with a <see cref="Space"/> has a
+/// room an interior block fills, which leaves its <see cref="Clear"/> boxes (the keeper's place, a doorway) empty.
 /// </summary>
 internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] Materials, Vector3 Min, Vector3 Max,
     Vector3[] Lamps, Vector3[] Chimneys, Vector3? Entrance = null, Vector3 SelectionCentre = default, Vector3 SelectionSize = default,
-    KitSign? Sign = null, Vector3? Keeper = null);
+    KitSign? Sign = null, Vector3? Keeper = null, bool Counter = false, KitBox? Space = null, KitBox[]? ClearBoxes = null)
+{
+    /// <summary>The places in its room an interior leaves empty.</summary>
+    internal KitBox[] Clear => ClearBoxes ?? [];
+}
 
 /// <summary>
 /// A piece as a town's plan places it, in the town's frame (#11403); a service piece is kept by a keeper the traveller talks to at
@@ -69,6 +75,9 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
     /// <summary>Every block's sound turns and flips by variant key (#11403): what town plans lay.</summary>
     internal IReadOnlyDictionary<string, TownBlock> Variants { get; init; } = new Dictionary<string, TownBlock>();
 
+    /// <summary>The interior blocks by key (#11406): what fills a building's room for its trade.</summary>
+    internal IReadOnlyDictionary<string, TownInterior> Interiors { get; init; } = new Dictionary<string, TownInterior>();
+
     /// <summary>The hand-laid town plans (#11403), the start port's among them.</summary>
     internal IReadOnlyList<HandLaidPlan> HandLaid { get; init; } = [];
 
@@ -101,10 +110,12 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
                 .ToDictionary(tint => tint.Name, tint => Colour(tint.Value)));
 
         Dictionary<string, TownBlock> blocks = TownBlock.ReadAll(content);
+        Dictionary<string, TownInterior> interiors = TownInterior.ReadAll(content);
         TownContent read = new(kit, definitions, outcomes, hint, keepers, treatments)
         {
             Blocks = blocks,
-            Variants = TownPlanner.VariantsOf(blocks, kit, definitions.Keys),
+            Interiors = interiors,
+            Variants = TownPlanner.VariantsOf(blocks, kit, definitions.Keys, interiors),
             HandLaid = HandLaidPlan.ReadAll(content),
         };
         read.Check();
@@ -120,6 +131,13 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             foreach (BlockBuilding building in block.Buildings)
                 if (building.Service is string service && !Services.ContainsKey(service))
                     throw new InvalidDataException($"Town block '{block.Key}' offers unknown service '{service}'.");
+        }
+
+        foreach (TownInterior interior in Interiors.Values)
+        {
+            foreach (InteriorPiece piece in interior.Pieces)
+                if (!Kit.ContainsKey(piece.Piece)) throw new InvalidDataException($"Town interior '{interior.Key}' places unknown piece '{piece.Piece}'.");
+            if (!Services.ContainsKey(interior.Trade)) throw new InvalidDataException($"Town interior '{interior.Key}' is for unknown trade '{interior.Trade}'.");
         }
 
         foreach (string service in Services.Keys)
@@ -157,6 +175,9 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             }
 
             if (piece.TryGetProperty("keeper", out JsonElement keeper)) read = read with { Keeper = Vector(keeper) };
+            if (piece.TryGetProperty("counter", out JsonElement counter) && counter.GetBoolean()) read = read with { Counter = true };
+            if (piece.TryGetProperty("space", out JsonElement space)) read = read with { Space = Box(space) };
+            if (piece.TryGetProperty("clear", out JsonElement clear)) read = read with { ClearBoxes = [.. clear.EnumerateArray().Select(Box)] };
             if (piece.TryGetProperty("sign", out JsonElement sign))
                 read = read with
                 {
@@ -166,6 +187,8 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             return read;
         });
     }
+
+    private static KitBox Box(JsonElement box) => new(Vector(box.GetProperty("min")), Vector(box.GetProperty("max")));
 
     private static ServiceDefinition ReadService(string key, JsonElement service) => new(key,
         service.GetProperty("names").EnumerateObject().ToDictionary(names => Enum.Parse<SettlementKind>(names.Name), names => Strings(names.Value)),

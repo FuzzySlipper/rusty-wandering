@@ -43,16 +43,46 @@ export interface TownBlock {
   error?: string;
 }
 
+export interface KitBox {
+  min: [number, number, number];
+  max: [number, number, number];
+}
+
 export interface KitEntry {
   kind: string;
   mesh: string;
-  bounds?: { min: [number, number, number]; max: [number, number, number] };
+  bounds?: KitBox;
   entrance?: [number, number, number] | null;
   keeper?: [number, number, number] | null;
+  /** A market stall (#11406): its entrance is where the customer stands at its counter. */
+  counter?: boolean;
+  /** The room an interior block fills, and the places in it an interior leaves empty. */
+  space?: KitBox | null;
+  clear?: KitBox[] | null;
+}
+
+/** An interior block (#11406): a trade's fittings, from the middle of a room's back wall (x across, z out from the wall). */
+export interface TownInterior {
+  key: string;
+  trade: string;
+  space: [number, number, number];
+  pieces: Array<{ piece: string; at: [number, number]; yaw?: number }>;
+  file: string;
+  missing?: string[];
+  error?: string;
+}
+
+/** A kit piece placed in 3D: on the block's frame, at a height, turned by a yaw. */
+export interface Placement {
+  piece: string;
+  at: [number, number];
+  y: number;
+  yaw: number;
 }
 
 export interface TownBlocksDocument {
   blocks: TownBlock[];
+  interiors: TownInterior[];
   kit: Record<string, KitEntry>;
   blockMetres: number;
   tileMetres: number;
@@ -103,4 +133,34 @@ export function byRole(blocks: TownBlock[]): Array<[string, TownBlock[]]> {
     roles.get(role)!.push(block);
   }
   return [...roles.entries()].sort(([a], [b]) => a.localeCompare(b));
+}
+
+/** Whether an interior fits a building's room (TownInterior.Fits). */
+export function fits(interior: TownInterior, building: KitEntry | undefined): boolean {
+  const room = building?.space;
+  if (!room || interior.error) return false;
+  return interior.space.every((size, axis) => size <= room.max[axis] - room.min[axis] + 0.01);
+}
+
+/**
+ * An interior's fittings standing in a building placed at a point and yaw (TownSite.Furnished): each moved from the room's frame
+ * into the building's (from the middle of its room's back wall, on its floor), then turned and moved as the building stands.
+ */
+export function furnish(interior: TownInterior, building: KitEntry, at: [number, number], yaw: number | undefined): Placement[] {
+  const room = building.space;
+  if (!room) return [];
+  const middle = (room.min[0] + room.max[0]) / 2;
+  return interior.pieces.map(piece => ({
+    piece: piece.piece,
+    at: place(at, yaw, [middle + piece.at[0], room.min[2] + piece.at[1]]),
+    y: room.min[1],
+    yaw: (yaw ?? 0) + (piece.yaw ?? 0),
+  }));
+}
+
+/** The interior a block's building slot shows in the CMS: the first of its trade, by key, that fits its first kit building. */
+export function slotInterior(building: BlockBuilding, doc: Pick<TownBlocksDocument, 'kit' | 'interiors'>): TownInterior | undefined {
+  const fill = doc.kit[building.fill[0]];
+  if (!building.service || !fill?.space) return undefined;
+  return [...doc.interiors].sort((a, b) => a.key.localeCompare(b.key)).find(interior => interior.trade === building.service && fits(interior, fill));
 }

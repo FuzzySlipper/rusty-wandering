@@ -369,7 +369,7 @@ def porch(recipe, root, lights):
                     obj.location = (x + (j % 2 - 0.5) * 0.17, (j // 2 - 1) * 0.17, 1.0)
 
 
-def building(name, recipe, position=(0, 0, 0), angle=0, lights=True):
+def building(name, recipe, position=(0, 0, 0), angle=0, lights=True, furnished=True):
     root = empty(name, position, angle)
     root["recipe"] = json.dumps(recipe, sort_keys=True)
     w, d, h, rise = (recipe[k] for k in ("width", "depth", "eaves", "roof_rise"))
@@ -481,20 +481,22 @@ def building(name, recipe, position=(0, 0, 0), angle=0, lights=True):
                             )
     # The shallow room is a real volume visible through the doorway, with
     # modest furniture and warm practical lamps, not an interior image card.
+    # Unfurnished, the room is left for an interior block to fill (#11406).
     box("interior.floor", (0, 0, 0.23), (w - 0.1, d - 0.1, 0.15), "wood", root)
     box("interior.ceiling", (0, 0, 2.99), (w - 0.1, d - 0.1, 0.15), "wood", root)
     box("interior.backdrop", (0, d * 0.24, 1.6), (w - 0.35, 0.12, 2.8), "interior", root)
-    for z in (0.85, 1.45, 2.05):
-        box("shelf", (0, d * 0.24 - 0.22, z), (2.4, 0.4, 0.11), "wood", root)
-        for x in (-0.9, -0.35, 0.5):
-            barrel("shelf.jar", (x, d * 0.24 - 0.19, z + 0.06), root, scale=0.28)
-    box("interior.table", (0, -0.05, 0.95), (1.65, 0.65, 0.11), "wood", root)
-    for x in (-0.64, 0.64):
-        for y in (-0.23, 0.23):
-            beam("table.leg", (x, y, 0.3), (x, y, 0.92), 0.1, "wood", root)
-    bench("interior.seat", (0, 0.65, 0.02), 1.4, root)
-    lantern("interior.lamp", (0, 0.5, 2.3), root, lights)
-    lantern("interior.side.lamp", (-1.5, -0.25, 1.8), root, lights)
+    if furnished:
+        for z in (0.85, 1.45, 2.05):
+            box("shelf", (0, d * 0.24 - 0.22, z), (2.4, 0.4, 0.11), "wood", root)
+            for x in (-0.9, -0.35, 0.5):
+                barrel("shelf.jar", (x, d * 0.24 - 0.19, z + 0.06), root, scale=0.28)
+        box("interior.table", (0, -0.05, 0.95), (1.65, 0.65, 0.11), "wood", root)
+        for x in (-0.64, 0.64):
+            for y in (-0.23, 0.23):
+                beam("table.leg", (x, y, 0.3), (x, y, 0.92), 0.1, "wood", root)
+        bench("interior.seat", (0, 0.65, 0.02), 1.4, root)
+        lantern("interior.lamp", (0, 0.5, 2.3), root, lights)
+        lantern("interior.side.lamp", (-1.5, -0.25, 1.8), root, lights)
     for i in range(2):
         box(
             "entrance.step",

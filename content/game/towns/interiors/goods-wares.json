@@ -1,0 +1,23 @@
+{
+ "key": "goods-wares",
+ "trade": "goods",
+ "space": [4.4, 2.2, 1.5],
+ "pieces": [
+  {
+   "piece": "shelves-wares",
+   "at": [-1.1, 0]
+  },
+  {
+   "piece": "rail-wares",
+   "at": [1.1, 0]
+  },
+  {
+   "piece": "cloth-table",
+   "at": [1.0, 1.1]
+  },
+  {
+   "piece": "crates",
+   "at": [-1.5, 1.0]
+  }
+ ]
+}

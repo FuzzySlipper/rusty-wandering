@@ -62,11 +62,15 @@ internal sealed record HandLaidPlan(string Key, SettlementKind[] For, BlockSide 
 /// A town plan (#11403): which block fills each cell of the town's grid, Daggerfall's location record. Cells are column by column from
 /// the land to the water (<c>Cells[column * Rows + row]</c>), rows across the town's frame from its grid's <see cref="TownGrid.AcrossMin"/>.
 /// <see cref="Arrival"/> is the side the traveller comes in from (north: before the first row; south: past the last) and
-/// <see cref="ArrivalColumn"/> the column whose street they come in on. <see cref="Fills"/> names the kit building in each block's slots.
+/// <see cref="ArrivalColumn"/> the column whose street they come in on. <see cref="Fills"/> names the kit building in each block's slots,
+/// and <see cref="Interiors"/> the interior block in each slot whose building has a room for its trade (#11406).
 /// </summary>
 internal sealed record TownPlan(string Source, int Columns, int Rows, PlanCell[] Cells, BlockSide Arrival, int ArrivalColumn,
     IReadOnlyDictionary<(int Column, int Row, string Slot), string> Fills)
 {
+    internal IReadOnlyDictionary<(int Column, int Row, string Slot), string> Interiors { get; init; } =
+        new Dictionary<(int Column, int Row, string Slot), string>();
+
     internal PlanCell At(int column, int row) => Cells[(column * Rows) + row];
 
     /// <summary>The row the traveller comes in at.</summary>
@@ -171,16 +175,27 @@ internal static class TownPlanner
         return Finish(plan, content, identity);
     }
 
-    /// <summary>The plan with its arrival column (the market's, else the inn's) and each slot's kit building drawn.</summary>
+    /// <summary>
+    /// The plan with its arrival column (the market's, else the inn's) and each slot's kit building drawn; then, for a slot that keeps
+    /// a service in a building with a room, an interior of that trade drawn from those that fit the room (#11406), the shop's two draws.
+    /// </summary>
     private static TownPlan? Finish(TownPlan plan, TownContent content, ulong identity)
     {
         int? column = Arriving(plan, content, Market) ?? Arriving(plan, content, "inn");
         if (column is null) return null;
-        Dictionary<(int, int, string), string> fills = [];
+        Dictionary<(int, int, string), string> fills = [], interiors = [];
         foreach ((int c, int r, PlanCell cell) in plan.All())
             foreach (BlockBuilding building in content.Variants[cell.Variant].Buildings)
-                fills[(c, r, building.Slot)] = building.Fill[(int)(Draw(identity, $"fill/{c}/{r}/{building.Slot}") % (ulong)building.Fill.Length)];
-        return plan with { ArrivalColumn = column.Value, Fills = fills };
+            {
+                string fill = building.Fill[(int)(Draw(identity, $"fill/{c}/{r}/{building.Slot}") % (ulong)building.Fill.Length)];
+                fills[(c, r, building.Slot)] = fill;
+                if (building.Service is not string trade || content.Kit[fill].Space is null) continue;
+                TownInterior[] fitting = [.. content.Interiors.Values.Where(interior => interior.Trade == trade && interior.Fits(content.Kit[fill]))
+                    .OrderBy(interior => interior.Key, StringComparer.Ordinal)];
+                if (fitting.Length > 0) interiors[(c, r, building.Slot)] = fitting[(int)(Draw(identity, $"interior/{c}/{r}/{building.Slot}") % (ulong)fitting.Length)].Key;
+            }
+
+        return plan with { ArrivalColumn = column.Value, Fills = fills, Interiors = interiors };
     }
 
     /// <summary>The column of the arrival row whose block plays a role (or keeps a service) and opens a street onto the arrival side.</summary>
@@ -372,7 +387,7 @@ internal static class TownPlanner
     /// A turned block's roles and slots stay its own; only quays keep to the turns that leave their water to the east.
     /// </summary>
     internal static IReadOnlyDictionary<string, TownBlock> VariantsOf(IReadOnlyDictionary<string, TownBlock> blocks, IReadOnlyDictionary<string, KitPiece> kit,
-        ICollection<string> services)
+        ICollection<string> services, IReadOnlyDictionary<string, TownInterior>? interiors = null)
     {
         Dictionary<string, TownBlock> variants = [];
         foreach (TownBlock block in blocks.Values.OrderBy(block => block.Key, StringComparer.Ordinal))
@@ -382,7 +397,7 @@ internal static class TownPlanner
                     if (block.Wide != block.Deep && (turn != 0 || flip)) continue;
                     TownBlock turned = block.Turned(turn, flip);
                     bool waterEast = turned.Edges.All(edge => edge.Value != BlockEdge.Water || edge.Key == BlockSide.East);
-                    if (waterEast && turned.Problems(kit, services).Count == 0) variants[turned.Key] = turned;
+                    if (waterEast && turned.Problems(kit, services, interiors).Count == 0) variants[turned.Key] = turned;
                 }
 
         return variants;

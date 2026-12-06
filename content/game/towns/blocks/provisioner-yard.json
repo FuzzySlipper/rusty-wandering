@@ -29,12 +29,14 @@
  "buildings": [
   {
    "slot": "provisioner",
-   "type": "service",
-   "at": [16, 8.5],
+   "type": "stall",
+   "at": [16, 11.5],
    "yaw": 0,
-   "footprint": [10.5, 9.5],
+   "footprint": [6.5, 5],
    "fill": [
-    "provisioner"
+    "stall-timber",
+    "stall-stone",
+    "stall-lean"
    ],
    "service": "provisioner"
   }

@@ -1,0 +1,23 @@
+{
+ "key": "provisioner-pantry",
+ "trade": "provisioner",
+ "space": [4.4, 2.2, 1.6],
+ "pieces": [
+  {
+   "piece": "shelves-pantry",
+   "at": [-1.1, 0]
+  },
+  {
+   "piece": "rail-pantry",
+   "at": [1.1, 0]
+  },
+  {
+   "piece": "sacks",
+   "at": [1.2, 0.9]
+  },
+  {
+   "piece": "crates",
+   "at": [-1.5, 1.0]
+  }
+ ]
+}

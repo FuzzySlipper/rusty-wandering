@@ -51,6 +51,9 @@ def materials(definitions, wet=False):
                 mat.node_tree.links.new(source, tint.inputs[1])
                 source = tint.outputs[0]
             mat.node_tree.links.new(source, shader.inputs["Base Color"])
+            if definition.get("cutout"):
+                image.interpolation = "Closest"
+                mat.node_tree.links.new(image.outputs["Alpha"], shader.inputs["Alpha"])
         if definition.get("emission"):
             shader.inputs["Emission Color"].default_value = color(definition["color"])
             shader.inputs["Emission Strength"].default_value = definition["emission"]

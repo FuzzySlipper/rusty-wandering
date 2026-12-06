@@ -198,7 +198,8 @@ internal sealed class TownPresence : IDisposable
             if (piece.Sign is KitSign sign)
                 town.Signs.Add(new(ProductIds.TownAppearanceBase + SignOffset + (ulong)town.Signs.Count, Look(sign.Mesh, sign.Materials, site.Palette),
                     stood.At(sign.Pivot), Vector3.Transform(sign.Axis, turn), turn));
-            if (piece.Entrance is Vector3 door)
+            // A doorway with no room the traveller may enter is closed behind its porch; a stall's counter (#11406) is no doorway.
+            if (piece.Entrance is Vector3 door && !piece.Counter)
             {
                 float back = DoorPlugBack, front = door.Z - DoorPlugFront;
                 town.Solids.Add(new(TownCollision.Box, stood.At(new(0, DoorPlugHeight / 2, (back + front) / 2)), turn,

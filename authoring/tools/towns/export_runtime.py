@@ -18,6 +18,8 @@ sys.path.insert(0, str(HERE))
 from geometry import MATERIALS, color
 from build import export
 
+NEAREST, CLAMP = 9728, 33071
+
 
 def game_point(point):
     return [
@@ -71,6 +73,15 @@ def export_runtime(path, objects, definitions):
             material["pbrMetallicRoughness"]["baseColorFactor"] = color(
                 definition["tint"]
             )
+        # Shop goods (#11406) are cutouts painted on the goods sheet: their texture's alpha cuts each item out.
+        if definition.get("cutout"):
+            material["alphaMode"] = "MASK"
+            material["alphaCutoff"] = 0.5
+            # Pixel-art goods keep their texels: nearest both ways and no mipmaps (a nearest magnifier over a mipmapped
+            # minifier is refused by the Engine).
+            texture = document["textures"][material["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+            document.setdefault("samplers", []).append({"magFilter": NEAREST, "minFilter": NEAREST, "wrapS": CLAMP, "wrapT": CLAMP})
+            texture["sampler"] = len(document["samplers"]) - 1
         if ".prop-mesh.json:" in key:
             material["alphaMode"] = "MASK" if key.endswith(":leaves") else "OPAQUE"
             if material["alphaMode"] == "MASK":

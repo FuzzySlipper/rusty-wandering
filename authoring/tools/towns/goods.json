@@ -1,0 +1,176 @@
+{
+ "about": "Strips on content/game/towns/kit/textures/goods.png (#11406), written by goods.py: each strip's rectangle [x, y, width, height] in texels (y down) and its size in metres. A shelf strip stands on its bottom edge, a rail strip hangs from its top.",
+ "texelsPerMetre": 64,
+ "sheet": 512,
+ "strips": {
+  "pantry-jars": {
+   "rect": [
+    0,
+    0,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "pantry-dry": {
+   "rect": [
+    128,
+    0,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "pantry-bread": {
+   "rect": [
+    256,
+    0,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "pantry-oil": {
+   "rect": [
+    384,
+    0,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "dry-goods-cloth": {
+   "rect": [
+    0,
+    25,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "dry-goods-wares": {
+   "rect": [
+    128,
+    25,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "dry-goods-baskets": {
+   "rect": [
+    256,
+    25,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "butcher-crocks": {
+   "rect": [
+    384,
+    25,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "inn-cups": {
+   "rect": [
+    0,
+    50,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "inn-crocks": {
+   "rect": [
+    128,
+    50,
+    128,
+    24
+   ],
+   "metres": [
+    2.0,
+    0.375
+   ],
+   "hangs": false
+  },
+  "rail-butcher": {
+   "rect": [
+    256,
+    50,
+    128,
+    44
+   ],
+   "metres": [
+    2.0,
+    0.6875
+   ],
+   "hangs": true
+  },
+  "rail-pantry": {
+   "rect": [
+    384,
+    50,
+    128,
+    44
+   ],
+   "metres": [
+    2.0,
+    0.6875
+   ],
+   "hangs": true
+  },
+  "rail-wares": {
+   "rect": [
+    0,
+    95,
+    128,
+    44
+   ],
+   "metres": [
+    2.0,
+    0.6875
+   ],
+   "hangs": true
+  }
+ }
+}

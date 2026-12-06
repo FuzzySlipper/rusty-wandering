@@ -15,6 +15,9 @@ the approved town references on [Visual direction](https://wiki.dragonden.stream
   porches, lanterns, signs and whole buildings), `landmarks.py` (beacon, landing bell),
   `scenery.py` (pier, quay wall, terrace wall and steps, crane, ferry shelter, market
   canopy, garden patches, wattle fence and the offline preview stage).
+- `stalls.py` builds the market stalls and `fittings.py` the fittings interior blocks stand in a
+  room (shelves, rails, the butcher's block, the inn's hearth and tables); `goods.py` paints the goods
+  sheet their shelves and rails show (see Interior blocks below).
 - `garden_pieces.py` lays each block's gardens as kit pieces (see Gardens below).
 - `export_kit.py` writes the runtime kit; `export_runtime.py` holds its glTF helpers.
 - `build.py` renders offline previews of a single building or a preview scene. Previews
@@ -39,9 +42,10 @@ This writes, under `content/game/towns`:
 - `kit.json`: every piece's mesh, material slots, bounds, entrance, selection box,
   lamps, chimneys and sign pivot, in the piece's own frame.
 
-Re-running the exporter rewrites every piece and does not reproduce the GLBs byte for byte. It does not write the keeper
-spots either, which were added to `kit.json` by hand (#10027). So to add a piece, export to a scratch directory and copy just
-the new piece's GLB and `kit.json` entry across. Timber palettes
+Re-running the exporter rewrites every piece and does not reproduce the GLBs byte for byte. It does not write the door
+buildings' keeper spots either, which were added to `kit.json` by hand (#10027). So to add or change a piece, export just it:
+`--only stall-timber,hearth` writes those pieces' GLBs and merges their entries into the existing `kit.json`, keeping the
+fields added there by hand and every texture file already written. Timber palettes
 are not baked into separate files: `content/game/towns/palettes.json` tints a material
 slot at runtime.
 
@@ -130,6 +134,46 @@ pieces and markers (cut into the largest rectangles first, so patches stand in r
 drawn from the block's key, and a wattle fence along each side that faces a yard or lane. Run it after
 changing a block's ground or its other pieces; `tests/Towns` validates the result.
 
+## Interior blocks
+
+A building may have a room (#11406; design: den-wiki
+[Towns and fellow explorers](https://wiki.dragonden.stream/wiki/wandering-years/towns-and-explorers), "Interiors and
+shops"): a market stall's, behind its counter, or the inn's, seen through its open door. Its `kit.json` entry names the
+room as `space` (a box in the building's frame) and the places in it an interior must leave empty as `clear` (the keeper
+behind a counter, a doorway and its swung doors). The room is filled by an interior block, one JSON file
+`content/game/towns/interiors/<key>.json`, read by `Modules/Towns/TownInteriors.cs`:
+
+- **`trade`**: the service it is for (`provisioner`, `butcher`, `goods`, `inn`).
+- **`space`** `[across, high, deep]`: the room it needs. It fits any building whose room is at least that big.
+- **`pieces`**: kit fittings, `{piece, at: [x, z], yaw?}`, in the room's frame: x across from the middle of
+  its back wall, z out from that wall toward the front, on the room's floor. Positions are on a 0.1 m snap
+  and yaws multiples of 15 degrees.
+
+A shop is two draws: a town draws a slot's building from its `fill`, then an interior of the slot's service from those
+that fit that building's room (`TownPlanner`), both from its key. The validator (`TownInterior.Problems`) holds each
+interior's pieces to the kit's fittings, inside its room and clear of each other, and `ProblemsIn` clear of what each
+building it fits keeps clear; the block validator names a service slot whose building has a room no interior of its
+trade fits. The CMS's Town blocks page shows each block's rooms filled, and each interior standing in every building
+it fits.
+
+**Market stalls** (`stalls.py`) are the ordinary shop: a counter the traveller walks up to, the keeper behind it, no door.
+All three stand in a 6.5 x 5 m slot with the same counter line, keeper spot and room depth, so any interior that fits one
+fits them all: a timber booth under a pent roof, a stone booth with a propped hatch and a front window, and a plastered
+lean-to under a striped awning with a window beside its counter. Their `kit.json` entries say `counter: true`; the
+entrance is where the customer stands.
+
+**Goods** on shelves and rails are cutout cards on one sheet, `kit/textures/goods.png`, painted by `goods.py` as
+pixel-art strips (`goods.json` says where each strip lies). Each run of goods stands 12 cm in front of its shelf's
+back with two darker slices of itself behind it for a thickness edge: rusty-dagger's faked depth (#10847, the
+shelving remodels in its art pack's `payload.json`, `"alpha": "mask"` goods slots). The cards are `MASK` materials
+with nearest filtering and no mipmaps.
+
+```sh
+python3 authoring/tools/towns/goods.py
+blender -b --factory-startup --python-exit-code 1 --python authoring/tools/towns/export_kit.py -- \
+  --output content/game/towns --only shelves-pantry,shelves-wares,shelves-butcher,shelves-inn,rail-butcher,rail-pantry,rail-wares
+```
+
 ## Town plans
 
 A town's plan names the block in each cell of its grid (#11403, `Modules/Towns/TownPlans.cs`), like a
@@ -155,8 +199,7 @@ and another session find the same town.
   the landward column.
 - **Slots.** Each building slot's kit building is drawn from its `fill`.
 
-The traveller arrives just outside the arrival row's market (or inn) street, and the composed overview
-looks down on the town's two services from their water side until walking in retires it (#11405).
+The traveller arrives just outside the arrival row's market (or inn) street and walks in (#11405).
 
 ## Audio
 

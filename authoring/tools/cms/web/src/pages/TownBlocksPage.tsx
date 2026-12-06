@@ -11,10 +11,13 @@ import {
   TILE_NAMES,
   byRole,
   doorTile,
+  fits,
   footprintCorners,
+  slotInterior,
   type BlockLayer,
   type TownBlock,
   type TownBlocksDocument,
+  type TownInterior,
 } from '../townBlocks';
 
 const LAYERS: Array<{ key: BlockLayer; label: string; swatch: string }> = [
@@ -27,6 +30,8 @@ const LAYERS: Array<{ key: BlockLayer; label: string; swatch: string }> = [
 const ALL_LAYERS = Object.fromEntries(LAYERS.map(layer => [layer.key, true])) as Record<BlockLayer, boolean>;
 const PLAN_SCALE = 14;
 const MINI_SCALE = 5;
+/** An interior's page key: the Town blocks page lists interiors after the blocks, under their own keys (#11406). */
+const INTERIOR = 'interior:';
 
 /** Town blocks (#11401): every authored 32 m block, flicked through with the arrow keys. */
 export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
@@ -36,25 +41,27 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
     apiRequest<TownBlocksDocument>('/api/towns/blocks').then(setDoc).catch(err => setError(String(err)));
   }, []);
 
-  const order = doc ? byRole(doc.blocks).flatMap(([, blocks]) => blocks) : [];
-  const block = order.find(candidate => candidate.key === blockKey) ?? order[0];
+  const interiors = doc ? [...(doc.interiors ?? [])].sort((a, b) => a.trade.localeCompare(b.trade) || a.key.localeCompare(b.key)) : [];
+  const order = doc ? [...byRole(doc.blocks).flatMap(([, blocks]) => blocks.map(block => block.key)), ...interiors.map(interior => INTERIOR + interior.key)] : [];
+  const chosen = order.find(key => key === blockKey) ?? order[0];
+  const block = doc?.blocks.find(candidate => candidate.key === chosen);
+  const interior = interiors.find(candidate => INTERIOR + candidate.key === chosen);
   useEffect(() => {
-    if (!block) return;
+    if (!chosen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       const step = event.key === 'ArrowRight' || event.key === 'j' ? 1 : event.key === 'ArrowLeft' || event.key === 'k' ? -1 : 0;
       if (!step) return;
-      const next = order[(order.indexOf(block) + step + order.length) % order.length];
-      window.location.hash = townBlocksUrl(next.key);
+      window.location.hash = townBlocksUrl(order[(order.indexOf(chosen) + step + order.length) % order.length]);
       event.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [block?.key, order.length]);
+  }, [chosen, order.length]);
 
   if (error) return <Empty>The town blocks could not be read ({error}).</Empty>;
   if (!doc) return <p class="muted">Loading town blocks…</p>;
-  if (!block) return <Empty>No town blocks yet under content/game/towns/blocks.</Empty>;
+  if (!block && !interior) return <Empty>No town blocks yet under content/game/towns/blocks.</Empty>;
   return (
     <>
       <PageHeading
@@ -63,8 +70,10 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
           <>
             The 32 m blocks towns are laid from (#11401): ground in 2 m tiles, street sockets at the middle of each street side, building slots an
             interior fills, kit pieces and markers. Each file is <code>content/game/towns/blocks/&lt;key&gt;.json</code>; the format is in{' '}
-            <code>authoring/tools/towns/README.md</code>, and <code>tests/Towns</code> holds every block to its rules. ← and → (or j and k) flick
-            between blocks.
+            <code>authoring/tools/towns/README.md</code>, and <code>tests/Towns</code> holds every block to its rules. Interior blocks (#11406),
+            <code>content/game/towns/interiors/&lt;key&gt;.json</code>, fill a stall's or the inn's room for its trade; a block shows its rooms
+            filled by the first interior that fits, and each interior shows standing in every building it fits. ← and → (or j and k) flick
+            between blocks and interiors.
           </>
         }
       />
@@ -74,7 +83,7 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
             <section key={role}>
               <h3>{role}</h3>
               {blocks.map(candidate => (
-                <a key={candidate.key} href={townBlocksUrl(candidate.key)} aria-current={candidate.key === block.key ? 'page' : undefined}>
+                <a key={candidate.key} href={townBlocksUrl(candidate.key)} aria-current={candidate.key === chosen ? 'page' : undefined}>
                   <TilePlan block={candidate} scale={MINI_SCALE} />
                   <span>
                     {candidate.key}
@@ -84,9 +93,25 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
               ))}
             </section>
           ))}
+          {interiors.length ? (
+            <section>
+              <h3>interiors</h3>
+              {interiors.map(candidate => (
+                <a key={candidate.key} href={townBlocksUrl(INTERIOR + candidate.key)} aria-current={INTERIOR + candidate.key === chosen ? 'page' : undefined}>
+                  <span>
+                    {candidate.key}
+                    <small class="muted">{candidate.trade}</small>
+                    {candidate.error || candidate.missing?.length ? <small class="warning-text">needs fixing</small> : null}
+                  </span>
+                </a>
+              ))}
+            </section>
+          ) : null}
         </nav>
         <div class="town-block-main">
-          <BlockDetail block={block} doc={doc} />
+          <BlockScene block={block} interior={interior} doc={doc} />
+          {block ? <BlockDetail block={block} doc={doc} /> : null}
+          {interior ? <InteriorDetail interior={interior} doc={doc} /> : null}
         </div>
       </div>
     </>
@@ -104,7 +129,6 @@ function BlockDetail({ block, doc }: { block: TownBlock; doc: TownBlocksDocument
     <>
       <h2>{block.key}</h2>
       {block.missing?.length ? <p class="warning-text">Not in the kit: {block.missing.join(', ')}</p> : null}
-      <BlockScene block={block} doc={doc} />
       <div class="town-block-columns">
         <section class="panel">
           <h3>Plan</h3>
@@ -142,6 +166,11 @@ function BlockDetail({ block, doc }: { block: TownBlock; doc: TownBlocksDocument
                 <li key={building.slot}>
                   <b>{building.slot}</b> ({building.type}{building.service ? `, ${building.service}` : ''}): {building.footprint.join(' x ')} m at {building.at.join(', ')}, yaw{' '}
                   {building.yaw ?? 0}; filled by {building.fill.join(' or ') || 'nothing'}
+                  {slotInterior(building, doc) ? (
+                    <>
+                      , shown with <a href={townBlocksUrl(INTERIOR + slotInterior(building, doc)!.key)}>{slotInterior(building, doc)!.key}</a>
+                    </>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -181,23 +210,68 @@ function BlockDetail({ block, doc }: { block: TownBlock; doc: TownBlocksDocument
   );
 }
 
-/** The 3D view: one scene kept while flicking, so a block change only swaps what is in it. */
-function BlockScene({ block, doc }: { block: TownBlock; doc: TownBlocksDocument }) {
+/** An interior block (#11406): its trade, the room it needs, its fittings, and the buildings whose rooms it fits. */
+function InteriorDetail({ interior, doc }: { interior: TownInterior; doc: TownBlocksDocument }) {
+  if (interior.error) return <Empty>{interior.file}: {interior.error}</Empty>;
+  const buildings = Object.entries(doc.kit).filter(([, entry]) => fits(interior, entry)).map(([key]) => key);
+  return (
+    <>
+      <h2>
+        {interior.key} <small class="muted">{interior.trade}</small>
+      </h2>
+      {interior.missing?.length ? <p class="warning-text">Not in the kit: {interior.missing.join(', ')}</p> : null}
+      <section class="panel">
+        <h3>Facts</h3>
+        <FactList
+          facts={{
+            Trade: interior.trade,
+            Room: `${interior.space[0]} m across, ${interior.space[1]} m high, ${interior.space[2]} m out from the back wall`,
+            Fits: buildings.join(', ') || 'no building yet',
+            File: interior.file,
+          }}
+        />
+        <h3>Pieces</h3>
+        <ul class="plain">
+          {interior.pieces.map((piece, index) => (
+            <li key={index}>
+              {piece.piece} at {piece.at.join(', ')}
+              {piece.yaw ? `, yaw ${piece.yaw}` : ''}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
+  );
+}
+
+/**
+ * The 3D view: one scene kept while flicking, so a block or interior change only swaps what is in it. An interior stands in one
+ * of the buildings it fits, picked under the view.
+ */
+function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: TownInterior; doc: TownBlocksDocument }) {
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<TownBlockSceneHandle | null>(null);
   const [layers, setLayers] = useState(ALL_LAYERS);
   const [failure, setFailure] = useState<string | null>(null);
-  const current = useRef(block);
-  current.current = block;
+  const [building, setBuilding] = useState<string | null>(null);
+  const hosts = interior ? Object.entries(doc.kit).filter(([, entry]) => fits(interior, entry)).map(([key]) => key) : [];
+  const host = building && hosts.includes(building) ? building : hosts[0];
+  const showing = { block, interior, host };
+  const current = useRef(showing);
+  current.current = showing;
+  const shown = (scene: TownBlockSceneHandle) => {
+    const { block: b, interior: i, host: h } = current.current;
+    return b ? scene.show(b) : i && h ? scene.showInterior(i, h) : Promise.resolve();
+  };
 
   useEffect(() => {
     let disposed = false;
     import('../viewer/TownBlockScene')
       .then(({ mountTownBlocks }) => {
         if (disposed || !container.current) return;
-        handle.current = mountTownBlocks(container.current, doc.kit);
+        handle.current = mountTownBlocks(container.current, doc.kit, doc.interiors ?? []);
         handle.current.setLayers(layers);
-        handle.current.show(current.current).catch(err => setFailure(String(err)));
+        shown(handle.current).catch(err => setFailure(String(err)));
       })
       .catch(err => setFailure(String(err)));
     return () => {
@@ -209,8 +283,8 @@ function BlockScene({ block, doc }: { block: TownBlock; doc: TownBlocksDocument 
 
   useEffect(() => {
     setFailure(null);
-    handle.current?.show(block).catch(err => setFailure(String(err)));
-  }, [block.key]);
+    if (handle.current) shown(handle.current).catch(err => setFailure(String(err)));
+  }, [block?.key, interior?.key, host]);
 
   useEffect(() => handle.current?.setLayers(layers), [layers]);
 
@@ -225,6 +299,16 @@ function BlockScene({ block, doc }: { block: TownBlock; doc: TownBlocksDocument 
           </label>
         ))}
       </div>
+      {interior ? (
+        <div class="cave-3d-controls">
+          {hosts.map(key => (
+            <label key={key} class="toggle">
+              <input type="radio" name="interior-building" checked={key === host} onChange={() => setBuilding(key)} />
+              in {key}
+            </label>
+          ))}
+        </div>
+      ) : null}
       {failure ? <p class="warning-text">{failure}</p> : null}
       <div class="town-block-canvas" ref={container} />
     </section>

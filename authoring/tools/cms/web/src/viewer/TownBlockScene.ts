@@ -1,22 +1,28 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { BLOCK_METRES, type BlockLayer, type KitEntry, type TownBlock } from '../townBlocks';
+import { BLOCK_METRES, type BlockLayer, type KitEntry, type TownBlock, type TownInterior } from '../townBlocks';
 import { createBlockContents } from './TownBlockContents';
 
 const BACKGROUND = 0x1a211c;
 const FIELD_OF_VIEW = 40;
 /** How far the camera stands off, in block widths, so the whole block and a pier over the water stay in view. */
 const CAMERA_REACH = 1.95;
+/** Where the camera looks at an interior from: before the building, a little to one side and above, as a customer would. */
+const INTERIOR_EYE = new THREE.Vector3(2.4, 2.6, 7.5);
+const INTERIOR_TARGET = new THREE.Vector3(0, 1.2, 0);
+/** The front of a market stall, which INTERIOR_EYE is placed for. */
+const FRONT_REACH = 2.7;
 
 export interface TownBlockSceneHandle {
   show: (block: TownBlock) => Promise<void>;
+  showInterior: (interior: TownInterior, building: string) => Promise<void>;
   setLayers: (layers: Record<BlockLayer, boolean>) => void;
   dispose: () => void;
 }
 
 /** One renderer kept across blocks, so flicking from block to block only swaps the scene's contents. */
-export function mountTownBlocks(container: HTMLElement, kit: Record<string, KitEntry>): TownBlockSceneHandle {
+export function mountTownBlocks(container: HTMLElement, kit: Record<string, KitEntry>, interiors: TownInterior[] = []): TownBlockSceneHandle {
   const width = container.clientWidth || 800;
   const height = container.clientHeight || 520;
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -36,10 +42,14 @@ export function mountTownBlocks(container: HTMLElement, kit: Record<string, KitE
 
   const loader = new GLTFLoader();
   const meshes = new Map<string, Promise<THREE.Object3D>>();
-  const contents = createBlockContents(kit, url => {
-    if (!meshes.has(url)) meshes.set(url, loader.loadAsync(url).then(gltf => gltf.scene));
-    return meshes.get(url)!;
-  });
+  const contents = createBlockContents(
+    kit,
+    url => {
+      if (!meshes.has(url)) meshes.set(url, loader.loadAsync(url).then(gltf => gltf.scene));
+      return meshes.get(url)!;
+    },
+    interiors,
+  );
   for (const group of Object.values(contents.layers)) scene.add(group);
 
   let framed = '';
@@ -54,6 +64,18 @@ export function mountTownBlocks(container: HTMLElement, kit: Record<string, KitE
       controls.update();
     }
     return contents.show(block);
+  };
+
+  const showInterior = (interior: TownInterior, building: string) => {
+    if (framed !== `interior/${building}`) {
+      framed = `interior/${building}`;
+      // A deeper building's front stands further out: the camera keeps the same distance from it.
+      const front = kit[building]?.bounds?.max[2] ?? 0;
+      camera.position.copy(INTERIOR_EYE).add(new THREE.Vector3(0, 0, Math.max(0, front - FRONT_REACH)));
+      controls.target.copy(INTERIOR_TARGET);
+      controls.update();
+    }
+    return contents.showInterior(interior, building);
   };
 
   let frame = 0;
@@ -76,6 +98,7 @@ export function mountTownBlocks(container: HTMLElement, kit: Record<string, KitE
 
   return {
     show,
+    showInterior,
     setLayers(visible) {
       for (const [name, group] of Object.entries(contents.layers)) group.visible = visible[name as BlockLayer];
     },

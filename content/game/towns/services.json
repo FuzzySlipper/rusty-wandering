@@ -169,10 +169,10 @@
      "when": [
       "wet"
      ],
-     "text": "‘Shake that off by the door. There’s food for the road, lamp oil, and a few dry things.’"
+     "text": "‘Come in under the awning out of that. There’s food for the road, lamp oil, and a few dry things.’"
     },
     {
-     "text": "‘Set your pack on the bench. There’s food for the road and lamp oil.’"
+     "text": "‘What’ll it be? There’s food for the road and lamp oil.’"
     }
    ],
    "choices": [
@@ -212,6 +212,134 @@
       }
      ],
      "spent": "Already provisioned",
+     "full": "Your pack already holds enough"
+    }
+   ]
+  },
+  "butcher": {
+   "names": {
+    "Port": [
+     "The Salt Block",
+     "Quay Butchers",
+     "The Cleaver"
+    ],
+    "Town": [
+     "The Shambles",
+     "Riverside Meats",
+     "The Hook and Block"
+    ]
+   },
+   "summary": "Fresh joints and smoked sausage",
+   "role": "Meat for the road",
+   "welcome": [
+    {
+     "when": [
+      "wet"
+     ],
+     "text": "‘Come under out of the wet. The joints are fresh and the sausage is smoked.’"
+    },
+    {
+     "text": "‘Fresh in this morning. What’ll you have?’"
+    }
+   ],
+   "choices": [
+    {
+     "key": "meat",
+     "action": "resupply",
+     "item": "meat",
+     "allotment": 4,
+     "detail": "Up to {allotment} cuts",
+     "label": [
+      {
+       "text": "A few cuts of meat"
+      }
+     ],
+     "reply": [
+      {
+       "text": "The cuts are wrapped in a cloth and tied. ‘Cook it tonight or salt it.’"
+      }
+     ],
+     "spent": "Already served",
+     "full": "Your pack already holds enough"
+    }
+   ]
+  },
+  "goods": {
+   "names": {
+    "Port": [
+     "The Net Loft",
+     "Harbour Goods",
+     "The Sail Store"
+    ],
+    "Town": [
+     "The Peddler’s Stall",
+     "Ferry Goods",
+     "The Cord and Candle"
+    ]
+   },
+   "summary": "Cloth, light and bandages",
+   "role": "Goods for the road",
+   "welcome": [
+    {
+     "text": "‘Have a look. Cloth, bandages, torches: whatever the road wants.’"
+    }
+   ],
+   "choices": [
+    {
+     "key": "bandages",
+     "action": "resupply",
+     "item": "bandage",
+     "allotment": 4,
+     "detail": "Up to {allotment} bandages",
+     "label": [
+      {
+       "text": "Bandages"
+      }
+     ],
+     "reply": [
+      {
+       "text": "A roll of clean linen, cut and folded. ‘Keep them dry.’"
+      }
+     ],
+     "spent": "Already served",
+     "full": "Your pack already holds enough"
+    },
+    {
+     "key": "torches",
+     "action": "resupply",
+     "item": "torch",
+     "allotment": 3,
+     "detail": "Up to {allotment} torches",
+     "label": [
+      {
+       "text": "Torches"
+      }
+     ],
+     "reply": [
+      {
+       "text": "Three pitch torches, bound together. ‘They burn an hour or so each.’"
+      }
+     ],
+     "spent": "Already served",
+     "full": "Your pack already holds enough"
+    },
+    {
+     "key": "cloth",
+     "action": "resupply",
+     "item": "cloth",
+     "allotment": 3,
+     "detail": "Up to {allotment} lengths",
+     "label": [
+      {
+       "text": "Cloth"
+      }
+     ],
+     "reply": [
+      {
+       "text": "A length of good wool is folded onto the counter. ‘It mends a coat or wraps a wound.’"
+      }
+     ],
+     "spent": "Already served",
      "full": "Your pack already holds enough"
     }
    ]

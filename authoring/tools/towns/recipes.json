@@ -135,6 +135,38 @@
     "rope": {
       "color": "#9b9375",
       "roughness": 0.95
+    },
+    "goods": {
+      "color": "#ffffff",
+      "roughness": 0.9,
+      "texture": "content/game/towns/kit/textures/goods.png",
+      "tile_metres": 1,
+      "cutout": true
+    },
+    "goods-shade": {
+      "color": "#ffffff",
+      "roughness": 0.95,
+      "texture": "content/game/towns/kit/textures/goods.png",
+      "tile_metres": 1,
+      "cutout": true,
+      "tint": "#4a423a"
+    },
+    "sacking": {
+      "color": "#b39566",
+      "roughness": 0.98
+    },
+    "linen": {
+      "color": "#d9cfb4",
+      "roughness": 0.95
+    },
+    "meat": {
+      "color": "#a6463d",
+      "roughness": 0.55
+    },
+    "embers": {
+      "color": "#ec8a3c",
+      "roughness": 0.8,
+      "emission": 2.2
     }
   },
   "buildings": {
@@ -150,7 +182,8 @@
       "porch": "side",
       "jetty": 0.25,
       "sign": "mug",
-      "lean_to": true
+      "lean_to": true,
+      "interior": true
     },
     "provisioner": {
       "width": 8.2,

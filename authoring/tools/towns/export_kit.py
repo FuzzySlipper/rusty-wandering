@@ -7,6 +7,10 @@ Writes `kit/<piece>.glb` (each at its own origin, glTF Y-up, front facing +Z),
 `kit/textures/<material>.png` (one shared copy per material image) and `kit.json`
 (each piece's mesh, material slots, bounds and anchors). Layouts, palettes and
 services are authored product data; this script only produces the kit.
+
+With `--only piece,piece` it exports just those pieces and merges their entries into
+the output's existing `kit.json`, keeping the fields added there by hand (a keeper's spot)
+and every texture file already written: how to add or change a piece without rewriting the kit.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import argparse
 import copy
 import hashlib
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -28,6 +33,8 @@ from buildings import barrel, building
 from export_runtime import bake, export_runtime, game_point
 from geometry import MATERIALS, materials
 from landmarks import beacon, landing_bell
+from fittings import FITTINGS
+from stalls import BACK, COUNTER_DEPTH, COUNTER_FRONT, FLOOR, KEEPER, KEEPER_CLEAR, SPACE_HEIGHT, STALLS, WALL_INSET
 from scenery import ferry_shelter, garden_patch, harbour_crane, market_canopy, pier, quay_wall, terrace_steps, terrace_wall, wattle_fence
 
 # Shared material images are downscaled once; the fixed town camera never sees
@@ -94,8 +101,9 @@ def lamps_of(root):
 class Textures:
     """Moves each GLB's embedded images out to one shared, downscaled file per material."""
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, keep_existing=False):
         self.directory = directory
+        self.keep_existing = keep_existing
         self.written: dict[str, str] = {}
 
     def externalize(self, path: Path) -> list[str]:
@@ -152,6 +160,8 @@ class Textures:
         self.written[name] = digest
         self.directory.mkdir(parents=True, exist_ok=True)
         target = self.directory / f"{name}.png"
+        if self.keep_existing and target.exists():
+            return
         target.write_bytes(encoded)
         image = bpy.data.images.load(str(target))
         if image.size[0] > TEXTURE_SIZE:
@@ -178,7 +188,7 @@ def export_piece(output: Path, textures: Textures, name: str, objects, config, p
 def building_piece(output, textures, config, key):
     recipe = config["buildings"][key]
     reset(config)
-    root = building(key, recipe, lights=False)
+    root = building(key, recipe, lights=False, furnished=not recipe.get("interior"))
     bpy.context.view_layer.update()
     sign = next(obj for obj in root.children_recursive if obj.type == "EMPTY" and obj.name.startswith("service.sign."))
     moving = [
@@ -202,6 +212,36 @@ def building_piece(output, textures, config, key):
     piece["mesh"], piece["materials"] = export_piece(output, textures, key, architecture, config)
     sign_mesh, sign_materials = export_piece(output, textures, key + "-sign", moving, config, pivot)
     piece["sign"] = {"mesh": sign_mesh, "materials": sign_materials, "pivot": game_point(pivot), "axis": game_point(axis)}
+    if recipe.get("interior"):
+        # The room behind its doorway, for an interior block (#11406): between the front wall and the backdrop, floor to
+        # ceiling, short of the front windows' recesses; the doorway and the doors swung into the room kept clear.
+        dw = recipe["door_width"]
+        piece["space"] = {"min": [-(w / 2 - 0.2), 0.305, -round(d * 0.24 - 0.12, 4)], "max": [w / 2 - 0.2, 2.9, round(d / 2 - 0.6, 4)]}
+        piece["clear"] = [{"min": [-(dw / 2 + 0.45), 0.3, round(d / 2 - 1.6, 4)], "max": [dw / 2 + 0.45, 2.9, round(d / 2, 4)]}]
+    return piece
+
+
+def stall_piece(output, textures, config, key):
+    """A market stall (#11406): a building with a counter rather than a door, the room behind it for an interior block."""
+    reset(config)
+    root, w = STALLS[key](key)
+    bpy.context.view_layer.update()
+    objects = meshes_of(root)
+    inset = WALL_INSET[key]
+    piece = {
+        "kind": "building",
+        "counter": True,
+        "bounds": bounds(objects),
+        # Where the customer stands to be served, before the counter's middle.
+        "entrance": [0, 1.3, round(COUNTER_FRONT + 0.35, 4)],
+        "selection": {"centre": [0, 1.5, 0], "size": [w, 3, BACK + COUNTER_FRONT]},
+        "keeper": [0, 0, KEEPER],
+        "space": {"min": [-(w / 2 - inset), FLOOR, -BACK], "max": [w / 2 - inset, SPACE_HEIGHT, round(COUNTER_FRONT - COUNTER_DEPTH, 4)]},
+        "clear": [{"min": [-KEEPER_CLEAR[0], 0, round(KEEPER - KEEPER_CLEAR[1], 4)], "max": [KEEPER_CLEAR[0], 2, round(KEEPER + KEEPER_CLEAR[1], 4)]}],
+        "lamps": lamps_of(root),
+        "chimneys": [],
+    }
+    piece["mesh"], piece["materials"] = export_piece(output, textures, key, objects, config)
     return piece
 
 
@@ -218,17 +258,32 @@ def simple_piece(output, textures, config, key, build, kind):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--only", help="comma-separated pieces to export and merge into the existing kit.json")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     config = json.loads((HERE / "recipes.json").read_text())
-    textures = Textures(args.output / "kit" / "textures")
-    pieces = {key: building_piece(args.output, textures, config, key) for key in config["buildings"]}
-    pieces |= {key: simple_piece(args.output, textures, config, key, build, "landmark") for key, build in LANDMARKS.items()}
-    pieces |= {key: simple_piece(args.output, textures, config, key, build, "dressing") for key, build in DRESSING.items()}
-    kit = {
-        "source": "authoring/tools/towns/export_kit.py from authoring/tools/towns/recipes.json; Blender Z-up converted to glTF Y-up, front facing +Z",
-        "pieces": pieces,
-    }
-    (args.output / "kit.json").write_text(json.dumps(kit, indent=2) + "\n")
+    only = set(args.only.split(",")) if args.only else None
+    textures = Textures(args.output / "kit" / "textures", keep_existing=only is not None)
+    wanted = lambda key: only is None or key in only
+    pieces = {key: building_piece(args.output, textures, config, key) for key in config["buildings"] if wanted(key)}
+    pieces |= {key: stall_piece(args.output, textures, config, key) for key in STALLS if wanted(key)}
+    pieces |= {key: simple_piece(args.output, textures, config, key, build, "landmark") for key, build in LANDMARKS.items() if wanted(key)}
+    pieces |= {key: simple_piece(args.output, textures, config, key, build, "dressing") for key, build in DRESSING.items() if wanted(key)}
+    pieces |= {key: simple_piece(args.output, textures, config, key, build, "fitting") for key, build in FITTINGS.items() if wanted(key)}
+    if only is not None:
+        unknown = only - pieces.keys()
+        if unknown:
+            raise SystemExit(f"no such pieces: {', '.join(sorted(unknown))}")
+        kit = json.loads((args.output / "kit.json").read_text())
+        for key, piece in pieces.items():
+            kit["pieces"][key] = {**kit["pieces"].get(key, {}), **piece}
+    else:
+        kit = {
+            "source": "authoring/tools/towns/export_kit.py from authoring/tools/towns/recipes.json; Blender Z-up converted to glTF Y-up, front facing +Z",
+            "pieces": pieces,
+        }
+    # A keeper's spot stays on one line, as it was first added by hand.
+    text = re.sub(r'"keeper": \[\s*([^\]]*?)\s*\]', lambda m: '"keeper": [' + ", ".join(v.strip() for v in m.group(1).split(",")) + "]", json.dumps(kit, indent=2))
+    (args.output / "kit.json").write_text(text + "\n")
     print("TOWN_KIT_EXPORTED", len(pieces), "pieces", len(textures.written), "textures")
 
 

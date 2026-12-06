@@ -1,0 +1,28 @@
+{
+ "key": "inn-common",
+ "trade": "inn",
+ "space": [6.0, 2.55, 2.6],
+ "pieces": [
+  {
+   "piece": "hearth",
+   "at": [1.9, 0]
+  },
+  {
+   "piece": "shelves-inn",
+   "at": [-0.4, 0]
+  },
+  {
+   "piece": "keg-rack",
+   "at": [-2.3, 0.4]
+  },
+  {
+   "piece": "inn-table",
+   "at": [-1.1, 1.7]
+  },
+  {
+   "piece": "settle",
+   "at": [1.4, 1.8],
+   "yaw": 180
+  }
+ ]
+}

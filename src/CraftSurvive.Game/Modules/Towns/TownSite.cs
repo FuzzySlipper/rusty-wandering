@@ -110,6 +110,8 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
                 string fill = plan.Fills[(column, row, building.Slot)];
                 Vector2 at = TownPlanner.InFrame(ground, column, row, building.At);
                 pieces.Add(new(fill, new(at.X, 0, at.Y), building.Yaw, building.Service));
+                if (plan.Interiors.TryGetValue((column, row, building.Slot), out string? key))
+                    pieces.AddRange(Furnished(content.Kit[fill], content.Interiors[key], new(at.X, 0, at.Y), building.Yaw));
             }
 
             foreach (BlockPiece loose in block.Pieces)
@@ -132,6 +134,21 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
         }
 
         return new(settlement, plan, frame, Draw(palettes, identity, "palette"), names, keepers, pieces);
+    }
+
+    /// <summary>
+    /// An interior's fittings standing in a building's room (#11406), in the town's frame: each moved from the room's frame into the
+    /// building's, then turned and moved as the building stands, on the room's floor.
+    /// </summary>
+    internal static IEnumerable<TownPiece> Furnished(KitPiece building, TownInterior interior, Vector3 at, float yaw)
+    {
+        if (building.Space is not KitBox room) yield break;
+        foreach (InteriorPiece piece in interior.Pieces)
+        {
+            Vector3 local = TownInterior.InBuilding(room, new(piece.At.X, 0, piece.At.Y));
+            Vector2 placed = TownBlock.Place(new(at.X, at.Z), yaw, new(local.X, local.Z));
+            yield return new(piece.Piece, new(placed.X, at.Y + local.Y, placed.Y), yaw + piece.Yaw, null);
+        }
     }
 
     /// <summary>

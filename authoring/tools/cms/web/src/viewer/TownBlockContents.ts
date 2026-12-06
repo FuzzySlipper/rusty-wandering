@@ -6,9 +6,14 @@ import {
   TILE_COLOURS,
   TILE_METRES,
   doorTile,
+  furnish,
+  slotInterior,
   type BlockLayer,
+  type KitBox,
   type KitEntry,
+  type Placement,
   type TownBlock,
+  type TownInterior,
 } from '../townBlocks';
 
 const WATER_DROP = 0.6;
@@ -17,6 +22,8 @@ const EDGE_BAR = { thick: 0.5, tall: 0.35 };
 const SOCKET_SIZE = 1.4;
 const MARKER_HEIGHT = 2.4;
 const SLOT_COLOUR = 0x6fe0d0;
+const ROOM_COLOUR = 0x6fe0d0;
+const CLEAR_COLOUR = 0xe07a5f;
 
 /** The block's frame is the scene's: +X east, +Z south, +Y up, yaw about +Y (yaw 90 turns a +Z front to +X). */
 const turn = (yawDegrees: number | undefined) => THREE.MathUtils.degToRad(yawDegrees ?? 0);
@@ -28,6 +35,8 @@ export interface BlockContents {
   layers: Record<BlockLayer, THREE.Group>;
   /** Shows a block: its overlays at once, its kit meshes once they load, unless another block was shown meanwhile. */
   show: (block: TownBlock) => Promise<void>;
+  /** Shows an interior (#11406) standing in a building at the origin: its room and the places it keeps clear outlined. */
+  showInterior: (interior: TownInterior, building: string) => Promise<void>;
   clear: () => void;
 }
 
@@ -36,7 +45,7 @@ export interface BlockContents {
  * takes a generation; meshes that load after a later show began are dropped, never added, and an obsolete show never touches the
  * layers again, so flicking quickly through blocks on a cold cache always ends on the block last asked for (R11401-2).
  */
-export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSource): BlockContents {
+export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSource, interiors: TownInterior[] = []): BlockContents {
   const layers: Record<BlockLayer, THREE.Group> = {
     pieces: new THREE.Group(),
     ground: new THREE.Group(),
@@ -67,11 +76,11 @@ export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSou
     return object;
   };
 
-  const load = async (piece: string, at: [number, number], yaw: number | undefined): Promise<THREE.Object3D | null> => {
+  const load = async (piece: string, at: [number, number], yaw: number | undefined, y = 0): Promise<THREE.Object3D | null> => {
     const entry = kit[piece];
     if (!entry) return null;
     const root = (await mesh(entry.mesh)).clone(true);
-    root.position.set(at[0], 0, at[1]);
+    root.position.set(at[0], y, at[1]);
     root.rotation.y = turn(yaw);
     root.userData.piece = piece;
     return root;
@@ -177,14 +186,46 @@ export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSou
       layers.markers.add(pin);
     }
 
+    // A building with a room shows the first interior of its trade that fits it, as a town's second draw would (#11406).
+    const furnished: Placement[] = (block.buildings ?? []).flatMap(building => {
+      const interior = slotInterior(building, { kit, interiors });
+      return interior ? furnish(interior, kit[building.fill[0]], building.at, building.yaw) : [];
+    });
     const roots = await Promise.all([
       ...(block.buildings ?? []).filter(building => building.fill.length).map(building => load(building.fill[0], building.at, building.yaw)),
       ...(block.pieces ?? []).map(piece => load(piece.piece, piece.at, piece.yaw)),
+      ...furnished.map(placed => load(placed.piece, placed.at, placed.yaw, placed.y)),
     ]);
     // A later show owns the layers now: this one's meshes are dropped, and nothing of the later block is touched.
     if (mine !== generation) return;
     for (const root of roots) if (root) layers.pieces.add(root);
   };
 
-  return { layers, show, clear };
+  const outline = (box: KitBox, colour: number) => {
+    const size = box.max.map((value, axis) => value - box.min[axis]) as [number, number, number];
+    const edges = owned(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...size)), new THREE.LineBasicMaterial({ color: colour })));
+    edges.position.set(...(box.min.map((value, axis) => value + size[axis] / 2) as [number, number, number]));
+    return edges;
+  };
+
+  const showInterior = async (interior: TownInterior, building: string) => {
+    const mine = ++generation;
+    clear();
+    const entry = kit[building];
+    if (!entry) return;
+    const floor = owned(new THREE.Mesh(new THREE.PlaneGeometry(12, 12).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: TILE_COLOURS.S, roughness: 1 })));
+    layers.ground.add(floor);
+    if (entry.space) layers.slots.add(outline(entry.space, ROOM_COLOUR));
+    for (const kept of entry.clear ?? []) layers.markers.add(outline(kept, CLEAR_COLOUR));
+    if (entry.keeper) {
+      const keeper = owned(new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 1.1), new THREE.MeshBasicMaterial({ color: MARKER_COLOURS.keeper, transparent: true, opacity: 0.6 })));
+      keeper.position.set(entry.keeper[0], 0.8 + entry.keeper[1], entry.keeper[2]);
+      layers.markers.add(keeper);
+    }
+    const roots = await Promise.all([load(building, [0, 0], 0), ...furnish(interior, entry, [0, 0], 0).map(placed => load(placed.piece, placed.at, placed.yaw, placed.y))]);
+    if (mine !== generation) return;
+    for (const root of roots) if (root) layers.pieces.add(root);
+  };
+
+  return { layers, show, showInterior, clear };
 }

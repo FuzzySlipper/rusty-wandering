@@ -14,7 +14,7 @@ internal enum BlockEdge { Street, Open, Water, Rim }
 internal enum BlockTile { Street, Yard, Garden, Grass, Terrain, Water, Lane }
 
 /// <summary>A building slot: where a building of a type stands, the footprint it may fill, the kit buildings that may
-/// fill it, and the service it offers, if any. An interior block (#11406) fills the same footprint.</summary>
+/// fill it, and the service it offers, if any. A building with a room takes an interior block of its service's trade (#11406).</summary>
 internal sealed record BlockBuilding(string Slot, string Type, Vector2 At, float Yaw, Vector2 Footprint, string[] Fill, string? Service);
 
 /// <summary>A kit piece placed loose in a block. <see cref="Attached"/> marks a piece meant to touch another (a pier on
@@ -209,7 +209,8 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
     /// Everything wrong with this block against the kit and the services: the block validator (#11401). Each problem
     /// names the block and what is wrong, so a fault has an address.
     /// </summary>
-    internal IReadOnlyList<string> Problems(IReadOnlyDictionary<string, KitPiece> kit, ICollection<string> services)
+    internal IReadOnlyList<string> Problems(IReadOnlyDictionary<string, KitPiece> kit, ICollection<string> services,
+        IReadOnlyDictionary<string, TownInterior>? interiors = null)
     {
         List<string> problems = [];
         void Problem(string text) => problems.Add($"{Key}: {text}");
@@ -270,6 +271,11 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
 
                 if (piece.Keeper is Vector3 keeper && TileAt(Place(building.At, building.Yaw, new(keeper.X, keeper.Z))) is null or BlockTile.Water)
                     Problem($"{name}: the keeper of '{fill}' does not stand on the block's ground");
+
+                // A shop is two draws (#11406): the building, then an interior of its trade that fits the building's room.
+                if (building.Service is string trade && piece.Space is not null && interiors is not null
+                    && !interiors.Values.Any(interior => interior.Trade == trade && interior.Fits(piece)))
+                    Problem($"{name}: no {trade} interior fits the room of '{fill}'");
             }
 
             placed.Add((name, footprint, false, true));
@@ -429,7 +435,7 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
     }
 
     /// <summary>The area two convex footprints share (Sutherland–Hodgman clip of one by the other).</summary>
-    private static float Overlap(Vector2[] subject, Vector2[] clip)
+    internal static float Overlap(Vector2[] subject, Vector2[] clip)
     {
         List<Vector2> output = [.. subject];
         float winding = MathF.Sign(Area(clip));

@@ -26,6 +26,34 @@
   "RRSSSSSSSSSSSSSS",
   "RRSSSSSSSSSSSSSS"
  ],
+ "buildings": [
+  {
+   "slot": "butcher",
+   "type": "stall",
+   "at": [9, 3],
+   "yaw": 0,
+   "footprint": [6.5, 5],
+   "fill": [
+    "stall-timber",
+    "stall-stone",
+    "stall-lean"
+   ],
+   "service": "butcher"
+  },
+  {
+   "slot": "goods",
+   "type": "stall",
+   "at": [25, 3],
+   "yaw": 0,
+   "footprint": [6.5, 5],
+   "fill": [
+    "stall-timber",
+    "stall-stone",
+    "stall-lean"
+   ],
+   "service": "goods"
+  }
+ ],
  "pieces": [
   {
    "piece": "market-canopy",

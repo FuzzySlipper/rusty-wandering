@@ -1,0 +1,23 @@
+{
+ "key": "butcher-hooks",
+ "trade": "butcher",
+ "space": [4.4, 2.2, 1.6],
+ "pieces": [
+  {
+   "piece": "rail-butcher",
+   "at": [-1.1, 0]
+  },
+  {
+   "piece": "shelves-butcher",
+   "at": [1.1, 0]
+  },
+  {
+   "piece": "butcher-block",
+   "at": [-1.0, 1.1]
+  },
+  {
+   "piece": "cutting-table",
+   "at": [1.1, 1.0]
+  }
+ ]
+}
