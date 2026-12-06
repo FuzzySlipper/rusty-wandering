@@ -88,7 +88,9 @@ export function TownsPage({ slug }: { slug?: string }) {
   if (error) return <Empty>The towns could not be read ({error}).</Empty>;
   if (!index) return <p class="muted">Loading towns…</p>;
   if (!chosen) return <Empty>The census found no towns; run <code>{index.command}</code>.</Empty>;
-  const town = current?.town.slug === chosen.slug ? current : null;
+  // The last town stays drawn while the next loads, so the 3D view (its renderer, its loaded kit meshes, its toggle) stays mounted.
+  const town = current;
+  const loading = current?.town.slug !== chosen.slug;
   return (
     <>
       <PageHeading
@@ -138,7 +140,8 @@ export function TownsPage({ slug }: { slug?: string }) {
           ) : null}
         </nav>
         <div class="town-block-main">
-          {town && kit ? <TownDetailView loaded={town} kit={kit} /> : <p class="muted">Loading {chosen.name}…</p>}
+          {loading ? <p class="muted town-loading">Loading {chosen.name}…</p> : null}
+          {town && kit ? <TownDetailView loaded={town} kit={kit} /> : null}
         </div>
       </div>
     </>
