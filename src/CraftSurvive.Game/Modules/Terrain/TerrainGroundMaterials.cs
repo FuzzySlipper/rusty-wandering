@@ -106,13 +106,13 @@ internal sealed class TerrainGroundMaterials : IDisposable
     internal Material Layered => blended ?? throw new ObjectDisposedException(nameof(TerrainGroundMaterials));
 
     /// <summary>
-    /// A terrain-layer material blending these named maps of the set, in this order (up to four for a heightfield,
-    /// which weighs only a material's first four layers: FarGroundBlend). Disposed with the set.
+    /// A terrain-layer material blending these named maps of the set, in this order, at the set's weight contrast or the
+    /// one given (the far field's, <see cref="FarShore.LayerContrast"/>). Disposed with the set.
     /// </summary>
-    internal Material LayeredOf(IReadOnlyList<string> names)
+    internal Material LayeredOf(IReadOnlyList<string> names, float? contrast = null)
     {
         Material layered = engine.Graphics.CreateTerrainLayerMaterial(new TerrainLayerMaterialRequest(
-            materials[names[0]], names.Skip(1).Select(name => materials[name]).ToArray(), Settings.Contrast));
+            materials[names[0]], names.Skip(1).Select(name => materials[name]).ToArray(), contrast ?? Settings.Contrast));
         sets.Add(layered);
         return layered;
     }

@@ -8,7 +8,8 @@ namespace CraftSurvive.Game.Modules.Water;
 
 /// <summary>
 /// The ice's look (#11276): one family for every ice the world holds - a frozen lake's or river's surface, a frozen cave
-/// pool's, the far field's frozen water and the glaze on an ice cave's formations - through <c>shaders/ice.wgsl</c>.
+/// pool's and the glaze on an ice cave's formations - through <c>shaders/ice.wgsl</c>. The far field's frozen water is a
+/// layer of its ground, in the matte ice's colour (FarShore, #11455; authoring/tools/generators/make-far-water.py).
 /// <para>
 /// Ice is clear and glossy and has depth. A sheet of ice is drawn as an Engine water surface held still (no ripples, no
 /// foam), so it reflects the scene and shows its bed through it, darkening with depth, and the shader adds what is frozen
@@ -16,7 +17,7 @@ namespace CraftSurvive.Game.Modules.Water;
 /// glows by itself. A formation's glaze is a glossy skin over its stone, which shows through colder and coarser.
 /// </para>
 /// <para>
-/// This owns the shared materials (the sheets and the far field's ice) and keeps every glaze material an owner made through
+/// This owns the shared materials (the sheets) and keeps every glaze material an owner made through
 /// it, so a study can put the matte look of #11234 back (<see cref="SetMode"/>) and compare the two in place.
 /// </para>
 /// </summary>
@@ -58,10 +59,6 @@ internal sealed class IceLook : IDisposable
     /// <summary>The frame's origin is handed to the shader wrapped to this many metres, so a float keeps it to well under a millimetre.</summary>
     private const double OriginWrapMetres = 1024d;
 
-    /// <summary>The far field's ice: what a frozen lake's sheet looks like from kilometres off, darker than the old pale ice and glossier.</summary>
-    private static readonly Color FarColour = new(0.3f, 0.42f, 0.5f, 1f);
-    private const float FarRoughness = 0.2f;
-
     // A glaze (ice.wgsl GLAZE): the mip the stone under it is read from, how much stone shows at its thinnest, and its
     // streaks per metre around a piece.
     private const float GlazeStoneMip = 3f, GlazeStoneShows = 0.75f, GlazeStreaks = 2.2f;
@@ -71,7 +68,7 @@ internal sealed class IceLook : IDisposable
     private readonly IEngineContext engine;
     private readonly WorldFrame frame;
     private RenderResource? sheetShader, glazeShader, flatNormal;
-    private Material? lakeSheet, caveSheet, far;
+    private Material? lakeSheet, caveSheet;
     private (long X, long Z) followed = (long.MinValue, long.MinValue);
     private Vector2 origin;
 
@@ -92,9 +89,6 @@ internal sealed class IceLook : IDisposable
 
     /// <summary>The frozen surface of a cave's pool or lake.</summary>
     internal Material CaveSheet => caveSheet ??= World.EngineClock.Time(() => engine.Graphics.CreateMaterial(SheetRequest(CaveFrost)));
-
-    /// <summary>The far field's frozen water (an opaque heightfield material).</summary>
-    internal Material Far => far ??= engine.Graphics.CreateMaterial(FarRequest());
 
     /// <summary>
     /// A glaze over a formation's stone: <paramref name="matte"/> is the owner's material for it in the matte look (its stone
@@ -150,7 +144,6 @@ internal sealed class IceLook : IDisposable
             Reflective = reflective;
             Refresh(lakeSheet, lakeFrost);
             Refresh(caveSheet, CaveFrost);
-            if (far is not null) engine.Graphics.UpdateMaterial(new MaterialUpdateRequest(far, FarRequest()));
             foreach ((Material material, (MaterialRequest matte, float texels)) in glazes)
             {
                 engine.Graphics.UpdateMaterial(new MaterialUpdateRequest(material, Reflective ? GlazeRequest(matte, texels) : matte));
@@ -193,10 +186,6 @@ internal sealed class IceLook : IDisposable
         };
     }
 
-    private MaterialRequest FarRequest() => Reflective
-        ? new MaterialRequest(FarColour, default, FarRoughness, ColourSpace.White, Vector3.Zero, 0f, false, MaterialAlphaMode.Opaque, 0f)
-        : new MaterialRequest(MatteColour, default, MatteRoughness, ColourSpace.White, Vector3.Zero, 0f, false, MaterialAlphaMode.Opaque, 0f);
-
     /// <summary>The owner's matte material for a formation drawn as ice over its stone: white, glossy, through the glaze stage.</summary>
     private MaterialRequest GlazeRequest(MaterialRequest matte, float texels)
     {
@@ -214,11 +203,10 @@ internal sealed class IceLook : IDisposable
     {
         lakeSheet?.Dispose();
         caveSheet?.Dispose();
-        far?.Dispose();
         sheetShader?.Dispose();
         glazeShader?.Dispose();
         flatNormal?.Dispose();
-        lakeSheet = caveSheet = far = null;
+        lakeSheet = caveSheet = null;
         sheetShader = glazeShader = flatNormal = null;
         glazes.Clear();
     }

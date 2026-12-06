@@ -40,6 +40,22 @@
     "triplanarSharpness": 4
   },
   {
+    "id": "far-ice",
+    "width": 16,
+    "height": 16,
+    "sha256": "3379c7339fe04c4a95362920b1274665a7ce16e9ac441396e706b8a585da3dc0",
+    "metresPerTile": 12,
+    "triplanarSharpness": 4
+  },
+  {
+    "id": "far-water",
+    "width": 16,
+    "height": 16,
+    "sha256": "352bb036b8c027ba76ed59bc8e16d8c86057f7c584963ee344c13cf2f039cac9",
+    "metresPerTile": 12,
+    "triplanarSharpness": 4
+  },
+  {
     "id": "frost-stone",
     "width": 512,
     "height": 512,

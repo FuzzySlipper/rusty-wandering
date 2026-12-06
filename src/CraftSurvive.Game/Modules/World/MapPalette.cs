@@ -47,12 +47,6 @@ internal static class MapPalette
     internal static readonly Color Stone = Hex(0x6f6a62);
     internal static readonly Color River = Hex(0x3f7378);
 
-    /// <summary>
-    /// The far field's water (#9877): matched by eye to the near water surfaces seen at the far field's edge
-    /// (their depth colour and sky), so the hand-over reads as one water.
-    /// </summary>
-    internal static readonly Color FarWater = Hex(0x3b6683);
-
     /// <summary>Lakes (#9877): fresh water as deep as a river's, a salt lake pale and milky, a playa a dry salt-crusted tan.</summary>
     internal static readonly Color Lake = Hex(0x335f74);
     internal static readonly Color SaltLake = Hex(0x9fbcc0);

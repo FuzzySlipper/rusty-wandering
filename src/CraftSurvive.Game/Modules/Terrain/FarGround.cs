@@ -96,7 +96,7 @@ internal static class FarGround
         recipe.TownWorkedGround(x, z) ?? Natural(geography, rise, height, cellMetres);
 }
 
-/// <summary>The four-layer set a far vertex draws with (<see cref="FarGroundBlend"/>).</summary>
+/// <summary>The ground set a far vertex draws with (<see cref="FarGroundBlend"/>): four ground layers, then water and ice.</summary>
 internal enum FarLayerSet
 {
     Lush,
@@ -105,8 +105,9 @@ internal enum FarLayerSet
 }
 
 /// <summary>
-/// How the far field's ground blends (#10041 review). A heightfield weighs only the first four layers of a terrain
-/// layer material, and the walking ground has more, so the far field draws with three four-layer sets that share
+/// How the far field's ground blends (#10041 review). A heightfield weighed only the first four layers of a terrain
+/// layer material (rusty-engine #11427 lifted that; every set now also carries water and ice, <see cref="FarShore"/>), and
+/// the walking ground has more, so the far field draws with three four-layer sets that share
 /// their first three: lush (meadow, rock, sand, frost), dry (meadow, rock, sand, dry meadow) and town (meadow, rock,
 /// sand, trodden earth, #11423). A vertex takes the town set when a town's trodden earth lies within one cell beyond
 /// its blend reach, else the dry set when dry meadow does. Then every vertex carrying the fourth layer's weight stands
@@ -117,11 +118,14 @@ internal enum FarLayerSet
 /// </summary>
 internal static class FarGroundBlend
 {
-    internal static readonly string[] LushLayers = ["sage-ground", "ochre-rock", "dune-sand", "frost-stone"];
-    internal static readonly string[] DryLayers = ["sage-ground", "ochre-rock", "dune-sand", "dry-meadow"];
-    internal static readonly string[] TownLayers = ["sage-ground", "ochre-rock", "dune-sand", "trodden-earth"];
+    internal static readonly string[] LushLayers = ["sage-ground", "ochre-rock", "dune-sand", "frost-stone", FarShore.WaterMap, FarShore.IceMap];
+    internal static readonly string[] DryLayers = ["sage-ground", "ochre-rock", "dune-sand", "dry-meadow", FarShore.WaterMap, FarShore.IceMap];
+    internal static readonly string[] TownLayers = ["sage-ground", "ochre-rock", "dune-sand", "trodden-earth", FarShore.WaterMap, FarShore.IceMap];
 
-    /// <summary>A set's four layers, in channel order.</summary>
+    /// <summary>Every set's water and ice layers (#11455), after its four ground layers: <see cref="FarShore"/> weighs them.</summary>
+    internal const int WaterLayer = 4, IceLayer = 5;
+
+    /// <summary>A set's layers, in channel order: its four ground layers, then water and ice.</summary>
     internal static string[] Layers(FarLayerSet set) => set switch
     {
         FarLayerSet.Dry => DryLayers,
@@ -182,3 +186,99 @@ internal static class FarGroundBlend
         return total > 0 ? weights / total : Vector4.Zero;
     }
 }
+
+/// <summary>
+/// Where the far field's water meets its banks (#11455). The heightfield gives each triangle one material, the one most
+/// of its corners have, so water drawn as its own material followed whole eight-metre triangles and its shore zigzagged a
+/// cell wide. Water and ice are instead the last two layers of every ground set (<see cref="FarGroundBlend.WaterLayer"/>),
+/// and a vertex weighs them by how far it lies from the waterline (<see cref="At"/>). The shares cross a half where those
+/// distances, interpolated across a triangle as the ground between its corners is, cross nought, so the waterline is drawn
+/// per pixel where the bank's slope crosses the water: a straight shore is a straight line at any angle. Pure, for the workers.
+/// </summary>
+internal static class FarShore
+{
+    /// <summary>The far water's and far ice's flat maps in the walking ground's set (authoring/tools/generators/make-far-water.py).</summary>
+    internal const string WaterMap = "far-water", IceMap = "far-ice";
+
+    /// <summary>
+    /// How far from the waterline, in cells either way, a shore vertex's water share goes from a half to all or none: about
+    /// one edge, so the shares change from water to land across the shore's triangles and the far field's contrast
+    /// (<see cref="LayerContrast"/>) keeps the line some two metres wide, while a vertex within a cell of the line is
+    /// weighed by its true distance (the line then lies within about half a metre of the bank's crossing; TerrainResidency).
+    /// </summary>
+    internal const double WidthCells = 1d;
+
+    /// <summary>
+    /// The far ground sets' weight contrast: how sharply a pixel goes over from one layer to the next as their weights
+    /// cross. The walking ground's (blending.json, 2) spreads a change over half a metre-cell; at eight-metre cells it
+    /// smeared the waterline over some ten metres, so the far field blends this much harder, its ground and its shore
+    /// changing over a couple of metres.
+    /// </summary>
+    internal const float LayerContrast = 8f;
+
+    /// <summary>
+    /// A dry vertex beside water counts as at least this far over it, and a wet shore vertex this deep, so neither weighs a
+    /// half, even where the ground lies a little under the water's top (a dry bed's lip, a levee's foot). Small, so a
+    /// flat floodplain's shore is not pushed off its line.
+    /// </summary>
+    internal const double LeastMetres = 0.01d;
+
+    /// <summary>The least slope (metres a metre) a bank is taken to have: a flat one's distances stay finite, and clip.</summary>
+    internal const double LeastSlope = 0.01d;
+
+    /// <summary>
+    /// A traced river's line weighs this much water (#11387): it draws its water below its ground, so it has no depth of its
+    /// own; three quarters keeps the stream running along the line, about half a cell wide either side.
+    /// </summary>
+    internal const float TracedShare = 0.75f;
+
+    /// <summary>A lattice point as the shore reads it: its ground, its water's top, whether water stands there, whether a traced river's, and frozen.</summary>
+    internal readonly record struct Point(double Ground, double Top, bool Wet, bool Traced, bool Frozen);
+
+    /// <summary>A share of water from a distance to the waterline (cells, positive out over the water).</summary>
+    internal static float Share(double cells) => (float)Math.Clamp(0.5d + (cells / (2d * WidthCells)), 0d, 1d);
+
+    /// <summary>
+    /// How much water a vertex weighs, 0 to 1, and whether as ice, from it and its eight neighbours (<paramref name="pointAt"/>
+    /// by offset; null off the land), on a lattice of <paramref name="cellMetres"/>. A wet vertex with no dry neighbour is all
+    /// water, a dry one with no wet neighbour none. A shore vertex weighs its distance to the waterline: its depth under the
+    /// water (or, dry, its height over the water beside it, as a negative depth) over the bank's slope there, from its
+    /// neighbours' ground. The distance runs on linearly across a straight bank, so the shares, interpolated across a
+    /// triangle, cross a half where the bank crosses the water.
+    /// </summary>
+    internal static (float Water, bool Ice) At(Func<int, int, Point?> pointAt, double cellMetres)
+    {
+        if (pointAt(0, 0) is not Point centre) return (0f, false);
+        double top = double.NegativeInfinity;
+        bool frozen = false, shore = false;
+        for (int dz = -1; dz <= 1; dz++)
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            if ((dx == 0 && dz == 0) || pointAt(dx, dz) is not Point neighbour) continue;
+            if (neighbour.Wet != centre.Wet) shore = true;
+            if (neighbour.Wet && neighbour.Top > top) (top, frozen) = (neighbour.Top, neighbour.Frozen);
+        }
+
+        if (centre.Wet && centre.Traced) return (TracedShare, centre.Frozen);
+        if (!shore) return centre.Wet ? (1f, centre.Frozen) : (0f, false);
+        double depth = centre.Wet ? Math.Max(centre.Top - centre.Ground, LeastMetres) : Math.Min(top - centre.Ground, -LeastMetres);
+        double rise = Math.Max(Slope(pointAt, centre.Ground, cellMetres), LeastSlope) * cellMetres;
+        return (Share(depth / rise), centre.Wet ? centre.Frozen : frozen);
+    }
+
+    /// <summary>The ground's slope at a vertex (metres a metre), by differences across its neighbours, or to one where the other is missing.</summary>
+    private static double Slope(Func<int, int, Point?> pointAt, double ground, double cellMetres)
+    {
+        double Along(int dx, int dz)
+        {
+            Point? ahead = pointAt(dx, dz), behind = pointAt(-dx, -dz);
+            return ahead is Point a && behind is Point b ? (a.Ground - b.Ground) / (2 * cellMetres)
+                : ahead is Point only ? (only.Ground - ground) / cellMetres
+                : behind is Point back ? (ground - back.Ground) / cellMetres : 0;
+        }
+
+        double x = Along(1, 0), z = Along(0, 1);
+        return Math.Sqrt((x * x) + (z * z));
+    }
+}
+
