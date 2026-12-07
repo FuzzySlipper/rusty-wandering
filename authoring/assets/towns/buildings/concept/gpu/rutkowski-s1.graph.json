@@ -1,0 +1,111 @@
+{
+ "unet": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "krea2_turbo_fp8_scaled.safetensors",
+   "weight_dtype": "default"
+  }
+ },
+ "clip": {
+  "class_type": "CLIPLoader",
+  "inputs": {
+   "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+   "type": "krea2",
+   "device": "default"
+  }
+ },
+ "vae": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "qwen_image_vae.safetensors"
+  }
+ },
+ "latent": {
+  "class_type": "EmptyLatentImage",
+  "inputs": {
+   "width": 1216,
+   "height": 832,
+   "batch_size": 1
+  }
+ },
+ "text": {
+  "class_type": "CLIPTextEncode",
+  "inputs": {
+   "clip": [
+    "clip",
+    0
+   ],
+   "text": "Painting in the style of Greg Rutkowski. Two buildings side by side in a mature river-colony town of about 1700 to 1770, modelled on a French colonial river town of the St Lawrence. On the left a two-storey stone town house about 9 m wide: thick rubble fieldstone walls under a worn whitewashed lime render, dressed stone corner quoins and window surrounds, a steep roof of silver-grey split cedar shingles whose eaves flare slightly outward, a tall stone firewall gable with a chimney at each end, small-paned windows with painted plank shutters, a plank door up two stone steps. On the right, joined to it, a one-and-a-half-storey shop of vertical planks on a low stone foundation with one small dormer in its steep shingle roof; its whole ground-floor front is an open counter window, a heavy top shutter propped up on two poles as an awning over a thick plank counter at waist height, shelves of jars, sacks, rope and tools in the shaded room behind, a painted wooden sign hanging from an iron bracket. Nobody at the counter, no people anywhere. Real proportions: a storey about 2.7 m, the door about 2 m, plain straight honest construction, weathered but cared for. Three-quarter view from the front-left at a little above eye height, both buildings whole in the frame, standing on a strip of earth and grass in bright sunny afternoon light with definite shadows and cool coloured shade, a plain pale sky behind. Bright and inviting but sober and believable. No text, no lettering, no frame. A painterly fantasy landscape illustration with broad confident brush strokes, luminous warm sunlight and violet-blue shade, worn surfaces suggested by a few strokes."
+  }
+ },
+ "negative": {
+  "class_type": "ConditioningZeroOut",
+  "inputs": {
+   "conditioning": [
+    "text",
+    0
+   ]
+  }
+ },
+ "lora0": {
+  "class_type": "LoraLoaderModelOnly",
+  "inputs": {
+   "model": [
+    "unet",
+    0
+   ],
+   "lora_name": "greg_rutkowski_v5_krea2.bf16.safetensors",
+   "strength_model": 0.5
+  }
+ },
+ "sample": {
+  "class_type": "KSampler",
+  "inputs": {
+   "model": [
+    "lora0",
+    0
+   ],
+   "positive": [
+    "text",
+    0
+   ],
+   "negative": [
+    "negative",
+    0
+   ],
+   "latent_image": [
+    "latent",
+    0
+   ],
+   "seed": 1,
+   "steps": 8,
+   "cfg": 1.0,
+   "sampler_name": "euler",
+   "scheduler": "simple",
+   "denoise": 1.0
+  }
+ },
+ "decode": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "sample",
+    0
+   ],
+   "vae": [
+    "vae",
+    0
+   ]
+  }
+ },
+ "save": {
+  "class_type": "SaveImage",
+  "inputs": {
+   "images": [
+    "decode",
+    0
+   ],
+   "filename_prefix": "town-buildings/spread"
+  }
+ }
+}

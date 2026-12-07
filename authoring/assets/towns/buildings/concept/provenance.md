@@ -19,3 +19,15 @@ After Patch found the first sheets too cartoonish beside the wildlife and ruins,
 - **oldgame:** none.
 
 `spread/contact.png` sets them beside a crop of the first sheet, `b-fieldstone.png`.
+
+## GPU style spread (`gpu/`)
+
+Patch asked for the spread to be redone on a GPU route, which tends to give a better style than GPT. It follows rusty-dagger's people-concept route (`authoring/tools/people/concept/front.py`):
+
+- the GPU lab's ComfyUI;
+- `krea2_turbo_fp8_scaled`, with clip `qwen3vl_4b_fp8_scaled` (type krea2) and the `qwen_image_vae`;
+- 1216x832, 8 steps, cfg 1, euler/simple.
+
+Six LoRA stacks (`gpu/styles.json`) wrap the same `gpu/subject.txt`, with two seeds each. Every `gpu/<style>-s<seed>.png` keeps the exact graph it was made with beside it, as `.graph.json`. No reference images are used.
+
+`gpu/contact.png` shows the better seed of each style; `gpu/all-seeds.png` shows all twelve.

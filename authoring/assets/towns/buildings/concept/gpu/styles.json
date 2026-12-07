@@ -1,0 +1,11 @@
+{
+ "note": "Each style is a prompt prefix and suffix around subject.txt and a LoRA stack on krea2_turbo_fp8_scaled (qwen3vl_4b_fp8_scaled clip type krea2, qwen_image_vae), 1216x832, 8 steps, cfg 1, euler/simple, the rusty-dagger people-concept graph.",
+ "styles": {
+  "plain":     {"prefix": "", "suffix": "A detailed fantasy role-playing game concept illustration, painted with natural colour and soft light.", "loras": []},
+  "newb":      {"prefix": "Painting style of Larry Elmore, Brom style, dark_fantasy_illustration.", "suffix": "Drawn and painted as a 1990s fantasy role-playing game illustration: confident dark-umber pen-and-ink contour lines, fine hatching only under the eaves and in deep shade, opaque matte gouache colour planes, warm daylight.", "loras": [["fantasy-illustration/brom-gothic-fantasy.safetensors", 0.35], ["fantasy-illustration/elmore-tabletop-cover.safetensors", 0.45], ["Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors", 0.45]]},
+  "rdgouache": {"prefix": "rd_gouache, dark_fantasy_illustration.", "suffix": "Painted in the warm tradition of 1980s and 1990s paperback fantasy cover art: dry-brush oil and opaque matte gouache, painterly tonal modelling, weathered wood and stone, soft dark-umber painted edges rather than ink outlines, vivid grounded local colour.", "loras": [["rusty-dagger-style-v1-krea2.safetensors", 0.6], ["Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors", 0.35]]},
+  "rutkowski": {"prefix": "Painting in the style of Greg Rutkowski.", "suffix": "A painterly fantasy landscape illustration with broad confident brush strokes, luminous warm sunlight and violet-blue shade, worn surfaces suggested by a few strokes.", "loras": [["greg_rutkowski_v5_krea2.bf16.safetensors", 0.5]]},
+  "elmore":    {"prefix": "Painting style of Larry Elmore.", "suffix": "A bright tabletop fantasy role-playing book illustration, clean opaque painted colour, crisp readable forms, natural sunlight.", "loras": [["fantasy-illustration/elmore-tabletop-cover.safetensors", 0.6]]},
+  "pixel":     {"prefix": "pixel art.", "suffix": "Detailed hand-placed pixel art of a 1990s PC role-playing game, crisp square pixels, limited earthy palette, clean dark outlines one pixel wide, soft daylight.", "loras": [["crpg-pixel/pixel_style_krea2.safetensors", 0.6]]}
+ }
+}
