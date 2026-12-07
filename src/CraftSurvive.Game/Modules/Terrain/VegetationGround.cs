@@ -65,11 +65,11 @@ internal sealed class VegetationGround(TerrainRecipe recipe)
     }
 
     /// <summary>
-    /// One column's ground: the drawn height (the top face), its top block and the map sample, with the
-    /// slope from its four neighbours, as <see cref="Fill"/> reads them on a metre lattice. Null outside the
-    /// world.
+    /// One column's ground: the drawn height (the top face), its top block, the map sample, and whether water stands
+    /// over it (a sea, river or lake bed, as the near ground's <c>TerrainColumn.Submerged</c> says), with the slope
+    /// from its four neighbours, as <see cref="Fill"/> reads them on a metre lattice. Null outside the world.
     /// </summary>
-    internal (double Height, BlockId Top, MapSample Geography)? At(long x, long z)
+    internal (double Height, BlockId Top, MapSample Geography, bool Underwater)? At(long x, long z)
     {
         if (Math.Abs(x) > recipe.Radius || Math.Abs(z) > recipe.Radius) return null;
         MapSample here = recipe.Geography(x, z);
@@ -79,7 +79,7 @@ internal sealed class VegetationGround(TerrainRecipe recipe)
             Math.Max(Math.Abs(surface - Round(recipe.ContinuousHeightAt(x - 1, z))), Math.Abs(surface - Round(recipe.ContinuousHeightAt(x + 1, z)))),
             Math.Max(Math.Abs(surface - Round(recipe.ContinuousHeightAt(x, z - 1))), Math.Abs(surface - Round(recipe.ContinuousHeightAt(x, z + 1)))));
         long waterTop = (long)Math.Ceiling(WaterRules.Surface(here)) - 1;
-        return (height + FarGround.GroundTopFace, Top(here, surface, waterTop, slope, x, z), here);
+        return (height + FarGround.GroundTopFace, Top(here, surface, waterTop, slope, x, z), here, surface <= waterTop);
     }
 
     private static long Round(double height) => (long)Math.Round(height, MidpointRounding.AwayFromZero);

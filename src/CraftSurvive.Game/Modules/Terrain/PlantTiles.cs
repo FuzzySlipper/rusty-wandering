@@ -346,9 +346,12 @@ internal sealed class PlantTiles : IDisposable
             (long)Math.Floor(tile.OriginZ + record.Position.Z)));
     }
 
-    /// <summary>Whether a plant may root in a column's top: meadow, forest floor or dry sand, never a town's yard.</summary>
-    private static bool Soil(TerrainRecipe recipe, BlockId top, long x, long z) =>
-        top is BlockId.Grass or BlockId.DryGrass or BlockId.Sand || (top == BlockId.Dirt && !recipe.InTownYard(x, z));
+    /// <summary>
+    /// Whether a plant may root in a column's top: meadow, forest floor or dry sand, never a town's yard nor a bed under
+    /// water (#11466), whose sand it would stand on to show through the water's surface, the far field's opaque water most.
+    /// </summary>
+    private static bool Soil(TerrainRecipe recipe, BlockId top, bool underwater, long x, long z) =>
+        !underwater && (top is BlockId.Grass or BlockId.DryGrass or BlockId.Sand || (top == BlockId.Dirt && !recipe.InTownYard(x, z)));
 
     /// <summary>A tile's cells, in the given cell size, covering the tile.</summary>
     private static (long First, long Last) Cells(double origin, double size, double cell) =>
@@ -371,9 +374,9 @@ internal sealed class PlantTiles : IDisposable
             for (long cellZ = firstZ; cellZ <= lastZ; cellZ++)
             {
                 long centreX = (cellX * CellMetres) + (CellMetres / 2), centreZ = (cellZ * CellMetres) + (CellMetres / 2);
-                if (ground.At(centreX, centreZ) is not var (_, centreTop, geography)) continue;
+                if (ground.At(centreX, centreZ) is not var (_, centreTop, geography, centreUnderwater)) continue;
                 bool snow = centreTop == BlockId.Snow;
-                if (!snow && !Soil(recipe, centreTop, centreX, centreZ)) continue;
+                if (!snow && !Soil(recipe, centreTop, centreUnderwater, centreX, centreZ)) continue;
                 double canopy = recipe.Forest.Canopy(centreX, centreZ, geography);
                 growing.Clear();
                 recipe.Forest.Plants(cellX, cellZ, canopy, geography, growing);
@@ -405,7 +408,7 @@ internal sealed class PlantTiles : IDisposable
         {
             double x = (cellX + Part(hash, Draw.X)) * cell, z = (cellZ + Part(hash, Draw.Z)) * cell;
             long column = (long)Math.Floor(x), row = (long)Math.Floor(z);
-            if (ground.At(column, row) is not var (height, top, _) || !(onSnow ? top == BlockId.Snow : Soil(recipe, top, column, row))) return;
+            if (ground.At(column, row) is not var (height, top, _, underwater) || !(onSnow ? top == BlockId.Snow : Soil(recipe, top, underwater, column, row))) return;
             float yaw = (float)(Part(hash, Draw.Yaw) * Math.Tau);
             if (lying.TryGetValue(key, out (double Half, bool Blocking) shape))
             {
@@ -423,7 +426,7 @@ internal sealed class PlantTiles : IDisposable
 
         /// <summary>Whether the ground at a point is within a tolerance of a height.</summary>
         private bool Level(double x, double z, double height, double tolerance) =>
-            ground.At((long)Math.Floor(x), (long)Math.Floor(z)) is var (other, _, _) && Math.Abs(other - height) <= tolerance;
+            ground.At((long)Math.Floor(x), (long)Math.Floor(z)) is var (other, _, _, _) && Math.Abs(other - height) <= tolerance;
 
         private static ulong CombinedHash(ulong placement, ulong hash) => TerrainRecipe.CoordinateHash(placement, (long)hash, (long)(hash >> 32));
     }
@@ -446,7 +449,7 @@ internal sealed class PlantTiles : IDisposable
                 double x = (cellX + Part(hash, Draw.X)) * FloorCellMetres, z = (cellZ + Part(hash, Draw.Z)) * FloorCellMetres;
                 if (x < tile.OriginX || z < tile.OriginZ || x >= tile.OriginX + size || z >= tile.OriginZ + size) continue;
                 long column = (long)Math.Floor(x), row = (long)Math.Floor(z);
-                if (ground.At(column, row) is not var (height, top, geography) || top != BlockId.Dirt || recipe.InTownYard(column, row)) continue;
+                if (ground.At(column, row) is not var (height, top, geography, _) || top != BlockId.Dirt || recipe.InTownYard(column, row)) continue;
                 // Forest floor only: a steep bank of bare earth in the open is not the canopy's.
                 if (recipe.Forest.Canopy(column, row, geography) < Forest.FloorFromCanopy) continue;
                 double pick = Part(hash, Draw.Variant);

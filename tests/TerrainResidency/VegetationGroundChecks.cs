@@ -14,6 +14,7 @@ internal static class VegetationGroundChecks
     private const int Side = 67;
     private const int TimedTilesPerSide = 8, TimedTiles = TimedTilesPerSide * TimedTilesPerSide;
     private const double CoarseStep = 4;
+    private const long UnderwaterStep = 97;
 
     internal static void Run()
     {
@@ -43,6 +44,21 @@ internal static class VegetationGroundChecks
         Check.That(compared > 0 && agree >= compared * 0.99,
             $"the sampler's top block must match the generated surface on a metre lattice: {agree}/{compared}");
         Check.That(grass > 0, "the sampled lattices must include grass");
+
+        // Whether water stands over a column (#11466: plants keep off beds under water) is the near ground's own rule, on
+        // dry land and under the sea, a river or a lake alike, on a coarse grid over the whole world.
+        int wet = 0, dry = 0, disagree = 0;
+        for (long z = -recipe.Radius; z <= recipe.Radius; z += UnderwaterStep)
+        for (long x = -recipe.Radius; x <= recipe.Radius; x += UnderwaterStep)
+        {
+            if (ground.At(x, z) is not var (_, _, _, underwater)) continue;
+            if (underwater != recipe.ColumnAt(x, z).Submerged) disagree++;
+            if (underwater) wet++;
+            else dry++;
+        }
+
+        Check.That(disagree == 0 && wet > 0 && dry > 0,
+            $"the sampler's underwater columns must be the near ground's submerged ones: {disagree} disagree of {wet} wet and {dry} dry");
 
         // Fresh tiles inside the world, marching away from the checked ones so no column repeats.
         double span = (Side - 3) * CoarseStep, start = -recipe.Radius + span;
