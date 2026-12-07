@@ -19,7 +19,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[3]
 FOLDER = ROOT / "content/game/textures/terrain-studies"
 SIZE = 16
-# The water's colour in sRGB bytes, as the map is read; the ice's in linear light, as IceLook.MatteColour is written.
+# The water's colour in sRGB bytes, as the map is read (FarShore.WaterSrgb, which the near water fades into, #11467); the
+# ice's in linear light, as IceLook.MatteColour is written.
 WATER_SRGB = (0x3B, 0x66, 0x83)
 ICE_LINEAR = (0.62, 0.72, 0.8)
 # A flat map has nothing to tile or project; these only keep the manifest's shape.

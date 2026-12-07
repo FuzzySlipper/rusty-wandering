@@ -69,6 +69,14 @@ const SWELL_AMPLITUDE: f32 = 0.15;
 const EDGE_FADE_METRES: f32 = 24.0;
 const LEAST_FETCH: f32 = 1.0;
 
+// Beyond the near water the far field draws water as a flat, matte layer of its ground (#11455). Over its last
+// FAR_LOOK_METRES the near water becomes that water (#11467): its colour (linear, FarShore.WaterSrgb), opaque, as rough
+// as the ground (TerrainGroundMaterials), flat and without foam, so the two meet as one water and not on a straight line.
+const FAR_LOOK_METRES: f32 = 32.0;
+const FAR_WATER_COLOR: vec3<f32> = vec3<f32>(0.0437, 0.1329, 0.227);
+const FAR_WATER_ROUGHNESS: f32 = 0.95;
+const UP: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
+
 fn significant_height(wind: f32, fetch: f32) -> f32 {
     if wind <= 0.0 || fetch < LEAST_FETCH { return 0.0; }
     let limited = HEIGHT_GROWTH * wind * sqrt(fetch / GRAVITY);
@@ -259,6 +267,13 @@ fn shade(surface: Surface) -> vec4<f32> {
 #endif
     water.base = vec4<f32>(mix(water.base.rgb, FOAM_COLOR, foam), max(water.base.a, foam));
     water.roughness = mix(water.roughness, FOAM_ROUGHNESS, foam);
+    // Into the far water's look toward the near water's outer edge (its bounds, as the waves fade by).
+    let bounds = material.parameters[3];
+    let edge = min(min(p.x - bounds.x, p.y - bounds.y), min(bounds.z - p.x, bounds.w - p.y));
+    let far = 1.0 - smoothstep(0.0, FAR_LOOK_METRES, edge);
+    water.base = vec4<f32>(mix(water.base.rgb, FAR_WATER_COLOR, far), mix(water.base.a, 1.0, far));
+    water.roughness = mix(water.roughness, FAR_WATER_ROUGHNESS, far);
+    water.normal = normalize(mix(water.normal, UP, far));
     return standard_shade(water);
 #endif
 #endif

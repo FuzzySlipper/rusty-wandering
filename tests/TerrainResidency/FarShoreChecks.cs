@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using CraftSurvive.Game.Modules.Terrain;
 
 namespace CraftSurvive.Game.Tests;
@@ -80,6 +82,8 @@ internal static class FarShoreChecks
         Check.That(FarShore.At((dx, dz) => dx == 0 && dz == 0 ? ice : dry, Cell) is { Water: > 0.5f, Ice: true }, "a frozen shore vertex weighs ice");
         Check.That(FarShore.At((dx, dz) => dx == 0 && dz == 0 ? dry : ice, Cell) is { Water: < 0.5f, Ice: true }, "a bank vertex beside ice weighs ice");
 
+        NearFadesIntoFar();
+
         // A traced river (#11387) draws below its ground: its line weighs over half, so its water runs on along the line, and the
         // banks a cell away none.
         FarShore.Point traced = new(4, 1, true, true, false), bank = new(6, 0, false, false, false);
@@ -87,6 +91,45 @@ internal static class FarShoreChecks
         float beside = FarShore.At((dx, dz) => dz == 1 ? traced : bank, Cell).Water;
         Check.That(line > Half && beside == 0f, $"a traced river's line weighs {line:F2} and the bank beside it {beside:F2}");
     }
+
+    /// <summary>
+    /// The near water fades into the far water's look over its last band (#11467): the shader's far colour is the far water's
+    /// (<see cref="FarShore.WaterSrgb"/>, in linear light), as the generator writes its map, and its roughness the ground's.
+    /// </summary>
+    private static void NearFadesIntoFar()
+    {
+        string? root = AppContext.BaseDirectory;
+        while (root is not null && !File.Exists(Path.Combine(root, ShaderPath))) root = Path.GetDirectoryName(root);
+        Check.That(root is not null, "the water shader is found");
+        if (root is null) return;
+        string wgsl = File.ReadAllText(Path.Combine(root, ShaderPath));
+        string generator = File.ReadAllText(Path.Combine(root, GeneratorPath));
+        string ground = File.ReadAllText(Path.Combine(root, GroundMaterialsPath));
+        static double[] Numbers(string text) =>
+            [.. text.Split(',').Select(v => v.Trim()).Select(v => v.StartsWith("0x", StringComparison.Ordinal)
+                ? int.Parse(v[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture) : double.Parse(v, CultureInfo.InvariantCulture))];
+        static double Linear(byte srgb) => srgb / 255d <= 0.04045 ? srgb / 255d / 12.92 : Math.Pow(((srgb / 255d) + 0.055) / 1.055, 2.4);
+
+        Match colour = Regex.Match(wgsl, @"const FAR_WATER_COLOR: vec3<f32> = vec3<f32>\(([^)]*)\);");
+        Match roughness = Regex.Match(wgsl, @"const FAR_WATER_ROUGHNESS: f32 = ([0-9.]+);");
+        Match written = Regex.Match(generator, @"WATER_SRGB = \(([^)]*)\)");
+        Match groundRoughness = Regex.Match(ground, @"const float Roughness = ([0-9.]+)f;");
+        (byte r, byte g, byte b) = FarShore.WaterSrgb;
+        double[] linear = [Linear(r), Linear(g), Linear(b)];
+        Check.That(colour.Success && Numbers(colour.Groups[1].Value).Zip(linear).All(pair => Math.Abs(pair.First - pair.Second) < ColourTolerance),
+            $"the near water fades into the far water's colour (shader {colour.Groups[1].Value}, far water {string.Join(", ", linear.Select(v => v.ToString("F4", CultureInfo.InvariantCulture)))})");
+        Check.That(written.Success && Numbers(written.Groups[1].Value).SequenceEqual([r, g, b]),
+            $"the far water's map is written in FarShore.WaterSrgb ({written.Groups[1].Value})");
+        Check.That(roughness.Success && groundRoughness.Success && roughness.Groups[1].Value == groundRoughness.Groups[1].Value,
+            $"the near water fades to the ground's roughness ({roughness.Groups[1].Value} against {groundRoughness.Groups[1].Value})");
+    }
+
+    private const string ShaderPath = "content/game/shaders/water-flow.wgsl";
+    private const string GeneratorPath = "authoring/tools/generators/make-far-water.py";
+    private const string GroundMaterialsPath = "src/CraftSurvive.Game/Modules/Terrain/TerrainGroundMaterials.cs";
+
+    /// <summary>How near the shader's linear colour must be to the far water's: its four decimals.</summary>
+    private const double ColourTolerance = 1e-4;
 
     /// <summary>
     /// The farthest, over every lattice edge and both diagonals, that the point where the interpolated share crosses a half

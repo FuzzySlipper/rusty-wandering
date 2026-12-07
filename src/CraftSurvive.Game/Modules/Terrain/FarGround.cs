@@ -201,6 +201,13 @@ internal static class FarShore
     internal const string WaterMap = "far-water", IceMap = "far-ice";
 
     /// <summary>
+    /// The far water's colour, in sRGB bytes as its map holds it (make-far-water.py writes the map from the same three).
+    /// The near water fades into it over its last band (<c>FAR_WATER_COLOR</c> in <c>content/game/shaders/water-flow.wgsl</c>,
+    /// #11467), so the two meet as one water; TerrainResidency holds the generator's and the shader's copies equal to it.
+    /// </summary>
+    internal static readonly (byte R, byte G, byte B) WaterSrgb = (0x3B, 0x66, 0x83);
+
+    /// <summary>
     /// How far from the waterline, in cells either way, a shore vertex's water share goes from a half to all or none: about
     /// one edge, so the shares change from water to land across the shore's triangles and the far field's contrast
     /// (<see cref="LayerContrast"/>) keeps the line some two metres wide, while a vertex within a cell of the line is
