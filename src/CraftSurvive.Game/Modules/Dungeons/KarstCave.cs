@@ -7006,6 +7006,7 @@ private static int MostBarrensPieces => Area(400);
         Mend(walker, legs, edits);
         Corridors(walker, legs, edits);
         Mend(walker, legs, edits);
+        HardenFootings(walker, legs, edits);
         Vector3[] walked = [.. legs.Where(l => l.Found).Select(l => walker.Find(l.From, l.To, edits: false)).OfType<CaveWalker.Way>()
             .SelectMany(w => w.Cells).Distinct().Select(c => new Vector3(c.X + 0.5f, c.Y + 0.5f, c.Z + 0.5f))];
         Vector3[]? route = legs.FirstOrDefault(l => l.Found && l.Route == "spring" && !l.Back) is WalkerLeg spring
@@ -7022,6 +7023,21 @@ private static int MostBarrensPieces => Area(400);
         return (p => edits.TryGetValue(((int)MathF.Floor(p.X), (int)MathF.Floor(p.Y), (int)MathF.Floor(p.Z)), out float v)
             ? (v > 0f ? MathF.Max(shape(p), v) : MathF.Min(shape(p), v))
             : shape(p), dug, edits.Count - dug, walked, route);
+    }
+
+    /// <summary>
+    /// Makes rock of every barely open cell a leg stands on (#11479): the walker counts a cell less than
+    /// <see cref="CaveWalker.OpenAtLeast"/> open over rock as a floor, but the collision's surface lies inside it, up to a cell
+    /// under the walker's floor, and the cave's water fills it, so a way the walker walked dry ran through a pool a body swims
+    /// in and cannot climb out of (ug:fine:10:1:7's box 0). Made rock, the collision floor is the walker's along every leg.
+    /// </summary>
+    private static void HardenFootings(CaveWalker walker, IReadOnlyList<WalkerLeg> legs, Dictionary<(int, int, int), float> edits)
+    {
+        List<(int X, int Y, int Z)> barely = [.. legs.Where(l => l.Found).Select(l => walker.Find(l.From, l.To, edits: false)).OfType<CaveWalker.Way>()
+            .SelectMany(w => w.Cells).Select(c => (X: c.X, Y: c.Y - 1, Z: c.Z)).Distinct()
+            .Where(f => walker.Solid(f.X, f.Y, f.Z) && !walker.Rock(f.X, f.Y, f.Z) && walker.CanEdit(f.X, f.Y, f.Z))];
+        walker.Floor(barely);
+        foreach ((int, int, int) cell in barely) edits[cell] = -WalkerEditMagnitude;
     }
 
     /// <summary>

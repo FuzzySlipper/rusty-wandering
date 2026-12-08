@@ -227,9 +227,14 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// edits made, since a floor laid for one cell could pinch the head of the next;
     /// version 97 keeps a trail from slipping diagonally past a river it may not cross (#11454 review): a step between two nodes
     /// where one is a big river away from a town's bridge, the sea or a lake and the other carries water is refused, where it had
-    /// crossed for nothing; a crossroads village may stand a cell further from its crossroads.
+    /// crossed for nothing; a crossroads village may stand a cell further from its crossroads;
+    /// version 98 keeps headroom over a step down (#11479): the cave walker steps down a cell only where the column ahead is
+    /// open over the lower stance's head, where its body crosses before it drops, as a step up already needed over its own head,
+    /// so the walker carve digs that cell or goes round, and no way steps down under a lip a body cannot pass; and the touch-up
+    /// makes rock of every barely open cell a leg stands on, which the walker counted as floor while the collision's surface
+    /// lay inside it and the cave's water filled it.
     /// </summary>
-    internal const uint CurrentVersion = 97;
+    internal const uint CurrentVersion = 98;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

@@ -422,10 +422,22 @@ internal sealed class CaveWalker
             foreach ((int dx, int dz) in steps)
             {
                 int nx = at.X + dx, nz = at.Z + dz;
-                // Walk on, a cell up (headroom over the body first) or a cell down.
+                // Walk on, a cell up (headroom over the body first) or a cell down (headroom over the body in the column ahead
+                // first: the body crosses at its own height before it steps down, so the cell over the lower stance's head is
+                // where its head passes, the step up's headroom the other way; #11479).
                 if (Make((nx, at.Y, nz), out float flat)) Try(at, (nx, at.Y, nz), WalkCost + flat, Move.Walk);
                 if (!Solid(at.X, at.Y + BodyCells, at.Z) && Make((nx, at.Y + 1, nz), out float up)) Try(at, (nx, at.Y + 1, nz), StepUpCost + up, Move.Walk);
-                if (Make((nx, at.Y - 1, nz), out float down)) Try(at, (nx, at.Y - 1, nz), StepDownCost + down, Move.Walk);
+                bool overhead = Solid(nx, at.Y + 1, nz);
+                if ((!overhead || (edits && Editable(nx, at.Y + 1, nz))) && Make((nx, at.Y - 1, nz), out float down))
+                {
+                    if (overhead)
+                    {
+                        dig.Add((nx, at.Y + 1, nz));
+                        down += DigCost;
+                    }
+
+                    Try(at, (nx, at.Y - 1, nz), StepDownCost + down, Move.Walk);
+                }
 
                 // Off an edge: falls to the first floor under it (one way; no edits).
                 if (!Solid(nx, at.Y, nz) && !Solid(nx, at.Y + 1, nz) && !Solid(nx, at.Y - 1, nz))
@@ -584,7 +596,7 @@ internal sealed class CaveWalker
                 int nx = at.X + dx, nz = at.Z + dz;
                 if (Standing(nx, at.Y, nz)) Add((nx, at.Y, nz));
                 if (!Solid(at.X, at.Y + BodyCells, at.Z) && Standing(nx, at.Y + 1, nz)) Add((nx, at.Y + 1, nz));
-                if (Standing(nx, at.Y - 1, nz)) Add((nx, at.Y - 1, nz));
+                if (!Solid(nx, at.Y + 1, nz) && Standing(nx, at.Y - 1, nz)) Add((nx, at.Y - 1, nz));
                 if (!Solid(nx, at.Y, nz) && !Solid(nx, at.Y + 1, nz) && !Solid(nx, at.Y - 1, nz))
                 {
                     for (int y = at.Y - 2; y > at.Y - MostDrop && y > 0; y--)
