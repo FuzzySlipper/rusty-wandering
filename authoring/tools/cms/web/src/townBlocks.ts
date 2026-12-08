@@ -59,6 +59,10 @@ export interface KitEntry {
   /** The room an interior block fills, and the places in it an interior leaves empty. */
   space?: KitBox | null;
   clear?: KitBox[] | null;
+  /** A building made from parameters (#11468): its design, its palette set and the settlement types it is built for. */
+  design?: string;
+  set?: string;
+  settlements?: string[];
 }
 
 /** An interior block (#11406): a trade's fittings, from the middle of a room's back wall (x across, z out from the wall). */
@@ -158,9 +162,31 @@ export function furnish(interior: TownInterior, building: KitEntry, at: [number,
   }));
 }
 
-/** The interior a block's building slot shows in the CMS: the first of its trade, by key, that fits its first kit building. */
-export function slotInterior(building: BlockBuilding, doc: Pick<TownBlocksDocument, 'kit' | 'interiors'>): TownInterior | undefined {
-  const fill = doc.kit[building.fill[0]];
+/** The kit building a slot shows: its fill in the palette set asked for, else its first fill. */
+export function slotFill(building: BlockBuilding, kit: Record<string, KitEntry>, set?: string): string | undefined {
+  return (set && building.fill.find(fill => kit[fill]?.set === set)) || building.fill[0];
+}
+
+/** The palette sets the kit's buildings are made in (#11468), by name. */
+export function paletteSets(kit: Record<string, KitEntry>): string[] {
+  return [...new Set(Object.values(kit).flatMap(entry => (entry.set ? [entry.set] : [])))].sort();
+}
+
+/** A slot's fills as their designs, each with the palette sets it is made in: "cottage in grey-slate, tarred-thatch". */
+export function fillDesigns(building: BlockBuilding, kit: Record<string, KitEntry>): string[] {
+  const designs = new Map<string, string[]>();
+  for (const fill of building.fill) {
+    const entry = kit[fill];
+    const design = entry?.design ?? fill;
+    if (!designs.has(design)) designs.set(design, []);
+    if (entry?.set) designs.get(design)!.push(entry.set);
+  }
+  return [...designs.entries()].map(([design, sets]) => (sets.length ? `${design} in ${sets.join(', ')}` : design));
+}
+
+/** The interior a block's building slot shows in the CMS: the first of its trade, by key, that fits the kit building it shows. */
+export function slotInterior(building: BlockBuilding, doc: Pick<TownBlocksDocument, 'kit' | 'interiors'>, set?: string): TownInterior | undefined {
+  const fill = doc.kit[slotFill(building, doc.kit, set) ?? ''];
   if (!building.service || !fill?.space) return undefined;
   return [...doc.interiors].sort((a, b) => a.key.localeCompare(b.key)).find(interior => interior.trade === building.service && fits(interior, fill));
 }

@@ -7,6 +7,7 @@ import {
   TILE_METRES,
   doorTile,
   furnish,
+  slotFill,
   slotInterior,
   type BlockLayer,
   type KitBox,
@@ -34,7 +35,8 @@ export type MeshSource = (url: string) => Promise<THREE.Object3D>;
 export interface BlockContents {
   layers: Record<BlockLayer, THREE.Group>;
   /** Shows a block: its overlays at once, its kit meshes once they load, unless another block was shown meanwhile. */
-  show: (block: TownBlock) => Promise<void>;
+  /** Shows a block, each slot filled by its building in the palette set named, else its first fill (#11468). */
+  show: (block: TownBlock, set?: string) => Promise<void>;
   /** Shows an interior (#11406) standing in a building at the origin: its room and the places it keeps clear outlined. */
   showInterior: (interior: TownInterior, building: string) => Promise<void>;
   clear: () => void;
@@ -86,7 +88,7 @@ export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSou
     return root;
   };
 
-  const show = async (block: TownBlock) => {
+  const show = async (block: TownBlock, set?: string) => {
     const mine = ++generation;
     clear();
     const [wide, deep] = block.size ?? [1, 1];
@@ -156,7 +158,7 @@ export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSou
       loop.position.set(building.at[0], 0, building.at[1]);
       loop.rotation.y = turn(building.yaw);
       layers.slots.add(loop);
-      const fill = kit[building.fill[0]];
+      const fill = kit[slotFill(building, kit, set) ?? ''];
       if (fill?.entrance) {
         const [x, z] = doorTile(building, fill.entrance);
         const post = owned(new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 1.6), new THREE.MeshBasicMaterial({ color: SLOT_COLOUR })));
@@ -188,11 +190,11 @@ export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSou
 
     // A building with a room shows the first interior of its trade that fits it, as a town's second draw would (#11406).
     const furnished: Placement[] = (block.buildings ?? []).flatMap(building => {
-      const interior = slotInterior(building, { kit, interiors });
-      return interior ? furnish(interior, kit[building.fill[0]], building.at, building.yaw) : [];
+      const interior = slotInterior(building, { kit, interiors }, set);
+      return interior ? furnish(interior, kit[slotFill(building, kit, set)!], building.at, building.yaw) : [];
     });
     const roots = await Promise.all([
-      ...(block.buildings ?? []).filter(building => building.fill.length).map(building => load(building.fill[0], building.at, building.yaw)),
+      ...(block.buildings ?? []).filter(building => building.fill.length).map(building => load(slotFill(building, kit, set)!, building.at, building.yaw)),
       ...(block.pieces ?? []).map(piece => load(piece.piece, piece.at, piece.yaw)),
       ...furnished.map(placed => load(placed.piece, placed.at, placed.yaw, placed.y)),
     ]);

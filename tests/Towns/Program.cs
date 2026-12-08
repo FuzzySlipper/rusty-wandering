@@ -53,8 +53,10 @@ Check.Section("town content is complete and every reference resolves", () =>
     foreach ((string palette, IReadOnlyDictionary<string, Color> tints) in towns.Palettes)
         foreach (string material in tints.Keys)
             Check.That(towns.Kit.Values.Any(piece => piece.Materials.Contains(material)), $"palette {palette} tints a material the kit uses ({material})");
-    Check.That(towns.Kit.Values.Where(piece => piece.Kind == "building" && !piece.Counter).All(piece => piece.Entrance is not null && piece.Sign is not null),
-        "every building with a door has an entrance and a hanging sign");
+    Check.That(towns.Kit.Values.Where(piece => piece.Kind == "building").All(piece => piece.Entrance is not null && piece.Keeper is not null),
+        "every building has an entrance and a place for its keeper");
+    Check.That(towns.Kit.Values.Where(piece => piece.Kind == "building" && piece.Key.StartsWith("inn-", StringComparison.Ordinal)).All(piece => piece.Sign is not null && piece.Space is not null),
+        "every inn hangs a sign and has a room");
     Check.That(towns.Kit.Values.Where(piece => piece.Counter).All(piece => piece.Entrance is not null && piece.Keeper is not null && piece.Space is not null),
         "every market stall has a counter to stand at, a keeper behind it and a room for its interior (#11406)");
     Check.Equal(towns.Kit.Count + towns.Kit.Values.Count(piece => piece.Sign is not null), files.Keys.Count(file => file.EndsWith(".glb", StringComparison.Ordinal)),
@@ -286,6 +288,22 @@ Check.Section("the hand-laid port plan keeps the rules and is cut to the grid it
     }
 });
 
+Check.Section("the town's buildings are built from parameters, each for the settlement types its palette set suits (#11468)", () =>
+{
+    KitPiece[] generated = [.. towns.Kit.Values.Where(piece => piece.Kind == "building")];
+    Check.That(generated.All(piece => piece.Settlements is { Length: > 0 }), "every building names the settlement types it is built for");
+    foreach (string design in new[] { "cottage", "town-house", "inn", "shop", "booth" })
+        Check.That(generated.Count(piece => piece.Key.StartsWith(design + "-", StringComparison.Ordinal)) >= 2, $"the {design} is built in at least two palette sets");
+    Check.That(generated.Count(piece => piece.Counter && piece.Key.StartsWith("shop-", StringComparison.Ordinal)) >= 2, "a house with a counter bay is a shop, in two sets or more");
+    // A town of each planned type draws every slot from buildings built for it, never the fallback to every fill.
+    foreach (SettlementKind kind in new[] { SettlementKind.Port, SettlementKind.Town })
+        foreach (TownBlock block in towns.Blocks.Values)
+            foreach (BlockBuilding slot in block.Buildings)
+                Check.That(slot.Fill.Any(fill => towns.Kit[fill].Suits(kind)), $"{block.Key}/{slot.Slot}: some fill is built for a {kind}");
+    Check.That(!towns.Kit.Values.Where(piece => piece.Key.StartsWith("town-house-", StringComparison.Ordinal)).Any(piece => piece.Suits(SettlementKind.Village) || piece.Suits(SettlementKind.Hamlet)),
+        "no town house stands in a village or a hamlet");
+});
+
 Check.Section("every town block passes the block validator (#11401)", () =>
 {
     Check.That(towns.Blocks.Count >= 7, "the first blocks, cut from the port and landing layouts, are read");
@@ -308,7 +326,7 @@ Check.Section("interior blocks pass their validator and stand clear in every bui
     foreach (string trade in new[] { "provisioner", "butcher", "goods", "inn" })
         Check.That(towns.Interiors.Values.Any(interior => interior.Trade == trade), $"a {trade} interior is authored");
     KitPiece[] rooms = [.. towns.Kit.Values.Where(piece => piece.Space is not null)];
-    Check.That(rooms.Count(piece => piece.Counter) >= 3 && rooms.Any(piece => piece.Key == "inn"), "three market stalls and the inn have rooms");
+    Check.That(rooms.Count(piece => piece.Counter) >= 3 && rooms.Any(piece => piece.Kind == "building" && piece.Key.StartsWith("inn-", StringComparison.Ordinal)), "the counter shops and the inns have rooms");
     foreach (TownInterior interior in towns.Interiors.Values)
     {
         IReadOnlyList<string> problems = interior.Problems(towns.Kit, [.. towns.Services.Keys]);
@@ -341,8 +359,10 @@ Check.Section("interior blocks pass their validator and stand clear in every bui
     string[] said = [.. broken.Problems(towns.Kit, [.. towns.Services.Keys])];
     Check.That(said.Any(problem => problem.Contains("leaves its", StringComparison.Ordinal)), "an interior piece out past its room is named");
     Check.That(said.Any(problem => problem.Contains("overlap", StringComparison.Ordinal)), "interior pieces that overlap are named");
-    TownInterior forward = pantry with { Space = pantry.Space with { Z = 4 }, Pieces = [new InteriorPiece("crates", new(0, 3.5f), 0)] };
-    Check.That(forward.ProblemsIn(towns.Kit["stall-timber"], towns.Kit).Any(problem => problem.Contains("keeps clear", StringComparison.Ordinal)),
+    KitPiece booth = towns.Kit["booth-grey-slate"];
+    float keeperDepth = booth.Keeper!.Value.Z - booth.Space!.Value.Min.Z;
+    TownInterior forward = pantry with { Space = pantry.Space with { Z = 4 }, Pieces = [new InteriorPiece("crates", new(0, keeperDepth), 0)] };
+    Check.That(forward.ProblemsIn(booth, towns.Kit).Any(problem => problem.Contains("keeps clear", StringComparison.Ordinal)),
         "an interior piece standing in the keeper's place behind the counter is named");
     Dictionary<string, TownInterior> noButcher = towns.Interiors.Where(entry => entry.Value.Trade != "butcher").ToDictionary();
     Check.That(towns.Blocks["market-square"].Problems(towns.Kit, [.. towns.Services.Keys], noButcher).Any(problem => problem.Contains("no butcher interior fits", StringComparison.Ordinal)),
@@ -687,7 +707,7 @@ host.Call(engine =>
             Check.Equal(port.Pieces.Count(piece => piece.Service is not null), presence.Services.Count, "every service can be talked to: the inn, the provisioner and the market's stalls");
             AppearanceFact[] facts = presence.Facts;
             Check.That(facts.Select(fact => fact.ObjectId).Distinct().Count() == facts.Length, "each drawn piece has its own id");
-            Check.That(facts.Length >= port.Pieces.Count + 2, "the plan's pieces and the services' signs are drawn");
+            Check.That(facts.Length >= port.Pieces.Count + port.Pieces.Count(piece => towns.Kit[piece.Piece].Sign is not null), "the plan's pieces and the services' signs are drawn");
             engine.Graphics.PublishSnapshot(facts);
             presence.Advance(.5);
             Check.That(!presence.Facts.SequenceEqual(facts), "the hanging signs swing");

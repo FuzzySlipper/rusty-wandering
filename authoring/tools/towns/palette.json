@@ -1,0 +1,86 @@
+{
+ "about": "The town buildings' central palette (#11468): Patch's named colours (den-wiki wiki/wandering-years/towns-and-explorers, Buildings). Each named finish is a material: a shared texture multiplied by its sRGB tint, baked into the kit by generate.py (a change here rebuilds the kit offline; nothing is tinted at run time). A set is one building's choice of finish for each slot, with the settlement types it suits.",
+ "finishes": {
+  "paint": {
+   "slate-blue": {"texture": "planks", "tint": "#7d93a6", "roughness": 0.8},
+   "spanish-brown": {"texture": "planks", "tint": "#8f5537", "roughness": 0.8},
+   "pearl-grey": {"texture": "planks", "tint": "#d8d4c8", "roughness": 0.8},
+   "unpainted": {"texture": "planks", "tint": "#b8a78e", "roughness": 0.9}
+  },
+  "wall": {
+   "pale-grey-limewash": {"texture": "limewash", "tint": "#e2e1db", "roughness": 0.95, "tile_metres": 3},
+   "yellow-ochre-limewash": {"texture": "limewash", "tint": "#ecc477", "roughness": 0.95, "tile_metres": 3},
+   "bare-fieldstone": {"texture": "fieldstone", "tint": "#ffffff", "roughness": 0.95, "tile_metres": 2.4},
+   "buff-dressed": {"texture": "masonry", "tint": "#f6e6c6", "roughness": 0.9, "tile_metres": 2.7}
+  },
+  "roof": {
+   "silver-shakes": {"texture": "shakes", "tint": "#c2c0b6", "roughness": 0.9, "tile_metres": 2.4},
+   "honey-shakes": {"texture": "shakes", "tint": "#e2b06c", "roughness": 0.85, "tile_metres": 2.4},
+   "moss-shakes": {"texture": "shakes", "tint": "#8f9a6c", "roughness": 0.95, "tile_metres": 2.4},
+   "slate": {"texture": "slate", "tint": "#ffffff", "roughness": 0.8, "tile_metres": 3},
+   "terracotta": {"texture": "tile", "tint": "#ffffff", "roughness": 0.8, "tile_metres": 2.6},
+   "thatch": {"texture": "thatch", "tint": "#e6cf96", "roughness": 0.98, "tile_metres": 2.6, "thick": true}
+  },
+  "planks": {
+   "unpainted": {"texture": "planks", "tint": "#b8a78e", "roughness": 0.9},
+   "oiled": {"texture": "planks", "tint": "#a8774d", "roughness": 0.75},
+   "red-ochre": {"texture": "planks", "tint": "#b85a3c", "roughness": 0.85},
+   "whitewashed": {"texture": "planks", "tint": "#ebe7dd", "roughness": 0.9},
+   "yellow-ochre": {"texture": "planks", "tint": "#dcab4e", "roughness": 0.85},
+   "tarred": {"texture": "planks", "tint": "#5a4b3e", "roughness": 0.7}
+  },
+  "trim": {
+   "oak": {"texture": "oak", "tint": "#ffffff", "roughness": 0.85, "tile_metres": 2},
+   "dark-oak": {"texture": "oak", "tint": "#9c8a78", "roughness": 0.85, "tile_metres": 2}
+  }
+ },
+ "textures": {
+  "limewash": "content/game/towns/kit/textures/limewash.png",
+  "fieldstone": "content/game/towns/kit/textures/fieldstone.png",
+  "masonry": "content/game/towns/kit/textures/masonry.png",
+  "shakes": "content/game/towns/kit/textures/shakes.png",
+  "slate": "content/game/towns/kit/textures/slate.png",
+  "tile": "content/game/towns/kit/textures/tile.png",
+  "thatch": "content/game/towns/kit/textures/thatch.png",
+  "planks": "content/game/towns/kit/textures/planks.png",
+  "oak": "content/game/towns/kit/textures/oak.png"
+ },
+ "sets": {
+  "ochre-terracotta": {
+   "about": "A port or river-town front: buff dressed stone below, yellow-ochre lime-wash above, slate-blue paint under terracotta.",
+   "settlements": ["Port", "Town"],
+   "lower": "wall/buff-dressed", "upper": "wall/yellow-ochre-limewash", "paint": "paint/slate-blue", "roof": "roof/terracotta",
+   "planks": "planks/yellow-ochre", "trim": "trim/dark-oak"
+  },
+  "grey-slate": {
+   "about": "A sober town front: buff dressed stone below, pale grey lime-wash above, Spanish-brown paint under slate.",
+   "settlements": ["Port", "Town"],
+   "lower": "wall/buff-dressed", "upper": "wall/pale-grey-limewash", "paint": "paint/spanish-brown", "roof": "roof/slate",
+   "planks": "planks/red-ochre", "trim": "trim/dark-oak"
+  },
+  "limewash-shakes": {
+   "about": "The concept target's town house: lime-washed fieldstone with pearl-grey paint under silver shakes.",
+   "settlements": ["Town"],
+   "lower": "wall/pale-grey-limewash", "upper": "wall/pale-grey-limewash", "paint": "paint/pearl-grey", "roof": "roof/silver-shakes",
+   "planks": "planks/oiled", "trim": "trim/oak"
+  },
+  "fieldstone-shakes": {
+   "about": "Natural materials, unpainted: bare fieldstone and weathered planks under honey shakes.",
+   "settlements": ["Town", "Village", "Hamlet"],
+   "lower": "wall/bare-fieldstone", "upper": "planks/unpainted", "paint": "paint/unpainted", "roof": "roof/honey-shakes",
+   "planks": "planks/unpainted", "trim": "trim/oak"
+  },
+  "tarred-thatch": {
+   "about": "The oldest and plainest: tarred planks on a fieldstone sill under straw thatch.",
+   "settlements": ["Village", "Hamlet"],
+   "lower": "wall/bare-fieldstone", "upper": "planks/tarred", "paint": "paint/unpainted", "roof": "roof/thatch",
+   "planks": "planks/tarred", "trim": "trim/dark-oak"
+  },
+  "red-ochre-post": {
+   "about": "A trading post's loud plain build: red-ochre planks, slate-blue paint, moss-stained shakes.",
+   "settlements": ["TradingPost"],
+   "lower": "wall/bare-fieldstone", "upper": "planks/red-ochre", "paint": "paint/slate-blue", "roof": "roof/moss-shakes",
+   "planks": "planks/red-ochre", "trim": "trim/dark-oak"
+  }
+ }
+}

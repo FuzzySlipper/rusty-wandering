@@ -1,0 +1,3 @@
+Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.
+
+Subject: Old terracotta clay barrel roof tiles in overlapping rows, curved half-round tiles in vertical runs with horizontal courses, warm red-orange fired clay with sun-faded lighter patches, about eight courses across the image height.

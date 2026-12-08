@@ -13,6 +13,8 @@ import {
   doorTile,
   fits,
   footprintCorners,
+  fillDesigns,
+  paletteSets,
   slotInterior,
   type BlockLayer,
   type TownBlock,
@@ -165,7 +167,7 @@ function BlockDetail({ block, doc }: { block: TownBlock; doc: TownBlocksDocument
               {buildings.map(building => (
                 <li key={building.slot}>
                   <b>{building.slot}</b> ({building.type}{building.service ? `, ${building.service}` : ''}): {building.footprint.join(' x ')} m at {building.at.join(', ')}, yaw{' '}
-                  {building.yaw ?? 0}; filled by {building.fill.join(' or ') || 'nothing'}
+                  {building.yaw ?? 0}; filled by {fillDesigns(building, doc.kit).join('; or ') || 'nothing'}
                   {slotInterior(building, doc) ? (
                     <>
                       , shown with <a href={townBlocksUrl(INTERIOR + slotInterior(building, doc)!.key)}>{slotInterior(building, doc)!.key}</a>
@@ -254,14 +256,16 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
   const [layers, setLayers] = useState(ALL_LAYERS);
   const [failure, setFailure] = useState<string | null>(null);
   const [building, setBuilding] = useState<string | null>(null);
+  const sets = paletteSets(doc.kit);
+  const [set, setSet] = useState<string>('');
   const hosts = interior ? Object.entries(doc.kit).filter(([, entry]) => fits(interior, entry)).map(([key]) => key) : [];
   const host = building && hosts.includes(building) ? building : hosts[0];
-  const showing = { block, interior, host };
+  const showing = { block, interior, host, set };
   const current = useRef(showing);
   current.current = showing;
   const shown = (scene: TownBlockSceneHandle) => {
-    const { block: b, interior: i, host: h } = current.current;
-    return b ? scene.show(b) : i && h ? scene.showInterior(i, h) : Promise.resolve();
+    const { block: b, interior: i, host: h, set: s } = current.current;
+    return b ? scene.show(b, s || undefined) : i && h ? scene.showInterior(i, h) : Promise.resolve();
   };
 
   useEffect(() => {
@@ -284,7 +288,7 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
   useEffect(() => {
     setFailure(null);
     if (handle.current) shown(handle.current).catch(err => setFailure(String(err)));
-  }, [block?.key, interior?.key, host]);
+  }, [block?.key, interior?.key, host, set]);
 
   useEffect(() => handle.current?.setLayers(layers), [layers]);
 
@@ -299,6 +303,17 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
           </label>
         ))}
       </div>
+      {block && sets.length ? (
+        <div class="cave-3d-controls">
+          <span class="muted">Buildings (#11468):</span>
+          {['', ...sets].map(name => (
+            <label key={name || 'first'} class="toggle">
+              <input type="radio" name="palette-set" checked={name === set} onChange={() => setSet(name)} />
+              {name || 'first fill'}
+            </label>
+          ))}
+        </div>
+      ) : null}
       {interior ? (
         <div class="cave-3d-controls">
           {hosts.map(key => (

@@ -34,9 +34,10 @@
    "yaw": 0,
    "footprint": [6.5, 5],
    "fill": [
-    "stall-timber",
-    "stall-stone",
-    "stall-lean"
+    "booth-ochre-terracotta",
+    "booth-grey-slate",
+    "booth-limewash-shakes",
+    "booth-fieldstone-shakes"
    ],
    "service": "butcher"
   },
@@ -47,9 +48,10 @@
    "yaw": 0,
    "footprint": [6.5, 5],
    "fill": [
-    "stall-timber",
-    "stall-stone",
-    "stall-lean"
+    "booth-ochre-terracotta",
+    "booth-grey-slate",
+    "booth-limewash-shakes",
+    "booth-fieldstone-shakes"
    ],
    "service": "goods"
   }

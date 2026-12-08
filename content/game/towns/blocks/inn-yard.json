@@ -34,7 +34,12 @@
    "yaw": 0,
    "footprint": [11, 9.5],
    "fill": [
-    "inn"
+    "inn-ochre-terracotta",
+    "inn-grey-slate",
+    "inn-limewash-shakes",
+    "inn-fieldstone-shakes",
+    "inn-tarred-thatch",
+    "inn-red-ochre-post"
    ],
    "service": "inn"
   }

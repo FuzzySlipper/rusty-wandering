@@ -49,6 +49,54 @@
         "authoring/tools/towns/materials/painted-timber.png",
         "authoring/assets/towns/source/inn-concept.png"
       ]
+    },
+    {
+      "file": "content/game/towns/kit/textures/limewash.png",
+      "generator": "Z-Image (z_image_bf16, 30 steps, cfg 4) via asset-pipeline tools/materials/tileable_gen.py on den-m5 ComfyUI, ComfyUI-Universal-Seamless-Tiles; #11468",
+      "created": "2026-12-07",
+      "source": "authoring/assets/towns/buildings/textures/limewash-1.png (graph authoring/assets/towns/buildings/textures/limewash-1.json)",
+      "prompt": "Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.\n\nSubject: Old lime-wash over rough hand-laid render on a cottage wall: near-white, very light neutral grey, broad soft cloudy mottling, faint wide brush strokes, a few slightly darker thin patches where the wash is worn. Very low contrast, almost uniform, no stones showing, no cracks, no stains.",
+      "reference_images": []
+    },
+    {
+      "file": "content/game/towns/kit/textures/fieldstone.png",
+      "generator": "Z-Image (z_image_bf16, 30 steps, cfg 4) via asset-pipeline tools/materials/tileable_gen.py on gpu-lab RTX 5090 ComfyUI, tiled afterwards by textures.py; #11468",
+      "created": "2026-12-07",
+      "source": "authoring/assets/towns/buildings/textures/fieldstone-2.png (graph authoring/assets/towns/buildings/textures/fieldstone-2.json)",
+      "prompt": "Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.\n\nSubject: Dry fieldstone wall: rounded and irregular rough grey and brown-grey field stones of mixed sizes, fitted together with dark narrow joints and a little earthy mortar, lichen-free, quiet natural colour, stones about a hand to a forearm across.",
+      "reference_images": []
+    },
+    {
+      "file": "content/game/towns/kit/textures/shakes.png",
+      "generator": "Z-Image (z_image_bf16, 30 steps, cfg 4) via asset-pipeline tools/materials/tileable_gen.py on gpu-lab RTX 5090 ComfyUI, tiled afterwards by textures.py; #11468",
+      "created": "2026-12-07",
+      "source": "authoring/assets/towns/buildings/textures/shakes-1.png (graph authoring/assets/towns/buildings/textures/shakes-1.json)",
+      "prompt": "Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.\n\nSubject: Hand-split wooden roof shakes laid in overlapping staggered horizontal courses, each shake a long split board with a ragged lower edge, weathered pale grey-brown wood with long vertical grain, about eight courses across the image height, slight shadow under each course edge only.",
+      "reference_images": []
+    },
+    {
+      "file": "content/game/towns/kit/textures/tile.png",
+      "generator": "Z-Image (z_image_bf16, 30 steps, cfg 4) via asset-pipeline tools/materials/tileable_gen.py on gpu-lab RTX 5090 ComfyUI, tiled afterwards by textures.py; #11468",
+      "created": "2026-12-07",
+      "source": "authoring/assets/towns/buildings/textures/tile-2.png (graph authoring/assets/towns/buildings/textures/tile-2.json)",
+      "prompt": "Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.\n\nSubject: Old terracotta clay barrel roof tiles in overlapping rows, curved half-round tiles in vertical runs with horizontal courses, warm red-orange fired clay with sun-faded lighter patches, about eight courses across the image height.",
+      "reference_images": []
+    },
+    {
+      "file": "content/game/towns/kit/textures/thatch.png",
+      "generator": "Z-Image (z_image_bf16, 30 steps, cfg 4) via asset-pipeline tools/materials/tileable_gen.py on gpu-lab RTX 5090 ComfyUI, tiled afterwards by textures.py; #11468",
+      "created": "2026-12-07",
+      "source": "authoring/assets/towns/buildings/textures/thatch-1.png (graph authoring/assets/towns/buildings/textures/thatch-1.json)",
+      "prompt": "Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.\n\nSubject: Thick straw thatch roof surface: combed bundles of long straw and reed laid running from top to bottom, weathered pale golden-grey straw, soft irregular bundle ends showing, no ridge, no holes.",
+      "reference_images": []
+    },
+    {
+      "file": "content/game/towns/kit/textures/planks.png",
+      "generator": "Z-Image (z_image_bf16, 30 steps, cfg 4) via asset-pipeline tools/materials/tileable_gen.py on gpu-lab RTX 5090 ComfyUI, tiled afterwards by textures.py; #11468",
+      "created": "2026-12-07",
+      "source": "authoring/assets/towns/buildings/textures/planks-1.png (graph authoring/assets/towns/buildings/textures/planks-1.json)",
+      "prompt": "Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.\n\nSubject: Rough sawn wooden wall boards standing vertically side by side, each board about one eighth of the image wide, narrow dark gaps between boards, light neutral grey weathered wood with long vertical grain and a few small knots, no nails, no horizontal joints.",
+      "reference_images": []
     }
   ],
   "note": "Runtime material textures are the 1024 px downscales in content/game/towns/kit/textures, written by authoring/tools/towns/export_kit.py. The 1254 px generated sources, the superseded dark painted-timber edit source and the offline previews remain in git history at codex/town 81e945f."

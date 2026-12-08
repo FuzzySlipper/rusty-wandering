@@ -152,16 +152,16 @@ internal static class TownPlanner
         TownGrid grid = settlement.Ground.Grid;
         ulong identity = Hash(settlement.Key);
         if (content.HandLaid.FirstOrDefault(plan => plan.For.Contains(settlement.Kind)) is HandLaidPlan laid
-            && Cut(laid, grid, content, identity) is TownPlan cut && Problems(cut, content).Count == 0)
+            && Cut(laid, grid, content, identity, settlement.Kind) is TownPlan cut && Problems(cut, content).Count == 0)
             return cut;
         // The side the traveller comes in from is drawn; where the library lays nothing from there, the other side is tried.
         BlockSide arrival = Draw(identity, "arrival") % 2 == 0 ? BlockSide.North : BlockSide.South;
-        return Search(grid.Columns, grid.Rows, arrival, identity, content)
-            ?? Search(grid.Columns, grid.Rows, arrival == BlockSide.North ? BlockSide.South : BlockSide.North, identity, content);
+        return Search(grid.Columns, grid.Rows, arrival, identity, content, settlement.Kind)
+            ?? Search(grid.Columns, grid.Rows, arrival == BlockSide.North ? BlockSide.South : BlockSide.North, identity, content, settlement.Kind);
     }
 
     /// <summary>A hand-laid plan cut to the grid its town's ground kept (a steep site drops its landward column or a side row).</summary>
-    private static TownPlan? Cut(HandLaidPlan laid, TownGrid grid, TownContent content, ulong identity)
+    private static TownPlan? Cut(HandLaidPlan laid, TownGrid grid, TownContent content, ulong identity, SettlementKind kind)
     {
         int skip = laid.Columns - grid.Columns;
         int first = (int)Math.Round((grid.AcrossMin + (laid.Rows * TownGround.BlockMetres / 2)) / TownGround.BlockMetres);
@@ -172,14 +172,15 @@ internal static class TownPlanner
                 cells[(column * grid.Rows) + row] = laid.Cells[row + first, column + skip];
         if (cells.Any(cell => !content.Variants.ContainsKey(cell.Variant))) return null;
         TownPlan plan = new(laid.Key, grid.Columns, grid.Rows, cells, laid.Arrival, 0, new Dictionary<(int, int, string), string>());
-        return Finish(plan, content, identity);
+        return Finish(plan, content, identity, kind);
     }
 
     /// <summary>
     /// The plan with its arrival column (the market's, else the inn's) and each slot's kit building drawn; then, for a slot that keeps
     /// a service in a building with a room, an interior of that trade drawn from those that fit the room (#11406), the shop's two draws.
+    /// A slot's building is drawn from the fills built for the town's settlement type (#11468), or from all of them where none is.
     /// </summary>
-    private static TownPlan? Finish(TownPlan plan, TownContent content, ulong identity)
+    private static TownPlan? Finish(TownPlan plan, TownContent content, ulong identity, SettlementKind kind)
     {
         int? column = Arriving(plan, content, Market) ?? Arriving(plan, content, "inn");
         if (column is null) return null;
@@ -187,7 +188,8 @@ internal static class TownPlanner
         foreach ((int c, int r, PlanCell cell) in plan.All())
             foreach (BlockBuilding building in content.Variants[cell.Variant].Buildings)
             {
-                string fill = building.Fill[(int)(Draw(identity, $"fill/{c}/{r}/{building.Slot}") % (ulong)building.Fill.Length)];
+                string[] suited = Suited(building, content, kind);
+                string fill = suited[(int)(Draw(identity, $"fill/{c}/{r}/{building.Slot}") % (ulong)suited.Length)];
                 fills[(c, r, building.Slot)] = fill;
                 if (building.Service is not string trade || content.Kit[fill].Space is null) continue;
                 TownInterior[] fitting = [.. content.Interiors.Values.Where(interior => interior.Trade == trade && interior.Fits(content.Kit[fill]))
@@ -300,13 +302,20 @@ internal static class TownPlanner
         return problems;
     }
 
+    /// <summary>The fills of a building slot built for a settlement type (#11468): those that name it, else every fill.</summary>
+    internal static string[] Suited(BlockBuilding building, TownContent content, SettlementKind kind)
+    {
+        string[] suited = [.. building.Fill.Where(fill => content.Kit[fill].Suits(kind))];
+        return suited.Length > 0 ? suited : building.Fill;
+    }
+
     private static bool OnArrivalSide(TownPlan plan, int row) => plan.Behind(row) <= (plan.Rows - 1) / 2;
 
     /// <summary>
     /// A plan laid by the role rules: a depth-first search over the cells, the waterfront first, then the land from the arrival
     /// side back, each cell trying the library's blocks in an order drawn from the town's key.
     /// </summary>
-    private static TownPlan? Search(int columns, int rows, BlockSide arrival, ulong identity, TownContent content)
+    private static TownPlan? Search(int columns, int rows, BlockSide arrival, ulong identity, TownContent content, SettlementKind kind)
     {
         TownPlan shape = new("rules", columns, rows, new PlanCell[columns * rows], arrival, 0, new Dictionary<(int, int, string), string>());
         (int Column, int Row)[] order = [.. Enumerable.Range(0, rows).Select(row => (columns - 1, row)),
@@ -326,7 +335,7 @@ internal static class TownPlanner
             if (index == order.Length)
             {
                 TownPlan plan = shape with { Cells = [.. chosen.Select(block => Cell(block!.Key))] };
-                if (Finish(plan, content, identity) is TownPlan finished && Problems(finished, content).Count == 0 && RoleProblems(finished, content).Count == 0)
+                if (Finish(plan, content, identity, kind) is TownPlan finished && Problems(finished, content).Count == 0 && RoleProblems(finished, content).Count == 0)
                     found = finished;
                 return;
             }

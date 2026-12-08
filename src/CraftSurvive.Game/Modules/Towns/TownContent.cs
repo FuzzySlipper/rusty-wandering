@@ -16,10 +16,14 @@ internal sealed record KitSign(string Mesh, string[] Materials, Vector3 Pivot, V
 /// </summary>
 internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] Materials, Vector3 Min, Vector3 Max,
     Vector3[] Lamps, Vector3[] Chimneys, Vector3? Entrance = null, Vector3 SelectionCentre = default, Vector3 SelectionSize = default,
-    KitSign? Sign = null, Vector3? Keeper = null, bool Counter = false, KitBox? Space = null, KitBox[]? ClearBoxes = null)
+    KitSign? Sign = null, Vector3? Keeper = null, bool Counter = false, KitBox? Space = null, KitBox[]? ClearBoxes = null,
+    SettlementKind[]? Settlements = null)
 {
     /// <summary>The places in its room an interior leaves empty.</summary>
     internal KitBox[] Clear => ClearBoxes ?? [];
+
+    /// <summary>Whether the piece is built for a settlement type (#11468): a generated building names the types its palette set suits.</summary>
+    internal bool Suits(SettlementKind kind) => Settlements is null || Settlements.Contains(kind);
 }
 
 /// <summary>
@@ -177,6 +181,8 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             if (piece.TryGetProperty("keeper", out JsonElement keeper)) read = read with { Keeper = Vector(keeper) };
             if (piece.TryGetProperty("counter", out JsonElement counter) && counter.GetBoolean()) read = read with { Counter = true };
             if (piece.TryGetProperty("space", out JsonElement space)) read = read with { Space = Box(space) };
+            if (piece.TryGetProperty("settlements", out JsonElement settlements))
+                read = read with { Settlements = [.. settlements.EnumerateArray().Select(kind => Enum.Parse<SettlementKind>(kind.GetString()!))] };
             if (piece.TryGetProperty("clear", out JsonElement clear)) read = read with { ClearBoxes = [.. clear.EnumerateArray().Select(Box)] };
             if (piece.TryGetProperty("sign", out JsonElement sign))
                 read = read with

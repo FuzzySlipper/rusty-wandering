@@ -1,0 +1,3 @@
+Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.
+
+Subject: Rough sawn wooden wall boards standing vertically side by side, each board about one eighth of the image wide, narrow dark gaps between boards, light neutral grey weathered wood with long vertical grain and a few small knots, no nails, no horizontal joints.

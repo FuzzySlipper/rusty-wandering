@@ -34,7 +34,15 @@
    "yaw": 0,
    "footprint": [9, 11.5],
    "fill": [
-    "landing-house"
+    "town-house-ochre-terracotta",
+    "town-house-grey-slate",
+    "town-house-limewash-shakes",
+    "town-house-fieldstone-shakes",
+    "cottage-ochre-terracotta",
+    "cottage-grey-slate",
+    "cottage-limewash-shakes",
+    "cottage-fieldstone-shakes",
+    "cottage-tarred-thatch"
    ]
   },
   {
@@ -44,7 +52,15 @@
    "yaw": 180,
    "footprint": [9, 11.5],
    "fill": [
-    "landing-house"
+    "town-house-ochre-terracotta",
+    "town-house-grey-slate",
+    "town-house-limewash-shakes",
+    "town-house-fieldstone-shakes",
+    "cottage-ochre-terracotta",
+    "cottage-grey-slate",
+    "cottage-limewash-shakes",
+    "cottage-fieldstone-shakes",
+    "cottage-tarred-thatch"
    ]
   }
  ],

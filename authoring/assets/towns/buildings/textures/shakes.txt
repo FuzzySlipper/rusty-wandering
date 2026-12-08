@@ -1,0 +1,3 @@
+Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.
+
+Subject: Hand-split wooden roof shakes laid in overlapping staggered horizontal courses, each shake a long split board with a ragged lower edge, weathered pale grey-brown wood with long vertical grain, about eight courses across the image height, slight shadow under each course edge only.

@@ -1,0 +1,100 @@
+"""Offline previews of the generated town buildings (#11468): one picture per palette set, its designs in a row.
+
+blender -b --factory-startup --python-exit-code 1 --python authoring/tools/towns/preview.py -- \
+  --out /tmp/previews [--sets grey-slate,tarred-thatch] [--designs inn,shop] [--samples 24]
+
+A study for judging the generator and the palette, not in-game presentation: Cycles on the CPU under a plain sun and sky.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import sys
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import generate
+from geometry import MATERIALS, ROOT, box, materials
+
+SPACING = 2.0  # metres between neighbours in a row
+
+
+def scene_setup(samples, size):
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = samples
+    scene.render.resolution_x, scene.render.resolution_y = size
+    scene.view_settings.view_transform = "AgX"
+    world = bpy.data.worlds.new("Sky")
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.55, 0.65, 0.78, 1)
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.9
+    scene.world = world
+    sun = bpy.data.lights.new("Sun", "SUN")
+    sun.energy = 3.2
+    sun.angle = math.radians(3)
+    obj = bpy.data.objects.new("Sun", sun)
+    obj.rotation_euler = (math.radians(50), 0, math.radians(-35))
+    bpy.context.collection.objects.link(obj)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--sets")
+    parser.add_argument("--designs")
+    parser.add_argument("--samples", type=int, default=24)
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
+    palette, designs = generate.load()
+    config = json.loads((HERE / "recipes.json").read_text())
+    finishes = generate.definitions(palette)
+    for definition in finishes.values():
+        if not (ROOT / definition["texture"]).exists():
+            print("PREVIEW_PLACEHOLDER", definition["texture"])
+            definition["texture"] = "content/game/towns/kit/textures/plaster.png"
+    wanted_sets = args.sets.split(",") if args.sets else list(palette["sets"])
+    wanted_designs = args.designs.split(",") if args.designs else list(designs)
+    args.out.mkdir(parents=True, exist_ok=True)
+    for set_name in wanted_sets:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        MATERIALS.clear()
+        materials(copy.deepcopy(config["materials"]) | finishes)
+        scene_setup(args.samples, (1600, 800))
+        f = generate.finishes_of(palette, set_name)
+        x = 0.0
+        built = []
+        for key, design_name, chosen, _ in generate.variants(palette, designs):
+            if chosen != set_name or design_name not in wanted_designs:
+                continue
+            w = designs[design_name]["width"]
+            root, _, _ = generate.generate(key, designs[design_name], f)
+            root.location.x = x + w / 2
+            x += w + SPACING
+            built.append(design_name)
+        if not built:
+            continue
+        box("ground", (x / 2, 0, -0.05), (x + 30, 40, 0.1), "ground", None, bevel=0)
+        data = bpy.data.cameras.new("Camera")
+        data.lens = 35
+        camera = bpy.data.objects.new("Camera", data)
+        bpy.context.collection.objects.link(camera)
+        target = Vector((x / 2 - SPACING / 2, 0, 3.0))
+        camera.location = target + Vector((-0.28 * x, -0.95 * x - 6, 0.25 * x + 3))
+        camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
+        bpy.context.scene.camera = camera
+        path = args.out / f"{set_name}.png"
+        bpy.context.scene.render.filepath = str(path)
+        bpy.ops.render.render(write_still=True)
+        print("PREVIEW", path, ",".join(built))
+
+
+if __name__ == "__main__":
+    main()

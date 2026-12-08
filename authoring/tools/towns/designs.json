@@ -1,0 +1,248 @@
+{
+ "about": "Town building designs (#11468), built by generate.py in every palette set (palette.json) whose settlement types they share. Metres, front toward the street. `front` lists the ground storey's bays left to right as seen from the street: a window, a door, or a counter bay (a top-hinged plank shutter propped on two poles over a waist-high counter, the keeper behind it). `upper` is the upper storey's window count. `walls` names each storey's construction: masonry (thick walls in the set's lower or upper finish, dressed quoins), frame (timber posts, rails and braces in trim, filled with the storey's finish) or planks (board walls in the set's planks). `room` is the ground-floor room an interior block fills, `depth` metres behind the front wall; a building without one is closed. `set_back` moves the body back from the middle of its slot (forward when negative), so it meets its street. `settlements` are the settlement types it is built for.",
+ "designs": {
+  "cottage": {
+   "width": 6.0,
+   "depth": 4.8,
+   "storeys": 1,
+   "plinth": 0.25,
+   "ground": 2.6,
+   "walls": [
+    "masonry"
+   ],
+   "roof": {
+    "form": "gable-along",
+    "rise": 2.3
+   },
+   "front": [
+    {
+     "kind": "window",
+     "width": 1.0
+    },
+    {
+     "kind": "door",
+     "width": 1.1
+    },
+    {
+     "kind": "window",
+     "width": 1.0
+    }
+   ],
+   "upper": 0,
+   "door": "shut",
+   "chimney": "gable",
+   "props": [
+    "woodpile",
+    "bench"
+   ],
+   "settlements": [
+    "Town",
+    "Village",
+    "Hamlet"
+   ],
+   "set_back": -2.2
+  },
+  "town-house": {
+   "width": 6.6,
+   "depth": 5.8,
+   "storeys": 2,
+   "plinth": 0.3,
+   "ground": 2.9,
+   "storey": 2.6,
+   "jetty": 0.35,
+   "walls": [
+    "masonry",
+    "frame"
+   ],
+   "roof": {
+    "form": "gable-across",
+    "rise": 3.0
+   },
+   "front": [
+    {
+     "kind": "window",
+     "width": 1.1
+    },
+    {
+     "kind": "door",
+     "width": 1.2
+    },
+    {
+     "kind": "window",
+     "width": 1.1
+    }
+   ],
+   "upper": 2,
+   "door": "shut",
+   "chimney": "ridge",
+   "props": [
+    "planters",
+    "barrel"
+   ],
+   "settlements": [
+    "Port",
+    "Town"
+   ],
+   "set_back": -2.0
+  },
+  "inn": {
+   "width": 8.4,
+   "depth": 6.6,
+   "storeys": 2,
+   "plinth": 0.3,
+   "ground": 3.0,
+   "storey": 2.6,
+   "jetty": 0.3,
+   "walls": [
+    "masonry",
+    "frame"
+   ],
+   "roof": {
+    "form": "gable-along",
+    "rise": 3.1
+   },
+   "front": [
+    {
+     "kind": "window",
+     "width": 1.1
+    },
+    {
+     "kind": "door",
+     "width": 1.8
+    },
+    {
+     "kind": "window",
+     "width": 1.1
+    }
+   ],
+   "upper": 3,
+   "door": "open",
+   "room": {
+    "depth": 4.2
+   },
+   "sign": "mug",
+   "chimney": "gable",
+   "props": [
+    "bench"
+   ],
+   "settlements": [
+    "Port",
+    "Town",
+    "Village",
+    "Hamlet",
+    "TradingPost"
+   ]
+  },
+  "shop": {
+   "width": 7.4,
+   "depth": 5.8,
+   "storeys": 2,
+   "plinth": 0.3,
+   "ground": 2.9,
+   "storey": 2.6,
+   "jetty": 0.3,
+   "walls": [
+    "masonry",
+    "frame"
+   ],
+   "roof": {
+    "form": "gable-across",
+    "rise": 3.0
+   },
+   "front": [
+    {
+     "kind": "door",
+     "width": 1.1
+    },
+    {
+     "kind": "counter",
+     "width": 3.4
+    }
+   ],
+   "upper": 2,
+   "door": "shut",
+   "room": {
+    "depth": 3.2
+   },
+   "chimney": "ridge",
+   "props": [
+    "barrel"
+   ],
+   "settlements": [
+    "Port",
+    "Town",
+    "Village"
+   ],
+   "set_back": -0.15
+  },
+  "booth": {
+   "width": 5.6,
+   "depth": 3.0,
+   "storeys": 1,
+   "plinth": 0.03,
+   "ground": 2.6,
+   "walls": [
+    "planks"
+   ],
+   "roof": {
+    "form": "pent",
+    "rise": 0.6
+   },
+   "front": [
+    {
+     "kind": "counter",
+     "width": 4.4
+    }
+   ],
+   "upper": 0,
+   "room": {
+    "depth": 3.0
+   },
+   "props": [],
+   "settlements": [
+    "Port",
+    "Town"
+   ],
+   "set_back": 0.5
+  },
+  "trading-house": {
+   "width": 7.6,
+   "depth": 5.6,
+   "storeys": 1,
+   "plinth": 0.3,
+   "ground": 3.0,
+   "walls": [
+    "planks"
+   ],
+   "roof": {
+    "form": "gable-across",
+    "rise": 2.8
+   },
+   "front": [
+    {
+     "kind": "counter",
+     "width": 3.6
+    },
+    {
+     "kind": "door",
+     "width": 1.6
+    }
+   ],
+   "upper": 1,
+   "door": "shut",
+   "room": {
+    "depth": 3.2
+   },
+   "chimney": "ridge",
+   "props": [
+    "barrel",
+    "woodpile"
+   ],
+   "settlements": [
+    "TradingPost",
+    "Town"
+   ],
+   "set_back": -0.25
+  }
+ }
+}

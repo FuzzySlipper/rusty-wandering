@@ -49,6 +49,11 @@ def bake(name, objects, pivot=Vector((0, 0, 0))):
     bpy.ops.object.join()
     joined = bpy.context.object
     joined.name = name
+    # One UV set: a primitive's own default map joins as a second one nothing reads.
+    layers = joined.data.uv_layers
+    if "MaterialMetres" in layers:
+        for layer in [layer for layer in layers if layer.name != "MaterialMetres"]:
+            layers.remove(layer)
     return joined
 
 

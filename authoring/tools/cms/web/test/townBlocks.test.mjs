@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { createBlockContents } from '../src/viewer/TownBlockContents.ts';
+import { fillDesigns, paletteSets, slotFill } from '../src/townBlocks.ts';
 
 const ground = Array(16).fill('S'.repeat(16));
 const edges = { north: 'street', east: 'street', south: 'street', west: 'street' };
@@ -63,4 +64,18 @@ test('a block shown on its own gets its overlays at once and its meshes once the
   meshes.load('/anvil.glb');
   await shown;
   assert.deepEqual(pieces(contents), ['anvil']);
+});
+
+test('a slot shows its building in the palette set asked for, else its first fill (#11468)', () => {
+  const made = {
+    'cottage-grey': { kind: 'building', mesh: '/a.glb', design: 'cottage', set: 'grey' },
+    'cottage-thatch': { kind: 'building', mesh: '/b.glb', design: 'cottage', set: 'thatch' },
+    'house-grey': { kind: 'building', mesh: '/c.glb', design: 'house', set: 'grey' },
+  };
+  const slot = { slot: 'a', type: 'house', at: [8, 8], footprint: [9, 9], fill: ['cottage-grey', 'cottage-thatch', 'house-grey'] };
+  assert.equal(slotFill(slot, made, 'thatch'), 'cottage-thatch');
+  assert.equal(slotFill(slot, made, 'stone'), 'cottage-grey');
+  assert.equal(slotFill(slot, made), 'cottage-grey');
+  assert.deepEqual(paletteSets(made), ['grey', 'thatch']);
+  assert.deepEqual(fillDesigns(slot, made), ['cottage in grey, thatch', 'house in grey']);
 });

@@ -1,0 +1,3 @@
+Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.
+
+Subject: Old lime-wash over rough hand-laid render on a cottage wall: near-white, very light neutral grey, broad soft cloudy mottling, faint wide brush strokes, a few slightly darker thin patches where the wash is worn. Very low contrast, almost uniform, no stones showing, no cracks, no stains.

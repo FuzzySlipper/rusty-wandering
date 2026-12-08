@@ -29,12 +29,12 @@ from mathutils import Vector
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from buildings import barrel, building
+from buildings import barrel
 from export_runtime import bake, export_runtime, game_point
 from geometry import MATERIALS, materials
 from landmarks import beacon, landing_bell
 from fittings import FITTINGS
-from stalls import BACK, COUNTER_DEPTH, COUNTER_FRONT, FLOOR, KEEPER, KEEPER_CLEAR, SPACE_HEIGHT, STALLS, WALL_INSET
+import generate
 from scenery import ferry_shelter, garden_patch, harbour_crane, market_canopy, pier, quay_wall, terrace_steps, terrace_wall, wattle_fence
 
 # Shared material images are downscaled once; the fixed town camera never sees
@@ -66,7 +66,7 @@ DRESSING = {
 }
 
 
-def reset(config):
+def reset(config, extra=None):
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
     # Each piece names its material slots exactly as the recipe does; no ".001" copies.
@@ -75,7 +75,7 @@ def reset(config):
     for data in list(bpy.data.meshes):
         bpy.data.meshes.remove(data)
     MATERIALS.clear()
-    materials(copy.deepcopy(config["materials"]), wet=False)
+    materials(copy.deepcopy(config["materials"]) | (extra or {}), wet=False)
 
 
 def meshes_of(root):
@@ -185,63 +185,35 @@ def export_piece(output: Path, textures: Textures, name: str, objects, config, p
     return f"towns/kit/{name}.glb", textures.externalize(path)
 
 
-def building_piece(output, textures, config, key):
-    recipe = config["buildings"][key]
-    reset(config)
-    root = building(key, recipe, lights=False, furnished=not recipe.get("interior"))
+def generated_piece(output, textures, config, key, design_name, set_name, suits, palette, designs):
+    """A building from parameters (#11468): its design built in its palette set, every anchor computed by generate.py."""
+    finishes = generate.definitions(palette)
+    reset(config, finishes)
+    root, anchors, tops = generate.generate(key, designs[design_name], generate.finishes_of(palette, set_name))
     bpy.context.view_layer.update()
-    sign = next(obj for obj in root.children_recursive if obj.type == "EMPTY" and obj.name.startswith("service.sign."))
+    sign = next((obj for obj in root.children_recursive if obj.type == "EMPTY" and obj.name.startswith("service.sign.")), None)
     moving = [
         obj
-        for obj in sign.children_recursive
+        for obj in (sign.children_recursive if sign else [])
         if obj.type == "MESH" and not obj.name.startswith(("sign.bracket", "sign.brace"))
     ]
     architecture = [obj for obj in meshes_of(root) if obj not in moving]
-    w, d, h, rise = (recipe[k] for k in ("width", "depth", "eaves", "roof_rise"))
     piece = {
         "kind": "building",
+        "design": design_name,
+        "set": set_name,
+        "settlements": suits,
         "bounds": bounds(architecture),
-        "entrance": game_point(Vector((0, -d / 2 - 0.2, 1.3))),
-        # Deliberately generous selection box; the entrance stays the actual threshold.
-        "selection": {"centre": [0, round(h / 2, 4), 0], "size": [w, h, d]},
+        **anchors,
         "lamps": lamps_of(root),
-        "chimneys": [game_point(Vector((w * 0.28, d * 0.20, h + rise * 0.72 + 1.16)))],
+        "chimneys": [game_point(Vector(top)) for top in tops],
     }
-    pivot = sign.matrix_world @ Vector((0, -0.19, 0.4))
-    axis = sign.matrix_world.to_3x3() @ Vector((0, -1, 0))
-    piece["mesh"], piece["materials"] = export_piece(output, textures, key, architecture, config)
-    sign_mesh, sign_materials = export_piece(output, textures, key + "-sign", moving, config, pivot)
-    piece["sign"] = {"mesh": sign_mesh, "materials": sign_materials, "pivot": game_point(pivot), "axis": game_point(axis)}
-    if recipe.get("interior"):
-        # The room behind its doorway, for an interior block (#11406): between the front wall and the backdrop, floor to
-        # ceiling, short of the front windows' recesses; the doorway and the doors swung into the room kept clear.
-        dw = recipe["door_width"]
-        piece["space"] = {"min": [-(w / 2 - 0.2), 0.305, -round(d * 0.24 - 0.12, 4)], "max": [w / 2 - 0.2, 2.9, round(d / 2 - 0.6, 4)]}
-        piece["clear"] = [{"min": [-(dw / 2 + 0.45), 0.3, round(d / 2 - 1.6, 4)], "max": [dw / 2 + 0.45, 2.9, round(d / 2, 4)]}]
-    return piece
-
-
-def stall_piece(output, textures, config, key):
-    """A market stall (#11406): a building with a counter rather than a door, the room behind it for an interior block."""
-    reset(config)
-    root, w = STALLS[key](key)
-    bpy.context.view_layer.update()
-    objects = meshes_of(root)
-    inset = WALL_INSET[key]
-    piece = {
-        "kind": "building",
-        "counter": True,
-        "bounds": bounds(objects),
-        # Where the customer stands to be served, before the counter's middle.
-        "entrance": [0, 1.3, round(COUNTER_FRONT + 0.35, 4)],
-        "selection": {"centre": [0, 1.5, 0], "size": [w, 3, BACK + COUNTER_FRONT]},
-        "keeper": [0, 0, KEEPER],
-        "space": {"min": [-(w / 2 - inset), FLOOR, -BACK], "max": [w / 2 - inset, SPACE_HEIGHT, round(COUNTER_FRONT - COUNTER_DEPTH, 4)]},
-        "clear": [{"min": [-KEEPER_CLEAR[0], 0, round(KEEPER - KEEPER_CLEAR[1], 4)], "max": [KEEPER_CLEAR[0], 2, round(KEEPER + KEEPER_CLEAR[1], 4)]}],
-        "lamps": lamps_of(root),
-        "chimneys": [],
-    }
-    piece["mesh"], piece["materials"] = export_piece(output, textures, key, objects, config)
+    piece["mesh"], piece["materials"] = export_piece(output, textures, key, architecture, config | {"materials": config["materials"] | finishes})
+    if sign:
+        pivot = sign.matrix_world @ Vector((0, -0.19, 0.4))
+        axis = sign.matrix_world.to_3x3() @ Vector((0, -1, 0))
+        sign_mesh, sign_materials = export_piece(output, textures, key + "-sign", moving, config | {"materials": config["materials"] | finishes}, pivot)
+        piece["sign"] = {"mesh": sign_mesh, "materials": sign_materials, "pivot": game_point(pivot), "axis": game_point(axis)}
     return piece
 
 
@@ -264,8 +236,13 @@ def main():
     only = set(args.only.split(",")) if args.only else None
     textures = Textures(args.output / "kit" / "textures", keep_existing=only is not None)
     wanted = lambda key: only is None or key in only
-    pieces = {key: building_piece(args.output, textures, config, key) for key in config["buildings"] if wanted(key)}
-    pieces |= {key: stall_piece(args.output, textures, config, key) for key in STALLS if wanted(key)}
+    # The buildings come from parameters (#11468): every design in every palette set it suits.
+    palette, designs = generate.load()
+    pieces = {
+        key: generated_piece(args.output, textures, config, key, design, chosen, suits, palette, designs)
+        for key, design, chosen, suits in generate.variants(palette, designs)
+        if wanted(key)
+    }
     pieces |= {key: simple_piece(args.output, textures, config, key, build, "landmark") for key, build in LANDMARKS.items() if wanted(key)}
     pieces |= {key: simple_piece(args.output, textures, config, key, build, "dressing") for key, build in DRESSING.items() if wanted(key)}
     pieces |= {key: simple_piece(args.output, textures, config, key, build, "fitting") for key, build in FITTINGS.items() if wanted(key)}

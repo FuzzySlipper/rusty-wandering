@@ -29,14 +29,21 @@
  "buildings": [
   {
    "slot": "provisioner",
-   "type": "stall",
-   "at": [7, 11.5],
+   "type": "shop",
+   "at": [7, 9.5],
    "yaw": 0,
-   "footprint": [6.5, 5],
+   "footprint": [9, 9],
    "fill": [
-    "stall-timber",
-    "stall-stone",
-    "stall-lean"
+    "shop-ochre-terracotta",
+    "shop-grey-slate",
+    "shop-limewash-shakes",
+    "shop-fieldstone-shakes",
+    "shop-tarred-thatch",
+    "trading-house-ochre-terracotta",
+    "trading-house-grey-slate",
+    "trading-house-limewash-shakes",
+    "trading-house-fieldstone-shakes",
+    "trading-house-red-ochre-post"
    ],
    "service": "provisioner"
   },
@@ -47,7 +54,15 @@
    "yaw": 180,
    "footprint": [9, 11.5],
    "fill": [
-    "landing-house"
+    "town-house-ochre-terracotta",
+    "town-house-grey-slate",
+    "town-house-limewash-shakes",
+    "town-house-fieldstone-shakes",
+    "cottage-ochre-terracotta",
+    "cottage-grey-slate",
+    "cottage-limewash-shakes",
+    "cottage-fieldstone-shakes",
+    "cottage-tarred-thatch"
    ]
   }
  ],

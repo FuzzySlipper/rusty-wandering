@@ -1,0 +1,3 @@
+Flat orthographic texture swatch for a game material, seen exactly straight-on, the material fills the entire square frame edge to edge with no border, no perspective, no vignette, no cast shadows, soft perfectly even diffuse lighting with no highlights. Restrained softly painted game-texture character with broad quiet shapes, not photographic micro-detail, not cartoon. The texture continues evenly off all four edges with no focal point.
+
+Subject: Dry fieldstone wall: rounded and irregular rough grey and brown-grey field stones of mixed sizes, fitted together with dark narrow joints and a little earthy mortar, lichen-free, quiet natural colour, stones about a hand to a forearm across.

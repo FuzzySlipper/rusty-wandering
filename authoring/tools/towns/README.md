@@ -8,20 +8,22 @@ the approved town references on [Visual direction](https://wiki.dragonden.stream
 
 ## Contents
 
-- `recipes.json`: building dimensions (storeys, projection, roof, porch, woodshed, sign),
-  the shared material vocabulary (colour, roughness, texture and metres per tile) and the
-  offline preview scenes' placements and cameras.
+- `designs.json`, `palette.json` and `generate.py`: the town's buildings, built from parameters (see Buildings
+  from parameters below).
+- `recipes.json`: the shared material vocabulary (colour, roughness, texture and metres per tile), the older
+  hand-shaped buildings the offline preview scenes stand, and those scenes' placements and cameras.
 - `geometry.py` (mesh, UV and material helpers), `buildings.py` (walls, windows, roofs,
   porches, lanterns, signs and whole buildings), `landmarks.py` (beacon, landing bell),
   `scenery.py` (pier, quay wall, terrace wall and steps, crane, ferry shelter, market
   canopy, garden patches, wattle fence and the offline preview stage).
-- `stalls.py` builds the market stalls and `fittings.py` the fittings interior blocks stand in a
+- `fittings.py` builds the fittings interior blocks stand in a
   room (shelves, rails, the butcher's block, the inn's hearth and tables); `goods.py` paints the goods
   sheet their shelves and rails show (see Interior blocks below).
 - `garden_pieces.py` lays each block's gardens as kit pieces (see Gardens below).
 - `export_kit.py` writes the runtime kit; `export_runtime.py` holds its glTF helpers.
-- `build.py` renders offline previews of a single building or a preview scene. Previews
-  are art studies; they are not product UI and do not establish in-game presentation.
+- `build.py` renders offline previews of a single building or a preview scene, and `preview.py` a row of the generated
+  buildings in each palette set. Previews are art studies; they are not product UI and do not establish in-game
+  presentation.
 - `source/inn-concept.png` is the reference image behind the material prompts.
   [provenance.json](provenance.json) records every generated image's prompt and references.
 
@@ -42,12 +44,45 @@ This writes, under `content/game/towns`:
 - `kit.json`: every piece's mesh, material slots, bounds, entrance, selection box,
   lamps, chimneys and sign pivot, in the piece's own frame.
 
-Re-running the exporter rewrites every piece and does not reproduce the GLBs byte for byte. It does not write the door
-buildings' keeper spots either, which were added to `kit.json` by hand (#10027). So to add or change a piece, export just it:
-`--only stall-timber,hearth` writes those pieces' GLBs and merges their entries into the existing `kit.json`, keeping the
-fields added there by hand and every texture file already written. Timber palettes
-are not baked into separate files: `content/game/towns/palettes.json` tints a material
-slot at runtime.
+Re-running the exporter rewrites every piece and does not reproduce the GLBs byte for byte, so to add or change a piece,
+export just it: `--only booth-grey-slate,hearth` writes those pieces' GLBs and merges their entries into the existing
+`kit.json`, keeping any field added there by hand and every texture file already written. A new texture is re-encoded
+on its first export and refused by the second piece that uses it ("differs between pieces"); run the export again.
+`content/game/towns/palettes.json` still tints the older pieces' `painted-timber` at run time; the generated buildings'
+colours are baked (below).
+
+## Buildings from parameters
+
+The town's buildings (#11468; design: den-wiki
+[Towns and fellow explorers](https://wiki.dragonden.stream/wiki/wandering-years/towns-and-explorers), "Buildings") are
+generated, not modelled one by one:
+
+- **`designs.json`** describes each building type: footprint and storeys, each storey's construction (masonry, timber
+  frame or planks), the roof form (a gable along the street or facing it, or a pent roof), the ground storey's bays
+  left to right (windows, doors and counter bays), upper windows, the ground-floor room an interior block fills, a
+  hanging sign, a chimney, props, how far the body stands back in its slot, and the settlement types it is for.
+- **`palette.json`** is the central palette: Patch's named finishes (paints, wall finishes, roofs, planks, trim), each a
+  shared texture and an sRGB tint, and the **sets** a building is made in, each choosing one finish for every material
+  slot (`lower`, `upper`, `paint`, `roof`, `planks`, `trim`) and naming the settlement types it suits.
+- **`generate.py`** builds a design in a set and computes every anchor from the numbers that placed the geometry: the
+  entrance (a door's threshold, or where a customer stands at a counter bay), the keeper's spot (outside a door, or
+  behind the counter), the room's `space` and `clear` boxes, lamps, chimney tops and the sign's pivot.
+
+Every design is built in every set whose settlement types it shares, as kit piece `<design>-<set>`; its `kit.json`
+entry adds `design`, `set` and `settlements`. A block's `fill` lists the variants a slot may take, and a town draws
+from those built for its settlement type (`TownPlanner.Suited`). Changing a colour or a material is an offline
+rebuild: edit `palette.json` or `designs.json`, look at `preview.py`, then re-export the buildings:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python authoring/tools/towns/preview.py -- --out /tmp/previews
+blender -b --factory-startup --python-exit-code 1 --python authoring/tools/towns/export_kit.py -- --output content/game/towns \
+  --only "$(python3 -c "import json;print(','.join(k for k,v in json.load(open('content/game/towns/kit.json'))['pieces'].items() if 'design' in v))")"
+```
+
+A new design or set adds pieces: list them with `--only` too, and add them to the blocks' fills. `textures.py` makes
+the finishes' textures (limewash, fieldstone, shakes, tile, thatch, planks) from Z-Image swatches kept in the asset
+store under `authoring/assets/towns/buildings/textures/` with their prompts and graphs, tiling them and making the
+tinted ones neutral.
 
 ## The rest of a town is product data
 
@@ -138,7 +173,7 @@ changing a block's ground or its other pieces; `tests/Towns` validates the resul
 
 A building may have a room (#11406; design: den-wiki
 [Towns and fellow explorers](https://wiki.dragonden.stream/wiki/wandering-years/towns-and-explorers), "Interiors and
-shops"): a market stall's, behind its counter, or the inn's, seen through its open door. Its `kit.json` entry names the
+shops"): a shop's, behind its counter bay, or the inn's, seen through its open door. Its `kit.json` entry names the
 room as `space` (a box in the building's frame) and the places in it an interior must leave empty as `clear` (the keeper
 behind a counter, a doorway and its swung doors). The room is filled by an interior block, one JSON file
 `content/game/towns/interiors/<key>.json`, read by `Modules/Towns/TownInteriors.cs`:
@@ -156,11 +191,10 @@ building it fits keeps clear; the block validator names a service slot whose bui
 trade fits. The CMS's Town blocks page shows each block's rooms filled, and each interior standing in every building
 it fits.
 
-**Market stalls** (`stalls.py`) are the ordinary shop: a counter the traveller walks up to, the keeper behind it, no door.
-All three stand in a 6.5 x 5 m slot with the same counter line, keeper spot and room depth, so any interior that fits one
-fits them all: a timber booth under a pent roof, a stone booth with a propped hatch and a front window, and a plastered
-lean-to under a striped awning with a window beside its counter. Their `kit.json` entries say `counter: true`; the
-entrance is where the customer stands.
+**Counter shops** are the ordinary shop: a counter bay the traveller walks up to, its plank shutter propped up on two
+poles high enough to walk under, the keeper behind it. Any design with a counter bay is one: the market's booths
+(6.5 x 5 m slots), the two-storey shop and the trading house (9 x 9 m provisioner slots), whose doors stay shut. Their
+`kit.json` entries say `counter: true`; the entrance is where the customer stands.
 
 **Goods** on shelves and rails are cutout cards on one sheet, `kit/textures/goods.png`, painted by `goods.py` as
 pixel-art strips (`goods.json` says where each strip lies). Each run of goods stands 12 cm in front of its shelf's

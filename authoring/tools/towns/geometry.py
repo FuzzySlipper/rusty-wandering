@@ -106,7 +106,11 @@ def box(name, location, size, material, parent=None, bevel=BEVEL_WIDTH):
     obj.location = location
     # Continuous masonry/plaster across adjacent panels. Timber keeps its local
     # grain orientation so an upright and a rotated brace use the same source.
-    if material in ("plaster", "stone", "paving"):
+    # A definition may name its mapping (the generated buildings' finishes, #11468); the older kit materials go by name.
+    mapping = MATERIAL_DEFINITIONS[material].get("uv") or (
+        "world" if material in ("plaster", "stone", "paving") else "grain" if material in ("wood", "painted-timber") else None
+    )
+    if mapping == "world":
         tile = MATERIAL_DEFINITIONS[material].get("tile_metres", 2)
         for poly in obj.data.polygons:
             axis = max(range(3), key=lambda i: abs(poly.normal[i]))
@@ -115,7 +119,7 @@ def box(name, location, size, material, parent=None, bevel=BEVEL_WIDTH):
                 obj.data.uv_layers.active.data[loop].uv += Vector(
                     (location[plane[0]] / tile, location[plane[1]] / tile)
                 )
-    elif material in ("wood", "painted-timber"):
+    elif mapping == "grain":
         grain_axis = max(range(3), key=lambda i: size[i])
         tile = MATERIAL_DEFINITIONS[material].get("tile_metres", 2)
         for poly in obj.data.polygons:
