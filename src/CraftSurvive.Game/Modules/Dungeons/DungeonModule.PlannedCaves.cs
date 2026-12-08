@@ -281,8 +281,7 @@ internal sealed partial class DungeonModule
             Vector3 outside = new((float)mouth.WorldX + (nx * OutsideMouthMetres), 0f, (float)mouth.WorldZ + (nz * OutsideMouthMetres));
             float standY = (float)terrain.GroundAt(outside.X, outside.Z);
             // Under a cliff mouth the wall falls away: the player stands on its lip (#11386).
-            Vector3 mouthAt = new((float)mouth.WorldX, (float)mouth.WorldY + PlannedCaves.StartAboveGround, (float)mouth.WorldZ);
-            if (held.Boxes[mouth.BoxIndex].Tendrils.FirstOrDefault(t => Vector3.Distance(t.Path[0], mouthAt) < 12f)?.LipStand is Vector3 lip)
+            if (PlannedCaves.MouthTendril(held.System, held.Boxes[mouth.BoxIndex], mouthIndex)?.LipStand is Vector3 lip)
             {
                 outside = lip with { Y = 0f };
                 standY = lip.Y;
@@ -383,7 +382,14 @@ internal sealed partial class DungeonModule
 
         List<Vector3> way = [];
         CavePlacement entryBox = held.Boxes[inMouth.BoxIndex];
-        way.AddRange(entryBox.Tendrils.First(t => Vector3.Distance(t.Path[0], new Vector3((float)inMouth.WorldX, (float)inMouth.WorldY + 1.4f, (float)inMouth.WorldZ)) < 12f).Path);
+        // Each mouth's own passage (#11480): by order, not by nearness, which missed a monumental entrance's.
+        if (PlannedCaves.MouthTendril(system, entryBox, entry) is not CaveTendril inTendril
+            || PlannedCaves.MouthTendril(system, held.Boxes[outMouth.BoxIndex], exit) is not CaveTendril outTendril)
+        {
+            return $"M{entry} or M{exit} has no passage in its box's placement";
+        }
+
+        way.AddRange(inTendril.Path);
         foreach ((int box, string arrive, string leaveBy) in legs)
         {
             CavePlacement placement = held.Boxes[box];
@@ -400,9 +406,6 @@ internal sealed partial class DungeonModule
             way.AddRange(inside.Select(placement.ToWorld));
         }
 
-        CavePlacement exitBox = held.Boxes[outMouth.BoxIndex];
-        CaveTendril outTendril = exitBox.Tendrils.First(t => Vector3.Distance(t.Path[0], new Vector3((float)outMouth.WorldX, (float)outMouth.WorldY + 1.4f, (float)outMouth.WorldZ)) < 12f);
-        CaveTendril inTendril = entryBox.Tendrils.First(t => Vector3.Distance(t.Path[0], new Vector3((float)inMouth.WorldX, (float)inMouth.WorldY + 1.4f, (float)inMouth.WorldZ)) < 12f);
         // The generator's routes are walkable for a body that ignores gravity: the way a walker takes is found on the voxels,
         // walking, stepping, dropping and climbing (#11219).
         string gravity = "";

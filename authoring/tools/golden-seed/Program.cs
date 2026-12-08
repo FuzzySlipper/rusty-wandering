@@ -392,9 +392,8 @@ if (command == "mouth-walk")
     float outside = float.Parse(options.GetValueOrDefault("outside", "6"), CultureInfo.InvariantCulture);
     System.Numerics.Vector3 mouthAt = new((float)walkMouth.WorldX, (float)walkMouth.WorldY, (float)walkMouth.WorldZ);
     System.Numerics.Vector3 stand = mouthAt + new System.Numerics.Vector3(onx * outside, 1f, onz * outside), inside = mouthAt - new System.Numerics.Vector3(onx * 6f, 0f, onz * 6f);
-    // Where goto stands a player: on a cliff mouth's lip (#11386).
-    System.Numerics.Vector3 tendrilAt = mouthAt + new System.Numerics.Vector3(0f, PlannedCaves.StartAboveGround, 0f);
-    if (walkBox.Tendrils.FirstOrDefault(t => System.Numerics.Vector3.Distance(t.Path[0], tendrilAt) < 12f)?.LipStand is System.Numerics.Vector3 lip) stand = lip;
+    // Where goto stands a player: on a cliff mouth's lip (#11386), its own passage's (#11480).
+    if (PlannedCaves.MouthTendril(walked.System, walkBox, int.Parse(args[2], CultureInfo.InvariantCulture))?.LipStand is System.Numerics.Vector3 lip) stand = lip;
     float walkHeading = MathF.Atan2(-onx, onz) * 180f / MathF.PI;
     Console.WriteLine(FormattableString.Invariant($"{args[1]} M{args[2]} ({walkMouth.Kind}, box {walkMouth.BoxIndex}) at {mouthAt}; stand {stand} heading {walkHeading:F0}"));
     Console.WriteLine(walkMouth);

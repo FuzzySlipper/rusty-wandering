@@ -27,8 +27,8 @@ internal static class SystemWalk
     /// <summary>Cells round the boxes the grid takes in, as GravityWay's.</summary>
     private const int Margin = 4;
 
-    /// <summary>How near a mouth its tendril's first point lies (as craft.cave.plan way finds it), metres.</summary>
-    private const float TendrilNearMouth = 12f;
+    /// <summary>How near a mouth craft.cave.plan once looked for its passage's first point (#11480 replaced it), metres.</summary>
+    private const float OldTendrilNearMouth = 12f;
 
     /// <summary>A built box: its index, placement, the cave the walking session admits, and the generator's report (its walker legs).</summary>
     internal sealed record Built(int Index, CavePlacement Box, UndergroundCave Cave, KarstCave.Report? Report, Func<Vector3, float>? Shape);
@@ -203,8 +203,12 @@ internal static class SystemWalk
         {
             UndergroundMouth mouth = system.Mouths[m];
             if (mouth.Face == UndergroundFace.PosY || !byIndex.ContainsKey(mouth.BoxIndex)) continue;
-            Vector3 at = new((float)mouth.WorldX, (float)mouth.WorldY + PlannedCaves.StartAboveGround, (float)mouth.WorldZ);
-            if (placed.Boxes[mouth.BoxIndex].Tendrils.FirstOrDefault(t => Vector3.Distance(t.Path[0], at) < TendrilNearMouth) is not CaveTendril tendril) continue;
+            if (PlannedCaves.MouthTendril(system, placed.Boxes[mouth.BoxIndex], m) is not CaveTendril tendril)
+            {
+                lines.Add($"M{m} ({mouth.Kind}, box {mouth.BoxIndex}): no passage in its box's placement");
+                continue;
+            }
+
             (int fx, int fy, int fz) = Cell(tendril.Path[^1]);
             if (walker.Settle(fx, fy, fz, across: 3, down: 6) is not (int, int, int) start)
             {
@@ -269,6 +273,26 @@ internal static class SystemWalk
                     }
         }
 
+        // Every side mouth's own passage, and those whose first point lies farther from the mouth than the old lookup by nearness
+        // reached (#11480: a monumental entrance's passage starts at its port's height), which craft.cave.plan could not find.
+        int sideMouths = 0;
+        List<string> farStarts = [];
+        void CountMouths(UndergroundSystem system)
+        {
+            IReadOnlyList<CavePlacement> placements = PlannedCaves.Placements(system);
+            for (int m = 0; m < system.Mouths.Count; m++)
+            {
+                UndergroundMouth mouth = system.Mouths[m];
+                if (mouth.Face == UndergroundFace.PosY) continue;
+                Interlocked.Increment(ref sideMouths);
+                Vector3 at = new((float)mouth.WorldX, (float)mouth.WorldY + PlannedCaves.StartAboveGround, (float)mouth.WorldZ);
+                if (PlannedCaves.MouthTendril(system, placements[mouth.BoxIndex], m) is not CaveTendril tendril || Vector3.Distance(tendril.Path[0], at) >= OldTendrilNearMouth)
+                {
+                    lock (gate) farStarts.Add(FormattableString.Invariant($"{system.Id} M{m} ({mouth.Kind}{(mouth.Monumental ? ", monumental" : "")})"));
+                }
+            }
+        }
+
         // --only: the systems named; else every system on the tiles read.
         foreach (string id in only ?? [])
         {
@@ -283,12 +307,16 @@ internal static class SystemWalk
                 int tx = (c * every) - half;
                 foreach (UndergroundSite site in planner.Skeleton(tx, tz).Sites)
                 {
-                    if (planner.SystemAt(site) is not UndergroundSystem plan || !plan.Links.Any(l => l.Kind == UndergroundLinkKind.Shaft)) continue;
+                    if (planner.SystemAt(site) is not UndergroundSystem plan) continue;
+                    CountMouths(plan);
+                    if (!plan.Links.Any(l => l.Kind == UndergroundLinkKind.Shaft)) continue;
                     if (underground.System(site.Id)?.System is UndergroundSystem system) Consider(system);
                 }
             });
         }
 
+        farStarts.Sort(StringComparer.Ordinal);
+        log(FormattableString.Invariant($"side mouths: {sideMouths}; {farStarts.Count} whose passage starts {OldTendrilNearMouth:F0} m or more from the mouth (the old lookup by nearness missed them): {string.Join(", ", farStarts.Take(20))}{(farStarts.Count > 20 ? ", ..." : "")}"));
         candidates = [.. candidates.DistinctBy(c => (c.Id, c.Box)).OrderBy(c => c.Id, StringComparer.Ordinal)];
         log(FormattableString.Invariant($"resurgence boxes with a shaft: {candidates.Count} (every {every}), found in {clock.Elapsed.TotalSeconds:F0} s"));
         List<string> rows = ["system\tbox\tboxes\tshafts\tlanded\tlowerReach\tbrokenLegs\tvoxelOnlyLegs\tseconds"];

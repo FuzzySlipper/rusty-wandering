@@ -115,6 +115,22 @@ internal static class PlannedCaves
         return new CaveTendril(path, 0, 0, CavePlacement.Mix(seed ^ 0x5981_6A07UL), scale);
     }
 
+    /// <summary>
+    /// A mouth's own passage in its box's placement (#11480), or null where the placement has none: a box's tendrils are its
+    /// mouths', in the system's mouth order, then its trunks' (<see cref="Placements"/>). Found by order, not by how near its
+    /// first point lies to the mouth, since a monumental entrance's passage starts at its port's height, well under the mouth.
+    /// </summary>
+    internal static CaveTendril? MouthTendril(UndergroundSystem system, CavePlacement placement, int mouthIndex)
+    {
+        int box = system.Mouths[mouthIndex].BoxIndex, rank = 0;
+        for (int m = 0; m < mouthIndex; m++)
+        {
+            if (system.Mouths[m].BoxIndex == box) rank++;
+        }
+
+        return rank < placement.Tendrils.Count ? placement.Tendrils[rank] : null;
+    }
+
     /// <summary>Where a side mouth's port lies on its box's face, in world metres.</summary>
     internal static Vector3 PortWorld(UndergroundBox box, UndergroundMouth mouth)
     {
