@@ -77,7 +77,51 @@ internal static class GreatRiverChecks
         Check.That(trunk.FloodplainMetres.Widest >= 5_000, $"seed {seed}: the trunk's floodplain opens kilometres wide ({trunk.FloodplainMetres.Widest:F0} m at its widest)");
         Check.That(Settlements.For(map).FirstOrDefault(s => s.Kind == SettlementKind.Port) is Settlement port && port.Reach == trunk.Mouth.Id,
             $"seed {seed}: the start's port stands at the trunk's mouth");
+        Meanders(map, trunk);
         FloodplainWatersOn(map, trunk);
+    }
+
+    /// <summary>On the lower course, at least this share of the trunk's nodes stand half the meanders' amplitude off the course.</summary>
+    private const double LeastSwungShare = 0.25;
+
+    /// <summary>And at least this share on each side of it: the trunk swings both ways.</summary>
+    private const double LeastSideShare = 0.1;
+
+    /// <summary>At least this share of the lower course's trunk nodes run in the meandering channel: the trunk takes the meanders.</summary>
+    private const double LeastOnChannelShare = 0.8;
+
+    /// <summary>
+    /// The trunk's meanders (#11435): on its lower course, above the estuary, the trunk itself winds across its floor - it runs
+    /// in the meandering channel, a good share of its nodes stand well off the drawn course, on both sides - and never leaves the floor.
+    /// </summary>
+    private static void Meanders(WorldMap map, GreatRiverTrunk trunk)
+    {
+        ulong seed = map.Configuration.Seed;
+        GreatRiverCourse course = trunk.Course;
+        if (!course.Meanders) return;
+        MapGrid grid = MapRegions.For(map).Drainage.Grid;
+        double from = course.River.MeanderFrom + 0.1, to = 1 - (2 * course.EstuaryLength / course.Length);
+        double amplitude = course.River.MeanderAmplitude * course.River.FloorHalfWidth;
+        double onChannel = (course.River.ChannelHalfWidthMetres + grid.Spacing) / map.Radius;
+        int lower = 0, swung = 0, left = 0, right = 0, off = 0, inChannel = 0;
+        foreach (int node in trunk.Stem.SelectMany(reach => reach.Nodes).Distinct())
+        {
+            (double distance, int side, double share) = course.Nearest(grid.X(node) / map.Radius, grid.Z(node) / map.Radius);
+            if (share < from || share > to) continue;
+            lower++;
+            if (distance > course.River.FloorHalfWidth) off++;
+            if (course.ChannelDistance(grid.X(node) / map.Radius, grid.Z(node) / map.Radius) <= onChannel) inChannel++;
+            if (distance < amplitude / 2) continue;
+            swung++;
+            if (side > 0) left++;
+            else right++;
+        }
+
+        Console.WriteLine($"great river, seed {seed}: {inChannel} of {lower} lower-course trunk nodes in the meandering channel, {swung} swung half a meander off the course ({left} left, {right} right), {off} off the floor");
+        Check.That(lower > 0 && inChannel >= lower * LeastOnChannelShare, $"seed {seed}: the trunk runs in its meandering channel on its lower course ({inChannel} of {lower} nodes)");
+        Check.That(lower > 0 && swung >= lower * LeastSwungShare && left >= lower * LeastSideShare && right >= lower * LeastSideShare,
+            $"seed {seed}: the trunk meanders across its floor on its lower course ({swung} of {lower} nodes half a meander off the course, {left} left and {right} right)");
+        Check.That(off == 0, $"seed {seed}: the meandering trunk keeps to its floor ({off} nodes beyond it)");
     }
 
     /// <summary>What the floodplain must hold of still water: oxbow lakes and backwaters.</summary>

@@ -165,7 +165,15 @@
     "WanderWavelength": 0.25,
     "EstuaryHalfWidth": 0.012,
     "EstuaryLength": 0.05,
-    "EstuaryVary": 0.4
+    "EstuaryVary": 0.4,
+    // Its meanders (#11435): the channel swings MeanderAmplitude of the floor's half-width either side of the course over
+    // MeanderWavelength (map units), from MeanderFrom of the way down, easing back before the estuary; the floor stands ChannelDepth m
+    // above it, easing down into it over ChannelHalfWidthMetres each side, so the trunk winds across its floodplain.
+    "MeanderAmplitude": 0.45,
+    "MeanderWavelength": 0.04,
+    "MeanderFrom": 0.3,
+    "ChannelDepth": 4,
+    "ChannelHalfWidthMetres": 300
   },
   // The settled land (#11425, Patch 2026-12-06): where people live and how many of each kind. The field is the density these
   // areas give a point (the highest where they overlap; weight 0 empties a circle; "Kinds" counts for those kinds only), times

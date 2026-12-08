@@ -73,13 +73,13 @@ internal sealed class MapDrainage
         // Valley incision (#11271): a river may stand as far below the continent as its catchment and the land's relief
         // about it allow, beyond the region relief's own ruggedness; the region tiles open its valley sides.
         double[]? sideSlope = null;
+        GreatRiverCourse? river = continent.RegionFrame is null && continent.Scale.Continental
+            ? GreatRiverCourse.For(design ?? ContinentDesign.For(continent.Configuration.Size), continent.Configuration.Contract.GeographyNoiseSeed)
+            : null;
         if (valleys.Incision > 0)
         {
             double[] landRelief = ValleyRules.Relief(Grid, surface, (int)Math.Round(ValleyRules.ReliefReachMetres / Grid.Spacing));
             // The great river's floor (#11426) is its floodplain: the trunk runs across it, no deeper than a bank below.
-            GreatRiverCourse? river = continent.RegionFrame is null && continent.Scale.Continental
-                ? GreatRiverCourse.For(design ?? ContinentDesign.For(continent.Configuration.Size), continent.Configuration.Contract.GeographyNoiseSeed)
-                : null;
             sideSlope = new double[count];
             for (int i = 0; i < count; i++)
             {
@@ -105,6 +105,9 @@ internal sealed class MapDrainage
             for (int i = 0; i < count; i++)
                 if (!outlet[i] && envelope[i] < h[i]) h[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, envelope[i]);
         }
+        // The great river's meanders (#11435): its winding channel laid into the floor, the floor raised above it, so the trunk
+        // is routed along it and winds across its floodplain.
+        if (river is { Meanders: true }) CutChannel(river, continent.Radius, h, outlet);
         MapFlow.Fill(Grid, h, outlet, MapFlow.FillGradient);
         // Routed over the heights as stored, so the paths are the stored surface's.
         double[] routed = h.Select(v => (double)(float)v).ToArray();
@@ -230,6 +233,94 @@ internal sealed class MapDrainage
             if (r != MapFlow.Base && h[r] > h[i]) h[r] = h[i];
         }
     }
+
+    /// <summary>
+    /// Lays the great river's meandering channel (#11435) into the drainage's heights, from where its meanders come in to its
+    /// mouth. The lower course runs across a floor near the sea's level with no depth to cut into, where the routing takes the
+    /// shortest way down a flat; so the channel keeps the floor's own lowest, never rising toward the mouth, and the floor about
+    /// it stands its depth above that channel, easing down into it across its half-width. The trunk then has one low line to
+    /// run down, and winds with it.
+    /// </summary>
+    /// <summary>How far along the channel the floor's lift above it eases in at its head and out toward its mouth (m).</summary>
+    private const double ChannelEaseMetres = 10_000;
+
+    private void CutChannel(GreatRiverCourse river, double radius, double[] h, bool[] outlet)
+    {
+        double half = river.River.ChannelHalfWidthMetres, depth = river.River.ChannelDepth;
+        IReadOnlyList<(double X, double Z)> channel = river.Channel;
+        MapGrid grid = Grid;
+        int n = channel.Count;
+        double[] at = new double[n];
+        for (int k = 1; k < n; k++) at[k] = at[k - 1] + Math.Sqrt(Square(channel[k].X - channel[k - 1].X) + Square(channel[k].Z - channel[k - 1].Z));
+        double floor = river.River.FloorHalfWidth * radius;
+        int reach = (int)Math.Ceiling(floor / grid.Spacing);
+
+        // The channel's bed: the floor's lowest about each of its points, carried down so it never rises toward the mouth.
+        double[] bed = new double[n];
+        double running = double.PositiveInfinity;
+        for (int k = 0; k < n; k++)
+        {
+            if (at[k] < river.River.MeanderFrom * at[^1]) { bed[k] = double.NaN; continue; }
+            int cx = (int)Math.Round(((channel[k].X * radius) + radius) / grid.Spacing), cz = (int)Math.Round(((channel[k].Z * radius) + radius) / grid.Spacing);
+            double lowest = double.PositiveInfinity;
+            for (int gz = Math.Max(0, cz - reach); gz <= Math.Min(grid.Segments, cz + reach); gz++)
+            for (int gx = Math.Max(0, cx - reach); gx <= Math.Min(grid.Segments, cx + reach); gx++)
+            {
+                int i = (gz * grid.Side) + gx;
+                if (!outlet[i] && Square(gx - cx) + Square(gz - cz) <= reach * reach) lowest = Math.Min(lowest, h[i]);
+            }
+
+            if (double.IsFinite(lowest)) running = Math.Min(running, Math.Max(GenerationConstants.MinimumTerrainHeight, lowest));
+            bed[k] = running;
+        }
+
+        // The floor's lift eases in from the stretch's head and out toward the mouth, so the trunk comes into the channel and
+        // out to the sea without climbing over a raised floor.
+        int first = Array.FindIndex(bed, double.IsFinite);
+        if (first < 0) return;
+        double ease = ChannelEaseMetres / radius, from = at[first], to = at[^1];
+        double Lift(double along) => depth * WorldMap.Smooth(Math.Clamp(Math.Min(along - from, to - along) / ease, 0, 1));
+
+        // Each floor node's nearest point on the channel's meandering stretch, the bed there and how far the floor stands above it;
+        // none past either end of the stretch.
+        int count = h.Length;
+        double[] nearest = new double[count], bedAt = new double[count], liftAt = new double[count];
+        bool[] beyond = new bool[count];
+        Array.Fill(nearest, double.PositiveInfinity);
+        for (int k = 1; k < n; k++)
+        {
+            if (!double.IsFinite(bed[k - 1]) || !double.IsFinite(bed[k])) continue;
+            double ax = channel[k - 1].X * radius, az = channel[k - 1].Z * radius, bx = channel[k].X * radius, bz = channel[k].Z * radius;
+            double ex = bx - ax, ez = bz - az, lengthSquared = (ex * ex) + (ez * ez);
+            int x0 = Math.Max(0, (int)Math.Floor((Math.Min(ax, bx) - floor + radius) / grid.Spacing)), x1 = Math.Min(grid.Segments, (int)Math.Ceiling((Math.Max(ax, bx) + floor + radius) / grid.Spacing));
+            int z0 = Math.Max(0, (int)Math.Floor((Math.Min(az, bz) - floor + radius) / grid.Spacing)), z1 = Math.Min(grid.Segments, (int)Math.Ceiling((Math.Max(az, bz) + floor + radius) / grid.Spacing));
+            for (int gz = z0; gz <= z1; gz++)
+            for (int gx = x0; gx <= x1; gx++)
+            {
+                int i = (gz * grid.Side) + gx;
+                if (outlet[i]) continue;
+                double x = grid.X(i), z = grid.Z(i);
+                double t = lengthSquared > 0 ? Math.Clamp((((x - ax) * ex) + ((z - az) * ez)) / lengthSquared, 0, 1) : 0;
+                double distance = Math.Sqrt(Square(x - ax - (ex * t)) + Square(z - az - (ez * t)));
+                if (distance >= nearest[i]) continue;
+                nearest[i] = distance;
+                bedAt[i] = bed[k - 1] + ((bed[k] - bed[k - 1]) * t);
+                liftAt[i] = Lift(at[k - 1] + ((at[k] - at[k - 1]) * t));
+                beyond[i] = (k - 1 == first && t <= 0) || (k == n - 1 && t >= 1);
+            }
+        }
+
+        // The channel at its bed, easing up its half-width to the floor its lift above, which no node on the floor stands below.
+        for (int i = 0; i < count; i++)
+        {
+            if (!double.IsFinite(nearest[i]) || river.FloorWeight(grid.X(i) / radius, grid.Z(i) / radius) <= 0) continue;
+            double target = bedAt[i] + (liftAt[i] * WorldMap.Smooth(Math.Min(1, nearest[i] / half)));
+            if (nearest[i] < half) h[i] = Math.Min(h[i], target);
+            else if (!beyond[i]) h[i] = Math.Max(h[i], target);
+        }
+    }
+
+    private static double Square(double value) => value * value;
 
     /// <summary>
     /// Reaches split where they enter and leave a lake (#9876 review), so a lake sits between the reaches

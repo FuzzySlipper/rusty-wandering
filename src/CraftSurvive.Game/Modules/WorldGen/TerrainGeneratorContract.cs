@@ -232,9 +232,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// open over the lower stance's head, where its body crosses before it drops, as a step up already needed over its own head,
     /// so the walker carve digs that cell or goes round, and no way steps down under a lip a body cannot pass; and the touch-up
     /// makes rock of every barely open cell a leg stands on, which the walker counted as floor while the collision's surface
-    /// lay inside it and the cave's water filled it.
+    /// lay inside it and the cave's water filled it;
+    /// version 99 winds the great river across its floor (#11435): its channel swings kilometres either side of the course in
+    /// meanders on its lower course, easing back to it before the estuary, and is laid into the drainage at the floor's lowest
+    /// with the floor raised its depth above it, so the trunk is routed down it and winds across its floodplain.
     /// </summary>
-    internal const uint CurrentVersion = 98;
+    internal const uint CurrentVersion = 99;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

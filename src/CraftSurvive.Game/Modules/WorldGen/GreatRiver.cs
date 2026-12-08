@@ -79,6 +79,27 @@ internal sealed record DesignGreatRiver
     /// <summary>How far the course keeps outside a range's half-width or a peak's radius (map units).</summary>
     public double Clearance { get; init; } = 0.01;
 
+    /// <summary>
+    /// The trunk's meanders across its floor (#11435): how far its channel swings either side of the course, as a share of the
+    /// floor's half-width; none at 0. The channel is laid into the drainage's floor, so the trunk itself winds across it.
+    /// </summary>
+    public double MeanderAmplitude { get; init; }
+
+    /// <summary>A meander's wavelength along the course (map units), varied a little along it by the seed.</summary>
+    public double MeanderWavelength { get; init; } = 0.04;
+
+    /// <summary>The share of the course from its head where the meanders come in; they are whole a tenth of the course on.</summary>
+    public double MeanderFrom { get; init; } = 0.3;
+
+    /// <summary>
+    /// How far the floor stands above the meandering channel (m), more than <see cref="FloodplainDepth"/>: the channel keeps the
+    /// floor's lowest and the floor about it is raised this far above it, so the trunk has one low line to take.
+    /// </summary>
+    public double ChannelDepth { get; init; } = 4;
+
+    /// <summary>The channel's half-width on the drainage lattice (m), across which the floor eases down into it.</summary>
+    public double ChannelHalfWidthMetres { get; init; } = 300;
+
     internal void Validate(ContinentDesign design)
     {
         if (Courses.Count == 0 || Courses.Any(course => course.Count < 2 || course.Any(point => point.Length < 3 || point[2] < 0)))
@@ -87,6 +108,9 @@ internal sealed record DesignGreatRiver
         if (BasinLift is < -1 or > 0 || FloorLift is < -1 or > 0) throw new InvalidDataException($"Great river '{Name}' lowers the land: its lifts are from -1 to 0.");
         if (BasinDraw is < 0 or > 1) throw new InvalidDataException($"Great river '{Name}' draws its basin down by a share from 0 to 1.");
         if (BasinVary is < 0 or >= 1 || EstuaryVary is < 0 or >= 1) throw new InvalidDataException($"Great river '{Name}' varies its widths by a share under 1.");
+        if (MeanderAmplitude is < 0 or > 0.8 || MeanderWavelength <= 0 || MeanderFrom is < 0 or > 1 || ChannelHalfWidthMetres <= 0
+            || (MeanderAmplitude > 0 && ChannelDepth <= FloodplainDepth))
+            throw new InvalidDataException($"Great river '{Name}' meanders by a share of its floor from 0 to 0.8, over a positive wavelength, in a channel its floor stands above by more than its floodplain depth.");
         // The course as drawn must keep clear of what it may not cross; the seed only moves it to where it still does.
         for (int c = 0; c < Courses.Count; c++)
             for (int k = 0; k < Courses[c].Count; k++)
@@ -125,6 +149,16 @@ internal sealed class GreatRiverCourse
     private const ulong CourseSalt = 0x5DEECE66D1F3A7B9UL;
     private const ulong WanderSalt = 0x7C3A91E58B24F60DUL;
     private const ulong ShapeSalt = 0x9E6C63D0676A9A99UL;
+    private const ulong MeanderSalt = 0x3C6EF372FE94F82BUL;
+
+    /// <summary>The meandering channel is laid at this share of the course's step.</summary>
+    private const int ChannelSubsteps = 4;
+
+    /// <summary>The meanders come in, and ease out before the estuary, over this share of the course and this many estuary lengths.</summary>
+    private const double MeanderRamp = 0.1, MeanderEstuaryEase = 1;
+
+    /// <summary>How far the seed sways a meander's phase (radians), over three wavelengths, so the loops are not all alike.</summary>
+    private const double MeanderSway = 1.5, MeanderSwayWavelengths = 3;
 
     private static readonly ConditionalWeakTable<DesignGreatRiver, Dictionary<ulong, GreatRiverCourse>> Resolved = [];
 
@@ -153,9 +187,34 @@ internal sealed class GreatRiverCourse
 
     private readonly double[] along;
 
-    private GreatRiverCourse(DesignGreatRiver river, int choice, IReadOnlyList<(double X, double Z)> waypoints, IReadOnlyList<(double X, double Z)> points,
-        double left, double right, double estuaryHalfWidth, double estuaryLength)
+    /// <summary>
+    /// The trunk's channel across its floor (#11435), map units, head to mouth: the course swung either side in meanders on its
+    /// lower course, easing back to it before the estuary; the course itself up to its mouth where the design asks for none.
+    /// </summary>
+    internal IReadOnlyList<(double X, double Z)> Channel { get; }
+
+    /// <summary>Whether the channel meanders: the design asks for it.</summary>
+    internal bool Meanders => River.MeanderAmplitude > 0;
+
+    /// <summary>How far a point (map units) stands from the meandering channel (map units).</summary>
+    internal double ChannelDistance(double u, double v)
     {
+        double best = double.PositiveInfinity;
+        for (int k = 1; k < Channel.Count; k++)
+        {
+            (double X, double Z) a = Channel[k - 1], b = Channel[k];
+            double ex = b.X - a.X, ez = b.Z - a.Z, lengthSquared = (ex * ex) + (ez * ez);
+            double t = lengthSquared > 0 ? Math.Clamp((((u - a.X) * ex) + ((v - a.Z) * ez)) / lengthSquared, 0, 1) : 0;
+            best = Math.Min(best, Square(u - a.X - (ex * t)) + Square(v - a.Z - (ez * t)));
+        }
+
+        return Math.Sqrt(best);
+    }
+
+    private GreatRiverCourse(DesignGreatRiver river, int choice, IReadOnlyList<(double X, double Z)> waypoints, IReadOnlyList<(double X, double Z)> points,
+        double left, double right, double estuaryHalfWidth, double estuaryLength, IReadOnlyList<(double X, double Z)> channel)
+    {
+        Channel = channel;
         River = river;
         Choice = choice;
         Waypoints = waypoints;
@@ -222,6 +281,7 @@ internal sealed class GreatRiverCourse
         double estuaryLength = river.EstuaryLength * (1 + (river.EstuaryVary * Signed(MapNoise.Unit(seed ^ ShapeSalt, 0, 3))));
 
         List<(double X, double Z)> points = Wandered(design, river, Smooth(waypoints), seed);
+        List<(double X, double Z)> channel = Meandered(river, points, estuaryLength, seed);
         // On out to sea across the coast band, straight off the drawn coast, so the estuary follows the river out to wherever the
         // coast resolves.
         (double X, double Z) mouth = points[^1];
@@ -230,7 +290,45 @@ internal sealed class GreatRiverCourse
         double outward = Math.Sqrt((ox * ox) + (oz * oz));
         if (outward > 0)
             for (double d = Step; d <= design.CoastBand; d += Step) points.Add((mouth.X + (ox / outward * d), mouth.Z + (oz / outward * d)));
-        return new(river, choice, waypoints, points, left, right, estuaryHalfWidth, estuaryLength);
+        return new(river, choice, waypoints, points, left, right, estuaryHalfWidth, estuaryLength, channel);
+    }
+
+    /// <summary>
+    /// The trunk's meandering channel (#11435): the course to its mouth at a finer step, each point moved across it by a sine of
+    /// the design's amplitude and wavelength, its phase swayed by a seeded noise; whole from a little past where the meanders come
+    /// in, easing back to the course before the estuary.
+    /// </summary>
+    private static List<(double X, double Z)> Meandered(DesignGreatRiver river, List<(double X, double Z)> course, double estuaryLength, ulong seed)
+    {
+        List<(double X, double Z)> fine = [course[0]];
+        for (int k = 1; k < course.Count; k++)
+            for (int s = 1; s <= ChannelSubsteps; s++)
+            {
+                double t = (double)s / ChannelSubsteps;
+                fine.Add((course[k - 1].X + ((course[k].X - course[k - 1].X) * t), course[k - 1].Z + ((course[k].Z - course[k - 1].Z) * t)));
+            }
+
+        if (river.MeanderAmplitude <= 0) return fine;
+        double[] at = new double[fine.Count];
+        for (int k = 1; k < fine.Count; k++) at[k] = at[k - 1] + Math.Sqrt(Square(fine[k].X - fine[k - 1].X) + Square(fine[k].Z - fine[k - 1].Z));
+        double total = at[^1], amplitude = river.MeanderAmplitude * river.FloorHalfWidth;
+        ulong meanderSeed = seed ^ MeanderSalt;
+        double phase = 2 * Math.PI * MapNoise.Unit(meanderSeed, 0, 0);
+        List<(double X, double Z)> moved = new(fine.Count);
+        for (int k = 0; k < fine.Count; k++)
+        {
+            (double X, double Z) a = fine[Math.Max(0, k - 1)], b = fine[Math.Min(fine.Count - 1, k + 1)];
+            double dx = b.X - a.X, dz = b.Z - a.Z, length = Math.Sqrt((dx * dx) + (dz * dz));
+            if (length <= 0 || total <= 0) { moved.Add(fine[k]); continue; }
+            double share = at[k] / total;
+            double inward = WorldMap.Smooth(Math.Clamp((share - river.MeanderFrom) / MeanderRamp, 0, 1));
+            double seaward = WorldMap.Smooth(Math.Clamp(((total - at[k]) - estuaryLength) / (MeanderEstuaryEase * estuaryLength), 0, 1));
+            double sway = MeanderSway * MapNoise.Gradient(meanderSeed, at[k] / (MeanderSwayWavelengths * river.MeanderWavelength), 0.5);
+            double offset = amplitude * inward * seaward * Math.Sin((2 * Math.PI * at[k] / river.MeanderWavelength) + phase + sway);
+            moved.Add((fine[k].X + (-dz / length * offset), fine[k].Z + (dx / length * offset)));
+        }
+
+        return moved;
     }
 
     /// <summary>A share in [0, 1) as one in [-1, 1).</summary>
