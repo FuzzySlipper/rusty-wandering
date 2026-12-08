@@ -42,14 +42,13 @@ internal static class FarmlandChecks
         MapDrainage drainage = MapRegions.For(map).Drainage;
         MapGrid grid = farmland.Grid;
         Settlement[] all = [.. SettledLand.All(map)];
-        ulong seed = map.Configuration.Contract.GeographyNoiseSeed;
 
-        // Who farms: from the kind alone, so a change to where settlements stand flows through.
+        // Who farms: the settlements' own decision (#11482), so a change to where settlements stand flows through.
         HashSet<string> farmed = [.. farmland.Hinterlands.Select(h => h.Settlement.Key)];
         foreach (SettlementKind kind in new[] { SettlementKind.Town, SettlementKind.Village, SettlementKind.Hamlet, SettlementKind.Farmstead })
             Check.That(all.Where(s => s.Kind == kind).All(s => farmed.Contains(s.Key)), $"every {kind} farms the land about it");
         Check.That(all.Where(s => s.Kind is SettlementKind.TradingPost or SettlementKind.Hold).All(s => !farmed.Contains(s.Key)), "no trading post or hold farms");
-        Check.That(all.All(s => farmed.Contains(s.Key) == Farmland.Farms(farmDesign, s, seed)), "a settlement farms just where its kind's share says it does");
+        Check.That(all.All(s => farmed.Contains(s.Key) == (s.Farmed && farmDesign.Of(s.Kind) is not null)), "a settlement farms just where it was placed as farmed");
 
         // Fields only on suitable ground, within their bands; scrub within the scrub's reach.
         int[] offsets = grid.Offsets();

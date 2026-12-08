@@ -238,9 +238,13 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// with the floor raised its depth above it, so the trunk is routed down it and winds across its floodplain;
     /// version 100 farms the land about a settlement (#11428): fields in its close, infield and outfield bands are tilled where
     /// ploughed or under roots and stay grass as hay or fallow, field lanes are trodden, no tree stands on farmland, and the
-    /// scrub beyond is half cleared.
+    /// scrub beyond is half cleared;
+    /// version 101 places the settlements by their types (#11482): hamlets stand off the trails, set back from the canoe rivers
+    /// and lakes, with a path laid to each; a port farms only where its land would bear a farmstead, and a trading post never;
+    /// towns stand only on fresh water; farmsteads gather only about farmed places, at least one about each; a post at a pass's
+    /// foot or a tower's approach gets a trail where one can climb there.
     /// </summary>
-    internal const uint CurrentVersion = 100;
+    internal const uint CurrentVersion = 101;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

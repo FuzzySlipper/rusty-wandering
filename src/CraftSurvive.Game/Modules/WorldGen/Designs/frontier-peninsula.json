@@ -203,12 +203,12 @@
     "ClumpFloor": 0.15,
     "HighestGroundMetres": 1400,
     "Kinds": {
-      "Port": { "Count": 3, "SpacingMetres": 80000, "LeastField": 0.1 },
+      "Port": { "Count": 3, "SpacingMetres": 80000, "LeastField": 0.1, "Farmland": "Optional" },
       "Town": { "Count": 10, "SpacingMetres": 25000, "LeastField": 0.2 },
       "Village": { "Count": 30, "SpacingMetres": 8000, "LeastField": 0.2, "WithinMetres": [0, 25000] },
-      "Hamlet": { "Count": 40, "SpacingMetres": 3000, "LeastField": 0.15, "WithinMetres": [0, 10000] },
+      "Hamlet": { "Count": 40, "SpacingMetres": 3000, "LeastField": 0.15, "WithinMetres": [0, 10000], "RiverSetbackMetres": 1000 },
       "Farmstead": { "Count": 125, "SpacingMetres": 1000, "LeastField": 0.1, "WithinMetres": [500, 5000] },
-      "TradingPost": { "Count": 8, "SpacingMetres": 30000, "LeastField": 0.01, "MostField": 0.3, "ClearOfTownsMetres": 15000 }
+      "TradingPost": { "Count": 8, "SpacingMetres": 30000, "LeastField": 0.01, "MostField": 0.3, "ClearOfTownsMetres": 15000, "Farmland": "Never" }
     },
     // Trails (#11454): routes between the ports, towns and villages along easy ground, each lattice step costing its length grown
     // with the square of its grade over GradeScale (none steeper than SteepestGrade), plus what its river costs to cross (m of easy
@@ -227,8 +227,9 @@
     // cost of walking out (m): a step's length grown with the square of its grade over GradeScale, plus PoorLandMetres onto land
     // too poor to farm and RiverMetres or BigRiverMetres across a canoe or bigger river, so the fields follow valleys and river
     // flats. Only land of at least LeastQuality is farmed: flat (FlatGrade to SteepGrade), moist and mild enough; a river's
-    // floodplain's fields MeadowHayShare as water meadow, mown for hay. River towns, villages, hamlets and farmsteads always farm; a port only by
-    // Share; trading posts and the hold never.
+    // floodplain's fields MeadowHayShare as water meadow, mown for hay. Which settlements farm is the settlement kinds'
+    // Farmland above (#11482): river towns, villages, hamlets and farmsteads always, a port where its land would bear a
+    // farmstead, trading posts and the hold never.
     // On foot, the bands are cut into fields of about CloseFieldMetres, InfieldFieldMetres and OutfieldFieldMetres a side, each
     // with a HeadlandMetres grass edge, growing grain, root crops, hay or fallow by the band's crop mix (InfieldCrops, OutfieldCrops)
     // leaned by the climate; each kind's Lanes field lanes, LaneHalfMetres either side, run out from its seat. The close band's
@@ -236,7 +237,7 @@
     // WallRock rocky or colder than WallColdTemperature, hedgerows where it is HedgeMoisture moist, wattle fences elsewhere.
     "Farmland": {
       "Kinds": {
-        "Port": { "Lanes": 4, "Share": 0.5, "CloseMetres": 200, "InfieldMetres": 1000, "OutfieldMetres": [1500, 2500] },
+        "Port": { "Lanes": 4, "CloseMetres": 200, "InfieldMetres": 1000, "OutfieldMetres": [1500, 2500] },
         "Town": { "Lanes": 6, "CloseMetres": 200, "InfieldMetres": 1000, "OutfieldMetres": [3500, 5000] },
         "Village": { "Lanes": 5, "CloseMetres": 120, "InfieldMetres": 1000, "OutfieldMetres": [3000, 5000] },
         "Hamlet": { "Lanes": 4, "CloseMetres": 80, "InfieldMetres": 700, "OutfieldMetres": [2000, 3500] },

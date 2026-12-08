@@ -364,8 +364,10 @@ internal static class Settlements
         foreach ((Reach reach, double shelter, double flat, double score) in harbours)
         {
             if (Stand(grid, Shore(reach), Usable, StandCells(network, reach.Id)) is not int site) continue;
+            // The start port is the capital (#11482), the one port set above every other.
             Settlement chosenPort = new(Pick(PortNames, seed, 0), SettlementKind.Port, grid.X(site), grid.Z(site), reach.Id, SettlementReason.Mouth, score,
-                shelter, flat, reach.Flow >= largestFlow);
+                shelter, flat, reach.Flow >= largestFlow)
+            { Capital = true, Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Port, site) };
             if (!Seatable(chosenPort)) continue;
             chosen.Add(chosenPort);
             port = reach;
@@ -399,13 +401,16 @@ internal static class Settlements
                 candidates.Add((Shore(mouth), mouth.Id, SettlementReason.Harbour, Weigh(mouth.Id, HarbourWeight)));
 
         int named = 0;
+        // A river town stands on fresh water (#11482): never at a mouth on the open sea, which is a port's.
+        bool Fresh(int reach) => !SettledLand.OnSaltWater(continent, network, network.Reaches[reach]);
         // Towns spread up the port's own river first, as many as its spacing allows; only then elsewhere.
-        foreach ((int node, int reach, SettlementReason reason, double score) in candidates
+        foreach ((int node, int reach, SettlementReason reason, double score) in candidates.Where(c => Fresh(c.Reach))
             .OrderByDescending(c => network.MouthOf(c.Reach) == port.Id).ThenByDescending(c => c.Score).ThenBy(c => c.Node))
         {
             if (chosen.Count >= townCount + 1) break;
             if (Temperature(node) < TownCoolest || Stand(grid, node, TownUsable, StandCells(network, reach)) is not int site) continue;
-            Settlement town = new(Pick(TownNames, seed, named + 1), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score);
+            Settlement town = new(Pick(TownNames, seed, named + 1), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score)
+            { Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Town, site) };
             if (!Seatable(town)) continue;
             named++;
             chosen.Add(town);

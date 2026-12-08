@@ -70,6 +70,12 @@ internal static class SettlementChecks
         // Where enough trails meet (#11454), a crossroads village's site.
         TrailNetwork? trails = TrailNetwork.For(map);
         int[] crossroads = trails is null ? [] : [.. trails.Crossroads(settled.Trails!.CrossroadsArms).Select(c => c.Node)];
+        // How far back from a canoe river or lake a hamlet off the trails stands (#11482), read from the water network.
+        double setback = settled.Of(SettlementKind.Hamlet)?.RiverSetbackMetres ?? 0;
+        int[] water = [.. network.Reaches.Where(r => r.Class >= Navigability.Canoe).SelectMany(r => r.Nodes).Concat(network.Lakes.SelectMany(l => l.Nodes)).Distinct()];
+        double FromWater(double x, double z) => water.Min(n => Math.Sqrt(Math.Pow(grid.X(n) - x, 2) + Math.Pow(grid.Z(n) - z, 2)));
+        // Whether a place's trails start where a trail runs.
+        bool OnTrail(Settlement place) => trails is not null && trails.Anchors.TryGetValue(place.Key, out int anchor) && trails.Arms(anchor) > 0;
         string? Wrong(Settlement place)
         {
             DesignSettlementKind targets = settled.Of(place.Kind)!;
@@ -88,7 +94,9 @@ internal static class SettlementChecks
             SettlementKind[] about = SettledLand.GathersAbout(place.Kind);
             if (about.Length > 0)
             {
-                Settlement nearest = places.Where(p => about.Contains(p.Kind) && SettledLand.Rank(p.Kind) < SettledLand.Rank(place.Kind)).MinBy(p => Distance(p, place))!;
+                // A farmstead gathers only about a farmed place (#11482).
+                Settlement nearest = places.Where(p => about.Contains(p.Kind) && SettledLand.Rank(p.Kind) < SettledLand.Rank(place.Kind)
+                    && (place.Kind != SettlementKind.Farmstead || p.Farmed)).MinBy(p => Distance(p, place))!;
                 if (targets.WithinMetres is [double least, double most] && (Distance(nearest, place) < least - SeatedSlackMetres || Distance(nearest, place) > most))
                     return FormattableString.Invariant($"{Distance(nearest, place) / 1000:F1} km from {nearest.Name}, outside its band");
             }
@@ -107,11 +115,16 @@ internal static class SettlementChecks
                 SettlementKind.Village when place.Reason == SettlementReason.Ford
                     && (reach.Class != Navigability.Canoe || !Enumerable.Range(0, reach.Nodes.Length).Any(k => NearNode(reach.Nodes[k]) && SettledLand.Fordable(drainage, reach, k))) => "a village with no ford beside it",
                 SettlementKind.Village when place.Reason is not (SettlementReason.StreamMeeting or SettlementReason.Ford) => "a village at neither a stream meeting, a ford nor a crossroads",
-                SettlementKind.Hamlet when place.Reason != SettlementReason.FarmingGround || reach is null || reach.Flow < SettledLand.HamletFlow || !reach.Nodes.Any(NearNode)
+                SettlementKind.Hamlet when trails is not null && place.Reason != SettlementReason.TrailSide => "a hamlet off no trail",
+                SettlementKind.Hamlet when trails is not null && FromWater(place.X, place.Z) < setback
+                    => FormattableString.Invariant($"a hamlet {FromWater(place.X, place.Z):F0} m from a canoe river or lake, nearer than {setback:F0} m"),
+                SettlementKind.Hamlet when trails is not null && !OnTrail(place) => "a hamlet no path reaches",
+                SettlementKind.Hamlet when trails is null && (place.Reason != SettlementReason.FarmingGround || reach is null || reach.Flow < SettledLand.HamletFlow || !reach.Nodes.Any(NearNode))
                     => "a hamlet by no river or stream to farm beside",
                 SettlementKind.Farmstead when place.Reason != SettlementReason.Outfield
                     || places.FirstOrDefault(p => p.Name == place.Parent && about.Contains(p.Kind)) is not Settlement parent
-                    || places.Where(p => about.Contains(p.Kind)).MinBy(p => Distance(p, place)) != parent => "a farmstead outside the outfield of the settlement it names",
+                    || !parent.Farmed || places.Where(p => about.Contains(p.Kind) && p.Farmed).MinBy(p => Distance(p, place)) != parent
+                    => "a farmstead outside the outfield of the farmed settlement it names",
                 SettlementKind.TradingPost when place.Reason == SettlementReason.HeadPastTowns && (reach is null || !heads.Contains(reach.Id) || !NearNode(reach.Source))
                     => "a trading post at no head of navigation",
                 SettlementKind.TradingPost when place.Reason == SettlementReason.PassFoot && !passFeet.Any(NearPoint) => "a trading post at no pass's foot",
@@ -136,13 +149,20 @@ internal static class SettlementChecks
         {
             if (laid.FirstOrDefault(p => p.Kind == kind) is not Settlement place) continue;
             List<(string What, Settlement Broken)> wrongs = [];
-            if (kind is SettlementKind.Port or SettlementKind.Village or SettlementKind.Hamlet)
+            if (kind is SettlementKind.Port or SettlementKind.Village || (kind == SettlementKind.Hamlet && trails is null))
             {
                 wrongs.Add(("with no reach", place with { Reach = -1 }));
                 wrongs.Add(("on a far river", place with { Reach = Far(place).Id }));
             }
 
             if (kind == SettlementKind.Village) wrongs.Add(("as a trading post's reason", place with { Reason = SettlementReason.FarShore }));
+            // A hamlet moved onto the nearest canoe river, or one no path reaches (#11482).
+            if (kind == SettlementKind.Hamlet && trails is not null)
+            {
+                int river = water.MinBy(n => Math.Pow(grid.X(n) - place.X, 2) + Math.Pow(grid.Z(n) - place.Z, 2));
+                wrongs.Add(("beside a river", place with { X = grid.X(river), Z = grid.Z(river) }));
+                wrongs.Add(("with no path", place with { Name = place.Name + " unreached" }));
+            }
             if (kind == SettlementKind.Farmstead && laid.FirstOrDefault(p => p.Kind == SettlementKind.Farmstead && p.Parent != place.Parent) is Settlement other)
                 wrongs.Add(("in another settlement's outfield", place with { Parent = other.Parent }));
             if (kind == SettlementKind.TradingPost)
@@ -171,5 +191,44 @@ internal static class SettlementChecks
         Check.That(SettledLand.Lay(map, design, drainage, Settlements.For(map)).Laid.SequenceEqual(laid),
             $"seed {seed}: the settled land is laid the same way every time");
         Check.That(places.Select(p => p.Key).Distinct().Count() == places.Length, $"seed {seed}: every settlement's key is its own");
+        Types(map, design, field, places);
+    }
+
+    /// <summary>
+    /// The settlement types (#11482; Patch 2026-12-08, board post den-01M9A6EMTZ39VQK9821P5V5ZYG): one capital, the start port; every
+    /// river town on fresh water, farmed, with farmsteads about it; villages and hamlets farmed; a port farmed as its land bears;
+    /// trading posts never farmed and no farmstead gathered about them.
+    /// </summary>
+    private static void Types(WorldMap map, ContinentDesign design, SettlementField field, Settlement[] places)
+    {
+        ulong seed = map.Configuration.Seed;
+        WaterNetwork network = MapRegions.For(map).Drainage.Network;
+        MapGrid grid = network.Grid;
+        Settlement start = Settlements.For(map)[0];
+        Settlement[] capitals = [.. places.Where(p => p.Capital)];
+        Check.That(capitals.Length == 1 && capitals[0] == start && start.Kind == SettlementKind.Port,
+            $"seed {seed}: one capital, the start port ({string.Join(", ", capitals.Select(p => p.Name))})");
+
+        Settlement[] towns = [.. places.Where(p => p.Kind == SettlementKind.Town)];
+        int Farmsteads(Settlement place) => places.Count(p => p.Kind == SettlementKind.Farmstead && p.Parent == place.Name);
+        string[] salt = [.. towns.Where(t => t.Reach >= 0 && SettledLand.OnSaltWater(map, network, network.Reaches[t.Reach])).Select(t => t.Name)];
+        string[] bare = [.. towns.Where(t => !t.Farmed || Farmsteads(t) == 0).Select(t => t.Name)];
+        Console.WriteLine($"settlement types, seed {seed}: capital {start.Name}; towns' farmsteads {string.Join(", ", towns.Select(Farmsteads))}; "
+            + $"ports {string.Join(", ", places.Where(p => p.Kind == SettlementKind.Port).Select(p => $"{p.Name} {(p.Farmed ? "farmed" : "unfarmed")}"))}");
+        Check.That(towns.Length > 0 && salt.Length == 0, $"seed {seed}: every river town stands on fresh water, none at a mouth on the open sea ({string.Join(", ", salt)})");
+        Check.That(bare.Length == 0, $"seed {seed}: every river town is farmed, with farmsteads in its outfield ({string.Join(", ", bare)})");
+
+        string[] unfarmed = [.. places.Where(p => p.Kind is SettlementKind.Village or SettlementKind.Hamlet && !p.Farmed).Select(p => p.Name)];
+        Check.That(unfarmed.Length == 0, $"seed {seed}: every village and hamlet is farmed ({string.Join(", ", unfarmed)})");
+        Settlement[] posts = [.. places.Where(p => p.Kind == SettlementKind.TradingPost)];
+        Check.That(posts.Length > 0 && posts.All(p => !p.Farmed && Farmsteads(p) == 0), $"seed {seed}: no trading post is farmed, and no farmstead gathers about one");
+        // A port is farmed as its land bears: where the farmstead field reaches the farmstead's least.
+        DesignSettlements settled = design.Settlements!;
+        Settlement[] ports = [.. places.Where(p => p.Kind == SettlementKind.Port)];
+        bool Bears(Settlement port) => field.At(grid.Nearest(port.X, port.Z), SettlementKind.Farmstead) >= settled.Of(SettlementKind.Farmstead)!.LeastField;
+        Check.That(settled.Of(SettlementKind.Port)!.Farmland == SettlementFarmland.Optional && ports.All(p => p.Farmed == Bears(p) || Settlement.IsTown(p.Kind) && p.Field == 0),
+            $"seed {seed}: a port is farmed where its land bears farming and not otherwise ({string.Join(", ", ports.Select(p => $"{p.Name} {p.Farmed}/{Bears(p)}"))})");
+        Check.That(places.Where(p => p.Kind == SettlementKind.Farmstead).All(f => places.Any(p => p.Name == f.Parent && p.Farmed)),
+            $"seed {seed}: every farmstead gathers about a farmed place");
     }
 }

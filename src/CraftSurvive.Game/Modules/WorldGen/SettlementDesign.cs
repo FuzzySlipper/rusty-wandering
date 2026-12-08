@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
@@ -62,8 +64,9 @@ internal sealed record DesignSettlements
             if (!Enum.TryParse<SettlementKind>(name, ignoreCase: false, out _))
                 throw new InvalidDataException($"Settlement kind '{name}' must be one of {string.Join(", ", Enum.GetNames<SettlementKind>())}.");
             if (kind.Count < 0 || kind.SpacingMetres < 0 || kind.LeastField is < 0 or > 1 || kind.MostField is < 0 or > 1 || kind.LeastField > kind.MostField
-                || kind.WithinMetres.Length is not (0 or 2) || (kind.WithinMetres.Length == 2 && kind.WithinMetres[0] > kind.WithinMetres[1]))
-                throw new InvalidDataException($"Settlement kind '{name}' needs a count and spacing of at least 0, least and most field values from 0 to 1 in order, and within as [least, most] metres or none.");
+                || kind.WithinMetres.Length is not (0 or 2) || (kind.WithinMetres.Length == 2 && kind.WithinMetres[0] > kind.WithinMetres[1])
+                || kind.RiverSetbackMetres < 0 || !Enum.IsDefined(kind.Farmland))
+                throw new InvalidDataException($"Settlement kind '{name}' needs a count and spacing of at least 0, least and most field values from 0 to 1 in order, within as [least, most] metres or none, a river setback of at least 0 and farmland Always, Optional or Never.");
         }
     }
 }
@@ -115,6 +118,16 @@ internal sealed record DesignSettlementKind
 
     /// <summary>For a trading post: the least distance from any port or town (m), so it serves where they don't.</summary>
     public double ClearOfTownsMetres { get; init; }
+
+    /// <summary>
+    /// Whether the kind is farmed (#11482): Always, Never, or Optional, farmed only where the farmstead field where it stands
+    /// reaches the farmstead's least.
+    /// </summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<SettlementFarmland>))]
+    public SettlementFarmland Farmland { get; init; } = SettlementFarmland.Always;
+
+    /// <summary>For a hamlet off the trails (#11482): the least distance from a canoe-navigable river or lake (m).</summary>
+    public double RiverSetbackMetres { get; init; }
 }
 
 /// <summary>
@@ -274,7 +287,7 @@ internal sealed record DesignFarmland
         {
             if (!Enum.TryParse<SettlementKind>(name, ignoreCase: false, out _))
                 throw new InvalidDataException($"Farmland kind '{name}' must be one of {string.Join(", ", Enum.GetNames<SettlementKind>())}.");
-            if (kind.Share is < 0 or > 1 || kind.CloseMetres < 0 || kind.InfieldMetres < kind.CloseMetres || kind.OutfieldMetres.Length != 2
+            if (kind.CloseMetres < 0 || kind.InfieldMetres < kind.CloseMetres || kind.OutfieldMetres.Length != 2
                 || kind.OutfieldMetres[0] < kind.InfieldMetres || kind.OutfieldMetres[1] < kind.OutfieldMetres[0] || kind.Lanes < 0)
                 throw new InvalidDataException($"Farmland kind '{name}' needs a share from 0 to 1, and close, infield and outfield ([least, most]) metres in order.");
         }
@@ -282,13 +295,11 @@ internal sealed record DesignFarmland
 }
 
 /// <summary>
-/// One farmed kind's bands: the share of its settlements that farm at all (drawn from each one's key), how far its close gardens
+/// One farmed kind's bands: how far its close gardens
 /// reach from its seat (m), and how far its infield and outfield reach (m of easy walking), the outfield's drawn from its key.
 /// </summary>
 internal sealed record DesignFarmedKind
 {
-    public double Share { get; init; } = 1;
-
     public double CloseMetres { get; init; }
 
     public double InfieldMetres { get; init; } = 1000;

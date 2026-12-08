@@ -214,6 +214,10 @@ export interface GoldenSettlement {
   field: number;
   /** The bigger settlement a farmstead gathers about. */
   parent?: string;
+  /** Whether it is farmed (#11482): farmsteads gather only about farmed places. */
+  farmed?: boolean;
+  /** The one capital, the start port (#11482). */
+  capital?: boolean;
 }
 
 /** The trails (#11454): each path as the walked ground draws it, the routes laid and the crossroads. */

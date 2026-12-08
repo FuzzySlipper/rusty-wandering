@@ -46,6 +46,13 @@ internal static class SettledLand
     /// <summary>A crossroads village stands within this many cells of its crossroads (#11454).</summary>
     internal const int CrossroadsStandCells = 3;
 
+    /// <summary>A hamlet off the trails stands within this many cells of a trail (#11482); a path leads to it from there.</summary>
+    internal const int HamletTrailCells = 8;
+
+    /// <summary>A hamlet's rings of candidates about each port, town and village (#11482): how many rings, how many bearings on each, and how much less each scores than a trail's side.</summary>
+    private const int HamletRings = 6, HamletBearings = 16;
+    private const double HamletRingWeight = 0.8;
+
     /// <summary>A tower peak's approach is looked for on this many bearings, this share past its flank's reach.</summary>
     private const int ApproachBearings = 8;
     private const double ApproachBeyond = 1.15;
@@ -118,6 +125,43 @@ internal static class SettledLand
 
     /// <summary>A kind's place in the order kinds are chosen in, the biggest first; the hold ranks with the towns.</summary>
     internal static int Rank(SettlementKind kind) => kind == SettlementKind.Hold ? 1 : Array.IndexOf(Order, kind);
+
+    /// <summary>
+    /// Whether a settlement of a kind standing at a node is farmed (#11482): as its kind's farmland says, a kind that may be farmed
+    /// only where the farmstead field there reaches the farmstead's least; without a design, every kind but a trading post.
+    /// </summary>
+    internal static bool Farms(DesignSettlements? design, SettlementField? field, SettlementKind kind, int node) =>
+        (design?.Of(kind)?.Farmland ?? (kind == SettlementKind.TradingPost ? SettlementFarmland.Never : SettlementFarmland.Always)) switch
+        {
+            SettlementFarmland.Always => true,
+            SettlementFarmland.Never => false,
+            _ => field is not null && design?.Of(SettlementKind.Farmstead) is DesignSettlementKind farm && field.At(node, SettlementKind.Farmstead) >= farm.LeastField,
+        };
+
+    /// <summary>
+    /// The lattice nodes within a distance (m) of a canoe-navigable river or a lake (#11482), which a hamlet off the trails keeps
+    /// back from.
+    /// </summary>
+    internal static bool[] NearWater(WaterNetwork network, double metres)
+    {
+        MapGrid grid = network.Grid;
+        bool[] near = new bool[grid.Count];
+        int cells = (int)Math.Ceiling(metres / grid.Spacing);
+        double reach = metres * metres;
+        void Stamp(int node)
+        {
+            int cx = node % grid.Side, cz = node / grid.Side;
+            for (int z = Math.Max(0, cz - cells); z <= Math.Min(grid.Segments, cz + cells); z++)
+            for (int x = Math.Max(0, cx - cells); x <= Math.Min(grid.Segments, cx + cells); x++)
+                if ((((x - cx) * (x - cx)) + ((z - cz) * (z - cz))) * grid.Spacing * grid.Spacing < reach) near[(z * grid.Side) + x] = true;
+        }
+
+        foreach (Reach river in network.Reaches.Where(r => r.Class >= Navigability.Canoe))
+            foreach (int node in river.Nodes) Stamp(node);
+        foreach (LakeNode lake in network.Lakes)
+            foreach (int node in lake.Nodes) Stamp(node);
+        return near;
+    }
 
     /// <summary>Whether a reach is a mouth on the open sea: it meets the continent's sea, not a lake.</summary>
     internal static bool OnSaltWater(WorldMap continent, WaterNetwork network, Reach reach)
@@ -194,7 +238,8 @@ internal static class SettledLand
             double nearest = double.MaxValue;
             foreach (Settlement s in placed)
             {
-                if (!about.Contains(s.Kind)) continue;
+                // A farmstead gathers only about a farmed place (#11482).
+                if (!about.Contains(s.Kind) || (kind == SettlementKind.Farmstead && !s.Farmed)) continue;
                 double d = Distance(s.X, s.Z, x, z);
                 if (d < nearest) (best, nearest) = (s, d);
             }
@@ -206,10 +251,11 @@ internal static class SettledLand
         double Swayed(SettlementKind kind, int node, double score) => score * (1 + (Sway * ((2 * MapNoise.Unit(seed, (long)kind, node)) - 1)));
 
         // Each kind: its candidates stood on usable ground, scored on the field there, then taken best first while they keep their spacing.
-        void Choose(SettlementKind kind, IEnumerable<(int Node, int Reach, SettlementReason Reason, double Weight, int Cells)> candidates,
-            Func<int, Settlement?, Settlement> make, int? limit = null)
+        List<Settlement> Choose(SettlementKind kind, IEnumerable<(int Node, int Reach, SettlementReason Reason, double Weight, int Cells)> candidates,
+            Func<int, Settlement?, Settlement> make, int? limit = null, Func<int, bool>? fits = null)
         {
-            if (settled.Of(kind) is not DesignSettlementKind targets || targets.Count <= 0) return;
+            List<Settlement> made = [];
+            if (settled.Of(kind) is not DesignSettlementKind targets || targets.Count <= 0) return made;
             int target = Math.Min(limit ?? targets.Count, targets.Count);
             List<(int Site, int Reach, SettlementReason Reason, double Score, double Field)> scored = [];
             HashSet<int> seen = [];
@@ -224,7 +270,7 @@ internal static class SettledLand
                 bool Usable(int i)
                 {
                     double x = grid.X(i), z = grid.Z(i);
-                    if (!Dry(i) || !Playable(x, z)) return false;
+                    if (!Dry(i) || !Playable(x, z) || (fits is not null && !fits(i))) return false;
                     if (gathers && !InBand(targets, Nearest(kind, x, z).Distance)) return false;
                     if (!Spaced(kind, x, z)) return false;
                     double value = field.At(i, kind);
@@ -245,11 +291,17 @@ internal static class SettledLand
                 if (!Spaced(kind, x, z)) continue;
                 (Settlement? about, double distance) = Nearest(kind, x, z);
                 if (GathersAbout(kind).Length > 0 && !InBand(targets, distance)) continue;
-                Settlement made = make(count, about) with { X = x, Z = z, Reach = reach, Reason = reason, Score = at, Parent = about?.Name, Field = at };
-                placed.Add(made);
-                laid.Add(made);
+                Settlement place = make(count, about) with
+                {
+                    X = x, Z = z, Reach = reach, Reason = reason, Score = at, Parent = about?.Name, Field = at, Farmed = Farms(settled, field, kind, site),
+                };
+                placed.Add(place);
+                laid.Add(place);
+                made.Add(place);
                 count++;
             }
+
+            return made;
         }
 
         // Further port cities: calm, sheltered mouths on the open sea, by their river's flow.
@@ -280,26 +332,54 @@ internal static class SettledLand
         Choose(SettlementKind.Village, VillageSites(), Village, trailDesign is null ? null : villages - trailDesign.CrossroadsVillages);
 
         TrailNetwork? trails = null;
+        TrailRouter? router = null;
+        int? AnchorOf(Settlement s)
+        {
+            if (trails!.Anchors.TryGetValue(s.Key, out int known)) return known;
+            if (router!.Anchor(s) is not int node) return null;
+            trails.Anchor(s.Key, node);
+            return node;
+        }
+
+        // A settlement's route: from its anchor to its partner's, each anchored once.
+        void Link(Settlement a, Settlement b)
+        {
+            int? from = AnchorOf(a), to = AnchorOf(b);
+            if (from is int f && to is int t) router!.Route(a.Key, f, b.Key, t);
+        }
+
+        // A path from a place to the nearest trail already laid (#11482): whether it is joined to the trails.
+        bool Spur(Settlement place)
+        {
+            if (AnchorOf(place) is not int from) return false;
+            if (trails!.Arms(from) > 0) return true;
+            int to = -1;
+            double best = double.MaxValue;
+            // The nearest node a trail runs through: not an anchor no trail has reached yet, this place's own among them.
+            foreach (int node in trails.Nodes)
+            {
+                if (trails.Arms(node) == 0) continue;
+                double d = Distance(grid.X(node), grid.Z(node), grid.X(from), grid.Z(from));
+                if (d < best || (d == best && node < to)) (best, to) = (d, node);
+            }
+
+            return to >= 0 && router!.Route(place.Key, from, TrailNetwork.TrailKey, to) is not null;
+        }
+
+        // Drops a place that could not be joined to the trails.
+        void Drop(Settlement place)
+        {
+            placed.Remove(place);
+            laid.Remove(place);
+            trails?.Unanchor(place.Key);
+        }
+
         if (trailDesign is not null)
         {
             trails = new TrailNetwork(grid, seed);
             Settlement[] hubs = [.. placed.Where(s => s.Kind is SettlementKind.Port or SettlementKind.Town)];
-            TrailRouter router = new(continent, drainage, trailDesign, hubs, Playable, trails);
+            router = new(continent, drainage, trailDesign, hubs, Playable, trails);
             HashSet<string> linked = [];
-            // A settlement's route: from its anchor to its partner's, each anchored once.
-            void Link(Settlement a, Settlement b)
-            {
-                int? from = AnchorOf(a), to = AnchorOf(b);
-                if (from is int f && to is int t) router.Route(a.Key, f, b.Key, t);
-            }
-
-            int? AnchorOf(Settlement s)
-            {
-                if (trails.Anchors.TryGetValue(s.Key, out int known)) return known;
-                if (router.Anchor(s) is not int node) return null;
-                trails.Anchor(s.Key, node);
-                return node;
-            }
 
             // The backbone: the ports and towns, each joined to its nearest few and all joined by the shortest links that span them,
             // laid shortest first so the longer ones merge into them.
@@ -325,54 +405,90 @@ internal static class SettledLand
             LinkVillages();
         }
 
-        // Hamlets: farming ground beside a river or stream, near a port, town or village.
-        DesignSettlementKind? hamlet = settled.Of(SettlementKind.Hamlet);
-        double hamletReach = hamlet?.WithinMetres is [_, double most] ? most : double.MaxValue;
-        IEnumerable<(int, int, SettlementReason, double, int)> HamletSites()
+        // Candidates in rings about a place, inner to outer (m), each ring turned half a bearing from the last.
+        IEnumerable<(int, int, SettlementReason, double, int)> RingSites(Settlement about, double inner, double outer, int rings, int bearings,
+            SettlementReason reason, double weight, int cells)
         {
-            foreach (Reach reach in network.Reaches)
+            double turn = MapNoise.Unit(seed, about.X.GetHashCode(), about.Z.GetHashCode()) * 2 * Math.PI;
+            for (int ring = 0; ring < rings; ring++)
             {
-                if (reach.Flow < HamletFlow) continue;
-                for (int k = HamletStepNodes / 2; k < reach.Nodes.Length; k += HamletStepNodes)
+                double distance = inner + ((outer - inner) * (ring + 0.5) / rings);
+                for (int b = 0; b < bearings; b++)
                 {
-                    int node = reach.Nodes[k];
-                    if (Nearest(SettlementKind.Hamlet, grid.X(node), grid.Z(node)).Distance <= hamletReach)
-                        yield return (node, reach.Id, SettlementReason.FarmingGround, 1, StandCells);
+                    double angle = turn + (2 * Math.PI * (b + (0.5 * (ring % 2))) / bearings);
+                    double x = about.X + (Math.Cos(angle) * distance), z = about.Z + (Math.Sin(angle) * distance);
+                    if (Math.Abs(x) >= grid.Radius || Math.Abs(z) >= grid.Radius) continue;
+                    yield return (grid.Nearest(x, z), about.Reach, reason, weight, cells);
                 }
             }
         }
 
-        Choose(SettlementKind.Hamlet, HamletSites(), (index, _) => new(Pick(HamletNames, seed, index), SettlementKind.Hamlet, 0, 0, -1, SettlementReason.FarmingGround, 0));
-
-        // Farmsteads: rings across each port's, town's and village's outfield.
-        DesignSettlementKind? farm = settled.Of(SettlementKind.Farmstead);
-        Dictionary<string, int> farms = [];
-        IEnumerable<(int, int, SettlementReason, double, int)> FarmSites()
+        // Hamlets: a few households in a sea of fields, near a port, town or village. With trails (#11482), off a trail and set
+        // back from the navigable rivers and lakes, a path leading to each; without, on farming ground beside a river or stream.
+        DesignSettlementKind? hamlet = settled.Of(SettlementKind.Hamlet);
+        double hamletReach = hamlet?.WithinMetres is [_, double most] ? most : double.MaxValue;
+        Settlement Hamlet(int index, Settlement? _) => new(Pick(HamletNames, seed, index), SettlementKind.Hamlet, 0, 0, -1, SettlementReason.FarmingGround, 0);
+        // Where a path could be laid from the trails (#11482): a hamlet stands only there, and a trading post off the water is given one there.
+        bool[]? reachable = router?.Reachable();
+        if (trails is not null)
         {
-            if (farm?.WithinMetres is not [double inner, double outer]) yield break;
-            foreach (Settlement about in placed.Where(s => GathersAbout(SettlementKind.Farmstead).Contains(s.Kind)).ToArray())
+            bool[] nearWater = NearWater(network, hamlet?.RiverSetbackMetres ?? 0);
+            // Beside the trails first, then across the farmed country about each place the trails reach, since the trails keep
+            // to the river valleys the setback rules out.
+            IEnumerable<(int, int, SettlementReason, double, int)> TrailSites()
             {
-                double turn = MapNoise.Unit(seed, about.X.GetHashCode(), about.Z.GetHashCode()) * 2 * Math.PI;
-                for (int ring = 0; ring < FarmRings; ring++)
+                foreach (int node in trails.Nodes.Order())
+                    if (Nearest(SettlementKind.Hamlet, grid.X(node), grid.Z(node)).Distance <= hamletReach)
+                        yield return (node, -1, SettlementReason.TrailSide, 1, HamletTrailCells);
+                double inner = hamlet?.WithinMetres is [double least, _] ? least : 0;
+                foreach (Settlement about in placed.Where(s => GathersAbout(SettlementKind.Hamlet).Contains(s.Kind)).ToArray())
+                    foreach ((int node, int _, SettlementReason reason, double weight, int cells) in
+                        RingSites(about, inner, Math.Min(hamletReach, grid.Radius), HamletRings, HamletBearings, SettlementReason.TrailSide, HamletRingWeight, StandCells))
+                        yield return (node, -1, reason, weight, cells);
+            }
+
+            foreach (Settlement place in Choose(SettlementKind.Hamlet, TrailSites(), Hamlet, fits: i => !nearWater[i] && reachable![i]))
+                if (!Spur(place)) Drop(place);
+        }
+        else
+        {
+            IEnumerable<(int, int, SettlementReason, double, int)> HamletSites()
+            {
+                foreach (Reach reach in network.Reaches)
                 {
-                    double distance = inner + ((outer - inner) * (ring + 0.5) / FarmRings);
-                    for (int b = 0; b < FarmBearings; b++)
+                    if (reach.Flow < HamletFlow) continue;
+                    for (int k = HamletStepNodes / 2; k < reach.Nodes.Length; k += HamletStepNodes)
                     {
-                        double angle = turn + (2 * Math.PI * (b + (0.5 * (ring % 2))) / FarmBearings);
-                        double x = about.X + (Math.Cos(angle) * distance), z = about.Z + (Math.Sin(angle) * distance);
-                        if (Math.Abs(x) >= grid.Radius || Math.Abs(z) >= grid.Radius) continue;
-                        yield return (grid.Nearest(x, z), about.Reach, SettlementReason.Outfield, 1, FarmStandCells);
+                        int node = reach.Nodes[k];
+                        if (Nearest(SettlementKind.Hamlet, grid.X(node), grid.Z(node)).Distance <= hamletReach)
+                            yield return (node, reach.Id, SettlementReason.FarmingGround, 1, StandCells);
                     }
                 }
             }
+
+            Choose(SettlementKind.Hamlet, HamletSites(), Hamlet);
         }
 
-        Choose(SettlementKind.Farmstead, FarmSites(), (_, about) =>
+        // Farmsteads: rings across each farmed port's, town's and village's outfield (#11482), at least one about each of them
+        // before the rest are spread best first.
+        DesignSettlementKind? farm = settled.Of(SettlementKind.Farmstead);
+        Dictionary<string, int> farms = [];
+        IEnumerable<(int, int, SettlementReason, double, int)> FarmSites(Settlement about) =>
+            farm?.WithinMetres is [double inner, double outer] ? RingSites(about, inner, outer, FarmRings, FarmBearings, SettlementReason.Outfield, 1, FarmStandCells) : [];
+
+        Settlement Farmstead(int _, Settlement? about)
         {
             string parent = about?.Name ?? "the wild";
             int n = farms[parent] = farms.GetValueOrDefault(parent) + 1;
             return new($"{parent} farmstead {n}", SettlementKind.Farmstead, 0, 0, -1, SettlementReason.Outfield, 0);
-        });
+        }
+
+        Settlement[] farmed = [.. placed.Where(s => GathersAbout(SettlementKind.Farmstead).Contains(s.Kind) && s.Farmed)];
+        // The first about each place stands where that place is the nearest it could gather about, so it is that place's own.
+        foreach (Settlement about in farmed)
+            Choose(SettlementKind.Farmstead, FarmSites(about), Farmstead, placed.Count(s => s.Kind == SettlementKind.Farmstead) + 1,
+                fits: i => ReferenceEquals(Nearest(SettlementKind.Farmstead, grid.X(i), grid.Z(i)).About, about));
+        Choose(SettlementKind.Farmstead, farmed.SelectMany(FarmSites), Farmstead);
 
         // Trading posts: where the settled country meets the wild.
         IEnumerable<(int, int, SettlementReason, double, int)> PostSites()
@@ -387,8 +503,13 @@ internal static class SettledLand
                 yield return (grid.Nearest(x, z), -1, SettlementReason.FarShore, FarShoreWeight, StandCells);
         }
 
-        // A trading post takes the field's thin edge: its most field value keeps it out of the settled heart.
-        Choose(SettlementKind.TradingPost, PostSites(), (index, _) => new(Pick(TradingPostNames, seed, index), SettlementKind.TradingPost, 0, 0, -1, SettlementReason.HeadPastTowns, 0));
+        // A trading post takes the field's thin edge: its most field value keeps it out of the settled heart. It stands on a river or
+        // a lake's shore, or at a pass's foot or a tower's approach, where a trail is laid out to it if one can climb there (#11482);
+        // the one kind allowed out in the wild, it stands there without one otherwise.
+        foreach (Settlement post in Choose(SettlementKind.TradingPost, PostSites(),
+            (index, _) => new(Pick(TradingPostNames, seed, index), SettlementKind.TradingPost, 0, 0, -1, SettlementReason.HeadPastTowns, 0)))
+            if (trails is not null && post.Reason is SettlementReason.PassFoot or SettlementReason.TowerApproach && AnchorOf(post) is int at && reachable?[at] == true)
+                Spur(post);
 
         return new SettledCountry(laid, trails);
     }

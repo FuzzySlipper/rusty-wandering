@@ -18,6 +18,37 @@ internal static class SettlementCensus
     /// <summary>The area density from which a place counts as in the densest settled country.</summary>
     private const double DenseCountry = 0.9;
 
+    /// <summary>
+    /// The settlement types (#11482): the capital, which kinds are farmed, how far the hamlets stand back from the navigable rivers
+    /// and whether a path reaches them, every town on fresh water with farmsteads about it, and the trading posts unfarmed, on a
+    /// river or lake or at a trail's end.
+    /// </summary>
+    private static void Types(WorldMap map, MapDrainage drainage, Settlement[] places, TrailNetwork? trails, Action<string> log, Func<double, string> km)
+    {
+        WaterNetwork network = drainage.Network;
+        MapGrid grid = network.Grid;
+        double Distance(Settlement a, Settlement b) => Math.Sqrt(((a.X - b.X) * (a.X - b.X)) + ((a.Z - b.Z) * (a.Z - b.Z)));
+        log($"  types: capital {string.Join(", ", places.Where(p => p.Capital).Select(p => $"{p.Kind} {p.Name}").DefaultIfEmpty("none"))}; farmed "
+            + string.Join(", ", SettledLand.Order.Select(kind => $"{places.Count(p => p.Kind == kind && p.Farmed)} of {places.Count(p => p.Kind == kind)} {kind}")));
+        log($"    ports: {string.Join(", ", places.Where(p => p.Kind == SettlementKind.Port).Select(p => $"{p.Name} {(p.Farmed ? "farmed" : "unfarmed")}"))}");
+        int[] water = [.. network.Reaches.Where(r => r.Class >= Navigability.Canoe).SelectMany(r => r.Nodes).Concat(network.Lakes.SelectMany(l => l.Nodes)).Distinct()];
+        double[] back = [.. places.Where(p => p.Kind == SettlementKind.Hamlet)
+            .Select(p => water.Min(n => Math.Sqrt(Math.Pow(grid.X(n) - p.X, 2) + Math.Pow(grid.Z(n) - p.Z, 2)))).Order()];
+        int pathed = trails is null ? 0 : places.Count(p => p.Kind == SettlementKind.Hamlet && trails.Anchors.ContainsKey(p.Key) && trails.Arms(trails.Anchors[p.Key]) > 0);
+        if (back.Length > 0)
+            log(FormattableString.Invariant($"    hamlets: from a canoe river or lake {km(back[0])}-{km(back[^1])} km, median {km(back[back.Length / 2])} km; {pathed} of {back.Length} reached by a path"));
+        Settlement[] towns = [.. places.Where(p => p.Kind == SettlementKind.Town)];
+        int fresh = towns.Count(t => t.Reach < 0 || !SettledLand.OnSaltWater(map, network, network.Reaches[t.Reach]));
+        int[] farmsteads = [.. towns.Select(t => places.Count(p => p.Kind == SettlementKind.Farmstead && p.Parent == t.Name)).Order()];
+        if (towns.Length > 0)
+            log($"    towns: {fresh} of {towns.Length} on fresh water, {towns.Count(t => t.Farmed)} farmed; farmsteads about each {farmsteads[0]}-{farmsteads[^1]}, median {farmsteads[farmsteads.Length / 2]}");
+        Settlement[] posts = [.. places.Where(p => p.Kind == SettlementKind.TradingPost)];
+        int onWater = posts.Count(p => p.Reason is SettlementReason.HeadPastTowns or SettlementReason.FarShore);
+        int trailEnd = trails is null ? 0 : posts.Count(p => trails.Anchors.ContainsKey(p.Key) && trails.Arms(trails.Anchors[p.Key]) > 0);
+        int farmedNear = posts.Count(p => places.Any(q => q.Kind == SettlementKind.Farmstead && q.Parent == p.Name));
+        log($"    trading posts: {posts.Count(p => p.Farmed)} of {posts.Length} farmed, {farmedNear} with farmsteads; {onWater} on a river or lake, {trailEnd} at a trail's end; nearest port or town {km(posts.Select(p => places.Where(q => Settlement.IsTown(q.Kind)).Min(q => Distance(p, q))).DefaultIfEmpty(0).Min())} km at the least");
+    }
+
     /// <param name="picture">A PPM to draw the land, the settlement field and every place to; null draws none.</param>
     internal static int Run(WorldMap map, Action<string> log, string? picture = null)
     {
@@ -66,9 +97,10 @@ internal static class SettlementCensus
         int high = settled.Count(p => drainage.GroundAt(p.X, p.Z) > field.Design.HighestGroundMetres);
         log(FormattableString.Invariant($"  clustering: {dense} of {settled.Length} in the densest country (area density {DenseCountry:F1}+), {west} west of the middle; {empty} where the areas give none, {forbidden} in the frontier or neck, {high} above {field.Design.HighestGroundMetres:F0} m"));
         foreach (Settlement place in places)
-            log(FormattableString.Invariant($"    {place.Kind} {place.Name} at ({place.X / 1000:F1}, {place.Z / 1000:F1}) km, {place.Reason}{(place.Parent is null ? "" : $" about {place.Parent}")}, field {place.Field:F2}"));
+            log(FormattableString.Invariant($"    {place.Kind} {place.Name} at ({place.X / 1000:F1}, {place.Z / 1000:F1}) km, {place.Reason}{(place.Parent is null ? "" : $" about {place.Parent}")}, field {place.Field:F2}{(place.Farmed ? ", farmed" : "")}{(place.Capital ? ", the capital" : "")}"));
 
         TrailNetwork? trails = TrailNetwork.For(map);
+        Types(map, drainage, places, trails, log, Km);
         if (trails is not null) Trails(trails, places, field.Design.Trails!, log, Km);
         // What the trails cost (#11454): the settled land laid again with them and without.
         clock.Restart();

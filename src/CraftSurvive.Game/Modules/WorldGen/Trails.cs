@@ -34,6 +34,9 @@ internal sealed class TrailNetwork
     /// <summary>A designed continent's trails; none without settled land.</summary>
     internal static TrailNetwork? For(WorldMap map) => SettledLand.Country(map).Trails;
 
+    /// <summary>What a path's far end is called when it runs to the nearest trail rather than to a settlement (#11482).</summary>
+    internal const string TrailKey = "trail";
+
     internal MapGrid Grid { get; }
 
     /// <summary>The routes, in the order they were laid.</summary>
@@ -67,6 +70,13 @@ internal sealed class TrailNetwork
     {
         anchors[key] = node;
         if (!arms.ContainsKey(node)) arms[node] = [];
+    }
+
+    /// <summary>Forgets a settlement's anchor (#11482), and the node with it where no trail runs through it.</summary>
+    internal void Unanchor(string key)
+    {
+        if (!anchors.Remove(key, out int node)) return;
+        if (arms.TryGetValue(node, out HashSet<int>? next) && next.Count == 0 && !anchors.ContainsValue(node)) arms.Remove(node);
     }
 
     internal void Add(TrailRoute route)
@@ -221,6 +231,33 @@ internal sealed class TrailRouter
 
         if (canyon[b]) step += design.CanyonMetres;
         return Network.Uses(a, b) > 0 ? step * design.TrodShare : step;
+    }
+
+    /// <summary>
+    /// Every lattice node a trail could reach from the trails laid so far (#11482): those joined to them by steps a route may take,
+    /// so a place chosen there can be given a path.
+    /// </summary>
+    internal bool[] Reachable()
+    {
+        bool[] reached = new bool[blocked.Length];
+        Queue<int> open = new();
+        foreach (int node in Network.Nodes)
+        {
+            if (Network.Arms(node) == 0) continue;
+            reached[node] = true;
+            open.Enqueue(node);
+        }
+
+        while (open.TryDequeue(out int node))
+            for (int k = 0; k < 8; k++)
+            {
+                int next = node + offsets[k];
+                if (next < 0 || next >= reached.Length || reached[next] || !grid.IsInterior(next) || double.IsPositiveInfinity(StepCost(node, k))) continue;
+                reached[next] = true;
+                open.Enqueue(next);
+            }
+
+        return reached;
     }
 
     /// <summary>Lays the least-cost route between two anchors and adds it to the network; null where none exists.</summary>

@@ -67,12 +67,13 @@ internal static class TrailChecks
         WaterNetwork network = drainage.Network;
         TrailNetwork trails = TrailNetwork.For(map)!;
         Settlement[] places = [.. SettledLand.All(map)];
-        Settlement[] joinedKinds = [.. places.Where(p => p.Kind is SettlementKind.Port or SettlementKind.Town or SettlementKind.Village)];
+        // Hamlets off the trails at a path's end (#11482); a trading post off the water has one only where a trail can climb.
+        Settlement[] joinedKinds = [.. places.Where(p => p.Kind is SettlementKind.Port or SettlementKind.Town or SettlementKind.Village or SettlementKind.Hamlet)];
         Settlement start = joinedKinds[0];
         HashSet<int> joined = trails.Joined(trails.Anchors[start.Key]);
         string[] apart = [.. joinedKinds.Where(p => !trails.Anchors.TryGetValue(p.Key, out int n) || !joined.Contains(n)).Select(p => p.Name)];
         Console.WriteLine($"trails, seed {seed}: {trails.Routes.Count} routes, {trails.Nodes.Count} nodes, {joinedKinds.Length - apart.Length} of {joinedKinds.Length} joined");
-        Check.That(apart.Length == 0, $"seed {seed}: every port, town and village is joined to {start.Name} by trail ({(apart.Length == 0 ? "all" : string.Join(", ", apart))})");
+        Check.That(apart.Length == 0, $"seed {seed}: every port, town, village and hamlet, and every trading post off the water, is joined to {start.Name} by trail ({(apart.Length == 0 ? "all" : string.Join(", ", apart))})");
         double anchorSlack = (TrailRouter.AnchorCells * grid.Spacing * Math.Sqrt(2)) + 1;
         Check.That(joinedKinds.All(p => Distance(grid.X(trails.Anchors[p.Key]), grid.Z(trails.Anchors[p.Key]), p.X, p.Z) <= anchorSlack),
             $"seed {seed}: each settlement's trails start beside it");

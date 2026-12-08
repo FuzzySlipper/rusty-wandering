@@ -24,8 +24,9 @@ internal readonly record struct FarmCell(short Owner, float Cost, float Quality,
 /// The farmland about a continent's settlements (#11428; Patch 2026-12-06, board thread den-01M9270JZFYWH1DADH6P3Y4BWY): each
 /// farmed settlement's hinterland on the walked drainage's lattice, in three bands - gardens close about it, an infield of
 /// smaller fields to about a kilometre, and an outfield of countryside-scale fields beyond that frays into scrub and then the
-/// wild. Which settlements farm comes from their kind alone (river towns, villages, hamlets and farmsteads always, ports by a
-/// share drawn from their key, trading posts and the hold never), so a change to where settlements stand flows through. A band's
+/// wild. Which settlements farm is the settlements' own decision (<see cref="Settlement.Farmed"/>, #11482: river towns, villages,
+/// hamlets and farmsteads always, a port where its land would bear a farmstead, trading posts and the hold never), so a change
+/// to where settlements stand flows through. A band's
 /// reach is the cost of walking out from the seat (<see cref="DesignFarmland"/>): cheap over flat good land, dear up slopes, over
 /// poor land and across rivers, so the fields run along valleys and river flats. Within it only land good enough to farm - flat,
 /// not too cold or dry, off the rivers' channels - is farmed, a floodplain often as water meadow. Where hinterlands meet, a node belongs to the one it lies
@@ -40,7 +41,7 @@ internal sealed class Farmland
     private const int FrayOctaves = 2;
     private const double FrayPersistence = 0.5, FraySpread = 0.8;
 
-    private const ulong FraySalt = 0x9E3779B97F4A7C15UL, ShareSalt = 0xC2B2AE3D27D4EB4FUL, ReachSalt = 0x165667B19E3779F9UL;
+    private const ulong FraySalt = 0x9E3779B97F4A7C15UL, ReachSalt = 0x165667B19E3779F9UL;
     private const ulong HashBasis = 14695981039346656037UL, HashPrime = 1099511628211UL;
 
     private static readonly ConditionalWeakTable<WorldMap, Holder> Laid = [];
@@ -76,9 +77,8 @@ internal sealed class Farmland
             ? Laid.GetValue(map, continent => new Holder(Lay(continent, design, MapRegions.For(continent).Drainage, SettledLand.All(continent)))).Farmland
             : null;
 
-    /// <summary>Whether a settlement farms the land about it: its kind farms, and for a kind farmed only by a share, its key's draw falls within it.</summary>
-    internal static bool Farms(DesignFarmland design, Settlement settlement, ulong seed) =>
-        design.Of(settlement.Kind) is DesignFarmedKind kind && (kind.Share >= 1 || Draw(seed ^ ShareSalt, settlement.Key) < kind.Share);
+    /// <summary>Whether a settlement farms the land about it: it was placed as farmed (#11482) and the design gives its kind bands.</summary>
+    internal static bool Farms(DesignFarmland design, Settlement settlement) => settlement.Farmed && design.Of(settlement.Kind) is not null;
 
     /// <summary>The band a lattice node is farmed in.</summary>
     internal FarmBand BandAt(int node)
@@ -160,7 +160,7 @@ internal sealed class Farmland
         List<Hinterland> hinterlands = [];
         foreach (Settlement settlement in settlements)
         {
-            if (!Farms(farmland, settlement, seed) || farmland.Of(settlement.Kind) is not DesignFarmedKind kind) continue;
+            if (!Farms(farmland, settlement) || farmland.Of(settlement.Kind) is not DesignFarmedKind kind) continue;
             // A town's gardens reach at least past its grid's apron.
             double close = Settlement.IsTown(settlement.Kind) ? Math.Max(kind.CloseMetres, settlement.Ground.ReachMetres) : kind.CloseMetres;
             double outfield = kind.OutfieldMetres[0] + ((kind.OutfieldMetres[1] - kind.OutfieldMetres[0]) * Draw(seed ^ ReachSalt, settlement.Key));

@@ -306,6 +306,9 @@ internal sealed class WorldExport
                 writer.WriteNumber("reach", settlement.Reach);
                 writer.WriteNumber("field", Math.Round(settlement.Field, 3));
                 if (settlement.Parent is not null) writer.WriteString("parent", settlement.Parent);
+                // Whether it is farmed, and the one capital (#11482).
+                writer.WriteBoolean("farmed", settlement.Farmed);
+                if (settlement.Capital) writer.WriteBoolean("capital", true);
                 writer.WriteEndObject();
             }
 
