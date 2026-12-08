@@ -25,7 +25,9 @@ fingerprint, and walks the player a short way on input with the client below. Ev
 walk draws a software-rendered frame, so the check walks 12 steps at a 1 m bar and the longer
 default is for a machine with a GPU. The engine-pair workflow runs the same check on its proposed
 pin, committed locally, before it pushes that commit; `--propose` tries a pair the same way by hand,
-without committing the pin.
+without committing the pin. Both workflows take den-k8's lanes lock
+(`~/build/wandering-lanes.lock`, the agent account's) around the check, so a heavy lane a session
+runs there under `flock -o` on the same lock and a CI check never run side by side.
 
 The live substrate proof that established the Engine constraints this product builds on left
 with the authoring lane; its record is Den `history/live-substrate-proof`.

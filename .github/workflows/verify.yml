@@ -27,7 +27,8 @@ jobs:
     # served and walked on llvmpipe. den-k8's self-hosted runner: Ubuntu 26.04 and Mesa's llvmpipe like
     # ubuntu-latest, with the den NAS mounted at /mnt/den-nas-backup. Its jobs queue while den-k8 is down.
     runs-on: [self-hosted, den-llvmpipe]
-    timeout-minutes: 45
+    # The check takes about 30 minutes; the rest is room to wait for den-k8's lanes lock (below).
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -46,9 +47,19 @@ jobs:
         # mesa-vulkan-drivers supplies llvmpipe (lavapipe); the runner has no GPU.
         run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers libvulkan1
       - name: Check the product (scripts/check-product.sh --managed)
+        # Sessions run heavy lanes on den-k8 under the same lock; a WorldMap lane beside this check
+        # can starve it of memory. Wait up to an hour for the lock, then fail with that reason.
         env:
           CHECK_PRODUCT_DIR: ${{ runner.temp }}/check-product
-        run: scripts/check-product.sh --managed
+          LANES_LOCK: /home/agent/build/wandering-lanes.lock
+        run: |
+          mkdir -p "$(dirname "$LANES_LOCK")"
+          echo "Waiting for den-k8's lanes lock: $LANES_LOCK"
+          flock -o -w 3600 -E 75 "$LANES_LOCK" scripts/check-product.sh --managed || {
+            status=$?
+            [ "$status" -eq 75 ] && echo "::error::den-k8's lanes lock stayed busy for an hour"
+            exit "$status"
+          }
       - name: Keep the failed check's logs
         if: failure()
         uses: actions/upload-artifact@v4

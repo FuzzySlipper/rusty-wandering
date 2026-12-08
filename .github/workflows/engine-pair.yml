@@ -31,7 +31,8 @@ jobs:
   propose:
     # den-k8's self-hosted runner, as verify's product job.
     runs-on: [self-hosted, den-llvmpipe]
-    timeout-minutes: 75
+    # Includes up to an hour waiting for den-k8's lanes lock before the product check.
+    timeout-minutes: 135
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -82,11 +83,15 @@ jobs:
       - name: Check the product on the proposed pair
         # Every lane: a pin commit starts no verify run, so this is all it gets until the next push.
         if: steps.propose.outputs.changed == 'true'
+        # Under den-k8's lanes lock, as in the verify workflow.
         env:
           CHECK_PRODUCT_DIR: ${{ runner.temp }}/check-product
+          LANES_LOCK: /home/agent/build/wandering-lanes.lock
         run: |
           set -o pipefail
-          scripts/check-product.sh --managed 2>&1 | tee check.log
+          mkdir -p "$(dirname "$LANES_LOCK")"
+          echo "Waiting for den-k8's lanes lock: $LANES_LOCK" | tee check.log
+          flock -o -w 3600 -E 75 "$LANES_LOCK" scripts/check-product.sh --managed 2>&1 | tee -a check.log
 
       - name: Advance the pin
         if: steps.propose.outputs.changed == 'true'
