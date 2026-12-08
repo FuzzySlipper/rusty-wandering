@@ -2,6 +2,8 @@ using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using VegetationRecord = Rusty.Engine.VegetationRecord;
+using VegetationTileRequest = Rusty.Engine.VegetationTileRequest;
 
 /// <summary>
 /// The farmland (#11428) on a generated continent, read against the land rather than the farmland's own arrays: which settlements
@@ -27,6 +29,9 @@ internal static class FarmlandChecks
 
     /// <summary>At least this share of the floodplain's fields about the town are hay (the design asks half).</summary>
     private const double LeastMeadowHay = 0.35;
+
+    /// <summary>At most this many of the crop field's tiles that a trail crosses a field in are sampled (each takes a few tens of ms).</summary>
+    private const int TrailTiles = 8;
 
     internal static void Continent(WorldMap map)
     {
@@ -151,6 +156,8 @@ internal static class FarmlandChecks
         Dictionary<ulong, FieldParcel> parcels = [];
         FarmFields again = new(farmland, recipe.Configuration.Seed, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), recipe.Geography, map.Sample);
         int differ = 0, kindInDiffers = 0;
+        // The crop tiles in which a settlement trail crosses a field, the fields' own lanes aside.
+        SortedSet<(long X, long Z)> trailTiles = [];
         // Each point is a column's middle, where the topsoil reads the fields.
         for (double rz = cz - WalkedHalfMetres; rz <= cz + WalkedHalfMetres; rz += WalkedStepMetres)
         for (double rx = cx - WalkedHalfMetres; rx <= cx + WalkedHalfMetres; rx += WalkedStepMetres)
@@ -180,6 +187,8 @@ internal static class FarmlandChecks
             }
 
             long column = (long)Math.Floor(x), row = (long)Math.Floor(z);
+            if (kind == FarmGroundKind.Field && recipe.OnTrail(column, row))
+                trailTiles.Add(((long)Math.Floor(x / CropPlanting.TileMetres), (long)Math.Floor(z / CropPlanting.TileMetres)));
             if (recipe.OnTrail(column, row) || OpenTop(column, row) is not BlockId top) continue;
             if (kind == FarmGroundKind.Lane || (kind == FarmGroundKind.Field && parcel!.Value.Crop != CropKind.Hay))
             {
@@ -212,5 +221,25 @@ internal static class FarmlandChecks
         Check.That(meadows == 0 || hayShare >= LeastMeadowHay, FormattableString.Invariant($"a good share of the floodplain's fields are water meadow, mown for hay ({hayShare:P0} of {meadows})"));
         Check.That(differ == 0, $"the fields are cut the same way every time ({differ} points differ)");
         Check.That(kindInDiffers == 0, $"a point read in its known field reads as the country's cut reads it ({kindInDiffers} differ)");
+
+        // Where a trail crosses a field, the crop field's records keep off the trodden way and still grow beside it.
+        int trailTilesRead = 0, onTrail = 0, beside = 0;
+        double cellSize = CropPlanting.TileMetres / CropPlanting.TileCells;
+        foreach ((long tx, long tz) in trailTiles.Take(TrailTiles))
+        {
+            VegetationTileRequest tile = new(CropPlanting.TileCells, tx, tz, 0, tx * CropPlanting.TileMetres, tz * CropPlanting.TileMetres, cellSize);
+            trailTilesRead++;
+            foreach (VegetationRecord record in CropPlanting.On(recipe, fields, tile))
+            {
+                long column = (long)Math.Floor(tile.OriginX + record.Position.X), row = (long)Math.Floor(tile.OriginZ + record.Position.Z);
+                if (recipe.OnTrail(column, row)) onTrail++;
+                else beside++;
+            }
+        }
+
+        Console.WriteLine($"trails across fields about {town.Settlement.Name}: {trailTiles.Count} crop tiles, {trailTilesRead} sampled: {beside} crops beside the trails, {onTrail} on them");
+        Check.That(trailTilesRead > 0, "a settlement trail crosses a field about the town");
+        Check.That(onTrail == 0, $"no crop grows on a settlement trail that crosses a field ({onTrail})");
+        Check.That(beside > 0, $"crops still grow beside a trail that crosses a field ({beside})");
     }
 }

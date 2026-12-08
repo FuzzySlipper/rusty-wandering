@@ -16,33 +16,10 @@ namespace CraftSurvive.Game.Modules.Terrain;
 /// </summary>
 internal sealed class CropTiles : IDisposable
 {
-    private const double TileMetres = 32;
-    private const uint TileCells = 8;
-
     /// <summary>Crops are drawn this far, thinned from <see cref="ThinFrom"/> to <see cref="ThinShare"/> at the reach, shrinking away over the last <see cref="FadeShare"/>.</summary>
     internal const float Reach = 128;
     private const float ThinFrom = 40, ThinShare = 0.25f, ThinMaxScale = 2, FadeShare = 0.15f;
 
-    /// <summary>Each crop's spacing: across its rows and along them (m); hay and the fallow's weeds stand one to a cell of the first.</summary>
-    private static readonly (double Across, double Along, bool InRows, double Kept)[] Spacing =
-    [
-        (0.6, 0.45, true, 1),
-        (0.8, 0.5, true, 1),
-        (0.8, 0.8, false, 1),
-        (1.2, 1.2, false, 0.5),
-    ];
-
-    /// <summary>How far a plant strays from its place in a row: along it, and across it (shares of the spacing).</summary>
-    private const double AlongJitter = 0.35, AcrossJitter = 0.08;
-
-    /// <summary>The field probe's spacing (m): a field narrower than this could be missed, and none is (its shorter side is at least 12 m).</summary>
-    private const double ProbeMetres = 2;
-
-    private const float Sink = 0.05f;
-    private const double ScaleMinimum = 0.85, ScaleMaximum = 1.15;
-
-    /// <summary>Layer keys: one per crop, sowing and variant.</summary>
-    private const uint CropBase = 0x900, Variants = 2;
     private const uint MaximumPerLayer = 65_536;
     private const int CommitsPerUpdate = 8;
     private const double FocusStepMetres = 4;
@@ -51,7 +28,6 @@ internal sealed class CropTiles : IDisposable
     private const float WindBend = 0.06f, WindFlutter = 0.06f, Roughness = 0.9f;
     private static readonly Color White = new(1, 1, 1, 1);
     private const string ModelsFolder = "models/";
-    private const ulong PlacementSeed = 0x5EED_F10A_0000_0003UL;
 
     private readonly IEngineContext engine;
     private readonly Func<TerrainOverlayState> overlay;
@@ -76,12 +52,12 @@ internal sealed class CropTiles : IDisposable
         });
         textured = new PropMaterials(engine, _ => new PropMaterials.Finish(Roughness, WindBend, WindFlutter));
         focus = (centre.X + CellCentre, centre.Z + CellCentre);
-        crops = engine.Vegetation.Create(new VegetationFieldCreateRequest(session, TileMetres, TileCells, VegetationFocus.At(focus.X, centre.Y, focus.Z)));
+        crops = engine.Vegetation.Create(new VegetationFieldCreateRequest(session, CropPlanting.TileMetres, CropPlanting.TileCells, VegetationFocus.At(focus.X, centre.Y, focus.Z)));
 
         foreach (string name in FarmCalendar.AllSpecies)
         {
             FloraSpecies species = recipe.Forest.Catalog.Species.First(s => s.Name == name && s.Role == FloraRole.Crop);
-            looks[name] = [.. species.Variants.Take((int)Variants).Select(variant =>
+            looks[name] = [.. species.Variants.Take((int)CropPlanting.Variants).Select(variant =>
             {
                 MeshResource mesh = engine.Graphics.CreateMeshResource(PropMesh.Read(content, ModelsFolder + species.Folder + "/" + variant + PropMesh.Suffix,
                     (role, texture) => texture is null ? plain : textured.For(role, texture)));
@@ -93,7 +69,7 @@ internal sealed class CropTiles : IDisposable
         Season = season;
         VegetationGround ground = new(recipe);
         streamer = new VegetationStreamer(engine, crops,
-            new CropSampler(recipe, fields, ground, recipe.Configuration.Seed ^ PlacementSeed), Commit, CommitsPerUpdate);
+            new CropSampler(new CropPlanting(recipe, fields, ground), ground), Commit, CommitsPerUpdate);
 
         // The boundaries: each kind's meshes, one layer each, keyed in order.
         bounds = engine.Vegetation.Create(new VegetationFieldCreateRequest(session, BoundTileMetres, BoundTileCells, VegetationFocus.At(focus.X, centre.Y, focus.Z)));
@@ -176,9 +152,9 @@ internal sealed class CropTiles : IDisposable
             for (int sowing = 0; sowing < FarmCalendar.Sowings; sowing++)
             {
                 string? species = FarmCalendar.SpeciesOf(crop, FarmCalendar.Phase(crop, value, sowing));
-                for (int variant = 0; variant < Variants; variant++)
+                for (int variant = 0; variant < CropPlanting.Variants; variant++)
                 {
-                    uint key = Key(crop, sowing, variant);
+                    uint key = CropPlanting.Key(crop, sowing, variant);
                     // A bare layer is not grown: its copies go, and its tiles' records stay for when it grows again.
                     if (species is null)
                     {
@@ -257,124 +233,16 @@ internal sealed class CropTiles : IDisposable
 
     private void Commit(VegetationTileSamples samples) => PlantTiles.DropEdited(samples, overlay());
 
-    private static uint Key(CropKind crop, int sowing, int variant) =>
-        CropBase + (((((uint)crop * FarmCalendar.Sowings) + (uint)sowing) * Variants) + (uint)variant);
-
-    /// <summary>The independent choices hashed from a plant's hash.</summary>
-    private enum Draw
-    {
-        Along = 1,
-        Across,
-        Variant,
-        Yaw,
-        Scale,
-        Kept,
-    }
-
-    private static double Part(ulong hash, Draw part) => TerrainRecipe.HashUnit(TerrainRecipe.CoordinateHash(hash, (long)part, 0));
-
-    /// <summary>
-    /// One crop tile on a worker: the fields the tile touches, found on a <see cref="ProbeMetres"/> lattice, then each field's
-    /// plants on its own lattice in its rows' frame, kept where they fall inside the tile, inside that field and off its headland.
-    /// </summary>
-    private sealed class CropSampler(TerrainRecipe recipe, FarmFields fields, VegetationGround ground, ulong placement) : IVegetationSampler
+    /// <summary>One crop tile on a worker: the ground's heights, then <see cref="CropPlanting"/>'s plants on them.</summary>
+    private sealed class CropSampler(CropPlanting planting, VegetationGround ground) : IVegetationSampler
     {
         private readonly VegetationTiles.Sampler heights = new(ground);
 
         public void Sample(VegetationTileRequest tile, VegetationTileSamples samples)
         {
             heights.Sample(tile, samples);
-            double size = tile.TileCells * tile.CellSize;
-            Dictionary<ulong, FieldParcel> touched = [];
-            int probes = (int)Math.Ceiling(size / ProbeMetres);
-            for (int i = 0; i <= probes; i++)
-            for (int j = 0; j <= probes; j++)
-            {
-                double px = Math.Min(tile.OriginX + (i * ProbeMetres), tile.OriginX + size), pz = Math.Min(tile.OriginZ + (j * ProbeMetres), tile.OriginZ + size);
-                if (fields.At(px, pz) is (FarmGroundKind.Field or FarmGroundKind.Headland, FieldParcel parcel)) touched.TryAdd(parcel.Id, parcel);
-            }
-
-            Dictionary<(long X, long Z), bool> soil = [];
-            foreach (FieldParcel parcel in touched.Values) Plant(tile, size, parcel, samples, soil);
+            planting.Plant(tile, samples.Heights, samples.Records);
         }
-
-        /// <summary>The ground's top is read once a cell this size (m) for all the plants in it; their heights come from the tile's lattice.</summary>
-        private const double SoilCellMetres = 2;
-
-        /// <summary>Whether a crop may grow at a point: its <see cref="SoilCellMetres"/> cell's ground, read once a tile into <paramref name="soil"/>.</summary>
-        private bool Arable(Dictionary<(long X, long Z), bool> soil, double x, double z)
-        {
-            (long X, long Z) cell = ((long)Math.Floor(x / SoilCellMetres), (long)Math.Floor(z / SoilCellMetres));
-            if (soil.TryGetValue(cell, out bool known)) return known;
-            long column = (long)Math.Floor((cell.X + 0.5) * SoilCellMetres), line = (long)Math.Floor((cell.Z + 0.5) * SoilCellMetres);
-            bool arable = ground.At(column, line) is var (_, top, _, underwater) && !underwater && Arable(top) && !recipe.InTownYard(column, line);
-            soil[cell] = arable;
-            return arable;
-        }
-
-        /// <summary>The drawn ground's height at a point of the tile, bilinear between its height lattice's samples.</summary>
-        private static double HeightAt(VegetationTileRequest tile, VegetationTileSamples samples, double x, double z)
-        {
-            int side = tile.HeightSide;
-            double fx = Math.Clamp(((x - tile.OriginX) / tile.CellSize) + 1, 0, side - 1.000001), fz = Math.Clamp(((z - tile.OriginZ) / tile.CellSize) + 1, 0, side - 1.000001);
-            int i = (int)fx, j = (int)fz;
-            double u = fx - i, v = fz - j;
-            float[] h = samples.Heights;
-            return ((h[(j * side) + i] * (1 - u)) + (h[(j * side) + i + 1] * u)) * (1 - v)
-                + ((h[((j + 1) * side) + i] * (1 - u)) + (h[((j + 1) * side) + i + 1] * u)) * v;
-        }
-
-        private void Plant(VegetationTileRequest tile, double size, FieldParcel parcel, VegetationTileSamples samples, Dictionary<(long X, long Z), bool> soil)
-        {
-            (double Across, double Along, bool InRows, double Kept) spacing = Spacing[(int)parcel.Crop];
-            (double rx, double rz) = fields.Rows(parcel);
-            (double ax, double az) = (-rz, rx);
-            // The tile's corners in the rows' frame: u along the rows, v across them.
-            double uMin = double.MaxValue, uMax = double.MinValue, vMin = double.MaxValue, vMax = double.MinValue;
-            foreach ((double cx, double cz) in (ReadOnlySpan<(double, double)>)[(tile.OriginX, tile.OriginZ), (tile.OriginX + size, tile.OriginZ),
-                (tile.OriginX, tile.OriginZ + size), (tile.OriginX + size, tile.OriginZ + size)])
-            {
-                double u = (cx * rx) + (cz * rz), v = (cx * ax) + (cz * az);
-                uMin = Math.Min(uMin, u);
-                uMax = Math.Max(uMax, u);
-                vMin = Math.Min(vMin, v);
-                vMax = Math.Max(vMax, v);
-            }
-
-            ulong fieldHash = TerrainRecipe.CoordinateHash(placement, (long)parcel.Id, (long)(parcel.Id >> 32));
-            int sowing = FarmCalendar.Sowing(parcel);
-            for (long row = (long)Math.Floor(vMin / spacing.Across); row <= (long)Math.Ceiling(vMax / spacing.Across); row++)
-            for (long step = (long)Math.Floor(uMin / spacing.Along); step <= (long)Math.Ceiling(uMax / spacing.Along); step++)
-            {
-                ulong hash = TerrainRecipe.CoordinateHash(fieldHash, row, step);
-                if (spacing.Kept < 1 && Part(hash, Draw.Kept) >= spacing.Kept) continue;
-                double u, v;
-                if (spacing.InRows)
-                {
-                    u = (step + 0.5 + (AlongJitter * ((2 * Part(hash, Draw.Along)) - 1))) * spacing.Along;
-                    v = (row + (AcrossJitter * ((2 * Part(hash, Draw.Across)) - 1))) * spacing.Across;
-                }
-                else
-                {
-                    u = (step + Part(hash, Draw.Along)) * spacing.Along;
-                    v = (row + Part(hash, Draw.Across)) * spacing.Across;
-                }
-
-                double x = (u * rx) + (v * ax), z = (u * rz) + (v * az);
-                if (x < tile.OriginX || z < tile.OriginZ || x >= tile.OriginX + size || z >= tile.OriginZ + size) continue;
-                if (fields.KindIn(parcel, x, z) != FarmGroundKind.Field) continue;
-                if (!Arable(soil, x, z)) continue;
-                double height = HeightAt(tile, samples, x, z);
-                if (double.IsNaN(height)) continue;
-                int variant = (int)(Part(hash, Draw.Variant) * Variants);
-                double scale = ScaleMinimum + ((ScaleMaximum - ScaleMinimum) * Part(hash, Draw.Scale));
-                samples.Records.Add(new VegetationRecord(Key(parcel.Crop, sowing, variant),
-                    new Vector3((float)(x - tile.OriginX), (float)(height - Sink), (float)(z - tile.OriginZ)), (float)(Part(hash, Draw.Yaw) * Math.Tau), (float)scale));
-            }
-        }
-
-        /// <summary>The tops a crop grows in: the tilled earth, or the grass of a hay field, never rock, sand or snow.</summary>
-        internal static bool Arable(BlockId top) => top is BlockId.TrodEarth or BlockId.Grass or BlockId.DryGrass or BlockId.Dirt;
     }
 
     /// <summary>Each boundary's spacing along a field's edge (m), how far a piece strays across it, and its size range.</summary>
@@ -443,7 +311,7 @@ internal sealed class CropTiles : IDisposable
             {
                 ulong hash = TerrainRecipe.CoordinateHash(edgeHash, step, 0);
                 double t = Math.Min(length, (step + 0.5) * spacing);
-                double across = stray * ((2 * Part(hash, Draw.Across)) - 1);
+                double across = stray * ((2 * CropPlanting.Part(hash, CropPlanting.Draw.Across)) - 1);
                 double wx = ax + (dx * t) + (nx * across), wz = az + (dz * t) + (nz * across);
                 (double x, double z) = fields.Unwarp(wx, wz);
                 if (x < tile.OriginX || z < tile.OriginZ || x >= tile.OriginX + size || z >= tile.OriginZ + size) continue;
@@ -456,7 +324,7 @@ internal sealed class CropTiles : IDisposable
 
                 long column = (long)Math.Floor(x), line = (long)Math.Floor(z);
                 if (recipe.OnTrail(column, line) || recipe.InTownYard(column, line)) continue;
-                if (ground.At(column, line) is not var (height, top, _, underwater) || underwater || !CropSampler.Arable(top)) continue;
+                if (ground.At(column, line) is not var (height, top, _, underwater) || underwater || !CropPlanting.Arable(top)) continue;
                 float yaw;
                 if (kind == FieldBoundary.Wattle)
                 {
@@ -466,11 +334,11 @@ internal sealed class CropTiles : IDisposable
                 }
                 else
                 {
-                    yaw = (float)(Part(hash, Draw.Yaw) * Math.Tau);
+                    yaw = (float)(CropPlanting.Part(hash, CropPlanting.Draw.Yaw) * Math.Tau);
                 }
 
-                uint layer = layers[(int)(Part(hash, Draw.Variant) * layers.Length)];
-                double scale = smallest + ((largest - smallest) * Part(hash, Draw.Scale));
+                uint layer = layers[(int)(CropPlanting.Part(hash, CropPlanting.Draw.Variant) * layers.Length)];
+                double scale = smallest + ((largest - smallest) * CropPlanting.Part(hash, CropPlanting.Draw.Scale));
                 samples.Records.Add(new VegetationRecord(layer, new Vector3((float)(x - tile.OriginX), (float)(height - sink), (float)(z - tile.OriginZ)), yaw, (float)scale));
             }
         }

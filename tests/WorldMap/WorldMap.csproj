@@ -35,6 +35,8 @@
     <!-- The towns as they stand on generated continents (#11402): their doors, keepers and arrival on their ground. -->
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
     <Compile Include="$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
+    <!-- The walked fields' crops as the crop field plants them (#11428): checked off the trails that cross the fields. -->
+    <Compile Include="$(ProductModules)Terrain/CropPlanting.cs;$(ProductModules)Terrain/VegetationGround.cs" LinkBase="Product/Terrain" />
     <Compile Include="$(ProductModules)Content/PropMesh.cs;$(ProductModules)Content/PropMaterials.cs" LinkBase="Product/Content" />
     <None Include="../../content/game/towns/**/*" Link="Content/towns/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../content/game/models/scatter/fern-1.prop-mesh.json" Link="Content/models/scatter/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
