@@ -1,0 +1,188 @@
+{
+ "unet": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "krea2_turbo_fp8_scaled.safetensors",
+   "weight_dtype": "default"
+  }
+ },
+ "clip": {
+  "class_type": "CLIPLoader",
+  "inputs": {
+   "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+   "type": "krea2",
+   "device": "default"
+  }
+ },
+ "vae": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "qwen_image_vae.safetensors"
+  }
+ },
+ "latent": {
+  "class_type": "EmptyLatentImage",
+  "inputs": {
+   "width": 1216,
+   "height": 832,
+   "batch_size": 1
+  }
+ },
+ "ref": {
+  "class_type": "LoadImage",
+  "inputs": {
+   "image": "MirrorLake.jpg"
+  }
+ },
+ "text": {
+  "class_type": "TextEncodeQwenImageEditPlus",
+  "inputs": {
+   "clip": [
+    "clip",
+    0
+   ],
+   "vae": [
+    "vae",
+    0
+   ],
+   "prompt": "In the exact 1990s VGA crisp pixel-stipple painterly illustration style, matte finish, and rich hue-shifted colour craft of the reference image: two buildings side by side in a mature river-colony town of about 1700 to 1770, modelled on a French colonial river town of the St Lawrence. On the left a two-storey stone town house about 9 m wide: thick fieldstone walls finished in white lime-wash, dressed stone corner quoins and window surrounds, a steep roof of silver-grey weathered split cedar shakes, a stone gable chimney at each end, small-paned windows with plank shutters painted Prussian blue, a plank door painted Prussian blue up two stone steps. On the right, joined to it, a one-and-a-half-storey shop of weathered silver-grey unpainted vertical planks on a low stone foundation, one small dormer in its steep roof of silver-grey weathered split cedar shakes. The shop's whole ground-floor front is one wide serving opening: a thick plank counter at waist height, about 1 m, runs its full width over a solid plank wall down to the foundation; above the opening a single wide plank shutter painted Prussian blue, hinged along its top edge, is swung up and held out level as an awning by two slanted poles standing on the ends of the counter; behind the counter a shop room with shelves of jars, sacks, rope and tools; the shop's own door is at its side. A small wooden sign painted with a simple picture of a jug hangs from an iron bracket, no letters on it. Nobody at the counter, no people anywhere. Real proportions: a storey about 2.7 m, the door about 2 m, plain straight construction, weathered but cared for. Three-quarter view from the front-left at a little above eye height, both buildings whole in the frame, on a strip of trodden earth and grass, bright sunny afternoon, warm sunlit highlights and cool blue-violet shadows, plain pale sky. Naturalistic serious proportions, no cartoon whimsy, no black ink outlines, no photoreal glossy PBR, no text, no lettering, no watermark, no frame.",
+   "image1": [
+    "ref",
+    0
+   ]
+  }
+ },
+ "method": {
+  "class_type": "FluxKontextMultiReferenceLatentMethod",
+  "inputs": {
+   "conditioning": [
+    "text",
+    0
+   ],
+   "reference_latents_method": "index_timestep_zero"
+  }
+ },
+ "negative": {
+  "class_type": "ConditioningZeroOut",
+  "inputs": {
+   "conditioning": [
+    "method",
+    0
+   ]
+  }
+ },
+ "lora0": {
+  "class_type": "LoraLoaderModelOnly",
+  "inputs": {
+   "model": [
+    "unet",
+    0
+   ],
+   "lora_name": "krea2_style_reference.safetensors",
+   "strength_model": 1.0
+  }
+ },
+ "shift": {
+  "class_type": "ModelSamplingFlux",
+  "inputs": {
+   "model": [
+    "lora0",
+    0
+   ],
+   "max_shift": 1.15,
+   "base_shift": 0.5,
+   "width": 1216,
+   "height": 832
+  }
+ },
+ "sigmas": {
+  "class_type": "BasicScheduler",
+  "inputs": {
+   "model": [
+    "shift",
+    0
+   ],
+   "scheduler": "simple",
+   "steps": 8,
+   "denoise": 1
+  }
+ },
+ "guider": {
+  "class_type": "CFGGuider",
+  "inputs": {
+   "model": [
+    "shift",
+    0
+   ],
+   "positive": [
+    "method",
+    0
+   ],
+   "negative": [
+    "negative",
+    0
+   ],
+   "cfg": 1.0
+  }
+ },
+ "noise": {
+  "class_type": "RandomNoise",
+  "inputs": {
+   "noise_seed": 1
+  }
+ },
+ "sampler": {
+  "class_type": "KSamplerSelect",
+  "inputs": {
+   "sampler_name": "euler"
+  }
+ },
+ "sample": {
+  "class_type": "SamplerCustomAdvanced",
+  "inputs": {
+   "noise": [
+    "noise",
+    0
+   ],
+   "guider": [
+    "guider",
+    0
+   ],
+   "sampler": [
+    "sampler",
+    0
+   ],
+   "sigmas": [
+    "sigmas",
+    0
+   ],
+   "latent_image": [
+    "latent",
+    0
+   ]
+  }
+ },
+ "decode": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "sample",
+    0
+   ],
+   "vae": [
+    "vae",
+    0
+   ]
+  }
+ },
+ "save": {
+  "class_type": "SaveImage",
+  "inputs": {
+   "images": [
+    "decode",
+    0
+   ],
+   "filename_prefix": "lora-training"
+  }
+ }
+}

@@ -1,0 +1,57 @@
+{
+ "note": "base-text.png is subject.txt with the defaults and ox-blood red paint, from krea2-style on the GPU lab (asset-pipeline tools/lora-training/generate.py, krea2_turbo_fp8_scaled, the MirrorLake Living Worlds plate as style reference), seed 1. base.png is base-text.png after one qwen-edit (Qwen-Image 2.1) adding the propped counter shutter, with Patch's Dragon's Dogma 2 vendor counter as the second reference, seed 3. Every tile is then base.png after one qwen-edit with its group's instruction and the named colour, seed 1; text-only/ holds the first paint batch drawn from text alone, whose counters came out as lean-to roofs.",
+ "defaults": {
+  "PAINT": "ox-blood red",
+  "RENDER": "white lime-wash",
+  "ROOF": "silver-grey weathered split cedar shakes",
+  "WOOD": "weathered silver-grey unpainted vertical planks"
+ },
+ "groups": {
+  "PAINT": [
+   "Prussian blue",
+   "slate blue-grey",
+   "faded teal",
+   "bottle green",
+   "sage green",
+   "ox-blood red",
+   "brick red",
+   "Spanish brown",
+   "yellow ochre",
+   "buttermilk cream",
+   "pearl grey",
+   "unpainted weathered wood"
+  ],
+  "RENDER": [
+   "white lime-wash",
+   "warm cream lime-wash",
+   "yellow-ochre lime-wash",
+   "pale rose lime-wash",
+   "pale grey lime-wash",
+   "salmon-pink render",
+   "bare unrendered fieldstone",
+   "buff dressed sandstone"
+  ],
+  "ROOF": [
+   "silver-grey weathered split cedar shakes",
+   "new honey-brown split cedar shakes",
+   "moss-stained dark cedar shakes",
+   "dark blue-grey slate",
+   "red terracotta clay tiles",
+   "golden straw thatch"
+  ],
+  "WOOD": [
+   "weathered silver-grey unpainted vertical planks",
+   "warm brown oiled vertical planks",
+   "red-ochre painted vertical planks",
+   "whitewashed vertical planks",
+   "yellow-ochre painted vertical planks",
+   "dark tarred vertical planks"
+  ]
+ },
+ "edits": {
+  "PAINT": "Repaint every window shutter, every door and the shop's propped-up counter shutter in {NAME}. Change nothing else: keep the buildings, walls, roofs, light, composition and the crisp 1990s VGA pixel-stipple painted style exactly the same. No people, no text.",
+  "RENDER": "Change only the finish of the left stone house's walls to {NAME}. Keep its dressed stone corner quoins and window surrounds, the shutters, doors, roofs, the shop, the light, composition and the crisp 1990s VGA pixel-stipple painted style exactly the same. No people, no text.",
+  "ROOF": "Replace only the roofing of both buildings with {NAME}, keeping the roof shapes, chimneys and dormer. Keep the walls, shutters, doors, the shop front, the light, composition and the crisp 1990s VGA pixel-stipple painted style exactly the same. No people, no text.",
+  "WOOD": "Change only the vertical plank walls of the right-hand shop to {NAME}. Keep its stone foundation, the propped red counter shutter, doors, windows, the stone house, roofs, light, composition and the crisp 1990s VGA pixel-stipple painted style exactly the same. No people, no text."
+ }
+}

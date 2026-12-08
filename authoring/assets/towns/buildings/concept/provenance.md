@@ -31,3 +31,11 @@ Patch asked for the spread to be redone on a GPU route, which tends to give a be
 Six LoRA stacks (`gpu/styles.json`) wrap the same `gpu/subject.txt`, with two seeds each. Every `gpu/<style>-s<seed>.png` keeps the exact graph it was made with beside it, as `.graph.json`. No reference images are used.
 
 `gpu/contact.png` shows the better seed of each style; `gpu/all-seeds.png` shows all twelve.
+
+## Named colours (`colours/`)
+
+Patch asked for an exploration of named colours to sort through, with the counter drawn to the block design.
+
+- **Text-only base:** `colours/base-text.png` is `colours/subject.txt` with the defaults in `colours/swatches.json` and ox-blood red paint. It comes from krea2-style on the GPU lab: asset-pipeline `tools/lora-training/generate.py`, Krea 2 Turbo, with Mark Ferrari's *Living Worlds* "Mirror Lake" (asset-pipeline `training/wandering-livingworlds-r1/refs/MirrorLake.jpg`) as the style reference.
+- **The counter needed an edit:** text alone gave the counter a lean-to roof or no cover; those are in `colours/text-only/`. One qwen-edit (Qwen-Image 2.1, with the Dragon's Dogma 2 vendor counter as its second reference) added the top-hinged counter shutter on two poles. The result is `colours/base.png`.
+- **The tiles:** every `colours/<group>-<name>-1.png` is `base.png` after one more qwen-edit, using its group's instruction in `swatches.json`. Each image keeps its exact graph as `.graph.json`. `colours/sheet-<group>.png` sets a group side by side.
