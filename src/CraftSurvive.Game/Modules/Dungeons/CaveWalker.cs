@@ -130,7 +130,100 @@ internal sealed class CaveWalker
 
     private bool Editable(int x, int y, int z) =>
         x >= editMargin && z >= editMargin && y >= editMargin && x < sizeX - editMargin && z < sizeZ - editMargin && y < sizeY - editMargin
-        && !(sealedCells?[Index(x, y, z)] ?? false);
+        && !(sealedCells?[Index(x, y, z)] ?? false) && !(Kept?.Contains((x, y, z)) ?? false);
+
+    /// <summary>
+    /// Cells no edit may touch while set (#11417): what other ways need as they are (<see cref="Needs"/>), so a way found with
+    /// edits never breaks them. Null for none.
+    /// </summary>
+    internal HashSet<(int X, int Y, int Z)>? Kept { get; set; }
+
+    /// <summary>How many times <see cref="FindWalkable"/> searches again, each time keeping the cells its last way's edits broke.</summary>
+    private const int WalkableTries = 4;
+
+    /// <summary>
+    /// A way with edits that walks with none once its edits are made (#11417), or null. <see cref="Find"/> checks a way's edits
+    /// against its own cells, not against what makes a cell stand beside them: a floor laid for one cell can pinch the head of a
+    /// cell two steps on, and a dig can take the only rock beside an earlier cell's floor, so the way applied does not walk (and
+    /// the touch-up's mending flooring and digging one cell for a leg and its way back undid itself every round). The way's
+    /// edits are made on trial; where a cell of it no longer stands, the edited cells about that cell are kept from editing and
+    /// the way is found again. Where the tries run out, or no edited cell is to blame, the last way found is returned.
+    /// </summary>
+    internal Way? FindWalkable((int X, int Y, int Z) start, (int X, int Y, int Z) goal)
+    {
+        HashSet<(int X, int Y, int Z)>? kept = Kept;
+        HashSet<(int X, int Y, int Z)> blamed = [];
+        Way? last = null;
+        try
+        {
+            for (int attempt = 0; attempt < WalkableTries; attempt++)
+            {
+                Kept = blamed.Count == 0 ? kept : [.. kept ?? [], .. blamed];
+                if (Find(start, goal, edits: true) is not Way way) return last;
+                last = way;
+                HashSet<(int X, int Y, int Z)> edited = [.. way.Dug, .. way.Floored];
+                if (edited.Count == 0) return way;
+                // On trial: the edits made, the way walked with none, the cells put back.
+                List<(int Index, bool Solid, bool Rock)> saved = [.. edited.Select(c => (Index(c.X, c.Y, c.Z), solid[Index(c.X, c.Y, c.Z)], rock?[Index(c.X, c.Y, c.Z)] ?? false))];
+                Apply(way);
+                bool walks = Find(start, goal, edits: false) is not null;
+                List<(int X, int Y, int Z)> fallen = walks ? [] : [.. way.Cells.Where(c => !Standing(c.X, c.Y, c.Z))];
+                foreach ((int index, bool wasSolid, bool wasRock) in saved)
+                {
+                    solid[index] = wasSolid;
+                    if (rock is not null) rock[index] = wasRock;
+                }
+
+                if (walks) return way;
+                int before = blamed.Count;
+                foreach ((int X, int Y, int Z) c in fallen)
+                {
+                    foreach ((int X, int Y, int Z) e in edited)
+                    {
+                        if (Math.Abs(e.X - c.X) <= 1 && Math.Abs(e.Z - c.Z) <= 1 && e.Y >= c.Y - 1 && e.Y <= c.Y + BodyCells) blamed.Add(e);
+                    }
+                }
+
+                if (blamed.Count == before) return way;
+            }
+
+            return last;
+        }
+        finally
+        {
+            Kept = kept;
+        }
+    }
+
+    /// <summary>
+    /// The cells a way needs as they are (#11417): about each move, from the floor under the lower of its two cells to the
+    /// head over the higher, in the columns of both - its floors, the body's room, a drop's air and a climb's face - and beside
+    /// each cell it stands in, from its floor to its head: what makes the floor broad and leaves the head unpinched
+    /// (<see cref="Standing"/>), as flooring one side of a post does.
+    /// </summary>
+    internal static IEnumerable<(int X, int Y, int Z)> Needs(Way way)
+    {
+        for (int i = 0; i < way.Cells.Count; i++)
+        {
+            (int X, int Y, int Z) at = way.Cells[i], before = way.Cells[Math.Max(0, i - 1)];
+            int low = Math.Min(at.Y, before.Y) - 1, high = Math.Max(at.Y, before.Y) + BodyCells;
+            for (int y = low; y <= high; y++)
+            {
+                yield return (at.X, y, at.Z);
+                yield return (before.X, y, before.Z);
+                yield return (before.X, y, at.Z);
+                yield return (at.X, y, before.Z);
+            }
+
+            for (int y = at.Y - 1; y < at.Y + BodyCells; y++)
+            {
+                yield return (at.X + 1, y, at.Z);
+                yield return (at.X - 1, y, at.Z);
+                yield return (at.X, y, at.Z + 1);
+                yield return (at.X, y, at.Z - 1);
+            }
+        }
+    }
 
     /// <summary>Whether a body stands at a cell: its two cells open, rock under its feet.</summary>
     internal bool Standing(int x, int y, int z) => !Solid(x, y, z) && !Solid(x, y + 1, z) && Footing(x, y - 1, z) && Broad(x, y - 1, z) && Pinch(x, y + 1, z) is null;

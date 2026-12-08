@@ -6850,6 +6850,17 @@ private static int MostBarrensPieces => Area(400);
         CaveWalker walker = new(sx, sy, sz, solid, editMargin: 1, rock: rock, sealedCells: SealedCells(sx, sy, sz));
         float sizeX = FieldX * FieldStep, sizeY = FieldY * FieldStep, sizeZ = FieldZ * FieldStep;
 
+        // Where a body dropped down a column from the roof lands: through the rind over a roof port's hole and then its air, onto
+        // the first floor under that air; null where the column is rock past the rind (outside the hole) or air to the floor.
+        (int X, int Y, int Z)? FallLanding(int x, int z)
+        {
+            int fall = sy - 1;
+            while (fall > 1 && sy - 1 - fall <= RoofHoleRindCells && walker.Solid(x, fall, z)) fall--;
+            if (walker.Solid(x, fall, z)) return null;
+            while (fall > 1 && !walker.Solid(x, fall - 1, z)) fall--;
+            return fall > 1 ? (x, fall, z) : null;
+        }
+
         // Where a route's end stands: its port's own rule, or the floor under the point.
         (int X, int Y, int Z) End(Vector3 at)
         {
@@ -6870,8 +6881,13 @@ private static int MostBarrensPieces => Area(400);
 
             if (port is BoundaryPort { Face: BoxFace.PosY } roofPort)
             {
-                // Where a body dropped through the roof's hole lands.
+                // Where a body dropped through the roof's hole lands: down the hole's column from the roof, through the rind
+                // over it and then its air, onto the first floor under that air, as the walker's drop falls (it stops on the
+                // first solid cell). Not the first standing cell anywhere below (#11417): under a shaft that ends in a pocket
+                // above rock, that lies in the box's body past the rock, so the legs were walked from a landing no body reaches
+                // and the pocket was never joined to them.
                 int hx = Math.Clamp((int)roofPort.U, 0, sx - 1), hz = Math.Clamp((int)roofPort.V, 0, sz - 1);
+                if (FallLanding(hx, hz) is (int, int, int) landed) return landed;
                 for (int ly = sy - 2; ly > 1; ly--)
                 {
                     if (walker.Standing(hx, ly, hz)) return (hx, ly, hz);
@@ -6912,6 +6928,43 @@ private static int MostBarrensPieces => Area(400);
                 foreach ((int x, int y, int z) in way.Floored) SetCell(open, x, y, z, -WalkerEditMagnitude);
                 foreach ((int, int, int) cell in way.Cells) walked.Add(cell);
                 ways.Add((name, back, way, back ? to : from, back ? from : to));
+            }
+        }
+
+        // Every place a body dropped through a roof port's hole lands joins the port's own end (#11417): a body steps off the box
+        // above at the hole's edge, not over its middle, and may land on a ledge of the shaft the middle's fall passes, which no
+        // other leg reaches. One way, from each landing to the end (a drop down a shaft is not climbed back up its hole).
+        foreach (BoundaryPort roof in ports)
+        {
+            if (roof.Face != BoxFace.PosY) continue;
+            (int, int, int) main = End(roof.AnchorPoint(sizeX, sizeY, sizeZ));
+            float reach = MathF.Max(roof.Radius, PortMinRadius);
+            List<(int X, int Y, int Z)> landings = [];
+            for (int x = Math.Max(0, (int)MathF.Floor(roof.U - reach)); x <= Math.Min(sx - 1, (int)MathF.Ceiling(roof.U + reach)); x++)
+            for (int z = Math.Max(0, (int)MathF.Floor(roof.V - reach)); z <= Math.Min(sz - 1, (int)MathF.Ceiling(roof.V + reach)); z++)
+            {
+                float dx = x + 0.5f - roof.U, dz = z + 0.5f - roof.V;
+                if ((dx * dx) + (dz * dz) <= reach * reach && FallLanding(x, z) is (int, int, int) landing && landing != main) landings.Add(landing);
+            }
+
+            HashSet<(int X, int Y, int Z)> joined = [main];
+            foreach ((int X, int Y, int Z) landing in landings.Distinct())
+            {
+                // A landing beside one already joined walks to it on the same floor.
+                if (joined.Any(j => j.Y == landing.Y && Math.Abs(j.X - landing.X) <= 1 && Math.Abs(j.Z - landing.Z) <= 1)) continue;
+                string name = $"port:{roof.Label}:fall";
+                if (walker.FindWalkable(landing, main) is not CaveWalker.Way way)
+                {
+                    legs.Add(new WalkerLeg(name, false, false, 0, 0, 0, 0, 0, 0, landing, main, Vector3.Zero, Vector3.Zero));
+                    continue;
+                }
+
+                walker.Apply(way);
+                foreach ((int x, int y, int z) in way.Dug) SetCell(open, x, y, z, WalkerEditMagnitude);
+                foreach ((int x, int y, int z) in way.Floored) SetCell(open, x, y, z, -WalkerEditMagnitude);
+                foreach ((int, int, int) cell in way.Cells) { walked.Add(cell); joined.Add(cell); }
+                Vector3 from = new(landing.X + 0.5f, landing.Y + 0.5f, landing.Z + 0.5f);
+                ways.Add((name, false, way, from, new Vector3(main.Item1 + 0.5f, main.Item2 + 0.5f, main.Item3 + 0.5f)));
             }
         }
 
@@ -6973,17 +7026,29 @@ private static int MostBarrensPieces => Area(400);
 
     /// <summary>
     /// The touch-up's mending (#10908), in rounds since one leg's floor can close another's way: each leg that no longer walks is
-    /// found again with edits, until all walk.
+    /// found again with edits (a way that walks once they are made, <see cref="CaveWalker.FindWalkable"/>), until all walk. A
+    /// leg is mended first without touching what the legs that walk need (#11417):
+    /// where two legs cross a cell apart, one digging the cell the other stands on, mending each in turn undid the other every
+    /// round and the last left one broken (ug:fine:10:-6:5's box 0 lost its resurgence port's legs so). Only where no such way
+    /// exists may it touch them.
     /// </summary>
     private static void Mend(CaveWalker walker, IReadOnlyList<WalkerLeg> legs, Dictionary<(int, int, int), float> edits)
     {
         for (int round = 0; round < WalkerTouchUpRounds; round++)
         {
             bool mended = false;
-            foreach (((int, int, int) from, (int, int, int) to) in MendEnds(walker, legs))
+            List<((int, int, int) From, (int, int, int) To)> ends = [.. MendEnds(walker, legs)];
+            foreach (((int, int, int) from, (int, int, int) to) in ends)
             {
-                if (walker.Find(from, to, edits: false) is not null
-                    || walker.Find(from, to, edits: true) is not CaveWalker.Way way)
+                if (walker.Find(from, to, edits: false) is not null)
+                {
+                    continue;
+                }
+
+                walker.Kept = [.. ends.Where(e => e != (from, to)).Select(e => walker.Find(e.From, e.To, edits: false)).OfType<CaveWalker.Way>().SelectMany(CaveWalker.Needs)];
+                CaveWalker.Way? found = walker.FindWalkable(from, to);
+                walker.Kept = null;
+                if ((found ?? walker.FindWalkable(from, to)) is not CaveWalker.Way way)
                 {
                     continue;
                 }
@@ -7062,6 +7127,9 @@ private static int MostBarrensPieces => Area(400);
 
     /// <summary>How far in from its face a side port's route end stands, on its passage's floor (#10908).</summary>
     internal const float SidePortStandIn = 1.5f;
+
+    /// <summary>The most cells of rock over a roof port's hole, its rind, a body dropped through it falls past before its air (#11417).</summary>
+    private const int RoofHoleRindCells = 4;
 
     /// <summary>How open (or solid) a cell the walker carve dug (or floored) is made: past the fine forms' reach, so they leave it.</summary>
     private const float WalkerEditMagnitude = 1.2f;

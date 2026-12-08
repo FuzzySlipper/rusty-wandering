@@ -31,6 +31,8 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- deep-drains [--systems [--every N] [--workers N]] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- great-river [--seed N] [--picture FILE.ppm]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- settlements [--seed N] [--picture FILE.ppm]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- system-walk SYSTEM [--boxes 0,1]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- resurgence-shafts [--every N] [--limit N] [--only SYSTEM,SYSTEM] [--out DIR]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -58,6 +60,10 @@ using Rusty.Engine;
 // catchment share, mouth discharge, floodplain width and tributaries (see GreatRiverCensus.cs).
 // settlements lists the settled land (#11425): every settlement kind against its design target, why each stands where it does,
 // its spacing and what it gathers about, and how the land is clustered (see SettlementCensus.cs).
+// system-walk (#11417) builds a planned system's boxes and walks them with the gravity walker as craft.cave.plan way does: each
+// box's walker legs on its finished voxels, each shaft's fall against where the box below's legs start, each side mouth's reach
+// and the ways between them. resurgence-shafts does that for every resurgence box with a shaft and the box at its other end, and
+// writes resurgence-shafts.tsv into the export folder (see SystemWalk.cs).
 
 const int RasterRows = 256;
 // Region tiles kept built while exporting (#11126; about 30 MB each): the tiles are made a row at a time, each reaching into its
@@ -398,6 +404,27 @@ if (command == "mouth-walk")
     using ControllerWalk mouthWalker = new();
     Console.WriteLine(mouthWalker.Walk(walkRecipe, [(walkBox, walkCave)], stand, walkHeading, inside, 2.5f, 30f));
     return 0;
+}
+
+if (command == "system-walk" || command == "resurgence-shafts")
+{
+    // A planned system walked by the gravity walker across its boxes, as craft.cave.plan way walks it (#11417): system-walk
+    // <systemId> [--boxes 0,1]; or every resurgence box with a shaft, with its shaft's other box: resurgence-shafts [--every N] [--limit N].
+    if (command == "system-walk" && args.Length < 2) throw new ArgumentException("system-walk needs <systemId>, e.g. system-walk ug:fine:10:-6:5");
+    JsonObject swConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration swConfiguration = new(swConfig["seed"]!.GetValue<ulong>(), swConfig["size"]!.GetValue<int>());
+    WorldMap swMap = WorldMapGenerator.Generate(swConfiguration);
+    MapRegions.For(swMap).Capacity = RegionTilesKept;
+    TerrainRecipe swRecipe = swConfiguration.CreateRecipe(EngineTerrainDraws.Shared, swMap);
+    if (command == "resurgence-shafts")
+    {
+        int swEvery = int.Parse(options.GetValueOrDefault("every", "1"), CultureInfo.InvariantCulture);
+        int swLimit = int.Parse(options.GetValueOrDefault("limit", int.MaxValue.ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
+        return SystemWalk.Census(swMap, swRecipe.Underground, swEvery, swLimit, output, Console.WriteLine, options.TryGetValue("only", out string? swOnly) ? swOnly.Split(',') : null);
+    }
+
+    int[]? swBoxes = options.TryGetValue("boxes", out string? swList) ? [.. swList.Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture))] : null;
+    return SystemWalk.Run(swRecipe.Underground, args[1], swBoxes, Console.WriteLine);
 }
 
 if (command == "system")

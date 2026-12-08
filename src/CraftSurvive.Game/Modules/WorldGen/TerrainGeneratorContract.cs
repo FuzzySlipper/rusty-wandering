@@ -218,9 +218,15 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 94 settles the land by the design's settlement field (#11425): the continent has ten river towns, each standing
     /// only where the field says people are, so the towns gather in the river west and none stands in the wild;
     /// version 95 lays trails between the ports, towns and villages (#11454), some villages stand at their crossroads rather than
-    /// by rivers, and the walked ground treads each trail's path to earth.
+    /// by rivers, and the walked ground treads each trail's path to earth;
+    /// version 96 keeps a planned box's shaft landings and port legs walkable (#11417): the walker carve starts a roof port's
+    /// legs where a body dropped through its hole lands, on the first floor under the hole's air, not on the first standing cell
+    /// anywhere below it, which lay past rock under a shaft ending in a pocket, and joins every other floor a fall through the
+    /// hole can land on to that leg; the touch-up mends a broken leg without touching what the legs that walk need, where two
+    /// legs a cell apart had undone each other's mending; and a mended way or a fall's join is kept only once it walks with its own
+    /// edits made, since a floor laid for one cell could pinch the head of the next.
     /// </summary>
-    internal const uint CurrentVersion = 95;
+    internal const uint CurrentVersion = 96;
 
     private const string GenerationScope = "craftsurvive.terrain";
 
