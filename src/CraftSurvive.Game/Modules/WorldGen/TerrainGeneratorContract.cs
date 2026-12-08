@@ -224,9 +224,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// anywhere below it, which lay past rock under a shaft ending in a pocket, and joins every other floor a fall through the
     /// hole can land on to that leg; the touch-up mends a broken leg without touching what the legs that walk need, where two
     /// legs a cell apart had undone each other's mending; and a mended way or a fall's join is kept only once it walks with its own
-    /// edits made, since a floor laid for one cell could pinch the head of the next.
+    /// edits made, since a floor laid for one cell could pinch the head of the next;
+    /// version 97 keeps a trail from slipping diagonally past a river it may not cross (#11454 review): a step between two nodes
+    /// where one is a big river away from a town's bridge, the sea or a lake and the other carries water is refused, where it had
+    /// crossed for nothing; a crossroads village may stand a cell further from its crossroads.
     /// </summary>
-    internal const uint CurrentVersion = 96;
+    internal const uint CurrentVersion = 97;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

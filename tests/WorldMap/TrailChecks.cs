@@ -22,6 +22,41 @@ internal static class TrailChecks
     /// <summary>At least this share of the path points read on gentle, dry, unfrozen open ground draw as trodden earth.</summary>
     private const double LeastTroddenShare = 0.9;
 
+    /// <summary>
+    /// A route's crossing census on a small lattice (#11454 review): a diagonal step slipping between two stream nodes counts the
+    /// stream it crosses, as its cost charges it; a step into a stream node counts it; a river three nodes wide counts once; a ford
+    /// then a stream on one route count one each; a dry route counts none.
+    /// </summary>
+    internal static void Crossings()
+    {
+        const int side = 5;
+        TrailCrossing[] crossing = new TrailCrossing[side * side];
+        float[] metres = new float[side * side];
+        void River(TrailCrossing kind, float cost, params (int X, int Z)[] at)
+        {
+            foreach ((int x, int z) in at)
+            {
+                crossing[(z * side) + x] = kind;
+                metres[(z * side) + x] = cost;
+            }
+        }
+
+        int Node(int x, int z) => (z * side) + x;
+        (int Streams, int Fords, int Wades, int Bridges) Count(params (int X, int Z)[] steps) =>
+            TrailRouter.CountCrossings([.. steps.Select(s => Node(s.X, s.Z))], (a, b) => TrailRouter.EdgeCrossing(crossing, metres, side, a, b));
+
+        // A stream running diagonally through (1,2) and (2,1): the step from (1,1) to (2,2) slips between them.
+        River(TrailCrossing.Stream, 200, (0, 3), (1, 2), (2, 1), (3, 0));
+        Check.That(Count((0, 0), (1, 1), (2, 2), (3, 3)) == (1, 0, 0, 0), "a diagonal step slipping between two stream nodes counts the stream it crosses");
+        Check.That(Count((0, 2), (1, 2), (2, 2)) == (1, 0, 0, 0), "a step into a stream node counts the stream");
+        Check.That(Count((0, 0), (1, 0), (2, 0)) == (0, 0, 0, 0) && Count((4, 4), (3, 4), (2, 4)) == (0, 0, 0, 0), "a dry route counts no crossing");
+
+        // A ford three nodes wide down x = 4, crossed square on: one ford; and the stream before it as well.
+        River(TrailCrossing.Ford, 600, (4, 1), (4, 2), (4, 3));
+        Check.That(Count((3, 1), (4, 1), (4, 2), (4, 3), (4, 4)) == (0, 1, 0, 0), "a river a few nodes wide counts once");
+        Check.That(Count((0, 2), (1, 2), (2, 2), (3, 2), (4, 2)) == (1, 1, 0, 0), "a stream and then a ford count one each");
+    }
+
     internal static void Continent(WorldMap map)
     {
         ulong seed = map.Configuration.Seed;
@@ -61,6 +96,11 @@ internal static class TrailChecks
                     return FormattableString.Invariant($"node {i} crosses a {river[node]} river {hubs.Min(h => Distance(h.X, h.Z, x, z)) / 1000:F1} km from any port or town");
                 if (i == 0) continue;
                 int previous = route.Nodes[i - 1], dx = Math.Abs((node % grid.Side) - (previous % grid.Side)), dz = Math.Abs((node / grid.Side) - (previous / grid.Side));
+                // A diagonal step slipping between two river nodes crosses there too: not a big river away from every town.
+                int corner1 = previous + ((node % grid.Side) - (previous % grid.Side)), corner2 = previous + (((node / grid.Side) - (previous / grid.Side)) * grid.Side);
+                if (dx == 1 && dz == 1 && river.ContainsKey(corner1) && river.ContainsKey(corner2)
+                    && (river[corner1] >= Navigability.Boat || river[corner2] >= Navigability.Boat) && !hubs.Any(h => Distance(h.X, h.Z, x, z) <= rules.BridgeReachMetres))
+                    return $"step {i} slips across a big river away from any port or town";
                 if (Math.Max(dx, dz) != 1) return $"step {i} joins no neighbours";
                 double grade = Math.Abs(elevation - drainage.ElevationAt(previous)) / (Math.Sqrt((dx * dx) + (dz * dz)) * grid.Spacing);
                 if (grade > rules.SteepestGrade + 1e-9) return FormattableString.Invariant($"step {i} climbs a grade of {grade:F2}");
@@ -80,6 +120,30 @@ internal static class TrailChecks
             .Select(r => (int?)r.Key).OrderBy(n => n).FirstOrDefault();
         Check.That(drainage.ElevationAt(sea) < GenerationConstants.WaterLevel && Wrong(sample with { Nodes = [.. sample.Nodes, sea] }) is not null && (openRiver is not int far || Wrong(sample with { Nodes = [far] }) is not null),
             $"seed {seed}: a route into the sea or over a big river away from every town is turned away");
+
+        // Every river a route crosses is counted (#11454 review): each run of steps into a river node, or slipping diagonally
+        // between two, read from the water network, is at least one of the route's crossings, and a route that crosses none counts none.
+        int RiverRuns(int[] nodes)
+        {
+            int runs = 0;
+            bool before = false;
+            for (int i = 1; i < nodes.Length; i++)
+            {
+                int a = nodes[i - 1], b = nodes[i], dx = (b % grid.Side) - (a % grid.Side), dz = (b / grid.Side) - (a / grid.Side);
+                bool crosses = river.ContainsKey(b) || (dx != 0 && dz != 0 && river.ContainsKey(a + dx) && river.ContainsKey(a + (dz * grid.Side)));
+                if (crosses && !before) runs++;
+                before = crosses;
+            }
+
+            return runs;
+        }
+
+        static int Crossings(TrailRoute route) => route.Streams + route.Fords + route.Wades + route.Bridges;
+        string[] uncounted = [.. trails.Routes.Where(r => RiverRuns(r.Nodes) is int runs && (Crossings(r) < runs || (runs == 0) != (Crossings(r) == 0)))
+            .Select(r => $"{r.From} - {r.To}: {Crossings(r)} counted for {RiverRuns(r.Nodes)} rivers crossed")];
+        int crossed = trails.Routes.Sum(r => RiverRuns(r.Nodes));
+        Check.That(crossed > 0 && uncounted.Length == 0,
+            $"seed {seed}: each route counts every river it crosses, diagonal slips included ({crossed} crossed; {uncounted.Length} routes miscounted{(uncounted.Length > 0 ? $", first {uncounted[0]}" : "")})");
 
         double routes = trails.Routes.Sum(r => r.LengthMetres);
         double ground = trails.Edges.Sum(e => Distance(grid.X(e.A), grid.Z(e.A), grid.X(e.B), grid.Z(e.B)));

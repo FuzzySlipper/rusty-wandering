@@ -208,10 +208,15 @@ internal sealed class TrailRouter
         double step = (length * (1 + (scaled * scaled))) + crossMetres[b];
         if (k >= 4)
         {
-            // A diagonal step slips between the two nodes beside it: where both carry a river, it crosses that river.
+            // A diagonal step slips between the two nodes beside it: where both carry a river, it crosses that river, and where
+            // either of those is a river it may not cross (or the sea, or a lake), it may not slip past it.
             int c1 = a + (MapGrid.NeighbourX[k] > 0 ? offsets[0] : offsets[1]), c2 = a + (MapGrid.NeighbourZ[k] > 0 ? offsets[2] : offsets[3]);
-            if (blocked[c1] && blocked[c2]) return double.PositiveInfinity;
-            step += Math.Min(crossMetres[c1], crossMetres[c2]);
+            bool water1 = blocked[c1] || crossing[c1] != TrailCrossing.None, water2 = blocked[c2] || crossing[c2] != TrailCrossing.None;
+            if (water1 && water2)
+            {
+                if (blocked[c1] || blocked[c2]) return double.PositiveInfinity;
+                step += Math.Min(crossMetres[c1], crossMetres[c2]);
+            }
         }
 
         if (canyon[b]) step += design.CanyonMetres;
@@ -225,17 +230,44 @@ internal sealed class TrailRouter
         int[]? nodes = Search(from, to);
         if (nodes is null) return null;
         double length = 0;
-        int streams = 0, fords = 0, wades = 0, bridges = 0, canyonNodes = 0;
-        TrailCrossing last = TrailCrossing.None;
+        int canyonNodes = 0;
         for (int i = 0; i < nodes.Length; i++)
         {
-            if (i > 0)
-            {
-                int a = nodes[i - 1], b = nodes[i];
-                length += Math.Sqrt(Square(grid.X(a) - grid.X(b)) + Square(grid.Z(a) - grid.Z(b)));
-            }
+            if (i > 0) length += Math.Sqrt(Square(grid.X(nodes[i - 1]) - grid.X(nodes[i])) + Square(grid.Z(nodes[i - 1]) - grid.Z(nodes[i])));
+            if (canyon[nodes[i]]) canyonNodes++;
+        }
 
-            TrailCrossing here = crossing[nodes[i]];
+        (int streams, int fords, int wades, int bridges) = CountCrossings(nodes, (a, b) => EdgeCrossing(crossing, crossMetres, grid.Side, a, b));
+        TrailRoute route = new(fromKey, toKey, nodes, length, streams, fords, wades, bridges, canyonNodes);
+        Network.Add(route);
+        return route;
+    }
+
+    /// <summary>
+    /// What a step from one node to its neighbour crosses, as <see cref="StepCost"/> charges it: the river it steps into, or, on a
+    /// diagonal step slipping between two river nodes, the cheaper of the two it crosses there.
+    /// </summary>
+    internal static TrailCrossing EdgeCrossing(IReadOnlyList<TrailCrossing> crossing, IReadOnlyList<float> crossMetres, int side, int a, int b)
+    {
+        if (crossing[b] != TrailCrossing.None) return crossing[b];
+        int dx = (b % side) - (a % side), dz = (b / side) - (a / side);
+        if (dx == 0 || dz == 0) return TrailCrossing.None;
+        int c1 = a + dx, c2 = a + (dz * side);
+        if (crossing[c1] == TrailCrossing.None || crossing[c2] == TrailCrossing.None) return TrailCrossing.None;
+        return crossMetres[c1] <= crossMetres[c2] ? crossing[c1] : crossing[c2];
+    }
+
+    /// <summary>
+    /// A route's river crossings by kind, from what each of its steps crosses: a run of steps across the same kind of crossing is
+    /// one crossing, so a river a few nodes wide counts once, and a diagonal slip between two river nodes counts as the crossing it is.
+    /// </summary>
+    internal static (int Streams, int Fords, int Wades, int Bridges) CountCrossings(IReadOnlyList<int> nodes, Func<int, int, TrailCrossing> edge)
+    {
+        int streams = 0, fords = 0, wades = 0, bridges = 0;
+        TrailCrossing last = TrailCrossing.None;
+        for (int i = 1; i < nodes.Count; i++)
+        {
+            TrailCrossing here = edge(nodes[i - 1], nodes[i]);
             if (here != TrailCrossing.None && here != last)
             {
                 switch (here)
@@ -248,12 +280,9 @@ internal sealed class TrailRouter
             }
 
             last = here;
-            if (canyon[nodes[i]]) canyonNodes++;
         }
 
-        TrailRoute route = new(fromKey, toKey, nodes, length, streams, fords, wades, bridges, canyonNodes);
-        Network.Add(route);
-        return route;
+        return (streams, fords, wades, bridges);
     }
 
     private int[]? Search(int from, int to)

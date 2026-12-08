@@ -44,7 +44,7 @@ internal static class SettledLand
     internal const int FarmStandCells = 2, StandCells = 8;
 
     /// <summary>A crossroads village stands within this many cells of its crossroads (#11454).</summary>
-    internal const int CrossroadsStandCells = 2;
+    internal const int CrossroadsStandCells = 3;
 
     /// <summary>A tower peak's approach is looked for on this many bearings, this share past its flank's reach.</summary>
     private const int ApproachBearings = 8;
