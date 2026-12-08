@@ -188,7 +188,8 @@ internal static class TrailChecks
                 if (top == BlockId.TrodEarth && recipe.OnTrail(x, z)) trodden++;
                 double tx = points[i + 1].X - points[i - 1].X, tz = points[i + 1].Z - points[i - 1].Z, length = Math.Sqrt((tx * tx) + (tz * tz));
                 long bx = (long)Math.Round(px - (tz / length * BesideMetres) - 0.5), bz = (long)Math.Round(pz + (tx / length * BesideMetres) - 0.5);
-                if (recipe.OnTrail(bx, bz) || OpenTop(bx, bz) is not BlockId beside) continue;
+                // A ploughed field or field lane beside the path is tilled for itself (#11428), not trodden by the trail.
+                if (recipe.OnTrail(bx, bz) || recipe.Fields?.Tilled(bx + 0.5, bz + 0.5) == true || OpenTop(bx, bz) is not BlockId beside) continue;
                 besideRead++;
                 if (beside == BlockId.TrodEarth) besideTrodden++;
             }

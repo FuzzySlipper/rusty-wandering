@@ -337,6 +337,7 @@ internal sealed class TerrainWorld : IDisposable
         vegetationTiles?.Show(drawn);
         treeTiles?.Show(drawn);
         plantTiles?.Show(drawn);
+        cropTiles?.Show(drawn);
     }
 
     /// <summary>How far down a cave the far reaches (and the horizon, and the surface's static pieces) go: half way to deep.</summary>
@@ -464,6 +465,8 @@ internal sealed class TerrainWorld : IDisposable
             treeTiles = new TreeTiles(engine, recipe, session, trees, MaterialAt, IsEdited, lastCentre);
             treeTiles.Grow(treeReachMetres);
             plantTiles = new PlantTiles(engine, content, recipe, session, trees.NearMeshes, presentation.ShadeGrass, () => overlayStore.Overlay, lastCentre);
+            if (recipe.Fields is FarmFields fields)
+                cropTiles = new CropTiles(engine, content, recipe, fields, session, () => overlayStore.Overlay, lastCentre, farmSeason);
             ui.Publish();
             started = true;
         }
@@ -507,6 +510,8 @@ internal sealed class TerrainWorld : IDisposable
         treeTiles = null;
         plantTiles?.Dispose();
         plantTiles = null;
+        cropTiles?.Dispose();
+        cropTiles = null;
         farField?.Dispose();
         farField = null;
         trees.Dispose();
@@ -658,6 +663,8 @@ internal sealed class TerrainWorld : IDisposable
             SyncMark("treeTiles");
             plantTiles?.Follow(centerVoxel, changedColumns);
             SyncMark("plants");
+            cropTiles?.Follow(centerVoxel, changedColumns);
+            SyncMark("crops");
             if (farField is FarField far)
             {
                 far.Follow(centerVoxel.X, centerVoxel.Z);
@@ -1045,13 +1052,31 @@ internal sealed class TerrainWorld : IDisposable
 
     /// <summary>The shrubs and ferns the forest places (#10032), as Engine vegetation records; null before the world starts.</summary>
     private PlantTiles? plantTiles;
+    private CropTiles? cropTiles;
+    private FarmSeason farmSeason = FarmSeason.EarlySummer;
+
+    /// <summary>
+    /// The season the fields show (#11428), until the game has a calendar: setting it swaps each crop layer's look for its phase,
+    /// keeping the records, so nothing is generated again.
+    /// </summary>
+    internal FarmSeason FarmSeason
+    {
+        get => farmSeason;
+        set
+        {
+            farmSeason = value;
+            if (cropTiles is CropTiles crops) crops.Season = value;
+        }
+    }
+
+    internal string CropReadout() => cropTiles?.Readout() ?? $"crops none season={farmSeason}";
 
     /// <summary>Where the player's voxel was at the last follow: where the vegetation fields centre.</summary>
     private VoxelAddress lastCentre;
 
 
     internal string VegetationReadout() => FormattableString.Invariant(
-        $"treeCell={recipe.TreeCellMetres}m treeCache={recipe.TreeCacheCells}/{GenerationConstants.FeatureCacheLimit} treeCacheClears={recipe.TreeCacheClears} cover={groundCoverMetres}m treeReach={treeReachMetres}m resident={streamer.ResidentCount} pendingAdmissions={streamer.PendingAdmissions} {presentation.ScatterReadout()} {trees.Readout()}{(vegetationTiles is null ? "" : " " + vegetationTiles.Readout())}{(treeTiles is null ? "" : " " + treeTiles.Readout())}{(plantTiles is null ? "" : " " + plantTiles.Readout() + $" deadwoodColliders={DeadwoodColliders}")}");
+        $"treeCell={recipe.TreeCellMetres}m treeCache={recipe.TreeCacheCells}/{GenerationConstants.FeatureCacheLimit} treeCacheClears={recipe.TreeCacheClears} cover={groundCoverMetres}m treeReach={treeReachMetres}m resident={streamer.ResidentCount} pendingAdmissions={streamer.PendingAdmissions} {presentation.ScatterReadout()} {trees.Readout()}{(vegetationTiles is null ? "" : " " + vegetationTiles.Readout())}{(treeTiles is null ? "" : " " + treeTiles.Readout())}{(plantTiles is null ? "" : " " + plantTiles.Readout() + $" deadwoodColliders={DeadwoodColliders}")}{(cropTiles is null ? "" : " " + cropTiles.Readout())}");
 
 
     /// <summary>Sets how far trees are drawn for the session, for measuring (the view distance sets it again).</summary>

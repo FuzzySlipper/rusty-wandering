@@ -31,6 +31,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- deep-drains [--systems [--every N] [--workers N]] [--out DIR]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- great-river [--seed N] [--picture FILE.ppm]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- settlements [--seed N] [--picture FILE.ppm]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- farmland [--seed N] [--out EXPORT] [--picture FILE.ppm] [--around NAME [--close FILE.ppm] [--half METRES]]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- system-walk SYSTEM [--boxes 0,1]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- resurgence-shafts [--every N] [--limit N] [--only SYSTEM,SYSTEM] [--out DIR]
 //
@@ -60,6 +61,8 @@ using Rusty.Engine;
 // catchment share, mouth discharge, floodplain width and tributaries (see GreatRiverCensus.cs).
 // settlements lists the settled land (#11425): every settlement kind against its design target, why each stands where it does,
 // its spacing and what it gathers about, and how the land is clustered (see SettlementCensus.cs).
+// farmland (#11428) lays each settlement's hinterland and counts its bands by kind, the land within reach too poor to farm and the
+// settlements short of farmland; it draws the continent's farmland and, with --around, a close view about one place (see FarmlandCensus.cs).
 // system-walk (#11417) builds a planned system's boxes and walks them with the gravity walker as craft.cave.plan way does: each
 // box's walker legs on its finished voxels, each shaft's fall against where the box below's legs start, each side mouth's reach
 // and the ways between them. resurgence-shafts does that for every resurgence box with a shaft and the box at its other end, and
@@ -353,6 +356,30 @@ if (command == "settlements")
     return SettlementCensus.Run(WorldMapGenerator.Generate(settledConfiguration), Console.WriteLine, options.GetValueOrDefault("picture"));
 }
 
+if (command == "farmland")
+{
+    // The farmland (#11428): each kind's hinterlands, their bands' areas and the land too poor to farm; pictures of the continent and about one place.
+    JsonObject farmConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    ulong farmSeed = options.TryGetValue("seed", out string? farmSeedText) ? ulong.Parse(farmSeedText, CultureInfo.InvariantCulture) : farmConfig["seed"]!.GetValue<ulong>();
+    TerrainConfiguration farmConfiguration = new(farmSeed, farmConfig["size"]!.GetValue<int>());
+    double farmHalf = options.TryGetValue("half", out string? halfText) ? double.Parse(halfText, CultureInfo.InvariantCulture) : FarmlandCensus.DefaultHalf;
+    WorldMap farmMap = WorldMapGenerator.Generate(farmConfiguration);
+    int farmResult = FarmlandCensus.Run(farmMap, Console.WriteLine, options.GetValueOrDefault("picture"), options.GetValueOrDefault("around"), options.GetValueOrDefault("close"), farmHalf);
+    // With --out, the atlas's farmland layers are written into that export folder, for its continent and its windows, without a full export.
+    if (farmResult == 0 && options.TryGetValue("out", out string? farmOut) && Farmland.For(farmMap) is Farmland farmed)
+    {
+        JsonObject farmManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(farmOut, "manifest.json")))!.AsObject();
+        if (farmManifest["world"]!["seed"]!.GetValue<ulong>() != farmSeed) throw new ArgumentException($"The export in {farmOut} is of another seed.");
+        FarmlandExport.Write(farmMap, farmed, farmOut, farmManifest["continent"]!["pixels"]!.GetValue<int>());
+        foreach (JsonNode? window in farmManifest["windows"]!.AsArray())
+            FarmlandExport.WriteWindow(farmed, farmOut, window!["id"]!.GetValue<string>(), window["x"]!.GetValue<double>(), window["z"]!.GetValue<double>(),
+                window["half"]!.GetValue<long>(), window["step"]!.GetValue<long>());
+        Console.WriteLine($"  wrote the farmland layers into {farmOut}");
+    }
+
+    return farmResult;
+}
+
 if (command == "ruin-gates")
 {
     // The ruin canyons' gate points (#11286, #11287): city, depth, cover and the cave that takes each, plan only.
@@ -607,6 +634,14 @@ string pair = EnginePair(repo);
         Lap("settlement field");
     }
 
+    // The farmland (#11428): each pixel's band and the hinterlands, for the atlas's farmland overlay.
+    Farmland? exportFarmland = Farmland.For(map);
+    if (exportFarmland is not null)
+    {
+        FarmlandExport.Write(map, exportFarmland, work, pixels);
+        Lap("farmland");
+    }
+
     File.WriteAllText(Path.Combine(work, "map-rivers.json"), Paged(export.MapRivers));
     File.WriteAllText(Path.Combine(work, "canyons.json"), Paged(export.Canyons));
     File.WriteAllText(Path.Combine(work, "drainage.json"), Paged(export.Drainage));
@@ -790,6 +825,7 @@ string pair = EnginePair(repo);
         JsonObject detail = JsonNode.Parse(export.Window((long)Math.Round(x), (long)Math.Round(z), half, step))!.AsObject();
         File.WriteAllBytes(Path.Combine(work, "windows", id + ".height.i16"), Convert.FromBase64String(detail["height"]!.GetValue<string>()));
         File.WriteAllBytes(Path.Combine(work, "windows", id + ".biome.u8"), Convert.FromBase64String(detail["biome"]!.GetValue<string>()));
+        if (exportFarmland is not null) FarmlandExport.WriteWindow(exportFarmland, work, id, Math.Round(x), Math.Round(z), half, step);
         detail.Remove("height");
         detail.Remove("biome");
         detail["id"] = id;

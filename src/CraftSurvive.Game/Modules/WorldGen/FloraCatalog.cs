@@ -12,6 +12,8 @@ internal enum FloraRole : byte
     Deadwood,
     /// <summary>Rocks of frozen ground (#10629): they lie where no plant roots, on snow, gathered by <see cref="FloraEcology.Patch"/>.</summary>
     Rock,
+    /// <summary>Crops of the walked fields (#11428): no ecology; the farm fields plant them in rows, one species per crop and phase.</summary>
+    Crop,
 }
 
 /// <summary>

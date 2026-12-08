@@ -235,9 +235,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// lay inside it and the cave's water filled it;
     /// version 99 winds the great river across its floor (#11435): its channel swings kilometres either side of the course in
     /// meanders on its lower course, easing back to it before the estuary, and is laid into the drainage at the floor's lowest
-    /// with the floor raised its depth above it, so the trunk is routed down it and winds across its floodplain.
+    /// with the floor raised its depth above it, so the trunk is routed down it and winds across its floodplain;
+    /// version 100 farms the land about a settlement (#11428): fields in its close, infield and outfield bands are tilled where
+    /// ploughed or under roots and stay grass as hay or fallow, field lanes are trodden, no tree stands on farmland, and the
+    /// scrub beyond is half cleared.
     /// </summary>
-    internal const uint CurrentVersion = 99;
+    internal const uint CurrentVersion = 100;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

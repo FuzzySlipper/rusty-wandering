@@ -68,9 +68,13 @@ internal sealed class Forest
     private readonly ulong gladeSeed, standSeed, mixSeed, treeStandSeed;
     private readonly FloraSpecies[] canopy, open, edge, plants;
 
-    internal Forest(FloraCatalog catalog, ulong seed)
+    private readonly Func<double, double, double>? cleared;
+
+    /// <param name="cleared">How cleared of wild growth a point is (0 to 1), by farmland (#11428); none clears nothing.</param>
+    internal Forest(FloraCatalog catalog, ulong seed, Func<double, double, double>? cleared = null)
     {
         Catalog = catalog;
+        this.cleared = cleared;
         gladeSeed = seed ^ 0x9E37_79B9_7F4A_7C15UL;
         standSeed = seed ^ 0xC2B2_AE3D_27D4_EB4FUL;
         mixSeed = seed ^ 0x1656_67B1_9E37_79F9UL;
@@ -96,8 +100,11 @@ internal sealed class Forest
         double glade = Smooth((TerrainRecipe.ValueNoise(gladeSeed, x, z, GladeScale) - GladeFrom) / (GladeTo - GladeFrom));
         double stand = StandLow + ((1 - StandLow) * TerrainRecipe.ValueNoise(standSeed, x, z, StandScale));
         double rock = 1 - Smooth((geography.Rock - RockThinFrom) / (RockBare - RockThinFrom));
-        return closed * glade * stand * rock;
+        return closed * glade * stand * rock * (1 - Cleared(x, z));
     }
+
+    /// <summary>How cleared of wild growth a point is by farmland (#11428), 0 to 1.</summary>
+    internal double Cleared(double x, double z) => cleared?.Invoke(x, z) ?? 0;
 
     /// <summary>The chance an open-country tree stands in a cell here: wood pasture, scrub woodland, steppe.</summary>
     internal double OpenTrees(MapSample geography)

@@ -38,5 +38,7 @@ the raster with a wall. The atlas's canyon census overlay reads `canyon-census.j
 coloured by where it stands against it. The atlas's settled land (#11425) reads every settlement of every kind from
 `places.json` and the village's settlement field from `continent/settled.f32` (its base layer); an export older than the
 field shows neither. Its trails (#11454), also from `places.json`, draw each path as the walked ground treads it, wider and
-darker where more routes merge, with the crossroads marked. To test against scratch data, pass `--repo`, `--reviews` and `--golden`, and `--exporter` for a scratch build of the
+darker where more routes merge, with the crossroads marked. Its farmland (#11428) reads each pixel's band from
+`continent/farmland.u8` and each walking-detail window's finer bands from `windows/ID.farmland.u8`, with the hinterlands in
+`farmland.json`; `golden-seed farmland --out EXPORT` writes them into an export in a minute or two, without a full export. To test against scratch data, pass `--repo`, `--reviews` and `--golden`, and `--exporter` for a scratch build of the
 exporter.

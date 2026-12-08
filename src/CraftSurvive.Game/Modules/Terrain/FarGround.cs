@@ -90,10 +90,11 @@ internal static class FarGround
 
     /// <summary>
     /// A far cell's ground at a vertex (<paramref name="x"/>, <paramref name="z"/>): the paving or trodden earth a town's plan
-    /// lays there (#11423), so a town keeps its worked ground from afar, else its <see cref="Natural"/> ground.
+    /// lays there (#11423), so a town keeps its worked ground from afar, a field's earth or green (#11428), so the farmland reads from
+    /// afar as a patchwork of earth and grass in the town set, else its <see cref="Natural"/> ground.
     /// </summary>
     internal static BlockId At(TerrainRecipe recipe, double x, double z, MapSample geography, double rise, double height, double cellMetres) =>
-        recipe.TownWorkedGround(x, z) ?? Natural(geography, rise, height, cellMetres);
+        recipe.TownWorkedGround(x, z) ?? recipe.FarmWorkedGround(x, z) ?? Natural(geography, rise, height, cellMetres);
 }
 
 /// <summary>The ground set a far vertex draws with (<see cref="FarGroundBlend"/>): four ground layers, then water and ice.</summary>

@@ -36,6 +36,9 @@ internal sealed record DesignSettlements
     /// <summary>How trails run between the ports, towns and villages (#11454); none lays no trails.</summary>
     public DesignTrails? Trails { get; init; }
 
+    /// <summary>How far each kind farms the land about it (#11428); none lays no farmland.</summary>
+    public DesignFarmland? Farmland { get; init; }
+
     /// <summary>A kind's targets, or none where the design leaves the kind out.</summary>
     internal DesignSettlementKind? Of(SettlementKind kind) => Kinds.GetValueOrDefault(kind.ToString());
 
@@ -53,6 +56,7 @@ internal sealed record DesignSettlements
         if (ClumpWavelength <= 0 || ClumpFloor is < 0 or > 1 || HighestGroundMetres <= 0 || Elsewhere is < 0 or > 1 || GreatRiverWeight is < 0 or > 1)
             throw new InvalidDataException("The settlement field needs a positive clump wavelength and highest ground, and a clump floor and weights from 0 to 1.");
         Trails?.Validate();
+        Farmland?.Validate();
         foreach ((string name, DesignSettlementKind kind) in Kinds)
         {
             if (!Enum.TryParse<SettlementKind>(name, ignoreCase: false, out _))
@@ -168,4 +172,129 @@ internal sealed record DesignTrails
             || BridgeReachMetres < 0 || CanyonMetres < 0 || CanyonLeastDepthMetres < 0 || TrodShare is <= 0 or > 1 || Links < 0 || CrossroadsVillages < 0 || CrossroadsArms < 3)
             throw new InvalidDataException("Trails need a positive grade scale and steepest grade, costs of at least 0, a trod share above 0 and at most 1, and crossroads of at least three arms.");
     }
+}
+
+/// <summary>
+/// The farmland about the settlements (#11428; Patch 2026-12-06, board thread den-01M9270JZFYWH1DADH6P3Y4BWY): each farmed kind's
+/// hinterland in three bands, gardens close about it, an infield of smaller fields to about a kilometre and an outfield of
+/// countryside-scale fields beyond, fraying into scrub and then the wild. A band's reach is measured as the cost of walking out
+/// over the land (m of easy walking), so it runs along flat valleys and river flats and stops short on hills and across rivers;
+/// only land good enough to farm (flat, not too cold or dry; a floodplain often as water meadow) is farmed within it.
+/// </summary>
+internal sealed record DesignFarmland
+{
+    /// <summary>Each farmed kind's bands, by its <see cref="SettlementKind"/> name; a kind left out has no farmland.</summary>
+    public IReadOnlyDictionary<string, DesignFarmedKind> Kinds { get; init; } = new Dictionary<string, DesignFarmedKind>();
+
+    /// <summary>The grade at which a step out costs twice its length; the cost grows with the grade's square.</summary>
+    public double GradeScale { get; init; } = 0.06;
+
+    /// <summary>What a step onto land too poor to farm costs besides its length (m), so the fields go round it.</summary>
+    public double PoorLandMetres { get; init; } = 250;
+
+    /// <summary>What crossing a canoe river costs (m), and a boat river or the great river.</summary>
+    public double RiverMetres { get; init; } = 600;
+
+    public double BigRiverMetres { get; init; } = 2500;
+
+    /// <summary>Land is wholly flat to farm up to this grade and too steep from that one.</summary>
+    public double FlatGrade { get; init; } = 0.03;
+
+    public double SteepGrade { get; init; } = 0.15;
+
+    /// <summary>Moisture (0 to 1) below which land is too dry to farm, and from which it is whole.</summary>
+    public double DryMoisture { get; init; } = 0.1;
+
+    public double MoistMoisture { get; init; } = 0.3;
+
+    /// <summary>Temperature (0 polar to 1 tropical) below which land is too cold to farm, and from which it is whole.</summary>
+    public double ColdTemperature { get; init; } = 0.15;
+
+    public double MildTemperature { get; init; } = 0.3;
+
+    /// <summary>The least land quality (0 to 1) a field is laid on.</summary>
+    public double LeastQuality { get; init; } = 0.35;
+
+    /// <summary>The outer share of the outfield's reach over which its fields fray into scrub.</summary>
+    public double FrayShare { get; init; } = 0.35;
+
+    /// <summary>How far past the outfield (a share of its reach) scrub runs before the wild.</summary>
+    public double ScrubShare { get; init; } = 0.25;
+
+    /// <summary>About how wide the fraying's patches are (m).</summary>
+    public double FrayWavelengthMetres { get; init; } = 700;
+
+    /// <summary>About how long a field is on its longer side (m) in the close band, the infield and the outfield: small and irregular near, large and open far.</summary>
+    public double CloseFieldMetres { get; init; } = 24;
+
+    public double InfieldFieldMetres { get; init; } = 55;
+
+    public double OutfieldFieldMetres { get; init; } = 170;
+
+    /// <summary>How wide the grass headland round the inside of a field's edge is (m), where its boundary stands.</summary>
+    public double HeadlandMetres { get; init; } = 1.5;
+
+    /// <summary>Half a field lane's width (m).</summary>
+    public double LaneHalfMetres { get; init; } = 1.25;
+
+    /// <summary>The crop mix in the close band and infield, and in the outfield: grain, root crops, hay or pasture, fallow, as weights the climate leans.</summary>
+    public double[] InfieldCrops { get; init; } = [0.55, 0.25, 0.1, 0.1];
+
+    public double[] OutfieldCrops { get; init; } = [0.35, 0.05, 0.4, 0.2];
+
+    /// <summary>
+    /// A hinterland's field boundaries, from the land at its seat: dry-stone walls where it is this rocky or colder than
+    /// <see cref="WallColdTemperature"/>, hedgerows where it is at least <see cref="HedgeMoisture"/> moist, wattle fences elsewhere.
+    /// </summary>
+    public double WallRock { get; init; } = 0.25;
+
+    public double WallColdTemperature { get; init; } = 0.3;
+
+    public double HedgeMoisture { get; init; } = 0.45;
+
+    /// <summary>The share of the fields on a river's floodplain mown for hay as water meadow; the rest are ploughed.</summary>
+    public double MeadowHayShare { get; init; } = 0.5;
+
+    /// <summary>The share of the outfield's fields enclosed; the close band's and the infield's all are.</summary>
+    public double OutfieldEnclosedShare { get; init; } = 0.4;
+
+    /// <summary>A kind's bands, or none where it has no farmland.</summary>
+    internal DesignFarmedKind? Of(SettlementKind kind) => Kinds.GetValueOrDefault(kind.ToString());
+
+    internal void Validate()
+    {
+        if (GradeScale <= 0 || PoorLandMetres < 0 || RiverMetres < 0 || BigRiverMetres < 0 || FlatGrade < 0 || SteepGrade <= FlatGrade
+            || MoistMoisture <= DryMoisture || MildTemperature <= ColdTemperature || LeastQuality is < 0 or > 1 || FrayShare is < 0 or > 1
+            || ScrubShare < 0 || FrayWavelengthMetres <= 0 || CloseFieldMetres <= 0 || InfieldFieldMetres <= 0 || OutfieldFieldMetres <= 0
+            || HeadlandMetres < 0 || LaneHalfMetres < 0 || InfieldCrops.Length != 4 || OutfieldCrops.Length != 4
+            || InfieldCrops.Any(w => w < 0) || OutfieldCrops.Any(w => w < 0) || InfieldCrops.Sum() <= 0 || OutfieldCrops.Sum() <= 0
+            || OutfieldEnclosedShare is < 0 or > 1 || MeadowHayShare is < 0 or > 1)
+            throw new InvalidDataException("Farmland needs a positive grade scale, fray wavelength and field sizes, costs, shares and widths of at least 0, a least quality from 0 to 1, its flat, moist and mild limits above its steep, dry and cold ones, and four crop weights a band, at least 0 and not all 0.");
+        foreach ((string name, DesignFarmedKind kind) in Kinds)
+        {
+            if (!Enum.TryParse<SettlementKind>(name, ignoreCase: false, out _))
+                throw new InvalidDataException($"Farmland kind '{name}' must be one of {string.Join(", ", Enum.GetNames<SettlementKind>())}.");
+            if (kind.Share is < 0 or > 1 || kind.CloseMetres < 0 || kind.InfieldMetres < kind.CloseMetres || kind.OutfieldMetres.Length != 2
+                || kind.OutfieldMetres[0] < kind.InfieldMetres || kind.OutfieldMetres[1] < kind.OutfieldMetres[0] || kind.Lanes < 0)
+                throw new InvalidDataException($"Farmland kind '{name}' needs a share from 0 to 1, and close, infield and outfield ([least, most]) metres in order.");
+        }
+    }
+}
+
+/// <summary>
+/// One farmed kind's bands: the share of its settlements that farm at all (drawn from each one's key), how far its close gardens
+/// reach from its seat (m), and how far its infield and outfield reach (m of easy walking), the outfield's drawn from its key.
+/// </summary>
+internal sealed record DesignFarmedKind
+{
+    public double Share { get; init; } = 1;
+
+    public double CloseMetres { get; init; }
+
+    public double InfieldMetres { get; init; } = 1000;
+
+    public double[] OutfieldMetres { get; init; } = [3000, 5000];
+
+    /// <summary>How many field lanes run out from it to its outfield's edge.</summary>
+    public int Lanes { get; init; } = 4;
 }

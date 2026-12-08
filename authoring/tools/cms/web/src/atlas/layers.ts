@@ -12,6 +12,8 @@ export interface ContinentRaster {
   solubility?: Float32Array;
   /** The settlement field for a village (#11425), 0 to 1; absent in an older export. */
   settled?: Float32Array;
+  /** Each pixel's farmland band (#11428): 0 none, then close, infield, outfield, scrub; absent in an older export. */
+  farmland?: Uint8Array;
   biome: Uint8Array;
   water: Uint8Array;
 }
@@ -89,7 +91,7 @@ export async function loadContinent(manifest: GoldenManifest, mediaBase: string)
       return null;
     }
   };
-  const [elevation, temperature, moisture, rock, biome, water, solubilityBuf, settledBuf] = await Promise.all([
+  const [elevation, temperature, moisture, rock, biome, water, solubilityBuf, settledBuf, farmlandBuf] = await Promise.all([
     read('elevation.f32'),
     read('temperature.f32'),
     read('moisture.f32'),
@@ -98,6 +100,7 @@ export async function loadContinent(manifest: GoldenManifest, mediaBase: string)
     read('water.u8'),
     readOptional('underground/solubility.f32'),
     readOptional('continent/settled.f32'),
+    readOptional('continent/farmland.u8'),
   ]);
   const solubility = solubilityBuf && solubilityBuf.byteLength === pixels * pixels * 4 ? new Float32Array(solubilityBuf) : undefined;
   const settled = settledBuf && settledBuf.byteLength === pixels * pixels * 4 ? new Float32Array(settledBuf) : undefined;
@@ -111,6 +114,7 @@ export async function loadContinent(manifest: GoldenManifest, mediaBase: string)
     rock: new Float32Array(rock),
     solubility,
     settled,
+    farmland: farmlandBuf && farmlandBuf.byteLength === pixels * pixels ? new Uint8Array(farmlandBuf) : undefined,
     biome: new Uint8Array(biome),
     water: new Uint8Array(water),
   };
@@ -302,7 +306,36 @@ export function sampleAt(raster: ContinentRaster, x: number, z: number) {
     moisture: raster.moisture[i],
     rock: raster.rock[i],
     solubility: raster.solubility ? raster.solubility[i] : undefined,
+    farmland: raster.farmland ? raster.farmland[i] : undefined,
     biome: raster.biome[i],
     water: raster.water[i],
   };
+}
+
+/** The farmland's bands (#11428) by their code in the export, with the colour each is drawn in; code 0 is unfarmed. */
+export const FARM_BANDS: Array<{ code: number; label: string; colour: string; about: string }> = [
+  { code: 1, label: 'Close', colour: '#e8c850', about: 'gardens in and just outside the grid' },
+  { code: 2, label: 'Infield', colour: '#d69634', about: 'smaller fields to about a kilometre' },
+  { code: 3, label: 'Outfield', colour: '#c4ba5c', about: 'countryside-scale fields, 1-5 km' },
+  { code: 4, label: 'Scrub', colour: '#788446', about: 'where the outfield frays before the wild' },
+];
+
+/** A band raster (one byte a sample, rows running south) as a canvas: each band in its colour, unfarmed ground clear. */
+export function paintFarmland(bands: Uint8Array, side: number, alpha = 200): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = side;
+  canvas.height = side;
+  const context = canvas.getContext('2d')!;
+  const image = context.createImageData(side, side);
+  const colours = new Map(FARM_BANDS.map(band => [band.code, hexRgb(band.colour)]));
+  for (let i = 0; i < bands.length && i < side * side; i++) {
+    const colour = colours.get(bands[i]);
+    if (!colour) continue;
+    image.data[i * 4] = colour[0];
+    image.data[i * 4 + 1] = colour[1];
+    image.data[i * 4 + 2] = colour[2];
+    image.data[i * 4 + 3] = alpha;
+  }
+  context.putImageData(image, 0, 0);
+  return canvas;
 }

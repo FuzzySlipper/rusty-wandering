@@ -335,10 +335,12 @@ internal sealed class PlantTiles : IDisposable
     }
 
     /// <summary>Drops the records standing on edited columns, on the update's thread where the edits may be read.</summary>
-    private void DropEdited(VegetationTileSamples samples)
+    private void DropEdited(VegetationTileSamples samples) => DropEdited(samples, overlay());
+
+    /// <summary>Drops a tile's records standing on edited columns; on the update's thread, where the edits may be read.</summary>
+    internal static void DropEdited(VegetationTileSamples samples, TerrainOverlayState edits)
     {
         VegetationTileRequest tile = samples.Tile;
-        TerrainOverlayState edits = overlay();
         double size = tile.TileCells * tile.CellSize;
         if (!edits.TouchesColumns((long)Math.Floor(tile.OriginX), (long)Math.Floor(tile.OriginZ),
             (long)Math.Ceiling(tile.OriginX + size), (long)Math.Ceiling(tile.OriginZ + size))) return;
@@ -377,6 +379,8 @@ internal sealed class PlantTiles : IDisposable
                 if (ground.At(centreX, centreZ) is not var (_, centreTop, geography, centreUnderwater)) continue;
                 bool snow = centreTop == BlockId.Snow;
                 if (!snow && !Soil(recipe, centreTop, centreUnderwater, centreX, centreZ)) continue;
+                // Fields, their headlands and lanes grow no wild plants (#11428): the crops are CropTiles'.
+                if (recipe.Forest.Cleared(centreX, centreZ) >= 1) continue;
                 double canopy = recipe.Forest.Canopy(centreX, centreZ, geography);
                 growing.Clear();
                 recipe.Forest.Plants(cellX, cellZ, canopy, geography, growing);

@@ -220,6 +220,34 @@
       "GradeScale": 0.08, "SteepestGrade": 0.35, "StreamLeastFlow": 1, "StreamMetres": 200, "FordMetres": 600, "WadeMetres": 4000,
       "BridgeMetres": 1500, "BridgeReachMetres": 4000, "CanyonMetres": 3000, "CanyonLeastDepthMetres": 10, "TrodShare": 0.5, "Links": 2,
       "CrossroadsVillages": 6, "CrossroadsArms": 3
+    },
+    // Farmland (#11428): each farmed kind's hinterland in three bands - gardens within CloseMetres of its seat (a town's at least
+    // past its grid), an infield of smaller fields to InfieldMetres and an outfield of countryside-scale fields to a reach drawn
+    // from its key within OutfieldMetres, fraying into scrub over its outer FrayShare and for ScrubShare past it. Reaches are the
+    // cost of walking out (m): a step's length grown with the square of its grade over GradeScale, plus PoorLandMetres onto land
+    // too poor to farm and RiverMetres or BigRiverMetres across a canoe or bigger river, so the fields follow valleys and river
+    // flats. Only land of at least LeastQuality is farmed: flat (FlatGrade to SteepGrade), moist and mild enough; a river's
+    // floodplain's fields MeadowHayShare as water meadow, mown for hay. River towns, villages, hamlets and farmsteads always farm; a port only by
+    // Share; trading posts and the hold never.
+    // On foot, the bands are cut into fields of about CloseFieldMetres, InfieldFieldMetres and OutfieldFieldMetres a side, each
+    // with a HeadlandMetres grass edge, growing grain, root crops, hay or fallow by the band's crop mix (InfieldCrops, OutfieldCrops)
+    // leaned by the climate; each kind's Lanes field lanes, LaneHalfMetres either side, run out from its seat. The close band's
+    // and infield's fields are enclosed, and OutfieldEnclosedShare of the outfield's: by dry-stone walls where the seat's land is
+    // WallRock rocky or colder than WallColdTemperature, hedgerows where it is HedgeMoisture moist, wattle fences elsewhere.
+    "Farmland": {
+      "Kinds": {
+        "Port": { "Lanes": 4, "Share": 0.5, "CloseMetres": 200, "InfieldMetres": 1000, "OutfieldMetres": [1500, 2500] },
+        "Town": { "Lanes": 6, "CloseMetres": 200, "InfieldMetres": 1000, "OutfieldMetres": [3500, 5000] },
+        "Village": { "Lanes": 5, "CloseMetres": 120, "InfieldMetres": 1000, "OutfieldMetres": [3000, 5000] },
+        "Hamlet": { "Lanes": 4, "CloseMetres": 80, "InfieldMetres": 700, "OutfieldMetres": [2000, 3500] },
+        "Farmstead": { "Lanes": 2, "CloseMetres": 40, "InfieldMetres": 350, "OutfieldMetres": [600, 1000] }
+      },
+      "GradeScale": 0.06, "PoorLandMetres": 250, "RiverMetres": 600, "BigRiverMetres": 2500,
+      "FlatGrade": 0.03, "SteepGrade": 0.15, "DryMoisture": 0.1, "MoistMoisture": 0.3, "ColdTemperature": 0.15, "MildTemperature": 0.3,
+      "LeastQuality": 0.35, "FrayShare": 0.35, "ScrubShare": 0.25, "FrayWavelengthMetres": 700,
+      "CloseFieldMetres": 24, "InfieldFieldMetres": 55, "OutfieldFieldMetres": 170, "HeadlandMetres": 1.5, "LaneHalfMetres": 1.25,
+      "InfieldCrops": [0.55, 0.25, 0.1, 0.1], "OutfieldCrops": [0.35, 0.05, 0.4, 0.2],
+      "WallRock": 0.25, "WallColdTemperature": 0.3, "HedgeMoisture": 0.45, "OutfieldEnclosedShare": 0.4, "MeadowHayShare": 0.5
     }
   },
   "Sites": [

@@ -17,7 +17,7 @@ import type {
 import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, SETTLEMENT_KINDS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
 import { placeCellOf } from '../atlas/placeKeys';
 import { digitsFor, gridRef } from '../atlas/gridRef';
-import { BASE_MODES, loadContinent, paintContinent, paintWindow, sampleAt, type BaseMode, type ContinentRaster, type Legend } from '../atlas/layers';
+import { BASE_MODES, FARM_BANDS, loadContinent, paintContinent, paintFarmland, paintWindow, sampleAt, type BaseMode, type ContinentRaster, type Legend } from '../atlas/layers';
 import { Empty, FactList, JsonView } from '../components/ui';
 import { ReviewPanel } from '../components/ReviewControls';
 import { useSessionState } from '../useSessionState';
@@ -43,6 +43,7 @@ const DEFAULT_TOGGLES: AtlasToggles = {
   towns: true,
   settled: { Port: true, Town: true, Hold: true, Village: true, Hamlet: true, Farmstead: false, TradingPost: true },
   trails: true,
+  farmland: true,
   sites: false,
   windows: true,
   detail: true,
@@ -157,6 +158,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
   const [census, setCensus] = useState<CanyonCensus | null | false>(null);
   const [details, setDetails] = useState<Record<string, GoldenWindow>>({});
   const [detailImages, setDetailImages] = useState<Record<string, HTMLCanvasElement>>({});
+  const [farmImages, setFarmImages] = useState<Record<string, HTMLCanvasElement>>({});
   const [tileIndex, setTileIndex] = useState<GoldenTileSummary[]>([]);
   const [tiles, setTiles] = useState<Map<string, GoldenTile>>(() => new Map());
   const [caveList, setCaveList] = useState<GoldenCaveRow[] | null>(null);
@@ -315,12 +317,19 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
       fetch(detail.biomeUrl).then(response => response.arrayBuffer()),
     ]);
     const image = paintWindow(new Int16Array(height), new Uint8Array(biome), detail.side, detail.step, world);
+    // The window's farmland bands (#11428), where the export or golden-seed farmland --out wrote them.
+    const bands = await fetch(detail.heightUrl.replace(/\.height\.i16$/, '.farmland.u8'))
+      .then(response => (response.ok ? response.arrayBuffer() : null))
+      .catch(() => null);
+    if (bands && bands.byteLength === detail.side * detail.side)
+      setFarmImages(current => ({ ...current, [id]: paintFarmland(new Uint8Array(bands), detail.side) }));
     setDetails(current => ({ ...current, [id]: detail }));
     setDetailImages(current => ({ ...current, [id]: image }));
     return detail;
   }
 
   const painted = useMemo(() => (raster && world ? paintContinent(raster, world, mode) : null), [raster, world, mode]);
+  const farmCanvas = useMemo(() => (raster?.farmland ? paintFarmland(raster.farmland, raster.pixels) : null), [raster]);
 
   // A deep link (#atlas/<reference>) selects the element and flies to it.
   useEffect(() => {
@@ -538,6 +547,22 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
           ) : (
             <small class="muted">No settled land in this export: rerun golden-seed.</small>
           )}
+          {raster?.farmland ? (
+            <>
+              <Toggle label="Farmland (#11428)" swatch="#c4ba5c" value={Boolean(toggles.farmland)} onChange={value => setToggle('farmland', value)} />
+              {toggles.farmland ? (
+                <ul class="legend">
+                  {FARM_BANDS.map(band => (
+                    <li key={band.code}>
+                      <i style={{ background: band.colour }} /> {band.label}: {band.about}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          ) : (
+            <small class="muted">No farmland in this export: run golden-seed farmland --out.</small>
+          )}
           {places?.trails ? (
             <Toggle
               label={`Trails (${places.trails.routes.length} routes, ${places.trails.crossroads.length} crossroads)`}
@@ -675,6 +700,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
               windows={windows}
               details={details}
               detailImages={detailImages}
+              farmland={{ continent: farmCanvas, windows: farmImages }}
               tiles={[...tiles.values()]}
               caveList={caveList}
               undergroundSystems={ugSystems}
@@ -705,6 +731,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
                     {world.water[sample.water]} · {world.biomes[sample.biome]} · {sample.elevation.toFixed(0)} m · temperature {sample.temperature.toFixed(2)} ·
                     moisture {sample.moisture.toFixed(2)} · rock {sample.rock.toFixed(2)}
                     {sample.solubility !== undefined ? ` · karst ${sample.solubility.toFixed(2)}` : ''}
+                    {sample.farmland ? ` · farmland ${FARM_BANDS.find(band => band.code === sample.farmland)?.label ?? sample.farmland}` : ''}
                   </span>
                 ) : null}
               </>

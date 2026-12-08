@@ -95,6 +95,8 @@ internal sealed class MapRegions
                 foreach ((int X, int Z) tile in TilesNear(port.X, port.Z, PrefetchRadius)) regions.Tile(tile);
             // The settled land and its trails (#11454), which the walked ground treads, laid here too rather than on a worker.
             SettledLand.Country(map);
+            // And the farmland about them (#11428), which clears and tills the walked ground.
+            Farmland.For(map);
         }
         finally { background = false; }
     }

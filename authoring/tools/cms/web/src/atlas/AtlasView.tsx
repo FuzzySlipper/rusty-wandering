@@ -44,6 +44,8 @@ export interface AtlasToggles {
   settled?: Record<string, boolean>;
   /** The trails between the ports, towns and villages (#11454), wider where more routes merge, and their crossroads. */
   trails?: boolean;
+  /** The farmland (#11428): each settlement's hinterland by band, finer inside the walking-detail windows. */
+  farmland?: boolean;
   sites: boolean;
   windows: boolean;
   detail: boolean;
@@ -130,6 +132,7 @@ export function AtlasView({
   windows,
   details,
   detailImages,
+  farmland,
   tiles,
   caveList,
   undergroundSystems,
@@ -155,6 +158,8 @@ export function AtlasView({
   windows: GoldenWindowSummary[];
   details: Record<string, GoldenWindow>;
   detailImages: Record<string, HTMLCanvasElement>;
+  /** The farmland's band images (#11428): the continent's, and each walking-detail window's by id. */
+  farmland: { continent: HTMLCanvasElement | null; windows: Record<string, HTMLCanvasElement> };
   tiles: GoldenTile[];
   caveList: GoldenCaveRow[] | null;
   undergroundSystems: UndergroundSystemSummary[] | null;
@@ -202,9 +207,24 @@ export function AtlasView({
       const topLeft = toScreen(-radius, -radius);
       context.drawImage(base, topLeft.sx, topLeft.sy, (2 * radius) / c.metresPerPixel, (2 * radius) / c.metresPerPixel);
     }
+    if (toggles.farmland && farmland.continent) {
+      // The farmland (#11428): the continent's bands over its base, under the walking detail, which draws its own finer bands.
+      const topLeft = toScreen(-radius, -radius);
+      context.drawImage(farmland.continent, topLeft.sx, topLeft.sy, (2 * radius) / c.metresPerPixel, (2 * radius) / c.metresPerPixel);
+    }
     if (toggles.detail) {
       for (const window of windows) {
         const image = detailImages[window.id];
+        if (!image) continue;
+        const half = window.half + window.step / 2;
+        const corner = toScreen(window.x - half, window.z - half);
+        context.drawImage(image, corner.sx, corner.sy, (2 * half) / c.metresPerPixel, (2 * half) / c.metresPerPixel);
+      }
+    }
+    if (toggles.farmland && toggles.detail) {
+      // Each walking-detail window's finer farmland bands (#11428), over its ground.
+      for (const window of windows) {
+        const image = farmland.windows[window.id];
         if (!image) continue;
         const half = window.half + window.step / 2;
         const corner = toScreen(window.x - half, window.z - half);

@@ -178,6 +178,15 @@
   "flowers": {
    "form": "sprites"
   },
+  "crop-grain": {
+   "form": "sprites"
+  },
+  "crop-roots": {
+   "form": "sprites"
+  },
+  "crop-hay": {
+   "form": "sprites"
+  },
   "chestnut": {
    "form": "cluster",
    "ramp": "foliage",
@@ -3096,6 +3105,17 @@
   },
     "scree-rock": {"role": "rock", "height": 0.45, "folder": "scatter", "variants": [{"seed": 1, "name": "scree-rock-1"}, {"seed": 2, "name": "scree-rock-2"}, {"seed": 3, "name": "scree-rock-3"}, {"seed": 4, "name": "scree-rock-4"}], "ecology": {"temperature": [-0.2, 0.1, 0.36], "moisture": [-1.0, 0.5, 2.0], "habit": "open", "abundance": 1.0, "rock": 1.1, "density": 0.03, "patch": 0.58}},
     "boulder": {"role": "rock", "height": 1.3, "folder": "scatter", "variants": [{"seed": 1, "name": "boulder-1"}, {"seed": 2, "name": "boulder-2"}, {"seed": 3, "name": "boulder-3"}, {"seed": 4, "name": "boulder-4"}], "ecology": {"temperature": [-0.2, 0.1, 0.36], "moisture": [-1.0, 0.5, 2.0], "habit": "open", "abundance": 1.0, "rock": 1.1, "density": 0.006, "patch": 0.62}},
-    "outcrop": {"role": "rock", "height": 2.2, "folder": "scatter", "variants": [{"seed": 1, "name": "outcrop-1"}, {"seed": 2, "name": "outcrop-2"}, {"seed": 3, "name": "outcrop-3"}], "ecology": {"temperature": [-0.2, 0.1, 0.36], "moisture": [-1.0, 0.5, 2.0], "habit": "open", "abundance": 1.0, "rock": 1.1, "density": 0.001, "patch": 0.68}}
+    "outcrop": {"role": "rock", "height": 2.2, "folder": "scatter", "variants": [{"seed": 1, "name": "outcrop-1"}, {"seed": 2, "name": "outcrop-2"}, {"seed": 3, "name": "outcrop-3"}], "ecology": {"temperature": [-0.2, 0.1, 0.36], "moisture": [-1.0, 0.5, 2.0], "habit": "open", "abundance": 1.0, "rock": 1.1, "density": 0.001, "patch": 0.68}},
+    "grain-sown": {"role": "crop", "height": 0.18, "folder": "crops", "bark": null, "leaves": "crop-grain", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [4, 5], "size": [0.45, 0.6], "spread": 0.12, "lean": 0.1, "cells": [3]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "grain-green": {"role": "crop", "height": 0.85, "folder": "crops", "bark": null, "leaves": "crop-grain", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [5, 6], "size": [0.45, 0.6], "spread": 0.1, "lean": 0.12, "cells": [0]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "grain-ripe": {"role": "crop", "height": 0.95, "folder": "crops", "bark": null, "leaves": "crop-grain", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [5, 6], "size": [0.45, 0.6], "spread": 0.1, "lean": 0.18, "cells": [1]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "grain-stubble": {"role": "crop", "height": 0.22, "folder": "crops", "bark": null, "leaves": "crop-grain", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [4, 5], "size": [0.45, 0.6], "spread": 0.12, "lean": 0.05, "cells": [2]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "roots-young": {"role": "crop", "height": 0.18, "folder": "crops", "bark": null, "leaves": "crop-roots", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [3, 4], "size": [0.45, 0.6], "spread": 0.08, "lean": 0.1, "cells": [0]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "roots-green": {"role": "crop", "height": 0.42, "folder": "crops", "bark": null, "leaves": "crop-roots", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [4, 5], "size": [0.45, 0.6], "spread": 0.1, "lean": 0.15, "cells": [1]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "roots-ripe": {"role": "crop", "height": 0.36, "folder": "crops", "bark": null, "leaves": "crop-roots", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [4, 5], "size": [0.45, 0.6], "spread": 0.1, "lean": 0.2, "cells": [2]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "hay-green": {"role": "crop", "height": 0.7, "folder": "crops", "bark": null, "leaves": "crop-hay", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [5, 6], "size": [0.45, 0.6], "spread": 0.14, "lean": 0.15, "cells": [0]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "hay-ripe": {"role": "crop", "height": 0.8, "folder": "crops", "bark": null, "leaves": "crop-hay", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [5, 6], "size": [0.45, 0.6], "spread": 0.14, "lean": 0.2, "cells": [1]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "hay-cut": {"role": "crop", "height": 0.14, "folder": "crops", "bark": null, "leaves": "crop-hay", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [3, 4], "size": [0.45, 0.6], "spread": 0.15, "lean": 0.05, "cells": [3]}, "variants": [{"seed": 1}, {"seed": 2}]},
+    "fallow-weeds": {"role": "crop", "height": 0.55, "folder": "crops", "bark": null, "leaves": "crop-hay", "sink": 0.0, "trunk": null, "levels": [], "cards": null, "clump": {"cards": [4, 5], "size": [0.45, 0.6], "spread": 0.15, "lean": 0.2, "cells": [2]}, "variants": [{"seed": 1}, {"seed": 2, "set": {"leaves": "crop-roots", "clump": {"cells": [3]}}}]}
 }
 }

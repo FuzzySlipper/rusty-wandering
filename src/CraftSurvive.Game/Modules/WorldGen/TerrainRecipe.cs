@@ -47,7 +47,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         Func<Settlement, TownSurface[]?>? townSurfaces = null)
     {
         this.configuration = configuration.Validate();
-        Forest = new Forest(FloraCatalog.Shared, configuration.Seed);
+        // Farmland (#11428) clears the wild growth from its fields, lanes and, by half, its scrub.
+        Forest = new Forest(FloraCatalog.Shared, configuration.Seed, (x, z) => FarmCleared(x, z));
         this.draws = draws ?? throw new ArgumentNullException(nameof(draws));
         Map = map ?? WorldMapGenerator.Generate(configuration);
         if (Map.Configuration != configuration) throw new ArgumentException("Terrain and map must share an identity.", nameof(map));
@@ -59,6 +60,10 @@ internal sealed class TerrainRecipe : ITerrainColumns
             LazyThreadSafetyMode.ExecutionAndPublication);
         // The trails (#11454) on a designed continent; laid with its settled land, on arrival (MapRegions.PrepareArrival).
         trails = new(() => regions is null ? null : TrailNetwork.For(Map)?.Walked, LazyThreadSafetyMode.ExecutionAndPublication);
+        // The farm fields (#11428) about the settlements; their farmland is laid with the settled land, on arrival.
+        farmFields = new(() => regions is null || Farmland.For(Map) is not Farmland farmland ? null
+            : new FarmFields(farmland, configuration.Seed, (x, z) => ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), Geography, Map.Sample),
+            LazyThreadSafetyMode.ExecutionAndPublication);
         settlementSeats = new(() =>
         {
             List<(double X, double Z)> seats = [];
@@ -731,7 +736,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         if (depthFromSurface == 0 && slope <= GenerationConstants.TopsoilSlopeMaximum)
         {
             // A trail treads its topsoil to earth (#11454).
-            return (ushort)(OnTrail(address.X, address.Z) ? BlockId.TrodEarth : Topsoil(address.X, address.Z, geography));
+            return (ushort)(Worked(address.X, address.Z) ? BlockId.TrodEarth : Topsoil(address.X, address.Z, geography));
         }
 
         // Frozen ground has no soil: too steep for snow, it is bare stone (#10629).
@@ -1141,6 +1146,29 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// grows. The far field draws no trails: they are a few metres wide, under its eight-metre cells. Safe on workers.
     /// </summary>
     internal bool OnTrail(long x, long z) => trails.Value?.Trodden(x + ColumnMiddle, z + ColumnMiddle) == true;
+
+    private readonly Lazy<FarmFields?> farmFields;
+
+    /// <summary>The farm fields about the settlements (#11428), on a designed continent with farmland; none elsewhere.</summary>
+    internal FarmFields? Fields => farmFields.Value;
+
+    /// <summary>
+    /// Whether a column's topsoil is worked to earth (#11454, #11428): a trail's trodden path, a field lane, or a tilled field of grain,
+    /// root crops or fallow; hay and pasture keep their grass. Safe on workers.
+    /// </summary>
+    internal bool Worked(long x, long z) => OnTrail(x, z) || farmFields.Value?.Tilled(x + ColumnMiddle, z + ColumnMiddle) == true;
+
+    /// <summary>
+    /// A field's ground at a world point as the far field draws it (#11428), where its crops are not drawn: the earth of root crops
+    /// and fallow, and the meadow green of grain and hay, so the country reads from afar as a patchwork of green and earth; null
+    /// elsewhere and on lanes, too narrow to read.
+    /// </summary>
+    internal BlockId? FarmWorkedGround(double x, double z) => farmFields.Value?.At(x, z) is (FarmGroundKind.Field, FieldParcel field)
+        ? field.Crop is CropKind.Roots or CropKind.Fallow ? BlockId.TrodEarth : BlockId.Grass
+        : null;
+
+    /// <summary>How cleared of trees and wild plants a point is by farmland (#11428), 0 to 1. Safe on workers.</summary>
+    internal double FarmCleared(double x, double z) => farmFields.Value?.Cleared(x, z) ?? 0;
     private const int ShapedReachCacheLimit = 512;
     private readonly SharedCache<int, RiverPoint[]> shapedReaches = new(ShapedReachCacheLimit);
 
@@ -1379,7 +1407,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         double canopy = Forest.Canopy(trunkX, trunkZ, geography);
         double inCanopy = canopy * Forest.CanopyTreesPerCell;
         double present = Part(TreeDraw.Present);
-        if (present >= inCanopy + ((1 - canopy) * Forest.OpenTrees(geography)))
+        // Farmland (#11428) clears its open-country trees as it does its canopy.
+        if (present >= inCanopy + ((1 - canopy) * Forest.OpenTrees(geography) * (1 - Forest.Cleared(trunkX, trunkZ))))
         {
             return null;
         }
@@ -1450,7 +1479,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// </summary>
     private bool TreeGround(VoxelAddress top, TerrainColumn column)
     {
-        if (top.Y <= column.WaterTop || column.Slope > GenerationConstants.TopsoilSlopeMaximum || InTownYard(top.X, top.Z) || OnTrail(top.X, top.Z)) return false;
+        if (top.Y <= column.WaterTop || column.Slope > GenerationConstants.TopsoilSlopeMaximum || InTownYard(top.X, top.Z) || Worked(top.X, top.Z) || FarmCleared(top.X, top.Z) >= 1) return false;
         ushort material = NaturalMaterialAt(top, column);
         return material is TerrainConstants.GrassMaterial or TerrainConstants.StoneMaterial or TerrainConstants.DirtMaterial
             || (BlockId)material is BlockId.Sand or BlockId.Snow or BlockId.DryGrass;

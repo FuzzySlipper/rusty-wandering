@@ -160,6 +160,49 @@ public sealed class CraftDebugModule : IDebugCommandModule
 
     private const int DeadwoodListed = 5;
 
+    [DebugCommand("craft.farm.probe", Description = "Assisted (#11428): the farmland at a point (its band, settlement, what it is on foot, its field's crop, band, size, sowing and phase, and the boundary), and the nearest field within 3 km.")]
+    public string FarmProbe(double x, double z)
+    {
+        if (terrain.Recipe.Fields is not WorldGen.FarmFields fields) return "farmland=none";
+        string Read(double px, double pz)
+        {
+            (WorldGen.FarmBand band, WorldGen.Hinterland? owner) = fields.Farmland.At(px, pz);
+            (WorldGen.FarmGroundKind kind, WorldGen.FieldParcel? parcel) = fields.At(px, pz);
+            string field = parcel is WorldGen.FieldParcel f
+                ? FormattableString.Invariant($" crop={f.Crop} fieldBand={f.Band} size={f.Width:F0}x{f.Depth:F0} sowing={WorldGen.FarmCalendar.Sowing(f)} phase={WorldGen.FarmCalendar.Phase(f.Crop, terrain.FarmSeason, WorldGen.FarmCalendar.Sowing(f))} enclosed={fields.Enclosed(f)}")
+                : "";
+            return FormattableString.Invariant($"at={px:F0},{pz:F0} band={band} owner={owner?.Settlement.Name ?? "-"} kind={kind}{field} boundary={(owner is null ? "-" : fields.BoundaryOf(owner).ToString())}");
+        }
+
+        string here = Read(x, z);
+        for (double ring = FarmProbeStep; ring <= FarmProbeReach; ring += FarmProbeStep)
+        {
+            int points = (int)Math.Ceiling(Math.Tau * ring / FarmProbeStep);
+            for (int i = 0; i < points; i++)
+            {
+                double px = x + (ring * Math.Cos(Math.Tau * i / points)), pz = z + (ring * Math.Sin(Math.Tau * i / points));
+                if (fields.At(px, pz).Kind == WorldGen.FarmGroundKind.Field) return here + FormattableString.Invariant($" | nearest field {ring:F0} m: ") + Read(px, pz);
+            }
+        }
+
+        return here + " | no field within 3 km";
+    }
+
+    private const double FarmProbeStep = 25, FarmProbeReach = 3000;
+
+    [DebugCommand("craft.farm.season", Description = "Assisted (#11428): sets the season the fields show until the game has a calendar (spring, earlysummer, latesummer, autumn, winter; read reports it), swapping the crops' looks without generating them again, and reads the crop tiles.")]
+    public string FarmSeason(string season)
+    {
+        if (season != "read")
+        {
+            if (!Enum.TryParse(season, ignoreCase: true, out WorldGen.FarmSeason chosen) || !Enum.IsDefined(chosen))
+                return $"refused: expected spring, earlysummer, latesummer, autumn, winter or read, not {season}";
+            terrain.FarmSeason = chosen;
+        }
+
+        return terrain.CropReadout();
+    }
+
     [DebugCommand("craft.terrain.grass", Description = "Assisted (#10038): draws grass as blades (the game's look) or as the painted cards it was, everywhere it grows, for the session; read reports which.")]
     public string Grass(string look) => look switch
     {
