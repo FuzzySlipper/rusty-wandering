@@ -17,6 +17,11 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// Each keeps its spacing from its own kind and every bigger one (a trading post its clearance from ports and towns, and each
 /// smaller kind's own spacing from it). These are places on the map; the walked world builds only the seated ports and
 /// towns (<see cref="Settlements.For"/>) so far. A pure function of the map.
+/// <para>
+/// Where the design asks for trails (#11454), some of the villages are kept back from the rivers: the trails are laid between the
+/// ports, towns and river villages (<see cref="TrailRouter"/>), and those villages stand where enough trails meet; any the crossroads
+/// leave short stand by rivers after all, and every village is joined to its port or town by trail.
+/// </para>
 /// </summary>
 internal static class SettledLand
 {
@@ -37,6 +42,9 @@ internal static class SettledLand
 
     /// <summary>A farmstead stands within this many cells of its ring point; a settlement elsewhere within this many of its candidate.</summary>
     internal const int FarmStandCells = 2, StandCells = 8;
+
+    /// <summary>A crossroads village stands within this many cells of its crossroads (#11454).</summary>
+    internal const int CrossroadsStandCells = 2;
 
     /// <summary>A tower peak's approach is looked for on this many bearings, this share past its flank's reach.</summary>
     private const int ApproachBearings = 8;
@@ -70,13 +78,16 @@ internal static class SettledLand
         ["Far Post", "Lastwater", "Fur Landing", "Wilding", "Edgehold", "Trapper's Rest", "Outbound", "Cairn Post", "Bitterwell", "Highmark",
          "Lonestake", "Waymark"];
 
-    private static readonly ConditionalWeakTable<WorldMap, IReadOnlyList<Settlement>> Laid = [];
+    private static readonly ConditionalWeakTable<WorldMap, SettledCountry> Laid = [];
 
     /// <summary>A designed continent's settled land besides its seated ports and towns, laid once per map; none without a field.</summary>
-    internal static IReadOnlyList<Settlement> For(WorldMap map) =>
+    internal static IReadOnlyList<Settlement> For(WorldMap map) => Country(map).Laid;
+
+    /// <summary>A designed continent's settled land and the trails between its places (#11454), laid once per map.</summary>
+    internal static SettledCountry Country(WorldMap map) =>
         map.RegionFrame is null && map.Scale.Continental && ContinentDesign.For(map.Configuration.Size) is ContinentDesign design && design.Settlements is not null
             ? Laid.GetValue(map, continent => Lay(continent, design, MapRegions.For(continent).Drainage, Settlements.For(continent)))
-            : [];
+            : SettledCountry.None;
 
     /// <summary>Every settlement on the map, the seated ports and towns first: what the census, the export and the atlas list.</summary>
     internal static IEnumerable<Settlement> All(WorldMap map) => Settlements.For(map).Concat(For(map));
@@ -156,9 +167,9 @@ internal static class SettledLand
         continent.Lakes.Where(lake => lake.Nodes.Length > 0).Select(lake => (continent.Grid.X(lake.Nodes[0]), continent.Grid.Z(lake.Nodes[0])));
 
     /// <summary>Lays the settled land about a continent's seated ports and towns.</summary>
-    internal static IReadOnlyList<Settlement> Lay(WorldMap continent, ContinentDesign design, MapDrainage drainage, IReadOnlyList<Settlement> towns)
+    internal static SettledCountry Lay(WorldMap continent, ContinentDesign design, MapDrainage drainage, IReadOnlyList<Settlement> towns)
     {
-        if (SettlementField.For(continent, design, drainage) is not SettlementField field) return [];
+        if (SettlementField.For(continent, design, drainage) is not SettlementField field) return SettledCountry.None;
         DesignSettlements settled = field.Design;
         WaterNetwork network = drainage.Network;
         MapGrid grid = network.Grid;
@@ -196,9 +207,10 @@ internal static class SettledLand
 
         // Each kind: its candidates stood on usable ground, scored on the field there, then taken best first while they keep their spacing.
         void Choose(SettlementKind kind, IEnumerable<(int Node, int Reach, SettlementReason Reason, double Weight, int Cells)> candidates,
-            Func<int, Settlement?, Settlement> make)
+            Func<int, Settlement?, Settlement> make, int? limit = null)
         {
             if (settled.Of(kind) is not DesignSettlementKind targets || targets.Count <= 0) return;
+            int target = Math.Min(limit ?? targets.Count, targets.Count);
             List<(int Site, int Reach, SettlementReason Reason, double Score, double Field)> scored = [];
             HashSet<int> seen = [];
             bool gathers = GathersAbout(kind).Length > 0;
@@ -227,7 +239,7 @@ internal static class SettledLand
             int count = placed.Count(s => s.Kind == kind);
             foreach ((int site, int reach, SettlementReason reason, double _, double at) in scored.OrderByDescending(c => c.Score).ThenBy(c => c.Site))
             {
-                if (count >= targets.Count) break;
+                if (count >= target) break;
                 double x = grid.X(site), z = grid.Z(site);
                 // Earlier choices may have crowded it since it was scored, or taken the settlement it gathered about.
                 if (!Spaced(kind, x, z)) continue;
@@ -261,7 +273,57 @@ internal static class SettledLand
             }
         }
 
-        Choose(SettlementKind.Village, VillageSites(), (index, _) => new(Pick(VillageNames, seed, index), SettlementKind.Village, 0, 0, -1, SettlementReason.Ford, 0));
+        Settlement Village(int index, Settlement? _) => new(Pick(VillageNames, seed, index), SettlementKind.Village, 0, 0, -1, SettlementReason.Ford, 0);
+        DesignTrails? trailDesign = settled.Trails;
+        int villages = settled.Of(SettlementKind.Village)?.Count ?? 0;
+        // Without trails every village stands by a river; with them some are kept for the crossroads the trails make (#11454).
+        Choose(SettlementKind.Village, VillageSites(), Village, trailDesign is null ? null : villages - trailDesign.CrossroadsVillages);
+
+        TrailNetwork? trails = null;
+        if (trailDesign is not null)
+        {
+            trails = new TrailNetwork(grid, seed);
+            Settlement[] hubs = [.. placed.Where(s => s.Kind is SettlementKind.Port or SettlementKind.Town)];
+            TrailRouter router = new(continent, drainage, trailDesign, hubs, Playable, trails);
+            HashSet<string> linked = [];
+            // A settlement's route: from its anchor to its partner's, each anchored once.
+            void Link(Settlement a, Settlement b)
+            {
+                int? from = AnchorOf(a), to = AnchorOf(b);
+                if (from is int f && to is int t) router.Route(a.Key, f, b.Key, t);
+            }
+
+            int? AnchorOf(Settlement s)
+            {
+                if (trails.Anchors.TryGetValue(s.Key, out int known)) return known;
+                if (router.Anchor(s) is not int node) return null;
+                trails.Anchor(s.Key, node);
+                return node;
+            }
+
+            // The backbone: the ports and towns, each joined to its nearest few and all joined by the shortest links that span them,
+            // laid shortest first so the longer ones merge into them.
+            foreach ((Settlement a, Settlement b) in Backbone(hubs, trailDesign.Links)) Link(a, b);
+            // Each village to the port or town it gathers about, merging into the backbone where it runs near.
+            void LinkVillages()
+            {
+                foreach (Settlement village in placed.Where(s => s.Kind == SettlementKind.Village).ToArray())
+                {
+                    if (!linked.Add(village.Key)) continue;
+                    if (hubs.FirstOrDefault(h => h.Name == village.Parent) is Settlement parent) Link(village, parent);
+                    else AnchorOf(village);
+                }
+            }
+
+            LinkVillages();
+            // Crossroads villages (#11454): where enough trail arms meet, in settled country within a day of a port or town.
+            Choose(SettlementKind.Village,
+                trails.Crossroads(trailDesign.CrossroadsArms).Select(c => (c.Node, -1, SettlementReason.Crossroads, (double)c.Arms / trailDesign.CrossroadsArms, CrossroadsStandCells)),
+                (index, about) => Village(index, about) with { Reason = SettlementReason.Crossroads });
+            // Any the crossroads left short are river villages after all.
+            Choose(SettlementKind.Village, VillageSites(), Village);
+            LinkVillages();
+        }
 
         // Hamlets: farming ground beside a river or stream, near a port, town or village.
         DesignSettlementKind? hamlet = settled.Of(SettlementKind.Hamlet);
@@ -328,7 +390,37 @@ internal static class SettledLand
         // A trading post takes the field's thin edge: its most field value keeps it out of the settled heart.
         Choose(SettlementKind.TradingPost, PostSites(), (index, _) => new(Pick(TradingPostNames, seed, index), SettlementKind.TradingPost, 0, 0, -1, SettlementReason.HeadPastTowns, 0));
 
-        return laid;
+        return new SettledCountry(laid, trails);
+    }
+
+    /// <summary>
+    /// The pairs of ports and towns the backbone joins: the shortest links that span them all, and each one's nearest
+    /// <paramref name="links"/>, shortest first and each pair once.
+    /// </summary>
+    internal static IReadOnlyList<(Settlement A, Settlement B)> Backbone(IReadOnlyList<Settlement> hubs, int links)
+    {
+        double Distance(Settlement a, Settlement b) => Math.Sqrt(((a.X - b.X) * (a.X - b.X)) + ((a.Z - b.Z) * (a.Z - b.Z)));
+        HashSet<(int, int)> pairs = [];
+        void Pair(int a, int b) => pairs.Add(a < b ? (a, b) : (b, a));
+        // Prim's spanning tree on straight distance.
+        if (hubs.Count > 1)
+        {
+            HashSet<int> joined = [0];
+            while (joined.Count < hubs.Count)
+            {
+                (int a, int b, double d) best = (-1, -1, double.MaxValue);
+                foreach (int a in joined)
+                    for (int b = 0; b < hubs.Count; b++)
+                        if (!joined.Contains(b) && Distance(hubs[a], hubs[b]) < best.d) best = (a, b, Distance(hubs[a], hubs[b]));
+                Pair(best.a, best.b);
+                joined.Add(best.b);
+            }
+        }
+
+        for (int a = 0; a < hubs.Count; a++)
+            foreach (int b in Enumerable.Range(0, hubs.Count).Where(b => b != a).OrderBy(b => Distance(hubs[a], hubs[b])).ThenBy(b => b).Take(links))
+                Pair(a, b);
+        return [.. pairs.OrderBy(p => Distance(hubs[p.Item1], hubs[p.Item2])).ThenBy(p => p.Item1).ThenBy(p => p.Item2).Select(p => (hubs[p.Item1], hubs[p.Item2]))];
     }
 
     /// <summary>A name from a list, drawn from the seed without repeating within a world (the list's length is coprime to the step).</summary>
@@ -337,4 +429,10 @@ internal static class SettledLand
         int offset = Math.Clamp((int)(MapNoise.Unit(seed, 0, 0) * names.Length), 0, names.Length - 1);
         return names[(offset + (index * NameStep)) % names.Length] + (index >= names.Length ? $" {(index / names.Length) + 1}" : "");
     }
+}
+
+/// <summary>A continent's settled land besides its seated ports and towns, and the trails between its places (#11454).</summary>
+internal sealed record SettledCountry(IReadOnlyList<Settlement> Laid, TrailNetwork? Trails)
+{
+    internal static SettledCountry None { get; } = new([], null);
 }

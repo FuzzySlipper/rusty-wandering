@@ -9,12 +9,13 @@ internal enum SettlementKind { Port, Town, Hold, Village, Hamlet, Farmstead, Tra
 /// <summary>
 /// Why a site was chosen, for the census and the place's description: a port's mouth, a town's river site (#9875), and the
 /// settled land's (#11425) - a stream joining a canoe river or a ford for a village, farming ground near water for a hamlet,
-/// a town's or village's outfield for a farmstead, and where the settled country meets the wild for a trading post. Append only.
+/// a town's or village's outfield for a farmstead, where the settled country meets the wild for a trading post, and where trails
+/// meet for a crossroads village (#11454). Append only.
 /// </summary>
 internal enum SettlementReason
 {
     Mouth, Harbour, Confluence, BoatHead, CanoeHead, LakeOutlet,
-    StreamMeeting, Ford, FarmingGround, Outfield, HeadPastTowns, PassFoot, TowerApproach, FarShore,
+    StreamMeeting, Ford, FarmingGround, Outfield, HeadPastTowns, PassFoot, TowerApproach, FarShore, Crossroads,
 }
 
 /// <summary>

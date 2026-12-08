@@ -216,10 +216,20 @@ export interface GoldenSettlement {
   parent?: string;
 }
 
+/** The trails (#11454): each path as the walked ground draws it, the routes laid and the crossroads. */
+export interface GoldenTrails {
+  /** Each path's points as x, z pairs (world metres), with the most routes that run along it. */
+  paths: { uses: number; points: number[] }[];
+  routes: { from: string; to: string; length: number; streams: number; fords: number; wades: number; bridges: number }[];
+  crossroads: { x: number; z: number; arms: number }[];
+}
+
 export interface GoldenPlaces {
   towns: GoldenTown[];
   /** Every settlement of every kind (#11425); absent in an older export. */
   settlements?: GoldenSettlement[];
+  /** The trails between the ports, towns and villages (#11454); absent in an older export. */
+  trails?: GoldenTrails;
   lakes: GoldenLake[];
   sites: GoldenSite[];
 }

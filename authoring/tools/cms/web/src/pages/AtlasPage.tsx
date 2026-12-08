@@ -42,6 +42,7 @@ const DEFAULT_TOGGLES: AtlasToggles = {
   lakes: true,
   towns: true,
   settled: { Port: true, Town: true, Hold: true, Village: true, Hamlet: true, Farmstead: false, TradingPost: true },
+  trails: true,
   sites: false,
   windows: true,
   detail: true,
@@ -537,6 +538,14 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
           ) : (
             <small class="muted">No settled land in this export: rerun golden-seed.</small>
           )}
+          {places?.trails ? (
+            <Toggle
+              label={`Trails (${places.trails.routes.length} routes, ${places.trails.crossroads.length} crossroads)`}
+              swatch="#b0703a"
+              value={Boolean(toggles.trails)}
+              onChange={value => setToggle('trails', value)}
+            />
+          ) : null}
           <Toggle label="Representative sites" value={toggles.sites} onChange={value => setToggle('sites', value)} />
           <Toggle label="Labels" value={toggles.labels} onChange={value => setToggle('labels', value)} />
           <Toggle label="Grid squares" value={toggles.grid} onChange={value => setToggle('grid', value)} />

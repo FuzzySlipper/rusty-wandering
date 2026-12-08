@@ -57,6 +57,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         towns = new(() => [.. Settlements.For(Map).Select(settlement =>
             townSurfaces?.Invoke(settlement) is TownSurface[] surfaces ? settlement.Ground with { Surfaces = surfaces } : settlement.Ground)],
             LazyThreadSafetyMode.ExecutionAndPublication);
+        // The trails (#11454) on a designed continent; laid with its settled land, on arrival (MapRegions.PrepareArrival).
+        trails = new(() => regions is null ? null : TrailNetwork.For(Map)?.Walked, LazyThreadSafetyMode.ExecutionAndPublication);
         settlementSeats = new(() =>
         {
             List<(double X, double Z)> seats = [];
@@ -728,7 +730,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
         if (depthFromSurface <= 1 && Underground.OnSpringBed(address.X, address.Z)) return (ushort)BlockId.Sand;
         if (depthFromSurface == 0 && slope <= GenerationConstants.TopsoilSlopeMaximum)
         {
-            return (ushort)Topsoil(address.X, address.Z, geography);
+            // A trail treads its topsoil to earth (#11454).
+            return (ushort)(OnTrail(address.X, address.Z) ? BlockId.TrodEarth : Topsoil(address.X, address.Z, geography));
         }
 
         // Frozen ground has no soil: too steep for snow, it is bare stone (#10629).
@@ -1131,6 +1134,13 @@ internal sealed class TerrainRecipe : ITerrainColumns
     private readonly ContinentDesign? design;
     private readonly Lazy<TownGround[]> towns;
     private readonly Lazy<(double X, double Z)[]> settlementSeats;
+    private readonly Lazy<WalkedTrails?> trails;
+
+    /// <summary>
+    /// Whether a column is on a trail's trodden earth (#11454): where its topsoil would be, a trail treads it to earth and nothing
+    /// grows. The far field draws no trails: they are a few metres wide, under its eight-metre cells. Safe on workers.
+    /// </summary>
+    internal bool OnTrail(long x, long z) => trails.Value?.Trodden(x + ColumnMiddle, z + ColumnMiddle) == true;
     private const int ShapedReachCacheLimit = 512;
     private readonly SharedCache<int, RiverPoint[]> shapedReaches = new(ShapedReachCacheLimit);
 
@@ -1440,7 +1450,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// </summary>
     private bool TreeGround(VoxelAddress top, TerrainColumn column)
     {
-        if (top.Y <= column.WaterTop || column.Slope > GenerationConstants.TopsoilSlopeMaximum || InTownYard(top.X, top.Z)) return false;
+        if (top.Y <= column.WaterTop || column.Slope > GenerationConstants.TopsoilSlopeMaximum || InTownYard(top.X, top.Z) || OnTrail(top.X, top.Z)) return false;
         ushort material = NaturalMaterialAt(top, column);
         return material is TerrainConstants.GrassMaterial or TerrainConstants.StoneMaterial or TerrainConstants.DirtMaterial
             || (BlockId)material is BlockId.Sand or BlockId.Snow or BlockId.DryGrass;

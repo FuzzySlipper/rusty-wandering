@@ -216,9 +216,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// it, each sunk below the floodplain about it, and keeps every river's banks at least at its water across the bank, where
     /// the blended tiles had drawn a spur's held band below it;
     /// version 94 settles the land by the design's settlement field (#11425): the continent has ten river towns, each standing
-    /// only where the field says people are, so the towns gather in the river west and none stands in the wild.
+    /// only where the field says people are, so the towns gather in the river west and none stands in the wild;
+    /// version 95 lays trails between the ports, towns and villages (#11454), some villages stand at their crossroads rather than
+    /// by rivers, and the walked ground treads each trail's path to earth.
     /// </summary>
-    internal const uint CurrentVersion = 94;
+    internal const uint CurrentVersion = 95;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

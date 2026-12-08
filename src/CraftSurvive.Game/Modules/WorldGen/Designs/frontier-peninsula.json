@@ -201,6 +201,17 @@
       "Hamlet": { "Count": 40, "SpacingMetres": 3000, "LeastField": 0.15, "WithinMetres": [0, 10000] },
       "Farmstead": { "Count": 125, "SpacingMetres": 1000, "LeastField": 0.1, "WithinMetres": [500, 5000] },
       "TradingPost": { "Count": 8, "SpacingMetres": 30000, "LeastField": 0.01, "MostField": 0.3, "ClearOfTownsMetres": 15000 }
+    },
+    // Trails (#11454): routes between the ports, towns and villages along easy ground, each lattice step costing its length grown
+    // with the square of its grade over GradeScale (none steeper than SteepestGrade), plus what its river costs to cross (m of easy
+    // walking): a stream, a canoe river at a ford or waded elsewhere, a boat river or the great river only by a port's or town's
+    // bridge; a canyon costs CanyonMetres a step. A step on a trail already laid costs TrodShare of that, so routes merge. Each port
+    // and town is joined to its nearest Links and all are spanned; each village to its port or town. Up to CrossroadsVillages of
+    // the villages stand where CrossroadsArms or more trails meet.
+    "Trails": {
+      "GradeScale": 0.08, "SteepestGrade": 0.35, "StreamLeastFlow": 1, "StreamMetres": 200, "FordMetres": 600, "WadeMetres": 4000,
+      "BridgeMetres": 1500, "BridgeReachMetres": 4000, "CanyonMetres": 3000, "CanyonLeastDepthMetres": 10, "TrodShare": 0.5, "Links": 2,
+      "CrossroadsVillages": 6, "CrossroadsArms": 3
     }
   },
   "Sites": [

@@ -128,6 +128,7 @@ try
         Check.Section("the water network and its settlements", () => NetworkChecks.Run(continent.Map));
         Check.Section("the great river's trunk (#11426)", () => GreatRiverChecks.Continent(continent.Map));
         Check.Section("the settled land (#11425)", () => SettlementChecks.Continent(continent.Map));
+        Check.Section("the trails (#11454)", () => TrailChecks.Continent(continent.Map));
         Check.Section("lakes", () => LakeChecks.Run(continent.Map));
         Check.Section("small rivers in the land", () => RiverSeatChecks.Run(continent.Map));
         TerrainRecipe continentRecipe = continent.Map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent.Map);
@@ -172,6 +173,7 @@ Check.Section("rock model and influence rules", InfluenceChecks.Rules);
 Check.Section("the great river's course (#11426)", GreatRiverChecks.Rules);
 Check.Section("the great river's trunk on the golden seed (#11426)", GreatRiverChecks.Golden);
 Check.Section("the settled land on the golden seed (#11425)", () => SettlementChecks.Continent(GreatRiverChecks.GoldenMap));
+Check.Section("the trails on the golden seed (#11454)", () => TrailChecks.Continent(GreatRiverChecks.GoldenMap));
 Check.Section("design areas' rock and dryness on a continent", InfluenceChecks.Continent);
 Check.Section("the range network and its peaks", PeakChecks.Design);
 Check.Section("ancient tower peaks on the golden continent", PeakChecks.Continent);

@@ -99,8 +99,8 @@ internal sealed class VegetationGround(TerrainRecipe recipe)
         {
             if (WorldMap.Frozen(geography)) return BlockId.Snow;
             if (Soils.DeepDesert(geography)) return BlockId.Sand;
-            // Forest floor or meadow, lush or dry, as the voxels say (#10032, #10041).
-            return recipe.Topsoil(x, z, geography);
+            // Forest floor or meadow, lush or dry, as the voxels say (#10032, #10041), or a trail's trodden earth (#11454).
+            return recipe.OnTrail(x, z) ? BlockId.TrodEarth : recipe.Topsoil(x, z, geography);
         }
 
         return slope <= GenerationConstants.SubsoilSlopeMaximum && !WorldMap.Frozen(geography) ? BlockId.Dirt : BlockId.Stone;

@@ -34,6 +34,8 @@ internal sealed class WorldExport
 
     /// <summary>A walked reach's points are written to the metre; a raster's float values as they are.</summary>
     private const int PointDecimals = 0;
+    /// <summary>A trail path is exported every this many of its smoothed points (#11454): enough for a map, a quarter of the bytes.</summary>
+    private const int TrailPointStep = 4;
 
     private readonly WorldMap map;
     private readonly Func<IReadOnlyList<ExportedTown>> towns;
@@ -308,6 +310,58 @@ internal sealed class WorldExport
             }
 
             writer.WriteEndArray();
+            // The trails (#11454): each path as the walked ground draws it (thinned to every few points), how many routes use it, the
+            // routes with their lengths and crossings, and the crossroads.
+            if ((map.Scale.Continental ? TrailNetwork.For(map) : null) is TrailNetwork trails)
+            {
+                writer.WriteStartObject("trails");
+                writer.WriteStartArray("paths");
+                foreach ((int uses, (double X, double Z)[] points) in trails.Walked.Paths)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteNumber("uses", uses);
+                    writer.WriteStartArray("points");
+                    for (int i = 0; i < points.Length; i++)
+                    {
+                        if (i % TrailPointStep != 0 && i != points.Length - 1) continue;
+                        writer.WriteNumberValue(Math.Round(points[i].X));
+                        writer.WriteNumberValue(Math.Round(points[i].Z));
+                    }
+
+                    writer.WriteEndArray();
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+                writer.WriteStartArray("routes");
+                foreach (TrailRoute route in trails.Routes)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("from", route.From);
+                    writer.WriteString("to", route.To);
+                    writer.WriteNumber("length", Math.Round(route.LengthMetres));
+                    writer.WriteNumber("streams", route.Streams);
+                    writer.WriteNumber("fords", route.Fords);
+                    writer.WriteNumber("wades", route.Wades);
+                    writer.WriteNumber("bridges", route.Bridges);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+                writer.WriteStartArray("crossroads");
+                foreach (TrailCrossroads crossroads in trails.Crossroads(ContinentDesign.For(map.Configuration.Size)?.Settlements?.Trails?.CrossroadsArms ?? 3))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteNumber("x", Math.Round(trails.Grid.X(crossroads.Node)));
+                    writer.WriteNumber("z", Math.Round(trails.Grid.Z(crossroads.Node)));
+                    writer.WriteNumber("arms", crossroads.Arms);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+
             writer.WriteStartArray("lakes");
             foreach (Lake lake in map.Lakes)
             {

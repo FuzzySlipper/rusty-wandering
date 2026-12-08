@@ -42,6 +42,8 @@ export interface AtlasToggles {
   towns: boolean;
   /** The settled land (#11425) by kind: the ports and towns beyond the walkable ones, and the map-only kinds. */
   settled?: Record<string, boolean>;
+  /** The trails between the ports, towns and villages (#11454), wider where more routes merge, and their crossroads. */
+  trails?: boolean;
   sites: boolean;
   windows: boolean;
   detail: boolean;
@@ -532,6 +534,19 @@ export function AtlasView({
         context.beginPath();
         context.arc(p.sx, p.sy, Math.max(10, 54 / c.metresPerPixel), 0, Math.PI * 2);
         context.stroke();
+      }
+    }
+    if (places?.trails && toggles.trails) {
+      // The trails (#11454), under the settlements: wider and darker where more routes run along them.
+      for (const path of [...places.trails.paths].sort((a, b) => a.uses - b.uses)) {
+        context.strokeStyle = path.uses > 2 ? 'rgba(120, 62, 22, 0.95)' : 'rgba(176, 112, 58, 0.9)';
+        context.lineWidth = Math.min(4, 1 + (0.6 * path.uses));
+        line(path.points, 2);
+      }
+      context.fillStyle = '#5a2e0e';
+      for (const crossroads of places.trails.crossroads) {
+        const p = toScreen(crossroads.x, crossroads.z);
+        context.fillRect(p.sx - 2, p.sy - 2, 4, 4);
       }
     }
     if (places?.settlements && toggles.settled) {

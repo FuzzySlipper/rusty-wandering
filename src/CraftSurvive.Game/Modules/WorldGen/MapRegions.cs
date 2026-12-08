@@ -93,6 +93,8 @@ internal sealed class MapRegions
             // A new expedition starts at the sea port (#9895), so its tiles are the arrival's too.
             if (settlements.FirstOrDefault(settlement => settlement.Kind == SettlementKind.Port) is Settlement port)
                 foreach ((int X, int Z) tile in TilesNear(port.X, port.Z, PrefetchRadius)) regions.Tile(tile);
+            // The settled land and its trails (#11454), which the walked ground treads, laid here too rather than on a worker.
+            SettledLand.Country(map);
         }
         finally { background = false; }
     }

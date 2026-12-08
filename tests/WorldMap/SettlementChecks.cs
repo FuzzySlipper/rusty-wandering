@@ -67,6 +67,9 @@ internal static class SettlementChecks
         (double X, double Z)[] passFeet = [.. SettledLand.PassFeet(design, radius)], approaches = [.. SettledLand.TowerApproaches(design, radius)];
         (double X, double Z)[] shores = [.. SettledLand.LakeShores(map)];
         HashSet<int> heads = [.. network.BoatHeads.Concat(network.CanoeHeads)];
+        // Where enough trails meet (#11454), a crossroads village's site.
+        TrailNetwork? trails = TrailNetwork.For(map);
+        int[] crossroads = trails is null ? [] : [.. trails.Crossroads(settled.Trails!.CrossroadsArms).Select(c => c.Node)];
         string? Wrong(Settlement place)
         {
             DesignSettlementKind targets = settled.Of(place.Kind)!;
@@ -95,12 +98,15 @@ internal static class SettlementChecks
                 SettlementKind.Port when place.Reason != SettlementReason.Mouth || reach is null => "a port not at a mouth",
                 SettlementKind.Port when !SettledLand.OnSaltWater(map, network, reach) => "a port whose mouth is not on the open sea",
                 SettlementKind.Port when !NearNode(SettledLand.Shore(reach)) => "a port away from its river's mouth",
+                SettlementKind.Village when place.Reason == SettlementReason.Crossroads
+                    => crossroads.Any(c => Math.Sqrt(Math.Pow(grid.X(c) - place.X, 2) + Math.Pow(grid.Z(c) - place.Z, 2)) <= (SettledLand.CrossroadsStandCells * grid.Spacing * Math.Sqrt(2)) + 1)
+                        ? null : "a crossroads village where no trails meet",
                 SettlementKind.Village when reach is null || reach.Class < Navigability.Canoe => "a village on no canoe river",
                 SettlementKind.Village when place.Reason == SettlementReason.StreamMeeting
                     && !network.Confluences.Any(c => c.Outflow == reach.Id && SettledLand.StreamMeeting(network, c) && NearNode(c.Node)) => "a village with no stream meeting its river beside it",
                 SettlementKind.Village when place.Reason == SettlementReason.Ford
                     && (reach.Class != Navigability.Canoe || !Enumerable.Range(0, reach.Nodes.Length).Any(k => NearNode(reach.Nodes[k]) && SettledLand.Fordable(drainage, reach, k))) => "a village with no ford beside it",
-                SettlementKind.Village when place.Reason is not (SettlementReason.StreamMeeting or SettlementReason.Ford) => "a village at neither a stream meeting nor a ford",
+                SettlementKind.Village when place.Reason is not (SettlementReason.StreamMeeting or SettlementReason.Ford) => "a village at neither a stream meeting, a ford nor a crossroads",
                 SettlementKind.Hamlet when place.Reason != SettlementReason.FarmingGround || reach is null || reach.Flow < SettledLand.HamletFlow || !reach.Nodes.Any(NearNode)
                     => "a hamlet by no river or stream to farm beside",
                 SettlementKind.Farmstead when place.Reason != SettlementReason.Outfield
@@ -162,7 +168,7 @@ internal static class SettlementChecks
         Check.That(dense >= lived.Length * LeastDenseShare,
             $"seed {seed}: the settled land clusters in the densest country ({dense} of {lived.Length}, at least {LeastDenseShare:P0})");
         Check.That(wild == 0, $"seed {seed}: nothing is laid in the frontier, the neck, the high country or where the design's areas give no density ({wild})");
-        Check.That(SettledLand.Lay(map, design, drainage, Settlements.For(map)).SequenceEqual(laid),
+        Check.That(SettledLand.Lay(map, design, drainage, Settlements.For(map)).Laid.SequenceEqual(laid),
             $"seed {seed}: the settled land is laid the same way every time");
         Check.That(places.Select(p => p.Key).Distinct().Count() == places.Length, $"seed {seed}: every settlement's key is its own");
     }
