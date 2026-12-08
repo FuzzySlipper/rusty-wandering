@@ -656,6 +656,29 @@ Check.Section("a kit mesh collides as its drawn triangles (#11405)", () =>
     }
 });
 
+Check.Section("a building's room stands inside its walls and under its ceiling (#11468)", () =>
+{
+    // An interior is placed from its room's back (TownInterior.InBuilding), so a room that reaches into a wall or under a
+    // joist puts its shelves and goods in them. Read the drawn triangles, not the declared boxes: no wall, partition,
+    // ceiling or joist (a face with an edge of half a metre or more; a hanging lantern is smaller) crosses the room.
+    const float Inset = .01f, Surface = .5f;
+    foreach (KitPiece building in towns.Kit.Values.Where(piece => piece.Space is not null))
+    {
+        KitBox room = building.Space!.Value;
+        Vector3 low = room.Min + new Vector3(Inset), high = room.Max - new Vector3(Inset);
+        (Vector3[] vertices, Triangle[] triangles) = TownCollision.Read(files[building.Mesh].Span, building.Mesh);
+        string[] crossing = [.. triangles
+            .Select(t => (A: vertices[t.A], B: vertices[t.B], C: vertices[t.C]))
+            .Where(t => MathF.Max(Vector3.Distance(t.A, t.B), MathF.Max(Vector3.Distance(t.B, t.C), Vector3.Distance(t.C, t.A))) >= Surface)
+            .Where(t => TriangleMeetsBox(t.A, t.B, t.C, low, high))
+            .Select(t => $"{Vector3.Min(t.A, Vector3.Min(t.B, t.C))}..{Vector3.Max(t.A, Vector3.Max(t.B, t.C))}")
+            .Distinct()
+            .Take(3)];
+        Check.That(crossing.Length == 0, $"{building.Key}: no wall or ceiling crosses its room {room.Min}..{room.Max}"
+            + (crossing.Length == 0 ? "" : $" (crossed by {string.Join(", ", crossing)})"));
+    }
+});
+
 Check.Section("services come from data and answer to the visit's conditions", () =>
 {
     TownSite port = sites[0], landing = sites[1];
@@ -874,6 +897,27 @@ host.Call(engine =>
 });
 
 return Check.Finish("towns");
+
+// Whether a triangle meets a box, by the separating axes: the box's three, the triangle's normal and the nine edge crosses.
+static bool TriangleMeetsBox(Vector3 a, Vector3 b, Vector3 c, Vector3 low, Vector3 high)
+{
+    Vector3 centre = (low + high) / 2, half = (high - low) / 2;
+    Vector3[] corners = [a - centre, b - centre, c - centre];
+    Vector3[] edges = [corners[1] - corners[0], corners[2] - corners[1], corners[0] - corners[2]];
+    List<Vector3> axes = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Vector3.Cross(edges[0], edges[1])];
+    foreach (Vector3 edge in edges)
+        foreach (Vector3 unit in new[] { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ })
+            axes.Add(Vector3.Cross(edge, unit));
+    foreach (Vector3 axis in axes)
+    {
+        if (axis.LengthSquared() < 1e-12f) continue;
+        float p0 = Vector3.Dot(corners[0], axis), p1 = Vector3.Dot(corners[1], axis), p2 = Vector3.Dot(corners[2], axis);
+        float reach = half.X * MathF.Abs(axis.X) + half.Y * MathF.Abs(axis.Y) + half.Z * MathF.Abs(axis.Z);
+        if (MathF.Min(p0, MathF.Min(p1, p2)) > reach || MathF.Max(p0, MathF.Max(p1, p2)) < -reach) return false;
+    }
+
+    return true;
+}
 
 static string[] ImageUris(ReadOnlySpan<byte> glb)
 {

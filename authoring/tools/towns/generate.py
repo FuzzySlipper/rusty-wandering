@@ -32,8 +32,11 @@ SHUTTER_SWING = 75  # degrees the counter shutter is swung up from hanging: its 
 KEEPER_BEHIND = 0.45  # the keeper stands this far behind the counter's inner edge
 KEEPER_CLEAR = (0.5, 0.45)
 DOOR_SWING = 78
+DOOR_HINGE = 0.08  # a door's hinges stand this far inside the wall's outer face
 CEILING = 0.16
-ROOM_TOP = 2.6  # the room an interior fills stands this high above its floor
+JOIST = 0.16  # the ground storey's joists hang this far under its ceiling
+ROOM_TOP = 2.6  # the room an interior fills stands this high above its floor, or up to the joists where they hang lower
+PARTITION = 0.12
 OVERHANG, GABLE_OVERHANG = 0.45, 0.35
 THICKNESS = {"masonry": 0.42, "frame": 0.24, "planks": 0.12}
 CORNER = 0.35  # the wall kept solid at each end of a front
@@ -120,6 +123,22 @@ class Plan:
             return x0, x1, self.floor - 0.02, self.floor + DOOR_HEIGHT
         return x0, x1, self.floor + COUNTER_TOP, self.floor + COUNTER_HEAD
 
+    def room_walls(self):
+        """The faces the ground floor's room ends at, Blender y: the front wall's inside, and at the back the partition's
+        face where one stands in the house, else the back wall's inside."""
+        front_in, back_in = self.front_y + self.t0, self.back_y - self.t0
+        partition = front_in + self.d["room"]["depth"]
+        return front_in, min(partition, back_in), partition < back_in - 0.1
+
+    def room_top(self):
+        """The room's ceiling: the underside of the joists, at most ROOM_TOP above the floor."""
+        return min(self.floor + ROOM_TOP, self.ground_top - CEILING - JOIST)
+
+    def door_reach(self):
+        """How far inside the front's outer face an open door's leaves stand: hinge, swung leaf and its straps, Blender y."""
+        leaves = 2 if self.door["width"] > 1.4 else 1
+        return DOOR_HINGE + self.door["width"] / leaves * math.sin(math.radians(DOOR_SWING)) + 0.06
+
     def keeper_y(self):
         return self.front_y + self.t0 + COUNTER_DEPTH + KEEPER_BEHIND
 
@@ -137,14 +156,18 @@ class Plan:
             result["keeper"] = [round(self.door["x"] - 0.2, 4), 0, round(-self.front_y + 0.75, 4)]
         room = self.d.get("room")
         if room:
-            inner = -self.front_y - self.t0  # the front wall's inside face, game z
+            front_in, back_in, _ = self.room_walls()
+            inner = -front_in  # the front wall's inside face, game z
             middle = self.counter["x"] if self.counter else self.door["x"]
             half = min(middle + self.w / 2, self.w / 2 - middle) - self.t0 - 0.05
-            back = inner - room["depth"]
+            back = -back_in  # an interior stands from here, so its back is against the wall or partition
             front = inner - (COUNTER_DEPTH + 0.05 if self.counter else 0.5)
+            if not self.counter and self.d.get("door") == "open":
+                front = min(front, -(self.front_y + self.door_reach()) - 0.02)  # in front of the open leaves
+            top = self.room_top()
             result["space"] = {
                 "min": [round(middle - half, 4), round(self.floor + 0.005, 4), round(back, 4)],
-                "max": [round(middle + half, 4), round(self.floor + ROOM_TOP, 4), round(front, 4)],
+                "max": [round(middle + half, 4), round(top, 4), round(front, 4)],
             }
             if self.counter:
                 ky = -self.keeper_y()
@@ -153,7 +176,7 @@ class Plan:
             else:
                 dw = self.door["width"]
                 result["clear"] = [{"min": [round(self.door["x"] - dw / 2 - 0.45, 4), round(self.floor, 4), round(inner - 1.6, 4)],
-                                    "max": [round(self.door["x"] + dw / 2 + 0.45, 4), round(self.floor + ROOM_TOP, 4), round(-self.front_y, 4)]}]
+                                    "max": [round(self.door["x"] + dw / 2 + 0.45, 4), round(top, 4), round(-self.front_y, 4)]}]
         return result
 
 
@@ -208,7 +231,7 @@ def door(plan, bay, thickness, f, parent, masonry, open_):
     for i in range(leaves):
         side = -1 if i == 0 else 1
         hinge_x = x + side * dw / 2
-        leaf = empty("door.hinge", (hinge_x, -thickness / 2 + 0.08, floor), parent=parent)
+        leaf = empty("door.hinge", (hinge_x, -thickness / 2 + DOOR_HINGE, floor), parent=parent)
         if open_:
             leaf.rotation_euler.z = math.radians(-side * DOOR_SWING)
         boards = max(3, round(span / 0.2))
@@ -279,7 +302,12 @@ def storey(plan, index, f, root):
     front, back = plan.front_y - jetty, plan.back_y
     w = plan.w
     room = bool(plan.d.get("room")) and index == 0
+    side_in_room = False
     masonry = construction == "masonry"
+    if room:
+        # A side window stands in the middle of its wall: one that opens on the room shows the room, not a backing board.
+        room_front, room_back, _ = plan.room_walls()
+        side_in_room = room_front < (front + back) / 2 < room_back
     sides = [
         ("front", w, (0, front + t / 2, 0), 0),
         ("back", w, (0, back - t / 2, 0), 180),
@@ -328,7 +356,8 @@ def storey(plan, index, f, root):
                 if plan.floor > 0.1:
                     box("sill.stones", (0, 0, plan.floor / 2), (span + 0.1, t + 0.12, plan.floor), f["chimney"], frame)
         for i, (x, z, ww, wh) in enumerate(windows):
-            window(f"{side}.window.{i}", x, z, ww, wh, t, f, frame, room and side == "front", masonry, shutters=side == "front" or index > 0)
+            window(f"{side}.window.{i}", x, z, ww, wh, t, f, frame, room and (side == "front" or side_in_room), masonry,
+                   shutters=side == "front" or index > 0)
         if side == "front" and index == 0:
             for bay in plan.bays:
                 if bay["kind"] == "door":
@@ -510,11 +539,11 @@ def interior(plan, f, root):
         return
     for i in range(round(inner_w / 0.6)):
         x = -inner_w / 2 + (i + 0.5) * inner_w / round(inner_w / 0.6)
-        box("room.joist", (x, (front_in + back_in) / 2, top - CEILING - 0.08), (0.12, back_in - front_in, 0.16), f["trim"], root, bevel=0)
-    partition = front_in + room["depth"]
-    if partition < back_in - 0.1:
-        box("room.partition", (0, partition + 0.06, (plan.floor + top) / 2), (inner_w, 0.12, top - plan.floor), "interior", root, bevel=0)
-    lantern("interior.lamp", ((plan.counter or plan.door)["x"], front_in + room["depth"] * 0.5, top - 0.55), root, lights=False)
+        box("room.joist", (x, (front_in + back_in) / 2, top - CEILING - JOIST / 2), (0.12, back_in - front_in, JOIST), f["trim"], root, bevel=0)
+    _, room_back, partitioned = plan.room_walls()
+    if partitioned:
+        box("room.partition", (0, room_back + PARTITION / 2, (plan.floor + top) / 2), (inner_w, PARTITION, top - plan.floor), "interior", root, bevel=0)
+    lantern("interior.lamp", ((plan.counter or plan.door)["x"], (front_in + room_back) / 2, top - 0.55), root, lights=False)
 
 
 def props(plan, f, root):

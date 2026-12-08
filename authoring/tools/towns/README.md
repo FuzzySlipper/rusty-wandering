@@ -66,7 +66,9 @@ generated, not modelled one by one:
   slot (`lower`, `upper`, `paint`, `roof`, `planks`, `trim`) and naming the settlement types it suits.
 - **`generate.py`** builds a design in a set and computes every anchor from the numbers that placed the geometry: the
   entrance (a door's threshold, or where a customer stands at a counter bay), the keeper's spot (outside a door, or
-  behind the counter), the room's `space` and `clear` boxes, lamps, chimney tops and the sign's pivot.
+  behind the counter), the room's `space` and `clear` boxes, lamps, chimney tops and the sign's pivot. The room runs
+  from the wall or partition it ends at to behind the counter or in front of the open door's leaves, and up to the
+  joists; Towns reads each room building's triangles and fails if a wall, partition, ceiling or joist crosses its room.
 
 Every design is built in every set whose settlement types it shares, as kit piece `<design>-<set>`; its `kit.json`
 entry adds `design`, `set` and `settlements`. A block's `fill` lists the variants a slot may take, and a town draws
