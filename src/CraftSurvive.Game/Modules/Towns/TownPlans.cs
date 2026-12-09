@@ -22,6 +22,12 @@ internal readonly record struct PlanCell(string Block, int Turn, bool Flip)
 }
 
 /// <summary>
+/// Everything a settlement's plan is laid from (#11452), which <see cref="TownPlanner.For"/> remembers it by: two settlements alike in all
+/// of it lay the same plan.
+/// </summary>
+internal readonly record struct PlanIdentity(string Key, SettlementKind Kind, TownGrid Grid, bool Inland, bool Capital);
+
+/// <summary>
 /// A hand-laid plan (#11403, <c>content/game/towns/plans/</c>): the grid of a named town, Daggerfall's named-city route, read in rows
 /// across the town (north to south) of cells from the land to the water (west to east). <see cref="Arrival"/> is the side the
 /// traveller comes in from. A plan for the <see cref="Capital"/> (#11452) is the start port's as laid; another settlement of its kind,
@@ -161,11 +167,14 @@ internal static class TownPlanner
 
     /// <summary>
     /// A settlement's plan over its grid, or none where the library cannot lay one or the settlement is no town (the mountain hold).
-    /// Laid once for a town on its grid and remembered: the terrain's ground and the town's pieces read the same plan.
+    /// Laid once for a town on its grid and remembered: the terrain's ground and the town's pieces read the same plan. Remembered by
+    /// everything the plan is laid from (#11452): whether the town stands inland decides if its waterfront may lead a lane out, and the
+    /// capital takes its own hand-laid plan.
     /// </summary>
     internal static TownPlan? For(Settlement settlement, TownContent content) =>
         settlement.Kind == SettlementKind.Hold ? null
-        : content.Plans.GetOrAdd((settlement.Key, settlement.Kind, settlement.Ground.Grid), _ => Lay(settlement, content));
+        : content.Plans.GetOrAdd(new PlanIdentity(settlement.Key, settlement.Kind, settlement.Ground.Grid, settlement.Ground.Inland, settlement.Capital),
+            _ => Lay(settlement, content));
 
     /// <summary>
     /// What each town's plan lays on its ground tiles (#11403), for the terrain recipe: a street paved, a yard or a garden trodden

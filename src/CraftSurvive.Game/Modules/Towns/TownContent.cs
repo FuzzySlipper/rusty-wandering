@@ -85,8 +85,8 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
     /// <summary>The hand-laid town plans (#11403), the start port's among them.</summary>
     internal IReadOnlyList<HandLaidPlan> HandLaid { get; init; } = [];
 
-    /// <summary>The plans laid so far, by town and grid (<see cref="TownPlanner.For"/>): read on the terrain's workers too.</summary>
-    internal System.Collections.Concurrent.ConcurrentDictionary<(string Key, SettlementKind Kind, TownGrid Grid), TownPlan?> Plans { get; } = new();
+    /// <summary>The plans laid so far, by what each is laid from (<see cref="TownPlanner.For"/>): read on the terrain's workers too.</summary>
+    internal System.Collections.Concurrent.ConcurrentDictionary<PlanIdentity, TownPlan?> Plans { get; } = new();
     private const string KitPath = Root + "kit.json", ServicesPath = Root + "services.json";
     private const string PeoplePath = Root + "people.json", PalettesPath = Root + "palettes.json";
     /// <summary>The largest block the Engine cuts a parts rig's screen-pixel grid into (rusty-engine #10716).</summary>

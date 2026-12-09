@@ -361,6 +361,10 @@ Check.Section("every grid a village may have gets a plan from the village librar
                 IReadOnlyList<string> problems = [.. TownPlanner.Problems(plan, towns), .. TownPlanner.RoleProblems(plan, towns)];
                 Check.That(problems.Count == 0, problems.Count == 0 ? $"{name} on {columns}x{rows}{(inland ? " inland" : "")}: {plan.Describe}" : string.Join("; ", problems));
                 Check.Equal(plan.Describe, TownPlanner.For(settlement, towns)!.Describe, $"{name} on {columns}x{rows} lays the same plan again");
+                // A plan is remembered by whether it stands inland too: asked the other way round, in either order, the village lays its own.
+                Check.Equal(inland, plan.Inland, $"{name} on {columns}x{rows}{(inland ? " inland" : "")} lays a plan for where it stands");
+                Settlement opposite = settlement with { Ground = settlement.Ground with { Inland = !inland } };
+                Check.Equal(!inland, TownPlanner.For(opposite, towns)?.Inland ?? !inland, $"{name} on {columns}x{rows}{(inland ? "" : " inland")} asked after is laid for where it stands");
                 TownBlock[] blocks = [.. plan.All().Select(cell => towns.Variants[cell.Cell.Variant])];
                 Check.That(blocks.All(block => block.Suits(SettlementKind.Village) && !block.Suits(SettlementKind.Town)), $"{name}: every block is a village block");
                 bool market = blocks.Any(block => block.Role == TownPlanner.Market);
