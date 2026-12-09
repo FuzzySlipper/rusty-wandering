@@ -911,6 +911,21 @@ internal sealed class PlayerController : IDisposable
     }
 
     /// <summary>
+    /// Whether a swimmer leaves the water this step (#11484), walking or climbing as on land: pressing forward at a ledge within a
+    /// step walks out onto it, and the climb action takes hold of a face from the water as from the ground (within the stamina
+    /// rule). The swim holds a body at the surface and never steps or takes hold, so a rim level with the water, or a little
+    /// above it, held a swimmer in for good.
+    /// </summary>
+    private bool LeavesWater(PlayerInputFrame frame, LookReceipt lookReceipt, ClimbGrip grip)
+    {
+        if (frame.PlanarIntent.Y > 0f && climb.StepsOut(Session, playerGlobal, motion.Stance, lookReceipt.Forward)) return true;
+        if (jumpPending || grip == ClimbGrip.None) return false;
+        return climbsNaturalRock
+            ? climb.TryClimbNatural(Session, playerLocal, motion.Stance, lookReceipt.Forward, frame.PlanarIntent.Y, grip, out _)
+            : climb.TryClimb(Session, playerGlobal, playerLocal, motion.Stance, lookReceipt.Forward, frame.PlanarIntent.Y, grip, out _);
+    }
+
+    /// <summary>
     /// The controller command for one step: swimming when the player's own cells are water, climbing
     /// when they hold a climbable face, else walking. The climb action takes hold of a face reached
     /// within a moment of pressing it, when there is the stamina for it, and lets go when pressed
@@ -930,7 +945,8 @@ internal sealed class PlayerController : IDisposable
         // feet dip below the water's rest level while the hull still carries them.
         CharacterMovementRequest movement;
         if (!aboard && water.TrySwim(Session, playerGlobal, playerLocal, motion.Stance, out movement, away is null ? terrain.Water : null, terrain.WaveLift,
-            away is null ? CaveWater : SeparateWater))
+            away is null ? CaveWater : SeparateWater)
+            && !LeavesWater(frame, lookReceipt, grip))
         {
             // A river's current carries the swimmer and, as it takes hold, weakens their stroke to their own (#9879);
             // crouch held strokes down against the buoyancy (#11485).

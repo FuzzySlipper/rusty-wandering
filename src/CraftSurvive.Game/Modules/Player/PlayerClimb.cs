@@ -48,6 +48,46 @@ internal static class PlayerClimb
     /// face to rise past a step; holding on keeps the top cell to the ledge. <paramref name="forwardIntent"/>
     /// moves the player along the face. <paramref name="material"/> reads the block at a global cell.
     /// </summary>
+    /// <summary>
+    /// Whether a swimmer at the face in front can step out onto it (#11484): the face tops out in a ledge no more than a step above
+    /// the feet, with air above it for a standing body. The swim's volume holds a body at the surface and never steps, so a rim
+    /// level with the water, or a little above it, held a swimmer in for good; the controller walks them out instead.
+    /// </summary>
+    internal static bool StepsOut(double x, double feetY, double z, Vector2 facing, Func<long, long, long, BlockId> material)
+    {
+        ArgumentNullException.ThrowIfNull(material);
+        if (facing.LengthSquared() < FacingEpsilon)
+        {
+            return false;
+        }
+
+        bool alongX = MathF.Abs(facing.X) >= MathF.Abs(facing.Y);
+        int sign = alongX ? Math.Sign(facing.X) : Math.Sign(facing.Y);
+        long cellX = (long)Math.Floor(x), cellZ = (long)Math.Floor(z);
+        long wallX = alongX ? cellX + sign : cellX, wallZ = alongX ? cellZ : cellZ + sign;
+        double position = alongX ? x : z;
+        double face = (alongX ? cellX : cellZ) + (sign > 0 ? 1d : 0d);
+        if (Math.Abs(face - position) > PlayerConstants.CapsuleRadius + HoldReachMetres)
+        {
+            return false;
+        }
+
+        bool solid(long y) => BlockRegistry.Get(material(wallX, y, wallZ)).Collidable;
+        bool open(long y) => !solid(y) && material(wallX, y, wallZ) != BlockId.Water;
+        long lowest = (long)Math.Floor(feetY), highest = (long)Math.Floor(feetY + PlayerConstants.MaximumStepHeight);
+        for (long y = lowest; y <= highest; y++)
+        {
+            double ledge = y + 1;
+            if (solid(y) && ledge - feetY <= PlayerConstants.MaximumStepHeight && ledge > feetY
+                && open(y + 1) && open(y + 2))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static ClimbRail? Find(
         double x,
         double feetY,

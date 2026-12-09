@@ -761,6 +761,26 @@ Check.That(PlayerClimb.Find(0.3, 0, 0.5, new Vector2(-1f, 0f), 1f, ClimbGrip.Tak
     && Math.Abs(west.X - (PlayerConstants.CapsuleRadius + PlayerClimb.StandoffMetres)) < 1e-9,
     "a face toward negative X must be held from its positive side");
 
+// Leaving water (#11484): a pool's bed at y = 0 (cells below are stone), water to 1, its rim a stone kerb at z = 1 whose top
+// is level with the surface; a taller bank at x = 1 tops out at 2; a kerb at z = -1 with an overhang two cells over it.
+BlockId PoolWorld(long x, long y, long z) =>
+    y < 0 ? BlockId.Stone
+    : z == 1 && y == 0 ? BlockId.Stone
+    : x == 1 && y <= 1 ? BlockId.Stone
+    : z == -1 && (y == 0 || y == 2) ? BlockId.Stone
+    : y == 0 ? BlockId.Water
+    : BlockId.Air;
+Check.That(PlayerClimb.StepsOut(0.5, 0.1, 0.8, new Vector2(0f, 1f), PoolWorld),
+    "a swimmer at a rim level with the water must step out onto it");
+Check.That(PlayerClimb.StepsOut(0.5, 0.0, 0.8, new Vector2(0f, 1f), PoolWorld),
+    "a swimmer standing on the bed, the rim a metre above the feet, must step out onto it");
+Check.That(!PlayerClimb.StepsOut(0.8, 0.1, 0.5, new Vector2(1f, 0f), PoolWorld),
+    "a bank more than a step above the feet is climbed, not stepped");
+Check.That(!PlayerClimb.StepsOut(0.5, 0.1, 0.2, new Vector2(0f, -1f), PoolWorld),
+    "a rim with no standing room over it must not be stepped onto");
+Check.That(!PlayerClimb.StepsOut(0.5, 0.1, 0.1, new Vector2(0f, 1f), PoolWorld),
+    "a rim beyond reach must not be stepped onto");
+
 // Natural faces (#10126): the rock itself limits a climb. Samples every half metre up from the feet.
 ClimbSample Rock(double h, BlockId block, float normalY = 0f) => new(h, 0.1, new Vector3(MathF.Sqrt(1f - (normalY * normalY)), normalY, 0f), block);
 ClimbSample Air(double h) => new(h, null, Vector3.Zero, BlockId.Air);
