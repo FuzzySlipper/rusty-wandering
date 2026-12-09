@@ -840,7 +840,10 @@ internal sealed partial class DungeonModule
             $"{box}; terrain material={terrain.MaterialAt(new CraftSurvive.Game.Modules.Terrain.VoxelAddress(v[0], v[1], v[2]))} engine block={player.ClimbBlockAt(v[0], v[1], v[2])} resident={terrain.IsResident(new CraftSurvive.Game.Modules.Terrain.VoxelAddress(v[0], v[1], v[2]))}");
     }
 
-    /// <summary>Where the player is along the way: the nearest point's distance along it and how far off it they stand.</summary>
+    /// <summary>
+    /// Where the player is along the way: the nearest point's distance along it, how far off it they stand, how far the
+    /// steering's point ahead stands over them (rise, negative below: a swimmer dives for it, #11485) and whether they swim.
+    /// </summary>
     private string SteerReadout()
     {
         if (walkWay is null)
@@ -848,8 +851,11 @@ internal sealed partial class DungeonModule
             return "no way yet";
         }
 
-        (float along, float off) = Progress(walkWay, player.WorldFeetPosition + (Vector3.UnitY * WalkAboveFloor));
-        return string.Create(CultureInfo.InvariantCulture, $"along={along:F1}/{Length(walkWay):F0}m off={off:F1}m");
+        Vector3 here = player.WorldFeetPosition + (Vector3.UnitY * WalkAboveFloor);
+        (float along, float off) = Progress(walkWay, here);
+        (Vector3 ahead, _) = Along(walkWay, Math.Clamp(along + ((steer < 0 ? -1 : 1) * SteerAheadMetres), 0f, Length(walkWay)));
+        return string.Create(CultureInfo.InvariantCulture,
+            $"along={along:F1}/{Length(walkWay):F0}m off={off:F1}m rise={ahead.Y - here.Y:F1}m water={player.InWater}");
     }
 
     private void Steer()

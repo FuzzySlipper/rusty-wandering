@@ -19,6 +19,14 @@ internal static class PlayerConstants
     internal const float WaterGravityScale = 1f;
     internal const float WaterBuoyancy = 1.5f;
     internal const float WaterVerticalNeutral = 0f;
+
+    /// <summary>
+    /// Diving, while crouch is held (#11485): the Engine's full downward intent, and the buoyancy brought down to the water's
+    /// gravity so it no longer lifts a body under the surface (left at <see cref="WaterBuoyancy"/> it lifts at half the
+    /// player's gravity, more than the stroke's <see cref="WaterAcceleration"/>, and a swimmer could never go down).
+    /// </summary>
+    internal const float WaterVerticalDive = -1f;
+    internal const float WaterDiveBuoyancy = WaterGravityScale;
     internal const float NoClimbReach = 0f;
 
     /// <summary>

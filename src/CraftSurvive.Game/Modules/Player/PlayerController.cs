@@ -432,6 +432,9 @@ internal sealed class PlayerController : IDisposable
     /// <summary>Whether the player's head is under water, as the last controller step found it.</summary>
     internal bool HeadSubmerged => headSubmerged;
 
+    /// <summary>Whether the player's feet or eyes were in water at the last controller step: they swim.</summary>
+    internal bool InWater => water.LastCheck.InWater;
+
     /// <summary>Whether the player is sprinting: asking to, and moving.</summary>
     internal bool Sprinting => lastInputFrame.SprintRequested && lastInputFrame.PlanarIntent != Vector2.Zero;
 
@@ -926,11 +929,13 @@ internal sealed class PlayerController : IDisposable
         if (!aboard && water.TrySwim(Session, playerGlobal, playerLocal, motion.Stance, out movement, away is null ? terrain.Water : null, terrain.WaveLift,
             away is null ? CaveWater : SeparateWater))
         {
-            // A river's current carries the swimmer and, as it takes hold, weakens their stroke to their own (#9879).
+            // A river's current carries the swimmer and, as it takes hold, weakens their stroke to their own (#9879);
+            // crouch held strokes down against the buoyancy (#11485).
             Vector2? current = water.LastSample is Water.WaterSample here ? new((float)here.CurrentX, (float)here.CurrentZ) : null;
             swimCurrent.Step(stepSeconds, current, Rpg.CharacterRules.SwimStroke(Sheet.Attributes));
+            movement = movement with { Speed = swimCurrent.Stroke };
             return new CharacterControllerCommand(
-                movement with { Speed = swimCurrent.Stroke }, frame.PlanarIntent, look.YawRadians, jumpPending, frame.JumpHeld,
+                frame.CrouchRequested ? PlayerBody.Diving(movement) : movement, frame.PlanarIntent, look.YawRadians, jumpPending, frame.JumpHeld,
                 frame.CrouchRequested, new Vector3(swimCurrent.Push.X, 0, swimCurrent.Push.Y), impulse, stepSeconds, sequence);
         }
 

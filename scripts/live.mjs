@@ -289,6 +289,8 @@ const CAVEWALK_STOPPED_MS = 1500;
 const CAVEWALK_PROGRESS_METRES = 0.3;
 const CAVEWALK_ARRIVED_METRES = 2;
 const CAVEWALK_TAP_MS = 150;
+// A swimmer whose steering point ahead stands this far below them holds the dive (crouch) until it no longer does (#11485).
+const CAVEWALK_DIVE_BELOW_METRES = 0.5;
 
 /** Polls a debug command until its answer matches, or fails after the timeout with the last answer. */
 async function until(command, pattern, timeoutMs, pollMs = 2000) {
@@ -403,6 +405,7 @@ async function cavewalk(argv) {
   const forward = JSON.parse(await exec('playtest.action walk-forward'));
   const jump = JSON.parse(await exec('playtest.action jump'));
   const climbKey = JSON.parse(await exec('playtest.action climb'));
+  const diveKey = JSON.parse(await exec('playtest.action dive'));
   if (!forward.available) throw new Error(`walk-forward: ${forward.reason}`);
   console.log(await exec('craft.cave.steer in'));
   const presentation = JSON.parse(await exec('engine.renderer.presentation'));
@@ -420,7 +423,8 @@ async function cavewalk(argv) {
     await send(code, 'released');
   };
   const walking = Date.now();
-  let lastProgress = -1e9, progressAt = Date.now(), stoppedSince = Date.now(), jumps = 0, climbs = 0, stuckJumps = 0, samples = 0;
+  let lastProgress = -1e9, progressAt = Date.now(), stoppedSince = Date.now(), jumps = 0, climbs = 0, dives = 0, stuckJumps = 0, samples = 0;
+  let diving = false;
   let outcome = 'limit';
   let last = {};
   try {
@@ -432,7 +436,16 @@ async function cavewalk(argv) {
       const off = Number(readout.match(/off=([0-9.]+)m/)?.[1] ?? 0);
       const seen = await observe();
       last = { along, length, off, feet: seen.feet, heading: seen.yawDegrees, depth: field(readout, 'depth'), cave: field(readout, 'within') };
-      const line = `${((Date.now() - walking) / 1000).toFixed(1)}s along=${along.toFixed(1)}/${length}m off=${off.toFixed(1)}m depth=${last.depth} within=${last.cave} admitted=${field(readout, 'admitted')} dressed=${field(readout, 'dressed')}`;
+      // In water, the way going down ahead: dive for it, held while it still goes down.
+      const rise = Number(readout.match(/rise=(-?[0-9.]+)m/)?.[1] ?? 0);
+      const swimming = /water=True/.test(readout);
+      const dive = diveKey.available && swimming && rise < -CAVEWALK_DIVE_BELOW_METRES;
+      if (dive !== diving) {
+        await send(diveKey.key, dive ? 'pressed' : 'released');
+        diving = dive;
+        if (dive) dives++;
+      }
+      const line = `${((Date.now() - walking) / 1000).toFixed(1)}s along=${along.toFixed(1)}/${length}m off=${off.toFixed(1)}m rise=${rise.toFixed(1)}m${swimming ? ' swimming' : ''}${diving ? ' diving' : ''} depth=${last.depth} within=${last.cave} admitted=${field(readout, 'admitted')} dressed=${field(readout, 'dressed')}`;
       if (samples++ % 4 === 0) console.log(line);
       if (length > 0 && along >= length - CAVEWALK_ARRIVED_METRES) {
         outcome = 'reached';
@@ -464,16 +477,17 @@ async function cavewalk(argv) {
     }
   } finally {
     await send(forward.key, 'released');
+    if (diving) await send(diveKey.key, 'released');
     await sleep(400);
     await post('/__rusty/product/runtime/control/release', { runtime: binding });
     await exec('craft.cave.steer off');
   }
 
-  console.log(`walked ${((Date.now() - walking) / 1000).toFixed(1)} s: ${outcome}, jumps=${jumps}, climbs=${climbs}`);
+  console.log(`walked ${((Date.now() - walking) / 1000).toFixed(1)} s: ${outcome}, jumps=${jumps}, climbs=${climbs}, dives=${dives}`);
   if (outcome === 'stalled') {
     await writeStall(out, {
       kind: 'traversal-stall', version: 1, world: record?.world ?? o.world, from, to, along: last.along, wayLength: last.length, off: last.off,
-      feet: last.feet, heading: last.heading, depth: last.depth, box: last.cave, jumps, climbs, stuckSeconds: o.stuck, resumedFrom: o.resume || null,
+      feet: last.feet, heading: last.heading, depth: last.depth, box: last.cave, jumps, climbs, dives, stuckSeconds: o.stuck, resumedFrom: o.resume || null,
       at: new Date().toISOString(),
     });
     process.exitCode = 2;

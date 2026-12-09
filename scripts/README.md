@@ -188,7 +188,8 @@ node scripts/live.mjs cavewalk --resume <dir>/stall.json --back 4    # again fro
 - `cavewalk` makes the golden-seed world (`--world 19:551000`) if it is not the one restored, holds the planned
   system, lays the walker's way (`craft.cave.plan way:<from>:<to>`) and walks it on held input in real time, with the
   product steering the view (`craft.cave.steer in`). It jumps at a lip and takes hold to climb when stopped, as a
-  player would.
+  player would. In water, while the way ahead goes down (the steering readout's `rise=` under -0.5 m with `water=True`),
+  it holds the `dive` action (crouch: a swimmer strokes down against the buoyancy), and lets go once it no longer does.
 - A walk that makes no progress for `--stuck` seconds (default 25) gives up. It writes three files to `--out`
   (default `authoring/assets/traversal-spots/M<from>-M<to>-<time>/`, ignored), then exits with 2:
   - `stall.json`: the distance along the way, the feet and heading, the jumps and climbs tried, the way itself

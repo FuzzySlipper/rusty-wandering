@@ -116,6 +116,10 @@ internal static class PlayerBody
         Buoyancy = PlayerConstants.WaterBuoyancy,
         ClimbReach = PlayerConstants.NoClimbReach,
     };
+
+    /// <summary>A swim stroking down (#11485): crouch held in the water.</summary>
+    internal static CharacterMovementRequest Diving(CharacterMovementRequest swim) =>
+        swim with { VerticalIntent = PlayerConstants.WaterVerticalDive, Buoyancy = PlayerConstants.WaterDiveBuoyancy };
 }
 
 internal static class Angles

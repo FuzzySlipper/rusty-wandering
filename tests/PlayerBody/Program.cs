@@ -154,6 +154,38 @@ host.Call(engine =>
         Check.That(strong.Last < 0, $"a strong swimmer still makes way against it ({strong.Last:+0.0} m in 2 s)");
     });
 
+    // Diving (#11485): crouch held strokes down at the Engine's full downward intent. With the product's water tuning a body
+    // under the surface rides its buoyancy up, and one diving sinks against it to the bed of deep water.
+    Check.Section("a swimmer floats up, and one holding crouch dives to the bed", () =>
+    {
+        const float DeepTop = StoneTop + 7f;
+        const float Step = (float)PlayerConstants.ControllerStepSeconds;
+        float After(float seconds, bool dive)
+        {
+            Vector3 at = new(8.5f, StoneTop + 4f, 8.5f);
+            CharacterMotion motion = PlayerBody.AtRest(at);
+            for (int i = 0; i < (int)(seconds / Step); i++)
+            {
+                CharacterMovementRequest swim = PlayerBody.Swim(new Vector3(at.X, StoneTop, at.Z), new Vector3(at.X, DeepTop, at.Z));
+                CharacterStepReceipt receipt = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    session, at, motion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, body,
+                    new CharacterControllerCommand(dive ? PlayerBody.Diving(swim) : swim, Vector2.Zero, 0f, false, false, dive, Vector3.Zero, Vector3.Zero, Step, (ulong)i + 1)));
+                at = receipt.Transform.Translation;
+                motion = receipt.Motion;
+            }
+
+            // Feet under the capsule, crouched while diving (the Engine shrinks it as crouch is held).
+            return at.Y - (PlayerBody.Height(motion.Stance) / 2f);
+        }
+
+        float start = StoneTop + 4f - (height / 2f);
+        float floated = After(2f, dive: false), dived = After(1f, dive: true), bed = After(4f, dive: true);
+        Console.WriteLine($"from feet {start:F2} in water to {DeepTop}: floating 2 s {floated:F2}, diving 1 s {dived:F2}, diving 4 s {bed:F2} (the bed at {StoneTop})");
+        Check.That(floated > start + 0.5f, $"left alone a swimmer rises toward the surface ({start:F2} to {floated:F2})");
+        Check.That(dived < start - 0.5f, $"holding crouch strokes down against the buoyancy ({start:F2} to {dived:F2} in 1 s)");
+        Check.That(bed < StoneTop + 0.3f, $"and reaches the bed ({bed:F2})");
+    });
+
     // Creatures keep out of deep water (#9879 follow-up): a river across the floor, too deep to wade but
     // for a ford at its far end, laid over the Engine's collision-derived navigation as its overlay.
     Check.Section("creatures route round deep water, through a ford, and not at all with none", () =>

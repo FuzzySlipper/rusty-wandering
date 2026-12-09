@@ -26,6 +26,8 @@ internal static class CraftPlaytest
         ["strafe-left"] = new("strafe-left", "key-a", StepMilliseconds, Hold: true),
         ["strafe-right"] = new("strafe-right", "key-d", StepMilliseconds, Hold: true),
         ["jump"] = new("jump", "space", TapMilliseconds, Hold: false),
+        // Crouch: in water, held, it swims down (#11485).
+        ["dive"] = new("dive", "control-left", StepMilliseconds, Hold: true),
         ["attack"] = new("attack", "key-j", TapMilliseconds, Hold: false),
         ["clear-terrain"] = new("clear-terrain", "key-f", TapMilliseconds, Hold: false),
         ["place-terrain"] = new("place-terrain", "key-g", TapMilliseconds, Hold: false),
