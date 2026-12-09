@@ -459,7 +459,7 @@ internal sealed class TerrainWorld : IDisposable
             overlayStore.Restore();
             streamer.Synchronize(session, FixedResidencyCenter);
             presentation.Project(session);
-            farField = new FarField(engine, content, recipe, () => Session, Water, waterSurfaces.FarMaterial) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres };
+            farField = new FarField(engine, content, recipe, () => Session, Water, waterSurfaces.FarMaterial) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres, Season = farmSeason };
             vegetationTiles = new VegetationTiles(engine, recipe, session, () => overlayStore.Overlay, lastCentre);
             vegetationTiles.Grow(presentation.ScatterKinds, (float)groundCoverMetres);
             treeTiles = new TreeTiles(engine, recipe, session, trees, MaterialAt, IsEdited, lastCentre);
@@ -1083,6 +1083,7 @@ internal sealed class TerrainWorld : IDisposable
         {
             farmSeason = value;
             if (cropTiles is CropTiles crops) crops.Season = value;
+            if (farField is not null) farField.Season = value;
         }
     }
 

@@ -310,7 +310,8 @@ internal static class NetworkChecks
                         BlockId? top = recipe.TownTop(cx, cz, geography);
                         // The far field's ground at the tile, as its sampler decides a vertex there (#11423): the same paving
                         // and trodden earth, and the country's own ground on grass.
-                        BlockId far = FarGround.At(recipe, wx, wz, geography, 0, recipe.ContinuousHeightAt(cx, cz), FarGround.CellMetres);
+                        BlockId far = FarGround.At(recipe, wx, wz, geography, 0, recipe.ContinuousHeightAt(cx, cz), FarGround.CellMetres,
+                            FarmSeason.EarlySummer).Block;
                         if (block.Ground[z, x] == BlockTile.Street) { streets++; if (top == BlockId.Paving) paved++; if (far == BlockId.Paving) farKept++; }
                         else if (block.Ground[z, x] == BlockTile.Grass) { grass++; if (top is BlockId.Grass or BlockId.DryGrass or BlockId.Dirt) grassed++; if (far is not (BlockId.Paving or BlockId.TrodEarth)) farKept++; }
                         else { yards++; if (top == BlockId.TrodEarth) earthen++; if (far == BlockId.TrodEarth) farKept++; }

@@ -35,14 +35,15 @@ internal sealed class FarField : IDisposable
 
     /// <summary>Cells along a tile's side: one far chunk column.</summary>
     private const uint TileCells = (uint)TerrainConstants.ChunkEdgeLength;
-    /// <summary>The materials' indices. Water and ice were their own materials (1 and 2) until #11455: now the water channel and an ice layer.</summary>
-    private const uint GroundIndex = 0, DryGroundIndex = 3, CliffIndex = 4;
+    /// <summary>
+    /// The materials' indices. Water and ice were their own materials (1 and 2) until #11455, now the water channel and an ice
+    /// layer; the dry and town ground sets (3 and 7) are the one ground palette's since #11498 (FarPalette).
+    /// </summary>
+    private const uint GroundIndex = 0, CliffIndex = 4;
 
     /// <summary>A canyon's far walls (#11288): each bedded rock's cliff material, banded by its beds.</summary>
     private const uint SandstoneCliffIndex = 5, LimestoneCliffIndex = 6;
 
-    /// <summary>A town's ground from afar (#11423): the town set, its trodden earth in the fourth layer (FarGroundBlend).</summary>
-    private const uint TownGroundIndex = 7;
     /// <summary>The far cliffs' shader (#11246): the stone map laid by each facet's own plane.</summary>
     internal const string CliffShaderPath = "shaders/far-cliff.wgsl";
     /// <summary>
@@ -57,7 +58,7 @@ internal sealed class FarField : IDisposable
     private const double TextureUnitMetres = 1d;
 
     /// <summary>What the workers sample by: the sunk zone, replaced before the tiles it changes are invalidated.</summary>
-    private sealed record Frame((double X, double Z) SinkCentre, double Inner, double Outer);
+    private sealed record Frame((double X, double Z) SinkCentre, double Inner, double Outer, FarmSeason Season);
 
     private readonly IEngineContext engine;
     private readonly Func<SpatialSession> walking;
@@ -91,7 +92,7 @@ internal sealed class FarField : IDisposable
         try
         {
             madeShader = engine.Graphics.OpenResource(new RenderResourceRequest(CliffShaderPath)).Handle;
-            // The rock layer's own map, tile and sharpness (FarGroundBlend's rock channel), sampled by the shader itself.
+            // The rock layer's own map, tile and sharpness (the far palette's rock layer), sampled by the shader itself.
             string rock = TerrainLayers.Names[TerrainLayers.Layer(BlockId.Stone)];
             (RenderResource map, float tile, float sharpness) = ground.Map(rock);
             cliff = ground.PlainWithShader(rock, new MaterialShader(madeShader, new Vector4(tile, sharpness, 0f, 0f), Vector4.Zero,
@@ -203,9 +204,7 @@ internal sealed class FarField : IDisposable
             new HeightfieldRing[] { new(FarGround.CellMetres, reach) },
             new HeightfieldMaterial[]
             {
-                new(GroundIndex, ground.LayeredOf(FarGroundBlend.LushLayers, FarShore.LayerContrast)),
-                new(DryGroundIndex, ground.LayeredOf(FarGroundBlend.DryLayers, FarShore.LayerContrast)), new(CliffIndex, cliff),
-                new(TownGroundIndex, ground.LayeredOf(FarGroundBlend.TownLayers, FarShore.LayerContrast)),
+                new(GroundIndex, ground.LayeredOf(FarPalette.Layers, FarShore.LayerContrast)), new(CliffIndex, cliff),
                 new(SandstoneCliffIndex, sandstoneCliff), new(LimestoneCliffIndex, limestoneCliff),
             },
             RenderLayer.Scene, Vector3.Zero, 1f, HeightfieldFocus.At(worldX, worldZ))
@@ -239,7 +238,25 @@ internal sealed class FarField : IDisposable
         focus = (double.NaN, double.NaN);
     }
 
-    private void Publish() => sampler.Current = new Frame(sinkCentre, sinkInner, sinkOuter);
+    private void Publish() => sampler.Current = new Frame(sinkCentre, sinkInner, sinkOuter, season);
+
+    private FarmSeason season = FarmSeason.EarlySummer;
+
+    /// <summary>
+    /// The season the fields show from afar (#11498, FarPalette.Field), as the near crops do (TerrainWorld.FarmSeason): setting
+    /// it samples the ring's tiles again.
+    /// </summary>
+    internal FarmSeason Season
+    {
+        get => season;
+        set
+        {
+            if (value == season) return;
+            season = value;
+            Publish();
+            InvalidateAround(focus, (radiusChunks + 1) * (double)ChunkMetres);
+        }
+    }
 
     /// <summary>
     /// The water froze, thawed, ran dry or came back over these areas (#9878): the tiles under them that
@@ -275,7 +292,7 @@ internal sealed class FarField : IDisposable
     /// </summary>
     private sealed class Sampler(TerrainRecipe recipe, Water.WaterModel waters, int transitionCells) : IHeightfieldSampler
     {
-        private Frame frame = new((double.NaN, double.NaN), 0, 1);
+        private Frame frame = new((double.NaN, double.NaN), 0, 1, FarmSeason.EarlySummer);
 
         internal Frame Current
         {
@@ -287,8 +304,7 @@ internal sealed class FarField : IDisposable
         {
             Frame now = Current;
             int side = tile.Side, reach = transitionCells;
-            // A lattice reaching the transition and a cell beyond (for the dry set's margin, FarGroundBlend) and a cell
-            // more (for each material's slope).
+            // A lattice reaching the transition and a cell beyond and a cell more (for each material's slope).
             int border = reach + 2, span = side + (2 * border);
             double[] ground = new double[span * span];
             double[] waterTop = new double[span * span];
@@ -373,31 +389,31 @@ internal sealed class FarField : IDisposable
                 return best;
             }
 
-            // Each cell's natural ground within the transition reach of the tile and a cell beyond: a liquid water's bed is sand,
-            // as the near ground's is (VegetationGround); null for none or ice.
+            // Each cell's ground layer (FarPalette) within the transition reach of the tile and a cell beyond: a liquid water's bed
+            // is sand, as the near ground's is (VegetationGround); null for none or ice.
             int margin = reach + 1, layerSpan = side + (2 * margin);
-            BlockId?[] grounds = new BlockId?[layerSpan * layerSpan];
+            int?[] grounds = new int?[layerSpan * layerSpan];
             uint?[] cliffs = new uint?[layerSpan * layerSpan];
             for (int j = -margin; j < side + margin; j++)
             for (int i = -margin; i < side + margin; i++)
             {
                 int at = At(i, j);
                 double height = ground[at];
-                BlockId? natural = null;
+                FarCover? natural = null;
                 int cell = ((j + margin) * layerSpan) + i + margin;
                 if (!double.IsNaN(height) && waterTop[at] <= height && !traced[at])
                 {
                     double rise = Rise(ground, at, span);
                     natural = FarGround.At(recipe, tile.SampleX(i), tile.SampleZ(j), geography[at], rise, height - FarGround.GroundTopFace,
-                        tile.CellSize);
+                        tile.CellSize, now.Season);
                     // A canyon's wall, its cliffs and ledges alike, is its bedded rock's cliff material (#11288): the far
                     // field's eight-metre cells would otherwise switch between rock and ground at every step of the wall.
                     cliffs[cell] = geography[at].CanyonWall > 0
                         ? TerrainRecipe.BeddedRock(geography[at]) == BlockId.BeddedLimestone ? LimestoneCliffIndex : SandstoneCliffIndex
-                        : FarGround.Cliff(natural.Value, rise, tile.CellSize) ? CliffIndex : null;
+                        : FarGround.Cliff(natural.Value.Block, rise, tile.CellSize) ? CliffIndex : null;
                 }
 
-                grounds[cell] = Liquid(at) ? BlockId.Sand : natural;
+                grounds[cell] = Liquid(at) ? FarPalette.SandLayer : natural?.Layer;
             }
 
             for (int j = 0; j < side; j++)
@@ -405,7 +421,7 @@ internal sealed class FarField : IDisposable
             {
                 int vi = i, vj = j;
                 if (double.IsNaN(ground[At(i, j)])) continue;
-                BlockId? GroundAt(int dx, int dz) => grounds[((vj + dz + margin) * layerSpan) + vi + dx + margin];
+                int? LayerAt(int dx, int dz) => grounds[((vj + dz + margin) * layerSpan) + vi + dx + margin];
                 FarShore.Point? PointAt(int dx, int dz)
                 {
                     int near = At(vi + dx, vj + dz);
@@ -413,19 +429,17 @@ internal sealed class FarField : IDisposable
                         : new FarShore.Point(ground[near], waterTop[near], Ice(near), traced[near], frozen[near]);
                 }
 
-                // Ice is a layer of every set (#11455), weighed by its depth, so its shore is drawn where the bank crosses it
+                // Ice is a layer of the palette (#11455), weighed by its depth, so its shore is drawn where the bank crosses it
                 // rather than along whole triangles; the ground's own layers take the rest. Liquid water is the water channel's.
                 (float water, _) = FarShore.At(PointAt, tile.CellSize);
 
-                // Three ground sets, dry meadow in the second and a town's trodden earth in the third (FarGroundBlend). A cliff
-                // (#11246) draws in the cliff material instead, which lays the rock's map by each facet's own plane, unless the
-                // vertex weighs water: the cliff material has none, so a cliff's foot at the water draws as the set's ground.
-                FarLayerSet set = FarGroundBlend.SetOf(GroundAt, reach);
+                // One ground palette, each ground its own layer (FarPalette, #11498). A cliff (#11246) draws in the cliff material
+                // instead, which lays the rock's map by each facet's own plane, unless the vertex weighs ice: the cliff material
+                // has none, so a cliff's foot at the ice draws as the palette's ground.
                 if (water <= 0f && cliffs[((vj + margin) * layerSpan) + vi + margin] is uint cliffIndex) samples.SetMaterial(i, j, cliffIndex);
-                else if (set == FarLayerSet.Dry) samples.SetMaterial(i, j, DryGroundIndex);
-                else if (set == FarLayerSet.Town) samples.SetMaterial(i, j, TownGroundIndex);
-                samples.SetLayerWeights(i, j, FarGroundBlend.Weights(GroundAt, reach, set) * (1f - water));
-                if (water > 0f) samples.SetLayerWeight(i, j, FarGroundBlend.IceLayer, water);
+                float[] weights = FarPalette.Weights(LayerAt, reach);
+                for (int layer = 0; layer < FarPalette.IceLayer; layer++) samples.SetLayerWeight(i, j, layer, weights[layer] * (1f - water));
+                samples.SetLayerWeight(i, j, FarPalette.IceLayer, water);
             }
         }
 

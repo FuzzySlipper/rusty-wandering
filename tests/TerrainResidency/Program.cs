@@ -6,6 +6,13 @@ if (args is ["forest"])
     return Check.Finish("Forests");
 }
 
+if (args is ["far-ground"])
+{
+    Check.Section("far ground palette", FarPaletteChecks.Run);
+    Check.Section("far shore", FarShoreChecks.Run);
+    return Check.Finish("FarGround");
+}
+
 if (args is ["far-shore"])
 {
     Check.Section("far shore", FarShoreChecks.Run);
@@ -46,7 +53,7 @@ Check.Section("overland travel", TravelChecks.Run);
 Check.Section("walking and travel scale", TravelChecks.Walking);
 Check.Section("continental travel", TravelChecks.Continental);
 Check.Section("regional terrain", RegionalTerrainChecks.Run);
-Check.Section("far ground blend", FarGroundBlendChecks.Run);
+Check.Section("far ground palette", FarPaletteChecks.Run);
 Check.Section("far shore", FarShoreChecks.Run);
 Check.Section("generator identity", GeneratorChecks.Run);
 Check.Section("overlay", OverlayChecks.Run);

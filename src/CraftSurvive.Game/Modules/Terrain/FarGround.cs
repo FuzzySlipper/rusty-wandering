@@ -90,104 +90,109 @@ internal static class FarGround
 
     /// <summary>
     /// A far cell's ground at a vertex (<paramref name="x"/>, <paramref name="z"/>): the paving or trodden earth a town's plan
-    /// lays there (#11423), so a town keeps its worked ground from afar, a field's earth or green (#11428), so the farmland reads from
-    /// afar as a patchwork of earth and grass in the town set, else its <see cref="Natural"/> ground.
+    /// lays there (#11423), so a town keeps its worked ground from afar; a field's look in the season (#11428,
+    /// <see cref="FarPalette.Field"/>), so the farmland reads from afar as a patchwork of earth, green and ripe crops; else its
+    /// <see cref="Natural"/> ground.
     /// </summary>
-    internal static BlockId At(TerrainRecipe recipe, double x, double z, MapSample geography, double rise, double height, double cellMetres) =>
-        recipe.TownWorkedGround(x, z) ?? recipe.FarmWorkedGround(x, z) ?? Natural(geography, rise, height, cellMetres);
+    internal static FarCover At(TerrainRecipe recipe, double x, double z, MapSample geography, double rise, double height, double cellMetres,
+        FarmSeason season)
+    {
+        if (recipe.TownWorkedGround(x, z) is BlockId town) return FarCover.Of(town);
+        if (recipe.FarmFieldAt(x, z) is FieldParcel field)
+        {
+            int layer = FarPalette.Field(field.Crop, FarmCalendar.Phase(field.Crop, season, FarmCalendar.Sowing(field)));
+            return new FarCover(layer == FarPalette.EarthLayer ? BlockId.TrodEarth : BlockId.Grass, layer);
+        }
+
+        return FarCover.Of(Natural(geography, rise, height, cellMetres));
+    }
 }
 
-/// <summary>The ground set a far vertex draws with (<see cref="FarGroundBlend"/>): four ground layers, then water and ice.</summary>
-internal enum FarLayerSet
+/// <summary>What a far vertex is made of: its ground block (for the far rules, such as a cliff) and the palette layer it draws (<see cref="FarPalette"/>).</summary>
+internal readonly record struct FarCover(BlockId Block, int Layer)
 {
-    Lush,
-    Dry,
-    Town,
+    /// <summary>A block drawn as its own layer.</summary>
+    internal static FarCover Of(BlockId block) => new(block, FarPalette.Layer(block));
 }
 
 /// <summary>
-/// How the far field's ground blends (#10041 review). A heightfield weighed only the first four layers of a terrain
-/// layer material (rusty-engine #11427 lifted that; every set now also carries water and ice, <see cref="FarShore"/>), and
-/// the walking ground has more, so the far field draws with three four-layer sets that share
-/// their first three: lush (meadow, rock, sand, frost), dry (meadow, rock, sand, dry meadow) and town (meadow, rock,
-/// sand, trodden earth, #11423). A vertex takes the town set when a town's trodden earth lies within one cell beyond
-/// its blend reach, else the dry set when dry meadow does. Then every vertex carrying the fourth layer's weight stands
-/// among vertices of its set, and where the sets meet only the shared layers carry weight, so they draw alike and
-/// leave no seam. Frost outside the lush set (cold and dry rarely meet) weighs as rock, and dry meadow in a town's
-/// set as meadow: in dry or frozen country the ground within a few cells of a town's earth draws as meadow or rock, and
-/// meets the country's own dry meadow or frost at a seam there.
+/// The far field's ground palette (#11498): every ground the far rules draw (<see cref="FarGround.At"/>), one terrain layer
+/// each, in one layer material, then ice (<see cref="FarShore"/>). Until rusty-engine #11427 a heightfield weighed four layers
+/// a vertex, so the far field drew with three four-layer sets (lush, dry and town) that shared three: where they met, and on
+/// grounds no set had, it showed the wrong ground. A heightfield vertex now weighs all 32 of a material's layers (the Engine
+/// keeps the 16 a tile weighs most and draws the four heaviest at each pixel), so each vertex weighs the real grounds about it
+/// as a voxel chunk's vertices do. Liquid water is the heightfield's water channel (#11496), over a bed of sand.
 /// </summary>
-internal static class FarGroundBlend
+internal static class FarPalette
 {
-    internal static readonly string[] LushLayers = ["sage-ground", "ochre-rock", "dune-sand", "frost-stone", FarShore.IceMap];
-    internal static readonly string[] DryLayers = ["sage-ground", "ochre-rock", "dune-sand", "dry-meadow", FarShore.IceMap];
-    internal static readonly string[] TownLayers = ["sage-ground", "ochre-rock", "dune-sand", "trodden-earth", FarShore.IceMap];
+    /// <summary>The layers' maps, in the walking ground's set (TerrainGroundMaterials), in layer order.</summary>
+    internal static readonly string[] Layers =
+        ["sage-ground", "ochre-rock", "dune-sand", "frost-stone", "dry-meadow", "trodden-earth", "paving", RipeMap, FarShore.IceMap];
+
+    internal const int MeadowLayer = 0, RockLayer = 1, SandLayer = 2, FrostLayer = 3, DryMeadowLayer = 4, EarthLayer = 5, PavingLayer = 6;
 
     /// <summary>
-    /// Every set's ice layer (#11455), after its four ground layers: <see cref="FarShore"/> weighs it. Liquid water is the
-    /// heightfield's water channel since #11496, over a bed of sand.
+    /// Ripe and cut crops from afar (#11428's outfield patchwork): grain ripe and in stubble, hay ripe and cut, in the crops'
+    /// own gold (authoring/tools/generators/make-far-layers.py), where the crops themselves are not drawn.
     /// </summary>
-    internal const int IceLayer = 4;
+    internal const int RipeLayer = 7;
 
-    /// <summary>A set's layers, in channel order: its four ground layers, then ice.</summary>
-    internal static string[] Layers(FarLayerSet set) => set switch
-    {
-        FarLayerSet.Dry => DryLayers,
-        FarLayerSet.Town => TownLayers,
-        _ => LushLayers,
-    };
+    /// <summary>The ice layer (#11455), last: <see cref="FarShore"/> weighs it.</summary>
+    internal const int IceLayer = 8;
 
-    /// <summary>The channel (0 to 3) a far ground block weighs into in a set.</summary>
-    internal static int Channel(BlockId ground, FarLayerSet set) => ground switch
+    /// <summary>The ripe crops' map (<see cref="RipeLayer"/>).</summary>
+    internal const string RipeMap = "far-ripe";
+
+    /// <summary>The layer a ground block draws in from afar: its walking ground's map.</summary>
+    internal static int Layer(BlockId ground) => ground switch
     {
-        BlockId.Stone or BlockId.BeddedSandstone or BlockId.BeddedLimestone => 1,
-        BlockId.Sand => 2,
-        BlockId.Snow or BlockId.Gravel => set == FarLayerSet.Lush ? 3 : 1,
-        BlockId.DryGrass => set == FarLayerSet.Dry ? 3 : 0,
+        BlockId.Stone or BlockId.BeddedSandstone or BlockId.BeddedLimestone => RockLayer,
+        BlockId.Sand => SandLayer,
+        BlockId.Snow or BlockId.Gravel => FrostLayer,
+        BlockId.DryGrass => DryMeadowLayer,
+        BlockId.TrodEarth => EarthLayer,
+        BlockId.Paving => PavingLayer,
         // A fire's scar is too small to read from afar (#10296): it weighs as the meadow it burnt.
-        BlockId.BurntGround => 0,
-        // A town's streets weigh as the rock their masonry is from afar (#11403).
-        BlockId.Paving => 1,
-        // Its lanes, yards and gardens are their trodden earth in the town set (#11423), the set every vertex near them takes.
-        BlockId.TrodEarth => set == FarLayerSet.Town ? 3 : 1,
-        _ => 0,
+        _ => MeadowLayer,
     };
 
     /// <summary>
-    /// The set a vertex takes: the town set with trodden earth within <paramref name="reach"/> + 1 cells, else the dry set
-    /// with dry meadow there, else the lush set (<paramref name="groundAt"/> gives null for water or none).
+    /// A field's look from afar in a phase, as its crops show on foot (FarmCalendar's species): tilled earth where nothing
+    /// stands or the plants are too sparse to hide it (sown grain, root rows, fallow weeds, bare grain land), meadow green where
+    /// grain or hay grows green and where hay ground lies bare (it keeps its grass), and the crops' gold where they are ripe
+    /// or cut (ripe and stubble grain, ripe and cut hay).
     /// </summary>
-    internal static FarLayerSet SetOf(Func<int, int, BlockId?> groundAt, int reach)
+    internal static int Field(CropKind crop, CropPhase phase) => (crop, phase) switch
     {
-        bool dry = false;
-        for (int dz = -(reach + 1); dz <= reach + 1; dz++)
-        for (int dx = -(reach + 1); dx <= reach + 1; dx++)
-        {
-            BlockId? ground = groundAt(dx, dz);
-            if (ground == BlockId.TrodEarth) return FarLayerSet.Town;
-            dry |= ground == BlockId.DryGrass;
-        }
-
-        return dry ? FarLayerSet.Dry : FarLayerSet.Lush;
-    }
+        (CropKind.Grain or CropKind.Hay, CropPhase.Green) or (CropKind.Hay, CropPhase.Bare) => MeadowLayer,
+        (CropKind.Grain or CropKind.Hay, CropPhase.Ripe or CropPhase.Stubble) or (CropKind.Hay, CropPhase.Sown) => RipeLayer,
+        _ => EarthLayer,
+    };
 
     /// <summary>
-    /// A vertex's layer weights in its set: each land cell within <paramref name="reach"/> weighs reach + 1 at the vertex,
-    /// one less a cell outward (Chebyshev), as a voxel chunk's layers do. Zero when no land is near.
+    /// A vertex's layer weights, one a layer (<see cref="Layers"/>): each land cell within <paramref name="reach"/> weighs
+    /// its layer reach + 1 at the vertex, one less a cell outward (Chebyshev), as a voxel chunk's layers do. All nought when
+    /// no land is near.
     /// </summary>
-    internal static Vector4 Weights(Func<int, int, BlockId?> groundAt, int reach, FarLayerSet set)
+    internal static float[] Weights(Func<int, int, int?> layerAt, int reach)
     {
-        Vector4 weights = Vector4.Zero;
+        float[] weights = new float[Layers.Length];
+        float total = 0;
         for (int dz = -reach; dz <= reach; dz++)
         for (int dx = -reach; dx <= reach; dx++)
         {
-            if (groundAt(dx, dz) is not BlockId ground) continue;
+            if (layerAt(dx, dz) is not int layer) continue;
             float weight = reach + 1 - Math.Max(Math.Abs(dx), Math.Abs(dz));
-            weights += Channel(ground, set) switch { 0 => Vector4.UnitX, 1 => Vector4.UnitY, 2 => Vector4.UnitZ, _ => Vector4.UnitW } * weight;
+            weights[layer] += weight;
+            total += weight;
         }
 
-        float total = weights.X + weights.Y + weights.Z + weights.W;
-        return total > 0 ? weights / total : Vector4.Zero;
+        if (total > 0)
+        {
+            for (int layer = 0; layer < weights.Length; layer++) weights[layer] /= total;
+        }
+
+        return weights;
     }
 }
 
@@ -195,14 +200,14 @@ internal static class FarGroundBlend
 /// Where the far field's ice meets its banks (#11455; liquid water is the heightfield's water channel since #11496, cut at
 /// the bank per pixel by the Engine). The heightfield gives each triangle one material, the one most of its corners have,
 /// so ice drawn as its own material followed whole eight-metre triangles and its shore zigzagged a cell wide. Ice is
-/// instead the last layer of every ground set (<see cref="FarGroundBlend.IceLayer"/>), and a vertex weighs it by how far it
+/// instead the last layer of the far ground's palette (<see cref="FarPalette.IceLayer"/>), and a vertex weighs it by how far it
 /// lies from the waterline (<see cref="At"/>). The shares cross a half where those
 /// distances, interpolated across a triangle as the ground between its corners is, cross nought, so the waterline is drawn
 /// per pixel where the bank's slope crosses the water: a straight shore is a straight line at any angle. Pure, for the workers.
 /// </summary>
 internal static class FarShore
 {
-    /// <summary>The far ice's flat map in the walking ground's set (authoring/tools/generators/make-far-ice.py).</summary>
+    /// <summary>The far ice's flat map in the walking ground's set (authoring/tools/generators/make-far-layers.py).</summary>
     internal const string IceMap = "far-ice";
 
     /// <summary>
@@ -214,7 +219,7 @@ internal static class FarShore
     internal const double WidthCells = 1d;
 
     /// <summary>
-    /// The far ground sets' weight contrast: how sharply a pixel goes over from one layer to the next as their weights
+    /// The far ground palette's weight contrast: how sharply a pixel goes over from one layer to the next as their weights
     /// cross. The walking ground's (blending.json, 2) spreads a change over half a metre-cell; at eight-metre cells it
     /// smeared the waterline over some ten metres, so the far field blends this much harder, its ground and its shore
     /// changing over a couple of metres.

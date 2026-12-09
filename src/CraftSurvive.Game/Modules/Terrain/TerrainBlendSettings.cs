@@ -44,8 +44,10 @@ internal static class TerrainLayers
         (uint)BlockId.TrodEarth];
 
     /// <summary>
-    /// The cave map a town's trodden earth is drawn in (#11423). The sixteen layers are all taken, so the earth shares the cave
-    /// silt's map, but as plain walking ground: bound to the walking material, not the cave's shader with its strata and pixels.
+    /// The cave map a town's trodden earth is drawn in (#11423): it shares the cave silt's layer, as plain walking ground (bound
+    /// to the walking material, not the cave's shader with its strata and pixels). It did so when the palette held sixteen
+    /// layers, all taken; it holds 32 since rusty-engine #11427 (a chunk keeps the 16 its vertices weigh most), so a ground of
+    /// its own can take a free layer, but the earth draws as it should in the silt's.
     /// </summary>
     private const BlockId TownEarthMap = BlockId.CaveSilt;
 
@@ -73,7 +75,7 @@ internal static class TerrainLayers
         BlockId.BurntGround => 5,
         // A canyon's walls (#11288): both bedded rocks draw the one calm map; their materials band it as each rock's beds.
         BlockId.BeddedSandstone or BlockId.BeddedLimestone => 6,
-        // A town's streets (#11403): the last free layer of the sixteen.
+        // A town's streets (#11403): the last free layer when the palette held sixteen (32 since rusty-engine #11427).
         BlockId.Paving => 7,
         _ => -1,
     };

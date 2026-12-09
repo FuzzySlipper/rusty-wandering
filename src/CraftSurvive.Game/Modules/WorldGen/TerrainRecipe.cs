@@ -1159,12 +1159,11 @@ internal sealed class TerrainRecipe : ITerrainColumns
     internal bool Worked(long x, long z) => OnTrail(x, z) || farmFields.Value?.Tilled(x + ColumnMiddle, z + ColumnMiddle) == true;
 
     /// <summary>
-    /// A field's ground at a world point as the far field draws it (#11428), where its crops are not drawn: the earth of root crops
-    /// and fallow, and the meadow green of grain and hay, so the country reads from afar as a patchwork of green and earth; null
-    /// elsewhere and on lanes, too narrow to read.
+    /// The field at a world point, for the far field (#11428, #11498), which draws its look in the season where its crops are not
+    /// drawn (Terrain.FarPalette.Field); null elsewhere and on lanes and headlands, too narrow to read from afar. Safe on workers.
     /// </summary>
-    internal BlockId? FarmWorkedGround(double x, double z) => farmFields.Value?.At(x, z) is (FarmGroundKind.Field, FieldParcel field)
-        ? field.Crop is CropKind.Roots or CropKind.Fallow ? BlockId.TrodEarth : BlockId.Grass
+    internal FieldParcel? FarmFieldAt(double x, double z) => farmFields.Value?.At(x, z) is (FarmGroundKind.Field, FieldParcel field)
+        ? field
         : null;
 
     /// <summary>How cleared of trees and wild plants a point is by farmland (#11428), 0 to 1. Safe on workers.</summary>

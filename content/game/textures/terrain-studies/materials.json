@@ -48,6 +48,14 @@
     "triplanarSharpness": 4
   },
   {
+    "id": "far-ripe",
+    "width": 512,
+    "height": 512,
+    "sha256": "9498eb30522fb52583830d889b10646fe24c6119c900f2754ef809a429c0243a",
+    "metresPerTile": 6,
+    "triplanarSharpness": 4
+  },
+  {
     "id": "frost-stone",
     "width": 512,
     "height": 512,

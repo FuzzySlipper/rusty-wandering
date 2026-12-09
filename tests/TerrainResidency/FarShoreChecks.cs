@@ -20,12 +20,7 @@ internal static class FarShoreChecks
 
     internal static void Run()
     {
-        foreach (FarLayerSet set in Enum.GetValues<FarLayerSet>())
-        {
-            string[] layers = FarGroundBlend.Layers(set);
-            Check.That(layers.Length == FarGroundBlend.IceLayer + 1 && layers[FarGroundBlend.IceLayer] == FarShore.IceMap,
-                $"the {set} set carries ice as its fifth and last layer (liquid water is the water channel's, #11496)");
-        }
+        Check.That(FarPalette.Layers[FarPalette.IceLayer] == FarShore.IceMap, "the far palette carries ice as a layer (liquid water is the water channel's, #11496)");
 
         double worstNew = 0, worstOld = 0;
         Dictionary<double, double> bySlope = [];
