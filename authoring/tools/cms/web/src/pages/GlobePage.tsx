@@ -13,6 +13,8 @@ interface GlobeDesign {
   modified: number;
   title?: string;
   seed?: number;
+  radiusKm?: number;
+  width?: number;
   error?: string;
 }
 
@@ -82,7 +84,7 @@ export function GlobePage({ folder }: { folder?: string }) {
     design: 'tracked/wandering-globe',
     seed: '',
     radius: '',
-    width: '1024',
+    width: '',
     random: '',
     peninsula: true,
   });
@@ -181,11 +183,12 @@ export function GlobePage({ folder }: { folder?: string }) {
           </label>
           <label>
             Planet radius (km)
-            <input type="number" min={overview.limits.radius[0]} max={overview.limits.radius[1]} step={1} placeholder={`the design’s (Earth ${overview.defaults.radius})`} value={settings.radius} onInput={event => update({ radius: (event.currentTarget as HTMLInputElement).value })} />
+            <input type="number" min={overview.limits.radius[0]} max={overview.limits.radius[1]} step={1} placeholder={design?.radiusKm !== undefined ? `the design’s, ${design.radiusKm}` : `the design’s (Earth ${overview.defaults.radius})`} value={settings.radius} onInput={event => update({ radius: (event.currentTarget as HTMLInputElement).value })} />
           </label>
           <label>
             Grid width (cells)
             <select value={settings.width} onChange={event => update({ width: (event.currentTarget as HTMLSelectElement).value })}>
+              <option value="">the design’s{design?.width !== undefined ? `, ${design.width}` : ''}</option>
               {WIDTHS.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}

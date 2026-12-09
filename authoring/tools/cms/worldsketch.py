@@ -29,6 +29,7 @@ DESIGN_MAX_BYTES = 1 << 20
 RUNS_LISTED = 60
 # What a run may set, and the range the tool answers in seconds (a 1536-wide grid takes about four times as long as 1024).
 LIMITS = {"seed": (0, 2_147_483_647), "radius": (1000, 20000), "width": (256, 1536), "random": (0, 12)}
+# The tool's own values where a design leaves them out (Design.cs).
 DEFAULTS = {"radius": 6371, "width": 1024}
 PICTURES = ("design.png", "peninsula.png", "climate.png", "chaos.png", "relief.png")
 
@@ -89,10 +90,13 @@ class WorldSketchStore:
         row = {"source": source, "name": path.stem, "path": self.library.rel(path), "modified": path.stat().st_mtime}
         try:
             data = lenient_json(path.read_text(encoding="utf-8"))
-            row |= {"title": data.get("Name"), "seed": data.get("Seed", 1)}
         except (OSError, ValueError) as error:
-            row["error"] = str(error)
-        return row
+            return row | {"error": str(error)}
+        # Listed with its error rather than failing the listing, so the editor can still open it and put it right.
+        if not isinstance(data, dict):
+            return row | {"error": "The design is not a JSON object."}
+        return row | {"title": data.get("Name"), "seed": data.get("Seed", 1),
+                      "radiusKm": data.get("RadiusKm", DEFAULTS["radius"]), "width": data.get("Width", DEFAULTS["width"])}
 
     def designs(self):
         rows = []
@@ -119,9 +123,11 @@ class WorldSketchStore:
         if self.design_file("tracked", name).is_file():
             raise ConflictError(f"{name} is a tracked design's name; save the working copy under another.")
         try:
-            lenient_json(text)
+            data = lenient_json(text)
         except ValueError as error:
             raise BadRequestError(f"The design is not JSON: {error}") from error
+        if not isinstance(data, dict):
+            raise BadRequestError("A design is a JSON object, { … }.")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return self.design("working", name)
@@ -184,10 +190,14 @@ class WorldSketchStore:
         # A working design never takes a tracked one's name, so the name alone keeps their runs apart.
         parts = [design["name"], f"seed{seed}"]
         args = ["--design", str(self.library.repo / design["path"]), "--seed", str(seed)]
+        own = {"radius": design.get("radiusKm"), "width": design.get("width")}
         for key, flag, tag in (("radius", "--radius", "r"), ("width", "--width", "w"), ("random", "--random", "c")):
             value = options[key]
-            if value is not None and value != DEFAULTS.get(key):
-                args += [flag, str(value)]
+            if value is None:
+                continue
+            # Every value asked for goes to the tool; the folder names those that differ from the design's own.
+            args += [flag, str(value)]
+            if key not in own or value != own[key]:
                 parts.append(f"{tag}{value}")
         if not peninsula:
             args.append("--no-peninsula")

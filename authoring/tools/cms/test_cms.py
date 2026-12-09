@@ -4,6 +4,7 @@ import json
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -342,6 +343,53 @@ class ServerTests(unittest.TestCase):
             self.get("/api/worldsketch/runs/..%2F..%2Fcontent")
         self.assertEqual(raised.exception.code, 404)
         raised.exception.close()
+
+    def test_globe_sketch_keeps_a_design_that_is_not_an_object_listed_and_refuses_saving_one(self):
+        root = Path(self.temp.name)
+        write(root / "authoring/assets/worldsketch/designs/bare.json", "[]")
+        overview = json.loads(self.get("/api/worldsketch")[1])
+        self.assertEqual([(d["name"], d.get("error")) for d in overview["designs"]], [("bare", "The design is not a JSON object.")])
+        self.assertEqual(json.loads(self.get("/api/worldsketch/designs/working/bare")[1])["text"], "[]")
+        for text in ("[]", "null", "// a comment\n3"):
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                self.post("/api/worldsketch/designs/working/other", {"text": text})
+            self.assertEqual(raised.exception.code, 400, text)
+            raised.exception.close()
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            self.post("/api/worldsketch/runs", {"source": "working", "name": "bare"})
+        self.assertEqual(raised.exception.code, 400)
+        raised.exception.close()
+        fixed = self.post("/api/worldsketch/designs/working/bare", {"text": '{ "Name": "bare" }'})
+        self.assertEqual((fixed["seed"], fixed.get("error")), (1, None))
+
+    def test_globe_sketch_forwards_every_override_and_names_the_folder_by_changes_from_the_design(self):
+        root = Path(self.temp.name)
+        write(root / "authoring/assets/worldsketch/designs/small.json", '{ "Name": "small", "Seed": 4, "RadiusKm": 5200, "Width": 512 }')
+        calls = []
+
+        def run(argv, **_kwargs):
+            calls.append(argv)
+            out = Path(argv[argv.index("--out") + 1])
+            write(out / "run.json", {"Name": "small", "Seed": 4, "Files": []})
+            return unittest.mock.Mock(returncode=0, stdout="", stderr="")
+
+        def flags(argv):
+            return {flag: argv[argv.index(flag) + 1] for flag in ("--radius", "--width", "--random") if flag in argv}
+
+        with unittest.mock.patch("worldsketch.subprocess.run", run):
+            # The CMS's usual values, asked for on a design that has others: both reach the tool and name the folder.
+            asked = self.post("/api/worldsketch/runs", {"source": "working", "name": "small", "radius": 6371, "width": 1024})
+            self.assertEqual(flags(calls[-1]), {"--radius": "6371", "--width": "1024"})
+            self.assertEqual(asked["folder"], "small-seed4-r6371-w1024")
+            # The design's own values asked for: sent all the same, the folder the plain run's.
+            own = self.post("/api/worldsketch/runs", {"source": "working", "name": "small", "radius": 5200, "width": 512, "random": 0})
+            self.assertEqual(flags(calls[-1]), {"--radius": "5200", "--width": "512", "--random": "0"})
+            self.assertEqual(own["folder"], "small-seed4-c0")
+            plain = self.post("/api/worldsketch/runs", {"source": "working", "name": "small"})
+            self.assertEqual((flags(calls[-1]), plain["folder"]), ({}, "small-seed4"))
+        self.assertEqual(json.loads(self.get("/api/worldsketch")[1])["designs"][0] | {"modified": 0},
+                         {"source": "working", "name": "small", "path": "authoring/assets/worldsketch/designs/small.json", "modified": 0,
+                          "title": "small", "seed": 4, "radiusKm": 5200, "width": 512})
 
     def test_town_blocks_carry_their_kit_and_name_missing_pieces(self):
         game = Path(self.temp.name) / "content/game/towns"
