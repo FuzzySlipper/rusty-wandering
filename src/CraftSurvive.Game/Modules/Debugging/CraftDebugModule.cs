@@ -68,7 +68,7 @@ public sealed class CraftDebugModule : IDebugCommandModule
     {
         System.Numerics.Vector3 feet = player.WorldFeetPosition;
         return FormattableString.Invariant(
-            $"grid={Grid.Reference(feet.X, feet.Z, GridReference.ReadoutDigits) ?? "off-grid"} feet={feet.X:F2},{feet.Y:F2},{feet.Z:F2} arrival=[{(player.PendingArrival is null ? "" : "pending: ")}{lastArrival}] arrived=[{player.LastArrivalTiming}]");
+            $"grid={Grid.Reference(feet.X, feet.Z, GridReference.ReadoutDigits) ?? "off-grid"} feet={feet.X:F2},{feet.Y:F2},{feet.Z:F2} arrival=[{(player.PendingArrival is null ? "" : "pending: ")}{lastArrival}{(player.ArrivalWaiting is { Length: > 0 } waiting ? $"; waiting for {waiting}" : "")}] arrived=[{player.LastArrivalTiming}]");
     }
 
     [DebugCommand("craft.player.goto", Description = "Assisted (#11266): stands the live player on the ground at the middle of a grid reference's cell (5,2 or 5,2-192,325).")]

@@ -60,8 +60,8 @@ internal sealed class PlannedUnderground
     /// A tower's underway (#11260) and the placement that carries its passage on the tower's side (a tier no one admits, keyed
     /// apart from the tower's own), planned once, on first asking, and waited for: every system within its reach is built with
     /// it (<see cref="WithUnderways"/>), so no reader ever holds a target system without its port, whatever the order things are
-    /// asked in. Planning takes a few seconds, so the walking session starts every tower's at once in the background
-    /// (<see cref="PlanUnderwaysAhead"/>) and they are ready long before the player comes near.
+    /// asked in. Planning takes a few seconds, so the walking session plans every tower's in the background, one after another
+    /// (<see cref="PlanUnderwaysAhead"/>), and they are ready long before the player comes near.
     /// </summary>
     internal (TowerUnderway? Way, CavePlacement? Carrier) Underway(PlacedTower tower) =>
         underways.GetOrAdd(tower.Tower.Crown.Index, _ => new Lazy<(TowerUnderway?, CavePlacement?)>(() =>
@@ -81,18 +81,23 @@ internal sealed class PlannedUnderground
     /// Starts the deep drains' plan and every tower's underway planning in the background, once (the walking session, as a world
     /// starts): each takes a few seconds, and what asks for one first waits only for what is left of it.
     /// </summary>
+    /// <remarks>
+    /// The towers are planned one at a time, on a thread of their own (#11489). Each underway reads the ground all over its own
+    /// region tiles, and the region cache keeps only <see cref="MapRegions.CacheLimit"/> tiles: every tower at once asked for
+    /// far more than that, and evicted the tiles a far arrival was making ready as fast as they were built.
+    /// </remarks>
     internal void PlanUnderwaysAhead()
     {
         if (Interlocked.Exchange(ref underwaysAhead, 1) != 0) return;
         // The world's deep drains (#11290): a few seconds, which every system reads, and an underway that meets no system.
         _ = Task.Run(() => planner.Drains);
-        _ = Task.Run(() =>
+        _ = Task.Factory.StartNew(() =>
         {
             foreach (PlacedTower tower in Towers)
             {
-                _ = Task.Run(() => Underway(tower));
+                _ = Underway(tower);
             }
-        });
+        }, TaskCreationOptions.LongRunning);
     }
 
     private int underwaysAhead;
@@ -379,9 +384,18 @@ internal sealed class PlannedUnderground
                 double around = reach + PrepareMarginMetres + systemReach;
                 UndergroundSite[] near = [.. planner.SitesNear(x, z, around)];
                 ParallelOptions options = new() { MaxDegreeOfParallelism = PrepareWorkers };
-                UndergroundSite[] tiles = [.. near.Select(s => (s.TileX, s.TileZ)).Distinct().SelectMany(t => planner.Skeleton(t.TileX, t.TileZ).Sites)];
-                Parallel.ForEach(tiles, options, site => planner.Gate(site));
-                Parallel.ForEach(near, options, site => Build(site));
+                // A region tile at a time, its sites side by side (#11489): a site is gated and built on its own tile's ground and
+                // its neighbours', and the region cache keeps only a few tiles, so every tile's sites at once would evict each
+                // other's ground as fast as it was built.
+                foreach ((int TileX, int TileZ) tile in near.Select(s => (s.TileX, s.TileZ)).Distinct().OrderBy(t => t))
+                {
+                    Parallel.ForEach(planner.Skeleton(tile.TileX, tile.TileZ).Sites, options, site => planner.Gate(site));
+                }
+
+                foreach (IGrouping<(int, int), UndergroundSite> tile in near.GroupBy(s => (s.TileX, s.TileZ)).OrderBy(g => g.Key))
+                {
+                    Parallel.ForEach(tile, options, site => Build(site));
+                }
                 if (planner.Drains is DeepDrainPlan drains)
                 {
                     Parallel.ForEach(drains.CarvedNear(x - around, z - around, x + around, z + around).ToArray(), options, node => _ = DrainCarrier(drains, node));

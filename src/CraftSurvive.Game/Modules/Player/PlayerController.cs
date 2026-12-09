@@ -633,6 +633,9 @@ internal sealed class PlayerController : IDisposable
     /// <summary>Where an arrival waits for its ground to be made ready, or null (readouts).</summary>
     internal (double X, double Z)? PendingArrival => pendingArrival is { } pending ? (pending.X, pending.Z) : null;
 
+    /// <summary>What a pending arrival's ground still waits for (#11489); empty when none waits.</summary>
+    internal string ArrivalWaiting => pendingArrival is null ? "" : terrain.ArrivalWaiting;
+
     private (double X, double Z, Action Arrive)? pendingArrival;
 
     /// <summary>Makes a waiting arrival once its ground is ready: each walking update, and each update on the map.</summary>

@@ -545,6 +545,7 @@ internal sealed class TerrainWorld : IDisposable
         PlannedUnderground underground = recipe.Underground;
         bool planned = underground.PreparedNear(x, z, TerrainConstants.ArrivalReachMetres);
         if (!planned) underground.PrepareNear(x, z, TerrainConstants.ArrivalReachMetres);
+        ArrivalWaiting = !regions ? (!planned ? "region tiles, underground plan" : "region tiles") : !planned ? "underground plan" : "";
         if (!regions || !planned) return false;
         // Then, side by side, the bands of the chunk columns the residency's first plan there asks for and the rings warmed past
         // it (the ground of every column, which its content predicate reads), and the caves' tendrils.
@@ -556,8 +557,24 @@ internal sealed class TerrainWorld : IDisposable
         // And the chunks the caves' tendrils hold about the arrival, which the caves' shell there reads voxel by voxel.
         bool tendrils = caves.TendrilsKnownNear(chunkX, chunkZ, policy.RetainedRadius);
         if (!tendrils) caves.PrepareTendrilsNear(chunkX, chunkZ, policy.RetainedRadius);
-        return bands && tendrils && ArrivalContentKnown(chunkX, chunkZ);
+        ArrivalWaiting = !bands ? (!tendrils ? "column bands, cave tendrils" : "column bands") : !tendrils ? "cave tendrils" : "chunk content";
+        bool ready = bands && tendrils && ArrivalContentKnown(chunkX, chunkZ);
+        if (ready) ArrivalWaiting = "";
+        return ready;
     }
+
+    /// <summary>
+    /// What the last <see cref="ArrivalReady"/> that answered false still waited for (#11489), with the region tiles' build counts
+    /// where the tiles were among it: a far arrival that never comes shows here what it waits on. Empty once ready.
+    /// </summary>
+    internal string ArrivalWaiting
+    {
+        get => arrivalWaiting.Contains("region tiles", StringComparison.Ordinal) && recipe.Regions is MapRegions regions
+            ? $"{arrivalWaiting} ({regions.BuildCounts})" : arrivalWaiting;
+        private set => arrivalWaiting = value;
+    }
+
+    private string arrivalWaiting = "";
 
     /// <summary>
     /// Whether the content predicate knows every chunk the residency's first plan about an arrival asks of it (#11390): each

@@ -34,6 +34,7 @@ using Rusty.Engine;
 //   dotnet run --project authoring/tools/golden-seed -c Release -- farmland [--seed N] [--out EXPORT] [--picture FILE.ppm] [--around NAME [--close FILE.ppm] [--half METRES]]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- system-walk SYSTEM [--boxes 0,1]
 //   dotnet run --project authoring/tools/golden-seed -c Release -- resurgence-shafts [--every N] [--limit N] [--only SYSTEM,SYSTEM] [--out DIR]
+//   dotnet run --project authoring/tools/golden-seed -c Release -- arrival X Z [--from X,Z] [--limit SECONDS]
 //
 // export generates the world golden-seed.json names with the product's generator and the Engine's keyed draws (this is an
 // Engine tool host, so no game runs), and writes every layer to the export folder (default authoring/assets/golden-seed/):
@@ -67,6 +68,10 @@ using Rusty.Engine;
 // box's walker legs on its finished voxels, each shaft's fall against where the box below's legs start, each side mouth's reach
 // and the ways between them. resurgence-shafts does that for every resurgence box with a shaft and the box at its other end, and
 // writes resurgence-shafts.tsv into the export folder (see SystemWalk.cs).
+// arrival (#11489) makes ready what a far arrival at X,Z waits for, as the game's arrival check asks for it (region tiles,
+// the underground plan, column bands), printing each second what is still missing and the region tiles' builds and rebuilds;
+// --from keeps the departure point's tiles in use as a waiting player's would be. It then times the retained chunks' content
+// check. Rebuilds climbing means the arrival's tiles outnumber the region cache (MapRegions.CacheLimit).
 
 const int RasterRows = 256;
 // Region tiles kept built while exporting (#11126; about 30 MB each): the tiles are made a row at a time, each reaching into its
@@ -514,6 +519,74 @@ if (command == "column")
 
     Console.WriteLine($"geography {columnRecipe.Geography(columnX, columnZ)}");
     Console.WriteLine($"column {columnRecipe.ColumnAt((long)Math.Floor(columnX), (long)Math.Floor(columnZ))}");
+    return 0;
+}
+
+if (command == "arrival")
+{
+    // A far arrival's ground made ready offline (#11489), as TerrainWorld.ArrivalReady asks for it each update: the region tiles
+    // about the point, the underground plan there and the chunk columns' bands, polled once a second until all are ready, with
+    // the region tiles built (and built again) meanwhile. --from X Z keeps the tiles about a departure point in use too, as the
+    // resident world and the horizon there do while the arrival waits.
+    double arriveX = double.Parse(args[1], CultureInfo.InvariantCulture), arriveZ = double.Parse(args[2], CultureInfo.InvariantCulture);
+    double[] from = options.TryGetValue("from", out string? fromText) ? [.. fromText.Split(',').Select(v => double.Parse(v, CultureInfo.InvariantCulture))] : [];
+    int limitSeconds = int.Parse(options.GetValueOrDefault("limit", "1800"), CultureInfo.InvariantCulture);
+    JsonObject arrivalConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration arrivalConfiguration = new(arrivalConfig["seed"]!.GetValue<ulong>(), arrivalConfig["size"]!.GetValue<int>());
+    Stopwatch arrivalClock = Stopwatch.StartNew();
+    WorldMap arrivalMap = WorldMapGenerator.Generate(arrivalConfiguration);
+    TerrainRecipe arrivalRecipe = arrivalConfiguration.CreateRecipe(EngineTerrainDraws.Shared, arrivalMap);
+    MapRegions.PrepareArrival(arrivalMap);
+    MapRegions arrivalRegions = arrivalRecipe.Regions ?? throw new InvalidOperationException("not a continent");
+    Console.WriteLine(FormattableString.Invariant($"world made in {arrivalClock.Elapsed.TotalSeconds:F1} s; {arrivalRegions.Readout()}"));
+    const double ArrivalReach = TerrainConstants.ArrivalReachMetres;
+    // The residency's retained radius and its warm rings (TerrainResidencyPolicy.WarmRings, not built into this tool).
+    const int WarmRings = 2;
+    const int BandRings = TerrainConstants.RetainedChunkRadius + WarmRings;
+    long arriveChunkX = (long)Math.Floor(arriveX / TerrainConstants.ChunkEdgeLength), arriveChunkZ = (long)Math.Floor(arriveZ / TerrainConstants.ChunkEdgeLength);
+    arrivalClock.Restart();
+    string readyAt = "";
+    while (arrivalClock.Elapsed.TotalSeconds < limitSeconds)
+    {
+        if (from.Length == 2) foreach ((int X, int Z) tile in MapRegions.TilesNear(from[0], from[1], MapRegions.PrefetchRadius)) _ = arrivalRegions.Tile(tile);
+        bool regionsReady = arrivalRegions.ReadyNear(arriveX, arriveZ, ArrivalReach);
+        if (!regionsReady) arrivalRegions.Prefetch(arriveX, arriveZ, MapRegions.PrefetchRadius);
+        bool plannedReady = arrivalRecipe.Underground.PreparedNear(arriveX, arriveZ, ArrivalReach);
+        if (!plannedReady) arrivalRecipe.Underground.PrepareNear(arriveX, arriveZ, ArrivalReach);
+        bool bandsReady = regionsReady && plannedReady && arrivalRecipe.BandsKnownNear(arriveChunkX, arriveChunkZ, BandRings);
+        if (regionsReady && plannedReady && !bandsReady) arrivalRecipe.PrepareBandsNear(arriveChunkX, arriveChunkZ, BandRings);
+        string state = $"regions={regionsReady} planned={plannedReady} bands={bandsReady}";
+        if (state != readyAt || (int)arrivalClock.Elapsed.TotalSeconds % 30 == 0)
+            Console.WriteLine(FormattableString.Invariant($"{arrivalClock.Elapsed.TotalSeconds,7:F1} s {state} {arrivalRegions.Readout()}"));
+        readyAt = state;
+        if (bandsReady) break;
+        Thread.Sleep(1000);
+    }
+
+    Console.WriteLine(FormattableString.Invariant($"{(readyAt.EndsWith("bands=True", StringComparison.Ordinal) ? "ready" : "NOT ready")} after {arrivalClock.Elapsed.TotalSeconds:F1} s"));
+    // Then the content predicate over the chunks the residency's first plan there asks for (TerrainWorld.ArrivalContentKnown),
+    // which the update works out a budget's worth at a time while the arrival waits: timed whole here.
+    arrivalClock.Restart();
+    int builtBefore = arrivalRegions.Built, chunksRead = 0, withContent = 0;
+    long lowest = (long)Math.Floor(arrivalRecipe.MinimumMaterialY / (double)TerrainConstants.ChunkEdgeLength);
+    long highest = (long)Math.Floor(arrivalRecipe.MaximumMaterialY / (double)TerrainConstants.ChunkEdgeLength);
+    (long arrivalLow, long arrivalHigh) = arrivalRecipe.ChunkColumnBand(arriveChunkX, arriveChunkZ);
+    const int RetainedRadius = TerrainConstants.RetainedChunkRadius;
+    for (long cx = arriveChunkX - RetainedRadius; cx <= arriveChunkX + RetainedRadius; cx++)
+    for (long cz = arriveChunkZ - RetainedRadius; cz <= arriveChunkZ + RetainedRadius; cz++)
+    {
+        (long bandLow, long bandHigh) = arrivalRecipe.ChunkColumnBand(cx, cz);
+        long lower = Math.Max(lowest, Math.Min(bandLow, arrivalLow - TerrainConstants.PlayerStoreyChunks - 1));
+        long upper = Math.Min(highest, Math.Max(bandHigh, arrivalHigh + TerrainConstants.PlayerStoreyChunks + 1));
+        for (long cy = lower; cy <= upper; cy++)
+        {
+            chunksRead++;
+            if (arrivalRecipe.ChunkHasContent(new TerrainChunkAddress(cx, cy, cz))) withContent++;
+        }
+    }
+
+    Console.WriteLine(FormattableString.Invariant($"content of {chunksRead} chunks ({withContent} with content) in {arrivalClock.Elapsed.TotalSeconds:F1} s, {arrivalRegions.Built - builtBefore} region tiles built meanwhile; {arrivalRegions.Readout()}"));
+    Console.WriteLine($"tiles built more than once: {string.Join(", ", arrivalRegions.Rebuilt().Select(r => $"({r.Tile.X},{r.Tile.Z})x{r.Builds}"))}");
     return 0;
 }
 

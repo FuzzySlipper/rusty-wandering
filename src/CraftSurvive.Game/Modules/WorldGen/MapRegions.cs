@@ -30,9 +30,12 @@ internal sealed class MapRegions
     private const int TileSegments = (int)(TileExtent / MapGrid.TargetSpacing);
     /// <summary>
     /// Tiles kept built (about 30 MB each): the map's region window and the walker need up to four,
-    /// the route ahead a few more, so prefetching never evicts a tile still in use.
+    /// the route ahead a few more, so prefetching never evicts a tile still in use. A far arrival's underground plan reads the
+    /// ground over a dozen or more tiles about it, gating and building its systems while the departure's tiles stay in use; at 8
+    /// they evicted each other as fast as they were built and a 355 km teleport never arrived (#11489), at 16 it arrives in
+    /// about 80 s.
     /// </summary>
-    internal const int CacheLimit = 8;
+    internal const int CacheLimit = 16;
 
     /// <summary>
     /// How many tiles are kept built: <see cref="CacheLimit"/> unless a tool raises it (#11126: the golden-seed exporter walks the
@@ -54,6 +57,8 @@ internal sealed class MapRegions
     private readonly ConcurrentDictionary<(int X, int Z), Lazy<RegionTile>> tiles = new();
     private readonly ConcurrentDictionary<(int X, int Z), byte> requested = new();
     private int built, synchronousBuilds;
+    /// <summary>How often each tile has been built (#11489): a tile built again was evicted while still wanted.</summary>
+    private readonly Dictionary<(int X, int Z), int> buildsOf = [];
     private string synchronousTiles = "";
     /// <summary>Set on a thread building tiles ahead of need, so a build anywhere else counts as one a consumer waited on.</summary>
     [ThreadStatic] private static bool background;
@@ -200,6 +205,7 @@ internal sealed class MapRegions
         lock (statsLock)
         {
             built++;
+            buildsOf[key] = buildsOf.GetValueOrDefault(key) + 1;
             if (!background)
             {
                 synchronousBuilds++;
@@ -216,7 +222,19 @@ internal sealed class MapRegions
     {
         lock (statsLock)
             return FormattableString.Invariant(
-                $"regions built={built} synchronous={synchronousBuilds}[{synchronousTiles.TrimEnd()}] cached={tiles.Count(pair => pair.Value.IsValueCreated)} pending={Pending} lastBuildMs={lastBuildMilliseconds:F0} slowestBuildMs={slowestBuildMilliseconds:F0} drainage={(drainage.IsValueCreated ? "ready" : "pending")}");
+                $"regions built={built} rebuilt={buildsOf.Values.Sum(n => n - 1)} synchronous={synchronousBuilds}[{synchronousTiles.TrimEnd()}] cached={tiles.Count(pair => pair.Value.IsValueCreated)} pending={Pending} lastBuildMs={lastBuildMilliseconds:F0} slowestBuildMs={slowestBuildMilliseconds:F0} drainage={(drainage.IsValueCreated ? "ready" : "pending")}");
+    }
+
+    /// <summary>Each tile built more than once and how often (#11489), most rebuilt first.</summary>
+    internal IReadOnlyList<((int X, int Z) Tile, int Builds)> Rebuilt()
+    {
+        lock (statsLock) return [.. buildsOf.Where(pair => pair.Value > 1).OrderByDescending(pair => pair.Value).Select(pair => (pair.Key, pair.Value))];
+    }
+
+    /// <summary>The builds so far, and how many of them were of a tile built before (#11489): rebuilds climbing means the kept tiles are too few for what reads them.</summary>
+    internal string BuildCounts
+    {
+        get { lock (statsLock) return FormattableString.Invariant($"regions built={built} rebuilt={buildsOf.Values.Sum(n => n - 1)}"); }
     }
 
     /// <summary>Tiles a consumer had to build on its own thread because no prefetch had built them yet.</summary>
