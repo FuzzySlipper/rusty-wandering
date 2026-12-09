@@ -99,6 +99,12 @@ internal sealed class WaterSurfaces : IDisposable
 
     internal string SetVisual(string mode) => (visual ??= new(engine, frame, waveBounds)).SetMode(mode);
 
+    /// <summary>
+    /// The far field's water material (#11496): the near water's own look in its far variant, handed the same sea state and
+    /// bounds every update, so the far water meets the near water as one.
+    /// </summary>
+    internal Material FarMaterial => (visual ??= new(engine, frame, waveBounds)).FarMaterial;
+
     /// <summary>Draws narrow streams as ribbons, or by the lattice alone (#10191); every tile is built again.</summary>
     internal string SetRibbons(bool on)
     {

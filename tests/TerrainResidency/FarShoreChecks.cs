@@ -1,6 +1,5 @@
-using System.Globalization;
-using System.Text.RegularExpressions;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Water;
 
 namespace CraftSurvive.Game.Tests;
 
@@ -24,8 +23,8 @@ internal static class FarShoreChecks
         foreach (FarLayerSet set in Enum.GetValues<FarLayerSet>())
         {
             string[] layers = FarGroundBlend.Layers(set);
-            Check.That(layers[FarGroundBlend.WaterLayer] == FarShore.WaterMap && layers[FarGroundBlend.IceLayer] == FarShore.IceMap,
-                $"the {set} set carries water and ice as its fifth and sixth layers");
+            Check.That(layers.Length == FarGroundBlend.IceLayer + 1 && layers[FarGroundBlend.IceLayer] == FarShore.IceMap,
+                $"the {set} set carries ice as its fifth and last layer (liquid water is the water channel's, #11496)");
         }
 
         double worstNew = 0, worstOld = 0;
@@ -82,7 +81,7 @@ internal static class FarShoreChecks
         Check.That(FarShore.At((dx, dz) => dx == 0 && dz == 0 ? ice : dry, Cell) is { Water: > 0.5f, Ice: true }, "a frozen shore vertex weighs ice");
         Check.That(FarShore.At((dx, dz) => dx == 0 && dz == 0 ? dry : ice, Cell) is { Water: < 0.5f, Ice: true }, "a bank vertex beside ice weighs ice");
 
-        NearFadesIntoFar();
+        WaterChannel();
 
         // A traced river (#11387) draws below its ground: its line weighs over half, so its water runs on along the line, and the
         // banks a cell away none.
@@ -93,43 +92,65 @@ internal static class FarShoreChecks
     }
 
     /// <summary>
-    /// The near water fades into the far water's look over its last band (#11467): the shader's far colour is the far water's
-    /// (<see cref="FarShore.WaterSrgb"/>, in linear light), as the generator writes its map, and its roughness the ground's.
+    /// The far water channel (#11496): a wet vertex keeps its level, a dry one beside liquid water takes it but never over its
+    /// own ground, and none is given inside the near water's square or to ice. Over straight shores at every angle and bank
+    /// slope, every lattice edge the true shore crosses has a level at both ends (so the Engine draws that cell), and where
+    /// the water less the ground crosses nought along it (the Engine's per-pixel cut) is the true line.
     /// </summary>
-    private static void NearFadesIntoFar()
+    private static void WaterChannel()
     {
-        string? root = AppContext.BaseDirectory;
-        while (root is not null && !File.Exists(Path.Combine(root, ShaderPath))) root = Path.GetDirectoryName(root);
-        Check.That(root is not null, "the water shader is found");
-        if (root is null) return;
-        string wgsl = File.ReadAllText(Path.Combine(root, ShaderPath));
-        string generator = File.ReadAllText(Path.Combine(root, GeneratorPath));
-        string ground = File.ReadAllText(Path.Combine(root, GroundMaterialsPath));
-        static double[] Numbers(string text) =>
-            [.. text.Split(',').Select(v => v.Trim()).Select(v => v.StartsWith("0x", StringComparison.Ordinal)
-                ? int.Parse(v[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture) : double.Parse(v, CultureInfo.InvariantCulture))];
-        static double Linear(byte srgb) => srgb / 255d <= 0.04045 ? srgb / 255d / 12.92 : Math.Pow(((srgb / 255d) + 0.055) / 1.055, 2.4);
+        const double level = 10, top = 10;
+        Check.That(FarWater.Level(true, top, false, 7, double.NegativeInfinity) == top, "a wet vertex's water stands at its own level");
+        Check.That(FarWater.Level(false, double.NegativeInfinity, false, 12, level) == level, "a dry bank over the water takes its neighbour's level");
+        Check.That(FarWater.Level(false, double.NegativeInfinity, false, 9.5, level) < 9.5,
+            "a dry lip lower than the water takes no sheet over its own ground");
+        Check.That(FarWater.Level(false, double.NegativeInfinity, true, 12, level) is null, "the near water's square and ice take no level");
+        Check.That(FarWater.Level(false, double.NegativeInfinity, false, 12, double.NegativeInfinity) is null, "land with no liquid water beside it takes none");
+        Check.That(FarWater.Data(1, -2, new WaveExposure(100_000, 1, 1)) == new System.Numerics.Vector4(1, -2, 100, 1),
+            "the far shader reads the current, the fetch in kilometres and the swell");
 
-        Match colour = Regex.Match(wgsl, @"const FAR_WATER_COLOR: vec3<f32> = vec3<f32>\(([^)]*)\);");
-        Match roughness = Regex.Match(wgsl, @"const FAR_WATER_ROUGHNESS: f32 = ([0-9.]+);");
-        Match written = Regex.Match(generator, @"WATER_SRGB = \(([^)]*)\)");
-        Match groundRoughness = Regex.Match(ground, @"const float Roughness = ([0-9.]+)f;");
-        (byte r, byte g, byte b) = FarShore.WaterSrgb;
-        double[] linear = [Linear(r), Linear(g), Linear(b)];
-        Check.That(colour.Success && Numbers(colour.Groups[1].Value).Zip(linear).All(pair => Math.Abs(pair.First - pair.Second) < ColourTolerance),
-            $"the near water fades into the far water's colour (shader {colour.Groups[1].Value}, far water {string.Join(", ", linear.Select(v => v.ToString("F4", CultureInfo.InvariantCulture)))})");
-        Check.That(written.Success && Numbers(written.Groups[1].Value).SequenceEqual([r, g, b]),
-            $"the far water's map is written in FarShore.WaterSrgb ({written.Groups[1].Value})");
-        Check.That(roughness.Success && groundRoughness.Success && roughness.Groups[1].Value == groundRoughness.Groups[1].Value,
-            $"the near water fades to the ground's roughness ({roughness.Groups[1].Value} against {groundRoughness.Groups[1].Value})");
+        double worst = 0;
+        int uncovered = 0, crossings = 0;
+        foreach (double slope in (double[])[0.02, 0.05, 0.12, 0.3, 0.8])
+        for (int degrees = 0; degrees < 180; degrees += 7)
+        for (double offset = 0.13; offset < Cell; offset += 2.9)
+        {
+            double angle = degrees * Math.PI / 180, nx = Math.Cos(angle), nz = Math.Sin(angle);
+            double centre = (Side / 2 * Cell) + offset;
+            double Ground(int i, int j) => slope * ((nx * i * Cell) + (nz * j * Cell) - centre);
+            double?[,] levels = new double?[Side, Side];
+            for (int j = 1; j < Side - 1; j++)
+            for (int i = 1; i < Side - 1; i++)
+            {
+                double best = double.NegativeInfinity;
+                for (int dz = -1; dz <= 1; dz++)
+                for (int dx = -1; dx <= 1; dx++)
+                    if ((dx != 0 || dz != 0) && Ground(i + dx, j + dz) < 0) best = Math.Max(best, 0);
+                levels[i, j] = FarWater.Level(Ground(i, j) < 0, 0, false, Ground(i, j), best);
+            }
+
+            for (int j = 1; j < Side - 2; j++)
+            for (int i = 1; i < Side - 2; i++)
+            foreach ((int di, int dj) in (ReadOnlySpan<(int, int)>)[(1, 0), (0, 1), (1, 1)])
+            {
+                double a = Ground(i, j), b = Ground(i + di, j + dj);
+                if (a * b >= 0) continue;
+                crossings++;
+                if (levels[i, j] is not double la || levels[i + di, j + dj] is not double lb) { uncovered++; continue; }
+                double da = la - a, db = lb - b;
+                if (da * db >= 0) { uncovered++; continue; }
+                double t = da / (da - db);
+                worst = Math.Max(worst, Away(i + (t * di), j + (t * dj), nx, nz, centre));
+            }
+        }
+
+        Console.WriteLine(FormattableString.Invariant($"far water: {crossings} shore crossings, {uncovered} undrawn, cut off the true line by at most {worst:F3} m"));
+        Check.That(crossings > 0 && uncovered == 0, $"every edge the shore crosses draws water at both ends ({uncovered} of {crossings} do not)");
+        Check.That(worst <= ChannelTolerance, $"the water channel's cut is the true shore (worst {worst:F3} m)");
     }
 
-    private const string ShaderPath = "content/game/shaders/water-flow.wgsl";
-    private const string GeneratorPath = "authoring/tools/generators/make-far-water.py";
-    private const string GroundMaterialsPath = "src/CraftSurvive.Game/Modules/Terrain/TerrainGroundMaterials.cs";
-
-    /// <summary>How near the shader's linear colour must be to the far water's: its four decimals.</summary>
-    private const double ColourTolerance = 1e-4;
+    /// <summary>How far the channel's cut may stray from the true shore (metres): on a straight bank it is exact but for rounding.</summary>
+    private const double ChannelTolerance = 0.01;
 
     /// <summary>
     /// The farthest, over every lattice edge and both diagonals, that the point where the interpolated share crosses a half

@@ -9,7 +9,7 @@ namespace CraftSurvive.Game.Modules.Water;
 /// <summary>
 /// The ice's look (#11276): one family for every ice the world holds - a frozen lake's or river's surface, a frozen cave
 /// pool's and the glaze on an ice cave's formations - through <c>shaders/ice.wgsl</c>. The far field's frozen water is a
-/// layer of its ground, in the matte ice's colour (FarShore, #11455; authoring/tools/generators/make-far-water.py).
+/// layer of its ground, in the matte ice's colour (FarShore, #11455; authoring/tools/generators/make-far-ice.py).
 /// <para>
 /// Ice is clear and glossy and has depth. A sheet of ice is drawn as an Engine water surface held still (no ripples, no
 /// foam), so it reflects the scene and shows its bed through it, darkening with depth, and the shader adds what is frozen

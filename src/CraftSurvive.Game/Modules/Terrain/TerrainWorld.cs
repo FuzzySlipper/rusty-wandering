@@ -459,7 +459,7 @@ internal sealed class TerrainWorld : IDisposable
             overlayStore.Restore();
             streamer.Synchronize(session, FixedResidencyCenter);
             presentation.Project(session);
-            farField = new FarField(engine, content, recipe, () => Session, Water) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres };
+            farField = new FarField(engine, content, recipe, () => Session, Water, waterSurfaces.FarMaterial) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres };
             vegetationTiles = new VegetationTiles(engine, recipe, session, () => overlayStore.Overlay, lastCentre);
             vegetationTiles.Grow(presentation.ScatterKinds, (float)groundCoverMetres);
             treeTiles = new TreeTiles(engine, recipe, session, trees, MaterialAt, IsEdited, lastCentre);

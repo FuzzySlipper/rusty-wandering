@@ -119,14 +119,17 @@ internal enum FarLayerSet
 /// </summary>
 internal static class FarGroundBlend
 {
-    internal static readonly string[] LushLayers = ["sage-ground", "ochre-rock", "dune-sand", "frost-stone", FarShore.WaterMap, FarShore.IceMap];
-    internal static readonly string[] DryLayers = ["sage-ground", "ochre-rock", "dune-sand", "dry-meadow", FarShore.WaterMap, FarShore.IceMap];
-    internal static readonly string[] TownLayers = ["sage-ground", "ochre-rock", "dune-sand", "trodden-earth", FarShore.WaterMap, FarShore.IceMap];
+    internal static readonly string[] LushLayers = ["sage-ground", "ochre-rock", "dune-sand", "frost-stone", FarShore.IceMap];
+    internal static readonly string[] DryLayers = ["sage-ground", "ochre-rock", "dune-sand", "dry-meadow", FarShore.IceMap];
+    internal static readonly string[] TownLayers = ["sage-ground", "ochre-rock", "dune-sand", "trodden-earth", FarShore.IceMap];
 
-    /// <summary>Every set's water and ice layers (#11455), after its four ground layers: <see cref="FarShore"/> weighs them.</summary>
-    internal const int WaterLayer = 4, IceLayer = 5;
+    /// <summary>
+    /// Every set's ice layer (#11455), after its four ground layers: <see cref="FarShore"/> weighs it. Liquid water is the
+    /// heightfield's water channel since #11496, over a bed of sand.
+    /// </summary>
+    internal const int IceLayer = 4;
 
-    /// <summary>A set's layers, in channel order: its four ground layers, then water and ice.</summary>
+    /// <summary>A set's layers, in channel order: its four ground layers, then ice.</summary>
     internal static string[] Layers(FarLayerSet set) => set switch
     {
         FarLayerSet.Dry => DryLayers,
@@ -189,24 +192,18 @@ internal static class FarGroundBlend
 }
 
 /// <summary>
-/// Where the far field's water meets its banks (#11455). The heightfield gives each triangle one material, the one most
-/// of its corners have, so water drawn as its own material followed whole eight-metre triangles and its shore zigzagged a
-/// cell wide. Water and ice are instead the last two layers of every ground set (<see cref="FarGroundBlend.WaterLayer"/>),
-/// and a vertex weighs them by how far it lies from the waterline (<see cref="At"/>). The shares cross a half where those
+/// Where the far field's ice meets its banks (#11455; liquid water is the heightfield's water channel since #11496, cut at
+/// the bank per pixel by the Engine). The heightfield gives each triangle one material, the one most of its corners have,
+/// so ice drawn as its own material followed whole eight-metre triangles and its shore zigzagged a cell wide. Ice is
+/// instead the last layer of every ground set (<see cref="FarGroundBlend.IceLayer"/>), and a vertex weighs it by how far it
+/// lies from the waterline (<see cref="At"/>). The shares cross a half where those
 /// distances, interpolated across a triangle as the ground between its corners is, cross nought, so the waterline is drawn
 /// per pixel where the bank's slope crosses the water: a straight shore is a straight line at any angle. Pure, for the workers.
 /// </summary>
 internal static class FarShore
 {
-    /// <summary>The far water's and far ice's flat maps in the walking ground's set (authoring/tools/generators/make-far-water.py).</summary>
-    internal const string WaterMap = "far-water", IceMap = "far-ice";
-
-    /// <summary>
-    /// The far water's colour, in sRGB bytes as its map holds it (make-far-water.py writes the map from the same three).
-    /// The near water fades into it over its last band (<c>FAR_WATER_COLOR</c> in <c>content/game/shaders/water-flow.wgsl</c>,
-    /// #11467), so the two meet as one water; TerrainResidency holds the generator's and the shader's copies equal to it.
-    /// </summary>
-    internal static readonly (byte R, byte G, byte B) WaterSrgb = (0x3B, 0x66, 0x83);
+    /// <summary>The far ice's flat map in the walking ground's set (authoring/tools/generators/make-far-ice.py).</summary>
+    internal const string IceMap = "far-ice";
 
     /// <summary>
     /// How far from the waterline, in cells either way, a shore vertex's water share goes from a half to all or none: about
@@ -290,3 +287,35 @@ internal static class FarShore
     }
 }
 
+/// <summary>
+/// The far field's liquid water on the heightfield's water channel (#11496, rusty-engine #11478): a vertex's water level
+/// and the data its far shader reads. The Engine draws a cell's water where all four corners have a level and cuts it per
+/// pixel where the drawn ground rises through it, so the level is carried one vertex over the bank, as the near water's
+/// is (#10178). Pure, for the workers.
+/// </summary>
+internal static class FarWater
+{
+    /// <summary>
+    /// A wet vertex's water level is its own. A dry one beside liquid water takes the highest neighbour's level where its
+    /// ground stands at or over it, so the cut, where the water less the ground crosses nought between the two, is where the
+    /// bank crosses the water; where a dry lip or bed lies lower than the water, it goes the near water's
+    /// <see cref="Water.WaterWaveSettings.ShoreSink"/> under its own ground, so no sheet hangs over it (#10178). None where
+    /// <paramref name="barred"/> (inside the near water's square, which draws its own, or ice, a ground layer) or no
+    /// liquid water is beside it.
+    /// </summary>
+    internal static double? Level(bool liquid, double top, bool barred, double ground, double neighbourTop)
+    {
+        if (liquid) return top;
+        if (barred || double.IsNegativeInfinity(neighbourTop) || double.IsNaN(neighbourTop)) return null;
+        return ground >= neighbourTop ? neighbourTop : ground - Water.WaterWaveSettings.ShoreSink;
+    }
+
+    /// <summary>
+    /// A wet vertex's data for the far shader (water-flow.wgsl FAR, as Surface.product_data): its current (metres a
+    /// second, x and z) and its waves' fetch in kilometres and sea swell share, as the near mesh carries them.
+    /// </summary>
+    internal static Vector4 Data(double currentX, double currentZ, Water.WaveExposure exposure) =>
+        new((float)currentX, (float)currentZ, (float)(exposure.FetchMetres / MetresPerKilometre), (float)exposure.Swell);
+
+    private const double MetresPerKilometre = 1000;
+}

@@ -10,6 +10,8 @@ namespace CraftSurvive.Game.Modules.Water;
 /// variants of the same shader to compare - flat flowing water, the current as colour, and the Engine's
 /// water alone. Each update hands the shader the sea state (<see cref="Follow"/>): its wind and the
 /// trains' phases, which the product's clock drives, so what rides the water reads the same surface.
+/// <see cref="FarMaterial"/> is the far field's water (#11496): the same shader's FAR variant with the same water
+/// values and parameters, so the two meet as one water at the near water's bounds.
 /// </summary>
 internal sealed class WaterVisualMaterial : IDisposable
 {
@@ -33,9 +35,12 @@ internal sealed class WaterVisualMaterial : IDisposable
     /// <summary>The comparison modes, each a keyword variant of the one shader (none for the waves).</summary>
     private static readonly (string Name, string Keyword)[] Modes = [("waves", ""), ("flow", "FLAT"), ("velocity", "VELOCITY"), ("baseline", "BASELINE")];
 
+    /// <summary>The far field's variant: no displacement, the waves' slope per pixel (water-flow.wgsl).</summary>
+    private const string FarKeyword = "FAR";
+
     private readonly IEngineContext engine;
     private readonly WorldFrame frame;
-    private readonly RenderResource foam, ripples, flatNormal;
+    private readonly RenderResource foam, ripples, flatNormal, farShader;
     private RenderResource shader;
     private int mode;
     private Vector4 waveBounds, wind, phasesLow, phasesHigh;
@@ -49,10 +54,15 @@ internal sealed class WaterVisualMaterial : IDisposable
         ripples = TerrainAtlasCatalog.OpenTexture(engine, TerrainAtlasCatalog.WaterRipplesContentPath);
         flatNormal = TerrainAtlasCatalog.OpenTexture(engine, TerrainAtlasCatalog.WaterFlatNormalContentPath);
         shader = Open(mode);
+        farShader = engine.Graphics.OpenResource(new RenderResourceRequest(ShaderPath) { ShaderKeywords = FarKeyword }).Handle;
         Material = engine.Graphics.CreateMaterial(Request());
+        FarMaterial = engine.Graphics.CreateMaterial(FarRequest());
     }
 
     internal Material Material { get; }
+
+    /// <summary>The far field's water channel's material (#11496): it does not change with the comparison mode.</summary>
+    internal Material FarMaterial { get; }
     internal string Mode => Modes[mode].Name;
 
     /// <summary>Whether the drawn water waves: the comparisons without waves leave it at rest.</summary>
@@ -113,12 +123,28 @@ internal sealed class WaterVisualMaterial : IDisposable
         Shader = new MaterialShader(shader, wind, phasesLow, phasesHigh, waveBounds) { DisplacementBound = Displaces ? WaveDisplacementBound : 0f },
     };
 
-    private void Refresh() => engine.Graphics.UpdateMaterial(new MaterialUpdateRequest(Material, Request()));
+    /// <summary>The far water: the waves' look, its own shader variant, never displaced.</summary>
+    private MaterialRequest FarRequest() => new(White with { A = ShallowOpacity }, default(RenderResourceReference), FlowRoughness, White, Vector3.Zero, 0, false)
+    {
+        AlphaMode = MaterialAlphaMode.Blend,
+        NormalMap = flatNormal,
+        NormalScale = ShaderRipplesOnly,
+        Water = TerrainAtlasCatalog.WaterLook(foam, ripples) with { ShorelineWidth = FlowShorelineWidth, FoamThreshold = FlowFoamThreshold },
+        Shader = new MaterialShader(farShader, wind, phasesLow, phasesHigh, waveBounds),
+    };
+
+    private void Refresh()
+    {
+        engine.Graphics.UpdateMaterial(new MaterialUpdateRequest(Material, Request()));
+        engine.Graphics.UpdateMaterial(new MaterialUpdateRequest(FarMaterial, FarRequest()));
+    }
 
     public void Dispose()
     {
         Material.Dispose();
+        FarMaterial.Dispose();
         shader.Dispose();
+        farShader.Dispose();
         flatNormal.Dispose();
         ripples.Dispose();
         foam.Dispose();

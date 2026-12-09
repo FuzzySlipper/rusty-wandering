@@ -12,9 +12,10 @@ namespace CraftSurvive.Game.Modules.Terrain;
 /// The land beyond the drawn chunks (#9548), as an Engine heightfield (#9850, rusty-engine #9842): the
 /// generated height every eight metres, sunk under the near ground about the player, made of what the far
 /// rules say (<see cref="FarGround"/>), drawn as one ring of grid tiles in the scene out to the view
-/// distance, with the walking ground's four terrain layers blended by per-vertex weights, water and ice as two more
-/// layers weighed by the water's depth so its shore is drawn where the bank crosses it (<see cref="FarShore"/>, #11455),
-/// and steep rock as the cliff material, which lays the rock's map by each facet's own
+/// distance, with the walking ground's four terrain layers blended by per-vertex weights, ice as one more layer weighed
+/// by its depth so its shore is drawn where the bank crosses it (<see cref="FarShore"/>, #11455), liquid water on the
+/// heightfield's water channel over a bed of sand, cut at the bank per pixel and moving as the near water does
+/// (<see cref="FarWater"/>, #11496), and steep rock as the cliff material, which lays the rock's map by each facet's own
 /// plane (#11246). It has no collision and nothing lives on it. It stands in the walking session
 /// at the world's origin, so a rebase moves nothing, and its tiles are sampled on the streamer's workers.
 /// </summary>
@@ -34,7 +35,7 @@ internal sealed class FarField : IDisposable
 
     /// <summary>Cells along a tile's side: one far chunk column.</summary>
     private const uint TileCells = (uint)TerrainConstants.ChunkEdgeLength;
-    /// <summary>The materials' indices. Water and ice were their own materials (1 and 2) until #11455: now layers of every ground set.</summary>
+    /// <summary>The materials' indices. Water and ice were their own materials (1 and 2) until #11455: now the water channel and an ice layer.</summary>
     private const uint GroundIndex = 0, DryGroundIndex = 3, CliffIndex = 4;
 
     /// <summary>A canyon's far walls (#11288): each bedded rock's cliff material, banded by its beds.</summary>
@@ -62,7 +63,7 @@ internal sealed class FarField : IDisposable
     private readonly Func<SpatialSession> walking;
     private readonly Sampler sampler;
     private readonly TerrainGroundMaterials ground;
-    private readonly Material cliff, sandstoneCliff, limestoneCliff;
+    private readonly Material cliff, sandstoneCliff, limestoneCliff, water;
     private readonly RenderResource cliffShader;
     private readonly List<RenderResource> palettes = [];
     private Heightfield? heightfield;
@@ -74,8 +75,11 @@ internal sealed class FarField : IDisposable
 
     /// <param name="walking">The walking session: the heightfield stands at the world's origin in its frame.</param>
     /// <param name="waters">The water owner: where its stage has frozen water or left a bed dry (#9878), the far field shows it.</param>
-    internal FarField(IEngineContext engine, ProductContent content, TerrainRecipe recipe, Func<SpatialSession> walking, Water.WaterModel waters)
+    /// <param name="water">The water channel's material (#11496): the near water's far variant (Water.WaterSurfaces.FarMaterial).</param>
+    internal FarField(IEngineContext engine, ProductContent content, TerrainRecipe recipe, Func<SpatialSession> walking, Water.WaterModel waters,
+        Material water)
     {
+        this.water = water ?? throw new ArgumentNullException(nameof(water));
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.walking = walking ?? throw new ArgumentNullException(nameof(walking));
         ArgumentNullException.ThrowIfNull(recipe);
@@ -205,7 +209,7 @@ internal sealed class FarField : IDisposable
                 new(SandstoneCliffIndex, sandstoneCliff), new(LimestoneCliffIndex, limestoneCliff),
             },
             RenderLayer.Scene, Vector3.Zero, 1f, HeightfieldFocus.At(worldX, worldZ))
-            with { Session = walking(), Anchor = new WorldOriginGlobalPosition(0, 0, 0, 0, 0, 0) });
+            with { Session = walking(), Anchor = new WorldOriginGlobalPosition(0, 0, 0, 0, 0, 0), Water = water });
         streamer = new HeightfieldStreamer(engine, heightfield, sampler, CommitsPerUpdate);
         focus = (worldX, worldZ);
         if (!visible)
@@ -261,9 +265,10 @@ internal sealed class FarField : IDisposable
 
     /// <summary>
     /// One tile's samples on a worker: the generated ground's top face at every vertex and one more each side, less
-    /// the sink, with water's surface over it where water stands; per vertex the far rules' materials about
-    /// it, each a terrain layer, weighed by nearness over the ground's transition reach as a voxel chunk's
-    /// layer weights are (so patches blend over the same width), or the water index where water stands.
+    /// the sink, raised to the ice where water is frozen; liquid water's level on the water channel, carried one vertex
+    /// over the bank (<see cref="FarWater"/>), and its current, fetch and swell for the far shader; per vertex the far
+    /// rules' materials about it, each a terrain layer, weighed by nearness over the ground's transition reach as a voxel
+    /// chunk's layer weights are (so patches blend over the same width), a liquid water's bed as sand, and ice by its depth.
     /// It reads only the recipe's height and geography (the map and region tiles, whose cache is
     /// concurrent; not the recipe's memo tables for trees, column bands, chunk content or crossings,
     /// which only the voxel chunk generator touches) and the published frame.
@@ -288,6 +293,7 @@ internal sealed class FarField : IDisposable
             double[] ground = new double[span * span];
             double[] waterTop = new double[span * span];
             bool[] frozen = new bool[span * span];
+            bool[] inNear = new bool[span * span];
             MapSample[] geography = new MapSample[span * span];
             int At(int i, int j) => ((j + border) * span) + i + border;
             for (int j = -border; j < side + border; j++)
@@ -305,8 +311,8 @@ internal sealed class FarField : IDisposable
                 geography[at] = recipe.Geography(x, z);
                 // Inside the near water's square the near surfaces draw the water (#9877): here only the bed.
                 // A flood (#9880) stands over its floodplain beyond the near square as well.
-                waterTop[at] = !double.IsNaN(now.SinkCentre.X) && Water.NearWaterSquare.CoversInside(now.SinkCentre, now.Outer, x, z)
-                    ? double.NegativeInfinity : Math.Max(FarGround.WaterTop(geography[at]), waters.FloodLevel(x, z));
+                inNear[at] = !double.IsNaN(now.SinkCentre.X) && Water.NearWaterSquare.CoversInside(now.SinkCentre, now.Outer, x, z);
+                waterTop[at] = inNear[at] ? double.NegativeInfinity : Math.Max(FarGround.WaterTop(geography[at]), waters.FloodLevel(x, z));
                 // The stage's ice and dry beds (#9878): a dry bed draws as ground, frozen water as ice.
                 if (waterTop[at] > ground[at])
                 {
@@ -323,6 +329,8 @@ internal sealed class FarField : IDisposable
 
             bool[] traced = new bool[span * span];
             TraceRivers(tile, now, border, span, ground, waterTop, frozen, traced);
+            bool Liquid(int at) => !double.IsNaN(ground[at]) && !frozen[at] && (traced[at] || waterTop[at] > ground[at]);
+            bool Ice(int at) => !double.IsNaN(ground[at]) && frozen[at] && (traced[at] || waterTop[at] > ground[at]);
             for (int j = -1; j <= side; j++)
             for (int i = -1; i <= side; i++)
             {
@@ -337,10 +345,36 @@ internal sealed class FarField : IDisposable
                 double sink = double.IsNaN(now.SinkCentre.X) ? 0
                     : FarGround.Sink(Math.Max(Math.Abs(x - now.SinkCentre.X), Math.Abs(z - now.SinkCentre.Z)), now.Inner, now.Outer,
                         Rise(ground, at, span));
-                samples.SetHeight(i, j, (float)((traced[at] ? waterTop[at] : Math.Max(ground[at], waterTop[at])) - sink));
+                // The real bed under liquid water (#11496): the water channel draws the water over it. Ice is the ground's
+                // own top, raised to the ice. A traced river's line (#11387) is a channel cut under its water.
+                double height = Ice(at) ? (traced[at] ? waterTop[at] : Math.Max(ground[at], waterTop[at]))
+                    : Liquid(at) && traced[at] ? waterTop[at] - TracedBedMetres : ground[at];
+                samples.SetHeight(i, j, (float)(height - sink));
+                if (FarWater.Level(Liquid(at), waterTop[at], inNear[at] || Ice(at), height, NeighbourTop(at)) is double level)
+                    samples.SetWaterHeight(i, j, (float)(level - sink));
+                // What the far shader's waves and ripples read (water-flow.wgsl FAR): a carried bank vertex has none, so the
+                // waves calm toward the shore across its cells.
+                if (i < 0 || j < 0 || i >= side || j >= side || !Liquid(at)) continue;
+                Water.WaterSample here = waters.Sample((long)Math.Floor(x), (long)Math.Floor(z), ground[at] - FarGround.GroundTopFace, geography[at]);
+                samples.SetWaterData(i, j, FarWater.Data(here.CurrentX, here.CurrentZ, waters.Exposure(here)));
             }
 
-            // Each land cell's natural ground within the transition reach of the tile and a cell beyond (null for none or water).
+            // The highest liquid water's level among a vertex's eight neighbours, or negative infinity.
+            double NeighbourTop(int at)
+            {
+                double best = double.NegativeInfinity;
+                for (int dz = -1; dz <= 1; dz++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int near = at + (dz * span) + dx;
+                    if ((dx != 0 || dz != 0) && Liquid(near)) best = Math.Max(best, waterTop[near]);
+                }
+
+                return best;
+            }
+
+            // Each cell's natural ground within the transition reach of the tile and a cell beyond: a liquid water's bed is sand,
+            // as the near ground's is (VegetationGround); null for none or ice.
             int margin = reach + 1, layerSpan = side + (2 * margin);
             BlockId?[] grounds = new BlockId?[layerSpan * layerSpan];
             uint?[] cliffs = new uint?[layerSpan * layerSpan];
@@ -363,7 +397,7 @@ internal sealed class FarField : IDisposable
                         : FarGround.Cliff(natural.Value, rise, tile.CellSize) ? CliffIndex : null;
                 }
 
-                grounds[cell] = natural;
+                grounds[cell] = Liquid(at) ? BlockId.Sand : natural;
             }
 
             for (int j = 0; j < side; j++)
@@ -376,12 +410,12 @@ internal sealed class FarField : IDisposable
                 {
                     int near = At(vi + dx, vj + dz);
                     return double.IsNaN(ground[near]) ? null
-                        : new FarShore.Point(ground[near], waterTop[near], traced[near] || waterTop[near] > ground[near], traced[near], frozen[near]);
+                        : new FarShore.Point(ground[near], waterTop[near], Ice(near), traced[near], frozen[near]);
                 }
 
-                // Water and ice are layers of every set (#11455), weighed by the water's depth, so the shore is drawn where the
-                // bank crosses the water rather than along whole triangles; the ground's own layers take the rest.
-                (float water, bool ice) = FarShore.At(PointAt, tile.CellSize);
+                // Ice is a layer of every set (#11455), weighed by its depth, so its shore is drawn where the bank crosses it
+                // rather than along whole triangles; the ground's own layers take the rest. Liquid water is the water channel's.
+                (float water, _) = FarShore.At(PointAt, tile.CellSize);
 
                 // Three ground sets, dry meadow in the second and a town's trodden earth in the third (FarGroundBlend). A cliff
                 // (#11246) draws in the cliff material instead, which lays the rock's map by each facet's own plane, unless the
@@ -391,7 +425,7 @@ internal sealed class FarField : IDisposable
                 else if (set == FarLayerSet.Dry) samples.SetMaterial(i, j, DryGroundIndex);
                 else if (set == FarLayerSet.Town) samples.SetMaterial(i, j, TownGroundIndex);
                 samples.SetLayerWeights(i, j, FarGroundBlend.Weights(GroundAt, reach, set) * (1f - water));
-                if (water > 0f) samples.SetLayerWeight(i, j, ice ? FarGroundBlend.IceLayer : FarGroundBlend.WaterLayer, water);
+                if (water > 0f) samples.SetLayerWeight(i, j, FarGroundBlend.IceLayer, water);
             }
         }
 
@@ -429,6 +463,12 @@ internal sealed class FarField : IDisposable
                 }
             }
         }
+
+        /// <summary>
+        /// How far a traced river's line is cut under its water (metres, #11387 with #11496): enough that its water shows
+        /// down the line between banks that stand over it.
+        /// </summary>
+        private const double TracedBedMetres = 0.5;
 
         /// <summary>The most a traced vertex's ground may stand over its river's water and still draw it (metres): one far cell.</summary>
         private const double TracedDeepestMetres = FarGround.CellMetres;

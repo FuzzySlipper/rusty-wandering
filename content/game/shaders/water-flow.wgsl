@@ -11,6 +11,13 @@
 // and each vertex carries its fetch in kilometres (normal.x) and its sea swell share (normal.z).
 // Keywords pick a comparison: FLAT (flowing surface, no waves), VELOCITY (current colours),
 // BASELINE (the Engine's water alone).
+//
+// FAR is the far field's water (#11496): the heightfield's water channel beyond the near water's square, on
+// eight-metre vertices. It does not displace (the Engine cuts the bank and tints the depth at the rest heights);
+// its waves are the same sum's slope, per pixel in shade, growing in over EDGE_FADE_METRES outside the near
+// water's bounds as the near water's fade out inside them, so the two meet flat and lit alike. Each vertex's
+// product data carries what the near mesh's normal and uv do: the current (x, z, m/s), the fetch in
+// kilometres and the sea swell share.
 #import rusty::types::{Surface, Vertex}
 #import rusty::view::frame
 #import rusty::material::{material, product_map_b, product_sampler_b}
@@ -68,13 +75,6 @@ const CHOPPINESS: f32 = 0.9;
 const SWELL_AMPLITUDE: f32 = 0.15;
 const EDGE_FADE_METRES: f32 = 24.0;
 const LEAST_FETCH: f32 = 1.0;
-
-// Beyond the near water the far field draws water as a flat, matte layer of its ground (#11455). Over its last
-// FAR_LOOK_METRES the near water becomes that water (#11467): its colour (linear, FarShore.WaterSrgb), opaque, as rough
-// as the ground (TerrainGroundMaterials), flat and without foam, so the two meet as one water and not on a straight line.
-const FAR_LOOK_METRES: f32 = 32.0;
-const FAR_WATER_COLOR: vec3<f32> = vec3<f32>(0.0437, 0.1329, 0.227);
-const FAR_WATER_ROUGHNESS: f32 = 0.95;
 const UP: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
 
 fn significant_height(wind: f32, fetch: f32) -> f32 {
@@ -103,19 +103,28 @@ struct Waves {
     normal: vec3<f32>,
 }
 
-fn waves(vertex: Vertex) -> Waves {
-    var result = Waves(vec3<f32>(0.0), vec3<f32>(0.0, 1.0, 0.0));
-    let p = vertex.world_position.xz;
+// How far a frame-local point lies inside the near water's bounds (metres; negative outside them).
+fn inside_bounds(p: vec2<f32>) -> f32 {
     let world_p = p + material.parameters[0].xy;
     let bounds = material.parameters[3];
-    let edge = min(min(world_p.x - bounds.x, world_p.y - bounds.y), min(bounds.z - world_p.x, bounds.w - world_p.y));
+    return min(min(world_p.x - bounds.x, world_p.y - bounds.y), min(bounds.z - world_p.x, bounds.w - world_p.y));
+}
+
+fn waves(vertex: Vertex) -> Waves {
     // Only the outer boundary fades: internal tile edges share the identical wave function.
-    let share = vertex.color.a * smoothstep(0.0, EDGE_FADE_METRES, edge);
+    let p = vertex.world_position.xz;
+    let share = vertex.color.a * smoothstep(0.0, EDGE_FADE_METRES, inside_bounds(p));
+    return wave_sum(p, vertex.normal.x, vertex.normal.z, share);
+}
+
+// The trains at a frame-local point for a fetch (kilometres) and swell share, scaled by share.
+fn wave_sum(p: vec2<f32>, fetch_kilometres: f32, swell: f32, share: f32) -> Waves {
+    var result = Waves(vec3<f32>(0.0), vec3<f32>(0.0, 1.0, 0.0));
     if share <= 0.0 { return result; }
     let wind_velocity = material.parameters[0].zw;
     let speed = length(wind_velocity);
     let wind = wind_velocity / max(speed, 1e-6);
-    let fetch = vertex.normal.x * METRES_PER_KILOMETRE;
+    let fetch = fetch_kilometres * METRES_PER_KILOMETRE;
     let height = significant_height(speed, fetch);
     let peak = peak_wavelength(speed, fetch);
     var wavelengths = WAVELENGTHS;
@@ -133,7 +142,7 @@ fn waves(vertex: Vertex) -> Waves {
     for (var i = 0; i < TRAIN_COUNT; i++) {
         let k = TAU / wavelengths[i];
         var amplitude = min(weights[i] * scale, STEEPNESS / k);
-        if i == SWELL_TRAIN { amplitude += SWELL_AMPLITUDE * vertex.normal.z; }
+        if i == SWELL_TRAIN { amplitude += SWELL_AMPLITUDE * swell; }
         amplitude *= share;
         let c = cos(angles[i]);
         let s = sin(angles[i]);
@@ -149,6 +158,9 @@ fn waves(vertex: Vertex) -> Waves {
 }
 
 fn displace(vertex: Vertex) -> vec3<f32> {
+#ifdef FAR
+    return vertex.world_position;
+#else
 #ifdef FLAT
     return vertex.world_position;
 #else
@@ -162,10 +174,14 @@ fn displace(vertex: Vertex) -> vec3<f32> {
 #endif
 #endif
 #endif
+#endif
 }
 
 // The mesh normal carries wave data (fetch, swell), so the water's own normal is up, or the waves'.
 fn displace_normal(vertex: Vertex) -> vec3<f32> {
+#ifdef FAR
+    return UP;
+#else
 #ifdef FLAT
     return vec3<f32>(0.0, 1.0, 0.0);
 #else
@@ -176,6 +192,7 @@ fn displace_normal(vertex: Vertex) -> vec3<f32> {
     return vec3<f32>(0.0, 1.0, 0.0);
 #else
     return waves(vertex).normal;
+#endif
 #endif
 #endif
 #endif
@@ -225,7 +242,11 @@ fn shade(surface: Surface) -> vec4<f32> {
     original.base.a = 1.0;
     return standard_shade(original);
 #else
+#ifdef FAR
+    let current = surface.product_data.xy;
+#else
     let current = surface.uv;
+#endif
     let speed = length(current);
 #ifdef VELOCITY
     // Red = +X, green = +Z, blue = slow; brighter red/green means faster flow.
@@ -247,8 +268,14 @@ fn shade(surface: Surface) -> vec4<f32> {
         * (1.0 + clamp(speed / FAST_CURRENT, 0.0, 1.0));
     var water = surface;
     let slope = (broad + fine * FINE_WEIGHT * fine_fade) * strength;
+#ifdef FAR
+    // The waves' slope here, growing in outside the near water's bounds as its own fade out inside them.
+    let far_share = smoothstep(0.0, EDGE_FADE_METRES, -inside_bounds(surface.world_position.xz));
+    let geometry_normal = normalize(wave_sum(surface.world_position.xz, surface.product_data.z, surface.product_data.w, far_share).normal);
+#else
     // The waves' own normal (displace_normal), interpolated smoothly across the one-metre triangles.
     let geometry_normal = normalize(surface.normal);
+#endif
     water.normal = normalize(geometry_normal + vec3<f32>(slope.x, 0.0, slope.y));
     // Sparse moving foam; the built-in depth intersection foam is already in surface.base.
     let foam_pattern = flowing_foam(p, current, time, patches);
@@ -267,13 +294,6 @@ fn shade(surface: Surface) -> vec4<f32> {
 #endif
     water.base = vec4<f32>(mix(water.base.rgb, FOAM_COLOR, foam), max(water.base.a, foam));
     water.roughness = mix(water.roughness, FOAM_ROUGHNESS, foam);
-    // Into the far water's look toward the near water's outer edge (its bounds, as the waves fade by).
-    let bounds = material.parameters[3];
-    let edge = min(min(p.x - bounds.x, p.y - bounds.y), min(bounds.z - p.x, bounds.w - p.y));
-    let far = 1.0 - smoothstep(0.0, FAR_LOOK_METRES, edge);
-    water.base = vec4<f32>(mix(water.base.rgb, FAR_WATER_COLOR, far), mix(water.base.a, 1.0, far));
-    water.roughness = mix(water.roughness, FAR_WATER_ROUGHNESS, far);
-    water.normal = normalize(mix(water.normal, UP, far));
     return standard_shade(water);
 #endif
 #endif

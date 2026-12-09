@@ -65,7 +65,17 @@ internal sealed class WaterModel(TerrainRecipe recipe)
     /// </summary>
     internal WaterSample Sample(long x, long z)
     {
-        WaterSample usual = Usual(x, z);
+        (double ground, MapSample geography) = recipe.GroundAt(x, z);
+        return Sample(x, z, ground, geography);
+    }
+
+    /// <summary>
+    /// The water at a column whose ground and geography the caller already has (the far field's workers, #11496), as
+    /// <see cref="Sample(long, long)"/> would read it.
+    /// </summary>
+    internal WaterSample Sample(long x, long z, double ground, MapSample geography)
+    {
+        WaterSample usual = Usual(x, z, ground, geography);
         if (Stages?.FloodAt(x + 0.5, z + 0.5) is not (double level, int reach) || usual.Ice || level <= usual.Bed || (usual.Wet && level <= usual.Top)) return usual;
         return new(level, usual.Bed, usual.Wet ? usual.CurrentX : 0, usual.Wet ? usual.CurrentZ : 0, WaterBody.River, 0, false, reach);
     }
@@ -77,9 +87,8 @@ internal sealed class WaterModel(TerrainRecipe recipe)
     internal bool Floodable(double x, double z) => Stages?.Floodable(x, z) ?? false;
 
     /// <summary>The water at a column without any flood: the sea, a river at its stage, a lake.</summary>
-    private WaterSample Usual(long x, long z)
+    private WaterSample Usual(long x, long z, double ground, MapSample geography)
     {
-        (double ground, MapSample geography) = recipe.GroundAt(x, z);
         double surface = WaterRules.Surface(geography);
         WaterBody body = WaterRules.Body(geography, ground);
         // The lake is the one whose level the surface came from (WorldMap.LakeAt follows LakeLevelAt); off the map's lakes, a
