@@ -1,7 +1,10 @@
 """Offline previews of the generated town buildings (#11468): one picture per palette set, its designs in a row.
 
 blender -b --factory-startup --python-exit-code 1 --python authoring/tools/towns/preview.py -- \
-  --out /tmp/previews [--sets grey-slate,tarred-thatch] [--designs inn,shop] [--samples 24]
+  --out /tmp/previews [--sets grey-slate,tarred-thatch] [--designs inn,shop] [--upkeep kept,neglected] [--samples 24]
+
+With `--upkeep`, each set's row is drawn once a level, each building under that level's wear overlay (#11486):
+`<set>.png` kept, `<set>-worn.png`, `<set>-neglected.png`.
 
 A study for judging the generator and the palette, not in-game presentation: Cycles on the CPU under a plain sun and sky.
 """
@@ -51,6 +54,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--sets")
     parser.add_argument("--designs")
+    parser.add_argument("--upkeep", default="kept", help="comma-separated upkeep levels to draw (#11486)")
     parser.add_argument("--samples", type=int, default=24)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     palette, designs = generate.load()
@@ -63,7 +67,7 @@ def main():
     wanted_sets = args.sets.split(",") if args.sets else list(palette["sets"])
     wanted_designs = args.designs.split(",") if args.designs else list(designs)
     args.out.mkdir(parents=True, exist_ok=True)
-    for set_name in wanted_sets:
+    for set_name, level in [(s, u) for s in wanted_sets for u in args.upkeep.split(",")]:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         MATERIALS.clear()
         materials(copy.deepcopy(config["materials"]) | finishes)
@@ -76,6 +80,9 @@ def main():
             w = variant.design["width"]
             root, _, _ = generate.generate(variant.key, variant.design, variant.finishes)
             root.location.x = x + w / 2
+            overlay = generate.wear(variant.key, variant.design, variant.finishes, level)
+            if overlay:
+                overlay.location.x = root.location.x
             x += w + SPACING
             built.append(variant.key)
         if not built:
@@ -89,7 +96,7 @@ def main():
         camera.location = target + Vector((-0.28 * x, -0.95 * x - 6, 0.25 * x + 3))
         camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
         bpy.context.scene.camera = camera
-        path = args.out / f"{set_name}.png"
+        path = args.out / (f"{set_name}.png" if level == "kept" else f"{set_name}-{level}.png")
         bpy.context.scene.render.filepath = str(path)
         bpy.ops.render.render(write_still=True)
         print("PREVIEW", path, ",".join(built))

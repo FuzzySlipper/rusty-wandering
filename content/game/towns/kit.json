@@ -66,7 +66,34 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-ochre-terracotta-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-ochre-terracotta-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-grey-slate": {
       "kind": "building",
@@ -133,7 +160,33 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-grey-slate-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-grey-slate-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-limewash-shakes": {
       "kind": "building",
@@ -201,7 +254,33 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-limewash-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-limewash-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.bare-stone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-fieldstone-shakes": {
       "kind": "building",
@@ -270,7 +349,34 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-fieldstone-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-fieldstone-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-tarred-thatch": {
       "kind": "building",
@@ -338,7 +444,32 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-tarred-thatch-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-tarred-thatch-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.worn-thatch",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "town-house-ochre-terracotta": {
       "kind": "building",
@@ -409,7 +540,36 @@
         "glass",
         "leaf",
         "flower"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/town-house-ochre-terracotta-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/town-house-ochre-terracotta-neglected.glb",
+          "materials": [
+            "wear.gap",
+            "roof.terracotta",
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "town-house-grey-slate": {
       "kind": "building",
@@ -480,7 +640,35 @@
         "glass",
         "leaf",
         "flower"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/town-house-grey-slate-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/town-house-grey-slate-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "town-house-limewash-shakes": {
       "kind": "building",
@@ -550,7 +738,35 @@
         "glass",
         "leaf",
         "flower"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/town-house-limewash-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/town-house-limewash-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.bare-stone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "town-house-fieldstone-shakes": {
       "kind": "building",
@@ -620,7 +836,35 @@
         "glass",
         "leaf",
         "flower"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/town-house-fieldstone-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.grey-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/town-house-fieldstone-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "inn-ochre-terracotta": {
       "kind": "building",
@@ -739,6 +983,33 @@
           0.0,
           1.0
         ]
+      },
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/inn-ochre-terracotta-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/inn-ochre-terracotta-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.damp-masonry",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
       }
     },
     "inn-grey-slate": {
@@ -858,6 +1129,32 @@
           0.0,
           1.0
         ]
+      },
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/inn-grey-slate-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/inn-grey-slate-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
       }
     },
     "inn-limewash-shakes": {
@@ -976,6 +1273,32 @@
           0.0,
           1.0
         ]
+      },
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/inn-limewash-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/inn-limewash-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.bare-stone",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
       }
     },
     "inn-fieldstone-shakes": {
@@ -1096,6 +1419,33 @@
           0.0,
           1.0
         ]
+      },
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/inn-fieldstone-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.grey-plank",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/inn-fieldstone-shakes-neglected.glb",
+          "materials": [
+            "roof.honey-shakes",
+            "wear.moss",
+            "wear.gap",
+            "wear.damp-fieldstone",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        }
       }
     },
     "inn-tarred-thatch": {
@@ -1215,6 +1565,31 @@
           0.0,
           1.0
         ]
+      },
+      "wealth": [
+        "modest"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/inn-tarred-thatch-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.grey-plank",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/inn-tarred-thatch-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.worn-thatch",
+            "wear.damp-fieldstone",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        }
       }
     },
     "inn-red-ochre-post": {
@@ -1333,6 +1708,33 @@
           0.0,
           1.0
         ]
+      },
+      "wealth": [
+        "modest"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/inn-red-ochre-post-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.grey-plank",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/inn-red-ochre-post-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.moss-shakes",
+            "wear.damp-fieldstone",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        }
       }
     },
     "shop-ochre-terracotta": {
@@ -1434,7 +1836,35 @@
         "paint.slate-blue",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-ochre-terracotta-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-ochre-terracotta-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "shop-grey-slate": {
       "kind": "building",
@@ -1535,7 +1965,34 @@
         "paint.spanish-brown",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-grey-slate-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-grey-slate-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "shop-limewash-shakes": {
       "kind": "building",
@@ -1635,7 +2092,34 @@
         "paint.pearl-grey",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-limewash-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-limewash-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.bare-stone",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "shop-fieldstone-shakes": {
       "kind": "building",
@@ -1736,7 +2220,35 @@
         "paint.unpainted",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-fieldstone-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.grey-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-fieldstone-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.grey-plank"
+          ]
+        }
+      }
     },
     "shop-tarred-thatch": {
       "kind": "building",
@@ -1836,7 +2348,33 @@
         "paint.unpainted",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-tarred-thatch-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.grey-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-tarred-thatch-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.worn-thatch",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.grey-plank"
+          ]
+        }
+      }
     },
     "booth-ochre-terracotta": {
       "kind": "building",
@@ -1926,7 +2464,33 @@
         "roof.terracotta",
         "wood",
         "paint.slate-blue"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/booth-ochre-terracotta-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/booth-ochre-terracotta-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "booth-grey-slate": {
       "kind": "building",
@@ -2016,7 +2580,32 @@
         "roof.slate",
         "wood",
         "paint.spanish-brown"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/booth-grey-slate-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/booth-grey-slate-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "booth-limewash-shakes": {
       "kind": "building",
@@ -2105,7 +2694,32 @@
         "roof.silver-shakes",
         "wood",
         "paint.pearl-grey"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/booth-limewash-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/booth-limewash-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "booth-fieldstone-shakes": {
       "kind": "building",
@@ -2194,7 +2808,33 @@
         "roof.honey-shakes",
         "wood",
         "paint.unpainted"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/booth-fieldstone-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/booth-fieldstone-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "trading-house-ochre-terracotta": {
       "kind": "building",
@@ -2294,7 +2934,33 @@
         "glass",
         "wood",
         "roof.terracotta"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/trading-house-ochre-terracotta-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/trading-house-ochre-terracotta-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "trading-house-grey-slate": {
       "kind": "building",
@@ -2394,7 +3060,32 @@
         "glass",
         "wood",
         "roof.slate"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/trading-house-grey-slate-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/trading-house-grey-slate-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "trading-house-limewash-shakes": {
       "kind": "building",
@@ -2494,7 +3185,32 @@
         "glass",
         "wood",
         "roof.silver-shakes"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/trading-house-limewash-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/trading-house-limewash-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "trading-house-fieldstone-shakes": {
       "kind": "building",
@@ -2594,7 +3310,33 @@
         "glass",
         "wood",
         "roof.honey-shakes"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/trading-house-fieldstone-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/trading-house-fieldstone-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "trading-house-red-ochre-post": {
       "kind": "building",
@@ -2694,7 +3436,31 @@
         "glass",
         "wood",
         "roof.moss-shakes"
-      ]
+      ],
+      "wealth": [
+        "modest"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/trading-house-red-ochre-post-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/trading-house-red-ochre-post-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.moss-shakes",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "crane": {
       "kind": "landmark",
@@ -3495,7 +4261,34 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-ochre-terracotta-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-ochre-terracotta-2-neglected.glb",
+          "materials": [
+            "roof.terracotta",
+            "wear.moss",
+            "wear.gap",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-ochre-terracotta-3": {
       "kind": "building",
@@ -3562,7 +4355,34 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-ochre-terracotta-3-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-ochre-terracotta-3-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-grey-slate-2": {
       "kind": "building",
@@ -3629,7 +4449,33 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-grey-slate-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-grey-slate-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-grey-slate-3": {
       "kind": "building",
@@ -3696,7 +4542,33 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-grey-slate-3-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-grey-slate-3-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-limewash-shakes-2": {
       "kind": "building",
@@ -3764,7 +4636,33 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-limewash-shakes-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-limewash-shakes-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.bare-stone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-limewash-shakes-3": {
       "kind": "building",
@@ -3832,7 +4730,33 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-limewash-shakes-3-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-limewash-shakes-3-neglected.glb",
+          "materials": [
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-fieldstone-shakes-2": {
       "kind": "building",
@@ -3901,7 +4825,34 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-fieldstone-shakes-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-fieldstone-shakes-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-fieldstone-shakes-3": {
       "kind": "building",
@@ -3970,7 +4921,34 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-fieldstone-shakes-3-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-fieldstone-shakes-3-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-tarred-thatch-2": {
       "kind": "building",
@@ -4038,7 +5016,32 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-tarred-thatch-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-tarred-thatch-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.worn-thatch",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "cottage-tarred-thatch-3": {
       "kind": "building",
@@ -4106,7 +5109,31 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/cottage-tarred-thatch-3-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/cottage-tarred-thatch-3-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.worn-thatch",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "town-house-ochre-terracotta-2": {
       "kind": "building",
@@ -4175,7 +5202,36 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/town-house-ochre-terracotta-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/town-house-ochre-terracotta-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "town-house-grey-slate-2": {
       "kind": "building",
@@ -4244,7 +5300,34 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/town-house-grey-slate-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/town-house-grey-slate-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "town-house-limewash-shakes-2": {
       "kind": "building",
@@ -4312,7 +5395,35 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/town-house-limewash-shakes-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/town-house-limewash-shakes-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.bare-stone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "town-house-fieldstone-shakes-2": {
       "kind": "building",
@@ -4380,7 +5491,35 @@
         "curtain",
         "interior",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/town-house-fieldstone-shakes-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.grey-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/town-house-fieldstone-shakes-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     },
     "shop-ochre-terracotta-2": {
       "kind": "building",
@@ -4481,7 +5620,35 @@
         "paint.spanish-brown",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-ochre-terracotta-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-ochre-terracotta-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "shop-grey-slate-2": {
       "kind": "building",
@@ -4582,7 +5749,34 @@
         "paint.slate-blue",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-grey-slate-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-grey-slate-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "shop-limewash-shakes-2": {
       "kind": "building",
@@ -4682,7 +5876,34 @@
         "paint.slate-blue",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-limewash-shakes-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.daub"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-limewash-shakes-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.bare-stone",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.daub"
+          ]
+        }
+      }
     },
     "shop-fieldstone-shakes-2": {
       "kind": "building",
@@ -4783,7 +6004,35 @@
         "paint.unpainted",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-fieldstone-shakes-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.grey-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-fieldstone-shakes-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.grey-plank"
+          ]
+        }
+      }
     },
     "shop-tarred-thatch-2": {
       "kind": "building",
@@ -4883,7 +6132,33 @@
         "paint.unpainted",
         "curtain",
         "glass"
-      ]
+      ],
+      "wealth": [
+        "modest"
+      ],
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/shop-tarred-thatch-2-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.grey-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/shop-tarred-thatch-2-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.worn-thatch",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.weeds",
+            "wear.grey-plank"
+          ]
+        }
+      }
     }
   }
 }

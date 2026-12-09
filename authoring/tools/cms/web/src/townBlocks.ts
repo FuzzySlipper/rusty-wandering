@@ -65,7 +65,17 @@ export interface KitEntry {
   /** Its variant within the design and set (#11488); 1, the design as written, when absent. */
   variant?: number;
   settlements?: string[];
+  /** The wealth its palette set is built for (#11486): modest, comfortable, rich. */
+  wealth?: string[] | null;
+  /** Its wear overlays by upkeep level (#11486), each a mesh standing over the building in its own frame. */
+  wear?: Record<string, string>;
 }
+
+/** A building's upkeep levels (#11486): kept is the building as built; the others lay its wear overlay over it. */
+export const UPKEEP = ['kept', 'worn', 'neglected'] as const;
+
+/** The wealth levels the kit's buildings are built for (#11486), poorest first. */
+export const WEALTH = ['modest', 'comfortable', 'rich'] as const;
 
 /** An interior block (#11406): a trade's fittings, from the middle of a room's back wall (x across, z out from the wall). */
 export interface TownInterior {
@@ -178,6 +188,11 @@ export function variantCount(kit: Record<string, KitEntry>): number {
 /** The palette sets the kit's buildings are made in (#11468), by name. */
 export function paletteSets(kit: Record<string, KitEntry>): string[] {
   return [...new Set(Object.values(kit).flatMap(entry => (entry.set ? [entry.set] : [])))].sort();
+}
+
+/** The palette sets built for a wealth (#11486), every set when none is asked for. */
+export function wealthSets(kit: Record<string, KitEntry>, wealth?: string): string[] {
+  return paletteSets(kit).filter(set => !wealth || Object.values(kit).some(entry => entry.set === set && entry.wealth?.includes(wealth)));
 }
 
 /** A slot's fills as their designs, each with the palette sets it is made in: "cottage in grey-slate, tarred-thatch". */

@@ -11,6 +11,10 @@ services are authored product data; this script only produces the kit.
 With `--only piece,piece` it exports just those pieces and merges their entries into
 the output's existing `kit.json`, keeping the fields added there by hand (a keeper's spot)
 and every texture file already written: how to add or change a piece without rewriting the kit.
+
+A generated building also exports its wear overlays (#11486), `kit/<piece>-worn.glb` and `kit/<piece>-neglected.glb`,
+named in its entry's `wear`. `--wear-only` exports just those (every building's, or the `--only` ones) and leaves the
+buildings' own meshes as they are.
 """
 
 from __future__ import annotations
@@ -185,10 +189,26 @@ def export_piece(output: Path, textures: Textures, name: str, objects, config, p
     return f"towns/kit/{name}.glb", textures.externalize(path)
 
 
-def generated_piece(output, textures, config, built, palette):
-    """A building from parameters (#11468): its design built in its palette set, every anchor computed by generate.py."""
+def wear_pieces(output, textures, config, built, finishes):
+    """A building's wear overlays (#11486), one a level below kept: `<key>-worn`, `<key>-neglected`, each standing in the
+    building's own frame over it."""
+    result = {}
+    for level in generate.UPKEEP[1:]:
+        root = generate.wear(built.key, built.design, built.finishes, level)
+        bpy.context.view_layer.update()
+        mesh, materials = export_piece(output, textures, f"{built.key}-{level}", meshes_of(root), config | {"materials": config["materials"] | finishes})
+        result[level] = {"mesh": mesh, "materials": materials}
+    return result
+
+
+def generated_piece(output, textures, config, built, palette, wear_only=False):
+    """A building from parameters (#11468): its design built in its palette set, every anchor computed by generate.py, with
+    the wealth its set is built for and its wear overlays (#11486). `wear_only` exports the overlays and leaves the building."""
     finishes = generate.definitions(palette)
     reset(config, finishes)
+    wealth = palette["sets"][built.set_name]["wealth"]
+    if wear_only:
+        return {"wealth": wealth, "wear": wear_pieces(output, textures, config, built, finishes)}
     root, anchors, tops = generate.generate(built.key, built.design, built.finishes)
     bpy.context.view_layer.update()
     sign = next((obj for obj in root.children_recursive if obj.type == "EMPTY" and obj.name.startswith("service.sign.")), None)
@@ -204,6 +224,7 @@ def generated_piece(output, textures, config, built, palette):
         "set": built.set_name,
         "variant": built.index,
         "settlements": built.suits,
+        "wealth": wealth,
         "bounds": bounds(architecture),
         **anchors,
         "lamps": lamps_of(root),
@@ -215,6 +236,7 @@ def generated_piece(output, textures, config, built, palette):
         axis = sign.matrix_world.to_3x3() @ Vector((0, -1, 0))
         sign_mesh, sign_materials = export_piece(output, textures, built.key + "-sign", moving, config | {"materials": config["materials"] | finishes}, pivot)
         piece["sign"] = {"mesh": sign_mesh, "materials": sign_materials, "pivot": game_point(pivot), "axis": game_point(axis)}
+    piece["wear"] = wear_pieces(output, textures, config, built, finishes)
     return piece
 
 
@@ -232,15 +254,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--only", help="comma-separated pieces to export and merge into the existing kit.json")
+    parser.add_argument("--wear-only", action="store_true", help="export only the buildings' wear overlays and wealth (#11486), merged into kit.json")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     config = json.loads((HERE / "recipes.json").read_text())
     only = set(args.only.split(",")) if args.only else None
+    if args.wear_only:
+        only = only or {built.key for built in generate.variants(*generate.load())}
     textures = Textures(args.output / "kit" / "textures", keep_existing=only is not None)
     wanted = lambda key: only is None or key in only
     # The buildings come from parameters (#11468): every design in every palette set it suits.
     palette, designs = generate.load()
     pieces = {
-        built.key: generated_piece(args.output, textures, config, built, palette)
+        built.key: generated_piece(args.output, textures, config, built, palette, args.wear_only)
         for built in generate.variants(palette, designs)
         if wanted(built.key)
     }

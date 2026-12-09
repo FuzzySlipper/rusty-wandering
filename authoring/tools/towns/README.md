@@ -91,6 +91,30 @@ the finishes' textures (limewash, fieldstone, shakes, tile, thatch, planks) from
 store under `authoring/assets/towns/buildings/textures/` with their prompts and graphs, tiling them and making the
 tinted ones neutral.
 
+### Wealth and upkeep
+
+Wealth and upkeep are separate settings (#11486, settled by Patch on crew board `wandering-years`). **Wealth** is
+what a building was built with: each palette set names the wealth it is built for (`modest`, `comfortable`, `rich`),
+and its kit entries carry it as `wealth`. A settlement's wealth is fixed from its type and site (`TownWealth.Of`):
+the capital is rich, ports comfortable or rich, towns on boat rivers comfortable or rich, towns on smaller water modest
+or comfortable, villages and hamlets modest or comfortable, trading posts modest. A town's centre (its market, and the
+inn's block) stands a step above its edges. A slot draws from its suited fills those built for its block's wealth, or
+for the nearest wealth any of them is built for (`TownPlanner.Worthy`).
+
+**Upkeep** is how a building is kept now: `kept`, `worn` or `neglected`. Each slot draws a care of its own, and its
+town's fortune (declining, steady or thriving; the capital thrives) sets how much care keeps a building kept or only
+worn (`TownWealth.UpkeepOf`), so a good street still has a shabby house, and a town whose fortune turns later wears
+its least-cared-for buildings first. A worn or neglected building stands under a wear overlay, `<piece>-worn` or
+`<piece>-neglected` in its entry's `wear`, laid by `generate.wear()` over the same faces and roof planes that built it
+(`wall_faces`, `roof_planes`): moss clumped low on the roof; lime-wash fallen off in patches (the stone under it, or a
+frame's daub); damp rising up a stone wall's foot; mended and greyed boards on plank walls; a new plank in a shut door;
+and, neglected, a slipped course and its gap (on thatch, a hollow worn dark), a window boarded over and weeds along the
+front. The neglected overlay keeps every mark the worn one has. The overlays are offline geometry under the `wear`
+finishes, a few tens of KB each, and have no collision. A hanging shutter and a sagging roof line would change the
+building itself, so they are not drawn. `preview.py --upkeep kept,worn,neglected` draws a set's row at each level;
+`export_kit.py --wear-only` re-exports every overlay (about 15 s) without touching the buildings, and
+`textures.py --moss` redraws the moss the overlays use from noise.
+
 ## The rest of a town is product data
 
 Blocks and plans (below), services and their lines (`services.json`), the people who keep them

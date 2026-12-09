@@ -41,7 +41,8 @@ Check.Section("town content is complete and every reference resolves", () =>
     Check.That(!files.Keys.Any(file => file.StartsWith("towns/layouts/", StringComparison.Ordinal)), "no composed layout is staged (#11403)");
     foreach (KitPiece piece in towns.Kit.Values)
     {
-        foreach (string mesh in new[] { piece.Mesh }.Concat(piece.Sign is KitSign sign ? [sign.Mesh] : []))
+        foreach (string mesh in new[] { piece.Mesh }.Concat(piece.Sign is KitSign sign ? [sign.Mesh] : [])
+            .Concat(piece.Wear?.Values.Select(wear => wear.Mesh) ?? []))
         {
             Check.That(files.TryGetValue(mesh, out ReadOnlyMemory<byte> glb), $"{piece.Key}: {mesh} is staged content");
             foreach (string uri in ImageUris(glb.Span))
@@ -60,8 +61,9 @@ Check.Section("town content is complete and every reference resolves", () =>
         "every inn hangs a sign and has a room");
     Check.That(towns.Kit.Values.Where(piece => piece.Counter).All(piece => piece.Entrance is not null && piece.Keeper is not null && piece.Space is not null),
         "every market stall has a counter to stand at, a keeper behind it and a room for its interior (#11406)");
-    Check.Equal(towns.Kit.Count + towns.Kit.Values.Count(piece => piece.Sign is not null), files.Keys.Count(file => file.EndsWith(".glb", StringComparison.Ordinal)),
-        "the kit stages exactly its own pieces; nothing from the old composed stage remains");
+    Check.Equal(towns.Kit.Count + towns.Kit.Values.Count(piece => piece.Sign is not null) + towns.Kit.Values.Sum(piece => piece.Wear?.Count ?? 0),
+        files.Keys.Count(file => file.EndsWith(".glb", StringComparison.Ordinal)),
+        "the kit stages exactly its own pieces, signs and wear overlays (#11486); nothing from the old composed stage remains");
 });
 
 Check.Section("a town's piers reach its water, slide along it to deep water or are dropped (#10004)", () =>
@@ -436,7 +438,8 @@ Check.Section("a design is built in several variants within a set, and a town dr
         foreach ((int column, int row, PlanCell cell) in plan.All())
             foreach (BlockBuilding building in towns.Variants[cell.Variant].Buildings)
                 slots.Add((new Vector2(column, row) * TownBlock.Metres + building.At, plan.Fills[(column, row, building.Slot)],
-                    TownPlanner.Suited(building, towns, site.Settlement.Kind), $"{column},{row}/{building.Slot}"));
+                    TownPlanner.Worthy(TownPlanner.Suited(building, towns, site.Settlement.Kind), towns, TownWealth.At(plan.Wealth, towns.Variants[cell.Variant])),
+                    $"{column},{row}/{building.Slot}"));
         for (int a = 0; a < slots.Count; a++)
             for (int b = a + 1; b < slots.Count; b++)
             {
@@ -454,6 +457,87 @@ Check.Section("a design is built in several variants within a set, and a town dr
     }
 
     Check.That(pairs >= 20, $"the towns checked have next-door slots to compare ({pairs})");
+});
+
+Check.Section("a town draws its buildings by its wealth, and each building's upkeep by its fortune (#11486)", () =>
+{
+    KitPiece[] generated = [.. towns.Kit.Values.Where(piece => piece.Kind == "building" && piece.Settlements is not null)];
+    foreach (KitPiece piece in generated)
+    {
+        Check.That(piece.Wealths is { Length: > 0 }, $"{piece.Key} names the wealth its set is built for");
+        Check.That(piece.Wear is { } wear && wear.ContainsKey(Upkeep.Worn) && wear.ContainsKey(Upkeep.Neglected) && !wear.ContainsKey(Upkeep.Kept)
+            && wear[Upkeep.Worn].Mesh != wear[Upkeep.Neglected].Mesh, $"{piece.Key} has its own worn and neglected overlays, and none kept");
+    }
+
+    // The same design in the same set at two upkeep levels; and one design built for more than one wealth.
+    Check.That(generated.Any(piece => piece.Key == "cottage-limewash-shakes" && piece.Wear!.Count == 2), "a cottage in one set shows two levels of upkeep over the same building");
+    Check.That(Enum.GetValues<Wealth>().All(wealth => generated.Any(piece => piece.Key.StartsWith("cottage-", StringComparison.Ordinal) && piece.WealthFrom(wealth) == 0)
+        || wealth == Wealth.Rich), "cottages are built modest and comfortable");
+    Check.That(Enum.GetValues<Wealth>().All(wealth => generated.Any(piece => piece.WealthFrom(wealth) == 0)), "the kit builds for every wealth");
+
+    // Wealth by type and site: the capital rich and thriving, a trading post modest; a centre a step above its edges.
+    Settlement capital = Seated("Brackwater", SettlementKind.Port, 120, -40, 0);
+    ulong Key(Settlement settlement) => TownPlanner.Hash(settlement.Key);
+    Check.Equal(Wealth.Rich, TownWealth.Of(capital, Key(capital)), "the capital is rich");
+    Check.Equal(Fortune.Thriving, TownWealth.FortuneOf(capital, Key(capital)), "the capital thrives");
+    Settlement post = new("Far Post", SettlementKind.TradingPost, 0, 0, 0, SettlementReason.HeadPastTowns, 1);
+    Check.Equal(Wealth.Modest, TownWealth.Of(post, Key(post)), "a trading post is modest");
+    TownBlock market = towns.Blocks.Values.First(block => block.Role == TownPlanner.Market);
+    TownBlock houses = towns.Blocks.Values.First(block => block.Role == TownPlanner.Houses);
+    Check.Equal(Wealth.Comfortable, TownWealth.At(Wealth.Modest, market), "a market stands a step above its town");
+    Check.Equal(Wealth.Rich, TownWealth.At(Wealth.Rich, market), "a rich town's market is rich");
+    Check.Equal(Wealth.Modest, TownWealth.At(Wealth.Modest, houses), "a houses block stands at its town's wealth");
+    Check.That(TownWealth.UpkeepOf(Fortune.Declining, 0.5) > TownWealth.UpkeepOf(Fortune.Thriving, 0.5)
+        && TownWealth.UpkeepOf(Fortune.Thriving, 0.99) == Upkeep.Neglected && TownWealth.UpkeepOf(Fortune.Declining, 0.01) == Upkeep.Kept,
+        "a building's care sets its upkeep against its town's fortune: the same care is kept longer in a thriving town");
+
+    // Many towns of every type and site: each slot filled from the fills suited to its settlement and built nearest its block's wealth,
+    // the same again on a fresh read, with every wealth, fortune and upkeep drawn somewhere.
+    SettlementReason[] reasons = [SettlementReason.Mouth, SettlementReason.Confluence, SettlementReason.BoatHead, SettlementReason.CanoeHead, SettlementReason.LakeOutlet];
+    Settlement[] many = [.. Enumerable.Range(0, 24).Select(i => Seated($"Wealth Test {i}", i % 3 == 0 ? SettlementKind.Port : SettlementKind.Town,
+        5_000 * (i + 1), -2_000 * i, 0.4 * i, capital: false) with { Reason = reasons[i % reasons.Length] })];
+    TownContent fresh = TownContent.Read(content);
+    HashSet<Wealth> wealths = [];
+    HashSet<Fortune> fortunes = [];
+    Dictionary<Fortune, List<Upkeep>> upkeeps = [];
+    foreach (TownSite site in many.Select(settlement => TownSite.For(settlement, towns, Flat)).OfType<TownSite>().Prepend(sites[0]))
+    {
+        TownPlan plan = site.Plan;
+        wealths.Add(plan.Wealth);
+        fortunes.Add(plan.Fortune);
+        foreach ((int column, int row, PlanCell cell) in plan.All())
+        {
+            TownBlock block = towns.Variants[cell.Variant];
+            Wealth wealth = TownWealth.At(plan.Wealth, block);
+            foreach (BlockBuilding building in block.Buildings)
+            {
+                (int, int, string) slot = (column, row, building.Slot);
+                string[] suited = TownPlanner.Suited(building, towns, site.Settlement.Kind);
+                Check.That(plan.Fills.TryGetValue(slot, out string? fill) && suited.Contains(fill), $"{site.Name}: slot {column},{row}/{building.Slot} is filled from its suited fills");
+                Check.Equal(suited.Min(other => towns.Kit[other].WealthFrom(wealth)), towns.Kit[plan.Fills[slot]].WealthFrom(wealth),
+                    $"{site.Name}: slot {column},{row}/{building.Slot} stands a building built nearest its block's wealth ({wealth})");
+                Check.That(plan.Upkeeps.TryGetValue(slot, out Upkeep upkeep), $"{site.Name}: slot {column},{row}/{building.Slot} has an upkeep");
+                (upkeeps.TryGetValue(plan.Fortune, out List<Upkeep>? list) ? list : upkeeps[plan.Fortune] = []).Add(upkeep);
+            }
+        }
+
+        foreach (TownPiece piece in site.Pieces.Where(piece => towns.Kit[piece.Piece].Kind == "building"))
+            Check.That(piece.Upkeep == Upkeep.Kept || towns.Kit[piece.Piece].Wear?.ContainsKey(piece.Upkeep) == true,
+                $"{site.Name}: {piece.Piece} stands under a wear overlay it has");
+        TownPlan again = TownSite.For(site.Settlement, fresh, Flat)!.Plan;
+        Check.That(!ReferenceEquals(again, plan) && again.Wealth == plan.Wealth && again.Fortune == plan.Fortune
+            && plan.Upkeeps.OrderBy(entry => entry.Key).SequenceEqual(again.Upkeeps.OrderBy(entry => entry.Key))
+            && plan.Fills.OrderBy(entry => entry.Key).SequenceEqual(again.Fills.OrderBy(entry => entry.Key)),
+            $"{site.Name}: a plan drawn afresh has the same wealth, fortune, buildings and upkeep");
+    }
+
+    Check.That(wealths.Count == 3, $"the towns checked are drawn at every wealth ({string.Join(", ", wealths)})");
+    Check.That(fortunes.Count == 3, $"the towns checked are drawn at every fortune ({string.Join(", ", fortunes)})");
+    Check.That(Enum.GetValues<Upkeep>().All(upkeep => upkeeps.Values.Any(list => list.Contains(upkeep))), "buildings are drawn kept, worn and neglected");
+    double Shabby(Fortune fortune) => upkeeps[fortune].Count(upkeep => upkeep != Upkeep.Kept) / (double)upkeeps[fortune].Count;
+    Check.That(Shabby(Fortune.Declining) > Shabby(Fortune.Steady) && Shabby(Fortune.Steady) > Shabby(Fortune.Thriving),
+        $"a declining town's buildings are shabbier than a steady one's, and a steady one's than a thriving one's " +
+        $"({Shabby(Fortune.Declining):F2}, {Shabby(Fortune.Steady):F2}, {Shabby(Fortune.Thriving):F2})");
 });
 
 Check.Section("every town block passes the block validator (#11401)", () =>

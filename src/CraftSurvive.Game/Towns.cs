@@ -222,7 +222,7 @@ public sealed partial class CraftSurviveProduct
         static string Change(double before, double after) => string.Create(CultureInfo.InvariantCulture, $"{before:F0}% → {after:F0}%");
     }
 
-    /// <summary>This world's towns: key, kind, seat, pad, facing and recipe, one per line.</summary>
+    /// <summary>This world's towns: key, kind, seat, pad, facing, recipe and means (#11486), one per line.</summary>
     private string TownSites() => townSites.Length == 0 ? "no towns in this world"
         : string.Join('\n', townSites.Select(site => site.Describe));
 

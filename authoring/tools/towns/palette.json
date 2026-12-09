@@ -1,5 +1,5 @@
 {
- "about": "The town buildings' central palette (#11468): Patch's named colours (den-wiki wiki/wandering-years/towns-and-explorers, Buildings). Each named finish is a material: a shared texture multiplied by its sRGB tint, baked into the kit by generate.py (a change here rebuilds the kit offline; nothing is tinted at run time). A set is one building's choice of finish for each slot, with the settlement types it suits; its `alternates` list other finishes a slot may take, so a design's later variants (#11488) wear a different paint or planks within the set. Roofs stay the set's own.",
+ "about": "The town buildings' central palette (#11468): Patch's named colours (den-wiki wiki/wandering-years/towns-and-explorers, Buildings). Each named finish is a material: a shared texture multiplied by its sRGB tint, baked into the kit by generate.py (a change here rebuilds the kit offline; nothing is tinted at run time). A set is one building's choice of finish for each slot, with the settlement types it suits; its `alternates` list other finishes a slot may take, so a design's later variants (#11488) wear a different paint or planks within the set. Roofs stay the set's own. A set's `wealth` names the wealth it is built for (#11486), one of the top-level `wealth` steps; the `wear` finishes are what a worn or neglected building's wear overlay is drawn in.",
  "finishes": {
   "paint": {
    "slate-blue": {"texture": "planks", "tint": "#7d93a6", "roughness": 0.8},
@@ -32,8 +32,21 @@
   "trim": {
    "oak": {"texture": "oak", "tint": "#ffffff", "roughness": 0.85, "tile_metres": 2},
    "dark-oak": {"texture": "oak", "tint": "#9c8a78", "roughness": 0.85, "tile_metres": 2}
+  },
+  "wear": {
+   "moss": {"texture": "moss", "tint": "#7d9152", "roughness": 0.98, "tile_metres": 1.2},
+   "weeds": {"texture": "moss", "tint": "#7f9c45", "roughness": 0.95, "tile_metres": 0.6},
+   "worn-thatch": {"texture": "thatch", "tint": "#8c826c", "roughness": 0.98, "tile_metres": 2.6},
+   "gap": {"texture": "planks", "tint": "#3b3129", "roughness": 0.9},
+   "bare-stone": {"texture": "fieldstone", "tint": "#d9d2c4", "roughness": 0.95, "tile_metres": 2.4},
+   "daub": {"texture": "plaster", "tint": "#c7ab84", "roughness": 0.95, "tile_metres": 2},
+   "damp-masonry": {"texture": "masonry", "tint": "#8c9174", "roughness": 0.95, "tile_metres": 2.7},
+   "damp-fieldstone": {"texture": "fieldstone", "tint": "#6c7658", "roughness": 0.95, "tile_metres": 2.4},
+   "fresh-plank": {"texture": "planks", "tint": "#e0c89c", "roughness": 0.85},
+   "grey-plank": {"texture": "planks", "tint": "#a6a49c", "roughness": 0.92}
   }
  },
+ "wealth": ["modest", "comfortable", "rich"],
  "textures": {
   "limewash": "content/game/towns/kit/textures/limewash.png",
   "fieldstone": "content/game/towns/kit/textures/fieldstone.png",
@@ -43,12 +56,15 @@
   "tile": "content/game/towns/kit/textures/tile.png",
   "thatch": "content/game/towns/kit/textures/thatch.png",
   "planks": "content/game/towns/kit/textures/planks.png",
-  "oak": "content/game/towns/kit/textures/oak.png"
+  "oak": "content/game/towns/kit/textures/oak.png",
+  "moss": "content/game/towns/kit/textures/moss.png",
+  "plaster": "content/game/towns/kit/textures/plaster.png"
  },
  "sets": {
   "ochre-terracotta": {
    "about": "A port or river-town front: buff dressed stone below, yellow-ochre lime-wash above, slate-blue paint under terracotta.",
    "settlements": ["Port", "Town"],
+   "wealth": ["comfortable", "rich"],
    "lower": "wall/buff-dressed", "upper": "wall/yellow-ochre-limewash", "paint": "paint/slate-blue", "roof": "roof/terracotta",
    "planks": "planks/yellow-ochre", "trim": "trim/dark-oak",
    "alternates": {"paint": ["paint/spanish-brown", "paint/pearl-grey"], "planks": ["planks/red-ochre"]}
@@ -56,6 +72,7 @@
   "grey-slate": {
    "about": "A sober town front: buff dressed stone below, pale grey lime-wash above, Spanish-brown paint under slate.",
    "settlements": ["Port", "Town"],
+   "wealth": ["rich"],
    "lower": "wall/buff-dressed", "upper": "wall/pale-grey-limewash", "paint": "paint/spanish-brown", "roof": "roof/slate",
    "planks": "planks/red-ochre", "trim": "trim/dark-oak",
    "alternates": {"paint": ["paint/slate-blue", "paint/pearl-grey"], "planks": ["planks/yellow-ochre"]}
@@ -63,6 +80,7 @@
   "limewash-shakes": {
    "about": "The concept target's town house: lime-washed fieldstone with pearl-grey paint under silver shakes.",
    "settlements": ["Town"],
+   "wealth": ["comfortable"],
    "lower": "wall/pale-grey-limewash", "upper": "wall/pale-grey-limewash", "paint": "paint/pearl-grey", "roof": "roof/silver-shakes",
    "planks": "planks/oiled", "trim": "trim/oak",
    "alternates": {"paint": ["paint/slate-blue", "paint/spanish-brown"], "planks": ["planks/whitewashed"]}
@@ -70,6 +88,7 @@
   "fieldstone-shakes": {
    "about": "Natural materials, unpainted: bare fieldstone and weathered planks under honey shakes.",
    "settlements": ["Town", "Village", "Hamlet"],
+   "wealth": ["modest", "comfortable"],
    "lower": "wall/bare-fieldstone", "upper": "planks/unpainted", "paint": "paint/unpainted", "roof": "roof/honey-shakes",
    "planks": "planks/unpainted", "trim": "trim/oak",
    "alternates": {"upper": ["planks/oiled", "planks/tarred"], "planks": ["planks/oiled", "planks/tarred"]}
@@ -77,6 +96,7 @@
   "tarred-thatch": {
    "about": "The oldest and plainest: tarred planks on a fieldstone sill under straw thatch.",
    "settlements": ["Village", "Hamlet"],
+   "wealth": ["modest"],
    "lower": "wall/bare-fieldstone", "upper": "planks/tarred", "paint": "paint/unpainted", "roof": "roof/thatch",
    "planks": "planks/tarred", "trim": "trim/dark-oak",
    "alternates": {"upper": ["planks/unpainted", "planks/oiled"], "planks": ["planks/unpainted", "planks/oiled"]}
@@ -84,6 +104,7 @@
   "red-ochre-post": {
    "about": "A trading post's loud plain build: red-ochre planks, slate-blue paint, moss-stained shakes.",
    "settlements": ["TradingPost"],
+   "wealth": ["modest"],
    "lower": "wall/bare-fieldstone", "upper": "planks/red-ochre", "paint": "paint/slate-blue", "roof": "roof/moss-shakes",
    "planks": "planks/red-ochre", "trim": "trim/dark-oak"
   }

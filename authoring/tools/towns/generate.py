@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from pathlib import Path
 from typing import NamedTuple
 
 from buildings import barrel, bench, lantern, planter
 from geometry import ROOT, beam, box, empty, mesh
+from mathutils import Vector
 
 HERE = Path(__file__).resolve().parent
 UNSIGNED = "unsigned"
@@ -41,6 +43,14 @@ PARTITION = 0.12
 OVERHANG, GABLE_OVERHANG = 0.45, 0.35
 THICKNESS = {"masonry": 0.42, "frame": 0.24, "planks": 0.12}
 CORNER = 0.35  # the wall kept solid at each end of a front
+
+# Upkeep (#11486): a kept building is the building as built; each later level is drawn as a wear overlay over it, the
+# neglected one holding every mark the worn one does and more.
+UPKEEP = ("kept", "worn", "neglected")
+WEAR_LIFT = 0.012  # a wear mark stands this far proud of the face it marks
+WEAR_CLEAR = 0.12  # and keeps this far from an opening's edge
+WALL_PATCHES, WALL_TRIES = (1, 4), 24  # patches a wall face takes worn and neglected, and the places tried for them
+MOSS_CLUMPS, MOSS_TUFTS = (2, 6), (3, 6)  # moss clumps a roof slope takes worn and neglected, and the tufts in a clump
 
 
 def load():
@@ -344,8 +354,30 @@ def quoins(plan, f, parent, z0, z1, wall_front, wall_back):
                     (sx, sy, course - 0.03), f["dressing"], parent, bevel=0.02)
 
 
-def storey(plan, index, f, root):
-    """One storey's four walls with their openings and construction detail."""
+class Face(NamedTuple):
+    """One wall of a storey as storey() builds it: its frame (a point and turn about Z in the building's frame, the wall
+    running across the frame's x with its outer face toward the frame's -y), span, thickness, construction, finish and
+    height, and its openings (x0, x1, z0, z1) with the windows set in them (x, sill, width, height)."""
+
+    side: str
+    span: float
+    point: tuple
+    angle: float
+    t: float
+    construction: str
+    material: str
+    z0: float
+    z1: float
+    holes: list
+    windows: list
+
+    def outer(self):
+        """The frame's y of the face a passer-by sees: a frame wall's infill stands back between its posts."""
+        return 0.08 - self.t / 2 if self.construction == "frame" else -self.t / 2
+
+
+def wall_faces(plan, index, f):
+    """A storey's four walls with their openings: what storey() builds and wear() marks."""
     construction = plan.walls[min(index, len(plan.walls) - 1)]
     t = THICKNESS[construction]
     material = {"masonry": f["lower"] if index == 0 else f["upper"], "frame": f["upper"], "planks": f["planks"]}[construction]
@@ -354,21 +386,14 @@ def storey(plan, index, f, root):
     jetty = plan.jetty if index > 0 else 0
     front, back = plan.front_y - jetty, plan.back_y
     w = plan.w
-    room = bool(plan.d.get("room")) and index == 0
-    side_in_room = False
-    masonry = construction == "masonry"
-    if room:
-        # A side window stands in the middle of its wall: one that opens on the room shows the room, not a backing board.
-        room_front, room_back, _ = plan.room_walls()
-        side_in_room = room_front < (front + back) / 2 < room_back
     sides = [
         ("front", w, (0, front + t / 2, 0), 0),
         ("back", w, (0, back - t / 2, 0), 180),
         ("right", back - front - 2 * t, (w / 2 - t / 2, (front + back) / 2, 0), 90),
         ("left", back - front - 2 * t, (-w / 2 + t / 2, (front + back) / 2, 0), -90),
     ]
+    faces = []
     for side, span, point, angle in sides:
-        frame = empty(f"storey{index}.{side}", point, angle, root)
         holes = []
         windows = []
         if side == "front" and index == 0:
@@ -390,6 +415,27 @@ def storey(plan, index, f, root):
         elif side == "back" and index > 0:
             holes.append((-0.45, 0.45, z0 + UPPER_SILL, z0 + UPPER_SILL + 1.1))
             windows.append((0, z0 + UPPER_SILL, 0.9, 1.1))
+        faces.append(Face(side, span, point, angle, t, construction, material, z0, z1, holes, windows))
+    return faces
+
+
+def storey(plan, index, f, root):
+    """One storey's four walls with their openings and construction detail."""
+    faces = wall_faces(plan, index, f)
+    construction, t, material = faces[0].construction, faces[0].t, faces[0].material
+    z0, z1 = faces[0].z0, faces[0].z1
+    jetty = plan.jetty if index > 0 else 0
+    front, back = plan.front_y - jetty, plan.back_y
+    w = plan.w
+    room = bool(plan.d.get("room")) and index == 0
+    side_in_room = False
+    masonry = construction == "masonry"
+    if room:
+        # A side window stands in the middle of its wall: one that opens on the room shows the room, not a backing board.
+        room_front, room_back, _ = plan.room_walls()
+        side_in_room = room_front < (front + back) / 2 < room_back
+    for side, span, point, angle, *_, holes, windows in faces:
+        frame = empty(f"storey{index}.{side}", point, angle, root)
         if construction == "frame":
             # Posts at the corners and between openings, rails at sill and head, the infill set back between them.
             panels(f"{side}.infill", span, z0, z1, holes, material, t - 0.08, frame, y=0.04)
@@ -474,6 +520,42 @@ def outward(obj):
     work.free()
 
 
+def roof_planes(plan, f):
+    """Each roof slab as roof() lays it: its name, its corners (eave, eave, top, top, Blender frame; the eave first) and the
+    axis its courses run along. The slab's thickness hangs below these corners, so they are its upper face."""
+    form = plan.d["roof"]["form"]
+    rise = plan.d["roof"]["rise"]
+    h, w = plan.eaves, plan.w
+    front, back = plan.front_y - plan.jetty, plan.back_y
+    thatch = 0.15 if f["thick-roof"] else 0
+    planes = []
+    if form == "gable-along":
+        ox, oy = GABLE_OVERHANG, OVERHANG + thatch
+        ridge_y, ridge_z = (front + back) / 2, h + rise
+        drop = rise * oy / ((back - front) / 2)
+        for y_eave, label in ((front - oy, "front"), (back + oy, "back")):
+            corners = [(-w / 2 - ox, y_eave, h - drop), (w / 2 + ox, y_eave, h - drop), (w / 2 + ox, ridge_y, ridge_z), (-w / 2 - ox, ridge_y, ridge_z)]
+            if label == "back":
+                corners = [corners[1], corners[0], corners[3], corners[2]]
+            planes.append((f"roof.{label}", corners, 0))
+    elif form == "gable-across":
+        ox, oy = OVERHANG + thatch, GABLE_OVERHANG
+        ridge_z = h + rise
+        drop = rise * ox / (w / 2)
+        for sign in (-1, 1):
+            corners = [(sign * (w / 2 + ox), front - oy, h - drop), (sign * (w / 2 + ox), back + oy, h - drop), (0, back + oy, ridge_z), (0, front - oy, ridge_z)]
+            if sign < 0:
+                corners = [corners[1], corners[0], corners[3], corners[2]]
+            planes.append((f"roof.side{sign}", corners, 1))
+    else:
+        ox, oy = 0.3, 0.35
+        high, low = h + rise, h
+        slope = rise / (back - front)
+        corners = [(w / 2 + ox, back + oy, low - slope * oy), (-w / 2 - ox, back + oy, low - slope * oy), (-w / 2 - ox, front - oy, high + slope * oy), (w / 2 + ox, front - oy, high + slope * oy)]
+        planes.append(("roof.pent", corners, 0))
+    return planes
+
+
 def roof(plan, f, root, wall_t):
     """The roof over the walls, and the gables it leaves; returns the chimney tops' game points as Blender points."""
     form = plan.d["roof"]["form"]
@@ -486,16 +568,14 @@ def roof(plan, f, root, wall_t):
     if plan.walls[-1] == "planks":
         gable_material = f["planks"]
     tops = []
+    for name, corners, axis in roof_planes(plan, f):
+        slab(name, corners, thick, f["roof"], root, axis)
     if form == "gable-along":
         # The ridge runs along the front; eaves to street and back, gables at the sides.
         ox, oy = GABLE_OVERHANG, OVERHANG + (0.15 if f["thick-roof"] else 0)
         ridge_y, ridge_z = (front + back) / 2, h + rise
         drop = rise * oy / ((back - front) / 2)
-        for y_eave, label in ((front - oy, "front"), (back + oy, "back")):
-            corners = [(-w / 2 - ox, y_eave, h - drop), (w / 2 + ox, y_eave, h - drop), (w / 2 + ox, ridge_y, ridge_z), (-w / 2 - ox, ridge_y, ridge_z)]
-            if label == "back":
-                corners = [corners[1], corners[0], corners[3], corners[2]]
-            slab(f"roof.{label}", corners, thick, f["roof"], root, 0)
+        for y_eave in (front - oy, back + oy):
             if not f["thick-roof"]:
                 beam("roof.fascia", (-w / 2 - ox, y_eave, h - drop - 0.06), (w / 2 + ox, y_eave, h - drop - 0.06), 0.14, f["trim"], root)
         for x in (-w / 2 + wall_t / 2, w / 2 - wall_t / 2):
@@ -516,10 +596,6 @@ def roof(plan, f, root, wall_t):
         ridge_z = h + rise
         drop = rise * ox / (w / 2)
         for sign in (-1, 1):
-            corners = [(sign * (w / 2 + ox), front - oy, h - drop), (sign * (w / 2 + ox), back + oy, h - drop), (0, back + oy, ridge_z), (0, front - oy, ridge_z)]
-            if sign < 0:
-                corners = [corners[1], corners[0], corners[3], corners[2]]
-            slab(f"roof.side{sign}", corners, thick, f["roof"], root, 1)
             if not f["thick-roof"]:
                 beam("roof.fascia", (sign * (w / 2 + ox), front - oy, h - drop - 0.06), (sign * (w / 2 + ox), back + oy, h - drop - 0.06), 0.14, f["trim"], root)
         for y, inward in ((front + wall_t / 2, 1), (back - wall_t / 2, -1)):
@@ -539,10 +615,8 @@ def roof(plan, f, root, wall_t):
     else:
         # A pent roof: high over the street, falling to the back.
         ox, oy = 0.3, 0.35
-        high, low = h + rise, h
+        high = h + rise
         slope = rise / (back - front)
-        corners = [(w / 2 + ox, back + oy, low - slope * oy), (-w / 2 - ox, back + oy, low - slope * oy), (-w / 2 - ox, front - oy, high + slope * oy), (w / 2 + ox, front - oy, high + slope * oy)]
-        slab("roof.pent", corners, thick, f["roof"], root, 0)
         for x in (-w / 2 + wall_t / 2, w / 2 - wall_t / 2):
             # The side walls rise to meet the slope.
             pts = [(x, front + 0.01, h), (x, back - 0.01, h), (x, front + 0.01, high - 0.02)]
@@ -630,6 +704,181 @@ def lamps(plan, root):
     if x > plan.w / 2 - 0.2:
         x = bay["x"] - bay["width"] / 2 - 0.4
     lantern("entrance.lantern", (x, plan.front_y - 0.3, plan.floor + (COUNTER_HEAD if plan.counter else DOOR_HEIGHT) + 0.1), root, lights=False)
+
+
+def ring(rng, centre, e1, e2, rx, ry, points=10):
+    """An irregular patch about a centre, as a fan: its outline's radii jittered, wound so that e1 x e2 is its face."""
+    outline = []
+    for i in range(points):
+        a = 2 * math.pi * i / points
+        r = rng.uniform(0.62, 1.0)
+        outline.append(tuple(centre[k] + (e1[k] * math.cos(a) * rx + e2[k] * math.sin(a) * ry) * r for k in range(3)))
+    return [tuple(centre), *outline], [(0, 1 + i, 1 + (i + 1) % points) for i in range(points)]
+
+
+class Marks:
+    """The wear marks one building gathers at one upkeep level. Every mark is drawn from the building's own stream
+    whatever the level, so the marks a level keeps are the same ones at every level that keeps them."""
+
+    def __init__(self, key, level, root):
+        self.rng = random.Random(f"wear/{key}")
+        self.rank = UPKEEP.index(level)
+        self.root = root
+        self.count = 0
+
+    def keep(self, rank):
+        return rank <= self.rank
+
+    def patch(self, rank, vertices, faces, material, parent):
+        if self.keep(rank):
+            self.count += 1
+            mesh(f"wear.{self.count}", vertices, faces, material, parent)
+
+    def box(self, rank, location, size, material, parent, turn=0.0):
+        if self.keep(rank):
+            self.count += 1
+            holder = empty(f"wear.{self.count}", location, parent=parent)
+            holder.rotation_euler.y = math.radians(turn)
+            box(f"wear.{self.count}.box", (0, 0, 0), size, material, holder, bevel=0)
+
+
+def clear_of(holes, x0, x1, z0, z1):
+    return not any(x0 < h[1] + WEAR_CLEAR and h[0] - WEAR_CLEAR < x1 and z0 < h[3] + WEAR_CLEAR and h[2] - WEAR_CLEAR < z1 for h in holes)
+
+
+def wall_marks(marks, face, frame, index):
+    """A wall's marks by what it is built of: lime-wash fallen away in patches (the stone, or a frame's daub, under it),
+    damp rising up a stone wall's foot, and on planks a mended board and boards gone grey."""
+    rng = marks.rng
+    y = face.outer() - WEAR_LIFT
+    limewash = "limewash" in face.material
+    planks = face.material.startswith("planks.")
+    if limewash or planks:
+        under = ("wear.daub" if face.construction == "frame" else "wear.bare-stone") if limewash else "wear.grey-plank"
+        placed = 0
+        for _ in range(WALL_TRIES):
+            rx, ry = rng.uniform(0.2, 0.5), rng.uniform(0.16, 0.36)
+            x, z = rng.uniform(-face.span / 2 + 0.3, face.span / 2 - 0.3), rng.uniform(face.z0 + 0.2, face.z1 - 0.2)
+            vertices, faces = ring(rng, (x, y, z), (1, 0, 0), (0, 0, 1), rx, ry, points=14)
+            fits = abs(x) + rx < face.span / 2 - 0.15 and face.z0 + 0.08 < z - ry and z + ry < face.z1 - 0.1
+            if placed < WALL_PATCHES[-1] and fits and clear_of(face.holes, x - rx, x + rx, z - ry, z + ry):
+                marks.patch(1 if placed < WALL_PATCHES[0] else 2, vertices, faces, under, frame)
+                placed += 1
+    if planks:
+        # A mended board: one new plank, unweathered, up the wall between its openings.
+        x = rng.uniform(-face.span / 2 + 0.4, face.span / 2 - 0.4)
+        z0, z1 = face.z0 + 0.15, face.z1 - 0.15
+        if clear_of(face.holes, x - 0.09, x + 0.09, z0, z1):
+            marks.box(1, (x, y - 0.004, (z0 + z1) / 2), (0.17, 0.012, z1 - z0), "wear.fresh-plank", frame)
+    elif not limewash and index == 0 and face.construction == "masonry":
+        # Damp rising up a stone wall's foot: a band along it, its top ragged, broken where a door or counter comes down.
+        damp = "wear.damp-masonry" if "dressed" in face.material else "wear.damp-fieldstone"
+        steps = max(2, round(face.span / 0.35))
+        xs = [-face.span / 2 + 0.05 + i * (face.span - 0.1) / steps for i in range(steps + 1)]
+        tops = [rng.uniform(0.0, 1.0) for _ in xs]
+        for rank, (low, high) in ((1, (0.18, 0.38)), (2, (0.35, 0.7))):
+            if not marks.keep(rank) or marks.keep(rank + 1):
+                continue  # each level draws its own band height from the same ragged line
+            vertices, faces = [], []
+            for i, x in enumerate(xs):
+                vertices += [(x, y, 0.0), (x, y, low + (high - low) * tops[i])]
+                if i and clear_of(face.holes, xs[i - 1], x, 0, high):
+                    a = len(vertices) - 4
+                    faces.append((a, a + 2, a + 3, a + 1))
+            if faces:
+                marks.patch(rank, vertices, faces, damp, frame)
+
+
+def roof_marks(marks, plan, f, root):
+    """A roof's marks: moss gathered low on every slope, and on a neglected roof a course slipped and the gap it left,
+    or on thatch a hollow worn dark."""
+    rng = marks.rng
+    for _, corners, _ in roof_planes(plan, f):
+        c0, c1, _, c3 = (Vector(c) for c in corners)
+        along, up = c1 - c0, c3 - c0
+        e1, e2 = along.normalized(), up.normalized()
+        normal = e1.cross(e2)
+        if normal.z < 0:
+            e1, normal = -e1, -normal
+        lift = normal * (WEAR_LIFT + 0.008)
+        for n in range(MOSS_CLUMPS[-1]):
+            # A clump of small tufts low on the slope, overlapping, the way moss spreads along the courses.
+            a, b = rng.uniform(0.1, 0.9), rng.uniform(0.05, 0.45)
+            count = rng.randint(*MOSS_TUFTS)
+            for _ in range(count):
+                da, db = rng.uniform(-0.5, 0.5), rng.uniform(-0.25, 0.25)
+                rx, ry = rng.uniform(0.12, 0.32), rng.uniform(0.09, 0.2)
+                at = a * along.length + da, b * up.length + db
+                vertices, faces = ring(rng, c0 + e1 * at[0] + e2 * at[1] + lift, e1, e2, rx, ry, points=14)
+                if rx < min(at[0], along.length - at[0]) - 0.05 and ry < at[1] - 0.02:
+                    marks.patch(1 if n < MOSS_CLUMPS[0] else 2, vertices, faces, "wear.moss", root)
+        a, b = rng.uniform(0.2, 0.8), rng.uniform(0.25, 0.7)
+        if f["thick-roof"]:
+            vertices, faces = ring(rng, c0 + along * a + up * b + lift, e1, e2, 0.8, 0.5)
+            marks.patch(2, vertices, faces, "wear.worn-thatch", root)
+            continue
+        # A slipped course: a strip of the roof slid down the slope, the gap it left dark above it.
+        width, course = rng.uniform(0.6, 1.1), 0.32
+        centre = c0 + along * a + up * b
+        gap = [centre + e1 * (sx * width / 2) + e2 * (sz * course / 2) + lift for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        marks.patch(2, gap, [(0, 1, 2, 3)], "wear.gap", root)
+        slid = centre - e2 * (course * 0.7) + normal * 0.03
+        turn = rng.uniform(-0.12, 0.12)
+        side = e1 * math.cos(turn) + e2 * math.sin(turn)
+        across = normal.cross(side)
+        strip = [slid + side * (sx * width / 2) + across * (sz * course / 2) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        marks.patch(2, strip, [(0, 1, 2, 3)], f["roof"], root)
+
+
+def front_marks(marks, plan, f, face, frame):
+    """The front's marks: a mended plank in a shut door, a window boarded over, and weeds along the wall's foot."""
+    rng = marks.rng
+    door_bay = plan.door
+    if door_bay and plan.d.get("door") != "open":
+        # One plank of a shut leaf replaced, new and unpainted.
+        leaves = 2 if door_bay["width"] > 1.4 else 1
+        span = door_bay["width"] / leaves
+        boards = max(3, round(span / 0.2))
+        side = -1 if rng.random() < 0.5 or leaves == 1 else 1
+        b = rng.randrange(boards)
+        x = door_bay["x"] + side * door_bay["width"] / 2 - side * (b + 0.5) * span / boards
+        y = -face.t / 2 + DOOR_HINGE - 0.035 - 0.006
+        marks.box(1, (x, y, plan.floor + DOOR_HEIGHT / 2), (span / boards - 0.012, 0.01, DOOR_HEIGHT - 0.06), "wear.fresh-plank", frame)
+    if face.windows:
+        x, z, width, height = face.windows[rng.randrange(len(face.windows))]
+        for level in (0.22, 0.52, 0.8):
+            marks.box(2, (x, -face.t / 2 - 0.035, z + height * level), (width, 0.03, 0.15), "wear.grey-plank", frame, turn=rng.uniform(-6, 6))
+    low = [(h[0] - 0.5, h[1] + 0.5) for h in face.holes if h[2] < plan.floor + 0.5]
+    for n in range(9):
+        x = rng.uniform(-face.span / 2 + 0.15, face.span / 2 - 0.15)
+        blades = [(rng.uniform(0, 2 * math.pi), rng.uniform(0.25, 0.6), rng.uniform(0.06, 0.2)) for _ in range(9)]
+        if any(x0 < x < x1 for x0, x1 in low):
+            continue
+        rank = 1 if n < 2 else 2
+        base = (x, -face.t / 2 - 0.1, 0.0)
+        for turn, height, lean in blades:
+            tip = (base[0] + math.cos(turn) * lean, base[1] - abs(math.sin(turn)) * lean, height)
+            left = (base[0] - 0.035 * math.sin(turn), base[1] - 0.015, 0.0)
+            right = (base[0] + 0.035 * math.sin(turn), base[1] + 0.015, 0.0)
+            marks.patch(rank, [left, right, tip], [(0, 1, 2), (0, 2, 1)], "wear.weeds", frame)
+
+
+def wear(key, design, f, level):
+    """The wear overlay of one building at one upkeep level (#11486): marks laid over its faces from the same numbers that
+    built them, in the building's frame, to stand with it. None at the kept level."""
+    if level == "kept":
+        return None
+    plan = Plan(design)
+    root = empty(f"{key}-{level}")
+    marks = Marks(key, level, root)
+    for index in range(plan.storeys):
+        for face in wall_faces(plan, index, f):
+            frame = empty(f"wear.storey{index}.{face.side}", face.point, face.angle, root)
+            wall_marks(marks, face, frame, index)
+            if face.side == "front" and index == 0:
+                front_marks(marks, plan, f, face, frame)
+    roof_marks(marks, plan, f, root)
+    return root
 
 
 def generate(key, design, f):

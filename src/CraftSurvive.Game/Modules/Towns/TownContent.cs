@@ -8,6 +8,9 @@ namespace CraftSurvive.Game.Modules.Towns;
 /// <summary>A kit piece's hanging sign: its own mesh, swung about its suspension point.</summary>
 internal sealed record KitSign(string Mesh, string[] Materials, Vector3 Pivot, Vector3 Axis);
 
+/// <summary>A building's wear overlay at one upkeep level (#11486): a mesh standing in the building's own frame, over it.</summary>
+internal sealed record KitWear(string Mesh, string[] Materials);
+
 /// <summary>
 /// One placeable piece of the town kit (authoring/tools/towns/export_kit.py), in its own frame: glTF Y-up, front
 /// facing +Z. A building also has an entrance, a selection box and a sign. A market stall (#11406) is a <see cref="Counter"/>
@@ -17,20 +20,23 @@ internal sealed record KitSign(string Mesh, string[] Materials, Vector3 Pivot, V
 internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] Materials, Vector3 Min, Vector3 Max,
     Vector3[] Lamps, Vector3[] Chimneys, Vector3? Entrance = null, Vector3 SelectionCentre = default, Vector3 SelectionSize = default,
     KitSign? Sign = null, Vector3? Keeper = null, bool Counter = false, KitBox? Space = null, KitBox[]? ClearBoxes = null,
-    SettlementKind[]? Settlements = null)
+    SettlementKind[]? Settlements = null, Wealth[]? Wealths = null, IReadOnlyDictionary<Upkeep, KitWear>? Wear = null)
 {
     /// <summary>The places in its room an interior leaves empty.</summary>
     internal KitBox[] Clear => ClearBoxes ?? [];
 
     /// <summary>Whether the piece is built for a settlement type (#11468): a generated building names the types its palette set suits.</summary>
     internal bool Suits(SettlementKind kind) => Settlements is null || Settlements.Contains(kind);
+
+    /// <summary>How many steps of wealth the piece stands from one it may be built for (#11486): 0 for a piece built for any.</summary>
+    internal int WealthFrom(Wealth wealth) => Wealths is null ? 0 : Wealths.Min(built => Math.Abs((int)built - (int)wealth));
 }
 
 /// <summary>
 /// A piece as a town's plan places it, in the town's frame (#11403); a service piece is kept by a keeper the traveller talks to at
 /// its door (#11405). A pier reaches out over the water along its +X and is fitted to the measured shore when its town stands (#10004).
 /// </summary>
-internal sealed record TownPiece(string Piece, Vector3 At, float Yaw, string? Service, bool Pier = false);
+internal sealed record TownPiece(string Piece, Vector3 At, float Yaw, string? Service, bool Pier = false, Upkeep Upkeep = Upkeep.Kept);
 
 /// <summary>Text that holds under some conditions (all of its tags), or always when it names none.</summary>
 internal sealed record TownLine(string[] When, string Text);
@@ -183,6 +189,14 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             if (piece.TryGetProperty("space", out JsonElement space)) read = read with { Space = Box(space) };
             if (piece.TryGetProperty("settlements", out JsonElement settlements))
                 read = read with { Settlements = [.. settlements.EnumerateArray().Select(kind => Enum.Parse<SettlementKind>(kind.GetString()!))] };
+            if (piece.TryGetProperty("wealth", out JsonElement wealth))
+                read = read with { Wealths = [.. wealth.EnumerateArray().Select(step => Enum.Parse<Wealth>(step.GetString()!, ignoreCase: true))] };
+            if (piece.TryGetProperty("wear", out JsonElement wear))
+                read = read with
+                {
+                    Wear = wear.EnumerateObject().ToDictionary(level => Enum.Parse<Upkeep>(level.Name, ignoreCase: true),
+                        level => new KitWear(level.Value.GetProperty("mesh").GetString()!, Strings(level.Value.GetProperty("materials")))),
+                };
             if (piece.TryGetProperty("clear", out JsonElement clear)) read = read with { ClearBoxes = [.. clear.EnumerateArray().Select(Box)] };
             if (piece.TryGetProperty("sign", out JsonElement sign))
                 read = read with

@@ -79,6 +79,10 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     /// <summary>The reproducible choices, for readouts and tests.</summary>
     internal string Recipe => $"{Plan.Source}/{Palette}";
 
+    /// <summary>Its wealth and fortune, and how many of its buildings are kept, worn and neglected (#11486), for readouts.</summary>
+    internal string Means => $"{Plan.Wealth}/{Plan.Fortune}/" + string.Join(",", Enum.GetValues<Upkeep>()
+        .Select(upkeep => $"{upkeep}:{Plan.Upkeeps.Values.Count(value => value == upkeep)}"));
+
     /// <summary>Whether a point lies on the town's grid, the land side of its waterfront: in the town, for its sounds.</summary>
     internal bool Holds(double x, double z) => Settlement.Ground.InYard(x, z);
 
@@ -109,7 +113,8 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
             {
                 string fill = plan.Fills[(column, row, building.Slot)];
                 Vector2 at = TownPlanner.InFrame(ground, column, row, building.At);
-                pieces.Add(new(fill, new(at.X, 0, at.Y), building.Yaw, building.Service));
+                pieces.Add(new(fill, new(at.X, 0, at.Y), building.Yaw, building.Service,
+                    Upkeep: plan.Upkeeps.GetValueOrDefault((column, row, building.Slot))));
                 if (plan.Interiors.TryGetValue((column, row, building.Slot), out string? key))
                     pieces.AddRange(Furnished(content.Kit[fill], content.Interiors[key], new(at.X, 0, at.Y), building.Yaw));
             }
@@ -200,7 +205,7 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     }
 
     internal string Describe => string.Create(CultureInfo.InvariantCulture,
-        $"{Key}|{Settlement.Kind}|{Frame.X:F0},{Frame.Z:F0}|ground={Frame.Y:F1}|facing={Frame.FacingX:F2},{Frame.FacingZ:F2}|{Recipe}");
+        $"{Key}|{Settlement.Kind}|{Frame.X:F0},{Frame.Z:F0}|ground={Frame.Y:F1}|facing={Frame.FacingX:F2},{Frame.FacingZ:F2}|{Recipe}|{Means}");
 
     /// <summary>
     /// A stable cosmetic draw, not System.HashCode (which varies by process): FNV-1a keys mixed by

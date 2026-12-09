@@ -57,7 +57,8 @@ class TownStore:
                           "entrance": piece.get("entrance"), "keeper": piece.get("keeper"), "counter": piece.get("counter", False),
                           "space": piece.get("space"), "clear": piece.get("clear"),
                           "design": piece.get("design"), "set": piece.get("set"), "variant": piece.get("variant"),
-                          "settlements": piece.get("settlements")}
+                          "settlements": piece.get("settlements"), "wealth": piece.get("wealth"),
+                          "wear": {level: CONTENT_MOUNT + wear["mesh"] for level, wear in piece.get("wear", {}).items()}}
                     for key, piece in kit.items() if piece.get("mesh")},
             "blockMetres": 32,
             "tileMetres": 2,

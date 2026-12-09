@@ -16,6 +16,9 @@ import {
   fillDesigns,
   paletteSets,
   variantCount,
+  UPKEEP,
+  WEALTH,
+  wealthSets,
   slotInterior,
   type BlockLayer,
   type TownBlock,
@@ -257,18 +260,20 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
   const [layers, setLayers] = useState(ALL_LAYERS);
   const [failure, setFailure] = useState<string | null>(null);
   const [building, setBuilding] = useState<string | null>(null);
-  const sets = paletteSets(doc.kit);
+  const [wealth, setWealth] = useState<string>('');
+  const sets = wealthSets(doc.kit, wealth || undefined);
   const [set, setSet] = useState<string>('');
+  const [upkeep, setUpkeep] = useState<string>('kept');
   const variants = variantCount(doc.kit);
   const [variant, setVariant] = useState(1);
   const hosts = interior ? Object.entries(doc.kit).filter(([, entry]) => fits(interior, entry)).map(([key]) => key) : [];
   const host = building && hosts.includes(building) ? building : hosts[0];
-  const showing = { block, interior, host, set, variant };
+  const showing = { block, interior, host, set, variant, upkeep };
   const current = useRef(showing);
   current.current = showing;
   const shown = (scene: TownBlockSceneHandle) => {
-    const { block: b, interior: i, host: h, set: s, variant: v } = current.current;
-    return b ? scene.show(b, s || undefined, v) : i && h ? scene.showInterior(i, h) : Promise.resolve();
+    const { block: b, interior: i, host: h, set: s, variant: v, upkeep: u } = current.current;
+    return b ? scene.show(b, s || undefined, v, u) : i && h ? scene.showInterior(i, h) : Promise.resolve();
   };
 
   useEffect(() => {
@@ -291,7 +296,7 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
   useEffect(() => {
     setFailure(null);
     if (handle.current) shown(handle.current).catch(err => setFailure(String(err)));
-  }, [block?.key, interior?.key, host, set, variant]);
+  }, [block?.key, interior?.key, host, set, variant, upkeep]);
 
   useEffect(() => handle.current?.setLayers(layers), [layers]);
 
@@ -306,6 +311,25 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
           </label>
         ))}
       </div>
+      {block && paletteSets(doc.kit).length ? (
+        <div class="cave-3d-controls">
+          <span class="muted">Wealth (#11486):</span>
+          {['', ...WEALTH].map(name => (
+            <label key={name || 'any'} class="toggle">
+              <input
+                type="radio"
+                name="building-wealth"
+                checked={name === wealth}
+                onChange={() => {
+                  setWealth(name);
+                  if (set && !wealthSets(doc.kit, name || undefined).includes(set)) setSet('');
+                }}
+              />
+              {name || 'any'}
+            </label>
+          ))}
+        </div>
+      ) : null}
       {block && sets.length ? (
         <div class="cave-3d-controls">
           <span class="muted">Buildings (#11468):</span>
@@ -327,6 +351,17 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
             </label>
           ))}
           <span class="muted">a design with fewer shows its first</span>
+        </div>
+      ) : null}
+      {block && set ? (
+        <div class="cave-3d-controls">
+          <span class="muted">Upkeep (#11486):</span>
+          {UPKEEP.map(level => (
+            <label key={level} class="toggle">
+              <input type="radio" name="building-upkeep" checked={level === upkeep} onChange={() => setUpkeep(level)} />
+              {level}
+            </label>
+          ))}
         </div>
       ) : null}
       {interior ? (

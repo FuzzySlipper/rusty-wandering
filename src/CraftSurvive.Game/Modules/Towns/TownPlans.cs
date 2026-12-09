@@ -115,6 +115,16 @@ internal sealed record TownPlan(string Source, int Columns, int Rows, PlanCell[]
     internal IReadOnlyDictionary<(int Column, int Row, string Slot), string> Interiors { get; init; } =
         new Dictionary<(int Column, int Row, string Slot), string>();
 
+    /// <summary>The settlement's wealth (#11486): what its edges are built with, its centre a step above.</summary>
+    internal Wealth Wealth { get; init; } = Wealth.Comfortable;
+
+    /// <summary>How the settlement is faring (#11486): what its buildings' upkeep follows.</summary>
+    internal Fortune Fortune { get; init; } = Fortune.Steady;
+
+    /// <summary>Each building slot's upkeep (#11486): kept, or worn or neglected under its building's wear overlay.</summary>
+    internal IReadOnlyDictionary<(int Column, int Row, string Slot), Upkeep> Upkeeps { get; init; } =
+        new Dictionary<(int Column, int Row, string Slot), Upkeep>();
+
     internal PlanCell At(int column, int row) => Cells[(column * Rows) + row];
 
     /// <summary>The row the traveller comes in at.</summary>
@@ -210,7 +220,11 @@ internal static class TownPlanner
         TownGrid grid = settlement.Ground.Grid;
         ulong identity = Hash(settlement.Key);
         TownPlan shape = new("rules", grid.Columns, grid.Rows, new PlanCell[grid.Columns * grid.Rows], BlockSide.North, 0,
-            new Dictionary<(int, int, string), string>()) { Kind = settlement.Kind, Inland = settlement.Ground.Inland };
+            new Dictionary<(int, int, string), string>())
+        {
+            Kind = settlement.Kind, Inland = settlement.Ground.Inland,
+            Wealth = TownWealth.Of(settlement, identity), Fortune = TownWealth.FortuneOf(settlement, identity),
+        };
         // The capital's plan as laid; a further port (#11452) takes its kind's plan as laid or mirrored, drawn from its key, since the
         // rules find no plan on a grid that large in reach of the search.
         HandLaidPlan? laid = content.HandLaid.FirstOrDefault(plan => plan.Lays(settlement))
@@ -243,19 +257,22 @@ internal static class TownPlanner
     /// The plan with its arrival column (the market's, else the inn's, else the provisioner's, else any street the traveller can come in
     /// on) and each slot's kit building drawn; then, for a slot that keeps a service in a building with a room, an interior of that trade
     /// drawn from those that fit the room (#11406), the shop's two draws. A slot's building is drawn from the fills built for the town's
-    /// settlement type (#11468), or from all of them where none is, leaving out any already standing next door (#11488) while another
-    /// remains.
+    /// settlement type (#11468), or from all of them where none is; of those, from the ones built for its block's wealth, or the nearest
+    /// wealth any is built for (#11486); leaving out any already standing next door (#11488) while another remains. Each slot's upkeep
+    /// is drawn from a care of its own against the town's fortune.
     /// </summary>
     private static TownPlan? Finish(TownPlan plan, TownContent content, ulong identity)
     {
         int? column = Arriving(plan, content, Market) ?? Arriving(plan, content, "inn") ?? Arriving(plan, content, "provisioner") ?? Arriving(plan, content, null);
         if (column is null) return null;
         Dictionary<(int, int, string), string> fills = [], interiors = [];
+        Dictionary<(int, int, string), Upkeep> upkeeps = [];
         List<(Vector2 At, string Fill)> drawn = [];
         foreach ((int c, int r, PlanCell cell) in plan.All())
             foreach (BlockBuilding building in content.Variants[cell.Variant].Buildings)
             {
-                string[] suited = Suited(building, content, plan.Kind);
+                string[] suited = Worthy(Suited(building, content, plan.Kind), content, TownWealth.At(plan.Wealth, content.Variants[cell.Variant]));
+                upkeeps[(c, r, building.Slot)] = TownWealth.UpkeepOf(plan.Fortune, TownWealth.CareOf(identity, c, r, building.Slot));
                 Vector2 at = new Vector2(c, r) * TownBlock.Metres + building.At;
                 string[] apart = [.. suited.Where(fill => !drawn.Any(other => other.Fill == fill && Vector2.Distance(other.At, at) < NextDoorMetres))];
                 string[] choices = apart.Length > 0 ? apart : suited;
@@ -268,7 +285,7 @@ internal static class TownPlanner
                 if (fitting.Length > 0) interiors[(c, r, building.Slot)] = fitting[(int)(Draw(identity, $"interior/{c}/{r}/{building.Slot}") % (ulong)fitting.Length)].Key;
             }
 
-        return plan with { ArrivalColumn = column.Value, Fills = fills, Interiors = interiors };
+        return plan with { ArrivalColumn = column.Value, Fills = fills, Interiors = interiors, Upkeeps = upkeeps };
     }
 
     /// <summary>
@@ -406,6 +423,13 @@ internal static class TownPlanner
     {
         string[] suited = [.. building.Fill.Where(fill => content.Kit[fill].Suits(kind))];
         return suited.Length > 0 ? suited : building.Fill;
+    }
+
+    /// <summary>Of a slot's suited fills, those built for a wealth (#11486), or for the nearest wealth any of them is built for.</summary>
+    internal static string[] Worthy(string[] suited, TownContent content, Wealth wealth)
+    {
+        int nearest = suited.Min(fill => content.Kit[fill].WealthFrom(wealth));
+        return [.. suited.Where(fill => content.Kit[fill].WealthFrom(wealth) == nearest)];
     }
 
     private static bool OnArrivalSide(TownPlan plan, int row) => plan.Behind(row) <= (plan.Rows - 1) / 2;

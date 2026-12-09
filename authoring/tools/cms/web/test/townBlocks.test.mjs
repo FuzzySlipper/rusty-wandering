@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { createBlockContents } from '../src/viewer/TownBlockContents.ts';
-import { fillDesigns, paletteSets, slotFill, variantCount } from '../src/townBlocks.ts';
+import { fillDesigns, paletteSets, slotFill, variantCount, wealthSets } from '../src/townBlocks.ts';
 
 const ground = Array(16).fill('S'.repeat(16));
 const edges = { north: 'street', east: 'street', south: 'street', west: 'street' };
@@ -94,4 +94,17 @@ test('a slot shows its building in the palette set asked for, else its first fil
   assert.equal(slotFill(slot, made), 'cottage-grey');
   assert.deepEqual(paletteSets(made), ['grey', 'thatch']);
   assert.deepEqual(fillDesigns(slot, made), ['cottage in grey, thatch', 'house in grey']);
+});
+
+test('a wealth narrows the palette sets to those built for it (#11486)', () => {
+  const kit = {
+    'cottage-grey': { kind: 'building', mesh: 'a.glb', set: 'grey', wealth: ['rich'] },
+    'cottage-thatch': { kind: 'building', mesh: 'b.glb', set: 'thatch', wealth: ['modest'] },
+    'cottage-field': { kind: 'building', mesh: 'c.glb', set: 'field', wealth: ['modest', 'comfortable'] },
+    barrel: { kind: 'dressing', mesh: 'd.glb' },
+  };
+  assert.deepEqual(wealthSets(kit), ['field', 'grey', 'thatch']);
+  assert.deepEqual(wealthSets(kit, 'modest'), ['field', 'thatch']);
+  assert.deepEqual(wealthSets(kit, 'comfortable'), ['field']);
+  assert.deepEqual(wealthSets(kit, 'rich'), ['grey']);
 });

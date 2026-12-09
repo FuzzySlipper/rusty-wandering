@@ -36,7 +36,7 @@ export interface BlockContents {
   layers: Record<BlockLayer, THREE.Group>;
   /** Shows a block: its overlays at once, its kit meshes once they load, unless another block was shown meanwhile. */
   /** Shows a block, each slot filled by its building in the palette set named, else its first fill (#11468). */
-  show: (block: TownBlock, set?: string, variant?: number) => Promise<void>;
+  show: (block: TownBlock, set?: string, variant?: number, upkeep?: string) => Promise<void>;
   /** Shows an interior (#11406) standing in a building at the origin: its room and the places it keeps clear outlined. */
   showInterior: (interior: TownInterior, building: string) => Promise<void>;
   clear: () => void;
@@ -78,17 +78,20 @@ export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSou
     return object;
   };
 
-  const load = async (piece: string, at: [number, number], yaw: number | undefined, y = 0): Promise<THREE.Object3D | null> => {
+  const load = async (piece: string, at: [number, number], yaw: number | undefined, y = 0, upkeep?: string): Promise<THREE.Object3D | null> => {
     const entry = kit[piece];
     if (!entry) return null;
     const root = (await mesh(entry.mesh)).clone(true);
+    // A worn or neglected building stands under its wear overlay (#11486), in its own frame.
+    const wear = upkeep ? entry.wear?.[upkeep] : undefined;
+    if (wear) root.add((await mesh(wear)).clone(true));
     root.position.set(at[0], y, at[1]);
     root.rotation.y = turn(yaw);
     root.userData.piece = piece;
     return root;
   };
 
-  const show = async (block: TownBlock, set?: string, variant?: number) => {
+  const show = async (block: TownBlock, set?: string, variant?: number, upkeep?: string) => {
     const mine = ++generation;
     clear();
     const [wide, deep] = block.size ?? [1, 1];
@@ -194,7 +197,7 @@ export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSou
       return interior ? furnish(interior, kit[slotFill(building, kit, set, variant)!], building.at, building.yaw) : [];
     });
     const roots = await Promise.all([
-      ...(block.buildings ?? []).filter(building => building.fill.length).map(building => load(slotFill(building, kit, set, variant)!, building.at, building.yaw)),
+      ...(block.buildings ?? []).filter(building => building.fill.length).map(building => load(slotFill(building, kit, set, variant)!, building.at, building.yaw, 0, upkeep)),
       ...(block.pieces ?? []).map(piece => load(piece.piece, piece.at, piece.yaw)),
       ...furnished.map(placed => load(placed.piece, placed.at, placed.yaw, placed.y)),
     ]);

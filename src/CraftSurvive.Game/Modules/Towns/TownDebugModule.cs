@@ -28,7 +28,7 @@ public sealed class TownDebugModule(Func<string> read, Func<string> sites, Func<
     [DebugCommand("craft.town.keepers", Description = "The standing town's services: keeper spot, door and the traveller's distance to each, and which is faced (#11405).")]
     public string Keepers() => keepers();
 
-    [DebugCommand("craft.town.sites", Description = "This world's towns: key, kind, seat, pad height, facing toward the water and recipe.")]
+    [DebugCommand("craft.town.sites", Description = "This world's towns: key, kind, seat, pad height, facing toward the water, recipe and means (wealth/fortune/upkeep counts, #11486).")]
     public string Sites() => sites();
 
     [DebugCommand("craft.town.approach", Description = "Stand at a town's arrival point, by key or name.")]

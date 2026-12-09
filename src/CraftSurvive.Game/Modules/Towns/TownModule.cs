@@ -280,7 +280,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         : "service=none";
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"open={Open};visit={visit};town={site?.Key ?? "none"};recipe={site?.Recipe ?? "none"};selected={Selected?.Service ?? "none"};" +
+        $"open={Open};visit={visit};town={site?.Key ?? "none"};recipe={site?.Recipe ?? "none"};means={site?.Means ?? "none"};selected={Selected?.Service ?? "none"};" +
         $"focused={(Focused.Length > 0 ? Focused : "none")};portrait={(lastFacts?.Service is null ? "none" : talking > 0 ? "talk" : "rest")};bust={portrait.Readout};" +
         $"wet={conditions.Wet};night={conditions.Night};prompt={(lastFacts?.Prompt is { Length: > 0 } prompt ? prompt : "none")};" +
         $"{audio?.Readout ?? "voices=0;presence=0"}");

@@ -191,6 +191,9 @@ internal sealed class TownPresence : IDisposable
             ulong pieceId = id++;
             town.Pieces.Add(new(pieceId, Look(piece.Mesh, piece.Materials, site.Palette), origin, turn));
             town.Solids.Add(new(piece.Mesh, origin, turn));
+            // A worn or neglected building stands under its wear overlay (#11486), drawn with it and walked through.
+            if (stood.Placed is { Upkeep: not Upkeep.Kept } kept && piece.Wear?.GetValueOrDefault(kept.Upkeep) is KitWear wear)
+                town.Pieces.Add(new(id++, Look(wear.Mesh, wear.Materials, site.Palette), origin, turn));
             foreach (Vector3 lamp in piece.Lamps) town.Lamps.Add(stood.At(lamp));
             foreach (Vector3 chimney in piece.Chimneys) town.Chimneys.Add(stood.At(chimney));
             // Other pieces hide a keeper behind them; a service building is talked to at its own door.
