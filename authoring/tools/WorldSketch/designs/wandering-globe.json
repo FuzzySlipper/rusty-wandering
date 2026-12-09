@@ -1,12 +1,16 @@
-// A first baseline for Wandering Years' globe (#11494), for Patch to play with: placeholder geography, not settled design.
-// Points are [latitude, longitude] in degrees (north and east positive); belts add a crest height in metres; widths and
-// radii are kilometres. The design's own wording is on den-wiki, wandering-years/world-and-setting, "The settlers and
-// their period".
+// A baseline for Wandering Years' globe (#11494), reshaped by Patch's reply on the crew board (2026-12-09): placeholder
+// geography to plan with, not settled design. Points are [latitude, longitude] in degrees (north and east positive);
+// belts add a crest height in metres; widths and radii are kilometres. The setting's own wording is on den-wiki,
+// wandering-years/world-and-setting.
 //
-// The peninsula (the product's frontier-peninsula design, 551 km) sits at 43.5°N on the south-west corner of the wider
-// continent, joined to it by the neck and the Wall, in the westerlies: its west coast takes the ocean's rain and its
-// eastern spine shades the east coast. The old country lies across the western ocean, about 3,500 km away; the bad
-// country's chaos avoids open water, so the ocean keeps it out. A blackout belt lies across the crossing.
+// The peninsula (the product's frontier-peninsula design, 551 km) sits at 43.5°N in the westerlies, sheltered in a
+// bight of the bad continent, whose west coast swells far out to the north-west and cuts back in toward the neck. The
+// old country lies far to the west, a triangle widest in the north. The sensible crossing between the old country and
+// the bad continent is up north, where they come closest, and it always went poorly; the peninsula lay farther south,
+// where the continent seemed farther away, and turned out to be the safe harbour. So the direct crossing west is long and
+// hard, open ocean with the mid-ocean isles as its one safe stop, while the northern crossing is short but coasts the bad
+// continent, whose perils are least on the water but not nil. The southern continent lies far out to the south, long
+// east to west.
 {
   "Name": "wandering-globe",
   "Seed": 11,
@@ -17,38 +21,46 @@
   "LowlandPeak": 650,
   "Land": [
     {
-      // The bad country: unsettled, far more chaotic than the peninsula, never properly explored.
+      // The bad country: unsettled, far more chaotic than the peninsula, never properly explored. Its north-west swells
+      // out toward the old country and cuts back in to the neck, sheltering the peninsula in its bight.
       "Name": "The wider continent",
       "Chaos": 1,
       "Points": [
-        [46.0, 0.4], [47.5, -0.8], [49.5, -2.5], [52.0, -1.0], [54.5, -2.0], [57.5, 1.0], [60.5, 4.5], [63.5, 9.0],
-        [66.5, 16.0], [69.5, 26.0], [71.5, 40.0], [72.5, 58.0], [71.0, 78.0], [68.5, 96.0], [65.0, 112.0], [60.0, 124.0],
+        [46.0, 0.4], [46.8, -0.8], [47.2, -3.5], [47.5, -7.5], [47.6, -12.0], [47.8, -17.0], [48.5, -22.0], [50.0, -26.5],
+        [52.5, -29.5], [55.5, -30.5], [58.5, -29.5], [61.5, -27.0], [64.0, -23.5], [66.5, -19.0], [68.5, -12.0], [70.0, -3.0], [71.0, 8.0], [71.5, 22.0], [72.0, 40.0],
+        [72.5, 58.0], [71.0, 78.0], [68.5, 96.0], [65.0, 112.0], [60.0, 124.0],
         [54.0, 131.0], [47.0, 133.0], [40.0, 128.0], [33.0, 121.0], [26.0, 112.0], [20.0, 100.0], [17.0, 88.0],
         [21.0, 76.0], [26.0, 64.0], [30.5, 52.0], [33.5, 40.0], [36.5, 29.0], [39.5, 19.0], [42.0, 12.0], [43.8, 7.0],
         [44.7, 4.2], [45.2, 3.3], [45.5, 1.5], [45.8, 0.6]
       ]
     },
     {
-      // Where the settlers sailed from; safe because open water lies between it and the bad country.
+      // Where the settlers sailed from: a triangle widest in the north, its north-east cape reaching toward the bad
+      // continent, its south a long point. Safe because open water lies between it and the bad country.
       "Name": "The old country",
       "Points": [
-        [60.0, -62.0], [61.5, -52.0], [58.5, -45.5], [54.0, -43.0], [50.0, -45.0], [46.0, -47.5], [42.0, -52.0],
-        [38.5, -58.0], [36.5, -66.0], [39.0, -74.0], [44.0, -79.0], [50.0, -80.0], [55.0, -76.0], [58.0, -70.0]
+        [63.5, -44.0], [60.5, -47.5], [57.0, -53.0], [53.0, -60.0], [49.0, -68.0], [45.5, -77.0], [42.0, -85.0],
+        [38.0, -93.0], [34.0, -99.0], [30.0, -105.0], [26.5, -110.0], [24.0, -114.0], [26.0, -119.0], [30.0, -123.0],
+        [35.0, -127.0], [40.0, -132.0], [45.0, -138.0], [50.0, -144.0], [55.0, -150.0], [60.0, -156.0], [64.0, -158.0],
+        [66.5, -152.0], [67.5, -140.0], [68.0, -125.0], [67.5, -110.0], [68.0, -95.0], [67.0, -80.0], [66.0, -66.0],
+        [65.5, -55.0], [64.5, -48.0]
       ]
     },
     {
+      // Far out to the south and long east to west, mirroring the bad continent.
       "Name": "The southern continent",
       "Points": [
-        [31.0, -14.0], [33.0, -2.0], [32.0, 9.0], [29.0, 20.0], [26.5, 31.0], [20.0, 38.0], [11.0, 41.0], [2.0, 38.0],
-        [-7.0, 33.0], [-16.0, 30.0], [-26.0, 24.0], [-33.0, 15.0], [-31.0, 5.0], [-22.0, 0.0], [-12.0, -4.0],
-        [-4.0, -12.0], [4.0, -22.0], [13.0, -27.0], [22.0, -24.0]
+        [-22.0, 18.0], [-16.0, 28.0], [-13.0, 42.0], [-14.0, 58.0], [-12.0, 72.0], [-15.0, 88.0], [-13.0, 102.0],
+        [-17.0, 116.0], [-22.0, 127.0], [-28.0, 133.0], [-36.0, 134.0], [-42.0, 128.0], [-46.0, 117.0], [-48.0, 102.0],
+        [-47.0, 88.0], [-49.0, 74.0], [-47.0, 60.0], [-44.0, 46.0], [-41.0, 34.0], [-36.0, 24.0], [-30.0, 17.0]
       ]
     },
     {
-      // A possible waystation on the crossing.
+      // The direct crossing's one safe stop, on the mid-ocean ridge.
       "Name": "The mid-ocean isles",
       "CoastBandKm": 60,
-      "Points": [ [42.5, -31.5], [43.5, -26.5], [41.0, -23.5], [38.5, -26.5], [39.5, -31.0] ]
+      "Label": false,
+      "Points": [ [41.5, -45.5], [42.5, -40.5], [40.0, -37.5], [37.5, -40.5], [38.5, -45.0] ]
     },
     {
       // Its vertices run once round the globe, so it closes through the south pole.
@@ -69,10 +81,13 @@
     },
     { "Name": "The eastern cordillera", "HalfWidthKm": 200, "Points": [ [61, 124, 3000], [53, 129, 3500], [45, 128, 3000] ] },
     { "Name": "The old ridge of the north", "HalfWidthKm": 150, "Ruggedness": 0.3, "Points": [ [64, 30, 2000], [62, 50, 2500], [66, 70, 2000] ] },
-    { "Name": "The old country's western mountains", "HalfWidthKm": 180, "Points": [ [57, -73, 3500], [51, -77, 4000], [45, -75, 3500], [40, -68, 3000] ] },
-    { "Name": "The southern highlands", "HalfWidthKm": 300, "Points": [ [18, 33, 2500], [5, 35, 3500], [-10, 30, 3000], [-24, 24, 2500] ] },
-    // Under the sea a belt only raises the floor: a ridge down the middle of the western ocean.
-    { "Name": "The mid-ocean ridge", "HalfWidthKm": 300, "Ruggedness": 0.8, "Points": [ [62, -33, 2600], [46, -29, 2600], [30, -36, 2600], [10, -26, 2600], [-20, -15, 2600], [-45, -15, 2600] ] }
+    { "Name": "The north-west fells", "HalfWidthKm": 160, "Ruggedness": 0.4, "Points": [ [50, -16, 1500], [56, -24, 2000], [63, -18, 1800] ] },
+    { "Name": "The old country's western mountains", "HalfWidthKm": 180, "Points": [ [62, -151, 3500], [55, -146, 4000], [47, -137, 3500], [38, -128, 3000], [30, -120, 2500] ] },
+    { "Name": "The old country's eastern hills", "HalfWidthKm": 140, "Ruggedness": 0.3, "Points": [ [62, -60, 1500], [55, -66, 1800], [47, -78, 1500] ] },
+    { "Name": "The southern highlands", "HalfWidthKm": 300, "Points": [ [-24, 35, 2500], [-22, 55, 3500], [-25, 78, 3000], [-23, 100, 2800] ] },
+    { "Name": "The south-east range", "HalfWidthKm": 200, "Points": [ [-34, 128, 3000], [-41, 120, 3500], [-45, 106, 3000] ] },
+    // Under the sea a belt only raises the floor: a ridge down the middle of the western ocean, the isles on it.
+    { "Name": "The mid-ocean ridge", "HalfWidthKm": 300, "Ruggedness": 0.8, "Points": [ [66, -36, 2600], [52, -40, 2600], [38, -43, 2600], [20, -38, 2600], [-5, -30, 2600], [-30, -25, 2600], [-50, -25, 2600] ] }
   ],
   "Peaks": [
     { "Name": "The tower of the far interior", "Kind": "AncientTower", "At": [52, 72], "Height": 6500, "RadiusKm": 220, "Flank": 1.6 },
@@ -100,15 +115,21 @@
     ]
   },
   "Blackouts": [
-    { "Name": "The crossing's blackout belt", "Points": [ [50, -40], [46, -27], [44, -14] ], "HalfWidthKm": 650, "Strength": 1 }
+    // A placeholder: where blackouts fall is not settled. Here one lies across the direct crossing's western half, between
+    // the old country and the isles; the northern crossing misses it.
+    { "Name": "The western blackout belt", "Points": [ [54, -62], [45, -60], [35, -57] ], "HalfWidthKm": 600, "Strength": 1 }
   ],
   "Sites": [
-    { "Name": "The old country's port", "Kind": "Port", "At": [48.0, -46.3] },
+    { "Name": "The old country's port", "Kind": "Port", "At": [44.6, -79.5] },
+    { "Name": "The old country's northern cape", "Kind": "Port", "At": [63.3, -45.0] },
+    { "Name": "The mid-ocean isles", "Kind": "Port", "At": [39.6, -40.0] },
+    { "Name": "The bad continent's north-west cape", "Kind": "Cape", "At": [56.5, -30.5] },
     // The start's sea port, at the great river's mouth on the peninsula's calm west coast (design [x, z]).
     { "Name": "The port", "Kind": "Port", "Design": [-0.82, 0.24] },
     { "Name": "Gatehold", "Kind": "Hold", "Design": [0.32, -0.66] }
   ],
   "Crossings": [
-    { "Name": "The crossing", "From": "The old country's port", "To": "The port", "KmPerDay": 160 }
+    { "Name": "The direct crossing", "From": "The old country's port", "Via": [ "The mid-ocean isles" ], "To": "The port", "KmPerDay": 160 },
+    { "Name": "The northern crossing", "From": "The old country's northern cape", "Via": [ "The bad continent's north-west cape" ], "To": "The port", "KmPerDay": 160 }
   ]
 }

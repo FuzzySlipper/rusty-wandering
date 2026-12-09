@@ -38,7 +38,8 @@ A run takes a few seconds. It builds on its own (no `rusty install`, no submodul
 - `stats.txt`: land share and landmasses, each outline's area, climate, biomes and chaos; the peninsula's check (does the
   sketch's wind there blow the way the design's does, is the nearer pole its cold side, how much drier the east of the
   spine is than the west, chaos on it and in the neck with and without wards); each crossing's length, sailing days each
-  way, blackout share and chaos; the largest river mouths and lakes. `run.json` lists the files.
+  way, its longest stretch on open ocean (over 150 km from land), blackout share and chaos; the largest river mouths and
+  lakes. `run.json` lists the files.
 
 ## A world design
 
@@ -63,7 +64,8 @@ and radii are kilometres. The vocabulary follows the product's continent designs
   `SeaReachKm` over the sea and `LakeReachKm` over lakes. `Wards` hold it back along a line (`Points`, or the
   peninsula design's `[x, z]` as `DesignPoints`), `Strength` 1 as strongly as the open sea does.
 - `Blackouts`: bands along a line, `HalfWidthKm` wide, over open water only, fading toward coasts and uneven like weather.
-- `Sites`: named places at `At`, or at the peninsula design's `[x, z]` as `Design`. `Crossings` join two sites by sea.
+- `Sites`: named places at `At`, or at the peninsula design's `[x, z]` as `Design`. `Crossings` join two sites by sea, calling at the
+  sites in `Via` in order (a harbour on the way, a cape to coast round).
 - `Climate`: `EquatorC`, `PoleC`, `Bands` (the trade-wind and westerly belts' edges, 30° and 60° on Earth), `Recycle`
   (how much rain the land gives back, so how far rain carries inland), `GlobalRainMm`, `ContinentalKm`, `Currents`.
 

@@ -148,8 +148,10 @@ internal static class Stats
         text.AppendLine("Crossings");
         foreach (Route route in s.Wandering.Routes)
         {
-            text.AppendLine($"  {route.Name}: {route.From} to {route.To}, {route.Km:N0} km by sea");
-            text.AppendLine($"    {route.DaysOut:0} days out and {route.DaysBack:0} back at {route.KmPerDay:0} km a day in a fair wind; {route.BlackoutKm:N0} km ({route.BlackoutKm / Math.Max(1, route.Km):P0}) through blackout bands; chaos on the way at most {route.MaxChaos:0.000}");
+            string via = route.Via.Count > 0 ? $" by way of {string.Join(", ", route.Via)}" : "";
+            text.AppendLine($"  {route.Name}: {route.From} to {route.To}{via}, {route.Km:N0} km by sea");
+            text.AppendLine($"    {route.DaysOut:0} days out and {route.DaysBack:0} back at {route.KmPerDay:0} km a day in a fair wind; longest stretch on open ocean {route.OpenKm:N0} km (about {route.OpenKm / route.KmPerDay:0} days)");
+            text.AppendLine($"    {route.BlackoutKm:N0} km ({route.BlackoutKm / Math.Max(1, route.Km):P0}) through blackout bands; chaos on the way at most {route.MaxChaos:0.000}");
         }
 
         text.AppendLine();

@@ -1,9 +1,12 @@
 namespace WorldSketch;
 
-/// <summary>A sea crossing between two sites: its path, length, sailing days each way and what it passes through.</summary>
+/// <summary>
+/// A sea crossing between two sites, by way of any others: its path, length, sailing days each way, the longest stretch
+/// out of reach of land, and what it passes through.
+/// </summary>
 internal sealed record Route(
-    string Name, string From, string To, IReadOnlyList<int> Cells, double Km, double DaysOut, double DaysBack,
-    double BlackoutKm, double MaxChaos, double KmPerDay);
+    string Name, string From, string To, IReadOnlyList<string> Via, IReadOnlyList<int> Cells, double Km, double DaysOut,
+    double DaysBack, double OpenKm, double BlackoutKm, double MaxChaos, double KmPerDay);
 
 /// <summary>
 /// Wandering's own layers on the sketch: the bad country's chaos (strong inland on chaos land, held back by open water
@@ -18,6 +21,8 @@ internal sealed class WanderingLayers
     private const double BlackoutNoiseKm = 900;
     private const double WindHelp = 0.35;
     private const int SnapCells = 8;
+    // Farther from land than this, a ship is on open ocean: no coasting, no landfall, no shelter.
+    private const double OpenWaterKm = 150;
     private const double BlackoutThreshold = 0.3;
 
     internal WanderingLayers(Grid grid, WorldDesign design, WorldLayout layout, ReliefGrid relief, Climate climate, Drainage drainage, Noise noise)
@@ -99,39 +104,58 @@ internal sealed class WanderingLayers
 
         foreach (DesignCrossing crossing in design.Crossings)
         {
-            SiteFeature? from = layout.Sites.FirstOrDefault(s => s.Name == crossing.From);
-            SiteFeature? to = layout.Sites.FirstOrDefault(s => s.Name == crossing.To);
-            if (from is null || to is null)
+            List<string> names = [crossing.From, .. crossing.Via, crossing.To];
+            List<int> stops = [];
+            foreach (string name in names)
             {
-                Notes.Add($"Crossing {crossing.Name}: no site named {(from is null ? crossing.From : crossing.To)}.");
+                SiteFeature? site = layout.Sites.FirstOrDefault(s => s.Name == name);
+                int cell = site is null ? -1 : Snap(grid, land, grid.Nearest(site.Lat, site.Lon));
+                if (cell < 0)
+                {
+                    Notes.Add(site is null
+                        ? $"Crossing {crossing.Name}: no site named {name}."
+                        : $"Crossing {crossing.Name}: {name} is more than {SnapCells} cells from the sea.");
+                    break;
+                }
+
+                stops.Add(cell);
+            }
+
+            if (stops.Count < names.Count) continue;
+
+            // Leg by leg: each joined to the next at its stop, and sailed back the other way for the return.
+            List<int> outPath = [];
+            double outKm = 0, outCost = 0, backCost = 0;
+            bool joined = true;
+            for (int leg = 1; leg < stops.Count && joined; leg++)
+            {
+                (List<int> legPath, double legKm, double legCost) = Sail(grid, land, climate, stops[leg - 1], stops[leg]);
+                (_, _, double legBack) = Sail(grid, land, climate, stops[leg], stops[leg - 1]);
+                joined = legPath.Count > 0;
+                outPath.AddRange(outPath.Count > 0 ? legPath.Skip(1) : legPath);
+                outKm += legKm;
+                outCost += legCost;
+                backCost += legBack;
+            }
+
+            if (!joined)
+            {
+                Notes.Add($"Crossing {crossing.Name}: no sea route joins {string.Join(", ", names)}.");
                 continue;
             }
 
-            int a = Snap(grid, land, grid.Nearest(from.Lat, from.Lon)), b = Snap(grid, land, grid.Nearest(to.Lat, to.Lon));
-            if (a < 0 || b < 0)
-            {
-                Notes.Add($"Crossing {crossing.Name}: a site is more than {SnapCells} cells from the sea.");
-                continue;
-            }
-
-            (List<int> outPath, double outKm, double outCost) = Sail(grid, land, climate, a, b);
-            (_, _, double backCost) = Sail(grid, land, climate, b, a);
-            if (outPath.Count == 0)
-            {
-                Notes.Add($"Crossing {crossing.Name}: no sea route joins {crossing.From} and {crossing.To}.");
-                continue;
-            }
-
-            double blackoutKm = 0, maxChaos = 0;
+            double blackoutKm = 0, maxChaos = 0, openKm = 0, openRun = 0;
             for (int s = 1; s < outPath.Count; s++)
             {
                 double step = StepKm(grid, outPath[s - 1], outPath[s]);
                 if (Blackout[outPath[s]] > BlackoutThreshold) blackoutKm += step;
                 maxChaos = Math.Max(maxChaos, Chaos[outPath[s]]);
+                openRun = OffshoreKm[outPath[s]] > OpenWaterKm ? openRun + step : 0;
+                openKm = Math.Max(openKm, openRun);
             }
 
-            Routes.Add(new Route(crossing.Name, crossing.From, crossing.To, outPath, outKm, outCost / crossing.KmPerDay,
-                backCost / crossing.KmPerDay, blackoutKm, maxChaos, crossing.KmPerDay));
+            Routes.Add(new Route(crossing.Name, crossing.From, crossing.To, crossing.Via, outPath, outKm, outCost / crossing.KmPerDay,
+                backCost / crossing.KmPerDay, openKm, blackoutKm, maxChaos, crossing.KmPerDay));
         }
     }
 

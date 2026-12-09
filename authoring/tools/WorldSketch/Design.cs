@@ -243,7 +243,7 @@ internal sealed record DesignSite
     public double[]? Design { get; init; }
 }
 
-/// <summary>A sea crossing between two sites, by name.</summary>
+/// <summary>A sea crossing between two sites, by name, calling at any others on the way.</summary>
 internal sealed record DesignCrossing
 {
     public string Name { get; init; } = "";
@@ -251,6 +251,9 @@ internal sealed record DesignCrossing
     public string From { get; init; } = "";
 
     public string To { get; init; } = "";
+
+    /// <summary>Sites the crossing calls at in order: a harbour on the way, or a cape it coasts round.</summary>
+    public IReadOnlyList<string> Via { get; init; } = [];
 
     /// <summary>A laden sailing ship of the period's day's run in a fair wind.</summary>
     public double KmPerDay { get; init; } = 160;

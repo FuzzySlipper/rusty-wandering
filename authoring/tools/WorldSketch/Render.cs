@@ -54,6 +54,8 @@ internal static class Render
     private static readonly Rgb NeckColour = (1.0, 0.62, 0.10);
     private static readonly Rgb WardColour = (0.65, 0.45, 1.0);
     private static readonly Rgb RouteColour = (1.0, 0.90, 0.25);
+    // The bitmap font's glyphs are seven pixels tall at scale 1.
+    private const int LabelHeight = 7;
     private static readonly Rgb TowerColour = (1.0, 0.78, 0.20);
     private static readonly Rgb GridColour = (0.85, 0.85, 0.85);
     private const double LapseCPerKm = 6.5;
@@ -235,16 +237,47 @@ internal static class Render
             Path(image, view, route.Cells.Select(c => (grid.Lat(c / grid.Width), grid.Lon(c % grid.Width))), RouteColour, line * 1.4, 5 * line);
         }
 
+        List<LabelBox> placed = Labels(s, view, image, textScale);
         foreach (SiteFeature site in s.Layout.Sites.Where(site => !view.Wraps || !site.InPeninsula))
         {
             double x = view.X(site.Lon), y = view.Y(site.Lat);
             Draw.Disc(image, x, y, 2.5 * line, Draw.Ink);
             Draw.Disc(image, x, y, 1.6 * line, site.Kind == "Port" ? RouteColour : White);
-            Draw.Text(image, x + (4 * line), y - (4 * textScale), site.Name, White, textScale);
+            (double left, double top) = PlaceLabel(placed, image, x, y, line, site.Name, textScale);
+            Draw.Text(image, left, top, site.Name, White, textScale);
         }
 
-        Labels(s, view, image, textScale);
         return image;
+    }
+
+    /// <summary>A drawn label's extent, so later labels keep clear of it.</summary>
+    private readonly record struct LabelBox(double Left, double Top, double Right, double Bottom)
+    {
+        internal bool Overlaps(LabelBox other) => Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
+    }
+
+    private static LabelBox BoxOf(double left, double top, string text, int textScale) =>
+        new(left - (2 * textScale), top - (2 * textScale), left + Draw.TextWidth(text.ToUpperInvariant(), textScale) + (2 * textScale), top + (LabelHeight + 2) * textScale);
+
+    /// <summary>A site label's top-left: beside its dot to the right if that is clear, else left, above, below or aslant.</summary>
+    private static (double Left, double Top) PlaceLabel(List<LabelBox> placed, Image image, double x, double y, double line, string text, int textScale)
+    {
+        double w = Draw.TextWidth(text.ToUpperInvariant(), textScale), h = LabelHeight * textScale, gap = 4 * line;
+        (double, double)[] spots =
+        [
+            (x + gap, y - (h / 2)), (x - gap - w, y - (h / 2)), (x - (w / 2), y - gap - h), (x - (w / 2), y + gap),
+            (x + gap, y - gap - h), (x + gap, y + gap), (x - gap - w, y - gap - h), (x - gap - w, y + gap),
+        ];
+        foreach ((double left, double top) in spots)
+        {
+            LabelBox box = BoxOf(left, top, text, textScale);
+            if (box.Left < 0 || box.Top < 0 || box.Right > image.Width || box.Bottom > image.Height || placed.Any(box.Overlaps)) continue;
+            placed.Add(box);
+            return (left, top);
+        }
+
+        placed.Add(BoxOf(spots[0].Item1, spots[0].Item2, text, textScale));
+        return spots[0];
     }
 
     private static void PeninsulaMarks(Sketch s, MapView view, Image image, double line)
@@ -257,8 +290,9 @@ internal static class Render
         if (s.Layout.Frontier.Count > 1) Path(image, view, s.Layout.Frontier, PeninsulaColour, line, 3 * line);
     }
 
-    private static void Labels(Sketch s, MapView view, Image image, int textScale)
+    private static List<LabelBox> Labels(Sketch s, MapView view, Image image, int textScale)
     {
+        List<LabelBox> placed = [];
         Grid grid = s.Grid;
         for (int k = 0; k < s.Layout.Land.Count; k++)
         {
@@ -277,13 +311,18 @@ internal static class Render
             double x = view.X(grid.Lon(best % grid.Width)), y = view.Y(grid.Lat(best / grid.Width));
             if (x < 0 || y < 0 || x >= view.Width || y >= view.Height) continue;
             Draw.Text(image, x, y, land.Name, White, textScale, centre: true);
+            placed.Add(BoxOf(x - (Draw.TextWidth(land.Name.ToUpperInvariant(), textScale) / 2.0), y, land.Name, textScale));
         }
 
-        if (s.Layout.Frame is { } frame)
+        // On the world map only: up close, the red box marks the peninsula.
+        if (view.Wraps && s.Layout.Frame is { } frame)
         {
             (double lat, double lon) = frame.ToGlobe(1.25, 0.2);
             Draw.Text(image, view.X(lon), view.Y(lat), "The peninsula", (1, 0.85, 0.8), textScale);
+            placed.Add(BoxOf(view.X(lon), view.Y(lat), "The peninsula", textScale));
         }
+
+        return placed;
     }
 
     private static void Graticule(Image image, MapView view, int textScale, double line)
