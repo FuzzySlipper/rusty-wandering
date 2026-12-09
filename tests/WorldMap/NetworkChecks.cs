@@ -101,7 +101,7 @@ internal static class NetworkChecks
         Check.That(spaced, $"settlements, and the hold, are chosen at least {Settlements.SpacingFor(design) / 1000:F0} km apart");
         Check.That(settlements.Select(s => s.Name).Distinct().Count() == settlements.Count, "every settlement has its own name");
         Check.That(Settlements.Choose(continent, design, drainage).SequenceEqual(chosen), "settlements are chosen the same way every time");
-        Check.That(settlements.Select(s => s with { X = 0, Z = 0, Ground = default, ShoreMeasured = false }).SequenceEqual(chosen.Select(s => s with { X = 0, Z = 0, Ground = default })),
+        Check.That(settlements.Select(s => s with { X = 0, Z = 0, Ground = default, ShoreMeasured = false, Walked = false }).SequenceEqual(chosen.Select(s => s with { X = 0, Z = 0, Ground = default })),
             "seating moves a settlement without changing which it is");
         bool seated = true;
         foreach ((Settlement site, Settlement seat) in chosen.Zip(settlements))
@@ -177,7 +177,7 @@ internal static class NetworkChecks
     {
         const double Tolerance = 1e-6, EdgeMetres = 4, PerimeterStep = 2;
         List<string> report = [];
-        foreach (Settlement seat in Settlements.For(continent))
+        foreach (Settlement seat in Settlements.Walked(continent))
         {
             TownGround ground = seat.Ground;
             TownGrid grid = ground.Grid;
@@ -185,13 +185,13 @@ internal static class NetworkChecks
 
             // On the grid, short of the quay's face at the waterfront, every column of the walked ground is its block's level.
             int off = 0, columns = 0;
-            for (double along = ground.Landward + .5; along < TownGround.Waterfront - TownGround.ShoreFade; along += 1)
+            for (double along = ground.Landward + .5; along < (ground.Inland ? TownGround.Waterfront : TownGround.Waterfront - TownGround.ShoreFade); along += 1)
             for (double across = grid.AcrossMin + .5; across < ground.AcrossMax; across += 1)
             {
                 (double wx, double wz) = ground.World(along, across);
                 long x = (long)Math.Round(wx), z = (long)Math.Round(wz);
                 (double la, double lc) = ground.Local(x, z);
-                if (la >= TownGround.Waterfront - TownGround.ShoreFade || ground.LevelAt(x, z) is not double level) continue;
+                if ((!ground.Inland && la >= TownGround.Waterfront - TownGround.ShoreFade) || ground.LevelAt(x, z) is not double level) continue;
                 columns++;
                 if (Math.Abs(recipe.ContinuousHeightAt(x, z) - level) > Tolerance) off++;
             }
@@ -260,7 +260,7 @@ internal static class NetworkChecks
         double DepthAt(double x, double z) =>
             recipe.WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)) - recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
         int stood = 0;
-        foreach (Settlement settlement in Settlements.For(continent))
+        foreach (Settlement settlement in Settlements.Walked(continent))
         {
             if (TownSite.For(settlement, towns, GroundAt, DepthAt) is not TownSite site) continue;
             stood++;
@@ -271,6 +271,41 @@ internal static class NetworkChecks
         }
 
         Check.That(stood > 0, $"the continent's towns stand ({stood})");
+    }
+
+    /// <summary>
+    /// Every village and further port of the settled land stands on the walked ground (#11452): seated beside its water on a measured
+    /// shore, or inland where it is a crossroads village, on a grid of its own size or smaller, none passed over, each with a sound plan
+    /// laid by the village rules or from the port plan.
+    /// </summary>
+    internal static void Walked(WorldMap continent)
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "Content");
+        TownContent towns = TownContent.Read(new ProductContent(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
+            .Select(file => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, file).Replace('\\', '/')), File.ReadAllBytes(file)))
+            .ToArray()));
+        Settlement[] placed = [.. SettledLand.For(continent).Where(settlement => Settlements.Walks(settlement.Kind))];
+        Settlement[] walked = [.. Settlements.Walked(continent).Where(settlement => !Settlements.For(continent).Contains(settlement))];
+        Check.That(placed.Length > 0 && placed.Select(s => s.Key).SequenceEqual(walked.Select(s => s.Key)),
+            $"every one of the settled land's {placed.Count(s => s.Kind == SettlementKind.Village)} villages and {placed.Count(s => s.Kind == SettlementKind.Port)} further ports stands on the walked ground ({walked.Length} walked)");
+        Check.That(Settlements.WalkedPassedOver(continent).Count == Settlements.PassedOver(continent).Count, "no village or further port is passed over");
+        int inland = 0, estimated = 0;
+        foreach (Settlement settlement in walked)
+        {
+            TownGround ground = settlement.Ground;
+            (int columns, int rows) = TownGround.Sized(settlement.Kind, settlement.Key);
+            Check.That(settlement.Walked && ground.Grid.Fit is TownFit.Level or TownFit.Dropped && ground.Grid.Columns <= columns && ground.Grid.Rows <= rows,
+                $"{settlement.Name} ({settlement.Kind}) stands levelled on {ground.Grid.Columns}x{ground.Grid.Rows} of its {columns}x{rows}");
+            Check.That(ground.Inland == (settlement.Reach < 0), $"{settlement.Name} stands inland only where it has no water ({settlement.Reason})");
+            if (ground.Inland) inland++;
+            else if (!settlement.ShoreMeasured) estimated++;
+            TownPlan? plan = TownPlanner.For(settlement, towns);
+            IReadOnlyList<string> problems = plan is null ? ["no plan"] : [.. TownPlanner.Problems(plan, towns), .. plan.Source == "rules" ? TownPlanner.RoleProblems(plan, towns) : []];
+            Check.That(problems.Count == 0 && (settlement.Kind == SettlementKind.Village ? plan!.Village : plan!.Source.StartsWith("port", StringComparison.Ordinal) || plan.Source == "rules"),
+                problems.Count == 0 ? $"{settlement.Name}: {plan!.Source} {plan.Describe}" : $"{settlement.Name}: " + string.Join("; ", problems));
+        }
+
+        Console.WriteLine($"walked: {walked.Length} villages and further ports, {inland} inland, {estimated} on an estimated shore");
     }
 
     /// <summary>
@@ -286,7 +321,7 @@ internal static class NetworkChecks
             .ToArray()));
         TerrainRecipe recipe = continent.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent, TownPlanner.Surfaces(towns));
         List<string> report = [];
-        foreach (Settlement settlement in Settlements.For(continent).Where(settlement => settlement.Kind != SettlementKind.Hold))
+        foreach (Settlement settlement in Settlements.Walked(continent).Where(settlement => settlement.Kind != SettlementKind.Hold))
         {
             TownPlan? plan = TownPlanner.For(settlement, towns);
             Check.That(plan is not null, $"{settlement.Name} ({settlement.Kind}, {settlement.Ground.Grid.Columns}x{settlement.Ground.Grid.Rows}) gets a plan");
@@ -318,7 +353,8 @@ internal static class NetworkChecks
                     }
             }
 
-            Check.That(streets > 0 && paved == streets && earthen == yards && grassed == grass,
+            // A village is paved only where a market stands (#11452); its ways are trodden lanes.
+            Check.That((streets > 0 || settlement.Kind == SettlementKind.Village) && paved == streets && earthen == yards && grassed == grass,
                 $"{settlement.Name}: {paved} of {streets} street tiles paved, {earthen} of {yards} lane, yard and garden tiles trodden earth, {grassed} of {grass} grass tiles the country's topsoil");
             Check.That(farKept == streets + yards + grass,
                 $"{settlement.Name}: the far field keeps {farKept} of {streets + yards + grass} tiles' town ground (paving, trodden earth, the country's own on grass)");
@@ -330,8 +366,11 @@ internal static class NetworkChecks
 
     private static IEnumerable<(double Along, double Across, double OutAlong, double OutAcross)> Perimeter(TownGround ground, double step)
     {
-        double waterside = TownGround.Waterfront - TownGround.ShoreFade;
+        double waterside = ground.Inland ? TownGround.Waterfront : TownGround.Waterfront - TownGround.ShoreFade;
         for (double across = ground.Grid.AcrossMin; across <= ground.AcrossMax; across += step) yield return (ground.Landward, across, -1, 0);
+        // An inland village's every side is land (#11452).
+        if (ground.Inland)
+            for (double across = ground.Grid.AcrossMin; across <= ground.AcrossMax; across += step) yield return (TownGround.Waterfront, across, 1, 0);
         for (double along = ground.Landward; along <= waterside; along += step)
         {
             yield return (along, ground.Grid.AcrossMin, 0, -1);

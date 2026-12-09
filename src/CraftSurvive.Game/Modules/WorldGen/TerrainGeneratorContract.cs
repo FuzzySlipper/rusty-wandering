@@ -242,9 +242,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 101 places the settlements by their types (#11482): hamlets stand off the trails, set back from the canoe rivers
     /// and lakes, with a path laid to each; a port farms only where its land would bear a farmstead, and a trading post never;
     /// towns stand only on fresh water; farmsteads gather only about farmed places, at least one about each; a post at a pass's
-    /// foot or a tower's approach gets a trail where one can climb there.
+    /// foot or a tower's approach gets a trail where one can climb there;
+    /// version 102 walks the villages and further ports (#11452): each stands on levelled town ground like a town, a village
+    /// on a grid of one or two blocks a side, a crossroads village inland with its apron on every side, and the farmland keeps
+    /// off every walked place's pad.
     /// </summary>
-    internal const uint CurrentVersion = 101;
+    internal const uint CurrentVersion = 102;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

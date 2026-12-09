@@ -1,0 +1,157 @@
+{
+ "key": "village-store",
+ "role": "provisioner",
+ "settlements": [
+  "Village"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "street",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "RRRRRRRRRRRRRRRR",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "LLLLLLLLLLLLLLLL",
+  "LLLLLLLLLLLLLLLL",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYGGGGGG",
+  "YYYYYYYLLYGGGGGG",
+  "YYYYYYYLLYGGGGGG",
+  "YYYYYYYLLYGGGGGG",
+  "GGGGYYYLLYGGGGGG",
+  "GGGGYYYLLYGGGGGG"
+ ],
+ "buildings": [
+  {
+   "slot": "provisioner",
+   "type": "shop",
+   "at": [20, 9.5],
+   "yaw": 0,
+   "footprint": [9, 9],
+   "fill": [
+    "shop-fieldstone-shakes",
+    "shop-fieldstone-shakes-2",
+    "shop-tarred-thatch",
+    "shop-tarred-thatch-2"
+   ],
+   "service": "provisioner"
+  },
+  {
+   "slot": "house-north",
+   "type": "house",
+   "at": [7, 8.5],
+   "yaw": 0,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  },
+  {
+   "slot": "house-southwest",
+   "type": "house",
+   "at": [7.5, 24],
+   "yaw": 90,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "crates",
+   "at": [27, 4]
+  },
+  {
+   "piece": "sacks",
+   "at": [28, 7.5]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [22, 22]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [26, 22]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [30, 22]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [22, 26]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [26, 26]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 26]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [22, 30]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [26, 30]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [30, 30]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [22, 20.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [26, 20.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [30, 20.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [20.5, 22],
+   "yaw": 90
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [20.5, 26],
+   "yaw": 90
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [20.5, 30],
+   "yaw": 90
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [13, 13]
+  }
+ ]
+}

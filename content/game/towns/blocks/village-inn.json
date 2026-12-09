@@ -1,0 +1,92 @@
+{
+ "key": "village-inn",
+ "role": "inn",
+ "settlements": [
+  "Village"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "street",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "RRRRRRRRRRRRRRRR",
+  "RRYYYYYYYYYYYYRR",
+  "RRYYYYYYYYYYYYRR",
+  "RRYYYYYYYYYYYYRR",
+  "RRYYYYYYYYYYYYRR",
+  "RRYYYYYYYYYYYYRR",
+  "RRYYYYYYYYYYYYRR",
+  "LLLLLLLLLLLLLLLL",
+  "LLLLLLLLLLLLLLLL",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "GGGGYYYLLYYYGGGG",
+  "GGGGYYYLLYYYGGGG"
+ ],
+ "buildings": [
+  {
+   "slot": "inn",
+   "type": "service",
+   "at": [16, 9],
+   "yaw": 0,
+   "footprint": [11, 9.5],
+   "fill": [
+    "inn-fieldstone-shakes",
+    "inn-tarred-thatch"
+   ],
+   "service": "inn"
+  },
+  {
+   "slot": "house-southwest",
+   "type": "house",
+   "at": [7.5, 24],
+   "yaw": 90,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  },
+  {
+   "slot": "house-southeast",
+   "type": "house",
+   "at": [24.5, 24],
+   "yaw": 270,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [24, 5]
+  },
+  {
+   "piece": "barrel",
+   "at": [25.5, 5.5]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [9, 13]
+  }
+ ]
+}

@@ -1,0 +1,142 @@
+{
+ "key": "village-yard",
+ "role": "yard",
+ "settlements": [
+  "Village"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "street",
+  "south": "open",
+  "west": "street"
+ },
+ "ground": [
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "LLLLLLLLLLLLLLLL",
+  "LLLLLLLLLLLLLLLL",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "GGGGGYYYYYYYGGGG",
+  "GGGGGYYYYYYYGGGG",
+  "GGGGGYYYYYYYGGGG",
+  "GGGGGYYYYYYYGGGG",
+  "GGGGGYYYYYYYGGGG"
+ ],
+ "buildings": [
+  {
+   "slot": "house",
+   "type": "house",
+   "at": [16, 23.5],
+   "yaw": 180,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "crates",
+   "at": [4, 4]
+  },
+  {
+   "piece": "crates",
+   "at": [6.5, 4]
+  },
+  {
+   "piece": "sacks",
+   "at": [10, 3.5]
+  },
+  {
+   "piece": "cutting-table",
+   "at": [16, 6]
+  },
+  {
+   "piece": "barrel",
+   "at": [22, 3]
+  },
+  {
+   "piece": "barrel",
+   "at": [23.5, 3.5]
+  },
+  {
+   "piece": "barrel",
+   "at": [22.5, 5]
+  },
+  {
+   "piece": "sacks",
+   "at": [27, 5]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 24]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [6, 24]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 28]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [6, 28]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [2, 22.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [6, 22.5]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [26, 24]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 24]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [26, 28]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 28]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [26, 22.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [30, 22.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [24.5, 24],
+   "yaw": 90
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [24.5, 28],
+   "yaw": 90
+  }
+ ],
+ "markers": []
+}

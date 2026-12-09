@@ -14,6 +14,12 @@
      "The Ferry Rest",
      "The Kettle",
      "The Riverside"
+    ],
+    "Village": [
+     "The Plough",
+     "The Wheatsheaf",
+     "The Drover's Rest",
+     "The Mill Wheel"
     ]
    },
    "summary": "A meal, a room, a little company",
@@ -160,6 +166,11 @@
      "River Provisions",
      "The Landing Store",
      "Upriver Supplies"
+    ],
+    "Village": [
+     "The Village Store",
+     "Crossways Stores",
+     "The Corn Chandler"
     ]
    },
    "summary": "Food and dry things for the road",
@@ -227,6 +238,11 @@
      "The Shambles",
      "Riverside Meats",
      "The Hook and Block"
+    ],
+    "Village": [
+     "The Village Shambles",
+     "The Flitch",
+     "The Market Block"
     ]
    },
    "summary": "Fresh joints and smoked sausage",
@@ -275,6 +291,11 @@
      "The Peddler’s Stall",
      "Ferry Goods",
      "The Cord and Candle"
+    ],
+    "Village": [
+     "The Village Pedlar",
+     "The Basket and Bale",
+     "The Market Cart"
     ]
    },
    "summary": "Cloth, light and bandages",

@@ -71,44 +71,128 @@ internal static class Settlements
         ["Ashford", "Two Waters", "Millbrook", "Fennick", "Kingsferry", "Reedmarsh", "Highwater", "Oxbow", "Stonebridge", "Willowbank",
          "Coldwater", "Hartsford", "Alder Reach", "Larkspur", "Wending", "Otterholt", "Barrow Landing", "Sallow", "Fallow Ford", "Weirton"];
 
-    private sealed record Seating(IReadOnlyList<Settlement> Towns, IReadOnlyList<Settlement> Steep);
+    private sealed record Seating(IReadOnlyList<Settlement> Towns, IReadOnlyList<Settlement> Unfit);
 
     private static readonly ConditionalWeakTable<WorldMap, Seating> Chosen = [];
 
     /// <summary>A designed continent's settlements, chosen once per map; none for a world without a design.</summary>
     internal static IReadOnlyList<Settlement> For(WorldMap map) => Seated(map).Towns;
 
-    /// <summary>The sites chosen but passed over as too steep for even the least town grid (#11402), for the census.</summary>
-    internal static IReadOnlyList<Settlement> PassedOver(WorldMap map) => Seated(map).Steep;
+    /// <summary>The sites chosen but passed over as too steep or too wet for even the least town grid (#11402, #11452), for the census.</summary>
+    internal static IReadOnlyList<Settlement> PassedOver(WorldMap map) => Seated(map).Unfit;
+
+    // A site its least grid would not fit: too steep, or under water (#11402, #11452).
+    private static bool Unfit(Settlement settlement) => settlement.Ground.Grid.Fit is TownFit.Steep or TownFit.Wet;
 
     private static Seating Seated(WorldMap map) =>
         map.RegionFrame is null && map.Scale.Continental && ContinentDesign.For(map.Configuration.Size) is ContinentDesign design
             ? Chosen.GetValue(map, continent =>
             {
-                MapRegions regions = MapRegions.For(continent);
-                MapDrainage drainage = regions.Drainage;
-                ulong seed = continent.Configuration.Contract.GeographyNoiseSeed;
-                ShoreSample Water(double x, double z)
-                {
-                    MapSample sample = regions.Sample(x, z);
-                    double surface = WaterRules.Surface(sample);
-                    return new(surface > TerrainRecipe.NaturalGround(seed, sample, x, z), surface);
-                }
-
-                double Natural(double x, double z) => TerrainRecipe.NaturalGround(seed, regions.Sample(x, z), x, z);
-                Settlement[] levelled = [.. Choose(continent, design, drainage).Select(settlement =>
-                {
-                    IReadOnlyList<RiverPoint> course = drainage.Shaped(settlement.Reach);
-                    Settlement measured = Seat(settlement, course, Water);
-                    // A measured seat a step off the estimate must still keep its pad off the deep canyons; where it does not, the
-                    // estimate the choice was checked on stands.
-                    Settlement seated = measured.ShoreMeasured && !ClearOfCanyons(drainage.Canyons, measured.Ground) ? Seat(settlement, course) : measured;
-                    // Each block on its own ground's level (#11402); a site too steep for even the least grid is passed over.
-                    return seated with { Ground = TownGround.Levelled(seated.Ground, Natural, seated.Ground.Height - TownGround.QuayMetres) };
-                })];
-                return new Seating([.. levelled.Where(s => s.Ground.Grid.Fit != TownFit.Steep)], [.. levelled.Where(s => s.Ground.Grid.Fit == TownFit.Steep)]);
+                Seater seater = new(continent);
+                Settlement[] levelled = [.. Choose(continent, design, seater.Drainage).Select(settlement => seater.OnWater(settlement, TownGround.LeastBlocks))];
+                return new Seating([.. levelled.Where(s => !Unfit(s))], [.. levelled.Where(Unfit)]);
             })
             : new([], []);
+
+    private static readonly ConditionalWeakTable<WorldMap, Seating> WalkedChosen = [];
+
+    /// <summary>The kinds of the settled land (#11425) the walked world builds on their ground (#11452): its further ports and its villages.</summary>
+    internal static bool Walks(SettlementKind kind) => kind is SettlementKind.Port or SettlementKind.Village;
+
+    /// <summary>
+    /// Every settlement the walked world builds on its ground (#11452): the seated ports, towns and hold (<see cref="For"/>), then the
+    /// settled land's further ports and its villages (<see cref="Walks"/>), each seated beside its water and levelled as a town is. A
+    /// village's grid may drop to a single block (<see cref="TownGround.LeastVillageBlocks"/>), so none is too steep to stand; a
+    /// crossroads village away from any water stands inland, its pad eased into the country on every side. None without a design.
+    /// </summary>
+    internal static IReadOnlyList<Settlement> Walked(WorldMap map) => WalkedSeating(map).Towns;
+
+    /// <summary>Every site <see cref="Walked"/> passes over as too steep or too wet for its least grid (#11402, #11452), for the census.</summary>
+    internal static IReadOnlyList<Settlement> WalkedPassedOver(WorldMap map) => WalkedSeating(map).Unfit;
+
+    /// <summary>How many villages and further ports are seated at once (#11452): each reads the few region tiles about it.</summary>
+    private const int WalkedSeatingWorkers = 4;
+
+    private static Seating WalkedSeating(WorldMap map)
+    {
+        IReadOnlyList<Settlement> towns = For(map);
+        if (towns.Count == 0) return new([], []);
+        return WalkedChosen.GetValue(map, continent =>
+        {
+            Seater seater = new(continent);
+            bool offUpdate = MapRegions.OffUpdate;
+            // Each seat is a pure function of the map and its place, reading the region tiles about it, so they are seated a few at
+            // a time: a world's start waits on them (MapRegions.PrepareArrival), and the kept tiles hold what a few read at once.
+            Settlement[] levelled = [.. SettledLand.For(continent).Where(settlement => Walks(settlement.Kind)).AsParallel().AsOrdered()
+                .WithDegreeOfParallelism(WalkedSeatingWorkers).Select(settlement => MapRegions.Carrying(offUpdate, () =>
+            {
+                int least = settlement.Kind == SettlementKind.Village ? TownGround.LeastVillageBlocks : TownGround.LeastBlocks;
+                if (settlement.Reach >= 0) return seater.OnWater(settlement, least);
+                // Inland (a crossroads village, #11454): the grid faces the place it gathers about, which its trail leads from.
+                Settlement? parent = towns.FirstOrDefault(town => town.Name == settlement.Parent);
+                return seater.Inland(settlement, parent is null ? null : (parent.X, parent.Z), least);
+            }))];
+            return new Seating([.. towns, .. levelled.Where(s => !Unfit(s))],
+                [.. PassedOver(continent), .. levelled.Where(Unfit)]);
+        });
+    }
+
+    /// <summary>
+    /// Seats settlements on a continent's walked ground (#9895, #10004, #11402): beside their water on the measured shore, or inland,
+    /// then each block of the grid on its own ground's level.
+    /// </summary>
+    private sealed class Seater
+    {
+        private readonly MapRegions regions;
+        private readonly ulong seed;
+
+        internal Seater(WorldMap continent)
+        {
+            regions = MapRegions.For(continent);
+            Drainage = regions.Drainage;
+            seed = continent.Configuration.Contract.GeographyNoiseSeed;
+        }
+
+        internal MapDrainage Drainage { get; }
+
+        private ShoreSample Water(double x, double z)
+        {
+            MapSample sample = regions.Sample(x, z);
+            double surface = WaterRules.Surface(sample);
+            return new(surface > TerrainRecipe.NaturalGround(seed, sample, x, z), surface);
+        }
+
+        private double Natural(double x, double z) => TerrainRecipe.NaturalGround(seed, regions.Sample(x, z), x, z);
+
+        // The walked water's surface at a point, standing water only where it is over the ground there (#11452).
+        private double Surface(double x, double z) => WaterRules.Surface(regions.Sample(x, z));
+
+        /// <summary>A settlement on its reach: stood on the measured bank, its pad a quay's height over the water and levelled.</summary>
+        internal Settlement OnWater(Settlement settlement, int least)
+        {
+            IReadOnlyList<RiverPoint> course = Drainage.Shaped(settlement.Reach);
+            Settlement measured = Seat(settlement, course, Water);
+            // A measured seat a step off the estimate must still keep its pad off the deep canyons; where it does not, the
+            // estimate the choice was checked on stands.
+            Settlement seated = measured.ShoreMeasured && !ClearOfCanyons(Drainage.Canyons, measured.Ground) ? Seat(settlement, course) : measured;
+            // Each block on its own ground's level (#11402); a site too steep for even the least grid is passed over.
+            return seated with { Ground = TownGround.Levelled(seated.Ground, Natural, seated.Ground.Height - TownGround.QuayMetres, least, Surface), Walked = true };
+        }
+
+        /// <summary>
+        /// A settlement with no water to stand by (#11452): its grid about its site, facing <paramref name="toward"/> (else +X), and
+        /// levelled on the ground there with no water to keep over.
+        /// </summary>
+        internal Settlement Inland(Settlement settlement, (double X, double Z)? toward, int least)
+        {
+            double facingX = 1, facingZ = 0;
+            if (toward is (double tx, double tz) && Math.Sqrt(Square(tx - settlement.X) + Square(tz - settlement.Z)) is double distance and > 1)
+                (facingX, facingZ) = ((tx - settlement.X) / distance, (tz - settlement.Z) / distance);
+            TownGround stood = TownGround.Stood(settlement.Kind, settlement.Key, settlement.X, settlement.Z, facingX, facingZ,
+                Natural(settlement.X, settlement.Z)) with { Inland = true };
+            return settlement with { Ground = TownGround.Levelled(stood, Natural, double.NegativeInfinity, least, Surface), Walked = true };
+        }
+    }
 
     /// <summary>Whether a point of the walked geography is under water, and the water surface over it (m).</summary>
     internal readonly record struct ShoreSample(bool Wet, double Surface);

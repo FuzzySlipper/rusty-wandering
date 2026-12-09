@@ -1,6 +1,7 @@
 {
  "key": "port",
  "for": ["Port"],
+ "capital": true,
  "arrival": "south",
  "cells": [
   ["garden-corner@180", "houses-corner@270", "quay-crane"],

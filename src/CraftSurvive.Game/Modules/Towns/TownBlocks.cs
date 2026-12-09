@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Towns;
@@ -27,10 +28,20 @@ internal sealed record BlockMarker(string Kind, Vector2 At, float Yaw);
 /// <summary>
 /// A town block (#11401; den-wiki wandering-years/towns-and-explorers, "Town blocks"): an authored square of town that
 /// any town may use, Daggerfall-style. The format is documented in <c>authoring/tools/towns/README.md</c>, "Town blocks".
+/// <see cref="Settlements"/> are the settlement types a plan may lay it in (#11452): a village has a library of its own.
 /// </summary>
 internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IReadOnlyDictionary<BlockSide, BlockEdge> Edges,
     BlockTile[,] Ground, BlockBuilding[] Buildings, BlockPiece[] Pieces, BlockMarker[] Markers)
 {
+    /// <summary>The settlement types a block is laid in when its file names none: the ports and river towns.</summary>
+    internal static readonly SettlementKind[] TownKinds = [SettlementKind.Port, SettlementKind.Town];
+
+    /// <summary>The settlement types a plan may lay this block in (#11452).</summary>
+    internal SettlementKind[] Settlements { get; init; } = TownKinds;
+
+    /// <summary>Whether a plan for a settlement type may lay this block.</summary>
+    internal bool Suits(SettlementKind kind) => Settlements.Contains(kind);
+
     /// <summary>A block's side (m): four cells of the dungeon lattice's 8 m, on the 1 m voxel grid.</summary>
     internal const float Metres = 32;
 
@@ -202,7 +213,12 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
                 Number(piece, "yaw"), piece.TryGetProperty("attached", out JsonElement attached) && attached.GetBoolean(),
                 piece.TryGetProperty("pier", out JsonElement pier) && pier.GetBoolean()))],
             [.. Array(root, "markers").Select(marker => new BlockMarker(marker.GetProperty("kind").GetString()!, Point(marker.GetProperty("at")),
-                Number(marker, "yaw")))]);
+                Number(marker, "yaw")))])
+        {
+            Settlements = root.TryGetProperty("settlements", out JsonElement kinds)
+                ? [.. kinds.EnumerateArray().Select(kind => Parse<SettlementKind>(key, kind.GetString()!))]
+                : TownKinds,
+        };
     }
 
     /// <summary>
@@ -221,11 +237,12 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             BlockTile[] sockets = [.. Sockets(side).Select(tile => Ground[tile.Row, tile.Column])];
             switch (Edges[side])
             {
-                case BlockEdge.Street when sockets.Any(tile => tile != BlockTile.Street):
-                    Problem($"its {Name(side)} side is a street but its socket tiles are not all street");
+                // A village's ways are trodden lanes (#11452): a street side may join its neighbour on a lane, all street or all lane.
+                case BlockEdge.Street when !(sockets.All(tile => tile == BlockTile.Street) || sockets.All(tile => tile == BlockTile.Lane)):
+                    Problem($"its {Name(side)} side is a street but its socket tiles are not all street, or all lane");
                     break;
-                case BlockEdge.Open when sockets.Any(tile => tile == BlockTile.Street):
-                    Problem($"its {Name(side)} side is open but a street reaches a socket tile, which would join a neighbour");
+                case BlockEdge.Open when sockets.Any(tile => tile is BlockTile.Street or BlockTile.Lane):
+                    Problem($"its {Name(side)} side is open but a street or lane reaches a socket tile, which would join a neighbour");
                     break;
                 case BlockEdge.Water when border.Any(tile => tile != BlockTile.Water):
                     Problem($"its {Name(side)} side is water but its border row is not all water");
@@ -329,7 +346,7 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
         return problems;
     }
 
-    /// <summary>Every street tile is reached from a street socket, so no paving is stranded, and every lane from the street.</summary>
+    /// <summary>Every street tile is reached from a street socket, so no paving is stranded, and every lane from the street or a lane socket.</summary>
     private void CheckStreetsJoin(Action<string> problem)
     {
         int rows = Ground.GetLength(0), columns = Ground.GetLength(1);
@@ -351,10 +368,16 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
                 if (Ground[row, column] == BlockTile.Street && !reached[row, column]) stranded++;
         if (stranded > 0) problem($"{stranded} street tiles are not joined to any street socket");
 
-        // Lanes (#11423) lead off the joined street: each is reached from it through lanes.
+        // Lanes (#11423) lead off the joined street, or from a lane's own socket (#11452): each is reached from them through lanes.
         for (int row = 0; row < rows; row++)
             for (int column = 0; column < columns; column++)
                 if (reached[row, column]) open.Enqueue((row, column));
+        foreach ((int row, int column) in Enum.GetValues<BlockSide>().Where(side => Edges[side] == BlockEdge.Street).SelectMany(Sockets)
+            .Where(tile => Ground[tile.Row, tile.Column] == BlockTile.Lane && !reached[tile.Row, tile.Column]))
+        {
+            reached[row, column] = true;
+            open.Enqueue((row, column));
+        }
         while (open.TryDequeue(out (int Row, int Column) tile))
             foreach ((int row, int column) in new[] { (tile.Row - 1, tile.Column), (tile.Row + 1, tile.Column), (tile.Row, tile.Column - 1), (tile.Row, tile.Column + 1) })
                 if (row >= 0 && column >= 0 && row < rows && column < columns && !reached[row, column] && Ground[row, column] == BlockTile.Lane)

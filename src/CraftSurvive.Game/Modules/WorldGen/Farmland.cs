@@ -74,7 +74,7 @@ internal sealed class Farmland
     /// <summary>A designed continent's farmland, laid once per map; none where the design asks for none.</summary>
     internal static Farmland? For(WorldMap map) =>
         map.RegionFrame is null && map.Scale.Continental && ContinentDesign.For(map.Configuration.Size) is ContinentDesign design && design.Settlements?.Farmland is not null
-            ? Laid.GetValue(map, continent => new Holder(Lay(continent, design, MapRegions.For(continent).Drainage, SettledLand.All(continent)))).Farmland
+            ? Laid.GetValue(map, continent => new Holder(Lay(continent, design, MapRegions.For(continent).Drainage, SettledLand.Standing(continent)))).Farmland
             : null;
 
     /// <summary>Whether a settlement farms the land about it: it was placed as farmed (#11482) and the design gives its kind bands.</summary>
@@ -161,8 +161,8 @@ internal sealed class Farmland
         foreach (Settlement settlement in settlements)
         {
             if (!Farms(farmland, settlement) || farmland.Of(settlement.Kind) is not DesignFarmedKind kind) continue;
-            // A town's gardens reach at least past its grid's apron.
-            double close = Settlement.IsTown(settlement.Kind) ? Math.Max(kind.CloseMetres, settlement.Ground.ReachMetres) : kind.CloseMetres;
+            // A walked town's or village's gardens reach at least past its grid's apron (#11452).
+            double close = settlement.Walked ? Math.Max(kind.CloseMetres, settlement.Ground.ReachMetres) : kind.CloseMetres;
             double outfield = kind.OutfieldMetres[0] + ((kind.OutfieldMetres[1] - kind.OutfieldMetres[0]) * Draw(seed ^ ReachSalt, settlement.Key));
             hinterlands.Add(new Hinterland(hinterlands.Count, settlement, close, Math.Max(close, kind.InfieldMetres), outfield, outfield * (1 + farmland.ScrubShare)));
         }

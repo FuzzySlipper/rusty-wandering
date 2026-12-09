@@ -152,7 +152,7 @@ internal sealed class FarmFields
         (FarmBand band, Hinterland? owner) = farmland.At(x, z);
         if (owner is null || band == FarmBand.None) return (FarmGroundKind.None, null);
         // A town's own ground, its grid and the apron about it, is the town's: the gardens and fields begin past it.
-        if (Settlement.IsTown(owner.Settlement.Kind) && owner.Settlement.Ground.Weight(x, z) > 0) return (FarmGroundKind.None, null);
+        if (owner.Settlement.Walked && owner.Settlement.Ground.Weight(x, z) > 0) return (FarmGroundKind.None, null);
         if (OnLane(owner, x, z)) return (FarmGroundKind.Lane, null);
         if (!Farmland.Farmed(band)) return (FarmGroundKind.None, null);
         FieldParcel field = FieldAt(x, z);
@@ -173,7 +173,7 @@ internal sealed class FarmFields
         if (edge < 0) return FarmGroundKind.None;
         (FarmBand band, Hinterland? owner) = farmland.At(x, z);
         if (owner is null || !Farmland.Farmed(band)) return FarmGroundKind.None;
-        if (Settlement.IsTown(owner.Settlement.Kind) && owner.Settlement.Ground.Weight(x, z) > 0) return FarmGroundKind.None;
+        if (owner.Settlement.Walked && owner.Settlement.Ground.Weight(x, z) > 0) return FarmGroundKind.None;
         if (OnLane(owner, x, z)) return FarmGroundKind.None;
         return edge < design.HeadlandMetres ? FarmGroundKind.Headland : FarmGroundKind.Field;
     }

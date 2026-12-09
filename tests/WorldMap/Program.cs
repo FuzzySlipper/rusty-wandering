@@ -138,6 +138,7 @@ try
         Check.Section("towns on their measured shore", () => NetworkChecks.Shores(continent.Map, continentRecipe));
         Check.Section("town blocks meet the walked ground without a seam (#11402)", () => NetworkChecks.Seams(continent.Map, continentRecipe));
         Check.Section("a town's buildings, doors, keepers and arrival stand on its ground (#11402)", () => NetworkChecks.Standing(continent.Map, continentRecipe));
+        Check.Section("every village and further port stands from a sound plan (#11452)", () => NetworkChecks.Walked(continent.Map));
         Check.Section("every town gets a sound plan, its streets paved in the terrain (#11403)", () => NetworkChecks.Plans(continent.Map));
         Check.Section("the river stage", () => StageChecks.Run(continent.Map, continentRecipe));
         Check.Section("floods", () => FloodChecks.Run(continent.Map, continentRecipe));
@@ -177,6 +178,8 @@ Check.Section("the great river's course (#11426)", GreatRiverChecks.Rules);
 Check.Section("the great river's trunk on the golden seed (#11426)", GreatRiverChecks.Golden);
 Check.Section("the settled land on the golden seed (#11425)", () => SettlementChecks.Continent(GreatRiverChecks.GoldenMap));
 Check.Section("the trails on the golden seed (#11454)", () => TrailChecks.Continent(GreatRiverChecks.GoldenMap));
+Check.Section("every village and further port on the golden seed stands from a sound plan (#11452)", () => NetworkChecks.Walked(GreatRiverChecks.GoldenMap));
+Check.Section("every town and village on the golden seed gets a sound plan (#11452)", () => NetworkChecks.Plans(GreatRiverChecks.GoldenMap));
 Check.Section("the farmland on the golden seed (#11428)", () => FarmlandChecks.Continent(GreatRiverChecks.GoldenMap));
 Check.Section("design areas' rock and dryness on a continent", InfluenceChecks.Continent);
 Check.Section("the range network and its peaks", PeakChecks.Design);

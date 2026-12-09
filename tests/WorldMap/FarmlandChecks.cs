@@ -41,7 +41,7 @@ internal static class FarmlandChecks
         if (farmDesign is null || Farmland.For(map) is not Farmland farmland) return;
         MapDrainage drainage = MapRegions.For(map).Drainage;
         MapGrid grid = farmland.Grid;
-        Settlement[] all = [.. SettledLand.All(map)];
+        Settlement[] all = [.. SettledLand.Standing(map)];
 
         // Who farms: the settlements' own decision (#11482), so a change to where settlements stand flows through.
         HashSet<string> farmed = [.. farmland.Hinterlands.Select(h => h.Settlement.Key)];

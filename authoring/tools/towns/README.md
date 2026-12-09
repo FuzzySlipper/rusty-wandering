@@ -128,6 +128,8 @@ Town blocks page shows them (`#town-blocks`).
   0; yaw is degrees about +Y, so 90 faces east, 180 north and 270 west.
 - **`size`** `[wide, deep]` in blocks: 1 or 2 each. A block is 32 m (four 8 m cells of the dungeon
   lattice).
+- **`settlements`** (optional): the settlement types a plan may lay the block in. Without it a block is for
+  the ports and river towns; the village blocks (`village-*`, #11452) say `["Village"]`.
 - **`edges`** per side (`north`, `east`, `south`, `west`): `street` joins a neighbour, `open` does not,
   `water` is the town's water and `rim` a canyon's rim.
 - **`ground`**: 16 rows of 16 letters a block (row 0 is north, letter 0 west), each a 2 m tile:
@@ -135,7 +137,8 @@ Town blocks page shows them (`#town-blocks`).
   (the natural ground shows), `W` water. Lanes, yards and gardens are worked town ground; grass is for a
   block's edges, a verge or a green.
 - **Sockets.** Each side has a street socket at its middle: tiles 7 and 8 of each block's length of it.
-  A `street` side has street there, an `open` side has none, so any two blocks join by convention.
+  A `street` side has street there, or lane on both (a village's ways are trodden lanes, #11452); an `open`
+  side has neither, so any two blocks join by convention.
   A `water` side's border row is all water; a `rim` side's is ground (`T` or `R`).
 - **`buildings`**: typed slots, `{slot, type, at: [x, z], yaw, footprint: [across, deep], fill, service?}`.
   `fill` lists the kit buildings that may stand there (a town picks one); the slot's footprint is
@@ -230,7 +233,9 @@ and another session find the same town.
 - **Hand-laid plans** are `content/game/towns/plans/<key>.json`: `{key, for, arrival, cells}`, `for` the
   kinds of settlement it is for, `arrival` the side the traveller comes in from (`north` or `south`), and
   `cells` rows across the town, north to south, of variants from the land to the water. The start port is
-  hand-laid. A grid its ground cut down takes the plan's waterside columns and the rows nearest its seat.
+  hand-laid; its plan says `"capital": true`. A further port (#11452) takes the same plan as laid or mirrored
+  north to south, drawn from its key, with its own buildings drawn into the slots. A grid its ground cut down
+  takes the plan's waterside columns and the rows nearest its seat.
 - **Rule-laid plans** (every other town) are a search over the grid's few cells, each cell's order of
   variants drawn from the key. They keep the rules every plan keeps (`TownPlanner.Problems`): quays on the
   waterfront with their water east and no water or rim inland, neighbours meeting street to street and
@@ -238,9 +243,15 @@ and another session find the same town.
   street joined to the street the traveller comes in on. They also keep the roles (`TownPlanner.RoleProblems`):
   the market in the arrival row, the inn on the arrival side, houses behind the arrival row and gardens on
   the landward column.
+- **Villages** (#11452) are laid by the same search over the village blocks, on a grid of one or two blocks
+  each way drawn from the key (a village on steep ground drops to one block). A village keeps no quay: its
+  waterside column stands on the measured shore like a town's, but turns no lane into the water, and a
+  crossroads village with no water stands inland, its pad eased into the country on every side. It keeps
+  an inn or a provisioner or both, a working yard (`yard`) once it has two blocks, and, once it has three,
+  a market in one village of two, drawn from its key. Its ways are trodden lanes; only a market is paved.
 - **Slots.** Each building slot's kit building is drawn from its `fill`.
 
-The traveller arrives just outside the arrival row's market (or inn) street and walks in (#11405).
+The traveller arrives just outside the arrival row's market (or inn, or provisioner) street and walks in (#11405).
 
 ## Audio
 

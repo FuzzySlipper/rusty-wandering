@@ -62,6 +62,18 @@ internal sealed class MapRegions
     private string synchronousTiles = "";
     /// <summary>Set on a thread building tiles ahead of need, so a build anywhere else counts as one a consumer waited on.</summary>
     [ThreadStatic] private static bool background;
+
+    /// <summary>Whether this thread builds tiles ahead of need (#11452): work it hands to other threads carries it (<see cref="Carrying"/>).</summary>
+    internal static bool OffUpdate => background;
+
+    /// <summary>Runs work on this thread as one building ahead of need, or not, as the thread that handed it over was (#11452).</summary>
+    internal static T Carrying<T>(bool offUpdate, Func<T> work)
+    {
+        bool was = background;
+        background = offUpdate;
+        try { return work(); }
+        finally { background = was; }
+    }
     private double lastBuildMilliseconds, slowestBuildMilliseconds;
     private readonly Lock statsLock = new();
     private readonly LinkedList<(int X, int Z)> recent = [];
@@ -94,12 +106,14 @@ internal sealed class MapRegions
             // The settlements stand on the drainage: choose them here too, off the update, and first, since seating each town reads
             // the tiles about it and the ten towns' tiles (#11425) would otherwise push the arrival's out of the kept few.
             IReadOnlyList<Settlement> settlements = Settlements.For(map);
+            // The settled land and its trails (#11454), which the walked ground treads, laid here too rather than on a worker; then its
+            // villages and further ports seated on their ground (#11452), which reads the tiles about each, so before the arrival's.
+            SettledLand.Country(map);
+            Settlements.Walked(map);
             foreach ((int X, int Z) tile in TilesNear(0, 0, PrefetchRadius)) regions.Tile(tile);
             // A new expedition starts at the sea port (#9895), so its tiles are the arrival's too.
             if (settlements.FirstOrDefault(settlement => settlement.Kind == SettlementKind.Port) is Settlement port)
                 foreach ((int X, int Z) tile in TilesNear(port.X, port.Z, PrefetchRadius)) regions.Tile(tile);
-            // The settled land and its trails (#11454), which the walked ground treads, laid here too rather than on a worker.
-            SettledLand.Country(map);
             // And the farmland about them (#11428), which clears and tills the walked ground.
             Farmland.For(map);
         }

@@ -22,12 +22,13 @@ Dictionary<string, ReadOnlyMemory<byte>> files = Directory.GetFiles(directory, "
 ProductContent content = new(files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray());
 TownContent towns = TownContent.Read(content);
 
-// Synthetic seated settlements on the grid drawn for them: a port facing +X and a river town facing an arbitrary bearing.
-static Settlement Seated(string name, SettlementKind kind, double x, double z, double bearing) =>
-    new(name, kind, x, z, 0, SettlementReason.Mouth, 1)
-    {
-        Ground = TownGround.Stood(kind, Settlement.KeyFor(name), x, z, Math.Cos(bearing), Math.Sin(bearing), PadHeight),
-    };
+// Synthetic seated settlements on the grid drawn for them: a port facing +X and a river town facing an arbitrary bearing. A port
+// is the capital, which keeps the hand-laid plan (#11452), unless it is one of the further ports.
+static Settlement Seated(string name, SettlementKind kind, double x, double z, double bearing, bool capital = true, bool inland = false)
+{
+    Settlement settlement = new(name, kind, x, z, 0, SettlementReason.Mouth, 1) { Capital = capital && kind == SettlementKind.Port, Walked = true };
+    return settlement with { Ground = TownGround.Stood(kind, settlement.Key, x, z, Math.Cos(bearing), Math.Sin(bearing), PadHeight) with { Inland = inland } };
+}
 static double Flat(double x, double z) => PadHeight;
 TownSite[] sites = [.. new[] { Seated("Brackwater", SettlementKind.Port, 120, -40, 0), Seated("Two Waters", SettlementKind.Town, 30_000, 8_000, 2.2) }
     .Select(settlement => TownSite.For(settlement, towns, Flat)!)];
@@ -181,6 +182,20 @@ Check.Section("a town's blocks each stand on their own ground's level, a metre a
     Check.That(port.Grid is { Fit: TownFit.Dropped, Rows: 2 } && port.Grid.AcrossMin == -48 && port.Grid.Levels.Max() - port.Grid.Levels.Min() <= TownGround.SteepMetres,
         $"a port too steep across drops the row on its steep side (rows from {port.Grid.AcrossMin:F0}, levels {string.Join(",", port.Grid.Levels)})");
     Check.That(TownGround.Levelled(Town(), (x, z) => 10 + (.3 * z), Surface).Grid.Fit == TownFit.Steep, "a site too steep for its least grid is passed over");
+
+    // Water across the grid (#11452): a stream 12 m up beside a flat site (its blocks at 10 m) on the rows past z = 20 floods the
+    // last row, which is dropped; one standing under the pad's level is built over; one over every block of the least grid
+    // passes the site over. Dry, the water changes nothing.
+    static double Stream(double x, double z, double surface) => z > 20 && z < 24 ? surface : double.NegativeInfinity;
+    TownGround crossed = TownGround.Levelled(Grid(2, 3), (_, _) => 10.4, Surface, TownGround.LeastBlocks, (x, z) => Stream(x, z, 12));
+    Check.That(crossed.Grid is { Fit: TownFit.Dropped, Columns: 2, Rows: 2 } && crossed.Grid.AcrossMin == -48,
+        $"a stream over a row of the pad drops that row ({crossed.Grid.Columns}x{crossed.Grid.Rows} from {crossed.Grid.AcrossMin:F0}, {crossed.Grid.Fit})");
+    Check.That(TownGround.Levelled(Grid(2, 3), (_, _) => 10.4, Surface, TownGround.LeastBlocks, (x, z) => Stream(x, z, 9)).Grid is { Fit: TownFit.Level, Rows: 3 },
+        "water standing under the pad's level is built over");
+    Check.That(TownGround.Levelled(Town(), (_, _) => 10.4, Surface, TownGround.LeastBlocks, (_, _) => 12).Grid.Fit == TownFit.Wet,
+        "a site with water over its least grid is passed over");
+    Check.That(TownGround.Levelled(Grid(2, 3), Ramp, Surface, TownGround.LeastBlocks, (_, _) => double.NegativeInfinity).Grid.Levels
+        .SequenceEqual(TownGround.Levelled(Grid(2, 3), Ramp, Surface).Grid.Levels), "dry ground levels as it did without water");
 });
 
 Check.Section("a town's grid size is drawn from its key: the port's fixed, a river town's two or three blocks a side (#11403)", () =>
@@ -216,13 +231,17 @@ Check.Section("a town's buildings, doors and keepers stand on their block's grou
     // R11402-2: ground a metre higher on one side of the seat's line than the other. Every block keeps its own level (#11403), the
     // waterfront's too, and the plan stands each block's buildings, doors and keepers on it.
     static double Sided(double x, double z) => z < 0 ? 9 : 10;
-    foreach ((string name, SettlementKind kind) in new[] { ("Sided", SettlementKind.Town), ("Wending", SettlementKind.Town), ("Brackwater", SettlementKind.Port) })
+    foreach ((string name, SettlementKind kind) in new[] { ("Sided", SettlementKind.Town), ("Wending", SettlementKind.Town), ("Brackwater", SettlementKind.Port),
+        ("Hawkridge", SettlementKind.Village) })
     {
-        TownGround ground = TownGround.Levelled(TownGround.Stood(kind, Settlement.KeyFor(name), .25, .25, 1, 0, 9.2), Sided, Surface);
+        Settlement settlement = new(name, kind, .25, .25, 0, SettlementReason.Mouth, 1) { Capital = kind == SettlementKind.Port };
+        int least = kind == SettlementKind.Village ? TownGround.LeastVillageBlocks : TownGround.LeastBlocks;
+        TownGround ground = TownGround.Levelled(TownGround.Stood(kind, settlement.Key, .25, .25, 1, 0, 9.2), Sided, Surface, least);
         int last = ground.Grid.Columns - 1;
-        Check.That(Enumerable.Range(0, ground.Grid.Rows).Select(row => ground.Grid.Level(last, row)).Distinct().Count() == 2,
-            $"{name}'s waterfront blocks keep their own levels either side of the line ({string.Join(",", ground.Grid.Levels)})");
-        Settlement settlement = new(name, kind, .25, .25, 0, SettlementReason.Mouth, 1) { Ground = ground };
+        if (ground.Grid.Rows > 1)
+            Check.That(Enumerable.Range(0, ground.Grid.Rows).Select(row => ground.Grid.Level(last, row)).Distinct().Count() == 2,
+                $"{name}'s waterfront blocks keep their own levels either side of the line ({string.Join(",", ground.Grid.Levels)})");
+        settlement = settlement with { Ground = ground };
         TownSite site = TownSite.For(settlement, towns, Walked(ground, Sided))!;
         IReadOnlyList<string> problems = TownStanding.Problems(site, towns.Kit, Walked(ground, Sided));
         Check.That(problems.Count == 0, problems.Count == 0
@@ -230,12 +249,14 @@ Check.Section("a town's buildings, doors and keepers stand on their block's grou
             : string.Join("; ", problems));
 
         // The validator sees what it guards: a service's block a metre over the ground the game walks puts its keeper off it.
-        TownPiece inn = site.Pieces.Single(piece => piece.Service == "inn");
+        TownPiece inn = site.Pieces.First(piece => piece.Service is "inn" or "provisioner");
         (double ix, double iz) = ground.World(inn.At.X, inn.At.Z);
         (int column, int row) = ground.Block(ground.Local(ix, iz).Along, ground.Local(ix, iz).Across)!.Value;
         double[] raised = [.. ground.Grid.Levels];
         raised[(column * ground.Grid.Rows) + row] += 1;
         TownSite lifted = site with { Settlement = settlement with { Ground = ground with { Grid = ground.Grid with { Levels = raised } } } };
+        // The town is drawn from its seat's block, so a service on that block rises with all of it: a one-block village's always does.
+        if (ground.Block(ground.Local(ground.X, ground.Z).Along, ground.Local(ground.X, ground.Z).Across) == (column, row)) continue;
         Check.That(TownStanding.Problems(lifted, towns.Kit, Walked(ground, Sided)).Any(problem => problem.Contains("keeper stands", StringComparison.Ordinal)),
             $"{name}: a keeper a step off the ground under it is reported");
     }
@@ -277,7 +298,7 @@ Check.Section("the hand-laid port plan keeps the rules and is cut to the grid it
     {
         TownGrid full = TownGround.Unlevelled(port.Columns, port.Rows, 10);
         TownGrid grid = TownGround.Unlevelled(columns, rows, 10) with { AcrossMin = full.AcrossMin + (first * TownGround.BlockMetres) };
-        Settlement settlement = new("Brackwater", SettlementKind.Port, 0, 0, 0, SettlementReason.Mouth, 1) { Ground = new TownGround(0, 0, 1, 0, 10) { Grid = grid } };
+        Settlement settlement = new("Brackwater", SettlementKind.Port, 0, 0, 0, SettlementReason.Mouth, 1) { Capital = true, Ground = new TownGround(0, 0, 1, 0, 10) { Grid = grid } };
         TownPlan? plan = TownPlanner.For(settlement, towns);
         Check.That(plan is not null, $"the port on {columns}x{rows} from row {first} gets a plan");
         if (plan is null) continue;
@@ -286,6 +307,77 @@ Check.Section("the hand-laid port plan keeps the rules and is cut to the grid it
         if (columns == port.Columns && rows == port.Rows)
             Check.Equal(port.Key, plan.Source, "the whole port grid stands its hand-laid plan");
     }
+
+    Check.That(port.Capital, "the hand-laid port plan is the capital's");
+});
+
+Check.Section("a further port takes the port plan as laid or mirrored, drawn from its key, with buildings of its own (#11452)", () =>
+{
+    HashSet<string> sources = [];
+    TownPlan capital = TownPlanner.For(Seated("Brackwater", SettlementKind.Port, 0, 0, 0), towns)!;
+    foreach (string name in new[] { "Saltmouth", "Seagate", "Gullhaven", "Westreach", "Kelpmouth", "Tidewick" })
+        foreach ((int columns, int rows) in new[] { (TownGround.PortColumns, TownGround.PortRows), (TownGround.PortColumns - 1, TownGround.PortRows), (TownGround.PortColumns, TownGround.PortRows - 1) })
+        {
+            Settlement settlement = new(name, SettlementKind.Port, 0, 0, 0, SettlementReason.Mouth, 1) { Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(columns, rows, 10) } };
+            TownPlan? plan = TownPlanner.For(settlement, towns);
+            Check.That(plan is not null, $"{name} on {columns}x{rows} gets a plan");
+            if (plan is null) continue;
+            IReadOnlyList<string> problems = TownPlanner.Problems(plan, towns);
+            Check.That(problems.Count == 0, problems.Count == 0 ? $"{name} on {columns}x{rows}: {plan.Source} {plan.Describe}" : string.Join("; ", problems));
+            sources.Add(plan.Source);
+            if (columns == TownGround.PortColumns && rows == TownGround.PortRows && plan.Source == capital.Source)
+                Check.That(!plan.Fills.SequenceEqual(capital.Fills), $"{name} draws buildings of its own");
+        }
+
+    // A cut a plan's rules refuse falls back to the role rules, as the capital's does.
+    Check.That(sources.IsSupersetOf(["port", "port" + HandLaidPlan.MirroredSuffix]), $"further ports stand the port plan as laid and mirrored ({string.Join(", ", sources)})");
+});
+
+Check.Section("every grid a village may have gets a plan from the village library, by water or inland, the same plan for the same village (#11452)", () =>
+{
+    string[] names = ["Hawkridge", "Marsh Gibbon", "Sedgewick", "Wickham", "Kettlewell", "Dunmore", "Holloway", "Oakhurst", "Thornbury", "Brookend", "Ashby", "Netherby"];
+    foreach (string name in names)
+    {
+        (int columns, int rows) size = TownGround.Sized(SettlementKind.Village, "village:" + name);
+        Check.That(size.columns is >= TownGround.LeastVillageBlocks and <= TownGround.MostVillageBlocks && size.rows is >= TownGround.LeastVillageBlocks and <= TownGround.MostVillageBlocks,
+            $"{name} is {size.columns}x{size.rows} blocks");
+    }
+
+    int markets = 0, marketless = 0;
+    foreach (bool inland in new[] { false, true })
+        foreach ((int columns, int rows) in new[] { (1, 1), (1, 2), (2, 1), (2, 2) })
+        {
+            int failed = 0;
+            HashSet<string> plans = [];
+            foreach (string name in names)
+            {
+                Settlement settlement = new(name, SettlementKind.Village, 0, 0, 0, SettlementReason.StreamMeeting, 1)
+                {
+                    Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(columns, rows, 10), Inland = inland },
+                };
+                TownPlan? plan = TownPlanner.For(settlement, towns);
+                if (plan is null) { failed++; continue; }
+                plans.Add(plan.Describe);
+                IReadOnlyList<string> problems = [.. TownPlanner.Problems(plan, towns), .. TownPlanner.RoleProblems(plan, towns)];
+                Check.That(problems.Count == 0, problems.Count == 0 ? $"{name} on {columns}x{rows}{(inland ? " inland" : "")}: {plan.Describe}" : string.Join("; ", problems));
+                Check.Equal(plan.Describe, TownPlanner.For(settlement, towns)!.Describe, $"{name} on {columns}x{rows} lays the same plan again");
+                TownBlock[] blocks = [.. plan.All().Select(cell => towns.Variants[cell.Cell.Variant])];
+                Check.That(blocks.All(block => block.Suits(SettlementKind.Village) && !block.Suits(SettlementKind.Town)), $"{name}: every block is a village block");
+                bool market = blocks.Any(block => block.Role == TownPlanner.Market);
+                if (columns * rows >= TownPlanner.VillageMarketFromCells) { if (market) markets++; else marketless++; }
+                // Paving only where a market stands (#11452): a village's ways are trodden lanes.
+                Check.That(market || blocks.All(block => !block.Ground.Cast<BlockTile>().Contains(BlockTile.Street)), $"{name}: paved only in a market");
+                Check.That(plan.Fills.Values.All(fill => towns.Kit[fill].Suits(SettlementKind.Village)), $"{name}: every building is built for a village");
+                if (!inland)
+                    Check.That(Enumerable.Range(0, rows).All(row => blocks[((columns - 1) * rows) + row].Edges[BlockSide.East] != BlockEdge.Street),
+                        $"{name}: no lane runs into its water");
+            }
+
+            Check.That(failed == 0, $"every village on a {columns}x{rows} grid{(inland ? " inland" : "")} gets a plan ({failed} without)");
+            Check.That(columns * rows == 1 || plans.Count >= 3, $"villages of {columns}x{rows} differ ({plans.Count} plans of {names.Length})");
+        }
+
+    Check.That(markets > 0 && marketless > 0, $"some villages of four blocks have a market and some have none ({markets} with, {marketless} without)");
 });
 
 Check.Section("the town's buildings are built from parameters, each for the settlement types its palette set suits (#11468)", () =>
@@ -296,8 +388,8 @@ Check.Section("the town's buildings are built from parameters, each for the sett
         Check.That(generated.Count(piece => piece.Key.StartsWith(design + "-", StringComparison.Ordinal)) >= 2, $"the {design} is built in at least two palette sets");
     Check.That(generated.Count(piece => piece.Counter && piece.Key.StartsWith("shop-", StringComparison.Ordinal)) >= 2, "a house with a counter bay is a shop, in two sets or more");
     // A town of each planned type draws every slot from buildings built for it, never the fallback to every fill.
-    foreach (SettlementKind kind in new[] { SettlementKind.Port, SettlementKind.Town })
-        foreach (TownBlock block in towns.Blocks.Values)
+    foreach (TownBlock block in towns.Blocks.Values)
+        foreach (SettlementKind kind in block.Settlements)
             foreach (BlockBuilding slot in block.Buildings)
                 Check.That(slot.Fill.Any(fill => towns.Kit[fill].Suits(kind)), $"{block.Key}/{slot.Slot}: some fill is built for a {kind}");
     Check.That(!towns.Kit.Values.Where(piece => piece.Key.StartsWith("town-house-", StringComparison.Ordinal)).Any(piece => piece.Suits(SettlementKind.Village) || piece.Suits(SettlementKind.Hamlet)),
@@ -360,7 +452,9 @@ Check.Section("every town block passes the block validator (#11401)", () =>
 {
     Check.That(towns.Blocks.Count >= 7, "the first blocks, cut from the port and landing layouts, are read");
     foreach (string role in new[] { "inn", "provisioner", "quay", "market", "houses" })
-        Check.That(towns.Blocks.Values.Any(block => block.Role == role), $"a block plays the role '{role}'");
+        Check.That(towns.Blocks.Values.Any(block => block.Role == role && block.Suits(SettlementKind.Town)), $"a town block plays the role '{role}'");
+    foreach (string role in new[] { "inn", "provisioner", "market", "houses", TownPlanner.Yard })
+        Check.That(towns.Blocks.Values.Any(block => block.Role == role && block.Suits(SettlementKind.Village)), $"a village block plays the role '{role}' (#11452)");
     foreach (TownBlock block in towns.Blocks.Values)
     {
         IReadOnlyList<string> problems = block.Problems(towns.Kit, [.. towns.Services.Keys]);
@@ -477,7 +571,7 @@ Check.Section("the block validator names what is wrong and where (#11401)", () =
 
     Check.That(Says(Broken(block => block["edges"]!["west"] = "street"), "west side is a street but its socket tiles"), "a street side without street at its sockets");
     Check.That(Says(Broken(block => block["edges"]!["north"] = "water"), "north side is water"), "a water side that is not water");
-    Check.That(Says(Broken(block => block["ground"] = Ground(block, (row, text) => row == 0 ? "SSSSSSSSSSSSSSSS" : text)), "open but a street reaches a socket"),
+    Check.That(Says(Broken(block => block["ground"] = Ground(block, (row, text) => row == 0 ? "SSSSSSSSSSSSSSSS" : text)), "open but a street or lane reaches a socket"),
         "an open side a street runs into");
     Check.That(Says(Broken(block => block["ground"] = Ground(block, (row, text) => row == 3 ? text[..14] + "SS" : text)), "not joined to any street socket"),
         "stranded paving");
@@ -569,6 +663,9 @@ Check.Section("keepers stand at their doors as parts rigs the Engine poses (#100
 // Towns of every size the rules lay, and the port, as they stand on flat ground.
 TownSite[] planned = [.. new[] { "Brackwater" }.Select(name => Seated(name, SettlementKind.Port, 0, 0, .4))
     .Concat(new[] { "Wending", "Two Waters", "Millbrook", "Otterholt", "Fernford", "Ashby" }.Select(name => Seated(name, SettlementKind.Town, 0, 0, -1.3)))
+    .Concat([Seated("Saltmouth", SettlementKind.Port, 0, 0, 2.1, capital: false)])
+    .Concat(new[] { "Hawkridge", "Kettlewell", "Thornbury", "Brookend" }.Select(name => Seated(name, SettlementKind.Village, 0, 0, .9)))
+    .Concat([Seated("Netherby", SettlementKind.Village, 0, 0, -2.4, inland: true)])
     .Select(settlement => TownSite.For(settlement, towns, Flat)!)];
 
 Check.Section("a point of a town probes to the block, level and ground tile the plan lays there, and its rows read land to water (#11404)", () =>
@@ -621,8 +718,13 @@ Check.Section("a plan stands its buildings on its grid, land side, and the trave
 
         string[] kept = [.. site.Pieces.Select(piece => piece.Service).OfType<string>().Order(StringComparer.Ordinal)];
         bool market = site.Plan.All().Any(cell => towns.Variants[cell.Cell.Variant].Role == TownPlanner.Market);
-        Check.Equal(market ? "butcher,goods,inn,provisioner" : "inn,provisioner", string.Join(",", kept),
-            $"{site.Name}: an inn and a provisioner are kept, and a market's butcher and goods stalls (#11406)");
+        if (site.Plan.Village)
+            Check.That(kept.Count(service => service is "inn" or "provisioner") is 1 or 2 && kept.Distinct().Count() == kept.Length
+                && kept.Contains("butcher") == market && kept.Contains("goods") == market,
+                $"{site.Name}: a village keeps an inn or a provisioner or both, and a market's butcher and goods shops ({string.Join(",", kept)}, #11452)");
+        else
+            Check.Equal(market ? "butcher,goods,inn,provisioner" : "inn,provisioner", string.Join(",", kept),
+                $"{site.Name}: an inn and a provisioner are kept, and a market's butcher and goods stalls (#11406)");
         (double ax, double az) = site.Arrival;
         (double along, double across) = ground.Local(ax, az);
         Check.That(!site.Holds(ax, az) && along > ground.Landward && along < TownGround.Waterfront - TownGround.ShoreFade

@@ -48,7 +48,17 @@ internal static class TownCensus
             log(text);
         }
 
-        foreach (Settlement settlement in Settlements.For(map))
+        // Every walked place (#11452): the ports, towns and hold, then the further ports and villages of the settled land.
+        // Timed as a world's start lays them (MapRegions.PrepareArrival): the towns, the settled land, then the rest seated.
+        System.Diagnostics.Stopwatch seating = System.Diagnostics.Stopwatch.StartNew();
+        Settlements.For(map);
+        double townSeconds = seating.Elapsed.TotalSeconds;
+        SettledLand.Country(map);
+        double landSeconds = seating.Elapsed.TotalSeconds - townSeconds;
+        IReadOnlyList<Settlement> walked = Settlements.Walked(map);
+        double restSeconds = seating.Elapsed.TotalSeconds - townSeconds - landSeconds;
+        log(string.Create(CultureInfo.InvariantCulture, $"{walked.Count} walked places ({string.Join(", ", walked.GroupBy(s => s.Kind).Select(g => $"{g.Count()} {g.Key}"))}) seated in {seating.Elapsed.TotalSeconds:F1} s: towns {townSeconds:F1} s, settled land {landSeconds:F1} s, villages and further ports {restSeconds:F1} s"));
+        foreach (Settlement settlement in walked)
         {
             TownGround ground = settlement.Ground;
             TownGrid grid = ground.Grid;
@@ -97,6 +107,15 @@ internal static class TownCensus
                     rim = rim is double least ? Math.Min(least, clear) : clear;
                 }
 
+            // The grid's 2 m tiles with water standing on them (#11452): a stream across a village's blocks, or a shore inside its waterfront.
+            int wetTiles = 0;
+            for (double along = ground.Landward + (TownGround.SurfaceTileMetres / 2); along < TownGround.Waterfront; along += TownGround.SurfaceTileMetres)
+                for (double across = grid.AcrossMin + (TownGround.SurfaceTileMetres / 2); across < ground.AcrossMax; across += TownGround.SurfaceTileMetres)
+                {
+                    (double x, double z) = ground.World(along, across);
+                    if (DepthAt(x, z) > WetMetres) wetTiles++;
+                }
+
             // Pieces (piers aside) with a footprint corner over water, or off the grid.
             JsonArray overWater = [], offPad = [];
             foreach (StoodPiece piece in pieces.Concat(edges))
@@ -141,7 +160,7 @@ internal static class TownCensus
             JsonObject town = new()
             {
                 ["key"] = settlement.Key, ["slug"] = slug, ["name"] = settlement.Name, ["kind"] = settlement.Kind.ToString(), ["reason"] = settlement.Reason.ToString(),
-                ["x"] = Math.Round(ground.X, 1), ["z"] = Math.Round(ground.Z, 1), ["height"] = Math.Round(ground.Height, 2),
+                ["inland"] = ground.Inland, ["x"] = Math.Round(ground.X, 1), ["z"] = Math.Round(ground.Z, 1), ["height"] = Math.Round(ground.Height, 2),
                 ["facing"] = new JsonArray(Math.Round(ground.FacingX, 4), Math.Round(ground.FacingZ, 4)),
                 ["measured"] = settlement.ShoreMeasured, ["palette"] = site.Palette, ["drawn"] = Math.Round(drawn, 3),
                 ["arrival"] = new JsonObject { ["x"] = Math.Round(arrivalX, 1), ["z"] = Math.Round(arrivalZ, 1), ["side"] = plan.Arrival.ToString().ToLowerInvariant(), ["column"] = plan.ArrivalColumn, ["row"] = plan.ArrivalRow },
@@ -159,7 +178,7 @@ internal static class TownCensus
                 ["edges"] = new JsonArray([.. edges.Select(piece => (JsonNode)Stood(piece))]),
                 ["census"] = new JsonObject
                 {
-                    ["shore"] = shore, ["rimClearance"] = rim is double r ? Math.Round(r, 1) : null, ["overWater"] = overWater, ["offPad"] = offPad,
+                    ["shore"] = shore, ["rimClearance"] = rim is double r ? Math.Round(r, 1) : null, ["overWater"] = overWater, ["offPad"] = offPad, ["wetTiles"] = wetTiles,
                     ["problems"] = new JsonArray([.. problems.Select(problem => (JsonNode)problem)]),
                 },
                 ["patch"] = new JsonObject { ["x0"] = x0, ["z0"] = z0, ["step"] = PatchStepMetres, ["side"] = side, ["ground"] = $"towns/{slug}.ground.f32", ["water"] = $"towns/{slug}.water.f32" },
@@ -169,7 +188,8 @@ internal static class TownCensus
             {
                 ["key"] = settlement.Key, ["slug"] = slug, ["name"] = settlement.Name, ["kind"] = settlement.Kind.ToString(),
                 ["x"] = Math.Round(ground.X), ["z"] = Math.Round(ground.Z), ["columns"] = grid.Columns, ["rows"] = grid.Rows, ["fit"] = grid.Fit.ToString(),
-                ["largestStep"] = largest, ["rimClearance"] = rim is double c ? Math.Round(c, 1) : null, ["overWater"] = overWater.Count, ["offPad"] = offPad.Count, ["problems"] = problems.Count,
+                ["largestStep"] = largest, ["rimClearance"] = rim is double c ? Math.Round(c, 1) : null, ["overWater"] = overWater.Count, ["offPad"] = offPad.Count, ["wetTiles"] = wetTiles,
+                ["problems"] = problems.Count,
             });
 
             string Shore() => string.Join(" ", shore.Select(edge => edge is null ? "none" : edge.GetValue<double>().ToString("+0.0;-0.0", CultureInfo.InvariantCulture)));
@@ -178,15 +198,15 @@ internal static class TownCensus
             foreach (string row in site.BlockRows()) Line("  " + row);
 
             Line(string.Create(CultureInfo.InvariantCulture,
-                $"  largest step {largest:F0} m; water's edge past the waterfront by row (m): {Shore()}; rim clearance {(rim is double rc ? $"{rc:F0} m" : "no canyon near")}; {pieces.Count} pieces, {edges.Count} edge pieces; over water {overWater.Count}, off the pad {offPad.Count}"));
+                $"  largest step {largest:F0} m; water's edge past the waterfront by row (m): {(ground.Inland ? "inland" : Shore())}; rim clearance {(rim is double rc ? $"{rc:F0} m" : "no canyon near")}; {pieces.Count} pieces, {edges.Count} edge pieces; over water {overWater.Count}, off the pad {offPad.Count}, wet tiles {wetTiles}"));
             foreach (JsonNode? wet in overWater) Line($"    over water: {wet!["piece"]} at {wet["x"]},{wet["z"]}, {wet["depth"]} m deep");
             foreach (JsonNode? off in offPad) Line($"    off the pad: {off!["piece"]} at {off["x"]},{off["z"]}, {off["outside"]} m outside");
             foreach (string problem in problems) Line($"    problem: {problem}");
         }
 
-        foreach (Settlement steep in Settlements.PassedOver(map))
+        foreach (Settlement steep in Settlements.WalkedPassedOver(map))
         {
-            rejected.Add(new JsonObject { ["name"] = steep.Name, ["kind"] = steep.Kind.ToString(), ["x"] = Math.Round(steep.X), ["z"] = Math.Round(steep.Z), ["why"] = "too steep for even the least grid" });
+            rejected.Add(new JsonObject { ["name"] = steep.Name, ["kind"] = steep.Kind.ToString(), ["x"] = Math.Round(steep.X), ["z"] = Math.Round(steep.Z), ["why"] = steep.Ground.Grid.Fit == TownFit.Wet ? "water over even the least grid" : "too steep for even the least grid" });
             Line($"{steep.Name} ({steep.Kind}) at {steep.X:F0},{steep.Z:F0}: passed over, too steep for even the least grid");
         }
 

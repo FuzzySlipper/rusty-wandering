@@ -1,0 +1,87 @@
+{
+ "key": "village-market",
+ "role": "market",
+ "settlements": [
+  "Village"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "street",
+  "east": "street",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "SSSSSSSSSSSSSSSS",
+  "SSSSSSSSSSSSSSSS",
+  "YYSSSSSSSSSSSSYY",
+  "YYSSSSSSSSSSSSYY",
+  "YYSSSSSSSSSSSSYY",
+  "YYSSSSSSSSSSSSYY",
+  "YYYYYYYSSYYYYYYY",
+  "YYYYYYYSSYYYYYYY",
+  "RRRRRRRSSRRRRRRR"
+ ],
+ "buildings": [
+  {
+   "slot": "butcher",
+   "type": "shop",
+   "at": [7, 9.5],
+   "yaw": 0,
+   "footprint": [9, 9],
+   "fill": [
+    "shop-fieldstone-shakes",
+    "shop-fieldstone-shakes-2",
+    "shop-tarred-thatch",
+    "shop-tarred-thatch-2"
+   ],
+   "service": "butcher"
+  },
+  {
+   "slot": "goods",
+   "type": "shop",
+   "at": [25, 9.5],
+   "yaw": 0,
+   "footprint": [9, 9],
+   "fill": [
+    "shop-fieldstone-shakes",
+    "shop-fieldstone-shakes-2",
+    "shop-tarred-thatch",
+    "shop-tarred-thatch-2"
+   ],
+   "service": "goods"
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [2, 27]
+  },
+  {
+   "piece": "barrel",
+   "at": [3.5, 27.5]
+  },
+  {
+   "piece": "crates",
+   "at": [28, 27]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "arrival",
+   "at": [16, 30],
+   "yaw": 180
+  },
+  {
+   "kind": "lamp",
+   "at": [13, 13]
+  }
+ ]
+}

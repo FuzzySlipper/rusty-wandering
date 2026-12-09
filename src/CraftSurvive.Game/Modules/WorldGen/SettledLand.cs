@@ -15,8 +15,8 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// a tower peak, a far lake shore - on the field's thin edge and clear of every port and town.</item>
 /// </list>
 /// Each keeps its spacing from its own kind and every bigger one (a trading post its clearance from ports and towns, and each
-/// smaller kind's own spacing from it). These are places on the map; the walked world builds only the seated ports and
-/// towns (<see cref="Settlements.For"/>) so far. A pure function of the map.
+/// smaller kind's own spacing from it). These are places on the map; the walked world builds the further ports and the villages
+/// on their seated ground (<see cref="Settlements.Walked"/>, #11452), the other kinds not yet. A pure function of the map.
 /// <para>
 /// Where the design asks for trails (#11454), some of the villages are kept back from the rivers: the trails are laid between the
 /// ports, towns and river villages (<see cref="TrailRouter"/>), and those villages stand where enough trails meet; any the crossroads
@@ -98,6 +98,13 @@ internal static class SettledLand
 
     /// <summary>Every settlement on the map, the seated ports and towns first: what the census, the export and the atlas list.</summary>
     internal static IEnumerable<Settlement> All(WorldMap map) => Settlements.For(map).Concat(For(map));
+
+    /// <summary>
+    /// Every settlement as it stands on the walked ground (#11452): the walked ports, towns and villages seated on their ground
+    /// (<see cref="Settlements.Walked"/>), then the rest of the settled land at its site. What the farmland lays its hinterlands about.
+    /// </summary>
+    internal static IEnumerable<Settlement> Standing(WorldMap map) =>
+        Settlements.Walked(map).Concat(For(map).Where(settlement => !Settlements.Walks(settlement.Kind)));
 
     /// <summary>The least distance a settlement of one kind keeps from one of another kind, or its own (m).</summary>
     internal static double Spacing(DesignSettlements design, SettlementKind kind, SettlementKind other)

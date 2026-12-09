@@ -55,8 +55,9 @@ internal sealed class TerrainRecipe : ITerrainColumns
         radius = configuration.Size / 2;
         regions = Map.Scale.Continental ? MapRegions.For(Map) : null;
         design = ContinentDesign.For(configuration.Size);
-        towns = new(() => [.. Settlements.For(Map).Select(settlement =>
-            townSurfaces?.Invoke(settlement) is TownSurface[] surfaces ? settlement.Ground with { Surfaces = surfaces } : settlement.Ground)],
+        // Every walked town and village (#11452), indexed by where its pad reaches.
+        towns = new(() => new TownIndex([.. Settlements.Walked(Map).Select(settlement =>
+            townSurfaces?.Invoke(settlement) is TownSurface[] surfaces ? settlement.Ground with { Surfaces = surfaces } : settlement.Ground)]),
             LazyThreadSafetyMode.ExecutionAndPublication);
         // The trails (#11454) on a designed continent; laid with its settled land, on arrival (MapRegions.PrepareArrival).
         trails = new(() => regions is null ? null : TrailNetwork.For(Map)?.Walked, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -1108,7 +1109,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         // The karst's dolines and collapses (#11331), from the plan, which read the ground without them.
         if (karst) ground = Underground.KarstGround(x, z, ground);
         // A town's pad (#9895): flat ground beside its water, eased into the country around it.
-        foreach (TownGround town in Towns) ground = town.Level(ground, x, z);
+        foreach (TownGround town in TownsNear(x, z)) ground = town.Level(ground, x, z);
         return ground;
     }
 
@@ -1131,13 +1132,47 @@ internal sealed class TerrainRecipe : ITerrainColumns
     }
 
     /// <summary>
-    /// The ground every town stands on: none away from a designed continent. Read lazily, once, because
-    /// the far field's workers sample heights concurrently and the settlements need the drainage.
+    /// The ground every walked town and village stands on whose pad reaches a point: none away from a designed continent. Read lazily,
+    /// once, because the far field's workers sample heights concurrently and the settlements need the drainage.
     /// </summary>
-    private TownGround[] Towns => towns.Value;
+    private TownGround[] TownsNear(double x, double z) => towns.Value.Near(x, z);
+
+    /// <summary>
+    /// The walked towns' and villages' grounds by the squares of the world their pads reach into (#11452): some forty places on a
+    /// continent, of which a point reads only the one or two about it.
+    /// </summary>
+    private sealed class TownIndex
+    {
+        /// <summary>The side of a square the index keeps (m).</summary>
+        private const double CellMetres = 512;
+
+        private readonly Dictionary<(long X, long Z), TownGround[]> cells = [];
+
+        internal TownIndex(TownGround[] towns)
+        {
+            Dictionary<(long X, long Z), List<TownGround>> reached = [];
+            foreach (TownGround town in towns)
+            {
+                double reach = town.ReachMetres;
+                for (long cz = Cell(town.Z - reach); cz <= Cell(town.Z + reach); cz++)
+                    for (long cx = Cell(town.X - reach); cx <= Cell(town.X + reach); cx++)
+                    {
+                        if (!reached.TryGetValue((cx, cz), out List<TownGround>? list)) reached[(cx, cz)] = list = [];
+                        list.Add(town);
+                    }
+            }
+
+            foreach (((long X, long Z) cell, List<TownGround> list) in reached) cells[cell] = [.. list];
+        }
+
+        /// <summary>The towns whose pads may reach a point.</summary>
+        internal TownGround[] Near(double x, double z) => cells.TryGetValue((Cell(x), Cell(z)), out TownGround[]? near) ? near : [];
+
+        private static long Cell(double metres) => (long)Math.Floor(metres / CellMetres);
+    }
 
     private readonly ContinentDesign? design;
-    private readonly Lazy<TownGround[]> towns;
+    private readonly Lazy<TownIndex> towns;
     private readonly Lazy<(double X, double Z)[]> settlementSeats;
     private readonly Lazy<WalkedTrails?> trails;
 
@@ -1172,10 +1207,10 @@ internal sealed class TerrainRecipe : ITerrainColumns
     private readonly SharedCache<int, RiverPoint[]> shapedReaches = new(ShapedReachCacheLimit);
 
     /// <summary>Whether a point lies on a town's pad or near enough its edge that nothing natural grows there.</summary>
-    private bool InTown(long x, long z) => Towns.Any(town => town.Weight(x, z) > 0);
+    private bool InTown(long x, long z) => TownsNear(x, z).Any(town => town.Weight(x, z) > 0);
 
     /// <summary>Whether a column is a town's yard: trodden earth where nothing grows. Safe on workers (the towns are built once).</summary>
-    internal bool InTownYard(long x, long z) => Towns.Any(town => town.InYard(x, z));
+    internal bool InTownYard(long x, long z) => TownsNear(x, z).Any(town => town.InYard(x, z));
 
     /// <summary>Where a column's middle is, from its corner (m).</summary>
     private const double ColumnMiddle = .5;
@@ -1188,7 +1223,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// <remarks>A column takes the tile under its middle: a turned town's tile edges cross its corners.</remarks>
     internal BlockId? TownTop(long x, long z, MapSample geography)
     {
-        foreach (TownGround town in Towns)
+        foreach (TownGround town in TownsNear(x + ColumnMiddle, z + ColumnMiddle))
             if (town.SurfaceAt(x + ColumnMiddle, z + ColumnMiddle) is TownSurface surface)
                 return surface switch
                 {
@@ -1207,7 +1242,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
     /// </summary>
     internal BlockId? TownWorkedGround(double x, double z)
     {
-        foreach (TownGround town in Towns)
+        foreach (TownGround town in TownsNear(x, z))
             if (town.SurfaceAt(x, z) is TownSurface surface)
                 return surface switch
                 {

@@ -24,10 +24,36 @@ internal readonly record struct PlanCell(string Block, int Turn, bool Flip)
 /// <summary>
 /// A hand-laid plan (#11403, <c>content/game/towns/plans/</c>): the grid of a named town, Daggerfall's named-city route, read in rows
 /// across the town (north to south) of cells from the land to the water (west to east). <see cref="Arrival"/> is the side the
-/// traveller comes in from.
+/// traveller comes in from. A plan for the <see cref="Capital"/> (#11452) is the start port's as laid; another settlement of its kind,
+/// a further port, takes it as laid or <see cref="Mirrored"/>, drawn from its own key, with its own buildings.
 /// </summary>
 internal sealed record HandLaidPlan(string Key, SettlementKind[] For, BlockSide Arrival, PlanCell[,] Cells)
 {
+    internal bool Capital { get; init; }
+
+    /// <summary>Whether this plan is laid for a settlement as it is: its kind, and the capital's plan for the capital.</summary>
+    internal bool Lays(Settlement settlement) => For.Contains(settlement.Kind) && Capital == settlement.Capital;
+
+    /// <summary>
+    /// The plan mirrored north to south (#11452): its rows reversed, the traveller coming in from the other side, and each cell's block
+    /// mirrored too. A block turned by t after a flip, mirrored, is the block turned by -t without that flip.
+    /// </summary>
+    internal HandLaidPlan Mirrored()
+    {
+        PlanCell[,] cells = new PlanCell[Rows, Columns];
+        for (int row = 0; row < Rows; row++)
+            for (int column = 0; column < Columns; column++)
+            {
+                PlanCell cell = Cells[Rows - 1 - row, column];
+                cells[row, column] = cell with { Turn = (360 - cell.Turn) % 360, Flip = !cell.Flip };
+            }
+
+        return this with { Key = Key + MirroredSuffix, Arrival = Arrival == BlockSide.North ? BlockSide.South : BlockSide.North, Cells = cells };
+    }
+
+    /// <summary>What a mirrored plan's key adds to its source's.</summary>
+    internal const string MirroredSuffix = "/mirrored";
+
     internal int Rows => Cells.GetLength(0);
 
     internal int Columns => Cells.GetLength(1);
@@ -54,7 +80,10 @@ internal sealed record HandLaidPlan(string Key, SettlementKind[] For, BlockSide 
         BlockSide arrival = Enum.Parse<BlockSide>(root.GetProperty("arrival").GetString()!, ignoreCase: true);
         if (arrival is not (BlockSide.North or BlockSide.South))
             throw new InvalidDataException($"Town plan '{key}' arrives from the {arrival}; a town is come into across its frame, from the north or the south.");
-        return new(key, [.. root.GetProperty("for").EnumerateArray().Select(kind => Enum.Parse<SettlementKind>(kind.GetString()!))], arrival, cells);
+        return new(key, [.. root.GetProperty("for").EnumerateArray().Select(kind => Enum.Parse<SettlementKind>(kind.GetString()!))], arrival, cells)
+        {
+            Capital = root.TryGetProperty("capital", out JsonElement capital) && capital.GetBoolean(),
+        };
     }
 }
 
@@ -63,11 +92,20 @@ internal sealed record HandLaidPlan(string Key, SettlementKind[] For, BlockSide 
 /// the land to the water (<c>Cells[column * Rows + row]</c>), rows across the town's frame from its grid's <see cref="TownGrid.AcrossMin"/>.
 /// <see cref="Arrival"/> is the side the traveller comes in from (north: before the first row; south: past the last) and
 /// <see cref="ArrivalColumn"/> the column whose street they come in on. <see cref="Fills"/> names the kit building in each block's slots,
-/// and <see cref="Interiors"/> the interior block in each slot whose building has a room for its trade (#11406).
+/// and <see cref="Interiors"/> the interior block in each slot whose building has a room for its trade (#11406). <see cref="Kind"/> is
+/// the settlement type it is laid for, whose rules it keeps (a village's are its own, #11452), and <see cref="Inland"/> whether it
+/// stands with no water beside it.
 /// </summary>
 internal sealed record TownPlan(string Source, int Columns, int Rows, PlanCell[] Cells, BlockSide Arrival, int ArrivalColumn,
     IReadOnlyDictionary<(int Column, int Row, string Slot), string> Fills)
 {
+    internal SettlementKind Kind { get; init; } = SettlementKind.Town;
+
+    internal bool Inland { get; init; }
+
+    /// <summary>Whether it is laid by a village's rules (#11452): no quays, its own library and services.</summary>
+    internal bool Village => Kind == SettlementKind.Village;
+
     internal IReadOnlyDictionary<(int Column, int Row, string Slot), string> Interiors { get; init; } =
         new Dictionary<(int Column, int Row, string Slot), string>();
 
@@ -95,14 +133,21 @@ internal sealed record TownPlan(string Source, int Columns, int Rows, PlanCell[]
 /// </summary>
 internal static class TownPlanner
 {
-    /// <summary>The block roles the rules lay.</summary>
-    internal const string Quay = "quay", Market = "market", Houses = "houses", Garden = "garden";
+    /// <summary>The block roles the rules lay: a village's working yard (#11452) besides a town's.</summary>
+    internal const string Quay = "quay", Market = "market", Houses = "houses", Garden = "garden", Yard = "yard";
 
     /// <summary>The services every town keeps.</summary>
     internal static readonly string[] Services = ["inn", "provisioner"];
 
     /// <summary>A town lays out a market when it has at least this many cells on its land side.</summary>
     internal const int MarketFromCells = 3;
+
+    /// <summary>
+    /// A village (#11452; den-wiki wandering-years/world-and-setting, "On foot") keeps one or two of the services, an inn or a
+    /// provisioner or both; from this many blocks, a working yard; and from <see cref="VillageMarketFromCells"/>, sometimes a market,
+    /// one village in <see cref="VillageMarketOneIn"/> drawn from its key.
+    /// </summary>
+    internal const int VillageYardFromCells = 2, VillageMarketFromCells = 3, VillageMarketOneIn = 2;
 
     /// <summary>The most cells the search tries before giving up on a grid.</summary>
     private const int SearchLimit = 200_000;
@@ -155,17 +200,24 @@ internal static class TownPlanner
     {
         TownGrid grid = settlement.Ground.Grid;
         ulong identity = Hash(settlement.Key);
-        if (content.HandLaid.FirstOrDefault(plan => plan.For.Contains(settlement.Kind)) is HandLaidPlan laid
-            && Cut(laid, grid, content, identity, settlement.Kind) is TownPlan cut && Problems(cut, content).Count == 0)
+        TownPlan shape = new("rules", grid.Columns, grid.Rows, new PlanCell[grid.Columns * grid.Rows], BlockSide.North, 0,
+            new Dictionary<(int, int, string), string>()) { Kind = settlement.Kind, Inland = settlement.Ground.Inland };
+        // The capital's plan as laid; a further port (#11452) takes its kind's plan as laid or mirrored, drawn from its key, since the
+        // rules find no plan on a grid that large in reach of the search.
+        HandLaidPlan? laid = content.HandLaid.FirstOrDefault(plan => plan.Lays(settlement))
+            ?? (content.HandLaid.FirstOrDefault(plan => plan.For.Contains(settlement.Kind)) is HandLaidPlan shared
+                ? Draw(identity, "mirror") % 2 == 0 ? shared : shared.Mirrored()
+                : null);
+        if (laid is not null && Cut(laid, grid, shape, content, identity) is TownPlan cut && Problems(cut, content).Count == 0)
             return cut;
         // The side the traveller comes in from is drawn; where the library lays nothing from there, the other side is tried.
         BlockSide arrival = Draw(identity, "arrival") % 2 == 0 ? BlockSide.North : BlockSide.South;
-        return Search(grid.Columns, grid.Rows, arrival, identity, content, settlement.Kind)
-            ?? Search(grid.Columns, grid.Rows, arrival == BlockSide.North ? BlockSide.South : BlockSide.North, identity, content, settlement.Kind);
+        return Search(shape with { Arrival = arrival }, identity, content)
+            ?? Search(shape with { Arrival = arrival == BlockSide.North ? BlockSide.South : BlockSide.North }, identity, content);
     }
 
     /// <summary>A hand-laid plan cut to the grid its town's ground kept (a steep site drops its landward column or a side row).</summary>
-    private static TownPlan? Cut(HandLaidPlan laid, TownGrid grid, TownContent content, ulong identity, SettlementKind kind)
+    private static TownPlan? Cut(HandLaidPlan laid, TownGrid grid, TownPlan shape, TownContent content, ulong identity)
     {
         int skip = laid.Columns - grid.Columns;
         int first = (int)Math.Round((grid.AcrossMin + (laid.Rows * TownGround.BlockMetres / 2)) / TownGround.BlockMetres);
@@ -175,26 +227,26 @@ internal static class TownPlanner
             for (int row = 0; row < grid.Rows; row++)
                 cells[(column * grid.Rows) + row] = laid.Cells[row + first, column + skip];
         if (cells.Any(cell => !content.Variants.ContainsKey(cell.Variant))) return null;
-        TownPlan plan = new(laid.Key, grid.Columns, grid.Rows, cells, laid.Arrival, 0, new Dictionary<(int, int, string), string>());
-        return Finish(plan, content, identity, kind);
+        return Finish(shape with { Source = laid.Key, Cells = cells, Arrival = laid.Arrival }, content, identity);
     }
 
     /// <summary>
-    /// The plan with its arrival column (the market's, else the inn's) and each slot's kit building drawn; then, for a slot that keeps
-    /// a service in a building with a room, an interior of that trade drawn from those that fit the room (#11406), the shop's two draws.
-    /// A slot's building is drawn from the fills built for the town's settlement type (#11468), or from all of them where none is,
-    /// leaving out any already standing next door (#11488) while another remains.
+    /// The plan with its arrival column (the market's, else the inn's, else the provisioner's, else any street the traveller can come in
+    /// on) and each slot's kit building drawn; then, for a slot that keeps a service in a building with a room, an interior of that trade
+    /// drawn from those that fit the room (#11406), the shop's two draws. A slot's building is drawn from the fills built for the town's
+    /// settlement type (#11468), or from all of them where none is, leaving out any already standing next door (#11488) while another
+    /// remains.
     /// </summary>
-    private static TownPlan? Finish(TownPlan plan, TownContent content, ulong identity, SettlementKind kind)
+    private static TownPlan? Finish(TownPlan plan, TownContent content, ulong identity)
     {
-        int? column = Arriving(plan, content, Market) ?? Arriving(plan, content, "inn");
+        int? column = Arriving(plan, content, Market) ?? Arriving(plan, content, "inn") ?? Arriving(plan, content, "provisioner") ?? Arriving(plan, content, null);
         if (column is null) return null;
         Dictionary<(int, int, string), string> fills = [], interiors = [];
         List<(Vector2 At, string Fill)> drawn = [];
         foreach ((int c, int r, PlanCell cell) in plan.All())
             foreach (BlockBuilding building in content.Variants[cell.Variant].Buildings)
             {
-                string[] suited = Suited(building, content, kind);
+                string[] suited = Suited(building, content, plan.Kind);
                 Vector2 at = new Vector2(c, r) * TownBlock.Metres + building.At;
                 string[] apart = [.. suited.Where(fill => !drawn.Any(other => other.Fill == fill && Vector2.Distance(other.At, at) < NextDoorMetres))];
                 string[] choices = apart.Length > 0 ? apart : suited;
@@ -210,13 +262,16 @@ internal static class TownPlanner
         return plan with { ArrivalColumn = column.Value, Fills = fills, Interiors = interiors };
     }
 
-    /// <summary>The column of the arrival row whose block plays a role (or keeps a service) and opens a street onto the arrival side.</summary>
-    private static int? Arriving(TownPlan plan, TownContent content, string role)
+    /// <summary>
+    /// The column of the arrival row whose block plays a role (or keeps a service; any block where <paramref name="role"/> is null) and
+    /// opens a street onto the arrival side.
+    /// </summary>
+    private static int? Arriving(TownPlan plan, TownContent content, string? role)
     {
         for (int column = plan.Columns - 1; column >= 0; column--)
         {
             TownBlock block = content.Variants[plan.At(column, plan.ArrivalRow).Variant];
-            if ((block.Role == role || block.Buildings.Any(building => building.Service == role)) && block.Edges[plan.Arrival] == BlockEdge.Street)
+            if ((role is null || block.Role == role || block.Buildings.Any(building => building.Service == role)) && block.Edges[plan.Arrival] == BlockEdge.Street)
                 return column;
         }
 
@@ -224,10 +279,12 @@ internal static class TownPlanner
     }
 
     /// <summary>
-    /// Everything wrong with a plan against the library: the rules every town keeps. Each problem names its cell. The waterfront column
-    /// is quays with their water to the east; neighbours meet street to street and open to open; the grid's land sides are street or
-    /// open; one inn and one provisioner; a market where the town has room for one; the traveller comes in on a street; every
-    /// street is joined to the one they come in on.
+    /// Everything wrong with a plan against the library: the rules every town keeps. Each problem names its cell. Every block is one
+    /// laid for the town's settlement type; neighbours meet street to street and open to open; the grid's land sides are street or
+    /// open; the traveller comes in on a street; every street is joined to the one they come in on. A town's waterfront column is quays
+    /// with their water to the east, and it keeps one inn and one provisioner and a market where it has room for one. A village (#11452)
+    /// keeps no quay and no water side, turns no lane into its water, keeps an inn or a provisioner or one of each, a working yard
+    /// from <see cref="VillageYardFromCells"/> blocks, and at most one market, from <see cref="VillageMarketFromCells"/>.
     /// </summary>
     internal static IReadOnlyList<string> Problems(TownPlan plan, TownContent content)
     {
@@ -236,18 +293,29 @@ internal static class TownPlanner
         if (plan.Cells.Any(cell => !content.Variants.ContainsKey(cell.Variant)))
             return [$"{plan.Source}: names a block that is not in the library ({string.Join(", ", plan.Cells.Where(cell => !content.Variants.ContainsKey(cell.Variant)).Select(cell => cell.Variant))})"];
         TownBlock Block(int column, int row) => content.Variants[plan.At(column, row).Variant];
+        bool village = plan.Village;
 
         foreach ((int column, int row, _) in plan.All())
         {
             TownBlock block = Block(column, row);
             bool waterfront = column == plan.Columns - 1;
-            if (waterfront != (block.Role == Quay)) Problem(column, row, waterfront ? "the waterfront is quays" : "a quay stands on the waterfront");
-            if (waterfront && block.Edges[BlockSide.East] != BlockEdge.Water) Problem(column, row, "its east side is not its water");
+            if (!block.Suits(plan.Kind)) Problem(column, row, $"the block is not laid in a {plan.Kind}");
+            if (village)
+            {
+                if (block.Role == Quay) Problem(column, row, "a village keeps no quay");
+                if (waterfront && !plan.Inland && block.Edges[BlockSide.East] == BlockEdge.Street) Problem(column, row, "its lane runs into the village's water");
+            }
+            else
+            {
+                if (waterfront != (block.Role == Quay)) Problem(column, row, waterfront ? "the waterfront is quays" : "a quay stands on the waterfront");
+                if (waterfront && block.Edges[BlockSide.East] != BlockEdge.Water) Problem(column, row, "its east side is not its water");
+            }
+
             foreach (BlockSide side in Enum.GetValues<BlockSide>())
             {
                 BlockEdge edge = block.Edges[side];
                 if (edge == BlockEdge.Rim) Problem(column, row, $"its {side} side is a rim, which a river town has none of");
-                if (edge == BlockEdge.Water && !(waterfront && side == BlockSide.East)) Problem(column, row, $"its {side} side is water inland");
+                if (edge == BlockEdge.Water && (village || !(waterfront && side == BlockSide.East))) Problem(column, row, $"its {side} side is water inland");
             }
 
             if (!waterfront && Block(column + 1, row).Edges[BlockSide.West] != block.Edges[BlockSide.East])
@@ -256,14 +324,26 @@ internal static class TownPlanner
                 Problem(column, row, $"its south side ({block.Edges[BlockSide.South]}) meets its neighbour's north ({Block(column, row + 1).Edges[BlockSide.North]})");
         }
 
-        foreach (string service in Services)
+        int Count(Func<TownBlock, int> count) => plan.All().Sum(cell => count(Block(cell.Column, cell.Row)));
+        int cells = plan.Columns * plan.Rows;
+        int[] kept = [.. Services.Select(service => Count(block => block.Buildings.Count(building => building.Service == service)))];
+        for (int i = 0; i < Services.Length; i++)
+            if (village ? kept[i] > 1 : kept[i] != 1) problems.Add($"{plan.Source}: keeps {kept[i]} of the {Services[i]}, not {(village ? "one at most" : "one")}");
+        if (village && kept.Sum() == 0) problems.Add($"{plan.Source}: keeps neither an inn nor a provisioner");
+
+        int markets = Count(block => block.Role == Market ? 1 : 0);
+        if (village)
         {
-            int count = plan.All().Sum(cell => Block(cell.Column, cell.Row).Buildings.Count(building => building.Service == service));
-            if (count != 1) problems.Add($"{plan.Source}: keeps {count} of the {service}, not one");
+            if (markets > (cells >= VillageMarketFromCells ? 1 : 0)) problems.Add($"{plan.Source}: has {markets} markets on {cells} blocks");
+            int yards = Count(block => block.Role == Yard ? 1 : 0);
+            if (yards != (cells >= VillageYardFromCells ? 1 : 0)) problems.Add($"{plan.Source}: has {yards} working yards on {cells} blocks");
+        }
+        else
+        {
+            int land = (plan.Columns - 1) * plan.Rows;
+            if (markets != (land >= MarketFromCells ? 1 : 0)) problems.Add($"{plan.Source}: has {markets} markets on {land} land cells");
         }
 
-        int land = (plan.Columns - 1) * plan.Rows, markets = plan.All().Count(cell => Block(cell.Column, cell.Row).Role == Market);
-        if (markets != (land >= MarketFromCells ? 1 : 0)) problems.Add($"{plan.Source}: has {markets} markets on {land} land cells");
         TownBlock arriving = Block(plan.ArrivalColumn, plan.ArrivalRow);
         if (arriving.Edges[plan.Arrival] != BlockEdge.Street) Problem(plan.ArrivalColumn, plan.ArrivalRow, $"the traveller comes in from the {plan.Arrival} where it has no street");
 
@@ -322,17 +402,27 @@ internal static class TownPlanner
     private static bool OnArrivalSide(TownPlan plan, int row) => plan.Behind(row) <= (plan.Rows - 1) / 2;
 
     /// <summary>
-    /// A plan laid by the role rules: a depth-first search over the cells, the waterfront first, then the land from the arrival
-    /// side back, each cell trying the library's blocks in an order drawn from the town's key.
+    /// A plan laid by the role rules on a plan's <paramref name="shape"/> (its grid, kind and arrival side): a depth-first search over
+    /// the cells, a town's waterfront first, then the land from the arrival side back, each cell trying the blocks of the library laid in
+    /// its settlement type in an order drawn from the town's key. A village (#11452) has no waterfront to lay first, and draws from its
+    /// key whether it has a market.
     /// </summary>
-    private static TownPlan? Search(int columns, int rows, BlockSide arrival, ulong identity, TownContent content, SettlementKind kind)
+    private static TownPlan? Search(TownPlan shape, ulong identity, TownContent content)
     {
-        TownPlan shape = new("rules", columns, rows, new PlanCell[columns * rows], arrival, 0, new Dictionary<(int, int, string), string>());
-        (int Column, int Row)[] order = [.. Enumerable.Range(0, rows).Select(row => (columns - 1, row)),
-            .. Enumerable.Range(0, columns - 1).SelectMany(column => Enumerable.Range(0, rows).Select(row => (column, row)))
+        int columns = shape.Columns, rows = shape.Rows;
+        BlockSide arrival = shape.Arrival;
+        bool village = shape.Village;
+        // A town lays its waterfront of quays first; a village's every cell is land.
+        bool Quayside(int column) => !village && column == columns - 1;
+        (int Column, int Row)[] order = [.. Enumerable.Range(0, rows).Where(_ => !village).Select(row => (columns - 1, row)),
+            .. Enumerable.Range(0, columns).Where(column => !Quayside(column)).SelectMany(column => Enumerable.Range(0, rows).Select(row => (column, row)))
                 .OrderBy(cell => shape.Behind(cell.row)).ThenByDescending(cell => cell.column)];
-        int land = (columns - 1) * rows;
-        bool wantMarket = land >= MarketFromCells;
+        int cells = columns * rows, land = village ? cells : (columns - 1) * rows;
+        bool wantMarket = village
+            ? cells >= VillageMarketFromCells && Draw(identity, "village-market") % VillageMarketOneIn == 0
+            : land >= MarketFromCells;
+        bool wantYard = village && cells >= VillageYardFromCells;
+        TownBlock[] library = [.. content.Variants.Values.Where(block => block.Suits(shape.Kind))];
         TownBlock?[] chosen = new TownBlock?[columns * rows];
         int tried = 0;
         TownPlan? found = null;
@@ -345,7 +435,7 @@ internal static class TownPlanner
             if (index == order.Length)
             {
                 TownPlan plan = shape with { Cells = [.. chosen.Select(block => Cell(block!.Key))] };
-                if (Finish(plan, content, identity, kind) is TownPlan finished && Problems(finished, content).Count == 0 && RoleProblems(finished, content).Count == 0)
+                if (Finish(plan, content, identity) is TownPlan finished && Problems(finished, content).Count == 0 && RoleProblems(finished, content).Count == 0)
                     found = finished;
                 return;
             }
@@ -363,33 +453,50 @@ internal static class TownPlanner
 
         IEnumerable<TownBlock> Candidates(int column, int row)
         {
-            bool waterfront = column == columns - 1;
+            bool quayside = Quayside(column);
             int services(string service) => chosen.OfType<TownBlock>().Sum(block => block.Buildings.Count(building => building.Service == service));
+            bool served = Services.Any(service => services(service) > 0);
             int markets = chosen.OfType<TownBlock>().Count(block => block.Role == Market);
-            // The cells still to fill on the land side, this one included, must leave room for the services and the market.
-            int landLeft = order.Count(cell => cell.Column != columns - 1 && chosen[(cell.Column * rows) + cell.Row] is null);
-            int owed = Services.Count(service => services(service) == 0) + (wantMarket && markets == 0 ? 1 : 0);
-            return content.Variants.Values
-                .Where(block => waterfront ? block.Role == Quay : block.Role != Quay)
+            int yards = chosen.OfType<TownBlock>().Count(block => block.Role == Yard);
+            // The cells still to fill on the land side, this one included, must leave room for the services, the market and a village's yard.
+            int landLeft = order.Count(cell => !Quayside(cell.Column) && chosen[(cell.Column * rows) + cell.Row] is null);
+            int owed = (village ? (served ? 0 : 1) : Services.Count(service => services(service) == 0))
+                + (wantMarket && markets == 0 ? 1 : 0) + (wantYard && yards == 0 ? 1 : 0);
+            return library
+                .Where(block => quayside ? block.Role == Quay : block.Role != Quay)
                 .Where(block => Fits(block, column, row))
                 .Where(block => Services.All(service => services(service) + block.Buildings.Count(building => building.Service == service) <= 1))
                 .Where(block => block.Role != Market || (wantMarket && markets == 0 && row == shape.ArrivalRow && block.Edges[arrival] == BlockEdge.Street))
+                .Where(block => block.Role != Yard || (wantYard && yards == 0))
                 .Where(block => !block.Buildings.Any(building => building.Service == "inn") || OnArrivalSide(shape, row))
                 .Where(block => block.Role != Houses || rows == 1 || row != shape.ArrivalRow)
                 .Where(block => block.Role != Garden || column == 0)
-                .Where(block => waterfront || landLeft - 1 >= owed - Owes(block))
+                .Where(block => quayside || landLeft - 1 >= owed - Owes(block))
                 .OrderBy(block => Draw(identity, $"cell/{column}/{row}/{block.Key}"));
 
             int Owes(TownBlock block) =>
-                Services.Count(service => services(service) == 0 && block.Buildings.Any(building => building.Service == service))
-                + (wantMarket && markets == 0 && block.Role == Market ? 1 : 0);
+                (village
+                    ? (!served && block.Buildings.Any(building => building.Service is string service && Services.Contains(service)) ? 1 : 0)
+                    : Services.Count(service => services(service) == 0 && block.Buildings.Any(building => building.Service == service)))
+                + (wantMarket && markets == 0 && block.Role == Market ? 1 : 0)
+                + (wantYard && yards == 0 && block.Role == Yard ? 1 : 0);
         }
 
         bool Fits(TownBlock block, int column, int row)
         {
-            if (column == columns - 1 ? block.Edges[BlockSide.East] != BlockEdge.Water : block.Edges.Values.Any(edge => edge is BlockEdge.Water or BlockEdge.Rim))
-                return false;
-            if (column == columns - 1 && block.Edges.Any(edge => edge.Key != BlockSide.East && edge.Value is BlockEdge.Water or BlockEdge.Rim)) return false;
+            bool waterfront = column == columns - 1;
+            if (village)
+            {
+                if (block.Edges.Values.Any(edge => edge is BlockEdge.Water or BlockEdge.Rim)) return false;
+                if (waterfront && !shape.Inland && block.Edges[BlockSide.East] == BlockEdge.Street) return false;
+            }
+            else
+            {
+                if (waterfront ? block.Edges[BlockSide.East] != BlockEdge.Water : block.Edges.Values.Any(edge => edge is BlockEdge.Water or BlockEdge.Rim))
+                    return false;
+                if (waterfront && block.Edges.Any(edge => edge.Key != BlockSide.East && edge.Value is BlockEdge.Water or BlockEdge.Rim)) return false;
+            }
+
             TownBlock? Neighbour(int c, int r) => c < 0 || r < 0 || c >= columns || r >= rows ? null : chosen[(c * rows) + r];
             if (Neighbour(column + 1, row) is TownBlock east && east.Edges[BlockSide.West] != block.Edges[BlockSide.East]) return false;
             if (Neighbour(column - 1, row) is TownBlock west && west.Edges[BlockSide.East] != block.Edges[BlockSide.West]) return false;

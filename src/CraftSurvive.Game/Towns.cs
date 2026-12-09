@@ -43,10 +43,10 @@ public sealed partial class CraftSurviveProduct
     private ulong townCollided;
 
     /// <summary>
-    /// This world's town sites, read from its settlements before the player stands anywhere: a new
-    /// expedition starts at the sea port's arrival point.
+    /// This world's town sites, read from its walked settlements (#11452: its ports, towns and villages) before the player stands
+    /// anywhere: a new expedition starts at the sea port's arrival point.
     /// </summary>
-    private void LocateTowns() => townSites = [.. Settlements.For(worlds.Current.Map)
+    private void LocateTowns() => townSites = [.. Settlements.Walked(worlds.Current.Map)
         .Select(settlement => TownSite.For(settlement, townContent, TownGroundAt, WaterDepthAt))
         .OfType<TownSite>()];
 

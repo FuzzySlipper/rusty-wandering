@@ -59,4 +59,10 @@ internal sealed record Settlement(string Name, SettlementKind Kind, double X, do
 
     /// <summary>Whether it is the capital (#11482): the start port, the one port set above every other.</summary>
     internal bool Capital { get; init; }
+
+    /// <summary>
+    /// Whether the walked world builds it on its <see cref="Ground"/> (#11452): a seated port, town or hold, or a seated village or
+    /// further port of the settled land (<see cref="Settlements.Walked"/>). The settled land's own list keeps them at their map sites.
+    /// </summary>
+    internal bool Walked { get; init; }
 }
