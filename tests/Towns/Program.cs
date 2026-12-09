@@ -423,6 +423,7 @@ Check.Section("a design is built in several variants within a set, and a town dr
     // Next door: two slots whose middles stand closer than NextDoorMetres never get the same building while another is suited.
     Settlement[] more = [.. new[] { "Ashford", "Millbrook", "Kelpmouth", "Low Crossing", "Fenwick", "Harrow End" }
         .Select((name, i) => Seated(name, i % 2 == 0 ? SettlementKind.Town : SettlementKind.Port, 4_000 * (i + 1), -3_000 * i, 0.7 * i))];
+    TownContent fresh = TownContent.Read(content);
     int pairs = 0;
     foreach (TownSite site in sites.Concat(more.Select(settlement => TownSite.For(settlement, towns, Flat)!)))
     {
@@ -441,7 +442,10 @@ Check.Section("a design is built in several variants within a set, and a town dr
                     $"{site.Name}: next-door slots {slots[a].Name} and {slots[b].Name} stand different buildings ({slots[a].Fill}, {slots[b].Fill})");
             }
 
-        Check.That(plan.Fills.OrderBy(fill => fill.Key).SequenceEqual(TownSite.For(site.Settlement, towns, Flat)!.Plan.Fills.OrderBy(fill => fill.Key)),
+        // A fresh read has its own plan cache, so this plan is drawn again from scratch rather than read back.
+        TownPlan again = TownSite.For(site.Settlement, fresh, Flat)!.Plan;
+        Check.That(!ReferenceEquals(again, plan), $"{site.Name}: the second plan is drawn afresh, not taken from the first read's cache");
+        Check.That(plan.Fills.OrderBy(fill => fill.Key).SequenceEqual(again.Fills.OrderBy(fill => fill.Key)),
             $"{site.Name}: the same town draws the same buildings");
     }
 
