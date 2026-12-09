@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -306,6 +307,41 @@ class ServerTests(unittest.TestCase):
                 self.get("/api/traversal/" + name)
             self.assertEqual(raised.exception.code, 404, name)
             raised.exception.close()
+
+    def test_globe_sketch_lists_designs_saves_working_copies_and_reads_runs(self):
+        root = Path(self.temp.name)
+        write(root / "authoring/tools/WorldSketch/designs/globe.json",
+              '// a "quoted" comment\n{ "Name": "globe", "Seed": 11, /* inline */ "Land": [], }\n')
+        overview = json.loads(self.get("/api/worldsketch")[1])
+        self.assertEqual([(d["source"], d["name"], d["seed"]) for d in overview["designs"]], [("tracked", "globe", 11)])
+        design = json.loads(self.get("/api/worldsketch/designs/tracked/globe")[1])
+        self.assertIn('"Seed": 11', design["text"])
+        saved = self.post("/api/worldsketch/designs/working/globe-draft", {"text": design["text"].replace("11", "12")})
+        self.assertEqual((saved["source"], saved["seed"], saved["path"]), ("working", 12, "authoring/assets/worldsketch/designs/globe-draft.json"))
+        for name, text, code in (("globe", design["text"], 409), ("broken", "{ nope", 400), ("Bad Name", "{}", 404)):
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                self.post(f"/api/worldsketch/designs/working/{urllib.parse.quote(name)}", {"text": text})
+            self.assertEqual(raised.exception.code, code, name)
+            raised.exception.close()
+        folder = root / "authoring/assets/worldsketch-out/globe-seed11"
+        write(folder / "run.json", {"Name": "globe", "Seed": 11, "Design": str(root / "authoring/tools/WorldSketch/designs/globe.json"),
+                                    "RadiusKm": 6371, "Width": 1024, "Height": 512, "Files": ["design.png", "chaos.png", "stats.txt"]})
+        write(folder / "design.png", b"\x89PNG")
+        write(folder / "stats.txt", "WorldSketch: globe\n")
+        run = json.loads(self.get("/api/worldsketch/runs/globe-seed11")[1])
+        self.assertEqual((run["pictures"], run["stats"], run["design"]), (["design.png"], "WorldSketch: globe\n", "authoring/tools/WorldSketch/designs/globe.json"))
+        self.assertEqual(self.get(run["base"] + "design.png"), (200, b"\x89PNG"))
+        self.assertEqual(json.loads(self.get("/api/worldsketch")[1])["runs"][0]["folder"], "globe-seed11")
+        for path, body, code in (("/api/worldsketch/runs", {"source": "tracked", "name": "missing"}, 404),
+                                 ("/api/worldsketch/runs", {"source": "tracked", "name": "globe", "width": 99999}, 400)):
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                self.post(path, body)
+            self.assertEqual(raised.exception.code, code, body)
+            raised.exception.close()
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            self.get("/api/worldsketch/runs/..%2F..%2Fcontent")
+        self.assertEqual(raised.exception.code, 404)
+        raised.exception.close()
 
     def test_town_blocks_carry_their_kit_and_name_missing_pieces(self):
         game = Path(self.temp.name) / "content/game/towns"

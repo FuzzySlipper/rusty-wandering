@@ -9,7 +9,8 @@ place it. Placeholder quality: it is for trying baselines, not for settling anyt
 dotnet run --project authoring/tools/WorldSketch -c Release
 ```
 
-A run takes a few seconds. It builds on its own (no `rusty install`, no submodules).
+A run takes a few seconds. It builds on its own (no `rusty install`, no submodules). The CMS's Globe sketch page
+(`#globe`) runs it too, with the options below, and keeps designs edited there in `authoring/assets/worldsketch/designs/`.
 
 - `--design FILE`: a world design (default `designs/wandering-globe.json` beside this file); `--design none` sketches
   five seeded continents and nothing else.

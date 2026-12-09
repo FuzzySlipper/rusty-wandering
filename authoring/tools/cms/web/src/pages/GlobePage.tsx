@@ -1,0 +1,343 @@
+import { useEffect, useState } from 'preact/hooks';
+import { apiRequest } from '../api';
+import { globeUrl } from '../router';
+import { Empty, FactList, PageHeading } from '../components/ui';
+import { useSessionState } from '../useSessionState';
+
+type Source = 'tracked' | 'working';
+
+interface GlobeDesign {
+  source: Source;
+  name: string;
+  path: string;
+  modified: number;
+  title?: string;
+  seed?: number;
+  error?: string;
+}
+
+interface GlobeRun {
+  folder: string;
+  name: string;
+  seed: number;
+  design: string;
+  radiusKm: number;
+  width: number;
+  height: number;
+  created: string;
+  modified: number;
+  base: string;
+  pictures: string[];
+  hasStats: boolean;
+  stats?: string;
+  seconds?: number;
+}
+
+interface GlobeOverview {
+  command: string;
+  limits: Record<'seed' | 'radius' | 'width' | 'random', [number, number]>;
+  defaults: { radius: number; width: number };
+  running: boolean;
+  trackedFolder: string;
+  workingFolder: string;
+  outputFolder: string;
+  designs: GlobeDesign[];
+  runs: GlobeRun[];
+}
+
+interface RunSettings {
+  design: string;
+  seed: string;
+  radius: string;
+  width: string;
+  random: string;
+  peninsula: boolean;
+}
+
+const WIDTHS: Array<[string, string]> = [
+  ['512', '512 (about 80 km a cell)'],
+  ['768', '768 (about 52 km a cell)'],
+  ['1024', '1024 (about 40 km a cell)'],
+  ['1536', '1536 (about 26 km a cell, slower)'],
+];
+
+/** What each picture shows, in the order the tabs offer them. */
+const PICTURES: Record<string, string> = {
+  'design.png': 'Design: relief with the outlines, belts, peaks, chaos, blackouts, sites and crossings',
+  'peninsula.png': 'The peninsula up close, with the sketch’s prevailing wind',
+  'climate.png': 'Temperature and currents; rain and winds',
+  'chaos.png': 'Chaos with the wards holding, and with none',
+  'relief.png': 'Relief and biomes alone',
+};
+
+const designKey = (design: Pick<GlobeDesign, 'source' | 'name'>): string => `${design.source}/${design.name}`;
+
+const when = (iso: string | undefined, modified: number): string => new Date(iso ?? modified * 1000).toLocaleString();
+
+/** WorldSketch (#11494, #11503): run the whole globe's planning sketch on a design and look at its pictures and stats. */
+export function GlobePage({ folder }: { folder?: string }) {
+  const [overview, setOverview] = useState<GlobeOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [settings, setSettings] = useSessionState<RunSettings>('globe-settings', {
+    design: 'tracked/wandering-globe',
+    seed: '',
+    radius: '',
+    width: '1024',
+    random: '',
+    peninsula: true,
+  });
+  const [run, setRun] = useState<GlobeRun | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editorOpen, setEditorOpen] = useSessionState('globe-editor-open', false);
+  const [elapsed, setElapsed] = useState(0);
+  const [runError, setRunError] = useState<string | null>(null);
+
+  const load = () =>
+    apiRequest<GlobeOverview>('/api/worldsketch')
+      .then(setOverview)
+      .catch(err => setError(String(err)));
+  useEffect(() => void load(), []);
+
+  const shown = folder ?? overview?.runs[0]?.folder;
+  useEffect(() => {
+    if (!shown) return setRun(null);
+    let cancelled = false;
+    apiRequest<GlobeRun>(`/api/worldsketch/runs/${encodeURIComponent(shown)}`)
+      .then(next => !cancelled && setRun(next))
+      .catch(err => !cancelled && setRunError(String(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [shown, overview]);
+
+  useEffect(() => {
+    if (!busy) return;
+    const started = performance.now();
+    setElapsed(0);
+    const timer = window.setInterval(() => setElapsed(Math.round((performance.now() - started) / 1000)), 500);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  if (error) return <Empty>{error}</Empty>;
+  if (!overview) return <p class="muted">Loading the globe sketch…</p>;
+
+  const design = overview.designs.find(d => designKey(d) === settings.design) ?? overview.designs[0];
+  const update = (change: Partial<RunSettings>) => setSettings({ ...settings, ...change });
+
+  const sketch = async (source: Source, name: string) => {
+    setBusy(true);
+    setRunError(null);
+    try {
+      const body: Record<string, unknown> = { source, name, peninsula: settings.peninsula };
+      for (const key of ['seed', 'radius', 'width', 'random'] as const) if (settings[key].trim()) body[key] = Number(settings[key]);
+      const result = await apiRequest<GlobeRun>('/api/worldsketch/runs', { method: 'POST', body });
+      setRun(result);
+      window.location.hash = globeUrl(result.folder);
+      await load();
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeading
+        title="Globe sketch"
+        intro={
+          <>
+            WorldSketch draws the whole planet at about 40 km a cell from a world design: relief, a latitude-band climate, rivers and lakes,
+            biomes, and Wandering’s own layers (the peninsula placed on the globe, the bad country’s chaos, blackouts and sea crossings).
+            It is for planning: placeholder quality, and the game never reads it. Runs <code>{overview.command}</code> into{' '}
+            <code>{overview.outputFolder}</code>.
+          </>
+        }
+      />
+      <div class="atlas-body">
+        <aside class="atlas-controls panel globe-controls">
+          <label>
+            Design
+            <select value={design ? designKey(design) : ''} onChange={event => update({ design: (event.currentTarget as HTMLSelectElement).value })}>
+              {(['tracked', 'working'] as const).map(source => {
+                const rows = overview.designs.filter(d => d.source === source);
+                return rows.length ? (
+                  <optgroup key={source} label={source === 'tracked' ? 'Tracked designs' : 'Working designs'}>
+                    {rows.map(row => (
+                      <option key={designKey(row)} value={designKey(row)}>
+                        {row.name}
+                        {row.error ? ' (does not read)' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null;
+              })}
+            </select>
+          </label>
+          {design?.error ? <p class="globe-error">{design.error}</p> : null}
+          <label>
+            Seed
+            <input type="number" min={overview.limits.seed[0]} placeholder={design?.seed !== undefined ? `the design’s, ${design.seed}` : ''} value={settings.seed} onInput={event => update({ seed: (event.currentTarget as HTMLInputElement).value })} />
+          </label>
+          <label>
+            Planet radius (km)
+            <input type="number" min={overview.limits.radius[0]} max={overview.limits.radius[1]} step={1} placeholder={`the design’s (Earth ${overview.defaults.radius})`} value={settings.radius} onInput={event => update({ radius: (event.currentTarget as HTMLInputElement).value })} />
+          </label>
+          <label>
+            Grid width (cells)
+            <select value={settings.width} onChange={event => update({ width: (event.currentTarget as HTMLSelectElement).value })}>
+              {WIDTHS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Seeded continents
+            <input type="number" min={overview.limits.random[0]} max={overview.limits.random[1]} placeholder="the design’s" value={settings.random} onInput={event => update({ random: (event.currentTarget as HTMLInputElement).value })} />
+          </label>
+          <label class="toggle">
+            <input type="checkbox" checked={settings.peninsula} onChange={event => update({ peninsula: (event.currentTarget as HTMLInputElement).checked })} /> Place the peninsula
+          </label>
+          <button class="primary" type="button" disabled={busy || !design || !!design.error} onClick={() => design && void sketch(design.source, design.name)}>
+            {busy ? `Sketching… ${elapsed} s` : 'Sketch the globe'}
+          </button>
+          <small class="muted">A sketch takes a few seconds; the first after a change to the tool builds it first.</small>
+          {runError ? <p class="globe-error">{runError}</p> : null}
+          <h3>Earlier sketches</h3>
+          {overview.runs.length ? (
+            <ul class="plain globe-runs">
+              {overview.runs.map(row => (
+                <li key={row.folder}>
+                  <a href={globeUrl(row.folder)} aria-current={row.folder === shown ? 'page' : undefined}>
+                    {row.folder}
+                  </a>
+                  <small class="muted">{when(row.created, row.modified)}</small>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty>None yet.</Empty>
+          )}
+        </aside>
+        <div class="globe-main">
+          {design ? <DesignEditor key={designKey(design)} design={design} overview={overview} busy={busy} open={editorOpen} onToggle={setEditorOpen} onSaved={async (saved, andRun) => {
+            update({ design: designKey(saved) });
+            await load();
+            if (andRun) await sketch(saved.source, saved.name);
+          }} /> : null}
+          {run ? <RunView run={run} /> : <Empty>No sketch yet: pick a design and sketch it.</Empty>}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function DesignEditor({ design, overview, busy, open, onToggle, onSaved }: {
+  design: GlobeDesign;
+  overview: GlobeOverview;
+  busy: boolean;
+  open: boolean;
+  onToggle: (open: boolean) => void;
+  onSaved: (saved: GlobeDesign, andRun: boolean) => Promise<void>;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const [name, setName] = useState(design.source === 'working' ? design.name : `${design.name}-draft`);
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || text !== null) return;
+    apiRequest<GlobeDesign & { text: string }>(`/api/worldsketch/designs/${design.source}/${encodeURIComponent(design.name)}`)
+      .then(row => setText(row.text))
+      .catch(err => setStatus(String(err)));
+  }, [open]);
+
+  const save = async (andRun: boolean) => {
+    setStatus(null);
+    try {
+      const saved = await apiRequest<GlobeDesign>(`/api/worldsketch/designs/working/${encodeURIComponent(name.trim())}`, { method: 'POST', body: { text } });
+      setStatus(`Saved ${saved.path}.`);
+      await onSaved(saved, andRun);
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <details class="panel globe-editor" open={open} onToggle={event => onToggle((event.currentTarget as HTMLDetailsElement).open)}>
+      <summary>
+        Edit {design.name} <small class="muted">({design.path})</small>
+      </summary>
+      <p class="muted">
+        Points are [latitude, longitude] in degrees, widths and radii in kilometres; the fields are in <code>authoring/tools/WorldSketch/README.md</code>. The CMS
+        changes nothing in git: an edit is saved as a working design in <code>{overview.workingFolder}</code>.
+      </p>
+      {text === null ? (
+        <p class="muted">Loading the design…</p>
+      ) : (
+        <textarea spellcheck={false} value={text} onInput={event => setText((event.currentTarget as HTMLTextAreaElement).value)} />
+      )}
+      <div class="actions">
+        <label>
+          Save as
+          <input value={name} onInput={event => setName((event.currentTarget as HTMLInputElement).value)} />
+        </label>
+        <button type="button" disabled={busy || text === null || !name.trim()} onClick={() => void save(false)}>
+          Save
+        </button>
+        <button class="primary" type="button" disabled={busy || text === null || !name.trim()} onClick={() => void save(true)}>
+          Save and sketch
+        </button>
+      </div>
+      {status ? <p class="muted">{status}</p> : null}
+    </details>
+  );
+}
+
+function RunView({ run }: { run: GlobeRun }) {
+  const [picture, setPicture] = useSessionState<string>('globe-picture', 'design.png');
+  const tabs = [...run.pictures, ...(run.hasStats ? ['stats'] : [])];
+  const current = tabs.includes(picture) ? picture : tabs[0];
+  const url = (file: string) => `${run.base}${file}?v=${run.modified}`;
+  return (
+    <section class="panel">
+      <div class="section-heading">
+        <h2>{run.folder}</h2>
+        {run.seconds !== undefined ? <small class="muted">sketched in {run.seconds} s</small> : null}
+      </div>
+      <FactList
+        facts={{
+          Design: run.design,
+          Seed: run.seed,
+          'Radius (km)': run.radiusKm,
+          Grid: `${run.width} × ${run.height}`,
+          Made: when(run.created, run.modified),
+        }}
+      />
+      <div class="globe-tabs" role="tablist">
+        {tabs.map(tab => (
+          <button key={tab} type="button" aria-pressed={tab === current} onClick={() => setPicture(tab)}>
+            {tab === 'stats' ? 'Stats' : tab.replace('.png', '')}
+          </button>
+        ))}
+      </div>
+      {current === 'stats' ? (
+        <pre class="report">{run.stats}</pre>
+      ) : current ? (
+        <figure class="globe-picture">
+          <a href={url(current)} target="_blank" rel="noreferrer">
+            <img src={url(current)} alt={PICTURES[current] ?? current} />
+          </a>
+          <figcaption>{PICTURES[current] ?? current} (click for full size)</figcaption>
+        </figure>
+      ) : null}
+      {current !== 'stats' && run.stats ? (
+        <details>
+          <summary>Stats</summary>
+          <pre class="report">{run.stats}</pre>
+        </details>
+      ) : null}
+    </section>
+  );
+}

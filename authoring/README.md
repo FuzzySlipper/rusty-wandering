@@ -14,7 +14,7 @@ authoring/
     towns/        the town kit: Blender recipes to the kit GLBs
     MapLab/       world maps offline from a seed, size and recipe (dotnet run --project authoring/tools/MapLab)
     WorldSketch/  a coarse planning sketch of the whole globe from a world design (dotnet run --project authoring/tools/WorldSketch)
-    cms/          the content CMS: the catalog, provenance, review notes and the golden-seed atlas
+    cms/          the content CMS: the catalog, provenance, review notes, the golden-seed atlas and the globe sketch
     golden-seed/  the golden seed (golden-seed.json) and its exporter (an Engine tool host running the product's generator)
     assets-sync.sh
   assets/       ignored, backed up to the den NAS; mirrors tools/ by area
@@ -24,6 +24,7 @@ authoring/
     textures/, terrain-studies/   the generated source images behind content/game/textures
     maplab-out/            MapLab's default output (regenerable; not backed up)
     worldsketch-out/       WorldSketch's default output (regenerable; not backed up)
+    worldsketch/designs/   world designs edited in the CMS (backed up)
     golden-seed/           the golden-seed export (regenerable; not backed up)
     golden-seed-cache/     the exporter's tiles and cave views, by generator identity (regenerable; not backed up)
     cms/                   the CMS's marks, ratings and notes (reviews.sqlite3; backed up)
@@ -69,6 +70,9 @@ runs it as a den-serve service). It reads files in place and writes nothing in g
   files no entry names.
 - **Marks, ratings and notes** on any record or atlas element, kept in `authoring/assets/cms/reviews.sqlite3`. A
   rating goes stale when the record's files change.
+- **Globe sketch** (`#globe`): runs WorldSketch on a tracked or working world design, with a seed, radius, grid width,
+  seeded continents and the peninsula as asked, and shows its pictures and stats; past sketches stay listed. A design
+  edited there is saved under `authoring/assets/worldsketch/designs/`, never over a tracked one.
 - **Golden-seed atlas**: the export below, in layers.
 - **Relief (3D)**: the continent in relief from the same export, for judging design changes (its own look, not the
   game's). See [Relief](#relief) below.

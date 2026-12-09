@@ -18,7 +18,8 @@ export type Route =
   | { page: 'canyon-structure'; index: number }
   | { page: 'spot'; name: string }
   | { page: 'town-blocks'; key?: string }
-  | { page: 'golden-towns'; slug?: string };
+  | { page: 'golden-towns'; slug?: string }
+  | { page: 'globe'; folder?: string };
 
 const encode = (value: string): string => encodeURIComponent(value);
 
@@ -37,6 +38,8 @@ export const townBlocksUrl = (key?: string): string => (key ? `#town-blocks/${en
 /** The towns on the golden seed (#11404), or one of them by its slug. */
 export const townsUrl = (slug?: string): string => (slug ? `#golden-towns/${encode(slug)}` : '#golden-towns');
 export const influencesUrl = (): string => '#influences';
+/** The globe sketch (WorldSketch, #11503), showing one of its runs by folder name. */
+export const globeUrl = (folder?: string): string => (folder ? `#globe/${encode(folder)}` : '#globe');
 /** The relief view (#11263), looking at x, z (world metres) from km away. */
 export const reliefUrl = (view?: { x: number; z: number; km: number }): string =>
   view ? `#relief/${Math.round(view.x)},${Math.round(view.z)},${Math.round(view.km)}` : '#relief';
@@ -79,6 +82,8 @@ export function parseHash(hash: string): Route {
       return { page: 'town-blocks', key: tail || undefined };
     case 'golden-towns':
       return { page: 'golden-towns', slug: tail || undefined };
+    case 'globe':
+      return { page: 'globe', folder: tail || undefined };
     case 'system': {
       const level = decodeURIComponent(rest[0] ?? 'fine');
       const id = decodeURIComponent(rest.slice(1).join('/'));

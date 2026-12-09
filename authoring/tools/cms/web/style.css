@@ -206,3 +206,15 @@ pre.json { max-height: 480px; font-size: .8rem; }
 .town-block-columns { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; }
 .town-plan { display: block; border-radius: 3px; flex: none; }
 @media (max-width: 1000px) { .town-blocks, .town-block-columns { grid-template-columns: 1fr; } .town-block-list { position: static; max-height: none; } }
+.globe-main { display: grid; gap: 12px; min-width: 0; align-content: start; }
+.globe-main > .panel { margin-bottom: 0; }
+.globe-editor textarea { display: block; width: 100%; min-height: 460px; margin: 8px 0; padding: 8px; font: .78rem/1.45 ui-monospace, SFMono-Regular, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
+.globe-editor .actions label { display: grid; gap: 3px; color: var(--muted); font-size: .86rem; }
+.globe-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; }
+.globe-tabs button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: #392e23; }
+.globe-picture { margin: 0; }
+.globe-picture img { display: block; width: 100%; height: auto; border-radius: 5px; background: #0d1110; }
+.globe-runs li { display: grid; font-size: .86rem; }
+.globe-runs a[aria-current] { color: var(--text); font-weight: 600; }
+.globe-error { color: #ffb5ac; white-space: pre-wrap; font-size: .86rem; margin: 0; }
+.globe-controls input:not([type="checkbox"]), .globe-controls select { width: 100%; min-width: 0; }

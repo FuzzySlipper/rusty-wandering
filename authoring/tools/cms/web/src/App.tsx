@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiRequest } from './api';
-import { activeSection, atlasUrl, canyonStructuresUrl, influencesUrl, listingUrl, parseHash, reliefUrl, searchUrl, towersUrl, townBlocksUrl, townsUrl, traversalUrl, undergroundUrl, type Route } from './router';
+import { activeSection, atlasUrl, canyonStructuresUrl, globeUrl, influencesUrl, listingUrl, parseHash, reliefUrl, searchUrl, towersUrl, townBlocksUrl, townsUrl, traversalUrl, undergroundUrl, type Route } from './router';
 import { useApp } from './state';
 import { Empty } from './components/ui';
 import { OverviewPage } from './pages/OverviewPage';
@@ -18,6 +18,7 @@ import { TowerPage, TowersPage } from './pages/TowersPage';
 import { TownBlocksPage } from './pages/TownBlocksPage';
 import { TownsPage } from './pages/TownsPage';
 import { CanyonStructurePage, CanyonStructuresPage } from './pages/CanyonStructuresPage';
+import { GlobePage } from './pages/GlobePage';
 
 interface GitStatus {
   gitAvailable: boolean;
@@ -66,6 +67,8 @@ function renderRoute(route: Route) {
       return <TownBlocksPage blockKey={route.key} />;
     case 'golden-towns':
       return <TownsPage slug={route.slug} />;
+    case 'globe':
+      return <GlobePage folder={route.folder} />;
   }
 }
 
@@ -89,7 +92,7 @@ export function App() {
   }, [route.page]);
 
   const section = activeSection(route);
-  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences' || route.page === 'relief' || route.page === 'town-blocks' || route.page === 'golden-towns';
+  const atlas = route.page === 'atlas' || route.page === 'cave' || route.page === 'underground' || route.page === 'system' || route.page === 'spot' || route.page === 'influences' || route.page === 'relief' || route.page === 'town-blocks' || route.page === 'golden-towns' || route.page === 'globe';
   return (
     <div class={`shell${atlas ? ' wide' : ''}`}>
       <aside class="sidebar">
@@ -103,6 +106,9 @@ export function App() {
         <nav class="navigation">
           <a href="#overview" aria-current={section === 'overview' ? 'page' : undefined}>
             Overview
+          </a>
+          <a href={globeUrl()} aria-current={section === 'globe' ? 'page' : undefined}>
+            Globe sketch
           </a>
           <a href={atlasUrl()} aria-current={section === 'atlas' ? 'page' : undefined}>
             Golden-seed atlas

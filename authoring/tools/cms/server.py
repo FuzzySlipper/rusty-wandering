@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the Rusty Wandering authoring CMS: the content catalog, provenance, reviews and the golden-seed atlas."""
+"""Serve the Rusty Wandering authoring CMS: the content catalog, provenance, reviews, the golden-seed atlas and the globe sketch."""
 
 import argparse
 from http import HTTPStatus
@@ -21,6 +21,7 @@ from library import CMS, DEFAULT_REVIEWS, REPO, Library
 import reviews as reviews_module
 import towns as towns_module
 import traversal as traversal_module
+import worldsketch as worldsketch_module
 from reviews import ReviewStore, Reviews
 from router import Response, Router
 
@@ -83,6 +84,7 @@ def create_router(workspace: Workspace) -> Router:
     golden_module.register_routes(router, workspace)
     traversal_module.register_routes(router, workspace)
     towns_module.register_routes(router, workspace)
+    worldsketch_module.register_routes(router, workspace)
     return router
 
 

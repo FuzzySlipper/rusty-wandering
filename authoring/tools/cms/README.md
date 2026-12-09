@@ -9,6 +9,9 @@ How to run it, and what it shows, is in [authoring/README.md](../../README.md). 
 - `reviews.py` keeps marks, ratings and notes (category and id); `golden.py` serves the golden-seed export: its layers,
   its region tiles (gzip pages, sent as they are) and cave views, which it asks of the exporter
   (`authoring/tools/golden-seed`, `cave poi:CX:CZ`), one at a time.
+- `worldsketch.py` runs WorldSketch (`authoring/tools/WorldSketch`, by `dotnet run`, one sketch at a time) into
+  `authoring/assets/worldsketch-out/` and lists its runs; it reads the designs as the tool does (comments and trailing
+  commas allowed) and saves an edited one only as a working design under `authoring/assets/worldsketch/designs/`.
 - `cache.py` caches parsed files by mtime and size; the catalog is rebuilt when anything under `content/` or
   `authoring/assets/creatures/` changes.
 
