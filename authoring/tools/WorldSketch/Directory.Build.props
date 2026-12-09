@@ -1,0 +1,4 @@
+<Project>
+  <!-- WorldSketch needs nothing from the Engine pair or the product, so it stops MSBuild's walk here: it builds without
+       `rusty install` or the chemistry submodule. -->
+</Project>

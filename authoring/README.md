@@ -13,6 +13,7 @@ authoring/
     people/       the town's people (2D parts rigs) and their palettes
     towns/        the town kit: Blender recipes to the kit GLBs
     MapLab/       world maps offline from a seed, size and recipe (dotnet run --project authoring/tools/MapLab)
+    WorldSketch/  a coarse planning sketch of the whole globe from a world design (dotnet run --project authoring/tools/WorldSketch)
     cms/          the content CMS: the catalog, provenance, review notes and the golden-seed atlas
     golden-seed/  the golden seed (golden-seed.json) and its exporter (an Engine tool host running the product's generator)
     assets-sync.sh
@@ -22,6 +23,7 @@ authoring/
     towns/source/          the inn concept
     textures/, terrain-studies/   the generated source images behind content/game/textures
     maplab-out/            MapLab's default output (regenerable; not backed up)
+    worldsketch-out/       WorldSketch's default output (regenerable; not backed up)
     golden-seed/           the golden-seed export (regenerable; not backed up)
     golden-seed-cache/     the exporter's tiles and cave views, by generator identity (regenerable; not backed up)
     cms/                   the CMS's marks, ratings and notes (reviews.sqlite3; backed up)

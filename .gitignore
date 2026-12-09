@@ -23,6 +23,7 @@ __pycache__/
 !/authoring/assets/**/*.json
 !/authoring/assets/**/*.md
 /authoring/assets/maplab-out/
+/authoring/assets/worldsketch-out/
 /authoring/assets/golden-seed/
 /authoring/assets/golden-seed.partial/
 /authoring/assets/golden-seed.previous/

@@ -1,0 +1,114 @@
+// A first baseline for Wandering Years' globe (#11494), for Patch to play with: placeholder geography, not settled design.
+// Points are [latitude, longitude] in degrees (north and east positive); belts add a crest height in metres; widths and
+// radii are kilometres. The design's own wording is on den-wiki, wandering-years/world-and-setting, "The settlers and
+// their period".
+//
+// The peninsula (the product's frontier-peninsula design, 551 km) sits at 43.5°N on the south-west corner of the wider
+// continent, joined to it by the neck and the Wall, in the westerlies: its west coast takes the ocean's rain and its
+// eastern spine shades the east coast. The old country lies across the western ocean, about 3,500 km away; the bad
+// country's chaos avoids open water, so the ocean keeps it out. A blackout belt lies across the crossing.
+{
+  "Name": "wandering-globe",
+  "Seed": 11,
+  "RadiusKm": 6371,
+  "Width": 1024,
+  "CoastBandKm": 220,
+  "CoastWavelengthKm": 1300,
+  "LowlandPeak": 650,
+  "Land": [
+    {
+      // The bad country: unsettled, far more chaotic than the peninsula, never properly explored.
+      "Name": "The wider continent",
+      "Chaos": 1,
+      "Points": [
+        [46.0, 0.4], [47.5, -0.8], [49.5, -2.5], [52.0, -1.0], [54.5, -2.0], [57.5, 1.0], [60.5, 4.5], [63.5, 9.0],
+        [66.5, 16.0], [69.5, 26.0], [71.5, 40.0], [72.5, 58.0], [71.0, 78.0], [68.5, 96.0], [65.0, 112.0], [60.0, 124.0],
+        [54.0, 131.0], [47.0, 133.0], [40.0, 128.0], [33.0, 121.0], [26.0, 112.0], [20.0, 100.0], [17.0, 88.0],
+        [21.0, 76.0], [26.0, 64.0], [30.5, 52.0], [33.5, 40.0], [36.5, 29.0], [39.5, 19.0], [42.0, 12.0], [43.8, 7.0],
+        [44.7, 4.2], [45.2, 3.3], [45.5, 1.5], [45.8, 0.6]
+      ]
+    },
+    {
+      // Where the settlers sailed from; safe because open water lies between it and the bad country.
+      "Name": "The old country",
+      "Points": [
+        [60.0, -62.0], [61.5, -52.0], [58.5, -45.5], [54.0, -43.0], [50.0, -45.0], [46.0, -47.5], [42.0, -52.0],
+        [38.5, -58.0], [36.5, -66.0], [39.0, -74.0], [44.0, -79.0], [50.0, -80.0], [55.0, -76.0], [58.0, -70.0]
+      ]
+    },
+    {
+      "Name": "The southern continent",
+      "Points": [
+        [31.0, -14.0], [33.0, -2.0], [32.0, 9.0], [29.0, 20.0], [26.5, 31.0], [20.0, 38.0], [11.0, 41.0], [2.0, 38.0],
+        [-7.0, 33.0], [-16.0, 30.0], [-26.0, 24.0], [-33.0, 15.0], [-31.0, 5.0], [-22.0, 0.0], [-12.0, -4.0],
+        [-4.0, -12.0], [4.0, -22.0], [13.0, -27.0], [22.0, -24.0]
+      ]
+    },
+    {
+      // A possible waystation on the crossing.
+      "Name": "The mid-ocean isles",
+      "CoastBandKm": 60,
+      "Points": [ [42.5, -31.5], [43.5, -26.5], [41.0, -23.5], [38.5, -26.5], [39.5, -31.0] ]
+    },
+    {
+      // Its vertices run once round the globe, so it closes through the south pole.
+      "Name": "The southern ice",
+      "Label": false,
+      "Points": [
+        [-66, -180], [-68, -150], [-65, -120], [-70, -90], [-67, -60], [-64, -30], [-69, 0], [-66, 30], [-68, 60],
+        [-65, 90], [-70, 120], [-67, 150]
+      ]
+    }
+  ],
+  "Belts": [
+    {
+      "Name": "The great southern ranges of the wider continent",
+      "HalfWidthKm": 260,
+      "Ruggedness": 0.7,
+      "Points": [ [44.0, 12, 3500], [42.5, 25, 4500], [40.0, 38, 5000], [37.5, 52, 6500], [35.5, 66, 7500], [34.0, 80, 8000], [33.5, 92, 7000], [36.0, 104, 5000] ]
+    },
+    { "Name": "The eastern cordillera", "HalfWidthKm": 200, "Points": [ [61, 124, 3000], [53, 129, 3500], [45, 128, 3000] ] },
+    { "Name": "The old ridge of the north", "HalfWidthKm": 150, "Ruggedness": 0.3, "Points": [ [64, 30, 2000], [62, 50, 2500], [66, 70, 2000] ] },
+    { "Name": "The old country's western mountains", "HalfWidthKm": 180, "Points": [ [57, -73, 3500], [51, -77, 4000], [45, -75, 3500], [40, -68, 3000] ] },
+    { "Name": "The southern highlands", "HalfWidthKm": 300, "Points": [ [18, 33, 2500], [5, 35, 3500], [-10, 30, 3000], [-24, 24, 2500] ] },
+    // Under the sea a belt only raises the floor: a ridge down the middle of the western ocean.
+    { "Name": "The mid-ocean ridge", "HalfWidthKm": 300, "Ruggedness": 0.8, "Points": [ [62, -33, 2600], [46, -29, 2600], [30, -36, 2600], [10, -26, 2600], [-20, -15, 2600], [-45, -15, 2600] ] }
+  ],
+  "Peaks": [
+    { "Name": "The tower of the far interior", "Kind": "AncientTower", "At": [52, 72], "Height": 6500, "RadiusKm": 220, "Flank": 1.6 },
+    { "Name": "The tower beyond the neck", "Kind": "AncientTower", "At": [51, 18], "Height": 5500, "RadiusKm": 180, "Flank": 1.6 }
+  ],
+  "Areas": [
+    { "Name": "The great interior basin", "At": [50, 88], "RadiusKm": 1200, "Lift": -0.3, "Dryness": 0.6 },
+    { "Name": "The high plateau behind the ranges", "At": [39, 84], "RadiusKm": 800, "Height": 3800 }
+  ],
+  "Random": { "Count": 2, "MinRadiusKm": 1000, "MaxRadiusKm": 2200, "ClearKm": 1200 },
+  "Peninsula": {
+    "Design": "src/CraftSurvive.Game/Modules/WorldGen/Designs/frontier-peninsula.json",
+    "At": [43.5, 0.0],
+    "SizeKm": 551,
+    "Bearing": 0,
+    "MainlandChaos": 1
+  },
+  "Chaos": {
+    "InlandKm": 700,
+    "LandReachKm": 900,
+    "SeaReachKm": 60,
+    "Wards": [
+      // Whether the Wall holds chaos back by itself is left unclear on the wiki: set Strength 0 to rely on geography alone.
+      { "Name": "The Wall, if it holds", "DesignPoints": [ [0.0, -0.74], [0.20, -0.77], [0.45, -0.76], [0.65, -0.78], [0.88, -0.70] ], "HalfWidthKm": 40, "Strength": 1 }
+    ]
+  },
+  "Blackouts": [
+    { "Name": "The crossing's blackout belt", "Points": [ [50, -40], [46, -27], [44, -14] ], "HalfWidthKm": 650, "Strength": 1 }
+  ],
+  "Sites": [
+    { "Name": "The old country's port", "Kind": "Port", "At": [48.0, -46.3] },
+    // The start's sea port, at the great river's mouth on the peninsula's calm west coast (design [x, z]).
+    { "Name": "The port", "Kind": "Port", "Design": [-0.82, 0.24] },
+    { "Name": "Gatehold", "Kind": "Hold", "Design": [0.32, -0.66] }
+  ],
+  "Crossings": [
+    { "Name": "The crossing", "From": "The old country's port", "To": "The port", "KmPerDay": 160 }
+  ]
+}
