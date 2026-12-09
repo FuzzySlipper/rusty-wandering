@@ -1,5 +1,5 @@
 {
- "about": "The town buildings' central palette (#11468): Patch's named colours (den-wiki wiki/wandering-years/towns-and-explorers, Buildings). Each named finish is a material: a shared texture multiplied by its sRGB tint, baked into the kit by generate.py (a change here rebuilds the kit offline; nothing is tinted at run time). A set is one building's choice of finish for each slot, with the settlement types it suits.",
+ "about": "The town buildings' central palette (#11468): Patch's named colours (den-wiki wiki/wandering-years/towns-and-explorers, Buildings). Each named finish is a material: a shared texture multiplied by its sRGB tint, baked into the kit by generate.py (a change here rebuilds the kit offline; nothing is tinted at run time). A set is one building's choice of finish for each slot, with the settlement types it suits; its `alternates` list other finishes a slot may take, so a design's later variants (#11488) wear a different paint or planks within the set. Roofs stay the set's own.",
  "finishes": {
   "paint": {
    "slate-blue": {"texture": "planks", "tint": "#7d93a6", "roughness": 0.8},
@@ -50,31 +50,36 @@
    "about": "A port or river-town front: buff dressed stone below, yellow-ochre lime-wash above, slate-blue paint under terracotta.",
    "settlements": ["Port", "Town"],
    "lower": "wall/buff-dressed", "upper": "wall/yellow-ochre-limewash", "paint": "paint/slate-blue", "roof": "roof/terracotta",
-   "planks": "planks/yellow-ochre", "trim": "trim/dark-oak"
+   "planks": "planks/yellow-ochre", "trim": "trim/dark-oak",
+   "alternates": {"paint": ["paint/spanish-brown", "paint/pearl-grey"], "planks": ["planks/red-ochre"]}
   },
   "grey-slate": {
    "about": "A sober town front: buff dressed stone below, pale grey lime-wash above, Spanish-brown paint under slate.",
    "settlements": ["Port", "Town"],
    "lower": "wall/buff-dressed", "upper": "wall/pale-grey-limewash", "paint": "paint/spanish-brown", "roof": "roof/slate",
-   "planks": "planks/red-ochre", "trim": "trim/dark-oak"
+   "planks": "planks/red-ochre", "trim": "trim/dark-oak",
+   "alternates": {"paint": ["paint/slate-blue", "paint/pearl-grey"], "planks": ["planks/yellow-ochre"]}
   },
   "limewash-shakes": {
    "about": "The concept target's town house: lime-washed fieldstone with pearl-grey paint under silver shakes.",
    "settlements": ["Town"],
    "lower": "wall/pale-grey-limewash", "upper": "wall/pale-grey-limewash", "paint": "paint/pearl-grey", "roof": "roof/silver-shakes",
-   "planks": "planks/oiled", "trim": "trim/oak"
+   "planks": "planks/oiled", "trim": "trim/oak",
+   "alternates": {"paint": ["paint/slate-blue", "paint/spanish-brown"], "planks": ["planks/whitewashed"]}
   },
   "fieldstone-shakes": {
    "about": "Natural materials, unpainted: bare fieldstone and weathered planks under honey shakes.",
    "settlements": ["Town", "Village", "Hamlet"],
    "lower": "wall/bare-fieldstone", "upper": "planks/unpainted", "paint": "paint/unpainted", "roof": "roof/honey-shakes",
-   "planks": "planks/unpainted", "trim": "trim/oak"
+   "planks": "planks/unpainted", "trim": "trim/oak",
+   "alternates": {"upper": ["planks/oiled", "planks/tarred"], "planks": ["planks/oiled", "planks/tarred"]}
   },
   "tarred-thatch": {
    "about": "The oldest and plainest: tarred planks on a fieldstone sill under straw thatch.",
    "settlements": ["Village", "Hamlet"],
    "lower": "wall/bare-fieldstone", "upper": "planks/tarred", "paint": "paint/unpainted", "roof": "roof/thatch",
-   "planks": "planks/tarred", "trim": "trim/dark-oak"
+   "planks": "planks/tarred", "trim": "trim/dark-oak",
+   "alternates": {"upper": ["planks/unpainted", "planks/oiled"], "planks": ["planks/unpainted", "planks/oiled"]}
   },
   "red-ochre-post": {
    "about": "A trading post's loud plain build: red-ochre planks, slate-blue paint, moss-stained shakes.",

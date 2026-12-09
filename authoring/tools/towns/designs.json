@@ -1,5 +1,5 @@
 {
- "about": "Town building designs (#11468), built by generate.py in every palette set (palette.json) whose settlement types they share. Metres, front toward the street. `front` lists the ground storey's bays left to right as seen from the street: a window, a door, or a counter bay (a top-hinged plank shutter propped on two poles over a waist-high counter, the keeper behind it). `upper` is the upper storey's window count. `walls` names each storey's construction: masonry (thick walls in the set's lower or upper finish, dressed quoins), frame (timber posts, rails and braces in trim, filled with the storey's finish) or planks (board walls in the set's planks). `room` is the ground-floor room an interior block fills, `depth` metres behind the front wall; a building without one is closed. `set_back` moves the body back from the middle of its slot (forward when negative), so it meets its street. `settlements` are the settlement types it is built for.",
+ "about": "Town building designs (#11468), built by generate.py in every palette set (palette.json) whose settlement types they share. Metres, front toward the street. `front` lists the ground storey's bays left to right as seen from the street: a window, a door, or a counter bay (a top-hinged plank shutter propped on two poles over a waist-high counter, the keeper behind it). `upper` is the upper storey's window count. `walls` names each storey's construction: masonry (thick walls in the set's lower or upper finish, dressed quoins), frame (timber posts, rails and braces in trim, filled with the storey's finish) or planks (board walls in the set's planks). `room` is the ground-floor room an interior block fills, `depth` metres behind the front wall; a building without one is closed. `set_back` moves the body back from the middle of its slot (forward when negative), so it meets its street. `settlements` are the settlement types it is built for. `vary` (#11488) makes later variants of a design: `variants` counts them (the first is the design as written); each list (`front`, `upper`, `chimney`, `props`, `jetty`) gives variant n its n-th entry, the first being the design's own; `width`, `depth` and `rise` are [low, high] changes stepped across the later variants. The front stays put: a deeper variant grows back from its street. Chimneys: `gable`, `gable-left` or `ridge` on a gable-along roof, `ridge` or `ridge-front` on a gable-across one.",
  "designs": {
   "cottage": {
    "width": 6.0,
@@ -40,7 +40,80 @@
     "Village",
     "Hamlet"
    ],
-   "set_back": -2.2
+   "set_back": -2.2,
+   "vary": {
+    "variants": 3,
+    "front": [
+     [
+      {
+       "kind": "window",
+       "width": 1.0
+      },
+      {
+       "kind": "door",
+       "width": 1.1
+      },
+      {
+       "kind": "window",
+       "width": 1.0
+      }
+     ],
+     [
+      {
+       "kind": "door",
+       "width": 1.1
+      },
+      {
+       "kind": "window",
+       "width": 1.0
+      },
+      {
+       "kind": "window",
+       "width": 1.0
+      }
+     ],
+     [
+      {
+       "kind": "window",
+       "width": 1.2
+      },
+      {
+       "kind": "door",
+       "width": 1.1
+      }
+     ]
+    ],
+    "chimney": [
+     "gable",
+     "gable-left",
+     "ridge"
+    ],
+    "props": [
+     [
+      "woodpile",
+      "bench"
+     ],
+     [
+      "barrel",
+      "woodpile"
+     ],
+     [
+      "bench"
+     ]
+    ],
+    "width": [
+     -0.4,
+     0.8
+    ],
+    "depth": [
+     -0.2,
+     0.6
+    ],
+    "rise": [
+     -0.2,
+     0.3
+    ]
+   }
   },
   "town-house": {
    "width": 6.6,
@@ -83,7 +156,73 @@
     "Port",
     "Town"
    ],
-   "set_back": -2.0
+   "set_back": -2.0,
+   "vary": {
+    "variants": 2,
+    "front": [
+     [
+      {
+       "kind": "window",
+       "width": 1.1
+      },
+      {
+       "kind": "door",
+       "width": 1.2
+      },
+      {
+       "kind": "window",
+       "width": 1.1
+      }
+     ],
+     [
+      {
+       "kind": "door",
+       "width": 1.2
+      },
+      {
+       "kind": "window",
+       "width": 1.1
+      },
+      {
+       "kind": "window",
+       "width": 1.1
+      }
+     ]
+    ],
+    "upper": [
+     2,
+     3
+    ],
+    "chimney": [
+     "ridge",
+     "ridge-front"
+    ],
+    "jetty": [
+     0.35,
+     0
+    ],
+    "props": [
+     [
+      "planters",
+      "barrel"
+     ],
+     [
+      "barrel"
+     ]
+    ],
+    "width": [
+     0.6,
+     0.6
+    ],
+    "depth": [
+     0.4,
+     0.4
+    ],
+    "rise": [
+     -0.3,
+     -0.3
+    ]
+   }
   },
   "inn": {
    "width": 8.4,
@@ -173,7 +312,56 @@
     "Town",
     "Village"
    ],
-   "set_back": -0.15
+   "set_back": -0.15,
+   "vary": {
+    "variants": 2,
+    "front": [
+     [
+      {
+       "kind": "door",
+       "width": 1.1
+      },
+      {
+       "kind": "counter",
+       "width": 3.4
+      }
+     ],
+     [
+      {
+       "kind": "counter",
+       "width": 3.4
+      },
+      {
+       "kind": "door",
+       "width": 1.1
+      }
+     ]
+    ],
+    "chimney": [
+     "ridge",
+     "ridge-front"
+    ],
+    "jetty": [
+     0.3,
+     0
+    ],
+    "props": [
+     [
+      "barrel"
+     ],
+     [
+      "woodpile"
+     ]
+    ],
+    "depth": [
+     0.3,
+     0.3
+    ],
+    "rise": [
+     -0.2,
+     -0.2
+    ]
+   }
   },
   "booth": {
    "width": 5.6,

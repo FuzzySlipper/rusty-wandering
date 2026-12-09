@@ -56,7 +56,8 @@ class TownStore:
             "kit": {key: {"kind": piece.get("kind"), "mesh": CONTENT_MOUNT + piece["mesh"], "bounds": piece.get("bounds"),
                           "entrance": piece.get("entrance"), "keeper": piece.get("keeper"), "counter": piece.get("counter", False),
                           "space": piece.get("space"), "clear": piece.get("clear"),
-                          "design": piece.get("design"), "set": piece.get("set"), "settlements": piece.get("settlements")}
+                          "design": piece.get("design"), "set": piece.get("set"), "variant": piece.get("variant"),
+                          "settlements": piece.get("settlements")}
                     for key, piece in kit.items() if piece.get("mesh")},
             "blockMetres": 32,
             "tileMetres": 2,

@@ -2,7 +2,7 @@
 
 A design gives a footprint, storeys, each storey's construction, a roof form and the ground storey's bays (windows, doors
 and counter bays); a set gives each material slot one named finish from the central palette. `variants()` pairs every
-design with every set whose settlement types it shares, and `generate()` builds one in Blender's frame (Z up, front toward
+design with every set whose settlement types it shares, in each of its variants (#11488), and `generate()` builds one in Blender's frame (Z up, front toward
 -Y, origin at the middle of the footprint on the ground) and returns its root with the anchors the kit needs, all computed
 from the same numbers that placed the geometry: the entrance, the keeper's spot, the room an interior block fills and what
 it keeps clear, the chimney tops and the hanging sign. export_kit.py exports each variant as a kit piece.
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import NamedTuple
 
 from buildings import barrel, bench, lantern, planter
 from geometry import ROOT, beam, box, empty, mesh
@@ -64,23 +65,75 @@ def definitions(palette):
     return result
 
 
-def finishes_of(palette, set_name):
-    """A set's slots as material names."""
+def finishes_of(palette, set_name, index=1):
+    """A set's slots as material names. Variant `index` wears its set's index-th alternates (a set's `alternates` list
+    other finishes its slots may take, its own first), so variants of one design in one set differ in paint or planks."""
     chosen = palette["sets"][set_name]
-    slots = {slot: chosen[slot].replace("/", ".") for slot in ("lower", "upper", "paint", "roof", "planks", "trim")}
+    alternates = chosen.get("alternates", {})
+    slots = {}
+    for slot in ("lower", "upper", "paint", "roof", "planks", "trim"):
+        options = [chosen[slot], *(option for option in alternates.get(slot, []) if option != chosen[slot])]
+        slots[slot] = options[(index - 1) % len(options)].replace("/", ".")
     slots["dressing"] = "wall.buff-dressed"
     slots["chimney"] = "wall.bare-fieldstone"
-    slots["thick-roof"] = palette["finishes"]["roof"][chosen["roof"].split("/")[1]].get("thick", False)
+    slots["thick-roof"] = palette["finishes"]["roof"][slots["roof"].split(".")[1]].get("thick", False)
     return slots
 
 
+class Built(NamedTuple):
+    """One kit building: its key, design and set names, the settlement types it suits, its variant number (1 is the design
+    as written), the design it is built from and its finishes."""
+
+    key: str
+    design_name: str
+    set_name: str
+    suits: list
+    index: int
+    design: dict
+    finishes: dict
+
+
+def varied(design, index):
+    """Variant `index` of a design (#11488). Variant 1 is the design as written. Each later one takes the next entry of
+    every list in the design's `vary` (whose first entry is the design's own value): a front, upper window count, chimney,
+    props or jetty; and steps its width, depth and roof rise through `vary`'s ranges. The front face stays where the
+    design put it, so a deeper variant grows back from its street, and every anchor is computed from the result."""
+    vary = design.get("vary")
+    result = json.loads(json.dumps({k: v for k, v in design.items() if k != "vary"}))
+    if index == 1 or not vary:
+        return result
+    count = vary["variants"]
+    for field in ("front", "upper", "chimney", "props", "jetty"):
+        if field in vary:
+            options = vary[field]
+            result[field] = json.loads(json.dumps(options[(index - 1) % len(options)]))
+    # Ranges step evenly from their low end; a variant's own step is shuffled per field so width and depth don't rise together.
+    for order, (field, path) in enumerate((("width", ("width",)), ("depth", ("depth",)), ("rise", ("roof", "rise")))):
+        if field not in vary:
+            continue
+        low, high = vary[field]
+        steps = [low + (high - low) * k / max(count - 2, 1) for k in range(count - 1)]
+        step = steps[(index - 2 + order) % len(steps)]
+        target = result
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = round(target[path[-1]] + step, 2)
+    # Keep the front face where the design put it: a deeper body grows back.
+    result["set_back"] = round(design.get("set_back", 0) + (result["depth"] - design["depth"]) / 2, 3)
+    return result
+
+
 def variants(palette, designs):
-    """Every design in every set it shares a settlement type with: key, design, set and the settlement types it suits."""
+    """Every design in every set it shares a settlement type with, in each of its variants (`vary.variants`, 1 by default).
+    Variant 1 keeps the key `<design>-<set>`; later ones add `-<n>`."""
     for design_name, design in designs.items():
         for set_name, chosen in palette["sets"].items():
             suits = [kind for kind in design["settlements"] if kind in chosen["settlements"]]
-            if suits:
-                yield f"{design_name}-{set_name}", design_name, set_name, suits
+            if not suits:
+                continue
+            for index in range(1, design.get("vary", {}).get("variants", 1) + 1):
+                key = f"{design_name}-{set_name}" + (f"-{index}" if index > 1 else "")
+                yield Built(key, design_name, set_name, suits, index, varied(design, index), finishes_of(palette, set_name, index))
 
 
 class Plan:
@@ -452,8 +505,11 @@ def roof(plan, f, root, wall_t):
                     xb = x + math.copysign(wall_t / 2 + ox - 0.05, x)
                     beam("roof.barge", (xb, y0, z0 + 0.05), (xb, ridge_y, ridge_z + 0.05), 0.16, f["trim"], root)
         ridge(f, root, (-w / 2 - ox - 0.05, ridge_y), (w / 2 + ox + 0.05, ridge_y), ridge_z, thick)
-        if plan.d.get("chimney") == "gable":
-            tops.append(chimney(f, root, (w / 2 - 0.55, ridge_y + 0.3), h - 1.0, ridge_z + 1.0))
+        # A chimney at the right or left gable end, or through the ridge off the middle.
+        at = {"gable": (w / 2 - 0.55, ridge_y + 0.3, 1.0), "gable-left": (-w / 2 + 0.55, ridge_y + 0.3, 1.0), "ridge": (w * 0.18, ridge_y, 0.9)}
+        if plan.d.get("chimney") in at:
+            x, y, above = at[plan.d["chimney"]]
+            tops.append(chimney(f, root, (x, y), h - 1.0, ridge_z + above))
     elif form == "gable-across":
         # The ridge runs back from the street; the gable faces it.
         ox, oy = OVERHANG + (0.15 if f["thick-roof"] else 0), GABLE_OVERHANG
@@ -476,8 +532,10 @@ def roof(plan, f, root, wall_t):
             loft = empty("loft.front", (0, front + wall_t / 2, 0), 0, root)
             window("gable.window", 0, h + 0.15, 0.8, 0.95, wall_t, f, loft, False, False, shutters=True)
         ridge(f, root, (0, front - oy - 0.05), (0, back + oy + 0.05), ridge_z, thick)
-        if plan.d.get("chimney") == "ridge":
-            tops.append(chimney(f, root, (0.0, back - 1.2), h - 1.0, ridge_z + 0.9))
+        # A chimney through the ridge toward the back, or toward the street.
+        at = {"ridge": back - 1.2, "ridge-front": front + 1.2}
+        if plan.d.get("chimney") in at:
+            tops.append(chimney(f, root, (0.0, at[plan.d["chimney"]]), h - 1.0, ridge_z + 0.9))
     else:
         # A pent roof: high over the street, falling to the back.
         ox, oy = 0.3, 0.35

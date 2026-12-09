@@ -71,8 +71,12 @@ generated, not modelled one by one:
   joists; Towns reads each room building's triangles and fails if a wall, partition, ceiling or joist crosses its room.
 
 Every design is built in every set whose settlement types it shares, as kit piece `<design>-<set>`; its `kit.json`
-entry adds `design`, `set` and `settlements`. A block's `fill` lists the variants a slot may take, and a town draws
-from those built for its settlement type (`TownPlanner.Suited`). Changing a colour or a material is an offline
+entry adds `design`, `set`, `variant` and `settlements`. A design's `vary` (#11488) builds it again as
+`<design>-<set>-2`, `-3` and so on, each with the next entry of its lists (front, upper windows, chimney, props, jetty),
+a step through its width, depth and roof-rise ranges, and the set's next `alternates` paint or planks; the front stays
+on its street. A block's `fill` lists the buildings a slot may take, every variant included, and a town draws from those
+built for its settlement type (`TownPlanner.Suited`), leaving out any already standing next door
+(`TownPlanner.NextDoorMetres`) while another remains. Changing a colour or a material is an offline
 rebuild: edit `palette.json` or `designs.json`, look at `preview.py`, then re-export the buildings:
 
 ```sh
@@ -81,7 +85,8 @@ blender -b --factory-startup --python-exit-code 1 --python authoring/tools/towns
   --only "$(python3 -c "import json;print(','.join(k for k,v in json.load(open('content/game/towns/kit.json'))['pieces'].items() if 'design' in v))")"
 ```
 
-A new design or set adds pieces: list them with `--only` too, and add them to the blocks' fills. `textures.py` makes
+A new design, set or variant adds pieces: list them with `--only` too, and add them to the blocks' fills. A variant
+must still fit every slot that lists it; the block validator in the Towns lane says which does not. `textures.py` makes
 the finishes' textures (limewash, fieldstone, shakes, tile, thatch, planks) from Z-Image swatches kept in the asset
 store under `authoring/assets/towns/buildings/textures/` with their prompts and graphs, tiling them and making the
 tinted ones neutral.

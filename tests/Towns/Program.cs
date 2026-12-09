@@ -304,6 +304,58 @@ Check.Section("the town's buildings are built from parameters, each for the sett
         "no town house stands in a village or a hamlet");
 });
 
+Check.Section("a design is built in several variants within a set, and a town draws next-door slots apart (#11488)", () =>
+{
+    // Variant 1 keeps the key <design>-<set>; later variants add -<n> and differ in front, footprint, chimney, props or finish.
+    KitPiece[] generated = [.. towns.Kit.Values.Where(piece => piece.Kind == "building")];
+    foreach ((string design, int count) in new[] { ("cottage", 3), ("town-house", 2), ("shop", 2) })
+        foreach (KitPiece first in generated.Where(piece => piece.Key.StartsWith(design + "-", StringComparison.Ordinal) && !char.IsDigit(piece.Key[^1])))
+        {
+            for (int n = 2; n <= count; n++)
+            {
+                KitPiece? later = towns.Kit.GetValueOrDefault($"{first.Key}-{n}");
+                Check.That(later is not null, $"{first.Key} has a variant {n}");
+                if (later is null) continue;
+                bool differs = later.Min != first.Min || later.Max != first.Max || later.Entrance != first.Entrance || !later.Materials.SequenceEqual(first.Materials);
+                Check.That(differs && later.Mesh != first.Mesh, $"{later.Key} is its own building, not a copy of {first.Key}");
+                Check.That(later.Settlements!.SequenceEqual(first.Settlements!), $"{later.Key} suits what {first.Key} suits");
+            }
+        }
+
+    // Every slot that lists a design's first variant lists its later ones too.
+    foreach (TownBlock block in towns.Blocks.Values)
+        foreach (BlockBuilding slot in block.Buildings)
+            foreach (string fill in slot.Fill.Where(fill => towns.Kit.ContainsKey(fill + "-2")))
+                Check.That(slot.Fill.Contains(fill + "-2"), $"{block.Key}/{slot.Slot}: lists {fill}'s variants");
+
+    // Next door: two slots whose middles stand closer than NextDoorMetres never get the same building while another is suited.
+    Settlement[] more = [.. new[] { "Ashford", "Millbrook", "Kelpmouth", "Low Crossing", "Fenwick", "Harrow End" }
+        .Select((name, i) => Seated(name, i % 2 == 0 ? SettlementKind.Town : SettlementKind.Port, 4_000 * (i + 1), -3_000 * i, 0.7 * i))];
+    int pairs = 0;
+    foreach (TownSite site in sites.Concat(more.Select(settlement => TownSite.For(settlement, towns, Flat)!)))
+    {
+        TownPlan plan = site.Plan;
+        List<(Vector2 At, string Fill, string[] Suited, string Name)> slots = [];
+        foreach ((int column, int row, PlanCell cell) in plan.All())
+            foreach (BlockBuilding building in towns.Variants[cell.Variant].Buildings)
+                slots.Add((new Vector2(column, row) * TownBlock.Metres + building.At, plan.Fills[(column, row, building.Slot)],
+                    TownPlanner.Suited(building, towns, site.Settlement.Kind), $"{column},{row}/{building.Slot}"));
+        for (int a = 0; a < slots.Count; a++)
+            for (int b = a + 1; b < slots.Count; b++)
+            {
+                if (Vector2.Distance(slots[a].At, slots[b].At) >= TownPlanner.NextDoorMetres) continue;
+                pairs++;
+                Check.That(slots[a].Fill != slots[b].Fill || slots[b].Suited.Length == 1,
+                    $"{site.Name}: next-door slots {slots[a].Name} and {slots[b].Name} stand different buildings ({slots[a].Fill}, {slots[b].Fill})");
+            }
+
+        Check.That(plan.Fills.OrderBy(fill => fill.Key).SequenceEqual(TownSite.For(site.Settlement, towns, Flat)!.Plan.Fills.OrderBy(fill => fill.Key)),
+            $"{site.Name}: the same town draws the same buildings");
+    }
+
+    Check.That(pairs >= 20, $"the towns checked have next-door slots to compare ({pairs})");
+});
+
 Check.Section("every town block passes the block validator (#11401)", () =>
 {
     Check.That(towns.Blocks.Count >= 7, "the first blocks, cut from the port and landing layouts, are read");

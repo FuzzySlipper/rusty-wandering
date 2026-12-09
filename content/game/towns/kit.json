@@ -5,6 +5,7 @@
       "kind": "building",
       "design": "cottage",
       "set": "ochre-terracotta",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -71,6 +72,7 @@
       "kind": "building",
       "design": "cottage",
       "set": "grey-slate",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -137,6 +139,7 @@
       "kind": "building",
       "design": "cottage",
       "set": "limewash-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -204,6 +207,7 @@
       "kind": "building",
       "design": "cottage",
       "set": "fieldstone-shakes",
+      "variant": 1,
       "settlements": [
         "Town",
         "Village",
@@ -272,6 +276,7 @@
       "kind": "building",
       "design": "cottage",
       "set": "tarred-thatch",
+      "variant": 1,
       "settlements": [
         "Village",
         "Hamlet"
@@ -339,6 +344,7 @@
       "kind": "building",
       "design": "town-house",
       "set": "ochre-terracotta",
+      "variant": 1,
       "settlements": [
         "Port",
         "Town"
@@ -409,6 +415,7 @@
       "kind": "building",
       "design": "town-house",
       "set": "grey-slate",
+      "variant": 1,
       "settlements": [
         "Port",
         "Town"
@@ -479,6 +486,7 @@
       "kind": "building",
       "design": "town-house",
       "set": "limewash-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -548,6 +556,7 @@
       "kind": "building",
       "design": "town-house",
       "set": "fieldstone-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -617,6 +626,7 @@
       "kind": "building",
       "design": "inn",
       "set": "ochre-terracotta",
+      "variant": 1,
       "settlements": [
         "Port",
         "Town"
@@ -735,6 +745,7 @@
       "kind": "building",
       "design": "inn",
       "set": "grey-slate",
+      "variant": 1,
       "settlements": [
         "Port",
         "Town"
@@ -853,6 +864,7 @@
       "kind": "building",
       "design": "inn",
       "set": "limewash-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -970,6 +982,7 @@
       "kind": "building",
       "design": "inn",
       "set": "fieldstone-shakes",
+      "variant": 1,
       "settlements": [
         "Town",
         "Village",
@@ -1089,6 +1102,7 @@
       "kind": "building",
       "design": "inn",
       "set": "tarred-thatch",
+      "variant": 1,
       "settlements": [
         "Village",
         "Hamlet"
@@ -1207,6 +1221,7 @@
       "kind": "building",
       "design": "inn",
       "set": "red-ochre-post",
+      "variant": 1,
       "settlements": [
         "TradingPost"
       ],
@@ -1324,6 +1339,7 @@
       "kind": "building",
       "design": "shop",
       "set": "ochre-terracotta",
+      "variant": 1,
       "settlements": [
         "Port",
         "Town"
@@ -1424,6 +1440,7 @@
       "kind": "building",
       "design": "shop",
       "set": "grey-slate",
+      "variant": 1,
       "settlements": [
         "Port",
         "Town"
@@ -1524,6 +1541,7 @@
       "kind": "building",
       "design": "shop",
       "set": "limewash-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -1623,6 +1641,7 @@
       "kind": "building",
       "design": "shop",
       "set": "fieldstone-shakes",
+      "variant": 1,
       "settlements": [
         "Town",
         "Village"
@@ -1723,6 +1742,7 @@
       "kind": "building",
       "design": "shop",
       "set": "tarred-thatch",
+      "variant": 1,
       "settlements": [
         "Village"
       ],
@@ -1822,6 +1842,7 @@
       "kind": "building",
       "design": "booth",
       "set": "ochre-terracotta",
+      "variant": 1,
       "settlements": [
         "Port",
         "Town"
@@ -1911,6 +1932,7 @@
       "kind": "building",
       "design": "booth",
       "set": "grey-slate",
+      "variant": 1,
       "settlements": [
         "Port",
         "Town"
@@ -2000,6 +2022,7 @@
       "kind": "building",
       "design": "booth",
       "set": "limewash-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -2088,6 +2111,7 @@
       "kind": "building",
       "design": "booth",
       "set": "fieldstone-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -2176,6 +2200,7 @@
       "kind": "building",
       "design": "trading-house",
       "set": "ochre-terracotta",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -2275,6 +2300,7 @@
       "kind": "building",
       "design": "trading-house",
       "set": "grey-slate",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -2374,6 +2400,7 @@
       "kind": "building",
       "design": "trading-house",
       "set": "limewash-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -2473,6 +2500,7 @@
       "kind": "building",
       "design": "trading-house",
       "set": "fieldstone-shakes",
+      "variant": 1,
       "settlements": [
         "Town"
       ],
@@ -2572,6 +2600,7 @@
       "kind": "building",
       "design": "trading-house",
       "set": "red-ochre-post",
+      "variant": 1,
       "settlements": [
         "TradingPost"
       ],
@@ -3399,6 +3428,1461 @@
       "materials": [
         "wood",
         "iron"
+      ]
+    },
+    "cottage-ochre-terracotta-2": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "ochre-terracotta",
+      "variant": 2,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -3.75,
+          0.0,
+          -1.32
+        ],
+        "max": [
+          3.592,
+          6.085,
+          5.5
+        ]
+      },
+      "entrance": [
+        -1.45,
+        1.3,
+        4.8
+      ],
+      "keeper": [-1.65, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          1.9
+        ],
+        "size": [
+          5.6,
+          2.85,
+          5.4
+        ]
+      },
+      "lamps": [
+        [
+          -0.5,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          -2.25,
+          6.15,
+          1.6
+        ]
+      ],
+      "mesh": "towns/kit/cottage-ochre-terracotta-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wood",
+        "roof.terracotta",
+        "trim.dark-oak",
+        "paint.spanish-brown",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-ochre-terracotta-3": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "ochre-terracotta",
+      "variant": 3,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -3.8,
+          0.0,
+          -0.52
+        ],
+        "max": [
+          3.8,
+          6.485,
+          5.5
+        ]
+      },
+      "entrance": [
+        1.2333,
+        1.3,
+        4.8
+      ],
+      "keeper": [1.0333, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          2.3
+        ],
+        "size": [
+          6.8,
+          2.85,
+          4.6
+        ]
+      },
+      "lamps": [
+        [
+          2.18333,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          1.224,
+          6.55,
+          2.3
+        ]
+      ],
+      "mesh": "towns/kit/cottage-ochre-terracotta-3.glb",
+      "materials": [
+        "wood",
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "roof.terracotta",
+        "trim.dark-oak",
+        "paint.pearl-grey",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-grey-slate-2": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "grey-slate",
+      "variant": 2,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -3.75,
+          0.0,
+          -1.32
+        ],
+        "max": [
+          3.592,
+          6.085,
+          5.5
+        ]
+      },
+      "entrance": [
+        -1.45,
+        1.3,
+        4.8
+      ],
+      "keeper": [-1.65, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          1.9
+        ],
+        "size": [
+          5.6,
+          2.85,
+          5.4
+        ]
+      },
+      "lamps": [
+        [
+          -0.5,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          -2.25,
+          6.15,
+          1.6
+        ]
+      ],
+      "mesh": "towns/kit/cottage-grey-slate-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wood",
+        "roof.slate",
+        "trim.dark-oak",
+        "paint.slate-blue",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-grey-slate-3": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "grey-slate",
+      "variant": 3,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -3.8,
+          0.0,
+          -0.52
+        ],
+        "max": [
+          3.8,
+          6.485,
+          5.5
+        ]
+      },
+      "entrance": [
+        1.2333,
+        1.3,
+        4.8
+      ],
+      "keeper": [1.0333, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          2.3
+        ],
+        "size": [
+          6.8,
+          2.85,
+          4.6
+        ]
+      },
+      "lamps": [
+        [
+          2.18333,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          1.224,
+          6.55,
+          2.3
+        ]
+      ],
+      "mesh": "towns/kit/cottage-grey-slate-3.glb",
+      "materials": [
+        "wood",
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "roof.slate",
+        "trim.dark-oak",
+        "paint.pearl-grey",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-limewash-shakes-2": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "limewash-shakes",
+      "variant": 2,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -3.75,
+          0.0,
+          -1.32
+        ],
+        "max": [
+          3.592,
+          6.085,
+          5.5
+        ]
+      },
+      "entrance": [
+        -1.45,
+        1.3,
+        4.8
+      ],
+      "keeper": [-1.65, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          1.9
+        ],
+        "size": [
+          5.6,
+          2.85,
+          5.4
+        ]
+      },
+      "lamps": [
+        [
+          -0.5,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          -2.25,
+          6.15,
+          1.6
+        ]
+      ],
+      "mesh": "towns/kit/cottage-limewash-shakes-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.pale-grey-limewash",
+        "wood",
+        "roof.silver-shakes",
+        "trim.oak",
+        "paint.slate-blue",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-limewash-shakes-3": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "limewash-shakes",
+      "variant": 3,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -3.8,
+          0.0,
+          -0.52
+        ],
+        "max": [
+          3.8,
+          6.485,
+          5.5
+        ]
+      },
+      "entrance": [
+        1.2333,
+        1.3,
+        4.8
+      ],
+      "keeper": [1.0333, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          2.3
+        ],
+        "size": [
+          6.8,
+          2.85,
+          4.6
+        ]
+      },
+      "lamps": [
+        [
+          2.18333,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          1.224,
+          6.55,
+          2.3
+        ]
+      ],
+      "mesh": "towns/kit/cottage-limewash-shakes-3.glb",
+      "materials": [
+        "wood",
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.pale-grey-limewash",
+        "roof.silver-shakes",
+        "trim.oak",
+        "paint.spanish-brown",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-fieldstone-shakes-2": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "fieldstone-shakes",
+      "variant": 2,
+      "settlements": [
+        "Town",
+        "Village",
+        "Hamlet"
+      ],
+      "bounds": {
+        "min": [
+          -3.75,
+          0.0,
+          -1.32
+        ],
+        "max": [
+          3.592,
+          6.085,
+          5.5
+        ]
+      },
+      "entrance": [
+        -1.45,
+        1.3,
+        4.8
+      ],
+      "keeper": [-1.65, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          1.9
+        ],
+        "size": [
+          5.6,
+          2.85,
+          5.4
+        ]
+      },
+      "lamps": [
+        [
+          -0.5,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          -2.25,
+          6.15,
+          1.6
+        ]
+      ],
+      "mesh": "towns/kit/cottage-fieldstone-shakes-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wood",
+        "roof.honey-shakes",
+        "trim.oak",
+        "paint.unpainted",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-fieldstone-shakes-3": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "fieldstone-shakes",
+      "variant": 3,
+      "settlements": [
+        "Town",
+        "Village",
+        "Hamlet"
+      ],
+      "bounds": {
+        "min": [
+          -3.8,
+          0.0,
+          -0.52
+        ],
+        "max": [
+          3.8,
+          6.485,
+          5.5
+        ]
+      },
+      "entrance": [
+        1.2333,
+        1.3,
+        4.8
+      ],
+      "keeper": [1.0333, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          2.3
+        ],
+        "size": [
+          6.8,
+          2.85,
+          4.6
+        ]
+      },
+      "lamps": [
+        [
+          2.18333,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          1.224,
+          6.55,
+          2.3
+        ]
+      ],
+      "mesh": "towns/kit/cottage-fieldstone-shakes-3.glb",
+      "materials": [
+        "wood",
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "roof.honey-shakes",
+        "trim.oak",
+        "paint.unpainted",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-tarred-thatch-2": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "tarred-thatch",
+      "variant": 2,
+      "settlements": [
+        "Village",
+        "Hamlet"
+      ],
+      "bounds": {
+        "min": [
+          -3.75,
+          0.0,
+          -1.4
+        ],
+        "max": [
+          3.592,
+          6.085,
+          5.5
+        ]
+      },
+      "entrance": [
+        -1.45,
+        1.3,
+        4.8
+      ],
+      "keeper": [-1.65, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          1.9
+        ],
+        "size": [
+          5.6,
+          2.85,
+          5.4
+        ]
+      },
+      "lamps": [
+        [
+          -0.5,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          -2.25,
+          6.15,
+          1.6
+        ]
+      ],
+      "mesh": "towns/kit/cottage-tarred-thatch-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wood",
+        "roof.thatch",
+        "paint.unpainted",
+        "trim.dark-oak",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "cottage-tarred-thatch-3": {
+      "kind": "building",
+      "design": "cottage",
+      "set": "tarred-thatch",
+      "variant": 3,
+      "settlements": [
+        "Village",
+        "Hamlet"
+      ],
+      "bounds": {
+        "min": [
+          -3.8,
+          0.0,
+          -0.6
+        ],
+        "max": [
+          3.8,
+          6.485,
+          5.5
+        ]
+      },
+      "entrance": [
+        1.2333,
+        1.3,
+        4.8
+      ],
+      "keeper": [1.0333, 0, 5.35],
+      "selection": {
+        "centre": [
+          0,
+          1.425,
+          2.3
+        ],
+        "size": [
+          6.8,
+          2.85,
+          4.6
+        ]
+      },
+      "lamps": [
+        [
+          2.18333,
+          2.55,
+          4.9
+        ]
+      ],
+      "chimneys": [
+        [
+          1.224,
+          6.55,
+          2.3
+        ]
+      ],
+      "mesh": "towns/kit/cottage-tarred-thatch-3.glb",
+      "materials": [
+        "wood",
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "roof.thatch",
+        "paint.unpainted",
+        "trim.dark-oak",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "town-house-ochre-terracotta-2": {
+      "kind": "building",
+      "design": "town-house",
+      "set": "ochre-terracotta",
+      "variant": 2,
+      "settlements": [
+        "Port",
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -4.12,
+          0.0,
+          -1.7
+        ],
+        "max": [
+          4.392,
+          9.535,
+          5.8
+        ]
+      },
+      "entrance": [
+        -1.875,
+        1.3,
+        5.1
+      ],
+      "keeper": [-2.075, 0, 5.65],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          1.8
+        ],
+        "size": [
+          7.2,
+          5.8,
+          6.2
+        ]
+      },
+      "lamps": [
+        [
+          -0.875,
+          2.6,
+          5.2
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.6,
+          3.7
+        ]
+      ],
+      "mesh": "towns/kit/town-house-ochre-terracotta-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.yellow-ochre-limewash",
+        "wood",
+        "trim.dark-oak",
+        "roof.terracotta",
+        "paint.spanish-brown",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "town-house-grey-slate-2": {
+      "kind": "building",
+      "design": "town-house",
+      "set": "grey-slate",
+      "variant": 2,
+      "settlements": [
+        "Port",
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -4.12,
+          0.0,
+          -1.7
+        ],
+        "max": [
+          4.392,
+          9.535,
+          5.8
+        ]
+      },
+      "entrance": [
+        -1.875,
+        1.3,
+        5.1
+      ],
+      "keeper": [-2.075, 0, 5.65],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          1.8
+        ],
+        "size": [
+          7.2,
+          5.8,
+          6.2
+        ]
+      },
+      "lamps": [
+        [
+          -0.875,
+          2.6,
+          5.2
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.6,
+          3.7
+        ]
+      ],
+      "mesh": "towns/kit/town-house-grey-slate-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.pale-grey-limewash",
+        "wood",
+        "trim.dark-oak",
+        "roof.slate",
+        "paint.slate-blue",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "town-house-limewash-shakes-2": {
+      "kind": "building",
+      "design": "town-house",
+      "set": "limewash-shakes",
+      "variant": 2,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -4.12,
+          0.0,
+          -1.7
+        ],
+        "max": [
+          4.392,
+          9.535,
+          5.8
+        ]
+      },
+      "entrance": [
+        -1.875,
+        1.3,
+        5.1
+      ],
+      "keeper": [-2.075, 0, 5.65],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          1.8
+        ],
+        "size": [
+          7.2,
+          5.8,
+          6.2
+        ]
+      },
+      "lamps": [
+        [
+          -0.875,
+          2.6,
+          5.2
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.6,
+          3.7
+        ]
+      ],
+      "mesh": "towns/kit/town-house-limewash-shakes-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.pale-grey-limewash",
+        "wood",
+        "trim.oak",
+        "roof.silver-shakes",
+        "paint.slate-blue",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "town-house-fieldstone-shakes-2": {
+      "kind": "building",
+      "design": "town-house",
+      "set": "fieldstone-shakes",
+      "variant": 2,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -4.12,
+          0.0,
+          -1.7
+        ],
+        "max": [
+          4.392,
+          9.535,
+          5.8
+        ]
+      },
+      "entrance": [
+        -1.875,
+        1.3,
+        5.1
+      ],
+      "keeper": [-2.075, 0, 5.65],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          1.8
+        ],
+        "size": [
+          7.2,
+          5.8,
+          6.2
+        ]
+      },
+      "lamps": [
+        [
+          -0.875,
+          2.6,
+          5.2
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.6,
+          3.7
+        ]
+      ],
+      "mesh": "towns/kit/town-house-fieldstone-shakes-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "planks.oiled",
+        "wood",
+        "trim.oak",
+        "roof.honey-shakes",
+        "paint.unpainted",
+        "curtain",
+        "interior",
+        "glass"
+      ]
+    },
+    "shop-ochre-terracotta-2": {
+      "kind": "building",
+      "design": "shop",
+      "set": "ochre-terracotta",
+      "variant": 2,
+      "settlements": [
+        "Port",
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -4.65,
+          -0.0036,
+          -3.45
+        ],
+        "max": [
+          4.22,
+          9.635,
+          4.6855
+        ]
+      },
+      "counter": true,
+      "entrance": [
+        -0.9167,
+        1.3,
+        3.4
+      ],
+      "keeper": [-0.9167, 0, 1.63],
+      "space": {
+        "min": [
+          -3.23,
+          0.305,
+          -0.57
+        ],
+        "max": [
+          1.3967,
+          2.88,
+          2.03
+        ]
+      },
+      "clear": [
+        {
+          "min": [
+            -1.4167,
+            0,
+            1.18
+          ],
+          "max": [
+            -0.4167,
+            2,
+            2.08
+          ]
+        }
+      ],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          -0.0
+        ],
+        "size": [
+          7.4,
+          5.8,
+          6.1
+        ]
+      },
+      "lamps": [
+        [
+          1.18333,
+          2.65,
+          3.35
+        ],
+        [
+          -0.91667,
+          2.65,
+          1.03
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.7,
+          1.85
+        ]
+      ],
+      "mesh": "towns/kit/shop-ochre-terracotta-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.yellow-ochre-limewash",
+        "trim.dark-oak",
+        "roof.terracotta",
+        "wood",
+        "interior",
+        "paint.spanish-brown",
+        "curtain",
+        "glass"
+      ]
+    },
+    "shop-grey-slate-2": {
+      "kind": "building",
+      "design": "shop",
+      "set": "grey-slate",
+      "variant": 2,
+      "settlements": [
+        "Port",
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -4.65,
+          -0.0036,
+          -3.45
+        ],
+        "max": [
+          4.22,
+          9.635,
+          4.6855
+        ]
+      },
+      "counter": true,
+      "entrance": [
+        -0.9167,
+        1.3,
+        3.4
+      ],
+      "keeper": [-0.9167, 0, 1.63],
+      "space": {
+        "min": [
+          -3.23,
+          0.305,
+          -0.57
+        ],
+        "max": [
+          1.3967,
+          2.88,
+          2.03
+        ]
+      },
+      "clear": [
+        {
+          "min": [
+            -1.4167,
+            0,
+            1.18
+          ],
+          "max": [
+            -0.4167,
+            2,
+            2.08
+          ]
+        }
+      ],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          -0.0
+        ],
+        "size": [
+          7.4,
+          5.8,
+          6.1
+        ]
+      },
+      "lamps": [
+        [
+          1.18333,
+          2.65,
+          3.35
+        ],
+        [
+          -0.91667,
+          2.65,
+          1.03
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.7,
+          1.85
+        ]
+      ],
+      "mesh": "towns/kit/shop-grey-slate-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.pale-grey-limewash",
+        "trim.dark-oak",
+        "roof.slate",
+        "wood",
+        "interior",
+        "paint.slate-blue",
+        "curtain",
+        "glass"
+      ]
+    },
+    "shop-limewash-shakes-2": {
+      "kind": "building",
+      "design": "shop",
+      "set": "limewash-shakes",
+      "variant": 2,
+      "settlements": [
+        "Town"
+      ],
+      "bounds": {
+        "min": [
+          -4.65,
+          -0.0036,
+          -3.45
+        ],
+        "max": [
+          4.22,
+          9.635,
+          4.6855
+        ]
+      },
+      "counter": true,
+      "entrance": [
+        -0.9167,
+        1.3,
+        3.4
+      ],
+      "keeper": [-0.9167, 0, 1.63],
+      "space": {
+        "min": [
+          -3.23,
+          0.305,
+          -0.57
+        ],
+        "max": [
+          1.3967,
+          2.88,
+          2.03
+        ]
+      },
+      "clear": [
+        {
+          "min": [
+            -1.4167,
+            0,
+            1.18
+          ],
+          "max": [
+            -0.4167,
+            2,
+            2.08
+          ]
+        }
+      ],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          -0.0
+        ],
+        "size": [
+          7.4,
+          5.8,
+          6.1
+        ]
+      },
+      "lamps": [
+        [
+          1.18333,
+          2.65,
+          3.35
+        ],
+        [
+          -0.91667,
+          2.65,
+          1.03
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.7,
+          1.85
+        ]
+      ],
+      "mesh": "towns/kit/shop-limewash-shakes-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.pale-grey-limewash",
+        "trim.oak",
+        "roof.silver-shakes",
+        "wood",
+        "interior",
+        "paint.slate-blue",
+        "curtain",
+        "glass"
+      ]
+    },
+    "shop-fieldstone-shakes-2": {
+      "kind": "building",
+      "design": "shop",
+      "set": "fieldstone-shakes",
+      "variant": 2,
+      "settlements": [
+        "Town",
+        "Village"
+      ],
+      "bounds": {
+        "min": [
+          -4.65,
+          -0.0036,
+          -3.45
+        ],
+        "max": [
+          4.22,
+          9.635,
+          4.6855
+        ]
+      },
+      "counter": true,
+      "entrance": [
+        -0.9167,
+        1.3,
+        3.4
+      ],
+      "keeper": [-0.9167, 0, 1.63],
+      "space": {
+        "min": [
+          -3.23,
+          0.305,
+          -0.57
+        ],
+        "max": [
+          1.3967,
+          2.88,
+          2.03
+        ]
+      },
+      "clear": [
+        {
+          "min": [
+            -1.4167,
+            0,
+            1.18
+          ],
+          "max": [
+            -0.4167,
+            2,
+            2.08
+          ]
+        }
+      ],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          -0.0
+        ],
+        "size": [
+          7.4,
+          5.8,
+          6.1
+        ]
+      },
+      "lamps": [
+        [
+          1.18333,
+          2.65,
+          3.35
+        ],
+        [
+          -0.91667,
+          2.65,
+          1.03
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.7,
+          1.85
+        ]
+      ],
+      "mesh": "towns/kit/shop-fieldstone-shakes-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "planks.oiled",
+        "trim.oak",
+        "roof.honey-shakes",
+        "wood",
+        "interior",
+        "paint.unpainted",
+        "curtain",
+        "glass"
+      ]
+    },
+    "shop-tarred-thatch-2": {
+      "kind": "building",
+      "design": "shop",
+      "set": "tarred-thatch",
+      "variant": 2,
+      "settlements": [
+        "Village"
+      ],
+      "bounds": {
+        "min": [
+          -4.65,
+          -0.0036,
+          -3.45
+        ],
+        "max": [
+          4.3,
+          9.635,
+          4.6855
+        ]
+      },
+      "counter": true,
+      "entrance": [
+        -0.9167,
+        1.3,
+        3.4
+      ],
+      "keeper": [-0.9167, 0, 1.63],
+      "space": {
+        "min": [
+          -3.23,
+          0.305,
+          -0.57
+        ],
+        "max": [
+          1.3967,
+          2.88,
+          2.03
+        ]
+      },
+      "clear": [
+        {
+          "min": [
+            -1.4167,
+            0,
+            1.18
+          ],
+          "max": [
+            -0.4167,
+            2,
+            2.08
+          ]
+        }
+      ],
+      "selection": {
+        "centre": [
+          0,
+          2.9,
+          -0.0
+        ],
+        "size": [
+          7.4,
+          5.8,
+          6.1
+        ]
+      },
+      "lamps": [
+        [
+          1.18333,
+          2.65,
+          3.35
+        ],
+        [
+          -0.91667,
+          2.65,
+          1.03
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          9.7,
+          1.85
+        ]
+      ],
+      "mesh": "towns/kit/shop-tarred-thatch-2.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "planks.unpainted",
+        "roof.thatch",
+        "wood",
+        "trim.dark-oak",
+        "interior",
+        "paint.unpainted",
+        "curtain",
+        "glass"
       ]
     }
   }

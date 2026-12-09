@@ -107,6 +107,10 @@ internal static class TownPlanner
     /// <summary>The most cells the search tries before giving up on a grid.</summary>
     private const int SearchLimit = 200_000;
 
+    /// <summary>Two slots whose middles stand closer than this (m) are next door (#11488): a town draws them different buildings
+    /// where it can. A block's houses face their streets 15 m from the houses across them and stand 17 m back to back.</summary>
+    internal const float NextDoorMetres = 20;
+
     private const ulong HashBasis = 0xCBF29CE484222325UL, HashPrime = 0x100000001B3UL;
     private const ulong MixGolden = 0x9E3779B97F4A7C15UL, MixFirst = 0xBF58476D1CE4E5B9UL, MixSecond = 0x94D049BB133111EBUL;
 
@@ -178,19 +182,25 @@ internal static class TownPlanner
     /// <summary>
     /// The plan with its arrival column (the market's, else the inn's) and each slot's kit building drawn; then, for a slot that keeps
     /// a service in a building with a room, an interior of that trade drawn from those that fit the room (#11406), the shop's two draws.
-    /// A slot's building is drawn from the fills built for the town's settlement type (#11468), or from all of them where none is.
+    /// A slot's building is drawn from the fills built for the town's settlement type (#11468), or from all of them where none is,
+    /// leaving out any already standing next door (#11488) while another remains.
     /// </summary>
     private static TownPlan? Finish(TownPlan plan, TownContent content, ulong identity, SettlementKind kind)
     {
         int? column = Arriving(plan, content, Market) ?? Arriving(plan, content, "inn");
         if (column is null) return null;
         Dictionary<(int, int, string), string> fills = [], interiors = [];
+        List<(Vector2 At, string Fill)> drawn = [];
         foreach ((int c, int r, PlanCell cell) in plan.All())
             foreach (BlockBuilding building in content.Variants[cell.Variant].Buildings)
             {
                 string[] suited = Suited(building, content, kind);
-                string fill = suited[(int)(Draw(identity, $"fill/{c}/{r}/{building.Slot}") % (ulong)suited.Length)];
+                Vector2 at = new Vector2(c, r) * TownBlock.Metres + building.At;
+                string[] apart = [.. suited.Where(fill => !drawn.Any(other => other.Fill == fill && Vector2.Distance(other.At, at) < NextDoorMetres))];
+                string[] choices = apart.Length > 0 ? apart : suited;
+                string fill = choices[(int)(Draw(identity, $"fill/{c}/{r}/{building.Slot}") % (ulong)choices.Length)];
                 fills[(c, r, building.Slot)] = fill;
+                drawn.Add((at, fill));
                 if (building.Service is not string trade || content.Kit[fill].Space is null) continue;
                 TownInterior[] fitting = [.. content.Interiors.Values.Where(interior => interior.Trade == trade && interior.Fits(content.Kit[fill]))
                     .OrderBy(interior => interior.Key, StringComparer.Ordinal)];

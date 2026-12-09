@@ -15,6 +15,7 @@ import {
   footprintCorners,
   fillDesigns,
   paletteSets,
+  variantCount,
   slotInterior,
   type BlockLayer,
   type TownBlock,
@@ -258,14 +259,16 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
   const [building, setBuilding] = useState<string | null>(null);
   const sets = paletteSets(doc.kit);
   const [set, setSet] = useState<string>('');
+  const variants = variantCount(doc.kit);
+  const [variant, setVariant] = useState(1);
   const hosts = interior ? Object.entries(doc.kit).filter(([, entry]) => fits(interior, entry)).map(([key]) => key) : [];
   const host = building && hosts.includes(building) ? building : hosts[0];
-  const showing = { block, interior, host, set };
+  const showing = { block, interior, host, set, variant };
   const current = useRef(showing);
   current.current = showing;
   const shown = (scene: TownBlockSceneHandle) => {
-    const { block: b, interior: i, host: h, set: s } = current.current;
-    return b ? scene.show(b, s || undefined) : i && h ? scene.showInterior(i, h) : Promise.resolve();
+    const { block: b, interior: i, host: h, set: s, variant: v } = current.current;
+    return b ? scene.show(b, s || undefined, v) : i && h ? scene.showInterior(i, h) : Promise.resolve();
   };
 
   useEffect(() => {
@@ -288,7 +291,7 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
   useEffect(() => {
     setFailure(null);
     if (handle.current) shown(handle.current).catch(err => setFailure(String(err)));
-  }, [block?.key, interior?.key, host, set]);
+  }, [block?.key, interior?.key, host, set, variant]);
 
   useEffect(() => handle.current?.setLayers(layers), [layers]);
 
@@ -312,6 +315,18 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
               {name || 'first fill'}
             </label>
           ))}
+        </div>
+      ) : null}
+      {block && set && variants > 1 ? (
+        <div class="cave-3d-controls">
+          <span class="muted">Variant (#11488):</span>
+          {Array.from({ length: variants }, (_, index) => index + 1).map(n => (
+            <label key={n} class="toggle">
+              <input type="radio" name="building-variant" checked={n === variant} onChange={() => setVariant(n)} />
+              {n}
+            </label>
+          ))}
+          <span class="muted">a design with fewer shows its first</span>
         </div>
       ) : null}
       {interior ? (

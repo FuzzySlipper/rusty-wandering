@@ -68,17 +68,16 @@ def main():
         MATERIALS.clear()
         materials(copy.deepcopy(config["materials"]) | finishes)
         scene_setup(args.samples, (1600, 800))
-        f = generate.finishes_of(palette, set_name)
         x = 0.0
         built = []
-        for key, design_name, chosen, _ in generate.variants(palette, designs):
-            if chosen != set_name or design_name not in wanted_designs:
+        for variant in generate.variants(palette, designs):
+            if variant.set_name != set_name or variant.design_name not in wanted_designs:
                 continue
-            w = designs[design_name]["width"]
-            root, _, _ = generate.generate(key, designs[design_name], f)
+            w = variant.design["width"]
+            root, _, _ = generate.generate(variant.key, variant.design, variant.finishes)
             root.location.x = x + w / 2
             x += w + SPACING
-            built.append(design_name)
+            built.append(variant.key)
         if not built:
             continue
         box("ground", (x / 2, 0, -0.05), (x + 30, 40, 0.1), "ground", None, bevel=0)

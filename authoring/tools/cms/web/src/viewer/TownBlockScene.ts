@@ -15,7 +15,7 @@ const INTERIOR_TARGET = new THREE.Vector3(0, 1.2, 0);
 const FRONT_REACH = 2.7;
 
 export interface TownBlockSceneHandle {
-  show: (block: TownBlock, set?: string) => Promise<void>;
+  show: (block: TownBlock, set?: string, variant?: number) => Promise<void>;
   showInterior: (interior: TownInterior, building: string) => Promise<void>;
   setLayers: (layers: Record<BlockLayer, boolean>) => void;
   dispose: () => void;
@@ -53,7 +53,7 @@ export function mountTownBlocks(container: HTMLElement, kit: Record<string, KitE
   for (const group of Object.values(contents.layers)) scene.add(group);
 
   let framed = '';
-  const show = (block: TownBlock, set?: string) => {
+  const show = (block: TownBlock, set?: string, variant?: number) => {
     const [wide, deep] = block.size ?? [1, 1];
     if (framed !== `${wide}x${deep}`) {
       framed = `${wide}x${deep}`;
@@ -63,7 +63,7 @@ export function mountTownBlocks(container: HTMLElement, kit: Record<string, KitE
       controls.target.copy(centre);
       controls.update();
     }
-    return contents.show(block, set);
+    return contents.show(block, set, variant);
   };
 
   const showInterior = (interior: TownInterior, building: string) => {

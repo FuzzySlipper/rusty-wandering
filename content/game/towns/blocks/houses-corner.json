@@ -35,14 +35,28 @@
    "footprint": [9, 11.5],
    "fill": [
     "town-house-ochre-terracotta",
+    "town-house-ochre-terracotta-2",
     "town-house-grey-slate",
+    "town-house-grey-slate-2",
     "town-house-limewash-shakes",
+    "town-house-limewash-shakes-2",
     "town-house-fieldstone-shakes",
+    "town-house-fieldstone-shakes-2",
     "cottage-ochre-terracotta",
+    "cottage-ochre-terracotta-2",
+    "cottage-ochre-terracotta-3",
     "cottage-grey-slate",
+    "cottage-grey-slate-2",
+    "cottage-grey-slate-3",
     "cottage-limewash-shakes",
+    "cottage-limewash-shakes-2",
+    "cottage-limewash-shakes-3",
     "cottage-fieldstone-shakes",
-    "cottage-tarred-thatch"
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
    ]
   },
   {
@@ -53,14 +67,28 @@
    "footprint": [9, 11.5],
    "fill": [
     "town-house-ochre-terracotta",
+    "town-house-ochre-terracotta-2",
     "town-house-grey-slate",
+    "town-house-grey-slate-2",
     "town-house-limewash-shakes",
+    "town-house-limewash-shakes-2",
     "town-house-fieldstone-shakes",
+    "town-house-fieldstone-shakes-2",
     "cottage-ochre-terracotta",
+    "cottage-ochre-terracotta-2",
+    "cottage-ochre-terracotta-3",
     "cottage-grey-slate",
+    "cottage-grey-slate-2",
+    "cottage-grey-slate-3",
     "cottage-limewash-shakes",
+    "cottage-limewash-shakes-2",
+    "cottage-limewash-shakes-3",
     "cottage-fieldstone-shakes",
-    "cottage-tarred-thatch"
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
    ]
   }
  ],

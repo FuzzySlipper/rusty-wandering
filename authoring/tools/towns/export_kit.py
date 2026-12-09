@@ -185,11 +185,11 @@ def export_piece(output: Path, textures: Textures, name: str, objects, config, p
     return f"towns/kit/{name}.glb", textures.externalize(path)
 
 
-def generated_piece(output, textures, config, key, design_name, set_name, suits, palette, designs):
+def generated_piece(output, textures, config, built, palette):
     """A building from parameters (#11468): its design built in its palette set, every anchor computed by generate.py."""
     finishes = generate.definitions(palette)
     reset(config, finishes)
-    root, anchors, tops = generate.generate(key, designs[design_name], generate.finishes_of(palette, set_name))
+    root, anchors, tops = generate.generate(built.key, built.design, built.finishes)
     bpy.context.view_layer.update()
     sign = next((obj for obj in root.children_recursive if obj.type == "EMPTY" and obj.name.startswith("service.sign.")), None)
     moving = [
@@ -200,19 +200,20 @@ def generated_piece(output, textures, config, key, design_name, set_name, suits,
     architecture = [obj for obj in meshes_of(root) if obj not in moving]
     piece = {
         "kind": "building",
-        "design": design_name,
-        "set": set_name,
-        "settlements": suits,
+        "design": built.design_name,
+        "set": built.set_name,
+        "variant": built.index,
+        "settlements": built.suits,
         "bounds": bounds(architecture),
         **anchors,
         "lamps": lamps_of(root),
         "chimneys": [game_point(Vector(top)) for top in tops],
     }
-    piece["mesh"], piece["materials"] = export_piece(output, textures, key, architecture, config | {"materials": config["materials"] | finishes})
+    piece["mesh"], piece["materials"] = export_piece(output, textures, built.key, architecture, config | {"materials": config["materials"] | finishes})
     if sign:
         pivot = sign.matrix_world @ Vector((0, -0.19, 0.4))
         axis = sign.matrix_world.to_3x3() @ Vector((0, -1, 0))
-        sign_mesh, sign_materials = export_piece(output, textures, key + "-sign", moving, config | {"materials": config["materials"] | finishes}, pivot)
+        sign_mesh, sign_materials = export_piece(output, textures, built.key + "-sign", moving, config | {"materials": config["materials"] | finishes}, pivot)
         piece["sign"] = {"mesh": sign_mesh, "materials": sign_materials, "pivot": game_point(pivot), "axis": game_point(axis)}
     return piece
 
@@ -239,9 +240,9 @@ def main():
     # The buildings come from parameters (#11468): every design in every palette set it suits.
     palette, designs = generate.load()
     pieces = {
-        key: generated_piece(args.output, textures, config, key, design, chosen, suits, palette, designs)
-        for key, design, chosen, suits in generate.variants(palette, designs)
-        if wanted(key)
+        built.key: generated_piece(args.output, textures, config, built, palette)
+        for built in generate.variants(palette, designs)
+        if wanted(built.key)
     }
     pieces |= {key: simple_piece(args.output, textures, config, key, build, "landmark") for key, build in LANDMARKS.items() if wanted(key)}
     pieces |= {key: simple_piece(args.output, textures, config, key, build, "dressing") for key, build in DRESSING.items() if wanted(key)}

@@ -62,6 +62,8 @@ export interface KitEntry {
   /** A building made from parameters (#11468): its design, its palette set and the settlement types it is built for. */
   design?: string;
   set?: string;
+  /** Its variant within the design and set (#11488); 1, the design as written, when absent. */
+  variant?: number;
   settlements?: string[];
 }
 
@@ -163,8 +165,14 @@ export function furnish(interior: TownInterior, building: KitEntry, at: [number,
 }
 
 /** The kit building a slot shows: its fill in the palette set asked for, else its first fill. */
-export function slotFill(building: BlockBuilding, kit: Record<string, KitEntry>, set?: string): string | undefined {
-  return (set && building.fill.find(fill => kit[fill]?.set === set)) || building.fill[0];
+export function slotFill(building: BlockBuilding, kit: Record<string, KitEntry>, set?: string, variant = 1): string | undefined {
+  const inSet = set ? building.fill.filter(fill => kit[fill]?.set === set) : [];
+  return inSet.find(fill => (kit[fill]?.variant ?? 1) === variant) ?? inSet[0] ?? building.fill[0];
+}
+
+/** The most variants any kit building is made in (#11488): the CMS steps a set's buildings through 1 to this. */
+export function variantCount(kit: Record<string, KitEntry>): number {
+  return Math.max(1, ...Object.values(kit).map(entry => entry.variant ?? 1));
 }
 
 /** The palette sets the kit's buildings are made in (#11468), by name. */
@@ -179,14 +187,18 @@ export function fillDesigns(building: BlockBuilding, kit: Record<string, KitEntr
     const entry = kit[fill];
     const design = entry?.design ?? fill;
     if (!designs.has(design)) designs.set(design, []);
-    if (entry?.set) designs.get(design)!.push(entry.set);
+    if (entry?.set && !designs.get(design)!.includes(entry.set)) designs.get(design)!.push(entry.set);
   }
-  return [...designs.entries()].map(([design, sets]) => (sets.length ? `${design} in ${sets.join(', ')}` : design));
+  const variants = (design: string) => Math.max(1, ...building.fill.map(fill => (kit[fill]?.design === design ? (kit[fill]?.variant ?? 1) : 1)));
+  return [...designs.entries()].map(([design, sets]) => {
+    const count = variants(design);
+    return (sets.length ? `${design} in ${sets.join(', ')}` : design) + (count > 1 ? ` (${count} variants each)` : '');
+  });
 }
 
 /** The interior a block's building slot shows in the CMS: the first of its trade, by key, that fits the kit building it shows. */
-export function slotInterior(building: BlockBuilding, doc: Pick<TownBlocksDocument, 'kit' | 'interiors'>, set?: string): TownInterior | undefined {
-  const fill = doc.kit[slotFill(building, doc.kit, set) ?? ''];
+export function slotInterior(building: BlockBuilding, doc: Pick<TownBlocksDocument, 'kit' | 'interiors'>, set?: string, variant?: number): TownInterior | undefined {
+  const fill = doc.kit[slotFill(building, doc.kit, set, variant) ?? ''];
   if (!building.service || !fill?.space) return undefined;
   return [...doc.interiors].sort((a, b) => a.key.localeCompare(b.key)).find(interior => interior.trade === building.service && fits(interior, fill));
 }
