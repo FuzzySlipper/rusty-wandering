@@ -63,7 +63,8 @@ and radii are kilometres. The vocabulary follows the product's continent designs
 - `Chaos`: sources grow to full strength `InlandKm` from open water; chaos spreads about `LandReachKm` over land,
   `SeaReachKm` over the sea and `LakeReachKm` over lakes. `Wards` hold it back along a line (`Points`, or the
   peninsula design's `[x, z]` as `DesignPoints`), `Strength` 1 as strongly as the open sea does.
-- `Blackouts`: bands along a line, `HalfWidthKm` wide, over open water only, fading toward coasts and uneven like weather.
+- `Blackouts`: bands along a line, `HalfWidthKm` wide, over open water only, uneven like weather, and fading toward
+  coasts over `CoastFadeKm` (350; 0 for a band that lies on its own islands).
 - `Sites`: named places at `At`, or at the peninsula design's `[x, z]` as `Design`. `Crossings` join two sites by sea, calling at the
   sites in `Via` in order (a harbour on the way, a cape to coast round).
 - `Climate`: `EquatorC`, `PoleC`, `Bands` (the trade-wind and westerly belts' edges, 30° and 60° on Earth), `Recycle`

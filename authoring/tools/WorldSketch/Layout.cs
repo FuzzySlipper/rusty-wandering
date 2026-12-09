@@ -50,7 +50,7 @@ internal sealed record PeakFeature(string Name, string Kind, double Lat, double 
 
 internal sealed record AreaFeature(string Name, double Lat, double Lon, double RadiusKm, double Lift, double? Height, double Dryness);
 
-internal sealed record BandFeature(string Name, Polyline Line, double HalfWidthKm, double Strength);
+internal sealed record BandFeature(string Name, Polyline Line, double HalfWidthKm, double Strength, double CoastFadeKm = 0);
 
 internal sealed record SiteFeature(string Name, string Kind, double Lat, double Lon, bool InPeninsula = false);
 
@@ -114,7 +114,7 @@ internal sealed class WorldLayout
 
         foreach (DesignBand band in design.Blackouts)
         {
-            layout.Blackouts.Add(new(band.Name, new Polyline(Valued(band.Points, 1)), band.HalfWidthKm, band.Strength));
+            layout.Blackouts.Add(new(band.Name, new Polyline(Valued(band.Points, 1)), band.HalfWidthKm, band.Strength, band.CoastFadeKm));
         }
 
         foreach (DesignWard ward in design.Chaos.Wards)

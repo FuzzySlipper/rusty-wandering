@@ -253,13 +253,19 @@ internal static class Render
     /// <summary>A drawn label's extent, so later labels keep clear of it.</summary>
     private readonly record struct LabelBox(double Left, double Top, double Right, double Bottom)
     {
-        internal bool Overlaps(LabelBox other) => Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
+        internal bool Overlaps(LabelBox other) => Overlap(other) > 0;
+
+        internal double Overlap(LabelBox other) =>
+            Math.Max(0, Math.Min(Right, other.Right) - Math.Max(Left, other.Left)) * Math.Max(0, Math.Min(Bottom, other.Bottom) - Math.Max(Top, other.Top));
     }
 
     private static LabelBox BoxOf(double left, double top, string text, int textScale) =>
         new(left - (2 * textScale), top - (2 * textScale), left + Draw.TextWidth(text.ToUpperInvariant(), textScale) + (2 * textScale), top + (LabelHeight + 2) * textScale);
 
-    /// <summary>A site label's top-left: beside its dot to the right if that is clear, else left, above, below or aslant.</summary>
+    /// <summary>
+    /// A site label's top-left: beside its dot to the right if that is clear, else left, above, below or aslant; where
+    /// none is clear, the one on the picture that overlaps the others least.
+    /// </summary>
     private static (double Left, double Top) PlaceLabel(List<LabelBox> placed, Image image, double x, double y, double line, string text, int textScale)
     {
         double w = Draw.TextWidth(text.ToUpperInvariant(), textScale), h = LabelHeight * textScale, gap = 4 * line;
@@ -268,16 +274,20 @@ internal static class Render
             (x + gap, y - (h / 2)), (x - gap - w, y - (h / 2)), (x - (w / 2), y - gap - h), (x - (w / 2), y + gap),
             (x + gap, y - gap - h), (x + gap, y + gap), (x - gap - w, y - gap - h), (x - gap - w, y + gap),
         ];
+        (double Left, double Top) chosen = spots[0];
+        double least = double.MaxValue;
         foreach ((double left, double top) in spots)
         {
             LabelBox box = BoxOf(left, top, text, textScale);
-            if (box.Left < 0 || box.Top < 0 || box.Right > image.Width || box.Bottom > image.Height || placed.Any(box.Overlaps)) continue;
-            placed.Add(box);
-            return (left, top);
+            if (box.Left < 0 || box.Top < 0 || box.Right > image.Width || box.Bottom > image.Height) continue;
+            double overlap = placed.Sum(other => box.Overlap(other));
+            if (overlap >= least) continue;
+            (chosen, least) = ((left, top), overlap);
+            if (overlap == 0) break;
         }
 
-        placed.Add(BoxOf(spots[0].Item1, spots[0].Item2, text, textScale));
-        return spots[0];
+        placed.Add(BoxOf(chosen.Left, chosen.Top, text, textScale));
+        return chosen;
     }
 
     private static void PeninsulaMarks(Sketch s, MapView view, Image image, double line)

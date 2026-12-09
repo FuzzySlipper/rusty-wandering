@@ -17,7 +17,6 @@ internal sealed class WanderingLayers
     private const int MaxIterations = 1500;
     private const double Overrelaxation = 1.9;
     private const double Converged = 2e-6;
-    private const double BlackoutCoastFadeKm = 350;
     private const double BlackoutNoiseKm = 900;
     private const double WindHelp = 0.35;
     private const int SnapCells = 8;
@@ -93,12 +92,13 @@ internal sealed class WanderingLayers
                     (double km, _) = band.Line.Nearest(lat, grid.Lon(i), kmPerDegree, band.HalfWidthKm);
                     if (km >= band.HalfWidthKm) continue;
                     double x = km / band.HalfWidthKm;
-                    best = Math.Max(best, band.Strength * (1 - (x * x)));
+                    double coast = band.CoastFadeKm > 0 ? Geo.Smoothstep(0, band.CoastFadeKm, OffshoreKm[c]) : 1;
+                    best = Math.Max(best, band.Strength * (1 - (x * x)) * coast);
                 }
 
                 if (best <= 0) continue;
                 double weather = 0.65 + (0.35 * noise.Fbm01(lat, grid.Lon(i), BlackoutNoiseKm, 41.0));
-                Blackout[c] = (float)(best * weather * Geo.Smoothstep(0, BlackoutCoastFadeKm, OffshoreKm[c]));
+                Blackout[c] = (float)(best * weather);
             }
         });
 

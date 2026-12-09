@@ -229,6 +229,9 @@ internal sealed record DesignBand
     public double HalfWidthKm { get; init; } = 600;
 
     public double Strength { get; init; } = 1;
+
+    /// <summary>How far out from any coast the band grows to full strength; 0 for a band that lies on its islands.</summary>
+    public double CoastFadeKm { get; init; } = 350;
 }
 
 /// <summary>A named place, at [latitude, longitude] or at the peninsula design's [x, z].</summary>
