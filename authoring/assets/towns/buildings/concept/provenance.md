@@ -39,3 +39,17 @@ Patch asked for an exploration of named colours to sort through, with the counte
 - **Text-only base:** `colours/base-text.png` is `colours/subject.txt` with the defaults in `colours/swatches.json` and ox-blood red paint. It comes from krea2-style on the GPU lab: asset-pipeline `tools/lora-training/generate.py`, Krea 2 Turbo, with Mark Ferrari's *Living Worlds* "Mirror Lake" (asset-pipeline `training/wandering-livingworlds-r1/refs/MirrorLake.jpg`) as the style reference.
 - **The counter needed an edit:** text alone gave the counter a lean-to roof or no cover; those are in `colours/text-only/`. One qwen-edit (Qwen-Image 2.1, with the Dragon's Dogma 2 vendor counter as its second reference) added the top-hinged counter shutter on two poles. The result is `colours/base.png`.
 - **The tiles:** every `colours/<group>-<name>-1.png` is `base.png` after one more qwen-edit, using its group's instruction in `swatches.json`. Each image keeps its exact graph as `.graph.json`. `colours/sheet-<group>.png` sets a group side by side.
+
+## Mill (`mill/`, #11487)
+
+Three ways a mill's wheel meets water, for Patch to pick on the thread:
+- **A, bank mill** (`spec-a-bank.txt`): an undershot wheel in the river at the quay.
+- **B, village mill** (`spec-b-flume.txt`): an overshot wheel on a flume.
+- **C, hamlet mill** (`spec-c-race.txt`): a breast-shot wheel on a race.
+
+**How they were made:**
+- krea2-style on the GPU lab: asset-pipeline `tools/lora-training/generate.py --model krea2-style --unet krea2_turbo_fp8_scaled.safetensors`, with *Living Worlds* "Mirror Lake" as the style reference.
+- 1216x832, seeds 1 and 2.
+- Each image keeps its graph as `.graph.json`.
+
+`sheet.png` sets the better seed of each side by side: a-bank-2, b-flume-2 and c-race-2.

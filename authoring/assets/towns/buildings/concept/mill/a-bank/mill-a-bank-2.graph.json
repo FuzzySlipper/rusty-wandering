@@ -1,0 +1,188 @@
+{
+ "unet": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "krea2_turbo_fp8_scaled.safetensors",
+   "weight_dtype": "default"
+  }
+ },
+ "clip": {
+  "class_type": "CLIPLoader",
+  "inputs": {
+   "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+   "type": "krea2",
+   "device": "default"
+  }
+ },
+ "vae": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "qwen_image_vae.safetensors"
+  }
+ },
+ "latent": {
+  "class_type": "EmptyLatentImage",
+  "inputs": {
+   "width": 1216,
+   "height": 832,
+   "batch_size": 1
+  }
+ },
+ "ref": {
+  "class_type": "LoadImage",
+  "inputs": {
+   "image": "MirrorLake.jpg"
+  }
+ },
+ "text": {
+  "class_type": "TextEncodeQwenImageEditPlus",
+  "inputs": {
+   "clip": [
+    "clip",
+    0
+   ],
+   "vae": [
+    "vae",
+    0
+   ],
+   "prompt": "In the exact 1990s VGA crisp pixel-stipple painterly illustration style, matte finish, and rich hue-shifted colour craft of the reference image: a grist mill on the bank of a broad river in a mature river-colony town of about 1700 to 1770, modelled on a French colonial water mill of the St Lawrence. A two-and-a-half-storey mill house about 10 m wide and 8 m deep, thick fieldstone walls in pale grey lime-wash with dressed stone corner quoins, a steep roof of dark blue-grey slate with a stone gable chimney. Its long side stands on the river's edge on a stone quay wall, and an undershot water wheel about 4.5 m across, of plain timber spokes and paddle boards, hangs from a heavy timber axle out of that wall, its lower paddles dipping into the river current between two short stone piers. In the front gable, up high, a small loading door with a projecting timber hoist hood and a rope and pulley over it; below at ground level a wide plank cart door and a smaller plank door, both painted slate blue-grey, with a few grain sacks and a hand cart on the trodden earth before them. Small-paned windows with plank shutters. No people anywhere. Real proportions: a storey about 2.7 m, the door about 2 m, plain straight construction, weathered but cared for. Three-quarter view from the front-left at a little above eye height, the whole building and its wheel in the frame, bright sunny afternoon, warm sunlit highlights and cool blue-violet shadows, plain pale sky. Naturalistic serious proportions, no cartoon whimsy, no black ink outlines, no photoreal glossy PBR, no text, no lettering, no watermark, no frame.",
+   "image1": [
+    "ref",
+    0
+   ]
+  }
+ },
+ "method": {
+  "class_type": "FluxKontextMultiReferenceLatentMethod",
+  "inputs": {
+   "conditioning": [
+    "text",
+    0
+   ],
+   "reference_latents_method": "index_timestep_zero"
+  }
+ },
+ "negative": {
+  "class_type": "ConditioningZeroOut",
+  "inputs": {
+   "conditioning": [
+    "method",
+    0
+   ]
+  }
+ },
+ "lora0": {
+  "class_type": "LoraLoaderModelOnly",
+  "inputs": {
+   "model": [
+    "unet",
+    0
+   ],
+   "lora_name": "krea2_style_reference.safetensors",
+   "strength_model": 1.0
+  }
+ },
+ "shift": {
+  "class_type": "ModelSamplingFlux",
+  "inputs": {
+   "model": [
+    "lora0",
+    0
+   ],
+   "max_shift": 1.15,
+   "base_shift": 0.5,
+   "width": 1216,
+   "height": 832
+  }
+ },
+ "sigmas": {
+  "class_type": "BasicScheduler",
+  "inputs": {
+   "model": [
+    "shift",
+    0
+   ],
+   "scheduler": "simple",
+   "steps": 8,
+   "denoise": 1
+  }
+ },
+ "guider": {
+  "class_type": "CFGGuider",
+  "inputs": {
+   "model": [
+    "shift",
+    0
+   ],
+   "positive": [
+    "method",
+    0
+   ],
+   "negative": [
+    "negative",
+    0
+   ],
+   "cfg": 1.0
+  }
+ },
+ "noise": {
+  "class_type": "RandomNoise",
+  "inputs": {
+   "noise_seed": 2
+  }
+ },
+ "sampler": {
+  "class_type": "KSamplerSelect",
+  "inputs": {
+   "sampler_name": "euler"
+  }
+ },
+ "sample": {
+  "class_type": "SamplerCustomAdvanced",
+  "inputs": {
+   "noise": [
+    "noise",
+    0
+   ],
+   "guider": [
+    "guider",
+    0
+   ],
+   "sampler": [
+    "sampler",
+    0
+   ],
+   "sigmas": [
+    "sigmas",
+    0
+   ],
+   "latent_image": [
+    "latent",
+    0
+   ]
+  }
+ },
+ "decode": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "sample",
+    0
+   ],
+   "vae": [
+    "vae",
+    0
+   ]
+  }
+ },
+ "save": {
+  "class_type": "SaveImage",
+  "inputs": {
+   "images": [
+    "decode",
+    0
+   ],
+   "filename_prefix": "lora-training"
+  }
+ }
+}
