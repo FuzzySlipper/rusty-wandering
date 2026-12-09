@@ -19,6 +19,11 @@
 // old country's eastern side's ocean trade, so it took the long way west round the world to the rich isles; learning
 // the belt and building up the peninsula, a harbour on the way down to the rich isles from the north, is changing that.
 // A great isle and a lesser continent lie south of the old country.
+//
+// Patch's third reply (2026-12-09): the long journey west is round the world. The blackout belt reaches far beyond its
+// isles, which stand far apart along the mid-ocean ridge like points on a ley line rather than zones of their own. The
+// mid-ocean isles are a piece broken away from the old country, as the Arctic isles beside Greenland look. The rich isles
+// are a scattered cluster, a little farther east, fanning out into the southern continent.
 {
   "Name": "wandering-globe",
   "Seed": 11,
@@ -63,29 +68,38 @@
         [-47.0, 88.0], [-49.0, 74.0], [-47.0, 60.0], [-44.0, 46.0], [-41.0, 34.0], [-36.0, 24.0], [-30.0, 17.0]
       ]
     },
-    {
-      // The direct crossing's one safe stop, on the mid-ocean ridge.
-      "Name": "The mid-ocean isles",
-      "CoastBandKm": 60,
-      "Label": false,
-      "Points": [ [41.5, -45.5], [42.5, -40.5], [40.0, -37.5], [37.5, -40.5], [38.5, -45.0] ]
-    },
+    // The mid-ocean isles: the direct crossing's one safe stop, a piece broken away from the old country's east coast
+    // (its inner coast follows the old country's across the strait), on the belt's western edge.
+    { "Name": "The mid-ocean isles", "CoastBandKm": 60, "Label": false, "Points": [ [53.2, -44.4], [50.9, -46.8], [48.6, -50.7], [46.8, -54.3], [45.8, -57.7], [46.3, -59.8], [47.4, -59.6], [49.2, -57.0], [51.1, -53.8], [53.3, -50.0], [54.5, -46.7], [54.4, -44.3] ] },
+    { "Name": "The mid-ocean isles (south-west)", "CoastBandKm": 40, "Label": false, "Points": [ [46.0, -62.9], [45.2, -64.1], [44.7, -63.9], [44.2, -62.9], [44.3, -61.9], [45.3, -60.4], [46.1, -60.4], [46.4, -61.1] ] },
+    { "Name": "The mid-ocean isles (south-east)", "CoastBandKm": 40, "Label": false, "Points": [ [47.9, -46.6], [48.6, -45.5], [49.2, -45.5], [49.7, -45.6], [49.3, -46.8], [48.7, -47.3], [48.0, -47.5] ] },
     { "Name": "The great isle", "Points": [ [31.0, -133.0], [30.0, -128.0], [26.0, -126.0], [21.0, -127.5], [17.5, -131.0], [18.0, -136.0], [21.5, -140.0], [26.0, -141.0], [29.5, -138.0] ] },
     { "Name": "The lesser continent", "Points": [ [18.0, -106.0], [17.0, -100.0], [14.0, -95.0], [8.5, -93.0], [2.5, -94.0], [-2.0, -97.0], [-3.5, -102.0], [-2.0, -108.0], [2.0, -112.5], [7.5, -114.0], [13.0, -112.5], [16.5, -109.0] ] },
-    // The belt isles: a loose chain south of the mid-ocean isles, the blackout belt centred on it.
-    { "Name": "The belt isles (1)", "CoastBandKm": 40, "Label": false, "Points": [ [35.7, -40.7], [36.1, -41.5], [36.3, -42.4], [35.5, -42.8], [34.7, -42.7], [34.6, -41.7], [34.9, -40.9] ] },
-    { "Name": "The belt isles (2)", "CoastBandKm": 40, "Label": false, "Points": [ [30.5, -37.0], [30.3, -38.1], [29.7, -38.9], [28.9, -38.4], [28.1, -37.6], [28.8, -36.7], [29.6, -36.3] ] },
-    { "Name": "The belt isles", "CoastBandKm": 40, "Points": [ [23.6, -33.3], [24.1, -33.9], [23.6, -34.6], [23.1, -35.0], [22.4, -34.6], [22.6, -33.7], [23.0, -33.0] ] },
-    { "Name": "The belt isles (4)", "CoastBandKm": 40, "Label": false, "Points": [ [17.9, -30.4], [17.0, -30.9], [16.0, -31.0], [15.7, -29.8], [15.9, -28.6], [17.0, -28.6], [17.9, -29.2] ] },
-    { "Name": "The belt isles (5)", "CoastBandKm": 40, "Label": false, "Points": [ [10.8, -25.0], [11.1, -25.8], [10.5, -26.3], [9.9, -26.4], [9.6, -25.8], [9.5, -25.0], [10.2, -24.7] ] },
-    // The rich isles: the richest part of the world, on the equator south of the peninsula, chaining into the southern continent.
-    { "Name": "The rich isles", "CoastBandKm": 60, "Label": false, "Points": [ [2.8, -3.5], [3.8, 0.5], [3.4, 4.8], [1.6, 8.0], [-0.6, 7.2], [-1.5, 3.6], [-1.0, 0.0], [0.4, -3.0] ] },
-    { "Name": "The rich isles (north)", "CoastBandKm": 40, "Label": false, "Points": [ [6.6, 11.2], [7.2, 9.8], [7.4, 8.1], [6.1, 7.6], [4.6, 7.9], [4.7, 9.7], [5.2, 11.2] ] },
-    { "Name": "The rich isles (west)", "CoastBandKm": 40, "Label": false, "Points": [ [-1.6, -4.7], [-1.6, -6.3], [-2.9, -6.4], [-3.9, -6.0], [-4.3, -4.4], [-3.3, -3.6], [-2.1, -3.4] ] },
-    { "Name": "The rich isles (east)", "CoastBandKm": 40, "Label": false, "Points": [ [-1.3, 13.7], [-1.2, 12.0], [-1.6, 10.1], [-3.2, 10.3], [-4.6, 11.4], [-3.9, 13.2], [-2.8, 14.4] ] },
-    { "Name": "The chain to the southern continent (1)", "CoastBandKm": 40, "Label": false, "Points": [ [-7.1, 16.4], [-6.1, 15.6], [-6.4, 14.2], [-7.1, 13.2], [-8.0, 13.8], [-8.8, 14.8], [-8.2, 16.0] ] },
-    { "Name": "The chain to the southern continent (2)", "CoastBandKm": 40, "Label": false, "Points": [ [-9.8, 18.5], [-9.9, 17.2], [-10.5, 15.8], [-11.7, 16.3], [-12.6, 17.4], [-11.8, 18.6], [-10.9, 19.3] ] },
-    { "Name": "The chain to the southern continent (3)", "CoastBandKm": 40, "Label": false, "Points": [ [-14.1, 21.5], [-13.3, 20.7], [-13.9, 19.7], [-14.7, 19.0], [-15.7, 19.5], [-15.6, 20.7], [-15.1, 21.7] ] },
+    // The belt isles: spread far apart along the mid-ocean ridge, like points on a ley line, the blackout belt running
+    // along the whole ridge well beyond them.
+    { "Name": "The belt isles (1)", "CoastBandKm": 40, "Label": false, "Points": [ [56.3, -37.2], [55.8, -36.5], [56.7, -35.2], [57.4, -34.5], [57.8, -35.7], [57.6, -37.1], [56.9, -38.0] ] },
+    { "Name": "The belt isles (2)", "CoastBandKm": 40, "Label": false, "Points": [ [37.4, -43.3], [36.9, -42.3], [37.5, -41.6], [38.3, -41.4], [39.1, -42.1], [39.0, -43.1], [38.2, -43.4] ] },
+    { "Name": "The belt isles", "CoastBandKm": 40, "Points": [ [18.4, -37.0], [19.4, -36.9], [20.2, -37.8], [19.9, -38.3], [19.2, -38.5], [18.3, -38.0], [17.9, -37.4] ] },
+    { "Name": "The belt isles (4)", "CoastBandKm": 40, "Label": false, "Points": [ [0.5, -32.4], [-0.2, -32.5], [-0.9, -31.6], [-0.7, -31.1], [-0.2, -30.7], [0.7, -31.2], [0.9, -32.0] ] },
+    { "Name": "The belt isles (5)", "CoastBandKm": 40, "Label": false, "Points": [ [-19.8, -26.3], [-19.2, -26.2], [-18.6, -26.5], [-18.3, -27.3], [-18.5, -28.4], [-19.3, -28.1], [-19.8, -27.4] ] },
+    // The rich isles: the richest part of the world, a scattered cluster on the equator south and a little east of the
+    // peninsula, fanning out south-east into the southern continent.
+    { "Name": "The rich isles", "CoastBandKm": 60, "Label": false, "Points": [ [4.4, 1.5], [5.3, 5.3], [4.4, 9.2], [2.5, 12.1], [1.2, 12.6], [1.0, 11.4], [2.0, 8.5], [2.5, 5.2], [2.4, 1.8], [3.3, 0.8] ] },
+    { "Name": "The rich isles (south)", "CoastBandKm": 60, "Label": false, "Points": [ [0.2, 15.9], [-0.6, 14.6], [-1.8, 13.0], [-2.9, 13.1], [-3.4, 14.0], [-4.2, 15.0], [-3.9, 16.5], [-2.5, 17.5], [-1.3, 18.6], [0.2, 17.5] ] },
+    { "Name": "The rich isles (south-west)", "CoastBandKm": 40, "Label": false, "Points": [ [-1.3, 5.8], [-0.3, 5.9], [0.3, 5.6], [0.8, 4.0], [0.4, 2.8], [-0.7, 2.8], [-1.8, 4.1], [-1.9, 5.5] ] },
+    { "Name": "The rich isles (north-east)", "CoastBandKm": 40, "Label": false, "Points": [ [6.5, 15.0], [6.8, 14.7], [7.2, 13.8], [6.9, 12.9], [6.2, 12.2], [5.6, 12.4], [5.2, 12.8], [5.5, 14.1] ] },
+    { "Name": "The rich isles (north)", "CoastBandKm": 40, "Label": false, "Points": [ [6.5, 6.9], [6.7, 7.5], [7.0, 7.7], [7.4, 7.4], [7.6, 6.8], [7.2, 6.3], [6.6, 6.3] ] },
+    { "Name": "The rich isles (middle)", "CoastBandKm": 40, "Label": false, "Points": [ [-4.1, 8.4], [-4.6, 8.4], [-4.7, 9.4], [-4.2, 10.3], [-3.8, 10.6], [-3.1, 10.4], [-2.7, 9.8], [-3.1, 9.0] ] },
+    { "Name": "The rich isles (4)", "CoastBandKm": 40, "Label": false, "Points": [ [4.3, 17.5], [4.2, 18.1], [4.4, 18.5], [4.7, 18.4], [5.2, 17.8], [5.0, 17.1], [4.6, 17.1] ] },
+    { "Name": "The rich isles (5)", "CoastBandKm": 40, "Label": false, "Points": [ [0.5, 19.6], [1.0, 19.9], [1.8, 19.9], [2.1, 19.6], [1.8, 19.0], [1.0, 18.8], [0.4, 19.1] ] },
+    { "Name": "The rich isles (6)", "CoastBandKm": 40, "Label": false, "Points": [ [-5.2, 13.8], [-5.1, 13.2], [-5.4, 12.6], [-5.8, 12.5], [-6.1, 13.1], [-6.0, 13.5], [-5.6, 13.8] ] },
+    { "Name": "The rich isles (7)", "CoastBandKm": 40, "Label": false, "Points": [ [-0.5, 21.3], [-0.9, 21.6], [-1.1, 22.1], [-0.8, 22.5], [-0.5, 22.5], [-0.0, 22.2], [-0.1, 21.6] ] },
+    { "Name": "The rich isles (8)", "CoastBandKm": 40, "Label": false, "Points": [ [2.1, -0.2], [2.0, 0.2], [2.2, 0.5], [2.7, 0.8], [2.9, 0.5], [2.6, -0.1], [2.5, -0.2] ] },
+    { "Name": "The rich isles (9)", "CoastBandKm": 40, "Label": false, "Points": [ [-6.0, 20.3], [-5.8, 19.6], [-6.0, 19.0], [-6.7, 18.5], [-7.4, 18.5], [-7.5, 19.0], [-7.2, 19.9], [-6.4, 20.3] ] },
+    { "Name": "The rich isles (10)", "CoastBandKm": 40, "Label": false, "Points": [ [-8.3, 24.4], [-7.8, 23.7], [-7.9, 23.1], [-8.3, 22.6], [-8.9, 22.9], [-9.0, 23.8], [-8.9, 24.3] ] },
+    { "Name": "The rich isles (11)", "CoastBandKm": 40, "Label": false, "Points": [ [-10.8, 18.5], [-10.5, 18.9], [-9.6, 19.3], [-9.4, 19.1], [-9.4, 18.4], [-10.0, 18.0], [-10.5, 17.9] ] },
+    { "Name": "The rich isles (12)", "CoastBandKm": 40, "Label": false, "Points": [ [-11.9, 24.5], [-12.2, 25.2], [-12.0, 25.8], [-11.5, 26.2], [-11.1, 26.3], [-10.8, 25.8], [-10.8, 24.9], [-11.4, 24.6] ] },
+    { "Name": "The rich isles (13)", "CoastBandKm": 40, "Label": false, "Points": [ [-13.0, 21.2], [-13.5, 21.4], [-13.8, 21.9], [-13.7, 22.3], [-13.1, 22.3], [-12.8, 22.1], [-12.6, 21.5] ] },
     {
       // Its vertices run once round the globe, so it closes through the south pole.
       "Name": "The southern ice",
@@ -112,9 +126,10 @@
     { "Name": "The south-east range", "HalfWidthKm": 200, "Points": [ [-34, 128, 3000], [-41, 120, 3500], [-45, 106, 3000] ] },
     { "Name": "The great isle's hills", "HalfWidthKm": 140, "Ruggedness": 0.4, "Points": [ [28.5, -136, 1800], [21.5, -133, 2200] ] },
     { "Name": "The lesser continent's spine", "HalfWidthKm": 180, "Points": [ [14, -108, 2500], [6, -104, 3000], [-1, -100, 2200] ] },
-    { "Name": "The rich isles' volcanic arc", "HalfWidthKm": 110, "Ruggedness": 0.6, "Points": [ [5.6, 9, 2200], [1.6, 2, 3000], [-2.4, 11.8, 2600], [-7, 14.2, 2000], [-10.6, 16.8, 2200], [-14, 19.4, 1800] ] },
-    // Under the sea a belt only raises the floor: a ridge down the middle of the western ocean, the isles on it.
-    { "Name": "The mid-ocean ridge", "HalfWidthKm": 300, "Ruggedness": 0.8, "Points": [ [66, -36, 2600], [52, -40, 2600], [38, -43, 2600], [20, -38, 2600], [-5, -30, 2600], [-30, -25, 2600], [-50, -25, 2600] ] }
+    { "Name": "The rich isles' mountains", "HalfWidthKm": 110, "Ruggedness": 0.6, "Points": [ [3.6, 2.0, 2200], [4.1, 5.4, 3000], [3.2, 8.8, 2600], [1.8, 11.4, 1800] ] },
+    { "Name": "The rich isles' southern peaks", "HalfWidthKm": 130, "Ruggedness": 0.6, "Points": [ [-1.0, 14.6, 2400], [-2.6, 16.4, 3200] ] },
+    // Under the sea a belt only raises the floor: a ridge down the middle of the western ocean, the belt isles on it.
+    { "Name": "The mid-ocean ridge", "HalfWidthKm": 300, "Ruggedness": 0.8, "Points": [ [66, -34, 2600], [52, -37.5, 2600], [38, -42.5, 2600], [20, -38, 2600], [-5, -30, 2600], [-30, -25, 2600], [-50, -25, 2600] ] }
   ],
   "Peaks": [
     { "Name": "The tower of the far interior", "Kind": "AncientTower", "At": [52, 72], "Height": 6500, "RadiusKm": 220, "Flank": 1.6 },
@@ -142,17 +157,17 @@
     ]
   },
   "Blackouts": [
-    // Centred on the belt isles, from just south of the mid-ocean isles toward the equator, fencing the rich isles off from
-    // the old country. It lies on its isles rather than fading toward their coasts.
-    { "Name": "The blackout belt", "Points": [ [35.4, -41.8], [29.4, -37.6], [23.2, -34], [16.8, -29.8], [10.2, -25.6] ], "HalfWidthKm": 600, "Strength": 1, "CoastFadeKm": 0 }
+    // Along the mid-ocean ridge from the far north to the far south, reaching well past the belt isles at either end and
+    // cutting every eastward way out of the old country. It lies on its isles rather than fading toward their coasts.
+    { "Name": "The blackout belt", "Points": [ [65, -34.3], [52, -37.5], [38, -42.5], [20, -38], [-5, -30], [-30, -25], [-45, -25] ], "HalfWidthKm": 550, "Strength": 1, "CoastFadeKm": 0 }
   ],
   "Sites": [
     { "Name": "The old country's port", "Kind": "Port", "At": [44.6, -79.5] },
     { "Name": "The old country's northern cape", "Kind": "Port", "At": [63.3, -45.0] },
     { "Name": "The old country's western port", "Kind": "Port", "At": [45.5, -137.5] },
     { "Name": "The southern continent's eastern cape", "Kind": "Cape", "At": [-32.0, 134.2] },
-    { "Name": "The rich isles", "Kind": "Port", "At": [3.3, 1.0] },
-    { "Name": "The mid-ocean isles", "Kind": "Port", "At": [39.6, -40.0] },
+    { "Name": "The rich isles", "Kind": "Port", "At": [4.7, 4.8] },
+    { "Name": "The mid-ocean isles", "Kind": "Port", "At": [50.6, -50.6] },
     { "Name": "The bad continent's north-west cape", "Kind": "Cape", "At": [56.5, -30.5] },
     // The start's sea port, at the great river's mouth on the peninsula's calm west coast (design [x, z]).
     { "Name": "The port", "Kind": "Port", "Design": [-0.82, 0.24] },
@@ -161,8 +176,8 @@
   "Crossings": [
     { "Name": "The direct crossing", "From": "The old country's port", "Via": [ "The mid-ocean isles" ], "To": "The port", "KmPerDay": 160 },
     { "Name": "The northern crossing", "From": "The old country's northern cape", "Via": [ "The bad continent's north-west cape" ], "To": "The port", "KmPerDay": 160 },
-    // The trade to the rich isles: the straight run past the belt's end, the new way by the peninsula, and the long way
-    // west round the world.
+    // The trade to the rich isles: the straight run through the belt, the new way by the peninsula, and the long way west
+    // round the world, the only one that never meets the belt.
     { "Name": "The straight run", "From": "The old country's port", "To": "The rich isles", "KmPerDay": 160 },
     { "Name": "The route by the peninsula", "From": "The old country's port", "Via": [ "The mid-ocean isles", "The port" ], "To": "The rich isles", "KmPerDay": 160 },
     { "Name": "The western route", "From": "The old country's western port", "Via": [ "The southern continent's eastern cape" ], "To": "The rich isles", "KmPerDay": 160 }

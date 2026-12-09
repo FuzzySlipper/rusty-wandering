@@ -48,7 +48,7 @@ and radii are kilometres. The vocabulary follows the product's continent designs
 
 - `Land`: outlines (`Points`) whose coasts noise moves within `CoastBandKm` (default the world's). `Chaos` makes an
   outline's interior a source of the bad country's chaos. An outline whose points run once round the globe is a polar
-  cap. `"Label": false` leaves its name off the map.
+  cap. `"Label": false` leaves its name off the map; land narrower than its name is named beside it.
 - `Fixed`: forced land (`"Land": true`) or sea.
 - `Belts`: range belts, `[lat, lon, crest]` points, with `HalfWidthKm`, `Sharpness` and `Ruggedness`; belts blend where
   they meet. Under the sea a belt only raises the floor.

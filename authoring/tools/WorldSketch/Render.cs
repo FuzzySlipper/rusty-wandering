@@ -237,7 +237,7 @@ internal static class Render
             Path(image, view, route.Cells.Select(c => (grid.Lat(c / grid.Width), grid.Lon(c % grid.Width))), RouteColour, line * 1.4, 5 * line);
         }
 
-        List<LabelBox> placed = Labels(s, view, image, textScale);
+        List<LabelBox> placed = Labels(s, view, image, line, textScale);
         foreach (SiteFeature site in s.Layout.Sites.Where(site => !view.Wraps || !site.InPeninsula))
         {
             double x = view.X(site.Lon), y = view.Y(site.Lat);
@@ -264,11 +264,12 @@ internal static class Render
 
     /// <summary>
     /// A site label's top-left: beside its dot to the right if that is clear, else left, above, below or aslant; where
-    /// none is clear, the one on the picture that overlaps the others least.
+    /// none is clear, the one on the picture that overlaps the others least. `clear` keeps it at least that far from the
+    /// point, past the edge of what it names.
     /// </summary>
-    private static (double Left, double Top) PlaceLabel(List<LabelBox> placed, Image image, double x, double y, double line, string text, int textScale)
+    private static (double Left, double Top) PlaceLabel(List<LabelBox> placed, Image image, double x, double y, double line, string text, int textScale, double clear = 0)
     {
-        double w = Draw.TextWidth(text.ToUpperInvariant(), textScale), h = LabelHeight * textScale, gap = 4 * line;
+        double w = Draw.TextWidth(text.ToUpperInvariant(), textScale), h = LabelHeight * textScale, gap = Math.Max(4 * line, clear);
         (double, double)[] spots =
         [
             (x + gap, y - (h / 2)), (x - gap - w, y - (h / 2)), (x - (w / 2), y - gap - h), (x - (w / 2), y + gap),
@@ -300,7 +301,7 @@ internal static class Render
         if (s.Layout.Frontier.Count > 1) Path(image, view, s.Layout.Frontier, PeninsulaColour, line, 3 * line);
     }
 
-    private static List<LabelBox> Labels(Sketch s, MapView view, Image image, int textScale)
+    private static List<LabelBox> Labels(Sketch s, MapView view, Image image, double line, int textScale)
     {
         List<LabelBox> placed = [];
         Grid grid = s.Grid;
@@ -310,9 +311,13 @@ internal static class Render
             if (!land.Label) continue;
             int best = -1;
             double bestScore = 0;
+            double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
             for (int c = 0; c < grid.Count; c++)
             {
-                if (s.Relief.Owner[c] != k || !s.Relief.Land[c] || s.Relief.Score[c] <= bestScore) continue;
+                if (s.Relief.Owner[c] != k || !s.Relief.Land[c]) continue;
+                double cx = view.X(grid.Lon(c % grid.Width)), cy = view.Y(grid.Lat(c / grid.Width));
+                (minX, maxX, minY, maxY) = (Math.Min(minX, cx), Math.Max(maxX, cx), Math.Min(minY, cy), Math.Max(maxY, cy));
+                if (s.Relief.Score[c] <= bestScore) continue;
                 bestScore = s.Relief.Score[c];
                 best = c;
             }
@@ -320,8 +325,18 @@ internal static class Render
             if (best < 0) continue;
             double x = view.X(grid.Lon(best % grid.Width)), y = view.Y(grid.Lat(best / grid.Width));
             if (x < 0 || y < 0 || x >= view.Width || y >= view.Height) continue;
-            Draw.Text(image, x, y, land.Name, White, textScale, centre: true);
-            placed.Add(BoxOf(x - (Draw.TextWidth(land.Name.ToUpperInvariant(), textScale) / 2.0), y, land.Name, textScale));
+            double width = Draw.TextWidth(land.Name.ToUpperInvariant(), textScale);
+            double across = Math.Max(maxX - minX, maxY - minY);
+            if (across >= width)
+            {
+                Draw.Text(image, x, y, land.Name, White, textScale, centre: true);
+                placed.Add(BoxOf(x - (width / 2.0), y, land.Name, textScale));
+                continue;
+            }
+
+            // Land narrower than its name (an isle) is named beside itself, as a site is, rather than hidden under it.
+            (double left, double top) = PlaceLabel(placed, image, (minX + maxX) / 2, (minY + maxY) / 2, line, land.Name, textScale, (across / 2) + line);
+            Draw.Text(image, left, top, land.Name, White, textScale);
         }
 
         // On the world map only: up close, the red box marks the peninsula.
