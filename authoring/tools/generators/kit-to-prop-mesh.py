@@ -6,7 +6,12 @@ vegetation copies, which take only static mesh appearances (#11428: the farmland
 Every primitive becomes one "solid" part with its UVs and white, windless vertex colours; the piece's first texture is the
 prop's "solid" texture. --centre moves the piece's footprint centre (x and z) to the origin, so a copy stands on its point.
 
+With --roles (#11483), each material keeps its own part: its role is the material's name, its texture that material's, and
+its vertex colours the material's base colour (a tint over its texture, or the whole colour of an untextured one), so a piece
+of several materials (a scarecrow's wood, sacking and straw) keeps them all.
+
     python3 authoring/tools/generators/kit-to-prop-mesh.py wattle-fence --folder farm --centre
+    python3 authoring/tools/generators/kit-to-prop-mesh.py scarecrow --folder farm --centre --roles
 """
 
 from __future__ import annotations
@@ -49,10 +54,11 @@ def main():
     parser.add_argument("piece", help="the kit piece's name (its GLB is content/game/towns/kit/<piece>.glb)")
     parser.add_argument("--folder", required=True, help="the models folder to write into (content/game/models/<folder>)")
     parser.add_argument("--centre", action="store_true", help="move the footprint's centre to the origin")
+    parser.add_argument("--roles", action="store_true", help="one role per material, with its texture and its base colour (#11483)")
     args = parser.parse_args()
 
     document, binary = read_glb(KIT / f"{args.piece}.glb")
-    parts, texture = [], None
+    parts, texture, textures = [], None, {}
     for mesh in document["meshes"]:
         for primitive in mesh["primitives"]:
             attributes = primitive["attributes"]
@@ -61,13 +67,23 @@ def main():
             uvs = accessor(document, binary, attributes["TEXCOORD_0"]) if "TEXCOORD_0" in attributes else None
             indices = [i[0] for i in accessor(document, binary, primitive["indices"])]
             material = document["materials"][primitive.get("material", 0)]
-            base = material.get("pbrMetallicRoughness", {}).get("baseColorTexture")
-            if base is not None and texture is None:
+            pbr = material.get("pbrMetallicRoughness", {})
+            base = pbr.get("baseColorTexture")
+            path = None
+            if base is not None:
                 image = document["images"][document["textures"][base["index"]]["source"]]
-                texture = (KIT / image["uri"]).relative_to(GAME).as_posix()
-            parts.append((positions, normals, uvs, indices))
+                path = (KIT / image["uri"]).relative_to(GAME).as_posix()
+                texture = texture or path
+            if args.roles:
+                role = material["name"]
+                if path is not None:
+                    textures[role] = path
+                colour = [round(c, 4) for c in pbr.get("baseColorFactor", [1, 1, 1, 1])[:3]]
+            else:
+                role, colour = "solid", [1.0, 1.0, 1.0]
+            parts.append((positions, normals, uvs, indices, role, colour))
 
-    every = [p for positions, _, _, _ in parts for p in positions]
+    every = [p for positions, *_ in parts for p in positions]
     low = [min(p[k] for p in every) for k in range(3)]
     high = [max(p[k] for p in every) for k in range(3)]
     shift = [(low[0] + high[0]) / 2, 0, (low[2] + high[2]) / 2] if args.centre else [0, 0, 0]
@@ -76,10 +92,10 @@ def main():
         return [round(v, digits) for row in rows for v in row]
 
     out_parts = []
-    for positions, normals, uvs, indices in parts:
+    for positions, normals, uvs, indices, role, colour in parts:
         moved = [[p[k] - shift[k] for k in range(3)] for p in positions]
-        part = {"role": "solid", "positions": flat(moved), "normals": flat(normals),
-                "colors": [1.0, 1.0, 1.0, 0.0] * len(positions), "indices": indices}
+        part = {"role": role, "positions": flat(moved), "normals": flat(normals),
+                "colors": [*colour, 0.0] * len(positions), "indices": indices}
         if uvs is not None:
             part["uvs"] = flat(uvs)
         out_parts.append(part)
@@ -90,7 +106,10 @@ def main():
         "bounds": {"min": [round(low[k] - shift[k], 4) for k in range(3)], "max": [round(high[k] - shift[k], 4) for k in range(3)]},
         "parts": out_parts,
     }
-    if texture is not None:
+    if args.roles:
+        if textures:
+            prop["textures"] = textures
+    elif texture is not None:
         prop["textures"] = {"solid": texture}
     folder = GAME / "models" / args.folder
     folder.mkdir(parents=True, exist_ok=True)

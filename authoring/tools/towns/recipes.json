@@ -167,6 +167,29 @@
       "color": "#ec8a3c",
       "roughness": 0.8,
       "emission": 2.2
+    },
+    "hay": {
+      "color": "#c9ae72",
+      "roughness": 0.98,
+      "texture": "content/game/towns/kit/textures/thatch.png",
+      "tint": "#f2d996",
+      "tile_metres": 1.6
+    },
+    "drystone": {
+      "color": "#9a9991",
+      "roughness": 0.92,
+      "texture": "content/game/towns/kit/textures/fieldstone.png",
+      "tint": "#e2e2dc",
+      "tile_metres": 4.5,
+      "uv": "world"
+    },
+    "drystone-dark": {
+      "color": "#74736c",
+      "roughness": 0.92,
+      "texture": "content/game/towns/kit/textures/fieldstone.png",
+      "tint": "#acaca6",
+      "tile_metres": 4.5,
+      "uv": "world"
     }
   },
   "buildings": {

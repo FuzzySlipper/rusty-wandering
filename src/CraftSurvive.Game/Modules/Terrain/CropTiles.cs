@@ -71,8 +71,8 @@ internal sealed class CropTiles : IDisposable
         streamer = new VegetationStreamer(engine, crops,
             new CropSampler(new CropPlanting(recipe, fields, ground), ground), Commit, CommitsPerUpdate);
 
-        // The boundaries: each kind's meshes, one layer each, keyed in order.
-        bounds = engine.Vegetation.Create(new VegetationFieldCreateRequest(session, BoundTileMetres, BoundTileCells, VegetationFocus.At(focus.X, centre.Y, focus.Z)));
+        // The boundaries: each kind's meshes, one layer each, keyed in order; then the fields' own pieces (#11483).
+        bounds = engine.Vegetation.Create(new VegetationFieldCreateRequest(session, CropBounds.TileMetres, CropBounds.TileCells, VegetationFocus.At(focus.X, centre.Y, focus.Z)));
         Dictionary<FieldBoundary, uint[]> boundKeys = [];
         uint next = BoundBase;
         foreach ((FieldBoundary kind, string[] names) in BoundaryMeshes)
@@ -81,23 +81,11 @@ internal sealed class CropTiles : IDisposable
             foreach (string name in names)
             {
                 FloraSpecies? species = recipe.Forest.Catalog.Species.FirstOrDefault(s => s.Name == name);
-                IEnumerable<string> paths = species is null ? [ModelsFolder + FarmFolder + "/" + name + PropMesh.Suffix]
+                IEnumerable<string> paths = species is null ? [FarmMesh(name)]
                     : species.Variants.Take(BoundVariants).Select(variant => ModelsFolder + species.Folder + "/" + variant + PropMesh.Suffix);
                 foreach (string path in paths)
                 {
-                    MeshResource mesh = engine.Graphics.CreateMeshResource(PropMesh.Read(content, path, (role, texture) => texture is null ? plain : textured.For(role, texture)));
-                    meshes.Add(mesh);
-                    Appearance look = engine.Graphics.CreateMeshAppearance(mesh);
-                    boundLooks.Add(look);
-                    engine.Vegetation.SetLayer(new VegetationLayerRequest(bounds, next, look, default, 0, BoundReach) with
-                    {
-                        Grounds = ulong.MaxValue,
-                        Fade = BoundReach * FadeShare,
-                        MaximumInstances = MaximumPerLayer,
-                        CastsShadows = true,
-                    });
-                    engine.Vegetation.SetLayerDetail(new VegetationLayerDetailRequest(bounds, next, ReadOnlyMemory<VegetationLod>.Empty, 0,
-                        new[] { new VegetationThinningPoint(BoundThinFrom, 1), new VegetationThinningPoint(BoundReach, BoundThinShare) }, ThinMaxScale));
+                    SetBoundLayer(next, BoundLook(content, path));
                     keys.Add(next++);
                 }
             }
@@ -105,31 +93,74 @@ internal sealed class CropTiles : IDisposable
             boundKeys[kind] = [.. keys];
         }
 
+        FieldPieceKeys pieces = new(next, next + 1, next + 2);
+        SetBoundLayer(pieces.Gate, BoundLook(content, FarmMesh(GateMesh)));
+        rickLook = BoundLook(content, FarmMesh(RickMesh));
+        rickKey = pieces.Rick;
+        ShowRicks();
+        SetBoundLayer(pieces.Scarecrow, BoundLook(content, FarmMesh(ScarecrowMesh)));
+
         boundStreamer = new VegetationStreamer(engine, bounds,
-            new BoundSampler(recipe, fields, ground, recipe.Configuration.Seed ^ BoundSeed, boundKeys), Commit, CommitsPerUpdate);
+            new BoundSampler(ground, new CropBounds(recipe, fields, ground, recipe.Configuration.Seed ^ CropBounds.Seed, boundKeys, pieces)), Commit, CommitsPerUpdate);
     }
 
+    private static string FarmMesh(string name) => ModelsFolder + FarmFolder + "/" + name + PropMesh.Suffix;
+
+    private Appearance BoundLook(ProductContent content, string path)
+    {
+        MeshResource mesh = engine.Graphics.CreateMeshResource(PropMesh.Read(content, path, (role, texture) => texture is null ? plain : textured.For(role, texture)));
+        meshes.Add(mesh);
+        Appearance look = engine.Graphics.CreateMeshAppearance(mesh);
+        boundLooks.Add(look);
+        return look;
+    }
+
+    private void SetBoundLayer(uint key, Appearance look)
+    {
+        engine.Vegetation.SetLayer(new VegetationLayerRequest(bounds, key, look, default, 0, BoundReach) with
+        {
+            Grounds = ulong.MaxValue,
+            Fade = BoundReach * FadeShare,
+            MaximumInstances = MaximumPerLayer,
+            CastsShadows = true,
+        });
+        engine.Vegetation.SetLayerDetail(new VegetationLayerDetailRequest(bounds, key, ReadOnlyMemory<VegetationLod>.Empty, 0,
+            new[] { new VegetationThinningPoint(BoundThinFrom, 1), new VegetationThinningPoint(BoundReach, BoundThinShare) }, ThinMaxScale));
+    }
+
+    /// <summary>The hayricks stand while the season keeps them (<see cref="FarmCalendar.Ricks"/>); otherwise their layer goes and its records stay.</summary>
+    private void ShowRicks()
+    {
+        if (bounds is null || rickLook is null) return;
+        if (FarmCalendar.Ricks(season)) SetBoundLayer(rickKey, rickLook);
+        else engine.Vegetation.RemoveLayer(new VegetationLayerRemoval(bounds, rickKey));
+    }
+
+    private Appearance? rickLook;
+    private uint rickKey;
+
     /// <summary>
-    /// What draws each boundary (#11428): a hedgerow of the catalog's hedging shrubs; a dry-stone wall, until the kit has one,
-    /// as a close-set line of field stones; a wattle fence as the town kit's panel (authoring/tools/generators/kit-to-prop-mesh.py).
+    /// What draws each boundary (#11428): a hedgerow of the catalog's hedging shrubs; a dry-stone wall as the town kit's wall runs
+    /// laid end to end (#11483); a wattle fence as the kit's panel. Kit pieces are drawn from their prop meshes
+    /// (authoring/tools/generators/kit-to-prop-mesh.py).
     /// </summary>
     private static readonly (FieldBoundary Kind, string[] Meshes)[] BoundaryMeshes =
     [
         (FieldBoundary.Hedge, ["hazel", "holly", "bush"]),
-        (FieldBoundary.Wall, ["scree-rock"]),
+        (FieldBoundary.Wall, ["dry-stone-wall"]),
         (FieldBoundary.Wattle, ["wattle-fence"]),
     ];
 
+    /// <summary>The fields' own kit pieces (#11483): a gate where a lane breaks a boundary, a hayrick, a scarecrow.</summary>
+    private const string GateMesh = "field-gate", RickMesh = "hayrick", ScarecrowMesh = "scarecrow";
+
     private const string FarmFolder = "farm";
     private const int BoundVariants = 2;
-    private const double BoundTileMetres = 64;
-    private const uint BoundTileCells = 8;
 
     /// <summary>Boundaries are drawn this far, thinned from <see cref="BoundThinFrom"/> to <see cref="BoundThinShare"/> at the reach.</summary>
     internal const float BoundReach = 220;
     private const float BoundThinFrom = 90, BoundThinShare = 0.5f;
     private const uint BoundBase = 0xA00;
-    private const ulong BoundSeed = 0x5EED_F10A_0000_0004UL;
     private readonly List<Appearance> boundLooks = [];
 
     /// <summary>
@@ -142,6 +173,7 @@ internal sealed class CropTiles : IDisposable
         set
         {
             season = value;
+            ShowRicks();
             // A season when every crop is bare hides the field instead: a field left with no layers drops its tiles, and would
             // sample them all again when the crops came back.
             bool allBare = Enum.GetValues<CropKind>().All(crop => Enumerable.Range(0, FarmCalendar.Sowings).All(sowing => FarmCalendar.Phase(crop, value, sowing) == CropPhase.Bare));
@@ -193,7 +225,7 @@ internal sealed class CropTiles : IDisposable
         if (changed is var (minX, minZ, maxX, maxZ))
         {
             engine.Vegetation.Invalidate(new VegetationInvalidateRequest(crops, minX - 1, minZ - 1, maxX + 1, maxZ + 1));
-            engine.Vegetation.Invalidate(new VegetationInvalidateRequest(bounds, minX - BoundSpacingMost, minZ - BoundSpacingMost, maxX + BoundSpacingMost, maxZ + BoundSpacingMost));
+            engine.Vegetation.Invalidate(new VegetationInvalidateRequest(bounds, minX - CropBounds.SpacingMost, minZ - CropBounds.SpacingMost, maxX + CropBounds.SpacingMost, maxZ + CropBounds.SpacingMost));
         }
 
         streamer.Update();
@@ -245,102 +277,15 @@ internal sealed class CropTiles : IDisposable
         }
     }
 
-    /// <summary>Each boundary's spacing along a field's edge (m), how far a piece strays across it, and its size range.</summary>
-    private static readonly Dictionary<FieldBoundary, (double Spacing, double Stray, double Smallest, double Largest, float Sink)> BoundShapes = new()
+    /// <summary>One boundary tile on a worker: the tile's heights, then <see cref="CropBounds"/>' pieces on them.</summary>
+    private sealed class BoundSampler(VegetationGround ground, CropBounds bounds) : IVegetationSampler
     {
-        [FieldBoundary.Hedge] = (0.85, 0.3, 0.9, 1.35, 0.1f),
-        [FieldBoundary.Wall] = (0.45, 0.08, 1.5, 2.1, 0.15f),
-        [FieldBoundary.Wattle] = (3.9, 0, 1, 1, 0.05f),
-    };
-
-    /// <summary>The widest a boundary's spacing gets: an edit re-asks the boundary tiles this far about it.</summary>
-    private const long BoundSpacingMost = 4;
-
-    /// <summary>
-    /// One boundary tile on a worker: the enclosed fields the tile touches, and along each field's edges in the frame they were cut in
-    /// its boundary's pieces, kept where they fall inside the tile on the field's headland; a field lane through an edge leaves a gap,
-    /// its gateway. Each field draws its west and north edges, and its east and south ones only where no field lies beyond, so a
-    /// shared edge is drawn once.
-    /// </summary>
-    private sealed class BoundSampler(TerrainRecipe recipe, FarmFields fields, VegetationGround ground, ulong placement,
-        IReadOnlyDictionary<FieldBoundary, uint[]> keys) : IVegetationSampler
-    {
-        private const double BoundProbeMetres = 4, OutsideMetres = 2;
-
         private readonly VegetationTiles.Sampler heights = new(ground);
 
         public void Sample(VegetationTileRequest tile, VegetationTileSamples samples)
         {
             heights.Sample(tile, samples);
-            double size = tile.TileCells * tile.CellSize;
-            Dictionary<ulong, FieldParcel> touched = [];
-            int probes = (int)Math.Ceiling(size / BoundProbeMetres);
-            for (int i = 0; i <= probes; i++)
-            for (int j = 0; j <= probes; j++)
-            {
-                double px = Math.Min(tile.OriginX + (i * BoundProbeMetres), tile.OriginX + size), pz = Math.Min(tile.OriginZ + (j * BoundProbeMetres), tile.OriginZ + size);
-                if (fields.At(px, pz) is (FarmGroundKind.Field or FarmGroundKind.Headland, FieldParcel parcel)) touched.TryAdd(parcel.Id, parcel);
-            }
-
-            foreach (FieldParcel parcel in touched.Values)
-            {
-                if (!fields.Enclosed(parcel) || fields.Farmland.At(parcel.CentreX, parcel.CentreZ).Owner is not Hinterland owner) continue;
-                FieldBoundary kind = fields.BoundaryOf(owner);
-                if (kind == FieldBoundary.None || !keys.TryGetValue(kind, out uint[]? layers) || layers.Length == 0) continue;
-                double maxX = parcel.MinX + parcel.Width, maxZ = parcel.MinZ + parcel.Depth;
-                Edge(tile, size, samples, parcel, kind, layers, 0, parcel.MinX, parcel.MinZ, maxX, parcel.MinZ, 0, -1, always: true);
-                Edge(tile, size, samples, parcel, kind, layers, 1, parcel.MinX, parcel.MinZ, parcel.MinX, maxZ, -1, 0, always: true);
-                Edge(tile, size, samples, parcel, kind, layers, 2, maxX, parcel.MinZ, maxX, maxZ, 1, 0, always: false);
-                Edge(tile, size, samples, parcel, kind, layers, 3, parcel.MinX, maxZ, maxX, maxZ, 0, 1, always: false);
-            }
-        }
-
-        /// <summary>One edge of a field, from one corner to another in the warped frame, its outward normal (nx, nz).</summary>
-        private void Edge(VegetationTileRequest tile, double size, VegetationTileSamples samples, FieldParcel parcel, FieldBoundary kind, uint[] layers,
-            int edge, double ax, double az, double bx, double bz, double nx, double nz, bool always)
-        {
-            (double spacing, double stray, double smallest, double largest, float sink) = BoundShapes[kind];
-            double length = Math.Abs(bx - ax) + Math.Abs(bz - az), dx = (bx - ax) / length, dz = (bz - az) / length;
-            // Cheap reject: the edge's world box (the warp moves a point a few metres at most) misses the tile.
-            const double Slack = 10;
-            if (Math.Max(ax, bx) < tile.OriginX - Slack || Math.Min(ax, bx) > tile.OriginX + size + Slack
-                || Math.Max(az, bz) < tile.OriginZ - Slack || Math.Min(az, bz) > tile.OriginZ + size + Slack) return;
-            ulong edgeHash = TerrainRecipe.CoordinateHash(placement, (long)parcel.Id, ((long)(parcel.Id >> 32) * 4) + edge);
-            int count = (int)Math.Floor(length / spacing);
-            for (int step = 0; step <= count; step++)
-            {
-                ulong hash = TerrainRecipe.CoordinateHash(edgeHash, step, 0);
-                double t = Math.Min(length, (step + 0.5) * spacing);
-                double across = stray * ((2 * CropPlanting.Part(hash, CropPlanting.Draw.Across)) - 1);
-                double wx = ax + (dx * t) + (nx * across), wz = az + (dz * t) + (nz * across);
-                (double x, double z) = fields.Unwarp(wx, wz);
-                if (x < tile.OriginX || z < tile.OriginZ || x >= tile.OriginX + size || z >= tile.OriginZ + size) continue;
-                if (fields.At(x, z).Kind != FarmGroundKind.Headland) continue;
-                if (!always)
-                {
-                    (double ox, double oz) = fields.Unwarp(wx + (nx * OutsideMetres), wz + (nz * OutsideMetres));
-                    if (fields.At(ox, oz).Kind is FarmGroundKind.Field or FarmGroundKind.Headland) continue;
-                }
-
-                long column = (long)Math.Floor(x), line = (long)Math.Floor(z);
-                if (recipe.OnTrail(column, line) || recipe.InTownYard(column, line)) continue;
-                if (ground.At(column, line) is not var (height, top, _, underwater) || underwater || !CropPlanting.Arable(top)) continue;
-                float yaw;
-                if (kind == FieldBoundary.Wattle)
-                {
-                    // The panel's +X along the edge: the Engine turns +X by the yaw about +Y to (cos, -sin).
-                    (double fx, double fz) = fields.Unwarp(wx + dx, wz + dz);
-                    yaw = (float)Math.Atan2(-(fz - z), fx - x);
-                }
-                else
-                {
-                    yaw = (float)(CropPlanting.Part(hash, CropPlanting.Draw.Yaw) * Math.Tau);
-                }
-
-                uint layer = layers[(int)(CropPlanting.Part(hash, CropPlanting.Draw.Variant) * layers.Length)];
-                double scale = smallest + ((largest - smallest) * CropPlanting.Part(hash, CropPlanting.Draw.Scale));
-                samples.Records.Add(new VegetationRecord(layer, new Vector3((float)(x - tile.OriginX), (float)(height - sink), (float)(z - tile.OriginZ)), yaw, (float)scale));
-            }
+            bounds.Place(tile, samples.Records);
         }
     }
 }

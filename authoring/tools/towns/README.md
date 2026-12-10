@@ -20,6 +20,8 @@ the approved town references on [Visual direction](https://wiki.dragonden.stream
   room (shelves, rails, the butcher's block, the inn's hearth and tables); `goods.py` paints the goods
   sheet their shelves and rails show (see Interior blocks below).
 - `garden_pieces.py` lays each block's gardens as kit pieces (see Gardens below).
+- `farm.py` builds the walked farmland's pieces: a dry-stone wall run, a field gate, a hayrick and a scarecrow
+  (see Farm pieces below).
 - `export_kit.py` writes the runtime kit; `export_runtime.py` holds its glTF helpers.
 - `build.py` renders offline previews of a single building or a preview scene, and `preview.py` a row of the generated
   buildings in each palette set. Previews are art studies; they are not product UI and do not establish in-game
@@ -140,6 +142,33 @@ ground cuts a pit under each wheel (`TownGround.Pit`, from the plan's `TownPlann
 `TownGround.PitMetres` under the water and eased back into the bed around it, and the river fills it. The wheel turns through its
 appearance facts, as a hanging sign swings, and neither the wheel nor the pit collides. A village cannot cut a race
 into its ground, so the race mill's race is a walled channel at the stream's edge.
+
+### Barns
+
+A barn (#11483) is a plank building on a low plinth with tall double doors (`door_height`, which defaults to the
+2.2 m house door) under a steep gable and no chimney. It suits villages, hamlets and farmsteads, so its palette sets are
+the fieldstone and tarred-thatch sets that name `Farmstead`. It is built and validated like any other kit building;
+the farmstead blocks place it (#11453).
+
+## Farm pieces
+
+The walked fields (`CropTiles`, #11428) draw their boundaries and their own pieces from `farm.py`'s kit pieces,
+exported with the kit and converted to prop meshes with one role per material:
+
+```sh
+blender -b --factory-startup --python authoring/tools/towns/export_kit.py -- --output content/game/towns \
+  --only dry-stone-wall,field-gate,hayrick,scarecrow
+python3 authoring/tools/generators/kit-to-prop-mesh.py dry-stone-wall --folder farm --centre --roles
+python3 authoring/tools/generators/kit-to-prop-mesh.py field-gate --folder farm --roles
+python3 authoring/tools/generators/kit-to-prop-mesh.py hayrick --folder farm --centre --roles
+python3 authoring/tools/generators/kit-to-prop-mesh.py scarecrow --folder farm --centre --roles
+```
+
+A dry-stone wall is laid as 2.4 m runs end to end along its field's edge. Where a field lane breaks a boundary, a
+gate hangs on a post at the gap's side, swung open into the field; the gate keeps its pivot on the hanging post, so
+it is converted without `--centre`. A hay meadow stands one to three hayricks while the hay is in (late summer and
+autumn, `FarmCalendar.Ricks`), and about one grain field in two a scarecrow. `preview.py --farm` stands the pieces
+before a row of buildings.
 
 ## The rest of a town is product data
 

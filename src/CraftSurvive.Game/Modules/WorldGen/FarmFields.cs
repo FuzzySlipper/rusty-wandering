@@ -54,6 +54,9 @@ internal static class FarmCalendar
     /// <summary>Every species the calendar shows.</summary>
     internal static IEnumerable<string> AllSpecies => Species.SelectMany(names => names).Distinct();
 
+    /// <summary>The hay stands in ricks on its meadow from the late-summer mowing until it is carted off in the winter (#11483).</summary>
+    internal static bool Ricks(FarmSeason season) => season is FarmSeason.LateSummer or FarmSeason.Autumn;
+
     /// <summary>Which sowing a field falls into, drawn from its id.</summary>
     internal static int Sowing(FieldParcel field) => (int)((field.Id >> 29) % Sowings);
 }

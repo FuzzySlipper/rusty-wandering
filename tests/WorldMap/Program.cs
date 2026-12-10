@@ -132,6 +132,7 @@ try
         Check.Section("the trails (#11454)", () => TrailChecks.Continent(continent.Map));
         Check.Section("the farmland (#11428)", () => FarmlandChecks.Continent(continent.Map));
         Check.Section("the walked fields (#11428)", () => FarmlandChecks.Walked(continent.Map));
+        Check.Section("the fields' kit pieces (#11483)", () => FarmlandChecks.Pieces(continent.Map));
         Check.Section("lakes", () => LakeChecks.Run(continent.Map));
         Check.Section("small rivers in the land", () => RiverSeatChecks.Run(continent.Map));
         TerrainRecipe continentRecipe = continent.Map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent.Map);

@@ -44,6 +44,7 @@ from landmarks import beacon, landing_bell
 from fittings import FITTINGS
 import generate
 from scenery import ferry_shelter, garden_patch, harbour_crane, market_canopy, pier, quay_wall, terrace_steps, terrace_wall, wattle_fence
+from farm import dry_stone_wall, field_gate, hayrick, scarecrow
 
 # Shared material images are downscaled once; the fixed town camera never sees
 # a texel of the 1254 px sources at its working distances.
@@ -71,6 +72,11 @@ DRESSING = {
     "garden-roots": lambda: garden_patch((0, 0, 0), "roots", 12),
     "garden-beans": lambda: garden_patch((0, 0, 0), "beans", 13),
     "wattle-fence": lambda: wattle_fence((0, 0, 0)),
+    # The walked farmland's pieces (#11483), drawn along and in the fields as prop meshes (kit-to-prop-mesh.py --roles).
+    "dry-stone-wall": lambda: dry_stone_wall((0, 0, 0)),
+    "field-gate": lambda: field_gate((0, 0, 0)),
+    "hayrick": lambda: hayrick((0, 0, 0)),
+    "scarecrow": lambda: scarecrow((0, 0, 0)),
 }
 
 

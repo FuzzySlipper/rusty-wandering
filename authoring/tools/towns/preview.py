@@ -6,6 +6,9 @@ blender -b --factory-startup --python-exit-code 1 --python authoring/tools/towns
 With `--upkeep`, each set's row is drawn once a level, each building under that level's wear overlay (#11486):
 `<set>.png` kept, `<set>-worn.png`, `<set>-neglected.png`.
 
+With `--farm`, the walked farmland's pieces (#11483, farm.py) stand before the row: a dry-stone wall of runs laid end to
+end with a field gate hung at its end, a hayrick and a scarecrow.
+
 With `--behind`, the row is seen from behind, standing at a bank with water under it as the kit builds a mill for (#11487):
 `<set>-behind.png`.
 
@@ -27,6 +30,7 @@ from mathutils import Vector
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import generate
+from farm import dry_stone_wall, field_gate, hayrick, scarecrow
 from geometry import MATERIALS, ROOT, box, materials
 
 SPACING = 2.0  # metres between neighbours in a row
@@ -60,6 +64,7 @@ def main():
     parser.add_argument("--upkeep", default="kept", help="comma-separated upkeep levels to draw (#11486)")
     parser.add_argument("--samples", type=int, default=24)
     parser.add_argument("--behind", action="store_true", help="look from behind, over a bank and its water (#11487)")
+    parser.add_argument("--farm", action="store_true", help="stand the farmland's pieces before the row (#11483)")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     palette, designs = generate.load()
     config = json.loads((HERE / "recipes.json").read_text())
@@ -91,6 +96,14 @@ def main():
             built.append(variant.key)
         if not built:
             continue
+        if args.farm:
+            # A field's wall before the row, its gate hung at the wall's end, and a hayrick and a scarecrow in the field.
+            run = 2.4
+            for k in range(5):
+                dry_stone_wall((1.2 + k * run, -7.5, 0), seed=21 + k)
+            field_gate((1.2 + 5 * run - run / 2 + 0.1, -7.5, 0))
+            hayrick((x - 4.5, -12, 0))
+            scarecrow((x / 2 + 1, -13, 0))
         if args.behind:
             # A bank along the buildings' backs, the water the kit builds a mill's wheel for below it.
             bank = max(d["depth"] / 2 for d in designs.values() if d.get("wheel")) - 0.5

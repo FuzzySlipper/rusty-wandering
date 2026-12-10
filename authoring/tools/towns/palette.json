@@ -87,7 +87,7 @@
   },
   "fieldstone-shakes": {
    "about": "Natural materials, unpainted: bare fieldstone and weathered planks under honey shakes.",
-   "settlements": ["Town", "Village", "Hamlet"],
+   "settlements": ["Town", "Village", "Hamlet", "Farmstead"],
    "wealth": ["modest", "comfortable"],
    "lower": "wall/bare-fieldstone", "upper": "planks/unpainted", "paint": "paint/unpainted", "roof": "roof/honey-shakes",
    "planks": "planks/unpainted", "trim": "trim/oak",
@@ -95,7 +95,7 @@
   },
   "tarred-thatch": {
    "about": "The oldest and plainest: tarred planks on a fieldstone sill under straw thatch.",
-   "settlements": ["Village", "Hamlet"],
+   "settlements": ["Village", "Hamlet", "Farmstead"],
    "wealth": ["modest"],
    "lower": "wall/bare-fieldstone", "upper": "planks/tarred", "paint": "paint/unpainted", "roof": "roof/thatch",
    "planks": "planks/tarred", "trim": "trim/dark-oak",

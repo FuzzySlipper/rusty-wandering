@@ -241,4 +241,93 @@ internal static class FarmlandChecks
         Check.That(onTrail == 0, $"no crop grows on a settlement trail that crosses a field ({onTrail})");
         Check.That(beside > 0, $"crops still grow beside a trail that crosses a field ({beside})");
     }
+
+    /// <summary>Boundary tiles read about the town, each side (#11483).</summary>
+    private const int PieceTilesHalf = 12;
+
+    /// <summary>A gate's hanging post stands within this of a lane (m); a field piece on its field.</summary>
+    private const double GateNearLaneMetres = 2.5;
+
+    /// <summary>
+    /// The fields' kit pieces on foot (#11483), about the river town with the most fields: a gate hangs beside a lane where it breaks
+    /// a boundary, on no lane itself; hayricks stand only on hay meadows and scarecrows only on grain fields, each on its own field's
+    /// ground; the town's fields are bounded only as its rule says; a walled place, where the continent has one, lays wall runs; and
+    /// the tiles read the same every time.
+    /// </summary>
+    internal static void Pieces(WorldMap map)
+    {
+        if (Farmland.For(map) is not Farmland farmland) return;
+        TerrainRecipe recipe = map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, map);
+        if (recipe.Fields is not FarmFields fields) return;
+        int[,] tally = farmland.Tally();
+        Hinterland town = farmland.Hinterlands.Where(h => h.Settlement.Kind == SettlementKind.Town)
+            .OrderByDescending(h => tally[h.Index, (int)FarmBand.Infield] + tally[h.Index, (int)FarmBand.Outfield]).First();
+        FieldPieceKeys keys = new(100, 101, 102);
+        long cx = (long)Math.Floor(town.Settlement.X / CropBounds.TileMetres), cz = (long)Math.Floor(town.Settlement.Z / CropBounds.TileMetres);
+        double cell = CropBounds.TileMetres / CropBounds.TileCells;
+        FieldBoundary rule = fields.BoundaryOf(town);
+        int walls = 0, otherBounds = 0, gates = 0, gatesOnLane = 0, gatesAway = 0, ricks = 0, scarecrows = 0, misplaced = 0, differ = 0;
+        for (long tz = cz - PieceTilesHalf; tz <= cz + PieceTilesHalf; tz++)
+        for (long tx = cx - PieceTilesHalf; tx <= cx + PieceTilesHalf; tx++)
+        {
+            VegetationTileRequest tile = new(CropBounds.TileCells, tx, tz, 0, tx * CropBounds.TileMetres, tz * CropBounds.TileMetres, cell);
+            List<VegetationRecord> records = CropBounds.On(recipe, fields, tile, keys);
+            if (tx == cx && tz == cz && !CropBounds.On(recipe, fields, tile, keys).SequenceEqual(records)) differ++;
+            foreach (VegetationRecord record in records)
+            {
+                double x = tile.OriginX + record.Position.X, z = tile.OriginZ + record.Position.Z;
+                (FarmGroundKind kind, FieldParcel? parcel) = fields.At(x, z);
+                if (record.Layer is (uint)FieldBoundary.Hedge or (uint)FieldBoundary.Wall or (uint)FieldBoundary.Wattle)
+                {
+                    if (record.Layer != (uint)rule) otherBounds++;
+                }
+                else if (record.Layer == keys.Gate)
+                {
+                    gates++;
+                    if (kind == FarmGroundKind.Lane) gatesOnLane++;
+                    bool near = false;
+                    for (double a = 0; a < Math.Tau && !near; a += Math.PI / 8)
+                        near = fields.At(x + (GateNearLaneMetres * Math.Cos(a)), z + (GateNearLaneMetres * Math.Sin(a))).Kind == FarmGroundKind.Lane;
+                    if (!near) gatesAway++;
+                }
+                else if (record.Layer == keys.Rick)
+                {
+                    ricks++;
+                    if (kind != FarmGroundKind.Field || parcel?.Crop != CropKind.Hay) misplaced++;
+                }
+                else if (record.Layer == keys.Scarecrow)
+                {
+                    scarecrows++;
+                    if (kind != FarmGroundKind.Field || parcel?.Crop != CropKind.Grain) misplaced++;
+                }
+            }
+        }
+
+        // A walled place's fields, where the continent has one: its tiles about its seat lay wall runs.
+        if (farmland.Hinterlands.FirstOrDefault(h => fields.BoundaryOf(h) == FieldBoundary.Wall && tally[h.Index, (int)FarmBand.Infield] + tally[h.Index, (int)FarmBand.Outfield] > 0) is Hinterland walled)
+        {
+            long wx = (long)Math.Floor(walled.Settlement.X / CropBounds.TileMetres), wz = (long)Math.Floor(walled.Settlement.Z / CropBounds.TileMetres);
+            for (long tz = wz - PieceTilesHalf; tz <= wz + PieceTilesHalf; tz++)
+            for (long tx = wx - PieceTilesHalf; tx <= wx + PieceTilesHalf; tx++)
+            {
+                VegetationTileRequest tile = new(CropBounds.TileCells, tx, tz, 0, tx * CropBounds.TileMetres, tz * CropBounds.TileMetres, cell);
+                walls += CropBounds.On(recipe, fields, tile, keys).Count(record => record.Layer == (uint)FieldBoundary.Wall);
+            }
+
+            Console.WriteLine($"walled fields about {walled.Settlement.Name}: {walls} wall runs");
+            Check.That(walls > 0, $"{walled.Settlement.Name}'s fields are walled in dry stone ({walls} runs)");
+        }
+        else
+        {
+            Console.WriteLine("no walled place on this continent");
+        }
+
+        Console.WriteLine($"field pieces about {town.Settlement.Name} ({rule}): {otherBounds} pieces of another boundary, {gates} gates ({gatesOnLane} on a lane, {gatesAway} away from one), {ricks} hayricks, {scarecrows} scarecrows ({misplaced} off their fields)");
+        Check.That(otherBounds == 0, $"{town.Settlement.Name}'s fields are bounded only by its {rule} ({otherBounds} other pieces)");
+        Check.That(gates > 0 && gatesOnLane == 0 && gatesAway == 0, $"a gate hangs beside a lane where it breaks a boundary, never on the lane ({gates} gates, {gatesOnLane} on, {gatesAway} away)");
+        Check.That(ricks > 0 && scarecrows > 0 && misplaced == 0, $"hayricks stand on hay meadows and scarecrows on grain fields ({ricks}, {scarecrows}, {misplaced} misplaced)");
+        Check.That(differ == 0, "the field pieces are laid the same every time");
+        Check.That(FarmCalendar.Ricks(FarmSeason.LateSummer) && FarmCalendar.Ricks(FarmSeason.Autumn) && !FarmCalendar.Ricks(FarmSeason.Spring) && !FarmCalendar.Ricks(FarmSeason.EarlySummer),
+            "the hay stands in ricks from the late-summer mowing through the autumn");
+    }
 }

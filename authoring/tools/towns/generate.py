@@ -176,6 +176,8 @@ class Plan:
         self.bays = self.layout(design["front"])
         self.counter = next((bay for bay in self.bays if bay["kind"] == "counter"), None)
         self.door = next((bay for bay in self.bays if bay["kind"] == "door"), None)
+        # A barn's doors stand taller than a house's (#11483).
+        self.door_height = design.get("door_height", DOOR_HEIGHT)
 
     def layout(self, front):
         """Each bay's middle across the front: the wall left between them shared out evenly."""
@@ -194,7 +196,7 @@ class Plan:
         if bay["kind"] == "window":
             return x0, x1, self.floor + WINDOW_SILL, self.floor + WINDOW_SILL + WINDOW_HEIGHT
         if bay["kind"] == "door":
-            return x0, x1, self.floor - 0.02, self.floor + DOOR_HEIGHT
+            return x0, x1, self.floor - 0.02, self.floor + self.door_height
         return x0, x1, self.floor + COUNTER_TOP, self.floor + COUNTER_HEAD
 
     def room_walls(self):
@@ -298,9 +300,9 @@ def door(plan, bay, thickness, f, parent, masonry, open_):
     x, dw, floor = bay["x"], bay["width"], plan.floor
     leaves = 2 if dw > 1.4 else 1
     for side in (-1, 1):
-        box("door.post", (x + side * (dw / 2 + 0.06), -thickness / 2 - 0.03, floor + DOOR_HEIGHT / 2), (0.14, 0.16, DOOR_HEIGHT), f["trim"], parent)
+        box("door.post", (x + side * (dw / 2 + 0.06), -thickness / 2 - 0.03, floor + plan.door_height / 2), (0.14, 0.16, plan.door_height), f["trim"], parent)
     lintel = f["dressing"] if masonry else f["trim"]
-    box("door.lintel", (x, -thickness / 2 - 0.03, floor + DOOR_HEIGHT + 0.12), (dw + 0.5, 0.18, 0.24), lintel, parent)
+    box("door.lintel", (x, -thickness / 2 - 0.03, floor + plan.door_height + 0.12), (dw + 0.5, 0.18, 0.24), lintel, parent)
     span = dw / leaves
     for i in range(leaves):
         side = -1 if i == 0 else 1
@@ -310,8 +312,8 @@ def door(plan, bay, thickness, f, parent, masonry, open_):
             leaf.rotation_euler.z = math.radians(-side * DOOR_SWING)
         boards = max(3, round(span / 0.2))
         for b in range(boards):
-            box("door.plank", (-side * (b + 0.5) * span / boards, 0, DOOR_HEIGHT / 2), (span / boards - 0.01, 0.07, DOOR_HEIGHT - 0.04), f["paint"], leaf, bevel=0)
-        for z in (0.35, DOOR_HEIGHT - 0.35):
+            box("door.plank", (-side * (b + 0.5) * span / boards, 0, plan.door_height / 2), (span / boards - 0.01, 0.07, plan.door_height - 0.04), f["paint"], leaf, bevel=0)
+        for z in (0.35, plan.door_height - 0.35):
             box("door.strap", (-side * span * 0.45, -0.045, z), (span * 0.8, 0.02, 0.06), "iron", leaf, bevel=0)
     if floor > 0.1:
         for i in range(2):
@@ -718,7 +720,7 @@ def lamps(plan, root):
     x = bay["x"] + bay["width"] / 2 + 0.4
     if x > plan.w / 2 - 0.2:
         x = bay["x"] - bay["width"] / 2 - 0.4
-    lantern("entrance.lantern", (x, plan.front_y - 0.3, plan.floor + (COUNTER_HEAD if plan.counter else DOOR_HEIGHT) + 0.1), root, lights=False)
+    lantern("entrance.lantern", (x, plan.front_y - 0.3, plan.floor + (COUNTER_HEAD if plan.counter else plan.door_height) + 0.1), root, lights=False)
 
 
 def footing(plan, f, root):
@@ -967,7 +969,7 @@ def front_marks(marks, plan, f, face, frame):
         b = rng.randrange(boards)
         x = door_bay["x"] + side * door_bay["width"] / 2 - side * (b + 0.5) * span / boards
         y = -face.t / 2 + DOOR_HINGE - 0.035 - 0.006
-        marks.box(1, (x, y, plan.floor + DOOR_HEIGHT / 2), (span / boards - 0.012, 0.01, DOOR_HEIGHT - 0.06), "wear.fresh-plank", frame)
+        marks.box(1, (x, y, plan.floor + plan.door_height / 2), (span / boards - 0.012, 0.01, plan.door_height - 0.06), "wear.fresh-plank", frame)
     if face.windows:
         x, z, width, height = face.windows[rng.randrange(len(face.windows))]
         for level in (0.22, 0.52, 0.8):
@@ -1023,7 +1025,7 @@ def generate(key, design, f):
     anchors = plan.anchors()
     if design.get("sign") and plan.door:
         x = plan.door["x"] + plan.door["width"] / 2 + 0.75
-        sign(design["sign"], (x, plan.front_y - 0.55, plan.floor + DOOR_HEIGHT + 0.45), f, root)
+        sign(design["sign"], (x, plan.front_y - 0.55, plan.floor + plan.door_height + 0.45), f, root)
     # A generous selection box over the whole body; the entrance stays its threshold.
     middle = -(plan.front_y + plan.back_y) / 2
     anchors["selection"] = {"centre": [0, round(plan.eaves / 2, 4), round(middle, 4)], "size": [plan.w, round(plan.eaves, 4), plan.depth]}

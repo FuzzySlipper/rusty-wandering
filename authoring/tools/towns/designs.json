@@ -1,5 +1,5 @@
 {
- "about": "Town building designs (#11468), built by generate.py in every palette set (palette.json) whose settlement types they share. Metres, front toward the street. `front` lists the ground storey's bays left to right as seen from the street: a window, a door, or a counter bay (a top-hinged plank shutter propped on two poles over a waist-high counter, the keeper behind it). `upper` is the upper storey's window count. `walls` names each storey's construction: masonry (thick walls in the set's lower or upper finish, dressed quoins), frame (timber posts, rails and braces in trim, filled with the storey's finish) or planks (board walls in the set's planks). `room` is the ground-floor room an interior block fills, `depth` metres behind the front wall; a building without one is closed. `set_back` moves the body back from the middle of its slot (forward when negative), so it meets its street. `settlements` are the settlement types it is built for. `vary` (#11488) makes later variants of a design: `variants` counts them (the first is the design as written); each list (`front`, `upper`, `chimney`, `props`, `jetty`) gives variant n its n-th entry, the first being the design's own; `width`, `depth` and `rise` are [low, high] changes stepped across the later variants. The front stays put: a deeper variant grows back from its street. Chimneys: `gable`, `gable-left` or `ridge` on a gable-along roof, `ridge` or `ridge-front` on a gable-across one. Mills (#11487): `footing` stands the body on a stone footing that many metres deep, so its back can stand out over its water; `hoist` makes the top storey's middle front opening a loading door under a hood, with a hoist beam, pulley and rope; `wheel` hangs a water wheel beside the back wall with its axle square to it: `kind` undershot (floats dipping into the stream, the far bearing on a stone pier) or breast (buckets turning in a race walled off the stream, against a curved breast, under a sluice), its `radius`, `width` along the axle, `floats` and `at` (its middle along the back wall). The wheel turns and stands at the water's height, which the town sets.",
+ "about": "Town building designs (#11468), built by generate.py in every palette set (palette.json) whose settlement types they share. Metres, front toward the street. `front` lists the ground storey's bays left to right as seen from the street: a window, a door, or a counter bay (a top-hinged plank shutter propped on two poles over a waist-high counter, the keeper behind it). `upper` is the upper storey's window count. `walls` names each storey's construction: masonry (thick walls in the set's lower or upper finish, dressed quoins), frame (timber posts, rails and braces in trim, filled with the storey's finish) or planks (board walls in the set's planks). `room` is the ground-floor room an interior block fills, `depth` metres behind the front wall; a building without one is closed. `set_back` moves the body back from the middle of its slot (forward when negative), so it meets its street. `settlements` are the settlement types it is built for. `vary` (#11488) makes later variants of a design: `variants` counts them (the first is the design as written); each list (`front`, `upper`, `chimney`, `props`, `jetty`) gives variant n its n-th entry, the first being the design's own; `width`, `depth` and `rise` are [low, high] changes stepped across the later variants. The front stays put: a deeper variant grows back from its street. Chimneys: `gable`, `gable-left` or `ridge` on a gable-along roof, `ridge` or `ridge-front` on a gable-across one. Mills (#11487): `footing` stands the body on a stone footing that many metres deep, so its back can stand out over its water; `hoist` makes the top storey's middle front opening a loading door under a hood, with a hoist beam, pulley and rope; `wheel` hangs a water wheel beside the back wall with its axle square to it: `kind` undershot (floats dipping into the stream, the far bearing on a stone pier) or breast (buckets turning in a race walled off the stream, against a curved breast, under a sluice), its `radius`, `width` along the axle, `floats` and `at` (its middle along the back wall). The wheel turns and stands at the water's height, which the town sets. A barn (#11483) stands its door `door_height` metres high (2.2 when absent) and keeps no chimney (`chimney`: none).",
  "designs": {
   "cottage": {
    "width": 6.0,
@@ -522,6 +522,80 @@
     "floats": 14,
     "at": 0.0
    }
-  }
+  },
+   "barn": {
+    "width": 8.6,
+    "depth": 6.4,
+    "storeys": 1,
+    "plinth": 0.3,
+    "ground": 4.0,
+    "upper": 1,
+    "walls": [
+     "planks"
+    ],
+    "roof": {
+     "form": "gable-along",
+     "rise": 3.3
+    },
+    "front": [
+     {
+      "kind": "door",
+      "width": 2.8
+     }
+    ],
+    "door": "shut",
+    "door_height": 3.0,
+    "chimney": "none",
+    "props": [
+     "woodpile"
+    ],
+    "set_back": 0,
+    "settlements": [
+     "Village",
+     "Hamlet",
+     "Farmstead"
+    ],
+    "vary": {
+     "variants": 2,
+     "width": [
+      -0.4,
+      1.2
+     ],
+     "depth": [
+      -0.3,
+      0.6
+     ],
+     "rise": [
+      -0.2,
+      0.4
+     ],
+     "front": [
+      [
+       {
+        "kind": "door",
+        "width": 2.8
+       }
+      ],
+      [
+       {
+        "kind": "window",
+        "width": 0.7
+       },
+       {
+        "kind": "door",
+        "width": 2.8
+       }
+      ]
+     ],
+     "props": [
+      [
+       "woodpile"
+      ],
+      [
+       "barrel"
+      ]
+     ]
+    }
+   }
  }
 }
