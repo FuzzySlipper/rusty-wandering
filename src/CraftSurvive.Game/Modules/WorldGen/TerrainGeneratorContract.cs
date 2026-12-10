@@ -245,9 +245,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// foot or a tower's approach gets a trail where one can climb there;
     /// version 102 walks the villages and further ports (#11452): each stands on levelled town ground like a town, a village
     /// on a grid of one or two blocks a side, a crossroads village inland with its apron on every side, and the farmland keeps
-    /// off every walked place's pad.
+    /// off every walked place's pad;
+    /// version 103 lays a mill (#11487): every river town keeps a bank mill on its waterfront and a village beside its water
+    /// may keep a race mill in its working yard, so their plans and town ground change.
     /// </summary>
-    internal const uint CurrentVersion = 102;
+    internal const uint CurrentVersion = 103;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

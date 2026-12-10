@@ -54,6 +54,9 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     /// <summary>How far a pier may slide either way along the waterfront (m), and the step it is tried at.</summary>
     internal const float PierSlideMetres = 6, PierSlideStep = 1;
 
+    /// <summary>The least water (m) under a mill's axle for its wheel to turn in (#11487); in less it stands still.</summary>
+    internal const double WheelWaterMetres = .3;
+
     /// <summary>How far outside the arrival street's socket (m) a journey or a new game stands the traveller.</summary>
     internal const float ArrivalOutsideMetres = 3;
 
@@ -113,8 +116,11 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
             {
                 string fill = plan.Fills[(column, row, building.Slot)];
                 Vector2 at = TownPlanner.InFrame(ground, column, row, building.At);
+                StoodWheel? wheel = content.Kit[fill].Wheel is KitWheel mill
+                    ? FitWheel(mill, ground, ground.Grid.Level(column, row), new(at.X, 0, at.Y), building.Yaw, frame, depthAt)
+                    : null;
                 pieces.Add(new(fill, new(at.X, 0, at.Y), building.Yaw, building.Service,
-                    Upkeep: plan.Upkeeps.GetValueOrDefault((column, row, building.Slot))));
+                    Upkeep: plan.Upkeeps.GetValueOrDefault((column, row, building.Slot)), Wheel: wheel));
                 if (plan.Interiors.TryGetValue((column, row, building.Slot), out string? key))
                     pieces.AddRange(Furnished(content.Kit[fill], content.Interiors[key], new(at.X, 0, at.Y), building.Yaw));
             }
@@ -174,6 +180,27 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     }
 
     /// <summary>
+    /// A mill's wheel stood at its town's water (#11487): its axle the wheel's radius less its dip over the water the town's ground was
+    /// levelled against, in the frame of a building standing on a block at <paramref name="level"/>; turning where the water under its
+    /// axle is at least <see cref="WheelWaterMetres"/> deep (without <paramref name="depthAt"/>, wherever the town has water). An inland
+    /// place has no water for it, so it stands still where the kit built it.
+    /// </summary>
+    internal static StoodWheel FitWheel(KitWheel wheel, TownGround ground, double level, Vector3 at, float yaw, TownFrame frame,
+        Func<double, double, double>? depthAt)
+    {
+        if (ground.Inland) return new(wheel.Axle.Y, false);
+        double water = ground.Height - TownGround.QuayMetres - level;
+        Vector2 axle = TownBlock.Place(new(at.X, at.Z), yaw, new(wheel.Axle.X, wheel.Axle.Z));
+        (double x, _, double z) = frame.World(new(axle.X, 0, axle.Y));
+        return new((float)(water + wheel.Radius - wheel.Dip), depthAt is null || depthAt(x, z) >= WheelWaterMetres);
+    }
+
+    /// <summary>Its mill, if it keeps one (#11487): the mill's piece and whether its wheel turns, for readouts.</summary>
+    internal string Mill => Pieces.FirstOrDefault(piece => piece.Wheel is not null) is TownPiece mill
+        ? $"{mill.Piece}/{(mill.Wheel!.Turns ? "turning" : "still")}"
+        : "none";
+
+    /// <summary>
     /// The plan row by row across the town, each cell from land to water as its block (turned and flipped) and level (#11404): what
     /// golden-seed towns and craft.town.blocks print.
     /// </summary>
@@ -205,7 +232,7 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     }
 
     internal string Describe => string.Create(CultureInfo.InvariantCulture,
-        $"{Key}|{Settlement.Kind}|{Frame.X:F0},{Frame.Z:F0}|ground={Frame.Y:F1}|facing={Frame.FacingX:F2},{Frame.FacingZ:F2}|{Recipe}|{Means}");
+        $"{Key}|{Settlement.Kind}|{Frame.X:F0},{Frame.Z:F0}|ground={Frame.Y:F1}|facing={Frame.FacingX:F2},{Frame.FacingZ:F2}|{Recipe}|{Means}|mill={Mill}");
 
     /// <summary>
     /// A stable cosmetic draw, not System.HashCode (which varies by process): FNV-1a keys mixed by

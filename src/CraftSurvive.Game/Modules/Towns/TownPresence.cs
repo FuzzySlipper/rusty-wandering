@@ -28,9 +28,9 @@ internal sealed class TownPresence : IDisposable
     private const float LampIntensity = 7, LampRange = 7, LampDecay = 2;
     private const float SignAmplitude = .055f, SignRadiansPerSecond = 1.35f;
     private const string SmokeSprite = "textures/fire-smoke.png";
-    // A town's pieces take ids from its base up (gardens, #11423, bring a port to some hundreds), its signs from SignOffset and
-    // its keepers' figures from FigureOffset, within the town's 0x1000 ids.
-    private const ulong SignOffset = 0x800, FigureOffset = 0xF00;
+    // A town's pieces take ids from its base up (gardens, #11423, bring a port to some hundreds), its signs from SignOffset, its
+    // mill's wheel (#11487) from WheelOffset and its keepers' figures from FigureOffset, within the town's 0x1000 ids.
+    private const ulong SignOffset = 0x800, WheelOffset = 0xE00, FigureOffset = 0xF00;
     // Keepers at their doors (#10027) are parts rigs posed by the Engine: pixel art, upright and turned to the eye. They
     // are lit by the scene on a flat normal: a synthetic dome spans each piece's own frame, so every part would shade apart.
     /// <summary>A figure's pieces are solid where their alpha passes one half; a block of its screen-pixel grid draws where
@@ -58,11 +58,15 @@ internal sealed class TownPresence : IDisposable
 
     private sealed record Figure(ulong Id, Appearance Look, string Clip, (double X, double Y, double Z) At);
 
+    /// <summary>A mill's wheel (#11487): turning about its axle at its spin, or standing still where it finds no water.</summary>
+    private sealed record Wheel(ulong Id, Appearance Look, (double X, double Y, double Z) Axle, Vector3 Axis, Quaternion Turn, float Spin);
+
     private sealed class Placed(TownSite site)
     {
         internal TownSite Site { get; } = site;
         internal List<Placement> Pieces { get; } = [];
         internal List<Sign> Signs { get; } = [];
+        internal List<Wheel> Wheels { get; } = [];
         internal List<Figure> Figures { get; } = [];
         internal List<(double X, double Y, double Z)> Lamps { get; } = [];
         internal List<(double X, double Y, double Z)> Chimneys { get; } = [];
@@ -138,7 +142,7 @@ internal sealed class TownPresence : IDisposable
         if (nearest is not null) Place(nearest);
     }
 
-    /// <summary>Moves the hanging signs on host time, which keeps passing while a town is visited.</summary>
+    /// <summary>Moves the hanging signs and turns the mill wheels on host time, which keeps passing while a town is visited.</summary>
     internal void Advance(double seconds) => swingSeconds += Math.Max(0, seconds);
 
     internal AppearanceFact[] Facts
@@ -147,12 +151,15 @@ internal sealed class TownPresence : IDisposable
         {
             if (placed is null) return [];
             float swing = MathF.Sin((float)swingSeconds * SignRadiansPerSecond) * SignAmplitude;
-            List<AppearanceFact> facts = new(placed.Pieces.Count + placed.Signs.Count + placed.Figures.Count);
+            List<AppearanceFact> facts = new(placed.Pieces.Count + placed.Signs.Count + placed.Wheels.Count + placed.Figures.Count);
             foreach (Placement piece in placed.Pieces)
                 facts.Add(new(piece.Id, false, 0, new(Local(piece.At), piece.Turn, new Vector3(piece.Scale)), piece.Look, true, RenderLayer.Scene));
             foreach (Sign sign in placed.Signs)
                 facts.Add(new(sign.Id, false, 0, new(Local(sign.Pivot), Quaternion.CreateFromAxisAngle(sign.Axis, swing) * sign.Turn, Vector3.One),
                     sign.Look, true, RenderLayer.Scene));
+            foreach (Wheel wheel in placed.Wheels)
+                facts.Add(new(wheel.Id, false, 0, new(Local(wheel.Axle), Quaternion.CreateFromAxisAngle(wheel.Axis, (float)(swingSeconds * wheel.Spin % (2 * Math.PI))) * wheel.Turn,
+                    Vector3.One), wheel.Look, true, RenderLayer.Scene));
             foreach (Figure figure in placed.Figures)
                 facts.Add(new(figure.Id, false, 0, new(Local(figure.At), Quaternion.Identity, Vector3.One), figure.Look, true, RenderLayer.Scene));
             drawnFigures = [.. placed.Figures];
@@ -198,6 +205,15 @@ internal sealed class TownPresence : IDisposable
             foreach (Vector3 chimney in piece.Chimneys) town.Chimneys.Add(stood.At(chimney));
             // Other pieces hide a keeper behind them; a service building is talked to at its own door.
             if (service is null) town.Blockers.Add(Box(origin, turn, (piece.Min + piece.Max) / 2, piece.Max - piece.Min));
+            // A mill's wheel and its pit stand at the town's water (#11487), out in the stream: drawn, not walked.
+            if (piece.Wheel is KitWheel mill && stood.Placed?.Wheel is StoodWheel fitted)
+            {
+                (double X, double Y, double Z) axle = stood.At(mill.Axle with { Y = fitted.Height });
+                town.Pieces.Add(new(id++, Look(mill.PitMesh, mill.PitMaterials, site.Palette), axle, turn));
+                town.Wheels.Add(new(ProductIds.TownAppearanceBase + WheelOffset + (ulong)town.Wheels.Count, Look(mill.Mesh, mill.Materials, site.Palette),
+                    axle, Vector3.Transform(mill.Axis, turn), turn, fitted.Turns ? mill.Spin : 0));
+            }
+
             if (piece.Sign is KitSign sign)
                 town.Signs.Add(new(ProductIds.TownAppearanceBase + SignOffset + (ulong)town.Signs.Count, Look(sign.Mesh, sign.Materials, site.Palette),
                     stood.At(sign.Pivot), Vector3.Transform(sign.Axis, turn), turn));

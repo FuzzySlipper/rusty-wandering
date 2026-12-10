@@ -115,6 +115,27 @@ building itself, so they are not drawn. `preview.py --upkeep kept,worn,neglected
 `export_kit.py --wear-only` re-exports every overlay (about 15 s) without touching the buildings, and
 `textures.py --moss` redraws the moss the overlays use from noise.
 
+### Mills
+
+A river town keeps a bank mill and a village beside its water may keep a race mill (#11487, settled by Patch on crew
+board `wandering-years`). Both are designs in `designs.json` built in the palette sets of their settlement type. A
+mill design adds three things to a building: a `footing` (a masonry block under its footprint, metres deep, so its back
+wall can stand out over the water), a `hoist` (a loading door in the top storey's front with a beam, pulley and rope)
+and a `wheel` (`undershot` or `breast`, its radius, width, floats and where it stands along the back wall). The
+generator builds the wheel under two roots: `mill.wheel`, which turns, and `mill.pit`, which stays still (bearings,
+and a stone pier, or a race wall with breast boards and a sluice). `export_kit.py` leaves both out of the building and
+writes them as `<piece>-wheel.glb` and `<piece>-pit.glb`, each about the axle, named in the entry's `wheel` with the
+axle, axis, radius, dip and spin. The generator draws the water `WHEEL_WATER` below the ground for the preview;
+`preview.py --behind` looks at a row from behind, over its bank.
+
+A mill stands in a block's `water` slot (`mill-quay` for towns, `mill-yard` for villages), whose footprint may reach
+`TownBlock.WaterBuildingMetres` out over the block's water side. The validator keeps a wheeled fill in such a slot,
+with its axle out over the water. When a town is stood, `TownSite.FitWheel` lifts the wheel and pit so the lowest float
+dips `dip` into the town's water (`water - level + radius - dip`), and the wheel turns only where the water at its axle
+is at least `TownSite.WheelWaterMetres` deep; inland or in shallows it stands still. The wheel turns through its
+appearance facts, as a hanging sign swings, and neither the wheel nor the pit collides. A village cannot cut a race
+into its ground, so the race mill's race is a walled channel at the stream's edge.
+
 ## The rest of a town is product data
 
 Blocks and plans (below), services and their lines (`services.json`), the people who keep them
@@ -273,6 +294,10 @@ and another session find the same town.
   crossroads village with no water stands inland, its pad eased into the country on every side. It keeps
   an inn or a provisioner or both, a working yard (`yard`) once it has two blocks, and, once it has three,
   a market in one village of two, drawn from its key. Its ways are trodden lanes; only a market is paved.
+- **Mills** (#11487). Every river town lays one `mill-quay` on its waterfront; a village beside its water
+  with two cells lays a `mill-yard` in one village of two, drawn from its key (`TownPlanner.WantsMill`). A
+  port and a place inland lay none. The search tries both arrival sides with the mill first and falls back
+  to a plan without one.
 - **Slots.** Each building slot's kit building is drawn from its `fill`.
 
 The traveller arrives just outside the arrival row's market (or inn, or provisioner) street and walks in (#11405).

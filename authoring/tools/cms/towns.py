@@ -58,7 +58,9 @@ class TownStore:
                           "space": piece.get("space"), "clear": piece.get("clear"),
                           "design": piece.get("design"), "set": piece.get("set"), "variant": piece.get("variant"),
                           "settlements": piece.get("settlements"), "wealth": piece.get("wealth"),
-                          "wear": {level: CONTENT_MOUNT + wear["mesh"] for level, wear in piece.get("wear", {}).items()}}
+                          "wear": {level: CONTENT_MOUNT + wear["mesh"] for level, wear in piece.get("wear", {}).items()},
+                          "wheel": {"mesh": CONTENT_MOUNT + piece["wheel"]["mesh"], "pit": CONTENT_MOUNT + piece["wheel"]["pit"]["mesh"],
+                                    "axle": piece["wheel"]["axle"]} if piece.get("wheel") else None}
                     for key, piece in kit.items() if piece.get("mesh")},
             "blockMetres": 32,
             "tileMetres": 2,

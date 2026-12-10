@@ -15,6 +15,10 @@ and every texture file already written: how to add or change a piece without rew
 A generated building also exports its wear overlays (#11486), `kit/<piece>-worn.glb` and `kit/<piece>-neglected.glb`,
 named in its entry's `wear`. `--wear-only` exports just those (every building's, or the `--only` ones) and leaves the
 buildings' own meshes as they are.
+
+A mill (#11487) exports its wheel apart from the building: `kit/<piece>-wheel.glb`, which turns, and `kit/<piece>-pit.glb`,
+its still bearings, pier or race, each about the axle and named in the entry's `wheel` with the axle, axis, radius, dip
+and spin.
 """
 
 from __future__ import annotations
@@ -217,6 +221,11 @@ def generated_piece(output, textures, config, built, palette, wear_only=False):
         for obj in (sign.children_recursive if sign else [])
         if obj.type == "MESH" and not obj.name.startswith(("sign.bracket", "sign.brace"))
     ]
+    # A mill's wheel and its pit (#11487) stand apart from the building, about the axle: the town lifts both to its water.
+    turning = next((obj for obj in root.children if obj.type == "EMPTY" and obj.name.startswith("mill.wheel")), None)
+    pit = next((obj for obj in root.children if obj.type == "EMPTY" and obj.name.startswith("mill.pit")), None)
+    if turning:
+        moving += [obj for obj in (*turning.children_recursive, *pit.children_recursive) if obj.type == "MESH"]
     architecture = [obj for obj in meshes_of(root) if obj not in moving]
     piece = {
         "kind": "building",
@@ -234,8 +243,21 @@ def generated_piece(output, textures, config, built, palette, wear_only=False):
     if sign:
         pivot = sign.matrix_world @ Vector((0, -0.19, 0.4))
         axis = sign.matrix_world.to_3x3() @ Vector((0, -1, 0))
-        sign_mesh, sign_materials = export_piece(output, textures, built.key + "-sign", moving, config | {"materials": config["materials"] | finishes}, pivot)
+        swinging = [obj for obj in moving if obj in sign.children_recursive]
+        sign_mesh, sign_materials = export_piece(output, textures, built.key + "-sign", swinging, config | {"materials": config["materials"] | finishes}, pivot)
         piece["sign"] = {"mesh": sign_mesh, "materials": sign_materials, "pivot": game_point(pivot), "axis": game_point(axis)}
+    if turning:
+        spec = built.design["wheel"]
+        axle = turning.matrix_world.translation.copy()
+        axis = turning.matrix_world.to_3x3() @ Vector((0, 1, 0))
+        finished = config | {"materials": config["materials"] | finishes}
+        wheel_mesh, wheel_materials = export_piece(output, textures, built.key + "-wheel", [o for o in turning.children_recursive if o.type == "MESH"], finished, axle)
+        pit_mesh, pit_materials = export_piece(output, textures, built.key + "-pit", [o for o in pit.children_recursive if o.type == "MESH"], finished, axle)
+        piece["wheel"] = {
+            "mesh": wheel_mesh, "materials": wheel_materials, "pit": {"mesh": pit_mesh, "materials": pit_materials},
+            "axle": game_point(axle), "axis": game_point(axis), "radius": spec["radius"], "dip": generate.WHEEL_DIP,
+            "spin": generate.WHEEL_SPIN[spec["kind"]],
+        }
     piece["wear"] = wear_pieces(output, textures, config, built, finishes)
     return piece
 

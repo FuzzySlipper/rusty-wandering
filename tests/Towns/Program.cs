@@ -61,15 +61,17 @@ Check.Section("town content is complete and every reference resolves", () =>
         "every inn hangs a sign and has a room");
     Check.That(towns.Kit.Values.Where(piece => piece.Counter).All(piece => piece.Entrance is not null && piece.Keeper is not null && piece.Space is not null),
         "every market stall has a counter to stand at, a keeper behind it and a room for its interior (#11406)");
-    Check.Equal(towns.Kit.Count + towns.Kit.Values.Count(piece => piece.Sign is not null) + towns.Kit.Values.Sum(piece => piece.Wear?.Count ?? 0),
+    Check.Equal(towns.Kit.Count + towns.Kit.Values.Count(piece => piece.Sign is not null) + towns.Kit.Values.Sum(piece => piece.Wear?.Count ?? 0)
+        + (2 * towns.Kit.Values.Count(piece => piece.Wheel is not null)),
         files.Keys.Count(file => file.EndsWith(".glb", StringComparison.Ordinal)),
-        "the kit stages exactly its own pieces, signs and wear overlays (#11486); nothing from the old composed stage remains");
+        "the kit stages exactly its own pieces, signs, wear overlays (#11486) and mill wheels and pits (#11487); nothing from the old composed stage remains");
 });
 
 Check.Section("a town's piers reach its water, slide along it to deep water or are dropped (#10004)", () =>
 {
     // Every quay block, turned and flipped as a plan lays it on the waterfront, reaches its piers out over the water.
-    TownBlock[] quays = [.. towns.Variants.Values.Where(block => block.Role == TownPlanner.Quay)];
+    // A mill's quay (#11487) has its mill at the water instead.
+    TownBlock[] quays = [.. towns.Variants.Values.Where(block => block.Role == TownPlanner.Quay && !TownPlanner.Mill(block))];
     Check.That(quays.Length >= 3 && quays.All(block => block.Pieces.Any(piece => piece.Pier)), $"the quay blocks carry their piers ({quays.Length} quay variants)");
     TownFrame frame = new(0, PadHeight, 0, 1, 0);
     foreach (TownBlock quay in quays)
@@ -760,6 +762,80 @@ TownSite[] planned = [.. new[] { "Brackwater" }.Select(name => Seated(name, Sett
     .Concat([Seated("Netherby", SettlementKind.Village, 0, 0, -2.4, inland: true)])
     .Select(settlement => TownSite.For(settlement, towns, Flat)!)];
 
+Check.Section("a river town keeps a bank mill on its waterfront and a village beside its water may keep a race mill, each wheel at its water (#11487)", () =>
+{
+    // The kit: each mill built in the palette sets its settlement types share, its wheel and pit apart from it.
+    KitPiece[] mills = [.. towns.Kit.Values.Where(piece => piece.Wheel is not null)];
+    KitPiece[] bank = [.. mills.Where(piece => piece.Key.StartsWith("bank-mill-", StringComparison.Ordinal))];
+    KitPiece[] race = [.. mills.Where(piece => piece.Key.StartsWith("race-mill-", StringComparison.Ordinal))];
+    Check.That(bank.Length >= 2 && bank.All(piece => piece.Suits(SettlementKind.Town) && !piece.Suits(SettlementKind.Village)), $"the bank mill is built in {bank.Length} sets, for river towns");
+    Check.That(race.Length >= 2 && race.All(piece => piece.Suits(SettlementKind.Village) && !piece.Suits(SettlementKind.Town)), $"the race mill is built in {race.Length} sets, for villages");
+    foreach (KitPiece mill in mills)
+    {
+        KitWheel wheel = mill.Wheel!;
+        Check.That(wheel.Mesh != mill.Mesh && wheel.PitMesh != wheel.Mesh && wheel.Radius > 1 && wheel.Dip > 0 && wheel.Spin != 0,
+            $"{mill.Key}'s wheel turns apart from the building, over its own pit");
+        Check.That(wheel.Axle.Z < mill.Min.Z + .5f && MathF.Abs(wheel.Axis.Z) > .99f, $"{mill.Key}'s wheel hangs beside its back wall, its axle square to it");
+        Check.That(mill.Entrance is not null && mill.Keeper is not null && mill.Space is null, $"{mill.Key} has a door and a place for a keeper, and no room");
+    }
+
+    // Blocks: a mill stands in a water slot, its wheel out over the water, on every variant the rules lay.
+    TownBlock[] millBlocks = [.. towns.Variants.Values.Where(TownPlanner.Mill)];
+    Check.That(millBlocks.Any(block => block.Role == TownPlanner.Quay && block.Suits(SettlementKind.Town)) && millBlocks.Any(block => block.Role == TownPlanner.Yard && block.Suits(SettlementKind.Village)),
+        "a river town's mill stands on a quay and a village's in its working yard");
+    Check.That(millBlocks.All(block => block.Edges[BlockSide.East] == BlockEdge.Water && block.Buildings.Where(building => building.Type == TownBlock.MillType).All(building => building.Water)),
+        "every mill block keeps its water to the east and its mill in a water slot");
+    TownBlock dry = towns.Blocks["mill-quay"] with { Buildings = [.. towns.Blocks["mill-quay"].Buildings.Select(building => building with { Water = false })] };
+    Check.That(dry.Problems(towns.Kit, [.. towns.Services.Keys]).Any(problem => problem.Contains("stands in a water slot", StringComparison.Ordinal)),
+        "a mill in an ordinary slot is named by the validator");
+    TownBlock backward = towns.Blocks["mill-quay"] with { Buildings = [.. towns.Blocks["mill-quay"].Buildings.Select(building => building with { Yaw = 90 })] };
+    Check.That(backward.Problems(towns.Kit, [.. towns.Services.Keys]).Any(problem => problem.Contains("does not turn out over the block's water", StringComparison.Ordinal)),
+        "a mill turned with its wheel to the land is named by the validator");
+
+    // Where the rules lay one: every river town, on its waterfront; a village only beside its water; never a port or a place inland.
+    foreach (TownSite site in planned)
+    {
+        TownPlan plan = site.Plan;
+        (int Column, int Row)[] at = [.. plan.All().Where(cell => TownPlanner.Mill(towns.Variants[cell.Cell.Variant])).Select(cell => (cell.Column, cell.Row))];
+        Check.That(at.Length <= 1 && at.All(cell => cell.Column == plan.Columns - 1), $"{site.Name}: at most one mill, on the waterfront ({at.Length})");
+        if (site.Settlement.Kind == SettlementKind.Town) Check.Equal(1, at.Length, $"{site.Name}: a river town keeps its mill");
+        if (site.Settlement.Kind == SettlementKind.Port || plan.Inland) Check.Equal(0, at.Length, $"{site.Name}: a {(plan.Inland ? "place inland" : "port")} keeps no mill");
+        if (at.Length == 0) continue;
+        TownPiece mill = site.Pieces.Single(piece => piece.Wheel is not null);
+        KitWheel wheel = towns.Kit[mill.Piece].Wheel!;
+        double water = site.Settlement.Ground.Height - TownGround.QuayMetres - site.Settlement.Ground.Grid.Level(at[0].Column, at[0].Row);
+        Check.That(Math.Abs(mill.Wheel!.Height - wheel.Radius + wheel.Dip - water) < 1e-4 && mill.Wheel.Turns,
+            $"{site.Name}: {mill.Piece}'s lowest float dips {wheel.Dip} m into the water {-water:F1} m under its block, and turns");
+        Check.That(site.Mill.StartsWith(mill.Piece, StringComparison.Ordinal), $"{site.Name}: its readout names its mill ({site.Mill})");
+    }
+
+    Check.That(planned.Count(site => site.Settlement.Kind == SettlementKind.Village && site.Mill != "none") >= 1
+        && planned.Count(site => site.Settlement.Kind == SettlementKind.Village && site.Mill == "none") >= 1,
+        "some villages beside their water keep a mill and some do not");
+    Check.That(sites[1].Mill != "none", $"{sites[1].Name}, walked below, keeps a mill ({sites[1].Mill})");
+    foreach (SettlementKind kind in new[] { SettlementKind.Port, SettlementKind.Hamlet, SettlementKind.TradingPost })
+        Check.That(!TownPlanner.WantsMill(sites[1].Plan with { Kind = kind }, 0), $"a {kind} is laid with no mill");
+    Check.That(!TownPlanner.WantsMill(sites[1].Plan with { Inland = true }, 0), "a place inland is laid with no mill");
+
+    // A wheel finds its water: it turns over deep enough water, stands still over too little, and an inland place leaves it as built.
+    TownSite town = planned.First(site => site.Settlement.Kind == SettlementKind.Town);
+    TownPiece stood = town.Pieces.Single(piece => piece.Wheel is not null);
+    KitWheel built = towns.Kit[stood.Piece].Wheel!;
+    TownGround ground = town.Settlement.Ground;
+    Check.That(TownSite.FitWheel(built, ground, PadHeight, stood.At, stood.Yaw, town.Frame, (x, z) => TownSite.WheelWaterMetres).Turns, "a wheel turns over just enough water");
+    Check.That(!TownSite.FitWheel(built, ground, PadHeight, stood.At, stood.Yaw, town.Frame, (x, z) => TownSite.WheelWaterMetres / 2).Turns, "a wheel stands still over too little");
+    Check.That(TownSite.FitWheel(built, ground, PadHeight - 2, stood.At, stood.Yaw, town.Frame, null).Height
+        - TownSite.FitWheel(built, ground, PadHeight, stood.At, stood.Yaw, town.Frame, null).Height is > 1.99f and < 2.01f,
+        "a mill on a block two metres lower stands its wheel two metres higher in its own frame");
+    StoodWheel inland = TownSite.FitWheel(built, ground with { Inland = true }, PadHeight, stood.At, stood.Yaw, town.Frame, null);
+    Check.That(!inland.Turns && inland.Height == built.Axle.Y, "an inland place has no water for a wheel");
+    // Over a river drawn past the waterfront, the wheel's axle stands over it; on dry land it would not.
+    TownSite overRiver = TownSite.For(town.Settlement, towns, Flat, (x, z) => town.Frame.FacingX * (x - town.Frame.X) + town.Frame.FacingZ * (z - town.Frame.Z) > TownGround.Waterfront ? 1.5 : -1)!;
+    Check.That(overRiver.Pieces.Single(piece => piece.Wheel is not null).Wheel!.Turns, $"{town.Name}: the wheel stands past the waterfront, over the river");
+    TownSite onLand = TownSite.For(town.Settlement, towns, Flat, (x, z) => -1)!;
+    Check.That(!onLand.Pieces.Single(piece => piece.Wheel is not null).Wheel!.Turns, $"{town.Name}: on dry ground the wheel stands still");
+});
+
 Check.Section("a point of a town probes to the block, level and ground tile the plan lays there, and its rows read land to water (#11404)", () =>
 {
     foreach (TownSite site in planned)
@@ -804,8 +880,10 @@ Check.Section("a plan stands its buildings on its grid, land side, and the trave
             Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, placed.Yaw * MathF.PI / 180);
             Vector3[] corners = [.. Enumerable.Range(0, 4).Select(i => placed.At + Vector3.Transform(new Vector3(
                 (i & 1) == 0 ? piece.Min.X : piece.Max.X, 0, (i & 2) == 0 ? piece.Min.Z : piece.Max.Z), turn))];
-            Check.That(corners.All(c => c.X > ground.Landward && c.X < TownGround.Waterfront && c.Z > ground.Grid.AcrossMin && c.Z < ground.AcrossMax),
-                $"{site.Name}: {placed.Piece} stands on the grid, on the land side of the waterfront");
+            // A mill (#11487) stands out over the water on its footing, by no more than a water slot reaches.
+            float beyond = piece.Wheel is null ? 0 : TownBlock.WaterBuildingMetres;
+            Check.That(corners.All(c => c.X > ground.Landward && c.X < TownGround.Waterfront + beyond && c.Z > ground.Grid.AcrossMin && c.Z < ground.AcrossMax),
+                $"{site.Name}: {placed.Piece} stands on the grid, on the land side of the waterfront{(beyond > 0 ? " or out over its water by its footing" : "")}");
         }
 
         string[] kept = [.. site.Pieces.Select(piece => piece.Service).OfType<string>().Order(StringComparer.Ordinal)];
@@ -1043,6 +1121,21 @@ host.Call(engine =>
                     new(uint.MaxValue, uint.MaxValue), ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
                 float doorway = Vector3.Dot(doorstep - inward.Point, outward) - Vector3.Dot(doorstep - door, outward);
                 Check.That(inward.Present && doorway < 1, $"{site.Name}: {service.Name}'s doorway is closed, or its counter stands before its keeper (#11406) ({doorway:F2} m past the door)");
+            }
+
+            // A mill (#11487) is walked up to from the street, its door closed; it stands out over its water, which is not walked.
+            foreach (StoodPiece mill in TownStanding.Pieces(site, towns.Kit, TownStanding.Drawn(site.Settlement.Ground, Flat)).Where(piece => piece.Kit.Wheel is not null))
+            {
+                Vector3 door = Local(mill.At(mill.Kit.Entrance!.Value));
+                Vector3 outward = Vector3.Normalize(Local(mill.At(mill.Kit.Entrance.Value + Vector3.UnitZ)) - door);
+                Vector3 doorstep = Local(mill.At(mill.Kit.Keeper!.Value)) + (outward * 2);
+                Check.That(Walkable(doorstep), $"{site.Name}: the ground before {mill.Kit.Key}'s door is walkable");
+                NavigationStepResult route = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(session, arrival, doorstep, 400f, 400_000U));
+                Check.Equal(NavigationPathOutcome.Reached, route.Outcome, $"{site.Name}: the streets lead from the arrival to {mill.Kit.Key}'s door");
+                SpatialHit inward = engine.Spatial.CastRay(new SpatialRaycastRequest(session, doorstep + new Vector3(0, 1, 0), -outward, 8,
+                    new(uint.MaxValue, uint.MaxValue), ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
+                float doorway = Vector3.Dot(doorstep - inward.Point, outward) - Vector3.Dot(doorstep - door, outward);
+                Check.That(inward.Present && doorway < 1, $"{site.Name}: {mill.Kit.Key}'s doorway is closed ({doorway:F2} m past the door)");
             }
 
             presence.Dispose();

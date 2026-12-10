@@ -6159,6 +6159,752 @@
           ]
         }
       }
+    },
+    "bank-mill-ochre-terracotta": {
+      "kind": "building",
+      "design": "bank-mill",
+      "set": "ochre-terracotta",
+      "variant": 1,
+      "settlements": [
+        "Town"
+      ],
+      "wealth": [
+        "comfortable",
+        "rich"
+      ],
+      "bounds": {
+        "min": [
+          -4.9,
+          -4.49,
+          -3.52
+        ],
+        "max": [
+          5.292,
+          9.785,
+          4.45
+        ]
+      },
+      "entrance": [
+        0.0,
+        1.3,
+        3.2
+      ],
+      "keeper": [-0.2, 0, 3.75],
+      "selection": {
+        "centre": [
+          0,
+          2.875,
+          -0.0
+        ],
+        "size": [
+          9.0,
+          5.75,
+          6.0
+        ]
+      },
+      "lamps": [
+        [
+          1.2,
+          2.65,
+          3.3
+        ]
+      ],
+      "chimneys": [
+        [
+          -3.95,
+          9.85,
+          -0.3
+        ]
+      ],
+      "mesh": "towns/kit/bank-mill-ochre-terracotta.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.yellow-ochre-limewash",
+        "wood",
+        "trim.dark-oak",
+        "planks.yellow-ochre",
+        "roof.terracotta",
+        "rope",
+        "paint.slate-blue",
+        "curtain",
+        "interior",
+        "glass"
+      ],
+      "wheel": {
+        "mesh": "towns/kit/bank-mill-ochre-terracotta-wheel.glb",
+        "materials": [
+          "wood",
+          "iron",
+          "trim.dark-oak"
+        ],
+        "pit": {
+          "mesh": "towns/kit/bank-mill-ochre-terracotta-pit.glb",
+          "materials": [
+            "trim.dark-oak",
+            "wall.bare-fieldstone"
+          ]
+        },
+        "axle": [
+          1.6,
+          0.45,
+          -4.0
+        ],
+        "axis": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "radius": 2.4,
+        "dip": 0.45,
+        "spin": -0.6
+      },
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/bank-mill-ochre-terracotta-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.bare-stone"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/bank-mill-ochre-terracotta-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.terracotta",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.bare-stone"
+          ]
+        }
+      }
+    },
+    "bank-mill-grey-slate": {
+      "kind": "building",
+      "design": "bank-mill",
+      "set": "grey-slate",
+      "variant": 1,
+      "settlements": [
+        "Town"
+      ],
+      "wealth": [
+        "rich"
+      ],
+      "bounds": {
+        "min": [
+          -4.9,
+          -4.49,
+          -3.52
+        ],
+        "max": [
+          5.292,
+          9.785,
+          4.45
+        ]
+      },
+      "entrance": [
+        0.0,
+        1.3,
+        3.2
+      ],
+      "keeper": [-0.2, 0, 3.75],
+      "selection": {
+        "centre": [
+          0,
+          2.875,
+          -0.0
+        ],
+        "size": [
+          9.0,
+          5.75,
+          6.0
+        ]
+      },
+      "lamps": [
+        [
+          1.2,
+          2.65,
+          3.3
+        ]
+      ],
+      "chimneys": [
+        [
+          -3.95,
+          9.85,
+          -0.3
+        ]
+      ],
+      "mesh": "towns/kit/bank-mill-grey-slate.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.pale-grey-limewash",
+        "wood",
+        "trim.dark-oak",
+        "planks.red-ochre",
+        "roof.slate",
+        "rope",
+        "paint.spanish-brown",
+        "curtain",
+        "interior",
+        "glass"
+      ],
+      "wheel": {
+        "mesh": "towns/kit/bank-mill-grey-slate-wheel.glb",
+        "materials": [
+          "wood",
+          "iron",
+          "trim.dark-oak"
+        ],
+        "pit": {
+          "mesh": "towns/kit/bank-mill-grey-slate-pit.glb",
+          "materials": [
+            "trim.dark-oak",
+            "wall.bare-fieldstone"
+          ]
+        },
+        "axle": [
+          1.6,
+          0.45,
+          -4.0
+        ],
+        "axis": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "radius": 2.4,
+        "dip": 0.45,
+        "spin": -0.6
+      },
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/bank-mill-grey-slate-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-masonry",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.bare-stone"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/bank-mill-grey-slate-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.slate",
+            "wear.damp-masonry",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds",
+            "wear.bare-stone"
+          ]
+        }
+      }
+    },
+    "bank-mill-limewash-shakes": {
+      "kind": "building",
+      "design": "bank-mill",
+      "set": "limewash-shakes",
+      "variant": 1,
+      "settlements": [
+        "Town"
+      ],
+      "wealth": [
+        "comfortable"
+      ],
+      "bounds": {
+        "min": [
+          -4.9,
+          -4.49,
+          -3.52
+        ],
+        "max": [
+          5.292,
+          9.785,
+          4.45
+        ]
+      },
+      "entrance": [
+        0.0,
+        1.3,
+        3.2
+      ],
+      "keeper": [-0.2, 0, 3.75],
+      "selection": {
+        "centre": [
+          0,
+          2.875,
+          -0.0
+        ],
+        "size": [
+          9.0,
+          5.75,
+          6.0
+        ]
+      },
+      "lamps": [
+        [
+          1.2,
+          2.65,
+          3.3
+        ]
+      ],
+      "chimneys": [
+        [
+          -3.95,
+          9.85,
+          -0.3
+        ]
+      ],
+      "mesh": "towns/kit/bank-mill-limewash-shakes.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "wall.pale-grey-limewash",
+        "wood",
+        "trim.oak",
+        "planks.oiled",
+        "roof.silver-shakes",
+        "rope",
+        "paint.pearl-grey",
+        "curtain",
+        "interior",
+        "glass"
+      ],
+      "wheel": {
+        "mesh": "towns/kit/bank-mill-limewash-shakes-wheel.glb",
+        "materials": [
+          "wood",
+          "iron",
+          "trim.oak"
+        ],
+        "pit": {
+          "mesh": "towns/kit/bank-mill-limewash-shakes-pit.glb",
+          "materials": [
+            "trim.oak",
+            "wall.bare-fieldstone"
+          ]
+        },
+        "axle": [
+          1.6,
+          0.45,
+          -4.0
+        ],
+        "axis": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "radius": 2.4,
+        "dip": 0.45,
+        "spin": -0.6
+      },
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/bank-mill-limewash-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.bare-stone",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/bank-mill-limewash-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.silver-shakes",
+            "wear.bare-stone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
+    },
+    "bank-mill-fieldstone-shakes": {
+      "kind": "building",
+      "design": "bank-mill",
+      "set": "fieldstone-shakes",
+      "variant": 1,
+      "settlements": [
+        "Town"
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "bounds": {
+        "min": [
+          -4.9,
+          -4.49,
+          -3.52
+        ],
+        "max": [
+          5.292,
+          9.785,
+          4.45
+        ]
+      },
+      "entrance": [
+        0.0,
+        1.3,
+        3.2
+      ],
+      "keeper": [-0.2, 0, 3.75],
+      "selection": {
+        "centre": [
+          0,
+          2.875,
+          -0.0
+        ],
+        "size": [
+          9.0,
+          5.75,
+          6.0
+        ]
+      },
+      "lamps": [
+        [
+          1.2,
+          2.65,
+          3.3
+        ]
+      ],
+      "chimneys": [
+        [
+          -3.95,
+          9.85,
+          -0.3
+        ]
+      ],
+      "mesh": "towns/kit/bank-mill-fieldstone-shakes.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "planks.unpainted",
+        "wood",
+        "trim.oak",
+        "roof.honey-shakes",
+        "rope",
+        "paint.unpainted",
+        "curtain",
+        "interior",
+        "glass"
+      ],
+      "wheel": {
+        "mesh": "towns/kit/bank-mill-fieldstone-shakes-wheel.glb",
+        "materials": [
+          "wood",
+          "iron",
+          "trim.oak"
+        ],
+        "pit": {
+          "mesh": "towns/kit/bank-mill-fieldstone-shakes-pit.glb",
+          "materials": [
+            "trim.oak",
+            "wall.bare-fieldstone"
+          ]
+        },
+        "axle": [
+          1.6,
+          0.45,
+          -4.0
+        ],
+        "axis": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "radius": 2.4,
+        "dip": 0.45,
+        "spin": -0.6
+      },
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/bank-mill-fieldstone-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.damp-fieldstone",
+            "wear.weeds",
+            "wear.fresh-plank",
+            "wear.grey-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/bank-mill-fieldstone-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.damp-fieldstone",
+            "wear.fresh-plank",
+            "wear.grey-plank",
+            "wear.weeds"
+          ]
+        }
+      }
+    },
+    "race-mill-fieldstone-shakes": {
+      "kind": "building",
+      "design": "race-mill",
+      "set": "fieldstone-shakes",
+      "variant": 1,
+      "settlements": [
+        "Village"
+      ],
+      "wealth": [
+        "modest",
+        "comfortable"
+      ],
+      "bounds": {
+        "min": [
+          -4.15,
+          -3.49,
+          -2.9
+        ],
+        "max": [
+          3.72,
+          6.535,
+          3.4
+        ]
+      },
+      "entrance": [
+        -1.05,
+        1.3,
+        2.7
+      ],
+      "keeper": [-1.25, 0, 3.25],
+      "selection": {
+        "centre": [
+          0,
+          1.45,
+          -0.0
+        ],
+        "size": [
+          6.4,
+          2.9,
+          5.0
+        ]
+      },
+      "lamps": [
+        [
+          -0.05,
+          2.6,
+          2.8
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          6.6,
+          -1.3
+        ]
+      ],
+      "mesh": "towns/kit/race-mill-fieldstone-shakes.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "planks.unpainted",
+        "curtain",
+        "paint.unpainted",
+        "interior",
+        "trim.oak",
+        "glass",
+        "roof.honey-shakes",
+        "wood"
+      ],
+      "wheel": {
+        "mesh": "towns/kit/race-mill-fieldstone-shakes-wheel.glb",
+        "materials": [
+          "wood",
+          "iron",
+          "trim.oak"
+        ],
+        "pit": {
+          "mesh": "towns/kit/race-mill-fieldstone-shakes-pit.glb",
+          "materials": [
+            "trim.oak",
+            "wood",
+            "wall.bare-fieldstone",
+            "planks.unpainted"
+          ]
+        },
+        "axle": [
+          0.0,
+          -0.15,
+          -3.325
+        ],
+        "axis": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "radius": 1.8,
+        "dip": 0.45,
+        "spin": -0.5
+      },
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/race-mill-fieldstone-shakes-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/race-mill-fieldstone-shakes-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.gap",
+            "roof.honey-shakes",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
+    },
+    "race-mill-tarred-thatch": {
+      "kind": "building",
+      "design": "race-mill",
+      "set": "tarred-thatch",
+      "variant": 1,
+      "settlements": [
+        "Village"
+      ],
+      "wealth": [
+        "modest"
+      ],
+      "bounds": {
+        "min": [
+          -4.15,
+          -3.49,
+          -2.9
+        ],
+        "max": [
+          3.8,
+          6.535,
+          3.4
+        ]
+      },
+      "entrance": [
+        -1.05,
+        1.3,
+        2.7
+      ],
+      "keeper": [-1.25, 0, 3.25],
+      "selection": {
+        "centre": [
+          0,
+          1.45,
+          -0.0
+        ],
+        "size": [
+          6.4,
+          2.9,
+          5.0
+        ]
+      },
+      "lamps": [
+        [
+          -0.05,
+          2.6,
+          2.8
+        ]
+      ],
+      "chimneys": [
+        [
+          0.0,
+          6.6,
+          -1.3
+        ]
+      ],
+      "mesh": "towns/kit/race-mill-tarred-thatch.glb",
+      "materials": [
+        "wall.buff-dressed",
+        "iron",
+        "wall.bare-fieldstone",
+        "window",
+        "planks.tarred",
+        "curtain",
+        "paint.unpainted",
+        "interior",
+        "trim.dark-oak",
+        "glass",
+        "roof.thatch",
+        "wood"
+      ],
+      "wheel": {
+        "mesh": "towns/kit/race-mill-tarred-thatch-wheel.glb",
+        "materials": [
+          "wood",
+          "iron",
+          "trim.dark-oak"
+        ],
+        "pit": {
+          "mesh": "towns/kit/race-mill-tarred-thatch-pit.glb",
+          "materials": [
+            "trim.dark-oak",
+            "wood",
+            "wall.bare-fieldstone",
+            "planks.tarred"
+          ]
+        },
+        "axle": [
+          0.0,
+          -0.15,
+          -3.325
+        ],
+        "axis": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "radius": 1.8,
+        "dip": 0.45,
+        "spin": -0.5
+      },
+      "wear": {
+        "worn": {
+          "mesh": "towns/kit/race-mill-tarred-thatch-worn.glb",
+          "materials": [
+            "wear.moss",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        },
+        "neglected": {
+          "mesh": "towns/kit/race-mill-tarred-thatch-neglected.glb",
+          "materials": [
+            "wear.moss",
+            "wear.worn-thatch",
+            "wear.grey-plank",
+            "wear.fresh-plank",
+            "wear.weeds"
+          ]
+        }
+      }
     }
   }
 }

@@ -12,6 +12,14 @@ internal sealed record KitSign(string Mesh, string[] Materials, Vector3 Pivot, V
 internal sealed record KitWear(string Mesh, string[] Materials);
 
 /// <summary>
+/// A mill's water wheel (#11487): its mesh turning about its axle (<see cref="Axle"/>, the building's frame, along <see cref="Axis"/>)
+/// at <see cref="Spin"/> radians a second, and its pit (bearings, a race) standing still about the same axle. The kit builds them for
+/// water <see cref="Radius"/> less <see cref="Dip"/> under the axle; the town lifts both to its own water.
+/// </summary>
+internal sealed record KitWheel(string Mesh, string[] Materials, string PitMesh, string[] PitMaterials, Vector3 Axle, Vector3 Axis,
+    float Radius, float Dip, float Spin);
+
+/// <summary>
 /// One placeable piece of the town kit (authoring/tools/towns/export_kit.py), in its own frame: glTF Y-up, front
 /// facing +Z. A building also has an entrance, a selection box and a sign. A market stall (#11406) is a <see cref="Counter"/>
 /// building: its entrance is where the customer stands at its counter, not a doorway. A building with a <see cref="Space"/> has a
@@ -20,7 +28,8 @@ internal sealed record KitWear(string Mesh, string[] Materials);
 internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] Materials, Vector3 Min, Vector3 Max,
     Vector3[] Lamps, Vector3[] Chimneys, Vector3? Entrance = null, Vector3 SelectionCentre = default, Vector3 SelectionSize = default,
     KitSign? Sign = null, Vector3? Keeper = null, bool Counter = false, KitBox? Space = null, KitBox[]? ClearBoxes = null,
-    SettlementKind[]? Settlements = null, Wealth[]? Wealths = null, IReadOnlyDictionary<Upkeep, KitWear>? Wear = null)
+    SettlementKind[]? Settlements = null, Wealth[]? Wealths = null, IReadOnlyDictionary<Upkeep, KitWear>? Wear = null,
+    KitWheel? Wheel = null)
 {
     /// <summary>The places in its room an interior leaves empty.</summary>
     internal KitBox[] Clear => ClearBoxes ?? [];
@@ -34,9 +43,17 @@ internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] M
 
 /// <summary>
 /// A piece as a town's plan places it, in the town's frame (#11403); a service piece is kept by a keeper the traveller talks to at
-/// its door (#11405). A pier reaches out over the water along its +X and is fitted to the measured shore when its town stands (#10004).
+/// its door (#11405). A pier reaches out over the water along its +X and is fitted to the measured shore when its town stands (#10004);
+/// a mill's wheel (#11487) is stood at its town's water.
 /// </summary>
-internal sealed record TownPiece(string Piece, Vector3 At, float Yaw, string? Service, bool Pier = false, Upkeep Upkeep = Upkeep.Kept);
+internal sealed record TownPiece(string Piece, Vector3 At, float Yaw, string? Service, bool Pier = false, Upkeep Upkeep = Upkeep.Kept,
+    StoodWheel? Wheel = null);
+
+/// <summary>
+/// A mill's wheel as its town stands it (#11487): its axle's height in the building's frame, over the town's water by the wheel's
+/// radius less its dip, and whether it finds water under it to turn in.
+/// </summary>
+internal sealed record StoodWheel(float Height, bool Turns);
 
 /// <summary>Text that holds under some conditions (all of its tags), or always when it names none.</summary>
 internal sealed record TownLine(string[] When, string Text);
@@ -198,6 +215,17 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
                         level => new KitWear(level.Value.GetProperty("mesh").GetString()!, Strings(level.Value.GetProperty("materials")))),
                 };
             if (piece.TryGetProperty("clear", out JsonElement clear)) read = read with { ClearBoxes = [.. clear.EnumerateArray().Select(Box)] };
+            if (piece.TryGetProperty("wheel", out JsonElement wheel))
+            {
+                JsonElement pit = wheel.GetProperty("pit");
+                read = read with
+                {
+                    Wheel = new(wheel.GetProperty("mesh").GetString()!, Strings(wheel.GetProperty("materials")), pit.GetProperty("mesh").GetString()!,
+                        Strings(pit.GetProperty("materials")), Vector(wheel.GetProperty("axle")), Vector3.Normalize(Vector(wheel.GetProperty("axis"))),
+                        wheel.GetProperty("radius").GetSingle(), wheel.GetProperty("dip").GetSingle(), wheel.GetProperty("spin").GetSingle()),
+                };
+            }
+
             if (piece.TryGetProperty("sign", out JsonElement sign))
                 read = read with
                 {

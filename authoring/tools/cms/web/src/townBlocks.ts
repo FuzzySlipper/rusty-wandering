@@ -69,6 +69,8 @@ export interface KitEntry {
   wealth?: string[] | null;
   /** Its wear overlays by upkeep level (#11486), each a mesh standing over the building in its own frame. */
   wear?: Record<string, string>;
+  /** A mill's wheel and its pit (#11487), each a mesh about the axle, which stands here in the building's frame as the kit built it. */
+  wheel?: { mesh: string; pit: string; axle: [number, number, number] } | null;
 }
 
 /** A building's upkeep levels (#11486): kept is the building as built; the others lay its wear overlay over it. */

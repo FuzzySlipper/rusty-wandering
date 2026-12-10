@@ -1,0 +1,129 @@
+{
+ "key": "mill-yard",
+ "role": "yard",
+ "settlements": [
+  "Village"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "water",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "GGGGGGRRRRRRRRRW",
+  "GGGGGGRRRRRRRRRW",
+  "GGGGGGYYYYYYYYYW",
+  "GGGGGGYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "LLLLLLLLLLLLLLYW",
+  "LLLLLLLLLLLLLLYW",
+  "YYYYYYYLLYYYYLYW",
+  "YYYYYYYLLYYYYLYW",
+  "YYYYYYYLLYYYYLYW",
+  "YYYYYYYLLYYYYLYW",
+  "GGGGGYYLLYYYYYYW",
+  "GGGGGYYLLYYYYYYW",
+  "GGGGGYYLLYYYYYYW"
+ ],
+ "buildings": [
+  {
+   "slot": "mill",
+   "type": "mill",
+   "at": [31, 20],
+   "yaw": 270,
+   "footprint": [8.5, 7],
+   "water": true,
+   "fill": [
+    "race-mill-fieldstone-shakes",
+    "race-mill-tarred-thatch"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "sacks",
+   "at": [25.5, 12]
+  },
+  {
+   "piece": "crates",
+   "at": [22, 4]
+  },
+  {
+   "piece": "crates",
+   "at": [24.5, 4]
+  },
+  {
+   "piece": "barrel",
+   "at": [28, 4.5]
+  },
+  {
+   "piece": "cutting-table",
+   "at": [16, 5]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [2, 2]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [6, 2]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [10, 2]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 6]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [6, 6]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [10, 6]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [2, 7.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [6, 7.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [10, 7.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [11.5, 6],
+   "yaw": 270
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 28]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [6, 28]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [2, 26.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [6, 26.5]
+  }
+ ],
+ "markers": []
+}

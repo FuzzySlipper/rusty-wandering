@@ -165,6 +165,13 @@ internal static class TownPlanner
     /// </summary>
     internal const int VillageYardFromCells = 2, VillageMarketFromCells = 3, VillageMarketOneIn = 2;
 
+    /// <summary>
+    /// A river town keeps a mill on its waterfront, a bank mill (#11487; Patch, 2026-12-10); a village beside its water has one in
+    /// <see cref="VillageMillOneIn"/>, drawn from its key: a race mill standing in its working yard. A place the rules lay no plan
+    /// for with its mill is laid without one.
+    /// </summary>
+    internal const int VillageMillOneIn = 2;
+
     /// <summary>The most cells the search tries before giving up on a grid.</summary>
     private const int SearchLimit = 200_000;
 
@@ -233,11 +240,25 @@ internal static class TownPlanner
                 : null);
         if (laid is not null && Cut(laid, grid, shape, content, identity) is TownPlan cut && Problems(cut, content).Count == 0)
             return cut;
-        // The side the traveller comes in from is drawn; where the library lays nothing from there, the other side is tried.
+        // The side the traveller comes in from is drawn; where the library lays nothing from there, the other side is tried. A place
+        // that keeps a mill is laid with it from either side first, then without.
         BlockSide arrival = Draw(identity, "arrival") % 2 == 0 ? BlockSide.North : BlockSide.South;
-        return Search(shape with { Arrival = arrival }, identity, content)
-            ?? Search(shape with { Arrival = arrival == BlockSide.North ? BlockSide.South : BlockSide.North }, identity, content);
+        foreach (bool mill in WantsMill(shape, identity) ? new[] { true, false } : [false])
+            if ((Search(shape with { Arrival = arrival }, identity, content, mill)
+                ?? Search(shape with { Arrival = arrival == BlockSide.North ? BlockSide.South : BlockSide.North }, identity, content, mill)) is TownPlan laidOut)
+                return laidOut;
+        return null;
     }
+
+    /// <summary>
+    /// Whether the rules lay a place with a mill (#11487): every river town; a village beside its water with room for its working
+    /// yard, one in <see cref="VillageMillOneIn"/>; never a port, whose plan is hand-laid, nor a place inland.
+    /// </summary>
+    internal static bool WantsMill(TownPlan shape, ulong identity) => !shape.Inland && (shape.Kind == SettlementKind.Town
+        || (shape.Village && shape.Columns * shape.Rows >= VillageYardFromCells && Draw(identity, "village-mill") % VillageMillOneIn == 0));
+
+    /// <summary>Whether a block keeps a mill (#11487).</summary>
+    internal static bool Mill(TownBlock block) => block.Buildings.Any(building => building.Type == TownBlock.MillType);
 
     /// <summary>A hand-laid plan cut to the grid its town's ground kept (a steep site drops its landward column or a side row).</summary>
     private static TownPlan? Cut(HandLaidPlan laid, TownGrid grid, TownPlan shape, TownContent content, ulong identity)
@@ -310,7 +331,8 @@ internal static class TownPlanner
     /// open; the traveller comes in on a street; every street is joined to the one they come in on. A town's waterfront column is quays
     /// with their water to the east, and it keeps one inn and one provisioner and a market where it has room for one. A village (#11452)
     /// keeps no quay and no water side, turns no lane into its water, keeps an inn or a provisioner or one of each, a working yard
-    /// from <see cref="VillageYardFromCells"/> blocks, and at most one market, from <see cref="VillageMarketFromCells"/>.
+    /// from <see cref="VillageYardFromCells"/> blocks, and at most one market, from <see cref="VillageMarketFromCells"/>. A place keeps
+    /// one mill at most (#11487), on its waterfront: a village's mill yard is the one block it lays with a water side, to the east.
     /// </summary>
     internal static IReadOnlyList<string> Problems(TownPlan plan, TownContent content)
     {
@@ -341,7 +363,8 @@ internal static class TownPlanner
             {
                 BlockEdge edge = block.Edges[side];
                 if (edge == BlockEdge.Rim) Problem(column, row, $"its {side} side is a rim, which a river town has none of");
-                if (edge == BlockEdge.Water && (village || !(waterfront && side == BlockSide.East))) Problem(column, row, $"its {side} side is water inland");
+                if (edge == BlockEdge.Water && !(waterfront && side == BlockSide.East && (!village || (!plan.Inland && Mill(block)))))
+                    Problem(column, row, $"its {side} side is water inland");
             }
 
             if (!waterfront && Block(column + 1, row).Edges[BlockSide.West] != block.Edges[BlockSide.East])
@@ -356,6 +379,9 @@ internal static class TownPlanner
         for (int i = 0; i < Services.Length; i++)
             if (village ? kept[i] > 1 : kept[i] != 1) problems.Add($"{plan.Source}: keeps {kept[i]} of the {Services[i]}, not {(village ? "one at most" : "one")}");
         if (village && kept.Sum() == 0) problems.Add($"{plan.Source}: keeps neither an inn nor a provisioner");
+
+        int mills = Count(block => block.Buildings.Count(building => building.Type == TownBlock.MillType));
+        if (mills > 1) problems.Add($"{plan.Source}: keeps {mills} mills, not one at most");
 
         int markets = Count(block => block.Role == Market ? 1 : 0);
         if (village)
@@ -438,9 +464,9 @@ internal static class TownPlanner
     /// A plan laid by the role rules on a plan's <paramref name="shape"/> (its grid, kind and arrival side): a depth-first search over
     /// the cells, a town's waterfront first, then the land from the arrival side back, each cell trying the blocks of the library laid in
     /// its settlement type in an order drawn from the town's key. A village (#11452) has no waterfront to lay first, and draws from its
-    /// key whether it has a market.
+    /// key whether it has a market. With <paramref name="mill"/> (#11487) the plan keeps one mill on its waterfront; without, none.
     /// </summary>
-    private static TownPlan? Search(TownPlan shape, ulong identity, TownContent content)
+    private static TownPlan? Search(TownPlan shape, ulong identity, TownContent content, bool mill)
     {
         int columns = shape.Columns, rows = shape.Rows;
         BlockSide arrival = shape.Arrival;
@@ -491,6 +517,10 @@ internal static class TownPlanner
             bool served = Services.Any(service => services(service) > 0);
             int markets = chosen.OfType<TownBlock>().Count(block => block.Role == Market);
             int yards = chosen.OfType<TownBlock>().Count(block => block.Role == Yard);
+            int mills = chosen.OfType<TownBlock>().Count(Mill);
+            // A plan with its mill lays it on the waterfront: the last waterfront cell left takes it.
+            int waterfrontLeft = order.Count(cell => cell.Column == columns - 1 && chosen[(cell.Column * rows) + cell.Row] is null);
+            bool owesMill = mill && mills == 0 && column == columns - 1 && waterfrontLeft == 1;
             // The cells still to fill on the land side, this one included, must leave room for the services, the market and a village's yard.
             int landLeft = order.Count(cell => !Quayside(cell.Column) && chosen[(cell.Column * rows) + cell.Row] is null);
             int owed = (village ? (served ? 0 : 1) : Services.Count(service => services(service) == 0))
@@ -501,6 +531,7 @@ internal static class TownPlanner
                 .Where(block => Services.All(service => services(service) + block.Buildings.Count(building => building.Service == service) <= 1))
                 .Where(block => block.Role != Market || (wantMarket && markets == 0 && row == shape.ArrivalRow && block.Edges[arrival] == BlockEdge.Street))
                 .Where(block => block.Role != Yard || (wantYard && yards == 0))
+                .Where(block => Mill(block) ? mill && mills == 0 : !owesMill)
                 .Where(block => !block.Buildings.Any(building => building.Service == "inn") || OnArrivalSide(shape, row))
                 .Where(block => block.Role != Houses || rows == 1 || row != shape.ArrivalRow)
                 .Where(block => block.Role != Garden || column == 0)
@@ -520,7 +551,10 @@ internal static class TownPlanner
             bool waterfront = column == columns - 1;
             if (village)
             {
-                if (block.Edges.Values.Any(edge => edge is BlockEdge.Water or BlockEdge.Rim)) return false;
+                // A village's mill yard (#11487) is the one block it lays with a water side: east, on a waterfront beside its water.
+                bool millSide = waterfront && !shape.Inland && Mill(block);
+                if (block.Edges.Any(edge => edge.Value is BlockEdge.Rim || (edge.Value is BlockEdge.Water && !(millSide && edge.Key == BlockSide.East))))
+                    return false;
                 if (waterfront && !shape.Inland && block.Edges[BlockSide.East] == BlockEdge.Street) return false;
             }
             else

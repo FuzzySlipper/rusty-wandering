@@ -85,6 +85,14 @@ export function createBlockContents(kit: Record<string, KitEntry>, mesh: MeshSou
     // A worn or neglected building stands under its wear overlay (#11486), in its own frame.
     const wear = upkeep ? entry.wear?.[upkeep] : undefined;
     if (wear) root.add((await mesh(wear)).clone(true));
+    // A mill's wheel and pit (#11487) stand about its axle, at the water the kit builds for: a town lifts them to its own.
+    if (entry.wheel) {
+      for (const part of [entry.wheel.mesh, entry.wheel.pit]) {
+        const placed = (await mesh(part)).clone(true);
+        placed.position.set(...entry.wheel.axle);
+        root.add(placed);
+      }
+    }
     root.position.set(at[0], y, at[1]);
     root.rotation.y = turn(yaw);
     root.userData.piece = piece;

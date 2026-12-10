@@ -52,6 +52,17 @@ WEAR_CLEAR = 0.12  # and keeps this far from an opening's edge
 WALL_PATCHES, WALL_TRIES = (1, 4), 24  # patches a wall face takes worn and neglected, and the places tried for them
 MOSS_CLUMPS, MOSS_TUFTS = (2, 6), (3, 6)  # moss clumps a roof slope takes worn and neglected, and the tufts in a clump
 
+# Mills (#11487): the wheel hangs beside the mill's back wall, which stands out over its water on a stone footing. The wheel
+# turns about its axle and stands with its pit (the bearings, and a race mill's race wall, breast and sluice) at the water's
+# height, which only the town knows: the kit builds them for water this far under the floor's ground, and export_kit cuts
+# both out about the axle so the town can lift them to its own water.
+WHEEL_WATER = 1.5  # the water under the ground the kit is built for (m)
+WHEEL_DIP = 0.45  # how deep the wheel's lowest float stands in the water
+WHEEL_GAP = 0.35  # between the back wall's face and the wheel's near rim
+WHEEL_SPIN = {"undershot": -0.6, "breast": -0.5}  # radians a second about the axle: the bottom runs downstream (+x)
+PIT_DEPTH = 3.0  # how far below the wheel's lowest float the pit's stonework reaches into the river bed
+LOADING_DOOR = (1.2, 1.9)  # a hoist's loading door, width and height
+
 
 def load():
     palette = json.loads((HERE / "palette.json").read_text())
@@ -405,6 +416,10 @@ def wall_faces(plan, index, f):
         elif side == "front":
             count = plan.d["upper"]
             xs = [-w / 2 + (i + 1) * w / (count + 1) for i in range(count)]
+            if plan.d.get("hoist") and index == plan.storeys - 1:
+                # A mill's hoist (#11487): the top storey's middle opening is the loading door its sacks come up through.
+                xs = [x for x in xs if abs(x) > LOADING_DOOR[0]]
+                holes.append((-LOADING_DOOR[0] / 2, LOADING_DOOR[0] / 2, z0 + 0.1, z0 + 0.1 + LOADING_DOOR[1]))
             for x in xs:
                 holes.append((x - 0.5, x + 0.5, z0 + UPPER_SILL, z0 + UPPER_SILL + UPPER_HEIGHT))
                 windows.append((x, z0 + UPPER_SILL, 1.0, UPPER_HEIGHT))
@@ -706,6 +721,115 @@ def lamps(plan, root):
     lantern("entrance.lantern", (x, plan.front_y - 0.3, plan.floor + (COUNTER_HEAD if plan.counter else DOOR_HEIGHT) + 0.1), root, lights=False)
 
 
+def footing(plan, f, root):
+    """A mill's stone footing (#11487): the body stands on it down into its water, hidden in the ground on the land side."""
+    depth = plan.d.get("footing")
+    if depth:
+        box("footing", (0, (plan.front_y + plan.back_y) / 2, -depth / 2 + 0.01), (plan.w + 0.12, plan.depth + 0.12, depth), f["chimney"], root, bevel=0.03)
+
+
+def hoist(plan, f, root):
+    """A mill's hoist (#11487): a plank loading door in the top storey's front, a hood over it breaking the eave, and the hoist
+    beam with its pulley and rope out over the street."""
+    if not plan.d.get("hoist"):
+        return
+    z0 = plan.ground_top if plan.storeys > 1 else plan.floor
+    front = plan.front_y - plan.jetty
+    width, height = LOADING_DOOR
+    t = THICKNESS[plan.walls[-1]]
+    bottom, top = z0 + 0.1, z0 + 0.1 + height
+    box("hoist.door", (0, front + t / 2, (bottom + top) / 2), (width - 0.04, 0.06, height - 0.04), f["planks"], root)
+    for x in (-width / 2 - 0.06, width / 2 + 0.06):
+        box("hoist.jamb", (x, front - 0.02, (bottom + top) / 2), (0.12, 0.1, height + 0.12), f["trim"], root)
+    box("hoist.head", (0, front - 0.02, top + 0.06), (width + 0.24, 0.1, 0.12), f["trim"], root)
+    # The hood: two little slopes over the door, out past the main roof's eave, ridged square to the wall.
+    out, eave, apex, half = 1.35, top + 0.25, top + 1.05, width / 2 + 0.45
+    for sign in (-1, 1):
+        corners = [(sign * half, front - out, eave), (sign * half, front + 0.2, eave), (0, front + 0.2, apex), (0, front - out, apex)]
+        if sign < 0:
+            corners = [corners[1], corners[0], corners[3], corners[2]]
+        slab(f"hoist.hood{sign}", corners, 0.12, f["roof"], root, 1)
+    gable("hoist.gable", [(-half + 0.12, front - out + 0.1, eave), (half - 0.12, front - out + 0.1, eave), (0, front - out + 0.1, apex - 0.08)], 0.08, f["planks"], root)
+    for sign in (-1, 1):
+        beam("hoist.cheek", (sign * (half - 0.1), front, eave), (sign * (half - 0.1), front - out + 0.1, eave), 0.1, f["trim"], root)
+    beam("hoist.beam", (0, front + 0.3, eave + 0.3), (0, front - out - 0.1, eave + 0.3), 0.2, "wood", root)
+    box("hoist.pulley", (0, front - out + 0.15, eave + 0.05), (0.1, 0.32, 0.32), "iron", root, bevel=0)
+    beam("hoist.rope", (0, front - out + 0.15, eave), (0, front - out + 0.15, plan.floor + 1.1), 0.035, "rope", root)
+    box("hoist.hook", (0, front - out + 0.15, plan.floor + 1.02), (0.06, 0.06, 0.16), "iron", root, bevel=0)
+
+
+def wheel(plan, f, root):
+    """A mill's wheel and its pit (#11487), beside the back wall with the axle square to it, as two roots about the axle:
+    `mill.wheel` turns, `mill.pit` stands still. An undershot wheel's floats dip into the stream and its outer bearing stands on a
+    stone pier; a breast wheel turns in a race walled off the stream, under a sluice, against a curved breast."""
+    spec = plan.d.get("wheel")
+    if not spec:
+        return None
+    r, width, kind = spec["radius"], spec["width"], spec["kind"]
+    count = spec.get("floats", 16)
+    centre = (spec.get("at", 0.0), plan.back_y + WHEEL_GAP + width / 2, -WHEEL_WATER + r - WHEEL_DIP)
+    turning = empty("mill.wheel", centre, 0, root)
+    pit = empty("mill.pit", centre, 0, root)
+    wall = -(width / 2 + WHEEL_GAP)  # the back wall's face, in the wheel's frame (y)
+    water = -(r - WHEEL_DIP)
+    bed = -r - PIT_DEPTH
+    rim = r - 0.12
+    # Two rims of straight felloes, spokes from the hub, floats (or a breast wheel's buckets) between the rims.
+    for side in (-1, 1):
+        y = side * (width / 2 - 0.07)
+        for i in range(count):
+            a0, a1 = 2 * math.pi * i / count, 2 * math.pi * (i + 1) / count
+            beam("wheel.rim", (math.cos(a0) * rim, y, math.sin(a0) * rim), (math.cos(a1) * rim, y, math.sin(a1) * rim), 0.17, f["trim"], turning)
+        for i in range(count // 2):
+            a = 2 * math.pi * (i + 0.25) / (count // 2)
+            beam("wheel.spoke", (0, y, 0), (math.cos(a) * (rim - 0.05), y, math.sin(a) * (rim - 0.05)), 0.13, f["trim"], turning)
+    depth = 0.5 if kind == "undershot" else 0.34
+    middle = (r + 0.08 - depth / 2) if kind == "undershot" else (r - depth / 2)
+    for i in range(count):
+        a = 2 * math.pi * (i + 0.5) / count
+        board = box("wheel.float", (math.cos(a) * middle, 0, math.sin(a) * middle), (0.05, width - 0.04, depth), "wood", turning, bevel=0.01)
+        board.rotation_euler.y = math.pi / 2 - a
+        if kind == "breast":
+            # A bucket's sole closes it toward the hub.
+            a_mid = a + math.pi / count
+            sole = box("wheel.sole", (math.cos(a_mid) * (r - depth), 0, math.sin(a_mid) * (r - depth)),
+                       (2 * math.pi * (r - depth) / count + 0.02, width - 0.18, 0.04), "wood", turning, bevel=0)
+            sole.rotation_euler.y = -(a_mid + math.pi / 2)
+    box("wheel.hub", (0, 0, 0), (0.62, width * 0.55, 0.62), f["trim"], turning)
+    for y in (-width * 0.28, width * 0.28):
+        box("wheel.band", (0, y, 0), (0.68, 0.06, 0.68), "iron", turning, bevel=0)
+    beam("wheel.axle", (0, wall - 0.25, 0), (0, width / 2 + 0.55, 0), 0.26, "wood", turning)
+
+    # The pit: the axle's bearing on the wall, and the far bearing out in the stream.
+    box("pit.bearing", (0, wall + 0.12, -0.24), (0.5, 0.24, 0.24), f["trim"], pit)
+    far = width / 2 + 0.45
+    if kind == "undershot":
+        # A stone pier from the bed up to the far bearing.
+        box("pit.pier", (0, far, (bed - 0.2) / 2), (0.95, 0.6, -bed - 0.2), f["chimney"], pit, bevel=0.03)
+        box("pit.bearing", (0, far, -0.2), (0.55, 0.5, 0.2), f["trim"], pit)
+    else:
+        # The race: a stone wall along the stream, just over the water, a timber post carrying the far bearing on it, a curved
+        # breast under the upstream side, and a sluice gate drawn up at the race's head.
+        length = 2 * (r + 1.3)
+        wall_top = water + 0.35
+        box("pit.race", (0, far + 0.05, (bed + wall_top) / 2), (length, 0.55, wall_top - bed), f["chimney"], pit, bevel=0.03)
+        box("pit.post", (0, far, (wall_top - 0.24) / 2), (0.3, 0.3, -wall_top - 0.24), f["trim"], pit)
+        box("pit.bearing", (0, far, -0.2), (0.5, 0.45, 0.2), f["trim"], pit)
+        steps = 8
+        for i in range(steps):
+            a0, a1 = math.pi * (1.0 + 0.45 * i / steps), math.pi * (1.0 + 0.45 * (i + 1) / steps)
+            a = (a0 + a1) / 2
+            board = box("pit.breast", (math.cos(a) * (r + 0.1), 0, math.sin(a) * (r + 0.1)),
+                        (2 * math.sin((a1 - a0) / 2) * (r + 0.1) + 0.02, width + 0.12, 0.07), "wood", pit, bevel=0)
+            board.rotation_euler.y = -(a + math.pi / 2)
+        head = -(r + 1.05)
+        for y in (wall + 0.15, far - 0.2):
+            box("pit.sluice.post", (head, y, (bed + water + 1.0) / 2), (0.2, 0.2, water + 1.0 - bed), f["trim"], pit)
+        box("pit.sluice.gate", (head, (wall + far) / 2, water + 0.45), (0.08, far - wall - 0.3, 0.7), f["planks"], pit)
+        box("pit.sluice.head", (head, (wall + far) / 2, water + 1.05), (0.24, far - wall + 0.1, 0.18), f["trim"], pit)
+    return turning, pit, spec
+
+
 def ring(rng, centre, e1, e2, rx, ry, points=10):
     """An irregular patch about a centre, as a fan: its outline's radii jittered, wound so that e1 x e2 is its face."""
     outline = []
@@ -891,6 +1015,9 @@ def generate(key, design, f):
         wall_t = storey(plan, index, f, root)
     interior(plan, f, root)
     tops = roof(plan, f, root, wall_t)
+    footing(plan, f, root)
+    hoist(plan, f, root)
+    wheel(plan, f, root)
     lamps(plan, root)
     props(plan, f, root)
     anchors = plan.anchors()

@@ -1,0 +1,81 @@
+{
+ "key": "mill-quay",
+ "role": "quay",
+ "settlements": [
+  "Town"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "water",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "RRRRRRRRRRRRRRRW",
+  "RRRRRRRRRRRRRRRW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "SSSSSSSSSSSSSYYW",
+  "SSSSSSSSSSSSSYYW",
+  "YYYYYYYSSYYYSYYW",
+  "YYYYYYYSSYYYSYYW",
+  "YYYYYYYSSYYYSYYW",
+  "YYYYYYYSSYYYSYYW",
+  "YYYYYYYSSYYYSYYW",
+  "YYYYYYYSSYYYYYYW",
+  "YYYYYYYSSYYYYYYW"
+ ],
+ "buildings": [
+  {
+   "slot": "mill",
+   "type": "mill",
+   "at": [30.5, 20],
+   "yaw": 270,
+   "footprint": [11, 8.5],
+   "water": true,
+   "fill": [
+    "bank-mill-fieldstone-shakes",
+    "bank-mill-grey-slate",
+    "bank-mill-limewash-shakes",
+    "bank-mill-ochre-terracotta"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "terrace-wall",
+   "at": [29.5, 7],
+   "attached": true
+  },
+  {
+   "piece": "sacks",
+   "at": [26, 11]
+  },
+  {
+   "piece": "sacks",
+   "at": [27.5, 12]
+  },
+  {
+   "piece": "crates",
+   "at": [24, 4]
+  },
+  {
+   "piece": "barrel",
+   "at": [27.5, 4.5]
+  },
+  {
+   "piece": "barrel",
+   "at": [28.5, 5.5]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [23, 19]
+  }
+ ]
+}

@@ -15,8 +15,11 @@ internal enum BlockEdge { Street, Open, Water, Rim }
 internal enum BlockTile { Street, Yard, Garden, Grass, Terrain, Water, Lane }
 
 /// <summary>A building slot: where a building of a type stands, the footprint it may fill, the kit buildings that may
-/// fill it, and the service it offers, if any. A building with a room takes an interior block of its service's trade (#11406).</summary>
-internal sealed record BlockBuilding(string Slot, string Type, Vector2 At, float Yaw, Vector2 Footprint, string[] Fill, string? Service);
+/// fill it, and the service it offers, if any. A building with a room takes an interior block of its service's trade (#11406). A
+/// <see cref="Water"/> slot (a mill's, #11487) stands at its block's water: its footprint may cover water tiles and reach out over
+/// the water side by up to <see cref="TownBlock.WaterBuildingMetres"/>.</summary>
+internal sealed record BlockBuilding(string Slot, string Type, Vector2 At, float Yaw, Vector2 Footprint, string[] Fill, string? Service,
+    bool Water = false);
 
 /// <summary>A kit piece placed loose in a block. <see cref="Attached"/> marks a piece meant to touch another (a pier on
 /// its quay wall), which the overlap check lets through. <see cref="Pier"/> marks a pier, which a town fits to its water (#10004).</summary>
@@ -68,6 +71,12 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
 
     /// <summary>How far a kit building may stand past its slot's footprint (m), for eaves and steps.</summary>
     internal const float FootprintSlack = .25f;
+
+    /// <summary>How far a water slot's building may stand out over its block's water side (m, #11487): a mill on its footing.</summary>
+    internal const float WaterBuildingMetres = 3;
+
+    /// <summary>The building slot type a mill fills (#11487).</summary>
+    internal const string MillType = "mill";
 
     /// <summary>Two placements overlap when their footprints share more than this (m²).</summary>
     internal const float OverlapArea = .05f;
@@ -208,7 +217,8 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             [.. Array(root, "buildings").Select(building => new BlockBuilding(building.GetProperty("slot").GetString()!,
                 building.GetProperty("type").GetString()!, Point(building.GetProperty("at")), Number(building, "yaw"),
                 Point(building.GetProperty("footprint")), [.. building.GetProperty("fill").EnumerateArray().Select(fill => fill.GetString()!)],
-                building.TryGetProperty("service", out JsonElement service) ? service.GetString() : null))],
+                building.TryGetProperty("service", out JsonElement service) ? service.GetString() : null,
+                building.TryGetProperty("water", out JsonElement water) && water.GetBoolean()))],
             [.. Array(root, "pieces").Select(piece => new BlockPiece(piece.GetProperty("piece").GetString()!, Point(piece.GetProperty("at")),
                 Number(piece, "yaw"), piece.TryGetProperty("attached", out JsonElement attached) && attached.GetBoolean(),
                 piece.TryGetProperty("pier", out JsonElement pier) && pier.GetBoolean()))],
@@ -263,9 +273,11 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             CheckPlacement(name, building.At, building.Yaw, Problem);
             Vector2 half = building.Footprint / 2;
             Vector2[] footprint = Corners(building.At, building.Yaw, -half, half);
-            if (!Inside(footprint, Vector4.Zero)) Problem($"{name}'s footprint leaves the block");
-            if (Covered(footprint).Any(tile => Ground[tile.Row, tile.Column] is BlockTile.Street or BlockTile.Lane or BlockTile.Water))
-                Problem($"{name}'s footprint covers street, lane or water tiles");
+            if (building.Water && !Edges.Values.Contains(BlockEdge.Water)) Problem($"{name} stands at the water, but the block has no water side");
+            if (!Inside(footprint, building.Water ? Reach(WaterBuildingMetres) : Vector4.Zero))
+                Problem(building.Water ? $"{name}'s footprint leaves the block other than out over its water" : $"{name}'s footprint leaves the block");
+            if (Covered(footprint).Any(tile => Ground[tile.Row, tile.Column] is BlockTile.Street or BlockTile.Lane || (!building.Water && Ground[tile.Row, tile.Column] == BlockTile.Water)))
+                Problem(building.Water ? $"{name}'s footprint covers street or lane tiles" : $"{name}'s footprint covers street, lane or water tiles");
             if (building.Service is string service && !services.Contains(service)) Problem($"{name} offers unknown service '{service}'");
             if (building.Fill.Length == 0) Problem($"{name} names no building to fill it");
             foreach (string fill in building.Fill)
@@ -288,6 +300,15 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
 
                 if (piece.Keeper is Vector3 keeper && TileAt(Place(building.At, building.Yaw, new(keeper.X, keeper.Z))) is null or BlockTile.Water)
                     Problem($"{name}: the keeper of '{fill}' does not stand on the block's ground");
+
+                // A mill's wheel (#11487) turns out in the stream, past the block's water side; a mill stands in a water slot.
+                if (piece.Wheel is KitWheel wheel)
+                {
+                    Vector2 axle = Place(building.At, building.Yaw, new(wheel.Axle.X, wheel.Axle.Z));
+                    if (!building.Water) Problem($"{name}: '{fill}' is a mill, which stands in a water slot");
+                    else if (Inside([axle], Vector4.Zero) || !Inside([axle], Reach(WaterBuildingMetres + wheel.Radius)))
+                        Problem($"{name}: the wheel of '{fill}' does not turn out over the block's water");
+                }
 
                 // A shop is two draws (#11406): the building, then an interior of its trade that fits the building's room.
                 if (building.Service is string trade && piece.Space is not null && interiors is not null
@@ -396,11 +417,10 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
     private bool IsSocket((int Row, int Column) tile) =>
         Enum.GetValues<BlockSide>().Where(side => Edges[side] == BlockEdge.Street).SelectMany(Sockets).Contains(tile);
 
-    /// <summary>How far past each side a loose piece may reach: out over a water side only, by the length of a pier.</summary>
-    private Vector4 Reach()
+    /// <summary>How far past each side a piece may reach: out over a water side only, by default by the length of a pier.</summary>
+    private Vector4 Reach(float length = 12)
     {
-        const float Pier = 12;
-        float Out(BlockSide side) => Edges[side] == BlockEdge.Water ? Pier : 0;
+        float Out(BlockSide side) => Edges[side] == BlockEdge.Water ? length : 0;
         return new(Out(BlockSide.West), Out(BlockSide.North), Out(BlockSide.East), Out(BlockSide.South));
     }
 
