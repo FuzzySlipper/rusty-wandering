@@ -116,11 +116,12 @@ internal static class TownCensus
                     if (DepthAt(x, z) > WetMetres) wetTiles++;
                 }
 
-            // Pieces (piers aside) with a footprint corner over water, or off the grid.
+            // Pieces (piers and mills aside, which stand out over the water as built, #11487) with a footprint corner over water,
+            // or off the grid.
             JsonArray overWater = [], offPad = [];
             foreach (StoodPiece piece in pieces.Concat(edges))
             {
-                if (piece.Placed?.Pier == true) continue;
+                if (piece.Placed?.Pier == true || piece.Kit.Wheel is not null) continue;
                 Vector3 low = piece.Kit.Min, high = piece.Kit.Max;
                 double deepest = 0, outside = 0;
                 foreach (Vector3 corner in new Vector3[] { new(low.X, 0, low.Z), new(high.X, 0, high.Z), new(low.X, 0, high.Z), new(high.X, 0, low.Z) })
