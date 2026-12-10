@@ -166,7 +166,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private void CreateWorld()
     {
         terrain = new TerrainWorld(context.Engine, context.Content, worlds.Current.Map.Configuration, frame, store, ui, worlds.Current.Map,
-            TownPlanner.Surfaces(townContent));
+            TownPlanner.Laid(townContent));
         terrain.Edited += entities.ApplyTerrainEdits;
         // A continent's expedition starts at its sea port (#9895); a world without one at the spawn column.
         LocateTowns();

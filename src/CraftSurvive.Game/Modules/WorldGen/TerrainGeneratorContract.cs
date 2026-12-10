@@ -249,9 +249,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 103 lays a mill (#11487): every river town keeps a bank mill on its waterfront and a village beside its water
     /// may keep a race mill in its working yard, so their plans and town ground change;
     /// version 104 lays a mill only where its wheel's water is measured (#11487 review): the depth 2.5 m past each waterfront tile
-    /// is read when a town's ground is levelled, and a place with none deep enough lays no mill.
+    /// is read when a town's ground is levelled, and a place with none deep enough lays no mill;
+    /// version 105 cuts a pit under each mill's wheel (#11487, Patch: turn every wheel): the walked bed is lowered 0.8 m under the
+    /// water there, so the river fills it and the wheel turns.
     /// </summary>
-    internal const uint CurrentVersion = 104;
+    internal const uint CurrentVersion = 105;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

@@ -319,7 +319,7 @@ internal static class NetworkChecks
         TownContent towns = TownContent.Read(new ProductContent(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
             .Select(file => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, file).Replace('\\', '/')), File.ReadAllBytes(file)))
             .ToArray()));
-        TerrainRecipe recipe = continent.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent, TownPlanner.Surfaces(towns));
+        TerrainRecipe recipe = continent.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent, TownPlanner.Laid(towns));
         List<string> report = [];
         foreach (Settlement settlement in Settlements.Walked(continent).Where(settlement => settlement.Kind != SettlementKind.Hold))
         {

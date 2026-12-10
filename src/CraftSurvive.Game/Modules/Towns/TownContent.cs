@@ -53,7 +53,11 @@ internal sealed record TownPiece(string Piece, Vector3 At, float Yaw, string? Se
 /// A mill's wheel as its town stands it (#11487): its axle's height in the building's frame, over the town's water by the wheel's
 /// radius less its dip, and whether it finds water under it to turn in.
 /// </summary>
-internal sealed record StoodWheel(float Height, bool Turns);
+internal sealed record StoodWheel(float Height, bool Turns)
+{
+    /// <summary>Where its axle stands (world x, z) and the water's depth there, when it was read (m), for readouts.</summary>
+    internal (double X, double Z, double Depth)? Water { get; init; }
+}
 
 /// <summary>Text that holds under some conditions (all of its tags), or always when it names none.</summary>
 internal sealed record TownLine(string[] When, string Text);

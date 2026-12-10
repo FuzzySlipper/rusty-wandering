@@ -201,8 +201,24 @@ internal static class TownPlanner
     /// What each town's plan lays on its ground tiles (#11403), for the terrain recipe: a street paved, a yard or a garden trodden
     /// earth, grass the country's topsoil, and natural ground or water left as the country has it. None where no plan is laid.
     /// </summary>
-    internal static Func<Settlement, TownSurface[]?> Surfaces(TownContent content) => settlement =>
-        For(settlement, content) is TownPlan plan ? SurfacesOf(plan, content) : null;
+    internal static Func<Settlement, TownGround?> Laid(TownContent content) => settlement =>
+        For(settlement, content) is TownPlan plan ? settlement.Ground with { Surfaces = SurfacesOf(plan, content), Wheels = WheelsOf(settlement.Ground, plan, content) } : null;
+
+    /// <summary>Where a plan's mills turn their wheels (#11487), in its town's frame, for the walked ground to cut their pits; none without a mill.</summary>
+    internal static TownWheel[]? WheelsOf(TownGround ground, TownPlan plan, TownContent content)
+    {
+        List<TownWheel> wheels = [];
+        foreach ((int column, int row, PlanCell cell) in plan.All())
+            foreach (BlockBuilding building in content.Variants[cell.Variant].Buildings)
+                if (building.Type == TownBlock.MillType
+                    && building.Fill.Select(fill => content.Kit.GetValueOrDefault(fill)?.Wheel).OfType<KitWheel>().FirstOrDefault() is KitWheel wheel)
+                {
+                    Vector2 axle = InFrame(ground, column, row, TownBlock.Place(building.At, building.Yaw, new(wheel.Axle.X, wheel.Axle.Z)));
+                    wheels.Add(new(axle.X, axle.Y, wheel.Radius));
+                }
+
+        return wheels.Count == 0 ? null : [.. wheels];
+    }
 
     /// <summary>A plan's ground tiles as the terrain lays them, <c>[tileAlong * Rows * BlockTiles + tileAcross]</c>.</summary>
     internal static TownSurface[] SurfacesOf(TownPlan plan, TownContent content)

@@ -864,6 +864,25 @@ Check.Section("a river town keeps a bank mill on its waterfront and a village be
     // Over a river drawn past the waterfront, the wheel's axle stands over it and turns.
     TownSite overRiver = TownSite.For(town.Settlement, towns, Flat, (x, z) => town.Frame.FacingX * (x - town.Frame.X) + town.Frame.FacingZ * (z - town.Frame.Z) > TownGround.Waterfront ? 1.5 : -1)!;
     Check.That(overRiver.Pieces.Single(piece => piece.Wheel is not null).Wheel!.Turns, $"{town.Name}: the wheel stands past the waterfront, over the river");
+
+    // The walked ground cuts a pit under each wheel, so the river is deep enough there (Patch: turn every wheel).
+    TownGround laid = TownPlanner.Laid(towns)(town.Settlement)!.Value;
+    Check.That(laid.Wheels is { Length: 1 }, $"{town.Name}: its laid ground knows its one mill's wheel ({laid.Wheels?.Length ?? 0})");
+    if (laid.Wheels is [TownWheel pit])
+    {
+        Vector2 axleAt = TownBlock.Place(new(stood.At.X, stood.At.Z), stood.Yaw, new(built.Axle.X, built.Axle.Z));
+        (double ax, _, double az) = town.Frame.World(new(axleAt.X, 0, axleAt.Y));
+        (double pitX, double pitZ) = laid.World(pit.Along, pit.Across);
+        Check.That(Math.Abs(ax - pitX) < .01 && Math.Abs(az - pitZ) < .01, $"{town.Name}: its pit lies under the stood wheel's axle ({pitX:F1},{pitZ:F1} against {ax:F1},{az:F1})");
+        const double River = 5;
+        Check.That(Math.Abs(laid.Pit(River - .1, pitX, pitZ, River) - (River - TownGround.PitMetres)) < 1e-9, "a shallow bed under a wheel is cut down below the water");
+        Check.That(River - laid.Pit(River - .1, pitX, pitZ, River) >= TownSite.WheelWaterMetres, "the pit is deep enough for the wheel to turn");
+        Check.That(laid.Pit(River - 2, pitX, pitZ, River) == River - 2, "a deep bed under a wheel is left as it is");
+        Check.That(laid.Pit(River + 3, pitX, pitZ, River) == River + 3, "dry ground well above the water is not cut");
+        (double farX, double farZ) = laid.World(pit.Along + 20, pit.Across);
+        Check.That(laid.Pit(River - .1, farX, farZ, River) == River - .1, "the bed away from the wheel is left as it is");
+        Check.That((ground with { Wheels = null }).Pit(River - .1, pitX, pitZ, River) == River - .1, "a town without a mill cuts no pit");
+    }
 });
 
 Check.Section("a point of a town probes to the block, level and ground tile the plan lays there, and its rows read land to water (#11404)", () =>
@@ -938,8 +957,7 @@ Check.Section("each block's ground tiles are its plan's surfaces, on its block's
     foreach (TownSite site in planned.Take(3))
     {
         Settlement settlement = site.Settlement;
-        TownSurface[] surfaces = TownPlanner.Surfaces(towns)(settlement)!;
-        TownGround ground = settlement.Ground with { Surfaces = surfaces };
+        TownGround ground = TownPlanner.Laid(towns)(settlement)!.Value;
         int paved = 0, wrong = 0, offLevel = 0;
         foreach ((int column, int row, PlanCell cell) in site.Plan.All())
         {

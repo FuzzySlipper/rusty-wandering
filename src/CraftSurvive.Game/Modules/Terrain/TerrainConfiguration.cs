@@ -37,8 +37,8 @@ internal readonly record struct TerrainConfiguration(ulong Seed, int Size, uint 
 
     internal TerrainRecipe CreateRecipe(ITerrainDraws draws) => new(this.Validate(), draws);
 
-    internal TerrainRecipe CreateRecipe(ITerrainDraws draws, WorldMap map, Func<Settlement, TownSurface[]?>? townSurfaces = null) =>
-        new(this.Validate(), draws, map, townSurfaces);
+    internal TerrainRecipe CreateRecipe(ITerrainDraws draws, WorldMap map, Func<Settlement, TownGround?>? townGround = null) =>
+        new(this.Validate(), draws, map, townGround);
 
     /// <summary>The versioned identity generation draws from.</summary>
     internal TerrainGeneratorContract Contract => new(Seed, GeneratorVersion, Size);

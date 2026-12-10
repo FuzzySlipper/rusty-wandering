@@ -135,7 +135,9 @@ past each 2 m tile of the waterfront is measured (`TownGround.WheelWater`), and 
 under its axle has water at least `TownGround.WheelWaterMetres` deep (`TownPlanner.WheelFits`); a place with none lays no
 mill. When a town is stood, `TownSite.FitWheel` lifts the wheel and pit so the lowest float
 dips `dip` into the town's water (`water - level + radius - dip`), and the wheel turns only where the water at its axle
-is at least `TownSite.WheelWaterMetres` deep; inland or in shallows it stands still. The wheel turns through its
+is at least `TownSite.WheelWaterMetres` deep; inland it stands still. So that every laid mill's wheel turns, the walked
+ground cuts a pit under each wheel (`TownGround.Pit`, from the plan's `TownPlanner.WheelsOf`): the bed there is lowered
+`TownGround.PitMetres` under the water and eased back into the bed around it, and the river fills it. The wheel turns through its
 appearance facts, as a hanging sign swings, and neither the wheel nor the pit collides. A village cannot cut a race
 into its ground, so the race mill's race is a walled channel at the stream's edge.
 

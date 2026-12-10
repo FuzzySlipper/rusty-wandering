@@ -39,12 +39,12 @@ internal sealed class TerrainRecipe : ITerrainColumns
     private readonly PoiPlacement pois;
     private readonly CrossingPlacement crossings;
 
-    /// <param name="townSurfaces">
-    /// What each town's plan lays on its grid's ground tiles (#11403), from the product's block library; without it every grid is
-    /// yard.
+    /// <param name="townGround">
+    /// The ground each town's plan lays (#11403, #11487), from the product's block library: what its grid's ground tiles are laid
+    /// with and where its mill's wheel turns; without it every grid is yard and no town keeps a mill.
     /// </param>
     internal TerrainRecipe(TerrainConfiguration configuration, ITerrainDraws draws, WorldMap? map = null,
-        Func<Settlement, TownSurface[]?>? townSurfaces = null)
+        Func<Settlement, TownGround?>? townGround = null)
     {
         this.configuration = configuration.Validate();
         // Farmland (#11428) clears the wild growth from its fields, lanes and, by half, its scrub.
@@ -57,7 +57,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         design = ContinentDesign.For(configuration.Size);
         // Every walked town and village (#11452), indexed by where its pad reaches.
         towns = new(() => new TownIndex([.. Settlements.Walked(Map).Select(settlement =>
-            townSurfaces?.Invoke(settlement) is TownSurface[] surfaces ? settlement.Ground with { Surfaces = surfaces } : settlement.Ground)]),
+            townGround?.Invoke(settlement) ?? settlement.Ground)]),
             LazyThreadSafetyMode.ExecutionAndPublication);
         // The trails (#11454) on a designed continent; laid with its settled land, on arrival (MapRegions.PrepareArrival).
         trails = new(() => regions is null ? null : TrailNetwork.For(Map)?.Walked, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -1110,6 +1110,9 @@ internal sealed class TerrainRecipe : ITerrainColumns
         if (karst) ground = Underground.KarstGround(x, z, ground);
         // A town's pad (#9895): flat ground beside its water, eased into the country around it.
         foreach (TownGround town in TownsNear(x, z)) ground = town.Level(ground, x, z);
+        // A mill's wheel pit (#11487): the bed under its wheel cut down below the water, so the river fills it and the wheel turns.
+        foreach (TownGround town in TownsNear(x, z))
+            if (town.Wheels is not null) ground = town.Pit(ground, x, z, WaterRules.Surface(geography));
         return ground;
     }
 

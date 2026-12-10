@@ -192,12 +192,15 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
         double water = ground.Height - TownGround.QuayMetres - level;
         Vector2 axle = TownBlock.Place(new(at.X, at.Z), yaw, new(wheel.Axle.X, wheel.Axle.Z));
         (double x, _, double z) = frame.World(new(axle.X, 0, axle.Y));
-        return new((float)(water + wheel.Radius - wheel.Dip), depthAt is null || depthAt(x, z) >= WheelWaterMetres);
+        if (depthAt is null) return new((float)(water + wheel.Radius - wheel.Dip), true);
+        double depth = depthAt(x, z);
+        return new((float)(water + wheel.Radius - wheel.Dip), depth >= WheelWaterMetres) { Water = (x, z, depth) };
     }
 
     /// <summary>Its mill, if it keeps one (#11487): the mill's piece and whether its wheel turns, for readouts.</summary>
     internal string Mill => Pieces.FirstOrDefault(piece => piece.Wheel is not null) is TownPiece mill
-        ? $"{mill.Piece}/{(mill.Wheel!.Turns ? "turning" : "still")}"
+        ? $"{mill.Piece}/{(mill.Wheel!.Turns ? "turning" : "still")}" + (mill.Wheel.Water is var (x, z, depth)
+            ? string.Create(CultureInfo.InvariantCulture, $"@{x:F0},{z:F0}/{depth:F2}m") : "")
         : "none";
 
     /// <summary>

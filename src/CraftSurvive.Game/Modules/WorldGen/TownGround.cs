@@ -59,6 +59,9 @@ internal sealed record TownGrid(int Columns, int Rows, double AcrossMin, double[
 /// </summary>
 internal enum TownSurface : byte { Earth, Paving, Grass, Natural }
 
+/// <summary>Where a mill's wheel turns (#11487): its axle in its town's frame (m along, across) and its radius (m).</summary>
+internal readonly record struct TownWheel(double Along, double Across, double Radius);
+
 /// <summary>Where two neighbouring blocks of a town meet at different levels (#11402): the line between them, in the town's frame, and the
 /// two levels. <see cref="Along"/> says whether the line runs along the frame (between two rows) or across it (between two columns).</summary>
 internal readonly record struct TownStep(double FromAlong, double FromAcross, double ToAlong, double ToAcross, bool Along, double High, double Low,
@@ -229,6 +232,40 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
     /// landward, first-row corner; none where no plan laid them, and the whole grid is yard.
     /// </summary>
     internal TownSurface[]? Surfaces { get; init; }
+
+    /// <summary>Where its plan's mills turn their wheels (#11487), in its frame; none without a mill.</summary>
+    internal TownWheel[]? Wheels { get; init; }
+
+    /// <summary>
+    /// A wheel pit's bed lies this far under the water (m): below a wheel's lowest float, which dips into the town's water, and
+    /// deeper than <see cref="WheelWaterMetres"/>, so a wheel turns wherever its mill was laid at the water.
+    /// </summary>
+    internal const double PitMetres = .8;
+
+    /// <summary>A pit reaches this far each side of a wheel's axle along the frame (m): past the wheel's width and the pit's walls.</summary>
+    internal const double PitHalfAlong = 1.4;
+
+    /// <summary>A pit reaches this share of a wheel's radius each side of its axle across the frame, and eases back over <see cref="PitEaseMetres"/>.</summary>
+    internal const double PitRadiusShare = .8, PitEaseMetres = 1.5;
+
+    /// <summary>
+    /// The ground at a point with its mills' wheel pits cut (#11487): under each wheel the bed is lowered to <see cref="PitMetres"/>
+    /// below <paramref name="water"/>, eased back into the bed around it; ground already that deep, and ground with no water over it
+    /// within the pit's depth, is left as it is.
+    /// </summary>
+    internal double Pit(double ground, double x, double z, double water)
+    {
+        if (Wheels is not TownWheel[] wheels || ground <= water - PitMetres || ground > water + PitMetres) return ground;
+        (double along, double across) = Local(x, z);
+        double cut = 0;
+        foreach (TownWheel wheel in wheels)
+        {
+            double outside = Math.Max(Math.Abs(along - wheel.Along) - PitHalfAlong, Math.Abs(across - wheel.Across) - (wheel.Radius * PitRadiusShare));
+            cut = Math.Max(cut, 1 - Ease(0, PitEaseMetres, outside));
+        }
+
+        return cut <= 0 ? ground : ground + ((water - PitMetres - ground) * cut);
+    }
 
     /// <summary>What the ground at a point is laid with, if it is on the grid.</summary>
     internal TownSurface? SurfaceAt(double x, double z)
