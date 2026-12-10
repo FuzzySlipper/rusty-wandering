@@ -290,7 +290,8 @@
       "settlements": [
         "Town",
         "Village",
-        "Hamlet"
+        "Hamlet",
+        "Farmstead"
       ],
       "bounds": {
         "min": [
@@ -385,7 +386,8 @@
       "variant": 1,
       "settlements": [
         "Village",
-        "Hamlet"
+        "Hamlet",
+        "Farmstead"
       ],
       "bounds": {
         "min": [
@@ -4766,7 +4768,8 @@
       "settlements": [
         "Town",
         "Village",
-        "Hamlet"
+        "Hamlet",
+        "Farmstead"
       ],
       "bounds": {
         "min": [
@@ -4862,7 +4865,8 @@
       "settlements": [
         "Town",
         "Village",
-        "Hamlet"
+        "Hamlet",
+        "Farmstead"
       ],
       "bounds": {
         "min": [
@@ -4957,7 +4961,8 @@
       "variant": 2,
       "settlements": [
         "Village",
-        "Hamlet"
+        "Hamlet",
+        "Farmstead"
       ],
       "bounds": {
         "min": [
@@ -5050,7 +5055,8 @@
       "variant": 3,
       "settlements": [
         "Village",
-        "Hamlet"
+        "Hamlet",
+        "Farmstead"
       ],
       "bounds": {
         "min": [
@@ -7350,6 +7356,27 @@
         "sacking",
         "hay",
         "linen"
+      ]
+    },
+    "palisade": {
+      "kind": "dressing",
+      "bounds": {
+        "min": [
+          -1.4942,
+          -0.3062,
+          -0.23
+        ],
+        "max": [
+          1.4751,
+          2.6103,
+          0.1756
+        ]
+      },
+      "lamps": [],
+      "chimneys": [],
+      "mesh": "towns/kit/palisade.glb",
+      "materials": [
+        "wood"
       ]
     }
   }

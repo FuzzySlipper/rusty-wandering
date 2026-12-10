@@ -84,6 +84,11 @@ internal static class Settlements
     // A site its least grid would not fit: too steep, or under water (#11402, #11452).
     private static bool Unfit(Settlement settlement) => settlement.Ground.Grid.Fit is TownFit.Steep or TownFit.Wet;
 
+    /// <summary>How far from a wet or steep site an inland farm or post looks for ground that keeps it (m, nearest first), and how
+    /// many spots on each ring (#11453).</summary>
+    private static readonly double[] NearRingsMetres = [40, 80, 120, 160];
+    private const int NearRingSteps = 8;
+
     private static Seating Seated(WorldMap map) =>
         map.RegionFrame is null && map.Scale.Continental && ContinentDesign.For(map.Configuration.Size) is ContinentDesign design
             ? Chosen.GetValue(map, continent =>
@@ -96,8 +101,15 @@ internal static class Settlements
 
     private static readonly ConditionalWeakTable<WorldMap, Seating> WalkedChosen = [];
 
-    /// <summary>The kinds of the settled land (#11425) the walked world builds on their ground (#11452): its further ports and its villages.</summary>
-    internal static bool Walks(SettlementKind kind) => kind is SettlementKind.Port or SettlementKind.Village;
+    /// <summary>Whether a kind is a farm (#11453), a farmstead or a hamlet of them: it stands inland on its site, never on a bank.</summary>
+    internal static bool Farm(SettlementKind kind) => kind is SettlementKind.Farmstead or SettlementKind.Hamlet;
+
+    /// <summary>
+    /// The kinds of the settled land (#11425) the walked world builds on their ground: its further ports and its villages (#11452),
+    /// and its hamlets, farmsteads and trading posts (#11453).
+    /// </summary>
+    internal static bool Walks(SettlementKind kind) =>
+        kind is SettlementKind.Port or SettlementKind.Village or SettlementKind.Hamlet or SettlementKind.Farmstead or SettlementKind.TradingPost;
 
     /// <summary>
     /// Every settlement the walked world builds on its ground (#11452): the seated ports, towns and hold (<see cref="For"/>), then the
@@ -110,8 +122,11 @@ internal static class Settlements
     /// <summary>Every site <see cref="Walked"/> passes over as too steep or too wet for its least grid (#11402, #11452), for the census.</summary>
     internal static IReadOnlyList<Settlement> WalkedPassedOver(WorldMap map) => WalkedSeating(map).Unfit;
 
-    /// <summary>How many villages and further ports are seated at once (#11452): each reads the few region tiles about it.</summary>
-    private const int WalkedSeatingWorkers = 4;
+    /// <summary>
+    /// How many walked places are seated at once (#11452): each reads the few region tiles about it. Eight since the farms and posts
+    /// (#11453) more than quadrupled them: their seating then waits on cold tiles, which more readers share.
+    /// </summary>
+    private const int WalkedSeatingWorkers = 8;
 
     private static Seating WalkedSeating(WorldMap map)
     {
@@ -121,16 +136,28 @@ internal static class Settlements
         {
             Seater seater = new(continent);
             bool offUpdate = MapRegions.OffUpdate;
+            IReadOnlyList<Settlement> country = SettledLand.For(continent);
             // Each seat is a pure function of the map and its place, reading the region tiles about it, so they are seated a few at
             // a time: a world's start waits on them (MapRegions.PrepareArrival), and the kept tiles hold what a few read at once.
             Settlement[] levelled = [.. SettledLand.For(continent).Where(settlement => Walks(settlement.Kind)).AsParallel().AsOrdered()
                 .WithDegreeOfParallelism(WalkedSeatingWorkers).Select(settlement => MapRegions.Carrying(offUpdate, () =>
             {
-                int least = settlement.Kind == SettlementKind.Village ? TownGround.LeastVillageBlocks : TownGround.LeastBlocks;
-                if (settlement.Reach >= 0) return seater.OnWater(settlement, least);
-                // Inland (a crossroads village, #11454): the grid faces the place it gathers about, which its trail leads from.
-                Settlement? parent = towns.FirstOrDefault(town => town.Name == settlement.Parent);
-                return seater.Inland(settlement, parent is null ? null : (parent.X, parent.Z), least);
+                int least = TownGround.Blocks(settlement.Kind).Least;
+                if (settlement.Reach >= 0 && !Farm(settlement.Kind))
+                {
+                    // A trading post whose bank is under water even for its one block (#11453) stands back on its site instead.
+                    Settlement onWater = seater.OnWater(settlement, least);
+                    if (settlement.Kind != SettlementKind.TradingPost || !Unfit(onWater)) return onWater;
+                }
+
+                // Inland (a crossroads village, #11454): the grid faces the place it gathers about, which its trail leads from. A farmstead
+                // or a hamlet (#11453) stands on its own site in the fields, off the floodplain, whatever water it is near; it and a post
+                // standing back move off a wet or steep site to the nearest ground that keeps them.
+                Settlement? parent = towns.FirstOrDefault(town => town.Name == settlement.Parent) ?? country.FirstOrDefault(place => place.Name == settlement.Parent);
+                (double X, double Z)? toward = parent is null ? null : (parent.X, parent.Z);
+                return Farm(settlement.Kind) || settlement.Kind == SettlementKind.TradingPost
+                    ? seater.InlandNear(settlement, toward, least)
+                    : seater.Inland(settlement, toward, least);
             }))];
             return new Seating([.. towns, .. levelled.Where(s => !Unfit(s))],
                 [.. PassedOver(continent), .. levelled.Where(Unfit)]);
@@ -185,13 +212,37 @@ internal static class Settlements
         /// A settlement with no water to stand by (#11452): its grid about its site, facing <paramref name="toward"/> (else +X), and
         /// levelled on the ground there with no water to keep over.
         /// </summary>
-        internal Settlement Inland(Settlement settlement, (double X, double Z)? toward, int least)
+        internal Settlement Inland(Settlement settlement, (double X, double Z)? toward, int least) =>
+            Inland(settlement, toward, least, settlement.X, settlement.Z);
+
+        /// <summary>
+        /// A settlement standing inland on its site (#11453), or, where that is under water or too steep for even its least grid or
+        /// its pad meets a cliff past its edges (<see cref="TownGround.ApronStep"/>), on the nearest ground about it that keeps it:
+        /// rings of <see cref="NearRingsMetres"/>, <see cref="NearRingSteps"/> spots each, nearest first. The settlement keeps its site;
+        /// only its ground moves. Where no spot keeps it, it stands on its site as it can.
+        /// </summary>
+        internal Settlement InlandNear(Settlement settlement, (double X, double Z)? toward, int least)
+        {
+            bool Keeps(Settlement seated) => !Unfit(seated) && seated.Ground.ApronStep(Natural) <= TownGround.StepMetres;
+            Settlement stood = Inland(settlement, toward, least);
+            if (Keeps(stood)) return stood;
+            foreach (double ring in NearRingsMetres)
+                for (int step = 0; step < NearRingSteps; step++)
+                {
+                    double angle = step * Math.Tau / NearRingSteps;
+                    Settlement moved = Inland(settlement, toward, least, settlement.X + (ring * Math.Cos(angle)), settlement.Z + (ring * Math.Sin(angle)));
+                    if (Keeps(moved)) return moved;
+                }
+
+            return stood;
+        }
+
+        private Settlement Inland(Settlement settlement, (double X, double Z)? toward, int least, double x, double z)
         {
             double facingX = 1, facingZ = 0;
-            if (toward is (double tx, double tz) && Math.Sqrt(Square(tx - settlement.X) + Square(tz - settlement.Z)) is double distance and > 1)
-                (facingX, facingZ) = ((tx - settlement.X) / distance, (tz - settlement.Z) / distance);
-            TownGround stood = TownGround.Stood(settlement.Kind, settlement.Key, settlement.X, settlement.Z, facingX, facingZ,
-                Natural(settlement.X, settlement.Z)) with { Inland = true };
+            if (toward is (double tx, double tz) && Math.Sqrt(Square(tx - x) + Square(tz - z)) is double distance and > 1)
+                (facingX, facingZ) = ((tx - x) / distance, (tz - z) / distance);
+            TownGround stood = TownGround.Stood(settlement.Kind, settlement.Key, x, z, facingX, facingZ, Natural(x, z)) with { Inland = true };
             return settlement with { Ground = TownGround.Levelled(stood, Natural, double.NegativeInfinity, least, Surface), Walked = true };
         }
     }

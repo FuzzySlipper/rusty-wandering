@@ -392,6 +392,64 @@ Check.Section("every grid a village may have gets a plan from the village librar
     Check.That(markets > 0 && marketless > 0, $"some villages of four blocks have a market and some have none ({markets} with, {marketless} without)");
 });
 
+Check.Section("a hamlet, a farmstead and a trading post get plans of their own blocks, by water or inland, the same plan again (#11453)", () =>
+{
+    string[] names = ["Hawkridge", "Sedgewick", "Kettlewell", "Holloway", "Thornbury", "Ashby", "Netherby", "Fenwick"];
+    foreach (string name in names)
+    {
+        Check.Equal((1, 1), TownGround.Sized(SettlementKind.Farmstead, "farmstead:" + name), $"the farmstead {name} is one block");
+        Check.Equal((1, 1), TownGround.Sized(SettlementKind.TradingPost, "post:" + name), $"the trading post {name} is one block");
+        (int columns, int rows) hamlet = TownGround.Sized(SettlementKind.Hamlet, "hamlet:" + name);
+        Check.That(hamlet.columns * hamlet.rows is >= 2 and <= 4 && hamlet.columns <= 2 && hamlet.rows <= 2,
+            $"the hamlet {name} is {hamlet.columns}x{hamlet.rows}: two to four farmsteads");
+    }
+
+    (SettlementKind Kind, (int, int)[] Grids)[] kinds =
+    [
+        (SettlementKind.Farmstead, [(1, 1)]),
+        (SettlementKind.TradingPost, [(1, 1)]),
+        (SettlementKind.Hamlet, [(1, 1), (1, 2), (2, 1), (2, 2)]),
+    ];
+    foreach ((SettlementKind kind, (int, int)[] grids) in kinds)
+        foreach (bool inland in new[] { false, true })
+            foreach ((int columns, int rows) in grids)
+            {
+                int failed = 0;
+                HashSet<string> plans = [];
+                foreach (string name in names)
+                {
+                    Settlement settlement = new(name, kind, 0, 0, 0, SettlementReason.StreamMeeting, 1)
+                    {
+                        Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(columns, rows, 10), Inland = inland },
+                    };
+                    TownPlan? plan = TownPlanner.For(settlement, towns);
+                    if (plan is null) { failed++; continue; }
+                    plans.Add(plan.Describe);
+                    string at = $"the {kind} {name} on {columns}x{rows}{(inland ? " inland" : "")}";
+                    IReadOnlyList<string> problems = [.. TownPlanner.Problems(plan, towns), .. TownPlanner.RoleProblems(plan, towns)];
+                    Check.That(problems.Count == 0, problems.Count == 0 ? $"{at}: {plan.Describe}" : string.Join("; ", problems));
+                    Check.Equal(plan.Describe, TownPlanner.For(settlement, towns)!.Describe, $"{at} lays the same plan again");
+                    TownBlock[] blocks = [.. plan.All().Select(cell => towns.Variants[cell.Cell.Variant])];
+                    Check.That(blocks.All(block => block.Suits(kind) && !block.Suits(SettlementKind.Town) && !block.Suits(SettlementKind.Village)),
+                        $"{at}: every block is one of its own");
+                    Check.That(plan.Fills.Values.All(fill => towns.Kit[fill].Suits(kind)), $"{at}: every building is built for a {kind}");
+                    int traders = blocks.Sum(block => block.Buildings.Count(building => building.Service == TownPlanner.Provisioner));
+                    Check.That(kind == SettlementKind.TradingPost ? traders == 1 : traders == 0, $"{at}: keeps {traders} traders");
+                    if (kind != SettlementKind.TradingPost)
+                        Check.That(blocks.All(block => block.Buildings.Any(building => building.Type == "house") && block.Buildings.Any(building => building.Type == "barn")),
+                            $"{at}: every block is a farmstead, a house and a barn");
+                    else
+                        Check.That(blocks.All(block => block.Pieces.Count(piece => piece.Piece == "palisade") >= 30), $"{at}: the post stands in its palisade");
+                    if (!inland)
+                        Check.That(Enumerable.Range(0, rows).All(row => blocks[((columns - 1) * rows) + row].Edges[BlockSide.East] != BlockEdge.Street),
+                            $"{at}: no lane runs into its water");
+                }
+
+                Check.That(failed == 0, $"every {kind} on a {columns}x{rows} grid{(inland ? " inland" : "")} gets a plan ({failed} without)");
+                Check.That(kind == SettlementKind.TradingPost || columns * rows > 1 || plans.Count >= 2, $"{kind}s of {columns}x{rows} differ ({plans.Count} plans of {names.Length})");
+            }
+});
+
 Check.Section("the town's buildings are built from parameters, each for the settlement types its palette set suits (#11468)", () =>
 {
     KitPiece[] generated = [.. towns.Kit.Values.Where(piece => piece.Kind == "building")];

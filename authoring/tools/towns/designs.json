@@ -38,7 +38,8 @@
    "settlements": [
     "Town",
     "Village",
-    "Hamlet"
+    "Hamlet",
+    "Farmstead"
    ],
    "set_back": -2.2,
    "vary": {

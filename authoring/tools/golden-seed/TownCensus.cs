@@ -190,7 +190,7 @@ internal static class TownCensus
                 ["key"] = settlement.Key, ["slug"] = slug, ["name"] = settlement.Name, ["kind"] = settlement.Kind.ToString(),
                 ["x"] = Math.Round(ground.X), ["z"] = Math.Round(ground.Z), ["columns"] = grid.Columns, ["rows"] = grid.Rows, ["fit"] = grid.Fit.ToString(),
                 ["largestStep"] = largest, ["rimClearance"] = rim is double c ? Math.Round(c, 1) : null, ["overWater"] = overWater.Count, ["offPad"] = offPad.Count, ["wetTiles"] = wetTiles,
-                ["problems"] = problems.Count,
+                ["problems"] = problems.Count, ["shrunk"] = grid.Columns * grid.Rows < nominalColumns * nominalRows,
             });
 
             string Shore() => string.Join(" ", shore.Select(edge => edge is null ? "none" : edge.GetValue<double>().ToString("+0.0;-0.0", CultureInfo.InvariantCulture)));
@@ -208,7 +208,17 @@ internal static class TownCensus
         foreach (Settlement steep in Settlements.WalkedPassedOver(map))
         {
             rejected.Add(new JsonObject { ["name"] = steep.Name, ["kind"] = steep.Kind.ToString(), ["x"] = Math.Round(steep.X), ["z"] = Math.Round(steep.Z), ["why"] = steep.Ground.Grid.Fit == TownFit.Wet ? "water over even the least grid" : "too steep for even the least grid" });
-            Line($"{steep.Name} ({steep.Kind}) at {steep.X:F0},{steep.Z:F0}: passed over, too steep for even the least grid");
+            Line($"{steep.Name} ({steep.Kind}) at {steep.X:F0},{steep.Z:F0}: passed over, {(steep.Ground.Grid.Fit == TownFit.Wet ? "water over" : "too steep for")} even the least grid");
+        }
+
+        // Each kind's line (#11453): how many are laid, shrunk, passed over or unplanned, and how many stand a piece over water, off
+        // their pad, or with a problem.
+        foreach (IGrouping<string, JsonNode?> kind in towns.Concat(rejected).GroupBy(town => town!["kind"]!.GetValue<string>()).OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            JsonNode[] laid = [.. kind.Where(town => town!["slug"] is not null)!];
+            int Count(string field) => laid.Count(town => town[field]!.GetValue<int>() > 0);
+            Line(string.Create(CultureInfo.InvariantCulture,
+                $"kind {kind.Key}: {laid.Length} laid ({laid.Count(town => town["shrunk"]!.GetValue<bool>())} shrunk), {kind.Count() - laid.Length} not ({string.Join(", ", kind.Where(town => town!["why"] is not null).GroupBy(town => town!["why"]!.GetValue<string>()).Select(why => $"{why.Count()} {why.Key}"))}); {Count("overWater")} with a piece over water, {Count("offPad")} off the pad, {Count("problems")} with a problem"));
         }
 
         JsonObject index = new()

@@ -1,0 +1,259 @@
+{
+ "key": "trading-post",
+ "role": "post",
+ "settlements": [
+  "TradingPost"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "street",
+  "east": "open",
+  "south": "open",
+  "west": "open"
+ },
+ "ground": [
+  "RRRRRRRLLRRRRRRR",
+  "RYYYYYYLLYYYYYYR",
+  "RYYYYYYLLYYYYYYR",
+  "RYYYYYYLLYYYYYYR",
+  "RYYYYYYLLYYYYYYR",
+  "RYYYYLLLLLLYYYYR",
+  "RYYYYLLLLLLYYYYR",
+  "RYYYYYYYYYYYYYYR",
+  "RYYYYYYYYYYYYYYR",
+  "RYYYYYYYYYYYYYYR",
+  "RYYYYYYYYYYYYYYR",
+  "RYYYYYYYYYYYYYYR",
+  "RYYYYYYYYYYYYYYR",
+  "RYYYYYYYYYYYYYYR",
+  "RYYYYYYYYYYYYYYR",
+  "RRRRRRRRRRRRRRRR"
+ ],
+ "buildings": [
+  {
+   "slot": "trader",
+   "type": "shop",
+   "at": [16, 19],
+   "yaw": 180,
+   "footprint": [10, 10],
+   "fill": [
+    "trading-house-red-ochre-post"
+   ],
+   "service": "provisioner"
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "palisade",
+   "at": [2.5, 1],
+   "yaw": 180
+  },
+  {
+   "piece": "palisade",
+   "at": [5.5, 1],
+   "yaw": 180
+  },
+  {
+   "piece": "palisade",
+   "at": [8.5, 1],
+   "yaw": 180
+  },
+  {
+   "piece": "palisade",
+   "at": [11.5, 1],
+   "yaw": 180
+  },
+  {
+   "piece": "palisade",
+   "at": [20.5, 1],
+   "yaw": 180
+  },
+  {
+   "piece": "palisade",
+   "at": [23.5, 1],
+   "yaw": 180
+  },
+  {
+   "piece": "palisade",
+   "at": [26.5, 1],
+   "yaw": 180
+  },
+  {
+   "piece": "palisade",
+   "at": [29.5, 1],
+   "yaw": 180
+  },
+  {
+   "piece": "palisade",
+   "at": [2.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [5.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [8.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [11.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [14.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [17.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [20.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [23.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [26.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [29.5, 31],
+   "yaw": 0
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 3],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 3],
+   "yaw": 90
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 6],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 6],
+   "yaw": 90
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 9],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 9],
+   "yaw": 90
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 12],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 12],
+   "yaw": 90
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 15],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 15],
+   "yaw": 90
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 18],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 18],
+   "yaw": 90
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 21],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 21],
+   "yaw": 90
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 24],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 24],
+   "yaw": 90
+  },
+  {
+   "piece": "palisade",
+   "at": [1, 27],
+   "yaw": 270
+  },
+  {
+   "piece": "palisade",
+   "at": [31, 27],
+   "yaw": 90
+  },
+  {
+   "piece": "crates",
+   "at": [8, 16]
+  },
+  {
+   "piece": "crates",
+   "at": [8, 18.5]
+  },
+  {
+   "piece": "sacks",
+   "at": [8.5, 21]
+  },
+  {
+   "piece": "barrel",
+   "at": [24, 15.5]
+  },
+  {
+   "piece": "barrel",
+   "at": [25, 17]
+  },
+  {
+   "piece": "sacks",
+   "at": [24, 20]
+  },
+  {
+   "piece": "crates",
+   "at": [22, 27]
+  },
+  {
+   "piece": "barrel",
+   "at": [10, 27]
+  }
+ ]
+}

@@ -44,7 +44,7 @@ from landmarks import beacon, landing_bell
 from fittings import FITTINGS
 import generate
 from scenery import ferry_shelter, garden_patch, harbour_crane, market_canopy, pier, quay_wall, terrace_steps, terrace_wall, wattle_fence
-from farm import dry_stone_wall, field_gate, hayrick, scarecrow
+from farm import dry_stone_wall, field_gate, hayrick, palisade, scarecrow
 
 # Shared material images are downscaled once; the fixed town camera never sees
 # a texel of the 1254 px sources at its working distances.
@@ -77,6 +77,8 @@ DRESSING = {
     "field-gate": lambda: field_gate((0, 0, 0)),
     "hayrick": lambda: hayrick((0, 0, 0)),
     "scarecrow": lambda: scarecrow((0, 0, 0)),
+    # A trading post's stockade (#11453), laid as runs along its block's edges.
+    "palisade": lambda: palisade((0, 0, 0)),
 }
 
 

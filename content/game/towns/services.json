@@ -171,6 +171,12 @@
      "The Village Store",
      "Crossways Stores",
      "The Corn Chandler"
+    ],
+    "TradingPost": [
+     "The Trading Post",
+     "The Fur Store",
+     "Last Stores",
+     "The Stockade Store"
     ]
    },
    "summary": "Food and dry things for the road",

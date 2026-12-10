@@ -251,9 +251,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 104 lays a mill only where its wheel's water is measured (#11487 review): the depth 2.5 m past each waterfront tile
     /// is read when a town's ground is levelled, and a place with none deep enough lays no mill;
     /// version 105 cuts a pit under each mill's wheel (#11487, Patch: turn every wheel): the walked bed is lowered 0.8 m under the
-    /// water there, so the river fills it and the wheel turns.
+    /// water there, so the river fills it and the wheel turns;
+    /// version 106 builds the hamlets, farmsteads and trading posts on their ground (#11453): each is seated and levelled on a pad
+    /// like a village, from farmstead blocks or a post's stockaded block.
     /// </summary>
-    internal const uint CurrentVersion = 105;
+    internal const uint CurrentVersion = 106;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

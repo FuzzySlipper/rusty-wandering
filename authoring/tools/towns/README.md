@@ -170,6 +170,11 @@ it is converted without `--centre`. A hay meadow stands one to three hayricks wh
 autumn, `FarmCalendar.Ricks`), and about one grain field in two a scarecrow. `preview.py --farm` stands the pieces
 before a row of buildings.
 
+A trading post's palisade (#11453) is a 3 m run of sharpened split logs on two inside rails, also from `farm.py`
+(`--only palisade`). It is a town kit piece the `trading-post` block places along its edges, not a prop mesh. Each
+log's lean is laid into its vertices rather than its object's turn, because the kit's bounds are each object's box
+and the walked collision must fill them.
+
 ## The rest of a town is product data
 
 Blocks and plans (below), services and their lines (`services.json`), the people who keep them
@@ -208,7 +213,8 @@ Town blocks page shows them (`#town-blocks`).
 - **`size`** `[wide, deep]` in blocks: 1 or 2 each. A block is 32 m (four 8 m cells of the dungeon
   lattice).
 - **`settlements`** (optional): the settlement types a plan may lay the block in. Without it a block is for
-  the ports and river towns; the village blocks (`village-*`, #11452) say `["Village"]`.
+  the ports and river towns; the village blocks (`village-*`, #11452) say `["Village"]`, the farmstead blocks
+  (`farmstead-*`, #11453) `["Farmstead", "Hamlet"]` and the `trading-post` block `["TradingPost"]`.
 - **`edges`** per side (`north`, `east`, `south`, `west`): `street` joins a neighbour, `open` does not,
   `water` is the town's water and `rim` a canyon's rim.
 - **`ground`**: 16 rows of 16 letters a block (row 0 is north, letter 0 west), each a 2 m tile:
@@ -328,6 +334,14 @@ and another session find the same town.
   crossroads village with no water stands inland, its pad eased into the country on every side. It keeps
   an inn or a provisioner or both, a working yard (`yard`) once it has two blocks, and, once it has three,
   a market in one village of two, drawn from its key. Its ways are trodden lanes; only a market is paved.
+- **Hamlets, farmsteads and trading posts** (#11453) are laid by the village search too (`TownPlan.Rural`):
+  every cell land, no quay, no lane into the water. A farmstead and a post are one block; a hamlet is two
+  to four farmstead blocks about their shared lanes (one or two each way, never one alone unless steep
+  ground drops it). A farmstead block is a house, a barn, a working yard and a kitchen garden. A post keeps
+  its trader, a provisioner in the trading house, inside a palisade with its gate on the lane
+  (`TownPlanner.LeastKept`). None keeps a market, a working yard or a mill.
+  `authoring/tools/golden-seed` `towns` ends with a line for each kind: laid, shrunk, passed over, and how many
+  stand a piece over water or off the pad.
 - **Mills** (#11487). Every river town lays one `mill-quay` on its waterfront; a village beside its water
   with two cells lays a `mill-yard` in one village of two, drawn from its key (`TownPlanner.WantsMill`), each
   only where its wheel's water was measured. A port and a place inland lay none. The search tries both arrival sides with the mill first and falls back

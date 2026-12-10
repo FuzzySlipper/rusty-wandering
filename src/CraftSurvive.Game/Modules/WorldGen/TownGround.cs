@@ -119,6 +119,18 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
     internal const int LeastVillageBlocks = 1, MostVillageBlocks = 2;
 
     /// <summary>
+    /// The fewest blocks a kind's grid keeps each way on steep ground, and the most it is drawn with (#11452, #11453): a river town two
+    /// to three; a village one to two; a hamlet two to four farmstead blocks (one or two each way, never one alone); a farmstead and a
+    /// trading post one block. Below a town, a grid drops to a single block rather than go unstood.
+    /// </summary>
+    internal static (int Least, int Most) Blocks(SettlementKind kind) => kind switch
+    {
+        SettlementKind.Village or SettlementKind.Hamlet => (LeastVillageBlocks, MostVillageBlocks),
+        SettlementKind.Farmstead or SettlementKind.TradingPost => (1, 1),
+        _ => (LeastBlocks, MostBlocks),
+    };
+
+    /// <summary>
     /// Whether the town stands inland, with no water beside it (#11452, a crossroads village): its pad eases back into the natural
     /// ground on every side, the frame's +X side too, and nothing holds its blocks over a water level.
     /// </summary>
@@ -151,9 +163,11 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
         if (kind == SettlementKind.Port) return (PortColumns, PortRows);
         ulong hash = HashBasis;
         foreach (char c in "town-size/" + key) hash = (hash ^ c) * HashPrime;
-        (int least, int most) = kind == SettlementKind.Village ? (LeastVillageBlocks, MostVillageBlocks) : (LeastBlocks, MostBlocks);
+        (int least, int most) = Blocks(kind);
         int span = most - least + 1;
-        return (least + (int)(hash % (ulong)span), least + (int)(hash / (ulong)span % (ulong)span));
+        (int columns, int rows) = (least + (int)(hash % (ulong)span), least + (int)(hash / (ulong)span % (ulong)span));
+        // A hamlet is at least two farmsteads (#11453): a single drawn block takes a second across.
+        return kind == SettlementKind.Hamlet && columns * rows == 1 ? (1, 2) : (columns, rows);
     }
 
     /// <summary>A town's ground at its seat, on the grid sized for it (<see cref="Sized"/>), every block at the seat's height.</summary>
@@ -299,6 +313,51 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
         double target = NearestLevel(x, z);
         if (outside > 0) target += (Blended(along, across) - target) * Ease(0, StepFadeMetres, outside);
         return ground + ((target - ground) * weight);
+    }
+
+    /// <summary>How far past an inland pad's edges its apron is read for a step (m), and the step its edges are walked at (m).</summary>
+    private const double ApronReadMetres = 4, ApronReadStep = 2;
+
+    /// <summary>
+    /// The steepest metre of an inland pad's apron (#11453): out from each of its edges, the <paramref name="natural"/> ground with the
+    /// pad eased in (<see cref="Level(double, double, double)"/>), one metre at a time for the first few. Where it is more than
+    /// <see cref="StepMetres"/> the pad meets a cliff it cannot ease into, and a farm stands somewhere else.
+    /// </summary>
+    internal double ApronStep(Func<double, double, double> natural)
+    {
+        TownGround ground = this;
+        double Height(double along, double across)
+        {
+            (double x, double z) = ground.World(along, across);
+            (x, z) = (Math.Round(x), Math.Round(z));
+            return ground.Level(natural(x, z), x, z);
+        }
+
+        double worst = 0;
+        void Out(double along, double across, double outAlong, double outAcross)
+        {
+            double last = Height(along, across);
+            for (double t = 1; t <= ApronReadMetres; t++)
+            {
+                double here = Height(along + (outAlong * t), across + (outAcross * t));
+                worst = Math.Max(worst, Math.Abs(here - last));
+                last = here;
+            }
+        }
+
+        for (double across = Grid.AcrossMin; across <= AcrossMax; across += ApronReadStep)
+        {
+            Out(Landward, across, -1, 0);
+            Out(Waterfront, across, 1, 0);
+        }
+
+        for (double along = Landward; along <= Waterfront; along += ApronReadStep)
+        {
+            Out(along, Grid.AcrossMin, 0, -1);
+            Out(along, AcrossMax, 0, 1);
+        }
+
+        return worst;
     }
 
     /// <summary>How much of the pad's hold the water side leaves at a point along the frame: none past the waterfront, all inland.</summary>

@@ -1,0 +1,118 @@
+{
+ "key": "farmstead-croft",
+ "role": "farm",
+ "settlements": [
+  "Farmstead",
+  "Hamlet"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "street",
+  "east": "open",
+  "south": "open",
+  "west": "open"
+ },
+ "ground": [
+  "RRRRRRRLLRRRRRRR",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLLYYYYYY",
+  "YYYYYYYLLLYYYYYY",
+  "YYYYYYYLLLYYYYYY",
+  "YYYYYYYLLLYYYYYY",
+  "YYYYYYYLLLYYYYYY",
+  "YYYYYYYLLLYYYYYY",
+  "YYYYYYYLLLYYYYYY",
+  "RRRRRRRLLLRRRRRR",
+  "RRRYYYYYYYYYYYRR",
+  "RRRYYYYYYYYYYYRR",
+  "GGGGGGYYYYYYYYRR",
+  "GGGGGGRRRRRRRRRR",
+  "GGGGGGRRRRRRRRRR",
+  "GGGGGGRRRRRRRRRR"
+ ],
+ "buildings": [
+  {
+   "slot": "house",
+   "type": "house",
+   "at": [7.5, 8],
+   "yaw": 90,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  },
+  {
+   "slot": "barn",
+   "type": "barn",
+   "at": [24.5, 10],
+   "yaw": 270,
+   "footprint": [10.5, 8.5],
+   "fill": [
+    "barn-fieldstone-shakes",
+    "barn-fieldstone-shakes-2",
+    "barn-tarred-thatch",
+    "barn-tarred-thatch-2"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "hayrick",
+   "at": [25, 25]
+  },
+  {
+   "piece": "barrel",
+   "at": [12.5, 15.5]
+  },
+  {
+   "piece": "crates",
+   "at": [12.5, 17.5]
+  },
+  {
+   "piece": "sacks",
+   "at": [21, 18.5]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 26]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [6, 26]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [10, 26]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 30]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [6, 30]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [10, 30]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [6, 24.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [10, 24.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [11.5, 26],
+   "yaw": 270
+  }
+ ]
+}

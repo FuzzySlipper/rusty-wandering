@@ -1,0 +1,147 @@
+{
+ "key": "farmstead-corner",
+ "role": "farm",
+ "settlements": [
+  "Farmstead",
+  "Hamlet"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "street",
+  "east": "street",
+  "south": "open",
+  "west": "open"
+ },
+ "ground": [
+  "RRRRRRRLLRGGGGGG",
+  "YYYYYYYLLYGGGGGG",
+  "YYYYYYYLLYGGGGGG",
+  "YYYYYYYLLYGGGGGG",
+  "YYYYYYYLLYGGGGGG",
+  "YYYYYYYLLYGGGGGG",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLLLLLLLL",
+  "YYYYYYYLLLLLLLLL",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "RRRRRRRRRRRRRRRR",
+  "RRRRRRRRRRRRRRRR"
+ ],
+ "buildings": [
+  {
+   "slot": "house",
+   "type": "house",
+   "at": [7.5, 8],
+   "yaw": 90,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  },
+  {
+   "slot": "barn",
+   "type": "barn",
+   "at": [24, 23],
+   "yaw": 180,
+   "footprint": [10.5, 8.5],
+   "fill": [
+    "barn-fieldstone-shakes",
+    "barn-fieldstone-shakes-2",
+    "barn-tarred-thatch",
+    "barn-tarred-thatch-2"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "hayrick",
+   "at": [6.5, 24.5]
+  },
+  {
+   "piece": "barrel",
+   "at": [16, 20]
+  },
+  {
+   "piece": "crates",
+   "at": [13, 20.5]
+  },
+  {
+   "piece": "sacks",
+   "at": [31, 20]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [22, 2]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [26, 2]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 2]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [22, 6]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [26, 6]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [30, 6]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [22, 10]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [26, 10]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 10]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [22, 11.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [26, 11.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [30, 11.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [20.5, 2],
+   "yaw": 90
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [20.5, 6],
+   "yaw": 90
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [20.5, 10],
+   "yaw": 90
+  }
+ ]
+}

@@ -274,9 +274,9 @@ internal static class NetworkChecks
     }
 
     /// <summary>
-    /// Every village and further port of the settled land stands on the walked ground (#11452): seated beside its water on a measured
-    /// shore, or inland where it is a crossroads village, on a grid of its own size or smaller, none passed over, each with a sound plan
-    /// laid by the village rules or from the port plan.
+    /// Every village, hamlet, farmstead, trading post and further port of the settled land stands on the walked ground (#11452, #11453):
+    /// seated beside its water on a measured shore, or inland where it has none, on a grid of its own size or smaller, none passed
+    /// over, each with a sound plan laid by the country's rules for its own kind or from the port plan.
     /// </summary>
     internal static void Walked(WorldMap continent)
     {
@@ -287,8 +287,9 @@ internal static class NetworkChecks
         Settlement[] placed = [.. SettledLand.For(continent).Where(settlement => Settlements.Walks(settlement.Kind))];
         Settlement[] walked = [.. Settlements.Walked(continent).Where(settlement => !Settlements.For(continent).Contains(settlement))];
         Check.That(placed.Length > 0 && placed.Select(s => s.Key).SequenceEqual(walked.Select(s => s.Key)),
-            $"every one of the settled land's {placed.Count(s => s.Kind == SettlementKind.Village)} villages and {placed.Count(s => s.Kind == SettlementKind.Port)} further ports stands on the walked ground ({walked.Length} walked)");
-        Check.That(Settlements.WalkedPassedOver(continent).Count == Settlements.PassedOver(continent).Count, "no village or further port is passed over");
+            $"every one of the settled land's {string.Join(", ", placed.GroupBy(s => s.Kind).Select(kind => $"{kind.Count()} {kind.Key}"))} stands on the walked ground ({walked.Length} walked)");
+        Check.That(Settlements.WalkedPassedOver(continent).Count == Settlements.PassedOver(continent).Count,
+            $"no village, hamlet, farmstead, trading post or further port is passed over ({string.Join(", ", Settlements.WalkedPassedOver(continent).Except(Settlements.PassedOver(continent)).Select(s => $"{s.Name} ({s.Kind})"))})");
         int inland = 0, estimated = 0;
         foreach (Settlement settlement in walked)
         {
@@ -296,16 +297,18 @@ internal static class NetworkChecks
             (int columns, int rows) = TownGround.Sized(settlement.Kind, settlement.Key);
             Check.That(settlement.Walked && ground.Grid.Fit is TownFit.Level or TownFit.Dropped && ground.Grid.Columns <= columns && ground.Grid.Rows <= rows,
                 $"{settlement.Name} ({settlement.Kind}) stands levelled on {ground.Grid.Columns}x{ground.Grid.Rows} of its {columns}x{rows}");
-            Check.That(ground.Inland == (settlement.Reach < 0), $"{settlement.Name} stands inland only where it has no water ({settlement.Reason})");
+            // A trading post whose bank is under water stands back on its site (#11453).
+            Check.That(ground.Inland == (settlement.Reach < 0 || Settlements.Farm(settlement.Kind)) || (ground.Inland && settlement.Kind == SettlementKind.TradingPost),
+                $"{settlement.Name} ({settlement.Kind}) stands inland only where it has no water or is a farm ({settlement.Reason})");
             if (ground.Inland) inland++;
             else if (!settlement.ShoreMeasured) estimated++;
             TownPlan? plan = TownPlanner.For(settlement, towns);
             IReadOnlyList<string> problems = plan is null ? ["no plan"] : [.. TownPlanner.Problems(plan, towns), .. plan.Source == "rules" ? TownPlanner.RoleProblems(plan, towns) : []];
-            Check.That(problems.Count == 0 && (settlement.Kind == SettlementKind.Village ? plan!.Village : plan!.Source.StartsWith("port", StringComparison.Ordinal) || plan.Source == "rules"),
+            Check.That(problems.Count == 0 && (settlement.Kind != SettlementKind.Port ? plan!.Rural && plan.Kind == settlement.Kind : plan!.Source.StartsWith("port", StringComparison.Ordinal) || plan.Source == "rules"),
                 problems.Count == 0 ? $"{settlement.Name}: {plan!.Source} {plan.Describe}" : $"{settlement.Name}: " + string.Join("; ", problems));
         }
 
-        Console.WriteLine($"walked: {walked.Length} villages and further ports, {inland} inland, {estimated} on an estimated shore");
+        Console.WriteLine($"walked: {walked.Length} villages, hamlets, farmsteads, trading posts and further ports, {inland} inland, {estimated} on an estimated shore");
     }
 
     /// <summary>
@@ -353,8 +356,8 @@ internal static class NetworkChecks
                     }
             }
 
-            // A village is paved only where a market stands (#11452); its ways are trodden lanes.
-            Check.That((streets > 0 || settlement.Kind == SettlementKind.Village) && paved == streets && earthen == yards && grassed == grass,
+            // The country is paved only where a village's market stands (#11452, #11453); its ways are trodden lanes.
+            Check.That((streets > 0 || plan.Rural) && paved == streets && earthen == yards && grassed == grass,
                 $"{settlement.Name}: {paved} of {streets} street tiles paved, {earthen} of {yards} lane, yard and garden tiles trodden earth, {grassed} of {grass} grass tiles the country's topsoil");
             Check.That(farKept == streets + yards + grass,
                 $"{settlement.Name}: the far field keeps {farKept} of {streets + yards + grass} tiles' town ground (paving, trodden earth, the country's own on grass)");

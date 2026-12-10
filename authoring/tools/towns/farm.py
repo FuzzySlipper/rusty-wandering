@@ -1,4 +1,5 @@
-"""The walked farmland's kit pieces (#11483): a dry-stone wall run, a field gate, a hayrick and a scarecrow.
+"""The walked farmland's kit pieces (#11483): a dry-stone wall run, a field gate, a hayrick and a scarecrow; and a trading post's
+palisade (#11453).
 
 Each is built at its own origin in Blender's frame (Z up, the game's +Z toward Blender -Y), like the rest of the kit, and
 export_kit.py exports it as a dressing piece. The farmland draws them as vegetation copies, so each is also turned into a prop
@@ -10,6 +11,8 @@ from __future__ import annotations
 
 import math
 import random
+
+from mathutils import Euler
 
 from geometry import beam, box, empty, mesh, rock
 
@@ -125,6 +128,43 @@ def scarecrow(position=(0, 0, 0), seed=41):
     brim.rotation_euler.x = math.radians(draw.uniform(4, 8))
     octagon("scarecrow.hat.crown", (0, 0, 2.0), 0.15, 0.15, "hay", root)
     return root
+
+
+def palisade(position=(0, 0, 0), length=3.0, height=2.5, seed=51):
+    """A run of a trading post's palisade along local X (#11453): split logs set upright side by side, each sharpened to a point,
+    their heights and leans a little uneven, held by two rails on the inside (the game's -Z, Blender +Y), so its outer face is the
+    logs alone. Runs laid end to end every `length` metres make the post's stockade; a log never reaches past the run's ends.
+    """
+    root = empty("palisade", position)
+    draw = random.Random(seed)
+    x = -length / 2
+    while x < length / 2 - 0.1:
+        radius = draw.uniform(0.1, 0.13)
+        middle = min(x + radius, length / 2 - radius)
+        tall = height + draw.uniform(-0.18, 0.12)
+        stake("palisade.log", (middle, draw.uniform(-0.02, 0.02), -0.3), radius, tall + 0.3, root,
+              lean=(draw.uniform(-2.5, 2.5), draw.uniform(-1.5, 1.5)), turn=draw.uniform(0, 360))
+        x += 2 * radius + draw.uniform(0.0, 0.025)
+    for level in (0.55, height - 0.65):
+        beam("palisade.rail", (-length / 2 + 0.05, 0.17, level), (length / 2 - 0.05, 0.17, level), 0.12, "wood", root)
+    return root
+
+
+def stake(name, location, radius, height, parent, lean=(0, 0), turn=0, sides=7, point=0.32):
+    """A round log standing on its foot at `location`, sharpened to a point over its top `point` metres."""
+    shaft = height - point
+    vertices = [(math.cos(k * math.tau / sides) * radius, math.sin(k * math.tau / sides) * radius, level)
+                for level in (0, shaft) for k in range(sides)] + [(0, 0, height)]
+    tip = 2 * sides
+    faces = [tuple(range(sides - 1, -1, -1))]
+    faces += [(k, (k + 1) % sides, (k + 1) % sides + sides, k + sides) for k in range(sides)]
+    faces += [(k + sides, (k + 1) % sides + sides, tip) for k in range(sides)]
+    obj = mesh(name, vertices, faces, "wood", parent)
+    # The lean is laid into the log's own vertices, not its object's turn, so the kit's bounds (each object's box) stay its own.
+    obj.data.transform(Euler((math.radians(lean[0]), math.radians(lean[1]), math.radians(turn))).to_matrix().to_4x4())
+    obj.data.update()
+    obj.location = location
+    return obj
 
 
 def octagon(name, location, radius, height, material, parent):
