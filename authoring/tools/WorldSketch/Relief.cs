@@ -82,6 +82,7 @@ internal sealed class ReliefModel
     private readonly double smudge;
     private readonly double bandScale;
     private readonly int coastOctaves;
+    private const int HeldCoastOctaves = 5;
     private readonly bool[] beltOnLand;
 
     internal ReliefModel(WorldDesign design, WorldLayout layout, Noise noise)
@@ -94,7 +95,7 @@ internal sealed class ReliefModel
         lead = Math.Min(freedom, 1);
         smudge = Math.Clamp(freedom - 1, 0, 1);
         bandScale = 1 + (FreeCoastBand * lead);
-        coastOctaves = freedom > 0 ? FreeCoastOctaves : 5;
+        coastOctaves = freedom > 0 ? FreeCoastOctaves : HeldCoastOctaves;
         double maxBand = layout.Land.Count > 0 ? layout.Land.Max(l => l.BandKm) * bandScale : 0;
         double maxCrest = layout.Belts.Count > 0 ? layout.Belts.Max(b => b.Line.MaxValue) : 0;
         double smudgeKm = smudge * (SmudgeCoastKm + UplandPushKm + (maxCrest * BeltPushKmPerMetre));
@@ -124,6 +125,12 @@ internal sealed class ReliefModel
 
     /// <summary>How far past freedom 1 the world is smudged, 0 to 1.</summary>
     internal double Smudge => smudge;
+
+    /// <summary>
+    /// How firmly a point is held to the design, 0 to 1 (always 1 at freedom 0): every freedom term is scaled by one less
+    /// this, so a fully held point (the peninsula, a site) draws as it would at freedom 0.
+    /// </summary>
+    internal double HoldAt(double lat, double lon) => freedom > 0 ? Hold(lat, lon) : 1;
 
     /// <summary>How firmly a point is held to the design, 0 to 1: fully on the peninsula and at each site, fading out.</summary>
     private double Hold(double lat, double lon)
@@ -162,22 +169,32 @@ internal sealed class ReliefModel
     internal (double TemperatureC, double RainFactor) Jitter(double lat, double lon)
     {
         if (freedom <= 0) return (0, 1);
-        return (JitterC * freedom * noise.Fbm(lat, lon, 420, 71.0, 4), Math.Exp(JitterRain * freedom * noise.Fbm(lat, lon, 560, 73.0, 4)));
+        double here = freedom * (1 - Hold(lat, lon));
+        if (here <= 0) return (0, 1);
+        return (JitterC * here * noise.Fbm(lat, lon, 420, 71.0, 4), Math.Exp(JitterRain * here * noise.Fbm(lat, lon, 560, 73.0, 4)));
     }
 
     internal Ground Sample(double lat, double lon)
     {
         double trueLat = lat, trueLon = lon;
-        double hold = freedom > 0 ? Hold(lat, lon) : 1;
+        double hold = HoldAt(lat, lon);
         (lat, lon) = Warp(lat, lon, hold);
+        // Every freedom term is held here as the warp is: the peninsula's own land, belts, peaks and areas stay as designed.
+        double leadHere = lead * (1 - hold);
         double free = smudge * (1 - hold);
-        double coastNoise = noise.Fbm(lat, lon, design.CoastWavelengthKm, 0, coastOctaves);
+        double coastNoise = noise.Fbm(lat, lon, design.CoastWavelengthKm, 0, HeldCoastOctaves);
+        if (hold < 1 && coastOctaves > HeldCoastOctaves)
+        {
+            coastNoise += (1 - hold) * (noise.Fbm(lat, lon, design.CoastWavelengthKm, 0, coastOctaves) - coastNoise);
+        }
+
+        double coastBand = 1 + (FreeCoastBand * leadHere);
         double score = -needKm * 4;
         int owner = -1;
         for (int k = 0; k < layout.Land.Count; k++)
         {
             LandFeature land = layout.Land[k];
-            double s = land.Outline.SignedKm(lat, lon, kmPerDegree, needKm) + (land.BandKm * bandScale * coastNoise);
+            double s = land.Outline.SignedKm(lat, lon, kmPerDegree, needKm) + (land.BandKm * coastBand * coastNoise);
             if (s > score)
             {
                 score = s;
@@ -193,7 +210,7 @@ internal sealed class ReliefModel
             score = zone.Land ? Math.Max(score, sd) : Math.Min(score, -sd);
         }
 
-        (double belts, double landBelts) = BeltUplift(lat, lon);
+        (double belts, double landBelts) = BeltUplift(lat, lon, leadHere, free);
         double upland = 0;
         if (free > 0)
         {
@@ -245,7 +262,7 @@ internal sealed class ReliefModel
                 elevation = Geo.Lerp(elevation, Math.Max(elevation, top), plateauWeight);
             }
 
-            elevation = Math.Max(elevation, PeakHeight(trueLat, trueLon));
+            elevation = Math.Max(elevation, PeakHeight(trueLat, trueLon, free));
             elevation = Math.Max(elevation, 2);
         }
         else
@@ -253,8 +270,8 @@ internal sealed class ReliefModel
             double shelf = design.ShelfKm, slope = SlopeKm;
             if (freedom > 0)
             {
-                shelf *= 1 + (FreeShelf * lead * noise.Fbm(lat, lon, FreeShelfWavelengthKm, 79.0, 4));
-                slope *= 1 + (FreeShelf * lead * noise.Fbm(lat, lon, FreeShelfWavelengthKm, 83.0, 4));
+                shelf *= 1 + (FreeShelf * leadHere * noise.Fbm(lat, lon, FreeShelfWavelengthKm, 79.0, 4));
+                slope *= 1 + (FreeShelf * leadHere * noise.Fbm(lat, lon, FreeShelfWavelengthKm, 83.0, 4));
                 if (free > 0)
                 {
                     shelf *= Math.Exp(SmudgeShelf * free * noise.Fbm(lat, lon, FreeShelfWavelengthKm, 105.0, 7, SmudgeCoastGain));
@@ -270,8 +287,8 @@ internal sealed class ReliefModel
         return new Ground(landHere, score, elevation, owner, dryness);
     }
 
-    /// <summary>The belts' uplift here, all of them and only those on land.</summary>
-    private (double All, double OnLand) BeltUplift(double lat, double lon)
+    /// <summary>The belts' uplift here, all of them and only those on land, under this point's own (held) freedom.</summary>
+    private (double All, double OnLand) BeltUplift(double lat, double lon, double lead, double smudge)
     {
         double sum = 0, landSum = 0;
         double qLat = lat, qLon = lon;
@@ -289,7 +306,7 @@ internal sealed class ReliefModel
             BeltFeature belt = layout.Belts[b];
             (double km, double crest) = belt.Line.Nearest(qLat, qLon, kmPerDegree, beltNeedKm);
             double halfWidth = belt.HalfWidthKm * (1 + (SmudgeBeltWidth * smudge));
-            if (freedom > 0)
+            if (lead > 0)
             {
                 halfWidth *= 1 + (BeltWidthVary * lead * noise.Fbm(lat, lon, BeltVaryWavelengthKm, 67.0, 3));
                 crest *= 1 + (BeltCrestVary * lead * noise.Fbm(lat, lon, BeltVaryWavelengthKm, 63.0, 3));
@@ -321,7 +338,7 @@ internal sealed class ReliefModel
         return (Math.Pow(sum, 1 / BeltBlendPower), Math.Pow(landSum, 1 / BeltBlendPower));
     }
 
-    private double PeakHeight(double lat, double lon)
+    private double PeakHeight(double lat, double lon, double smudge)
     {
         double best = 0;
         foreach (PeakFeature peak in layout.Peaks)
@@ -348,6 +365,7 @@ internal sealed class ReliefGrid
         Score = new float[grid.Count];
         Owner = new int[grid.Count];
         Dryness = new float[grid.Count];
+        Hold = new float[grid.Count];
         Parallel.For(0, grid.Height, j =>
         {
             double lat = grid.Lat(j);
@@ -360,6 +378,7 @@ internal sealed class ReliefGrid
                 Score[c] = (float)g.Score;
                 Owner[c] = g.Owner;
                 Dryness[c] = (float)g.Dryness;
+                Hold[c] = (float)model.HoldAt(lat, grid.Lon(i));
             }
         });
     }
@@ -373,4 +392,7 @@ internal sealed class ReliefGrid
     internal int[] Owner { get; }
 
     internal float[] Dryness { get; }
+
+    /// <summary>How firmly each cell is held to the design (see <see cref="ReliefModel.HoldAt"/>).</summary>
+    internal float[] Hold { get; }
 }

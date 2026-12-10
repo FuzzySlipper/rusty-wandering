@@ -29,7 +29,7 @@ DESIGN_MAX_BYTES = 1 << 20
 RUNS_LISTED = 60
 # What a run may set, and the range the tool answers in seconds (a 1536-wide grid takes about four times as long as 1024).
 LIMITS = {"seed": (0, 2_147_483_647), "radius": (1000, 20000), "width": (256, 1536), "random": (0, 12)}
-# The detailed globe's widths (`--detail`): 5120 (about 8 km a cell) takes some 40 s and 3.5 GB; wider runs out of memory.
+# The detailed globe's widths (`--detail`): 5120 (about 8 km a cell) takes some 40 s (80 s smudged) and 3.5 GB; wider runs out of memory.
 DETAIL_WIDTHS = (2048, 4096, 5120)
 # Freedom past 1 smudges the world (WorldSketch ReliefModel.MaxFreedom).
 MAX_FREEDOM = 2.0

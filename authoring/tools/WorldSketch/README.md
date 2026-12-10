@@ -21,7 +21,7 @@ A run takes a few seconds. It builds on its own (no `rusty install`, no submodul
 - `--no-peninsula`: leave the peninsula, its sites and its wards out.
 - `--scale N`: the world pictures' pixels per cell (default 2).
 - `--freedom X`: how far the world may stray from the design, 0 to 2 (default the design's `Freedom`).
-- `--detail N`: also make the detailed globe, `N` columns wide (5120 is about 8 km a cell: some 40 s and 3.5 GB; the
+- `--detail N`: also make the detailed globe, `N` columns wide (5120 is about 8 km a cell: some 40 s, 80 s smudged, and 3.5 GB; the
   CMS offers 2048, 4096 and 5120).
 - `--out DIR`: default `authoring/assets/worldsketch-out/<name>-seed<seed>/` (ignored, regenerable).
 
@@ -60,7 +60,8 @@ and radii are kilometres. The vocabulary follows the product's continent designs
   and areas are read through a smooth warp (up to about 320 km at 1), so outlines and belts bend; coasts are rougher;
   belts vary in crest and width along their length; shelves vary in width; the detailed globe fits the design over a
   wider span (90 km at 0, 350 km at 1) on more unevenly hard rock; and biome edges are ragged. Peaks stay where they
-  are placed, and the warp fades out about the peninsula and each site, so ports stay on their coasts. Past 1 the world
+  are placed, and every freedom term fades out about the peninsula and each site, so the peninsula's own land, belts,
+  peaks and areas draw as at 0 and ports stay on their coasts. Past 1 the world
   is smudged, giving up more of the design for land that looks grown rather than placed: the coast is read from the
   same field as the heights, so ranges on land push headlands out, a broad upland field raises some land and floods
   low ground near the coast into gulfs, and a rough fractal frays what is left (less on land with a narrow

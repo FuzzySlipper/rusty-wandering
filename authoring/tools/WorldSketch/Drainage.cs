@@ -80,7 +80,7 @@ internal sealed class Drainage
                 if (done[d]) continue;
                 done[d] = true;
                 Receiver[d] = c;
-                if (breach > 0 && relief.Elevation[d] < Filled[c] + FlatStep && closed?[d] != true && closed?[c] != true
+                if (breach > 0 && relief.Hold[d] < 1 && relief.Elevation[d] < Filled[c] + FlatStep && closed?[d] != true && closed?[c] != true
                     && Cut(c, relief.Elevation[d], breach, relief, land))
                 {
                     Filled[d] = relief.Elevation[d];
@@ -232,7 +232,8 @@ internal sealed class Drainage
 
     /// <summary>
     /// Lowers the way to the sea from <paramref name="from"/> so water at <paramref name="level"/> runs out, if no cell on
-    /// it has to be cut more than <paramref name="breach"/> below its ground; otherwise leaves it and returns false.
+    /// it has to be cut more than <paramref name="breach"/> (less where the cell is held to the design) below its ground;
+    /// otherwise leaves it and returns false.
     /// </summary>
     private bool Cut(int from, double level, double breach, ReliefGrid relief, bool[] land)
     {
@@ -241,7 +242,7 @@ internal sealed class Drainage
         {
             l -= FlatStep;
             if (Filled[r] <= l) break;
-            if (relief.Elevation[r] - Math.Max(l, FlatStep) > breach) return false;
+            if (relief.Elevation[r] - Math.Max(l, FlatStep) > breach * (1 - relief.Hold[r])) return false;
         }
 
         l = level;

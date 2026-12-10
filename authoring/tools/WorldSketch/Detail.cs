@@ -85,6 +85,9 @@ internal sealed class DetailedRelief
         double smudge = Math.Clamp(s.Model.Freedom - 1, 0, 1);
         FitSpanKm = FitKm + (FreeFitKm * freedom) + (SmudgeFitKm * smudge);
         double hardnessReach = Hardness + (FreeHardness * freedom) + (SmudgeHardness * smudge);
+        // Where the land is held to the design (the peninsula, about each site), it is fitted and worn as at freedom 0.
+        float[] hold = new float[n];
+
         Parallel.For(0, grid.Height, j =>
         {
             double lat = grid.Lat(j);
@@ -104,7 +107,10 @@ internal sealed class DetailedRelief
                 (double fi, double fj) = coarse.Fraction(lat, lon);
                 Sink[c] = coarse.Sample(closed, fi, fj) > 0.5;
                 Lake[c] = !Sink[c] && coarse.Sample(openLake, fi, fj) > 0.5;
-                double hardness = Math.Exp(hardnessReach * (noise.Fbm(lat, lon, HardnessWavelengthKm, 7.7) + (freedom * 0.5 * noise.Fbm(lat, lon, HardnessWavelengthKm * 3, 9.1, 3))));
+                double held = s.Model.HoldAt(lat, lon);
+                hold[c] = (float)held;
+                double reach = Geo.Lerp(hardnessReach, Hardness, held);
+                double hardness = Math.Exp(reach * (noise.Fbm(lat, lon, HardnessWavelengthKm, 7.7) + ((1 - held) * freedom * 0.5 * noise.Fbm(lat, lon, HardnessWavelengthKm * 3, 9.1, 3))));
                 steep[c] = (float)(StartSteepness * hardness * (Lake[c] ? LakeSteepness : 1));
                 Height[c] = Sink[c]
                     ? (float)Math.Max(LowestLand, coarse.Sample(s.Relief.Elevation, fi, fj))
@@ -117,18 +123,28 @@ internal sealed class DetailedRelief
         int[] order = [];
         float[] area = new float[n];
         float[] smoothTarget = Smooth(target, FitSpanKm);
+        bool held = FitSpanKm > FitKm && hold.Any(h => h > 0);
+        float[]? heldTarget = held ? Smooth(target, FitKm) : null;
         for (int pass = 0; pass < Passes; pass++)
         {
             order = Ordered(Receiver);
             Accumulate(order, Receiver, c => (float)grid.AreaKm2(c / grid.Width), area);
             Lift(order, steep, area);
             float[] smooth = Smooth(Height, FitSpanKm);
+            float[]? heldSmooth = held ? Smooth(Height, FitKm) : null;
             double moved = 0;
             int counted = 0;
             for (int c = 0; c < n; c++)
             {
                 if (!Land[c] || Sink[c] || Lake[c]) continue;
                 double ratio = Math.Max(LowestLand, smoothTarget[c]) / Math.Max(LowestLand, smooth[c]);
+                if (heldSmooth is not null && hold[c] > 0)
+                {
+                    // Held land is fitted over the narrow span: blend the two fits' ratios by how firmly it is held.
+                    double heldRatio = Math.Max(LowestLand, heldTarget![c]) / Math.Max(LowestLand, heldSmooth[c]);
+                    ratio = Math.Exp(Geo.Lerp(Math.Log(ratio), Math.Log(heldRatio), hold[c]));
+                }
+
                 double step = Math.Clamp(Math.Pow(ratio, FitPower), 1 / MaxFitStep, MaxFitStep);
                 double limit = hardnessOnly[c] / StartSteepness;
                 steep[c] = (float)Math.Clamp(steep[c] * step, MinSteepness * limit, MaxSteepness * limit);
