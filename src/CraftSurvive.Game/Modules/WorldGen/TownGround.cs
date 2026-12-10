@@ -121,6 +121,19 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
     /// </summary>
     internal bool Inland { get; init; }
 
+    /// <summary>How far past the waterfront a mill's wheel turns (m, #11487): where its water is measured.</summary>
+    internal const double WheelReachMetres = 2.5;
+
+    /// <summary>The least water a mill's wheel turns in (m, #11487): a mill is laid only where its wheel's water is this deep.</summary>
+    internal const double WheelWaterMetres = .3;
+
+    /// <summary>
+    /// Where along its waterfront a mill's wheel would have water (#11487), measured on the walked geography when the ground is
+    /// levelled: bit <c>row * BlockTiles + tile</c> is set where the water <see cref="WheelReachMetres"/> past the waterfront, at the
+    /// middle of that 2 m tile across the row, is at least <see cref="WheelWaterMetres"/> deep. None inland, or before it is measured.
+    /// </summary>
+    internal ulong WheelWater { get; init; }
+
     /// <summary>The port's grid: three blocks toward the water, four across, the size of its hand-laid plan (#11403).</summary>
     internal const int PortColumns = 3, PortRows = 4;
 
@@ -424,6 +437,25 @@ internal readonly record struct TownGround(double X, double Z, double FacingX, d
         }
 
         return highest;
+    }
+
+    /// <summary>
+    /// The water a mill's wheel would have along a levelled grid's waterfront (#11487, <see cref="WheelWater"/>): the depth of
+    /// <paramref name="water"/> over <paramref name="natural"/> ground at the middle of each 2 m tile across each row,
+    /// <see cref="WheelReachMetres"/> past the waterfront. None inland, nor past the rows a mask holds.
+    /// </summary>
+    internal static ulong MeasureWheelWater(TownGround ground, Func<double, double, double> natural, Func<double, double, double> water)
+    {
+        if (ground.Inland) return 0;
+        ulong wet = 0;
+        for (int row = 0; row < Math.Min(ground.Grid.Rows, 64 / BlockTiles); row++)
+            for (int k = 0; k < BlockTiles; k++)
+            {
+                (double x, double z) = ground.World(Waterfront + WheelReachMetres, ground.Grid.AcrossMin + (row * BlockMetres) + ((k + .5) * SurfaceTileMetres));
+                if (water(x, z) - natural(x, z) >= WheelWaterMetres) wet |= 1UL << ((row * BlockTiles) + k);
+            }
+
+        return wet;
     }
 
     /// <summary>The mean of the natural ground under one block of a grid, sampled at the centres of a 4 m lattice over it.</summary>

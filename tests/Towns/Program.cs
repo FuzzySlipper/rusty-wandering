@@ -23,11 +23,15 @@ ProductContent content = new(files.Select(file => new ProductContentFile(Encodin
 TownContent towns = TownContent.Read(content);
 
 // Synthetic seated settlements on the grid drawn for them: a port facing +X and a river town facing an arbitrary bearing. A port
-// is the capital, which keeps the hand-laid plan (#11452), unless it is one of the further ports.
+// is the capital, which keeps the hand-laid plan (#11452), unless it is one of the further ports. One beside water has a wheel's
+// water all along its waterfront (#11487), as measured on deep water.
 static Settlement Seated(string name, SettlementKind kind, double x, double z, double bearing, bool capital = true, bool inland = false)
 {
     Settlement settlement = new(name, kind, x, z, 0, SettlementReason.Mouth, 1) { Capital = capital && kind == SettlementKind.Port, Walked = true };
-    return settlement with { Ground = TownGround.Stood(kind, settlement.Key, x, z, Math.Cos(bearing), Math.Sin(bearing), PadHeight) with { Inland = inland } };
+    return settlement with
+    {
+        Ground = TownGround.Stood(kind, settlement.Key, x, z, Math.Cos(bearing), Math.Sin(bearing), PadHeight) with { Inland = inland, WheelWater = inland ? 0 : ulong.MaxValue },
+    };
 }
 static double Flat(double x, double z) => PadHeight;
 TownSite[] sites = [.. new[] { Seated("Brackwater", SettlementKind.Port, 120, -40, 0), Seated("Two Waters", SettlementKind.Town, 30_000, 8_000, 2.2) }
@@ -816,6 +820,34 @@ Check.Section("a river town keeps a bank mill on its waterfront and a village be
     foreach (SettlementKind kind in new[] { SettlementKind.Port, SettlementKind.Hamlet, SettlementKind.TradingPost })
         Check.That(!TownPlanner.WantsMill(sites[1].Plan with { Kind = kind }, 0), $"a {kind} is laid with no mill");
     Check.That(!TownPlanner.WantsMill(sites[1].Plan with { Inland = true }, 0), "a place inland is laid with no mill");
+    Check.That(!TownPlanner.WantsMill(sites[1].Plan with { WheelWater = 0 }, 0), "a place with no water deep enough for a wheel is laid with no mill");
+
+    // The wheel's water is measured where the wheel turns: every mill block's axle stands that far past its block's water edge.
+    foreach (TownBlock block in millBlocks)
+        foreach (BlockBuilding building in block.Buildings.Where(building => building.Type == TownBlock.MillType))
+            foreach (KitWheel wheel in building.Fill.Select(fill => towns.Kit[fill].Wheel!))
+            {
+                Vector2 axle = TownBlock.Place(building.At, building.Yaw, new(wheel.Axle.X, wheel.Axle.Z));
+                Check.That(Math.Abs(axle.X - TownBlock.Metres - TownGround.WheelReachMetres) < 1, $"{block.Key}: its wheel turns {axle.X - TownBlock.Metres:F1} m past its water edge, where its water is measured");
+            }
+
+    // The planner lays a mill only where its wheel's water was measured (#11487 review): none on a waterfront with none, and where
+    // water stands under one tile only, the mill stands its wheel over that tile or is not laid.
+    TownSite river = planned.First(site => site.Settlement.Kind == SettlementKind.Town);
+    Settlement dryBank = river.Settlement with { Ground = river.Settlement.Ground with { WheelWater = 0 } };
+    TownSite? unwatered = TownSite.For(dryBank, towns, Flat);
+    Check.That(unwatered is not null && unwatered.Mill == "none" && TownPlanner.Problems(unwatered.Plan, towns).Count == 0, $"{river.Name}: on a bank with no water for a wheel it is laid, with no mill ({unwatered?.Mill})");
+    (int Column, int Row) millCell = river.Plan.All().Where(cell => TownPlanner.Mill(towns.Variants[cell.Cell.Variant])).Select(cell => (cell.Column, cell.Row)).Single();
+    TownBlock millBlock = towns.Variants[river.Plan.At(millCell.Column, millCell.Row).Variant];
+    BlockBuilding millSlot = millBlock.Buildings.Single(building => building.Type == TownBlock.MillType);
+    KitWheel millWheel = towns.Kit[millSlot.Fill[0]].Wheel!;
+    int tile = (int)(TownBlock.Place(millSlot.At, millSlot.Yaw, new(millWheel.Axle.X, millWheel.Axle.Z)).Y / TownGround.SurfaceTileMetres);
+    ulong one = 1UL << ((millCell.Row * TownGround.BlockTiles) + tile);
+    TownSite narrow = TownSite.For(river.Settlement with { Ground = river.Settlement.Ground with { WheelWater = one } }, towns, Flat)!;
+    Check.That(narrow.Plan.All().Where(cell => TownPlanner.Mill(towns.Variants[cell.Cell.Variant])).All(cell => TownPlanner.WheelFits(narrow.Plan, towns, towns.Variants[cell.Cell.Variant], cell.Row))
+        && narrow.Mill != "none", $"{river.Name}: with water under one tile of its waterfront, its mill stands its wheel there ({narrow.Mill})");
+    Check.That(TownPlanner.Problems(river.Plan with { WheelWater = 0 }, towns).Any(problem => problem.Contains("no water was measured", StringComparison.Ordinal)),
+        "a plan whose mill stands over no measured water is named a problem");
 
     // A wheel finds its water: it turns over deep enough water, stands still over too little, and an inland place leaves it as built.
     TownSite town = planned.First(site => site.Settlement.Kind == SettlementKind.Town);
@@ -829,11 +861,9 @@ Check.Section("a river town keeps a bank mill on its waterfront and a village be
         "a mill on a block two metres lower stands its wheel two metres higher in its own frame");
     StoodWheel inland = TownSite.FitWheel(built, ground with { Inland = true }, PadHeight, stood.At, stood.Yaw, town.Frame, null);
     Check.That(!inland.Turns && inland.Height == built.Axle.Y, "an inland place has no water for a wheel");
-    // Over a river drawn past the waterfront, the wheel's axle stands over it; on dry land it would not.
+    // Over a river drawn past the waterfront, the wheel's axle stands over it and turns.
     TownSite overRiver = TownSite.For(town.Settlement, towns, Flat, (x, z) => town.Frame.FacingX * (x - town.Frame.X) + town.Frame.FacingZ * (z - town.Frame.Z) > TownGround.Waterfront ? 1.5 : -1)!;
     Check.That(overRiver.Pieces.Single(piece => piece.Wheel is not null).Wheel!.Turns, $"{town.Name}: the wheel stands past the waterfront, over the river");
-    TownSite onLand = TownSite.For(town.Settlement, towns, Flat, (x, z) => -1)!;
-    Check.That(!onLand.Pieces.Single(piece => piece.Wheel is not null).Wheel!.Turns, $"{town.Name}: on dry ground the wheel stands still");
 });
 
 Check.Section("a point of a town probes to the block, level and ground tile the plan lays there, and its rows read land to water (#11404)", () =>

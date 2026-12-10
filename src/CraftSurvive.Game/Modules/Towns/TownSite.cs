@@ -55,7 +55,7 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     internal const float PierSlideMetres = 6, PierSlideStep = 1;
 
     /// <summary>The least water (m) under a mill's axle for its wheel to turn in (#11487); in less it stands still.</summary>
-    internal const double WheelWaterMetres = .3;
+    internal const double WheelWaterMetres = TownGround.WheelWaterMetres;
 
     /// <summary>How far outside the arrival street's socket (m) a journey or a new game stands the traveller.</summary>
     internal const float ArrivalOutsideMetres = 3;

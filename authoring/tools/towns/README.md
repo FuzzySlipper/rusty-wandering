@@ -130,7 +130,10 @@ axle, axis, radius, dip and spin. The generator draws the water `WHEEL_WATER` be
 
 A mill stands in a block's `water` slot (`mill-quay` for towns, `mill-yard` for villages), whose footprint may reach
 `TownBlock.WaterBuildingMetres` out over the block's water side. The validator keeps a wheeled fill in such a slot,
-with its axle out over the water. When a town is stood, `TownSite.FitWheel` lifts the wheel and pit so the lowest float
+with its axle out over the water. When a town's ground is levelled, the depth of its water `TownGround.WheelReachMetres`
+past each 2 m tile of the waterfront is measured (`TownGround.WheelWater`), and the planner lays a mill only where the tile
+under its axle has water at least `TownGround.WheelWaterMetres` deep (`TownPlanner.WheelFits`); a place with none lays no
+mill. When a town is stood, `TownSite.FitWheel` lifts the wheel and pit so the lowest float
 dips `dip` into the town's water (`water - level + radius - dip`), and the wheel turns only where the water at its axle
 is at least `TownSite.WheelWaterMetres` deep; inland or in shallows it stands still. The wheel turns through its
 appearance facts, as a hanging sign swings, and neither the wheel nor the pit collides. A village cannot cut a race
@@ -295,8 +298,8 @@ and another session find the same town.
   an inn or a provisioner or both, a working yard (`yard`) once it has two blocks, and, once it has three,
   a market in one village of two, drawn from its key. Its ways are trodden lanes; only a market is paved.
 - **Mills** (#11487). Every river town lays one `mill-quay` on its waterfront; a village beside its water
-  with two cells lays a `mill-yard` in one village of two, drawn from its key (`TownPlanner.WantsMill`). A
-  port and a place inland lay none. The search tries both arrival sides with the mill first and falls back
+  with two cells lays a `mill-yard` in one village of two, drawn from its key (`TownPlanner.WantsMill`), each
+  only where its wheel's water was measured. A port and a place inland lay none. The search tries both arrival sides with the mill first and falls back
   to a plan without one.
 - **Slots.** Each building slot's kit building is drawn from its `fill`.
 

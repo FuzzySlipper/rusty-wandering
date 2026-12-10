@@ -176,7 +176,9 @@ internal static class Settlements
             // estimate the choice was checked on stands.
             Settlement seated = measured.ShoreMeasured && !ClearOfCanyons(Drainage.Canyons, measured.Ground) ? Seat(settlement, course) : measured;
             // Each block on its own ground's level (#11402); a site too steep for even the least grid is passed over.
-            return seated with { Ground = TownGround.Levelled(seated.Ground, Natural, seated.Ground.Height - TownGround.QuayMetres, least, Surface), Walked = true };
+            TownGround levelled = TownGround.Levelled(seated.Ground, Natural, seated.Ground.Height - TownGround.QuayMetres, least, Surface);
+            // Where along its waterfront a mill's wheel would have water (#11487).
+            return seated with { Ground = levelled with { WheelWater = TownGround.MeasureWheelWater(levelled, Natural, Surface) }, Walked = true };
         }
 
         /// <summary>

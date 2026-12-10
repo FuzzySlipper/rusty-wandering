@@ -25,7 +25,7 @@ internal readonly record struct PlanCell(string Block, int Turn, bool Flip)
 /// Everything a settlement's plan is laid from (#11452), which <see cref="TownPlanner.For"/> remembers it by: two settlements alike in all
 /// of it lay the same plan.
 /// </summary>
-internal readonly record struct PlanIdentity(string Key, SettlementKind Kind, TownGrid Grid, bool Inland, bool Capital);
+internal readonly record struct PlanIdentity(string Key, SettlementKind Kind, TownGrid Grid, bool Inland, bool Capital, ulong WheelWater);
 
 /// <summary>
 /// A hand-laid plan (#11403, <c>content/game/towns/plans/</c>): the grid of a named town, Daggerfall's named-city route, read in rows
@@ -109,6 +109,9 @@ internal sealed record TownPlan(string Source, int Columns, int Rows, PlanCell[]
 
     internal bool Inland { get; init; }
 
+    /// <summary>Where along its waterfront a mill's wheel would have water (#11487): its ground's <see cref="TownGround.WheelWater"/>.</summary>
+    internal ulong WheelWater { get; init; }
+
     /// <summary>Whether it is laid by a village's rules (#11452): no quays, its own library and services.</summary>
     internal bool Village => Kind == SettlementKind.Village;
 
@@ -190,7 +193,8 @@ internal static class TownPlanner
     /// </summary>
     internal static TownPlan? For(Settlement settlement, TownContent content) =>
         settlement.Kind == SettlementKind.Hold ? null
-        : content.Plans.GetOrAdd(new PlanIdentity(settlement.Key, settlement.Kind, settlement.Ground.Grid, settlement.Ground.Inland, settlement.Capital),
+        : content.Plans.GetOrAdd(new PlanIdentity(settlement.Key, settlement.Kind, settlement.Ground.Grid, settlement.Ground.Inland, settlement.Capital,
+                settlement.Ground.WheelWater),
             _ => Lay(settlement, content));
 
     /// <summary>
@@ -229,7 +233,7 @@ internal static class TownPlanner
         TownPlan shape = new("rules", grid.Columns, grid.Rows, new PlanCell[grid.Columns * grid.Rows], BlockSide.North, 0,
             new Dictionary<(int, int, string), string>())
         {
-            Kind = settlement.Kind, Inland = settlement.Ground.Inland,
+            Kind = settlement.Kind, Inland = settlement.Ground.Inland, WheelWater = settlement.Ground.WheelWater,
             Wealth = TownWealth.Of(settlement, identity), Fortune = TownWealth.FortuneOf(settlement, identity),
         };
         // The capital's plan as laid; a further port (#11452) takes its kind's plan as laid or mirrored, drawn from its key, since the
@@ -252,13 +256,25 @@ internal static class TownPlanner
 
     /// <summary>
     /// Whether the rules lay a place with a mill (#11487): every river town; a village beside its water with room for its working
-    /// yard, one in <see cref="VillageMillOneIn"/>; never a port, whose plan is hand-laid, nor a place inland.
+    /// yard, one in <see cref="VillageMillOneIn"/>; never a port, whose plan is hand-laid, nor a place inland, nor one with no water
+    /// measured deep enough for a wheel along its waterfront. Where the wheel's water is, the mill is laid only there (<see cref="WheelFits"/>).
     /// </summary>
-    internal static bool WantsMill(TownPlan shape, ulong identity) => !shape.Inland && (shape.Kind == SettlementKind.Town
+    internal static bool WantsMill(TownPlan shape, ulong identity) => !shape.Inland && shape.WheelWater != 0 && (shape.Kind == SettlementKind.Town
         || (shape.Village && shape.Columns * shape.Rows >= VillageYardFromCells && Draw(identity, "village-mill") % VillageMillOneIn == 0));
 
     /// <summary>Whether a block keeps a mill (#11487).</summary>
     internal static bool Mill(TownBlock block) => block.Buildings.Any(building => building.Type == TownBlock.MillType);
+
+    /// <summary>
+    /// Whether a mill block laid in a waterfront row stands its wheel over measured water (#11487): the 2 m tile across the row under
+    /// each of its mills' axles has water at least <see cref="TownGround.WheelWaterMetres"/> deep (<see cref="TownPlan.WheelWater"/>).
+    /// </summary>
+    internal static bool WheelFits(TownPlan plan, TownContent content, TownBlock block, int row) =>
+        block.Buildings.Where(building => building.Type == TownBlock.MillType).All(building =>
+            building.Fill.Select(fill => content.Kit.GetValueOrDefault(fill)?.Wheel).OfType<KitWheel>().FirstOrDefault() is KitWheel wheel
+            && TownBlock.Place(building.At, building.Yaw, new(wheel.Axle.X, wheel.Axle.Z)).Y is float across
+            && (row * TownGround.BlockTiles) + Math.Clamp((int)(across / TownGround.SurfaceTileMetres), 0, TownGround.BlockTiles - 1) is int bit
+            && bit < 64 && ((plan.WheelWater >> bit) & 1) != 0);
 
     /// <summary>A hand-laid plan cut to the grid its town's ground kept (a steep site drops its landward column or a side row).</summary>
     private static TownPlan? Cut(HandLaidPlan laid, TownGrid grid, TownPlan shape, TownContent content, ulong identity)
@@ -382,6 +398,9 @@ internal static class TownPlanner
 
         int mills = Count(block => block.Buildings.Count(building => building.Type == TownBlock.MillType));
         if (mills > 1) problems.Add($"{plan.Source}: keeps {mills} mills, not one at most");
+        foreach ((int column, int row, _) in plan.All().Where(cell => Mill(Block(cell.Column, cell.Row))))
+            if (!WheelFits(plan, content, Block(column, row), row))
+                problems.Add($"{plan.Source}: its mill at {column},{row} stands its wheel where no water was measured deep enough");
 
         int markets = Count(block => block.Role == Market ? 1 : 0);
         if (village)
@@ -531,7 +550,7 @@ internal static class TownPlanner
                 .Where(block => Services.All(service => services(service) + block.Buildings.Count(building => building.Service == service) <= 1))
                 .Where(block => block.Role != Market || (wantMarket && markets == 0 && row == shape.ArrivalRow && block.Edges[arrival] == BlockEdge.Street))
                 .Where(block => block.Role != Yard || (wantYard && yards == 0))
-                .Where(block => Mill(block) ? mill && mills == 0 : !owesMill)
+                .Where(block => Mill(block) ? mill && mills == 0 && WheelFits(shape, content, block, row) : !owesMill)
                 .Where(block => !block.Buildings.Any(building => building.Service == "inn") || OnArrivalSide(shape, row))
                 .Where(block => block.Role != Houses || rows == 1 || row != shape.ArrivalRow)
                 .Where(block => block.Role != Garden || column == 0)
