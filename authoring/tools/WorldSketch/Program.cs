@@ -14,6 +14,9 @@ int? seedOverride = null, widthOverride = null, randomOverride = null;
 double? radiusOverride = null;
 string? outDir = null;
 int scale = 2;
+int detailWidth = 0;
+// The detailed globe's cells are smaller, so its slopes are steeper than the sketch's; its hillshade is gentler.
+const double DetailExaggeration = 10;
 bool noPeninsula = false;
 for (int k = 0; k < args.Length; k++)
 {
@@ -27,15 +30,17 @@ for (int k = 0; k < args.Length; k++)
         case "--random": randomOverride = int.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--scale": scale = int.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--out": outDir = Next(); break;
+        case "--detail": detailWidth = int.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--no-peninsula": noPeninsula = true; break;
         case "-h" or "--help":
-            Console.WriteLine("worldsketch [--design FILE|none] [--seed N] [--width N] [--radius KM] [--random N] [--scale N] [--no-peninsula] [--out DIR]");
+            Console.WriteLine("worldsketch [--design FILE|none] [--seed N] [--width N] [--radius KM] [--random N] [--scale N] [--detail N] [--no-peninsula] [--out DIR]");
             return 0;
         default: throw new ArgumentException($"Unknown argument {args[k]} (try --help).");
     }
 }
 
 Stopwatch clock = Stopwatch.StartNew();
+(int Width, int Height)? detailGrid = null;
 WorldDesign design = designPath == "none"
     ? new WorldDesign { Name = "random", Random = new DesignRandom { Count = 5 } }
     : WorldDesign.Load(Path.IsPathRooted(designPath) ? designPath : Path.Combine(Environment.CurrentDirectory, designPath));
@@ -85,7 +90,29 @@ if (Render.Peninsula(sketch, 1400, 900) is { } close)
 }
 
 Stage("pictures");
+string detailStats = "";
+if (detailWidth > 0)
+{
+    double started = clock.Elapsed.TotalSeconds;
+    DetailedRelief detail = new(sketch, Math.Max(detailWidth, grid.Width));
+    MapView fine = new(-180, 360, 90, 180, detail.Grid.Width, detail.Grid.Height, true);
+    Image detailImage = Render.Relief(sketch, fine, DetailExaggeration, detail);
+    detailImage.Save(Path.Combine(output, "detail.png"));
+    int atlasText = Math.Max(2, detail.Grid.Width / 1700);
+    Render.Atlas(sketch, fine, detailImage, atlasText, atlasText * 0.75).Save(Path.Combine(output, "detail-map.png"));
+    using (FileStream heights = File.Create(Path.Combine(output, "detail-height.f32")))
+    {
+        heights.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(detail.Height.AsSpan()));
+    }
+
+    files.AddRange(["detail-map.png", "detail.png", "detail-height.f32"]);
+    detailStats = detail.Summary(sketch, clock.Elapsed.TotalSeconds - started);
+    detailGrid = (detail.Grid.Width, detail.Grid.Height);
+    Stage("detail");
+}
+
 string stats = Stats.Write(sketch, notes, clock.Elapsed);
+if (detailStats.Length > 0) stats += $"\n{detailStats}";
 string timing = string.Join(", ", stages.Select(s => $"{s.Stage} {s.Seconds:0.0} s"));
 stats += $"\nTiming: {timing}\n";
 File.WriteAllText(Path.Combine(output, "stats.txt"), stats);
@@ -98,6 +125,8 @@ File.WriteAllText(Path.Combine(output, "run.json"), JsonSerializer.Serialize(new
     design.RadiusKm,
     grid.Width,
     grid.Height,
+    // detail-height.f32: little-endian float32 metres, rows from the north, columns east from 180°W.
+    Detail = detailGrid is { } d ? new { d.Width, d.Height, Heights = "detail-height.f32" } : null,
     Created = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
     Files = files,
 }, new JsonSerializerOptions { WriteIndented = true }));

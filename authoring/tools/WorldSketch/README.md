@@ -20,6 +20,8 @@ A run takes a few seconds. It builds on its own (no `rusty install`, no submodul
 - `--radius KM`: the planet's radius (default the design's `RadiusKm`, 6371).
 - `--no-peninsula`: leave the peninsula, its sites and its wards out.
 - `--scale N`: the world pictures' pixels per cell (default 2).
+- `--detail N`: also make the detailed globe, `N` columns wide (5120 is about 8 km a cell: some 40 s and 3.5 GB; the
+  CMS offers 2048, 4096 and 5120).
 - `--out DIR`: default `authoring/assets/worldsketch-out/<name>-seed<seed>/` (ignored, regenerable).
 
 ## Output
@@ -35,6 +37,10 @@ A run takes a few seconds. It builds on its own (no `rusty install`, no submodul
   currents; annual rain with the prevailing winds.
 - `chaos.png`: the chaos field with the wards holding, and with no wards at all (geography alone).
 - `peninsula.png`: 1,400 km about the peninsula, with its design, the sketch's winds and the chaos lines.
+- With `--detail`: `detail.png`, the detailed globe at a pixel a cell; `detail-map.png`, the same with the graticule,
+  ancient tower peaks, crossings, names and sites; `detail-height.f32`, its heights (little-endian float32 metres, rows
+  from the north, columns east from 180°W; `run.json`'s `Detail` gives the size). `stats.txt` adds its fit to the
+  design, its highest summits and its largest river mouths.
 - `stats.txt`: land share and landmasses, each outline's area, climate, biomes and chaos; the peninsula's check (does the
   sketch's wind there blow the way the design's does, is the nearer pole its cold side, how much drier the east of the
   spine is than the west, chaos on it and in the neck with and without wards); each crossing's length, sailing days each
@@ -84,4 +90,12 @@ and radii are kilometres. The vocabulary follows the product's continent designs
 - **Water:** priority-flood drainage; hollows fill into lakes, and a lake whose evaporation outweighs its inflow shrinks
   to a salt lake in a basin of salt pans. Runoff follows a Budyko curve.
 - **Chaos:** a screened diffusion: it spreads from its sources and dies over open water within `SeaReachKm`.
+- **Detailed globe:** the relief model's coasts and sea floor at the finer cells, and land worn by rivers to a steady
+  state: each cell stands above the cell it drains to by a steepness times its drainage area to the power -0.45. The
+  first drainage is a priority-flood over the design's heights made rough, so the networks branch; later passes take
+  each cell's steepest way down. The steepness (varied by unevenly hard rock) is fitted over 24 passes until the land,
+  averaged over 90 km, stands as high as the design, so belts, peaks and plateaus keep their place and height at that
+  scale while ridges and valleys are the erosion's own; heights are then pressed so the highest summit stands no more
+  than 5% over the design's. Closed basins stay sinks and open lakes stay flat. Rivers carry the sketch's runoff down
+  the finer drainage; lakes, salt pans, biomes and climate are still the sketch's.
 - **Crossings:** the quickest sea path, a fair wind speeding a day's run and a foul one slowing it.

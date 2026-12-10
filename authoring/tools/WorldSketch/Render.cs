@@ -63,7 +63,8 @@ internal static class Render
     private const double RiverMinBasinKm2 = 60000;
 
     /// <summary>The relief at a view's pixel resolution: biomes, rock and snow, sea depth, hillshade, lakes and rivers.</summary>
-    internal static Image Relief(Sketch s, MapView view, double exaggeration)
+    /// <remarks>With <paramref name="detail"/>, the land's height is the detailed globe's and its rivers are drawn.</remarks>
+    internal static Image Relief(Sketch s, MapView view, double exaggeration, DetailedRelief? detail = null)
     {
         Grid grid = s.Grid;
         int w = view.Width, h = view.Height;
@@ -89,6 +90,7 @@ internal static class Render
             {
                 (double lat, double lon) = view.Unproject(x + 0.5, y + 0.5);
                 Ground g = s.Model.Sample(lat, lon);
+                if (detail is not null && g.Land) g = g with { Elevation = detail.HeightAt(lat, lon, true) };
                 int p = (y * w) + x;
                 height[p] = g.Elevation;
                 land[p] = g.Land;
@@ -141,7 +143,48 @@ internal static class Render
             }
         });
 
-        DrawRivers(s, view, image);
+        if (detail is null) DrawRivers(s, view, image);
+        else DrawRivers(detail, view, image);
+        return image;
+    }
+
+    private static void DrawRivers(DetailedRelief detail, MapView view, Image image)
+    {
+        Grid grid = detail.Grid;
+        double scale = view.PixelsPerDegreeLat * grid.DegreesPerCell;
+        for (int c = 0; c < grid.Count; c++)
+        {
+            double q = detail.Discharge[c];
+            int r = detail.Receiver[c];
+            if (!detail.Land[c] || r < 0 || detail.Lake[c] || detail.Sink[c] || q < DetailedRelief.RiverMinM3s || detail.BasinKm2[c] < DetailedRelief.RiverMinBasinKm2) continue;
+            (int ci, int cj) = grid.Cell(c);
+            (int ri, int rj) = grid.Cell(r);
+            double lat0 = grid.Lat(cj), lon0 = grid.Lon(ci);
+            double lat1 = grid.Lat(rj), lon1 = lon0 + Geo.LonDelta(lon0, grid.Lon(ri));
+            double width = Math.Clamp(0.3 + (0.45 * Math.Log10(q / DetailedRelief.RiverMinM3s)), 0.3, 1.6) * Math.Clamp(scale, 0.8, 4);
+            Segment(image, view, lat0, lon0, lat1, lon1, RiverColour, width, 0, Math.Clamp(0.55 + (0.25 * Math.Log10(q / DetailedRelief.RiverMinM3s)), 0.55, 1));
+        }
+    }
+
+    /// <summary>The detailed globe as an atlas: its relief with the graticule, peaks, crossings, names and sites.</summary>
+    internal static Image Atlas(Sketch s, MapView view, Image relief, int textScale, double line)
+    {
+        Image image = new(view.Width, view.Height);
+        image.Paste(relief, 0, 0);
+        Graticule(image, view, textScale, line);
+        foreach (PeakFeature peak in s.Layout.Peaks.Where(p => p.Kind == "AncientTower"))
+        {
+            Draw.Triangle(image, view.X(peak.Lon), view.Y(peak.Lat), 2 + (1.5 * line), TowerColour, Draw.Ink);
+        }
+
+        Grid grid = s.Grid;
+        foreach (Route route in s.Wandering.Routes)
+        {
+            Path(image, view, route.Cells.Select(c => (grid.Lat(c / grid.Width), grid.Lon(c % grid.Width))), RouteColour, line, 5 * line);
+        }
+
+        if (s.Layout.PeninsulaOutline is { } outline) Path(image, view, outline.Ring(), (1, 0.85, 0.8), line * 0.7);
+        Sites(s, view, image, Labels(s, view, image, line, textScale), line, textScale);
         return image;
     }
 
@@ -237,7 +280,12 @@ internal static class Render
             Path(image, view, route.Cells.Select(c => (grid.Lat(c / grid.Width), grid.Lon(c % grid.Width))), RouteColour, line * 1.4, 5 * line);
         }
 
-        List<LabelBox> placed = Labels(s, view, image, line, textScale);
+        Sites(s, view, image, Labels(s, view, image, line, textScale), line, textScale);
+        return image;
+    }
+
+    private static void Sites(Sketch s, MapView view, Image image, List<LabelBox> placed, double line, int textScale)
+    {
         foreach (SiteFeature site in s.Layout.Sites.Where(site => !view.Wraps || !site.InPeninsula))
         {
             double x = view.X(site.Lon), y = view.Y(site.Lat);
@@ -246,8 +294,6 @@ internal static class Render
             (double left, double top) = PlaceLabel(placed, image, x, y, line, site.Name, textScale);
             Draw.Text(image, left, top, site.Name, White, textScale);
         }
-
-        return image;
     }
 
     /// <summary>A drawn label's extent, so later labels keep clear of it.</summary>

@@ -31,6 +31,7 @@ interface GlobeRun {
   base: string;
   pictures: string[];
   hasStats: boolean;
+  detail?: { Width: number; Height: number; Heights: string } | null;
   stats?: string;
   seconds?: number;
 }
@@ -38,6 +39,7 @@ interface GlobeRun {
 interface GlobeOverview {
   command: string;
   limits: Record<'seed' | 'radius' | 'width' | 'random', [number, number]>;
+  detailWidths: number[];
   defaults: { radius: number; width: number };
   running: boolean;
   trackedFolder: string;
@@ -54,6 +56,7 @@ interface RunSettings {
   width: string;
   random: string;
   peninsula: boolean;
+  detail: string;
 }
 
 const WIDTHS: Array<[string, string]> = [
@@ -66,6 +69,8 @@ const WIDTHS: Array<[string, string]> = [
 /** What each picture shows, in the order the tabs offer them. */
 const PICTURES: Record<string, string> = {
   'design.png': 'Design: relief with the outlines, belts, peaks, chaos, blackouts, sites and crossings',
+  'detail-map.png': 'The detailed globe, worn by rivers, with its names, sites and crossings',
+  'detail.png': 'The detailed globe alone',
   'peninsula.png': 'The peninsula up close, with the sketch’s prevailing wind',
   'climate.png': 'Temperature and currents; rain and winds',
   'chaos.png': 'Chaos with the wards holding, and with none',
@@ -87,6 +92,7 @@ export function GlobePage({ folder }: { folder?: string }) {
     width: '',
     random: '',
     peninsula: true,
+    detail: '',
   });
   const [run, setRun] = useState<GlobeRun | null>(null);
   const [busy, setBusy] = useState(false);
@@ -131,6 +137,7 @@ export function GlobePage({ folder }: { folder?: string }) {
     setRunError(null);
     try {
       const body: Record<string, unknown> = { source, name, peninsula: settings.peninsula };
+      if (settings.detail) body.detail = Number(settings.detail);
       for (const key of ['seed', 'radius', 'width', 'random'] as const) if (settings[key].trim()) body[key] = Number(settings[key]);
       const result = await apiRequest<GlobeRun>('/api/worldsketch/runs', { method: 'POST', body });
       setRun(result);
@@ -200,13 +207,26 @@ export function GlobePage({ folder }: { folder?: string }) {
             Seeded continents
             <input type="number" min={overview.limits.random[0]} max={overview.limits.random[1]} placeholder="the design’s" value={settings.random} onInput={event => update({ random: (event.currentTarget as HTMLInputElement).value })} />
           </label>
+          <label>
+            Detailed globe
+            <select value={settings.detail ?? ''} onChange={event => update({ detail: (event.currentTarget as HTMLSelectElement).value })}>
+              <option value="">none</option>
+              {(overview.detailWidths ?? []).map(width => (
+                <option key={width} value={String(width)}>
+                  {width} (about {Math.round((Math.PI * (Number(settings.radius) || design?.radiusKm || overview.defaults.radius)) / (width / 2))} km a cell)
+                </option>
+              ))}
+            </select>
+          </label>
           <label class="toggle">
             <input type="checkbox" checked={settings.peninsula} onChange={event => update({ peninsula: (event.currentTarget as HTMLInputElement).checked })} /> Place the peninsula
           </label>
           <button class="primary" type="button" disabled={busy || !design || !!design.error} onClick={() => design && void sketch(design.source, design.name)}>
             {busy ? `Sketching… ${elapsed} s` : 'Sketch the globe'}
           </button>
-          <small class="muted">A sketch takes a few seconds; the first after a change to the tool builds it first.</small>
+          <small class="muted">
+            A sketch takes a few seconds, a detailed globe up to a minute more; the first after a change to the tool builds it first.
+          </small>
           {runError ? <p class="globe-error">{runError}</p> : null}
           <h3>Earlier sketches</h3>
           {overview.runs.length ? (
@@ -315,6 +335,7 @@ function RunView({ run }: { run: GlobeRun }) {
           Seed: run.seed,
           'Radius (km)': run.radiusKm,
           Grid: `${run.width} × ${run.height}`,
+          ...(run.detail ? { 'Detailed globe': `${run.detail.Width} × ${run.detail.Height} (heights in ${run.detail.Heights})` } : {}),
           Made: when(run.created, run.modified),
         }}
       />

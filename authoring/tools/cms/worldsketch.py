@@ -29,9 +29,11 @@ DESIGN_MAX_BYTES = 1 << 20
 RUNS_LISTED = 60
 # What a run may set, and the range the tool answers in seconds (a 1536-wide grid takes about four times as long as 1024).
 LIMITS = {"seed": (0, 2_147_483_647), "radius": (1000, 20000), "width": (256, 1536), "random": (0, 12)}
+# The detailed globe's widths (`--detail`): 5120 (about 8 km a cell) takes some 40 s and 3.5 GB; wider runs out of memory.
+DETAIL_WIDTHS = (2048, 4096, 5120)
 # The tool's own values where a design leaves them out (Design.cs).
 DEFAULTS = {"radius": 6371, "width": 1024}
-PICTURES = ("design.png", "peninsula.png", "climate.png", "chaos.png", "relief.png")
+PICTURES = ("design.png", "detail-map.png", "detail.png", "peninsula.png", "climate.png", "chaos.png", "relief.png")
 
 
 def lenient_json(text):
@@ -142,7 +144,8 @@ class WorldSketchStore:
         return {"folder": folder.name, "name": run.get("Name"), "seed": run.get("Seed"), "design": design,
                 "radiusKm": run.get("RadiusKm"), "width": run.get("Width"), "height": run.get("Height"), "created": run.get("Created"),
                 "modified": (folder / "run.json").stat().st_mtime, "base": info.rstrip("/") + "/",
-                "pictures": [name for name in PICTURES if name in files], "hasStats": "stats.txt" in files}
+                "pictures": [name for name in PICTURES if name in files], "hasStats": "stats.txt" in files,
+                "detail": run.get("Detail")}
 
     def runs(self):
         rows = []
@@ -164,7 +167,7 @@ class WorldSketchStore:
         return self._run_row(path) | {"stats": stats.read_text(encoding="utf-8") if stats.is_file() else ""}
 
     def overview(self):
-        return {"command": COMMAND, "limits": LIMITS, "defaults": DEFAULTS, "running": self.run_lock.locked(),
+        return {"command": COMMAND, "limits": LIMITS, "detailWidths": DETAIL_WIDTHS, "defaults": DEFAULTS, "running": self.run_lock.locked(),
                 "trackedFolder": TRACKED_DESIGNS, "workingFolder": f"authoring/assets/{WORKING_DESIGNS}",
                 "outputFolder": f"authoring/assets/{OUTPUT}", "designs": self.designs(), "runs": self.runs()}
 
@@ -184,6 +187,9 @@ class WorldSketchStore:
         design = self.design(body.get("source", "tracked"), body.get("name", ""))
         options = {key: self._option(body, key) for key in LIMITS}
         peninsula = body.get("peninsula", True) is not False
+        detail = body.get("detail")
+        if detail not in (None, "", 0) and detail not in DETAIL_WIDTHS:
+            raise BadRequestError(f"detail is one of {', '.join(map(str, DETAIL_WIDTHS))}.")
         seed = options["seed"] if options["seed"] is not None else design.get("seed")
         if seed is None:
             raise BadRequestError(f"The design does not read: {design.get('error')}")
@@ -202,6 +208,9 @@ class WorldSketchStore:
         if not peninsula:
             args.append("--no-peninsula")
             parts.append("nopeninsula")
+        if detail:
+            args += ["--detail", str(detail)]
+            parts.append(f"d{detail}")
         folder = "-".join(parts)
         if not self.run_lock.acquire(blocking=False):
             raise ConflictError("A sketch is already running; try again when it is done.")
