@@ -34,7 +34,7 @@ for (int k = 0; k < args.Length; k++)
         case "--detail": detailWidth = int.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--no-peninsula": noPeninsula = true; break;
         case "-h" or "--help":
-            Console.WriteLine("worldsketch [--design FILE|none] [--seed N] [--width N] [--radius KM] [--random N] [--scale N] [--detail N] [--freedom 0-1] [--no-peninsula] [--out DIR]");
+            Console.WriteLine("worldsketch [--design FILE|none] [--seed N] [--width N] [--radius KM] [--random N] [--scale N] [--detail N] [--freedom 0-2] [--no-peninsula] [--out DIR]");
             return 0;
         default: throw new ArgumentException($"Unknown argument {args[k]} (try --help).");
     }
@@ -46,7 +46,7 @@ WorldDesign design = designPath == "none"
     ? new WorldDesign { Name = "random", Random = new DesignRandom { Count = 5 } }
     : WorldDesign.Load(Path.IsPathRooted(designPath) ? designPath : Path.Combine(Environment.CurrentDirectory, designPath));
 if (radiusOverride is { } radius) design = design with { RadiusKm = radius };
-if (freedomOverride is { } freedom) design = design with { Freedom = Math.Clamp(freedom, 0, 1) };
+if (freedomOverride is { } freedom) design = design with { Freedom = Math.Clamp(freedom, 0, ReliefModel.MaxFreedom) };
 if (widthOverride is { } width) design = design with { Width = width - (width % 2) };
 if (noPeninsula) design = design with { Peninsula = null, Sites = [.. design.Sites.Where(s => s.Design is null)], Chaos = design.Chaos with { Wards = [] } };
 if (randomOverride is { } count) design = design with { Random = (design.Random ?? new DesignRandom()) with { Count = count } };
@@ -70,7 +70,7 @@ ReliefGrid relief = new(grid, model);
 Stage("relief");
 Climate climate = new(grid, design, relief);
 Stage("climate");
-Drainage drainage = new(grid, relief, climate);
+Drainage drainage = new(grid, relief, climate, model.Smudge);
 Stage("drainage");
 WanderingLayers wandering = new(grid, design, layout, relief, climate, drainage, noise);
 Stage("chaos, blackouts, crossings");

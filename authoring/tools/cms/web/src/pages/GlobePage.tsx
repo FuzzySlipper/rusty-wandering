@@ -212,14 +212,14 @@ export function GlobePage({ folder }: { folder?: string }) {
             <input type="number" min={overview.limits.random[0]} max={overview.limits.random[1]} placeholder="the design’s" value={settings.random} onInput={event => update({ random: (event.currentTarget as HTMLInputElement).value })} />
           </label>
           <label>
-            Freedom (0 to 1)
+            Freedom (0 to 2)
             <input
               type="number"
               min={0}
-              max={1}
+              max={2}
               step={0.1}
               placeholder="the design’s"
-              title="How far the world may stray from the design: bent outlines and belts, rougher coasts and shallows, a looser fit. Peaks, sites and the peninsula stay put."
+              title="How far the world may stray from the design: up to 1 bends outlines and belts and roughens coasts and shallows; past 1 it smudges, drawing coasts and heights from one field so ranges throw headlands and break into massifs. Peaks, sites and the peninsula stay put."
               value={settings.freedom ?? ''}
               onInput={event => update({ freedom: (event.currentTarget as HTMLInputElement).value })}
             />

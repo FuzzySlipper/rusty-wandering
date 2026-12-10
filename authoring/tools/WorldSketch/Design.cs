@@ -25,10 +25,14 @@ internal sealed record WorldDesign
     public double CoastWavelengthKm { get; init; } = 1300;
 
     /// <summary>
-    /// How far the world may stray from its design, 0 to 1: the land, belts and areas are bent along a smooth warp (up to
-    /// about 300 km at 1), coasts grow rougher, belts vary in crest and width along their length, the detailed globe
-    /// fits the design over a wider span, and biome edges ragged. Peaks, sites and the peninsula stay where they are
-    /// placed; the land about them bends less. 0 draws the design as given.
+    /// How far the world may stray from its design, 0 to 2. Up to 1 the land, belts and areas are bent along a smooth
+    /// warp (up to about 300 km at 1), coasts grow rougher, belts vary in crest and width along their length, the
+    /// detailed globe fits the design over a wider span, and biome edges ragged. Past 1 the world is smudged: coasts and
+    /// heights come from one field (ranges on land push headlands out, a broad upland field raises and floods the land, a
+    /// rough fractal frays the coast), belts widen, wander and break into massifs with foothills, peaks' and areas'
+    /// footprints go ragged, shelves end in a break, rivers cut through rims rather than filling every hollow, and the
+    /// detailed globe is held more loosely still. Peaks, sites and the peninsula stay where they are placed; the land
+    /// about them bends less. 0 draws the design as given.
     /// </summary>
     public double Freedom { get; init; }
 

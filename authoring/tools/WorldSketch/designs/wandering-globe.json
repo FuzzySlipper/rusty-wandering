@@ -31,8 +31,9 @@
   "Width": 1024,
   "CoastBandKm": 220,
   "CoastWavelengthKm": 1300,
-  // Patch (2026-12-09): let the world stray from the outlines so it reads less drawn; peaks, sites and the peninsula stay put.
-  "Freedom": 0.7,
+  // Patch (2026-12-09): let the world stray from the outlines so it reads less drawn, and then smudge it further so ranges
+  // and coasts look grown rather than placed; peaks, sites and the peninsula stay put.
+  "Freedom": 1.8,
   "LowlandPeak": 650,
   "Land": [
     {

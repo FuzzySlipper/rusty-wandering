@@ -31,6 +31,8 @@ RUNS_LISTED = 60
 LIMITS = {"seed": (0, 2_147_483_647), "radius": (1000, 20000), "width": (256, 1536), "random": (0, 12)}
 # The detailed globe's widths (`--detail`): 5120 (about 8 km a cell) takes some 40 s and 3.5 GB; wider runs out of memory.
 DETAIL_WIDTHS = (2048, 4096, 5120)
+# Freedom past 1 smudges the world (WorldSketch ReliefModel.MaxFreedom).
+MAX_FREEDOM = 2.0
 # The tool's own values where a design leaves them out (Design.cs).
 DEFAULTS = {"radius": 6371, "width": 1024}
 PICTURES = ("design.png", "detail-map.png", "detail.png", "peninsula.png", "climate.png", "chaos.png", "relief.png")
@@ -190,8 +192,8 @@ class WorldSketchStore:
         freedom = body.get("freedom")
         if freedom not in (None, ""):
             freedom = float(freedom)
-            if not 0 <= freedom <= 1:
-                raise BadRequestError("freedom runs from 0 to 1.")
+            if not 0 <= freedom <= MAX_FREEDOM:
+                raise BadRequestError(f"freedom runs from 0 to {MAX_FREEDOM:g}.")
         else:
             freedom = None
         detail = body.get("detail")

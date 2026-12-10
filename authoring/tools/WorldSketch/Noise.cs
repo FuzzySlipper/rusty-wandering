@@ -24,8 +24,11 @@ internal sealed class Noise
         for (int i = 0; i < 512; i++) perm[i] = p[i & 255];
     }
 
-    /// <summary>Fractal noise, about -1 to 1, with features about <paramref name="wavelengthKm"/> across.</summary>
-    internal double Fbm(double lat, double lon, double wavelengthKm, double offset = 0, int octaves = Octaves)
+    /// <summary>
+    /// Fractal noise, about -1 to 1, with features about <paramref name="wavelengthKm"/> across; a higher
+    /// <paramref name="gain"/> keeps more of the finer octaves, so the result is rougher.
+    /// </summary>
+    internal double Fbm(double lat, double lon, double wavelengthKm, double offset = 0, int octaves = Octaves, double gain = Gain)
     {
         (double x, double y, double z) = Geo.Unit(lat, lon);
         double f = radiusKm / wavelengthKm;
@@ -34,7 +37,7 @@ internal sealed class Noise
         {
             sum += amplitude * Perlin((x * f) + offset, (y * f) + (offset * 0.7), (z * f) - (offset * 1.3));
             norm += amplitude;
-            amplitude *= Gain;
+            amplitude *= gain;
             f *= Lacunarity;
         }
 

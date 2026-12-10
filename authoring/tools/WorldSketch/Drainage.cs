@@ -17,11 +17,23 @@ internal sealed class Drainage
 {
     private const double FlatStep = 0.01;
     private const double LakeMinDepth = 12;
+    // Smudged land is noisier, and filling every hollow would drown it in lakes: rivers cut through rims up to this
+    // high (at full smudge) instead, so only basins behind a steeper rim keep a lake.
+    private const double BreachMetres = 450;
     private const double BudykoShape = 2.6;
     private const double SecondsPerYear = 3.156e7;
     private const double MmKm2PerYearToM3s = 1e-3 * 1e6 / SecondsPerYear;
 
-    internal Drainage(Grid grid, ReliefGrid relief, Climate climate)
+    internal Drainage(Grid grid, ReliefGrid relief, Climate climate, double smudge = 0)
+    {
+        Build(grid, relief, climate, 0, null);
+        if (smudge <= 0) return;
+
+        // Smudged, drain again cutting through rims, but leave closed basins (whose water never spills) as they were.
+        Build(grid, relief, climate, BreachMetres * smudge, (bool[])ClosedBasin.Clone());
+    }
+
+    private void Build(Grid grid, ReliefGrid relief, Climate climate, double breach, bool[]? closed)
     {
         int n = grid.Count;
         bool[] land = relief.Land;
@@ -67,8 +79,17 @@ internal sealed class Drainage
                 int d = nb[k];
                 if (done[d]) continue;
                 done[d] = true;
-                Filled[d] = Math.Max(relief.Elevation[d], Filled[c] + FlatStep);
                 Receiver[d] = c;
+                if (breach > 0 && relief.Elevation[d] < Filled[c] + FlatStep && closed?[d] != true && closed?[c] != true
+                    && Cut(c, relief.Elevation[d], breach, relief, land))
+                {
+                    Filled[d] = relief.Elevation[d];
+                }
+                else
+                {
+                    Filled[d] = Math.Max(relief.Elevation[d], Filled[c] + FlatStep);
+                }
+
                 open.Enqueue(d, Filled[d]);
             }
         }
@@ -209,15 +230,40 @@ internal sealed class Drainage
         BasinKm2 = basin;
     }
 
-    internal double[] Filled { get; }
+    /// <summary>
+    /// Lowers the way to the sea from <paramref name="from"/> so water at <paramref name="level"/> runs out, if no cell on
+    /// it has to be cut more than <paramref name="breach"/> below its ground; otherwise leaves it and returns false.
+    /// </summary>
+    private bool Cut(int from, double level, double breach, ReliefGrid relief, bool[] land)
+    {
+        double l = level;
+        for (int r = from; r >= 0 && land[r]; r = Receiver[r])
+        {
+            l -= FlatStep;
+            if (Filled[r] <= l) break;
+            if (relief.Elevation[r] - Math.Max(l, FlatStep) > breach) return false;
+        }
+
+        l = level;
+        for (int r = from; r >= 0 && land[r]; r = Receiver[r])
+        {
+            l -= FlatStep;
+            if (Filled[r] <= l) break;
+            Filled[r] = Math.Max(l, FlatStep);
+        }
+
+        return true;
+    }
+
+    internal double[] Filled { get; private set; } = [];
 
     /// <summary>The cell each cell drains to (-1 for the sea).</summary>
-    internal int[] Receiver { get; }
+    internal int[] Receiver { get; private set; } = [];
 
     /// <summary>Flow leaving each land cell, m³/s.</summary>
-    internal float[] Discharge { get; }
+    internal float[] Discharge { get; private set; } = [];
 
-    internal int[] LakeId { get; }
+    internal int[] LakeId { get; private set; } = [];
 
     /// <summary>Cells inside a closed lake's basin (its lake and its dry floor): rivers end there.</summary>
     internal bool[] ClosedBasin { get; private set; } = [];
@@ -225,11 +271,11 @@ internal sealed class Drainage
     /// <summary>The dry floor of a closed basin, beyond its shrunken lake.</summary>
     internal bool[] DryFloor { get; private set; } = [];
 
-    internal IReadOnlyList<Lake> Lakes { get; }
+    internal IReadOnlyList<Lake> Lakes { get; private set; } = [];
 
-    internal IReadOnlyList<Mouth> Mouths { get; }
+    internal IReadOnlyList<Mouth> Mouths { get; private set; } = [];
 
-    internal double[] BasinKm2 { get; }
+    internal double[] BasinKm2 { get; private set; } = [];
 
     /// <summary>Actual evaporation, mm a year, of <paramref name="rain"/> under <paramref name="potential"/> (Fu's form of Budyko's curve).</summary>
     internal static double Budyko(double rain, double potential)

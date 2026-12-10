@@ -15,6 +15,9 @@ internal sealed class DetailedRelief
     // Freedom widens the span the land is fitted over and makes the rock wear more unevenly.
     private const double FreeFitKm = 260;
     private const double FreeHardness = 0.45;
+    // Smudged (freedom past 1), the fit loosens further, so erosion shapes the ranges rather than tracing them.
+    private const double SmudgeFitKm = 350;
+    private const double SmudgeHardness = 0.3;
     internal const int Passes = 24;
     private const double FitPower = 0.7;
     private const double MaxFitStep = 3;
@@ -78,9 +81,10 @@ internal sealed class DetailedRelief
         }
 
         Noise noise = new(s.Seed + 101, s.Design.RadiusKm);
-        double freedom = s.Model.Freedom;
-        FitSpanKm = FitKm + (FreeFitKm * freedom);
-        double hardnessReach = Hardness + (FreeHardness * freedom);
+        double freedom = Math.Min(s.Model.Freedom, 1);
+        double smudge = Math.Clamp(s.Model.Freedom - 1, 0, 1);
+        FitSpanKm = FitKm + (FreeFitKm * freedom) + (SmudgeFitKm * smudge);
+        double hardnessReach = Hardness + (FreeHardness * freedom) + (SmudgeHardness * smudge);
         Parallel.For(0, grid.Height, j =>
         {
             double lat = grid.Lat(j);
