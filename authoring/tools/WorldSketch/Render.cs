@@ -98,6 +98,9 @@ internal static class Render
                 double temperature = grid.Sample(s.Climate.Temperature, fi, fj);
                 if (g.Land) temperature += LapseCPerKm * (grid.Sample(ground, fi, fj) - Math.Max(0, g.Elevation)) / 1000;
                 double rain = grid.Sample(s.Climate.Rain, fi, fj);
+                (double warmer, double wetter) = s.Model.Jitter(lat, lon);
+                temperature += warmer;
+                rain *= wetter;
                 Biome biome = Biomes.Classify(g.Land, temperature, rain, g.Elevation);
                 Rgb c;
                 if (!g.Land)

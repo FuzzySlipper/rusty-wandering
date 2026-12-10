@@ -20,6 +20,7 @@ A run takes a few seconds. It builds on its own (no `rusty install`, no submodul
 - `--radius KM`: the planet's radius (default the design's `RadiusKm`, 6371).
 - `--no-peninsula`: leave the peninsula, its sites and its wards out.
 - `--scale N`: the world pictures' pixels per cell (default 2).
+- `--freedom X`: how far the world may stray from the design, 0 to 1 (default the design's `Freedom`).
 - `--detail N`: also make the detailed globe, `N` columns wide (5120 is about 8 km a cell: some 40 s and 3.5 GB; the
   CMS offers 2048, 4096 and 5120).
 - `--out DIR`: default `authoring/assets/worldsketch-out/<name>-seed<seed>/` (ignored, regenerable).
@@ -55,6 +56,11 @@ and radii are kilometres. The vocabulary follows the product's continent designs
 - `Land`: outlines (`Points`) whose coasts noise moves within `CoastBandKm` (default the world's). `Chaos` makes an
   outline's interior a source of the bad country's chaos. An outline whose points run once round the globe is a polar
   cap. `"Label": false` leaves its name off the map; land narrower than its name is named beside it.
+- `Freedom` (0 to 1, default 0): how far the world may stray from the design so it reads less drawn. The land, belts
+  and areas are read through a smooth warp (up to about 320 km at 1), so outlines and belts bend; coasts are rougher;
+  belts vary in crest and width along their length; shelves vary in width; the detailed globe fits the design over a
+  wider span (90 km at 0, 350 km at 1) on more unevenly hard rock; and biome edges are ragged. Peaks stay where they
+  are placed, and the warp fades out about the peninsula and each site, so ports stay on their coasts.
 - `Fixed`: forced land (`"Land": true`) or sea.
 - `Belts`: range belts, `[lat, lon, crest]` points, with `HalfWidthKm`, `Sharpness` and `Ruggedness`; belts blend where
   they meet. Under the sea a belt only raises the floor.

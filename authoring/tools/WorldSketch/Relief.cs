@@ -20,6 +20,26 @@ internal sealed class ReliefModel
     private const double SeamountCeiling = -40;
     private const double ZoneBandShare = 0.35;
     private const double AreaEdgeNoise = 0.3;
+    // Freedom: the warp's reach and wavelengths, the coast's extra roughness, the belts' variation along their length.
+    private const double WarpKm = 320;
+    private const double WarpWavelengthKm = 1800;
+    private const double WarpDetailShare = 0.35;
+    private const double WarpDetailWavelengthKm = 520;
+    private const double FreeCoastBand = 0.6;
+    private const int FreeCoastOctaves = 7;
+    private const double BeltCrestVary = 0.4;
+    // Freedom varies the shelf's and the slope's width, so shallows are not even halos about the land.
+    private const double FreeShelf = 0.8;
+    private const double FreeShelfWavelengthKm = 700;
+    private const double BeltWidthVary = 0.45;
+    private const double BeltVaryWavelengthKm = 800;
+    // Placed things the warp leaves where they are: the peninsula (out past its box) and each site.
+    private const double PeninsulaHoldShare = 0.75;
+    private const double PeninsulaFadeKm = 700;
+    private const double SiteFadeKm = 450;
+    // Biome edges: how far freedom moves the temperature and scales the rain the colours read.
+    private const double JitterC = 2.5;
+    private const double JitterRain = 0.35;
 
     private readonly WorldDesign design;
     private readonly WorldLayout layout;
@@ -27,6 +47,9 @@ internal sealed class ReliefModel
     private readonly double kmPerDegree;
     private readonly double needKm;
     private readonly double beltNeedKm;
+    private readonly double freedom;
+    private readonly double bandScale;
+    private readonly int coastOctaves;
 
     internal ReliefModel(WorldDesign design, WorldLayout layout, Noise noise)
     {
@@ -34,20 +57,62 @@ internal sealed class ReliefModel
         this.layout = layout;
         this.noise = noise;
         kmPerDegree = design.RadiusKm * Geo.DegToRad;
-        double maxBand = layout.Land.Count > 0 ? layout.Land.Max(l => l.BandKm) : 0;
+        freedom = Math.Clamp(design.Freedom, 0, 1);
+        bandScale = 1 + (FreeCoastBand * freedom);
+        coastOctaves = freedom > 0 ? FreeCoastOctaves : 5;
+        double maxBand = layout.Land.Count > 0 ? layout.Land.Max(l => l.BandKm) * bandScale : 0;
         needKm = maxBand + design.ShelfKm + SlopeKm + 200;
-        beltNeedKm = layout.Belts.Count > 0 ? layout.Belts.Max(b => b.HalfWidthKm) : 0;
+        beltNeedKm = layout.Belts.Count > 0 ? layout.Belts.Max(b => b.HalfWidthKm) * (1 + (BeltWidthVary * freedom)) : 0;
+    }
+
+    internal double Freedom => freedom;
+
+    /// <summary>Where the design is read for a point: the point bent along the warp, less near what stays placed.</summary>
+    private (double Lat, double Lon) Warp(double lat, double lon)
+    {
+        if (freedom <= 0) return (lat, lon);
+        double hold = 0;
+        if (layout.Frame is { } frame)
+        {
+            double inner = frame.SizeKm * PeninsulaHoldShare;
+            double d = Geo.LocalKm(lat, lon, frame.Lat, frame.Lon, kmPerDegree);
+            hold = Geo.Smoothstep(inner + PeninsulaFadeKm, inner, d);
+        }
+
+        foreach (SiteFeature site in layout.Sites)
+        {
+            if (hold >= 1) break;
+            if (Math.Abs(site.Lat - lat) * kmPerDegree > SiteFadeKm) continue;
+            hold = Math.Max(hold, Geo.Smoothstep(SiteFadeKm, 0, Geo.LocalKm(lat, lon, site.Lat, site.Lon, kmPerDegree)));
+        }
+
+        double reach = WarpKm * freedom * (1 - hold);
+        if (reach <= 0) return (lat, lon);
+        double north = reach * (noise.Fbm(lat, lon, WarpWavelengthKm, 41.0, 3) + (WarpDetailShare * noise.Fbm(lat, lon, WarpDetailWavelengthKm, 43.0, 3)));
+        double east = reach * (noise.Fbm(lat, lon, WarpWavelengthKm, 59.0, 3) + (WarpDetailShare * noise.Fbm(lat, lon, WarpDetailWavelengthKm, 61.0, 3)));
+        double wlat = Math.Clamp(lat + (north / kmPerDegree), -89.9, 89.9);
+        double wlon = Geo.WrapLon(lon + (east / (kmPerDegree * Math.Max(0.05, Math.Cos(lat * Geo.DegToRad)))));
+        return (wlat, wlon);
+    }
+
+    /// <summary>Freedom's ragged biome edges: degrees added to the temperature and a factor on the rain.</summary>
+    internal (double TemperatureC, double RainFactor) Jitter(double lat, double lon)
+    {
+        if (freedom <= 0) return (0, 1);
+        return (JitterC * freedom * noise.Fbm(lat, lon, 420, 71.0, 4), Math.Exp(JitterRain * freedom * noise.Fbm(lat, lon, 560, 73.0, 4)));
     }
 
     internal Ground Sample(double lat, double lon)
     {
-        double coastNoise = noise.Fbm(lat, lon, design.CoastWavelengthKm);
+        double trueLat = lat, trueLon = lon;
+        (lat, lon) = Warp(lat, lon);
+        double coastNoise = noise.Fbm(lat, lon, design.CoastWavelengthKm, 0, coastOctaves);
         double score = -needKm * 4;
         int owner = -1;
         for (int k = 0; k < layout.Land.Count; k++)
         {
             LandFeature land = layout.Land[k];
-            double s = land.Outline.SignedKm(lat, lon, kmPerDegree, needKm) + (land.BandKm * coastNoise);
+            double s = land.Outline.SignedKm(lat, lon, kmPerDegree, needKm) + (land.BandKm * bandScale * coastNoise);
             if (s > score)
             {
                 score = s;
@@ -103,12 +168,19 @@ internal sealed class ReliefModel
                 elevation = Geo.Lerp(elevation, Math.Max(elevation, top), plateauWeight);
             }
 
-            elevation = Math.Max(elevation, PeakHeight(lat, lon));
+            elevation = Math.Max(elevation, PeakHeight(trueLat, trueLon));
             elevation = Math.Max(elevation, 2);
         }
         else
         {
-            double fall = Geo.Smoothstep(design.ShelfKm, design.ShelfKm + SlopeKm, -score);
+            double shelf = design.ShelfKm, slope = SlopeKm;
+            if (freedom > 0)
+            {
+                shelf *= 1 + (FreeShelf * freedom * noise.Fbm(lat, lon, FreeShelfWavelengthKm, 79.0, 4));
+                slope *= 1 + (FreeShelf * freedom * noise.Fbm(lat, lon, FreeShelfWavelengthKm, 83.0, 4));
+            }
+
+            double fall = Geo.Smoothstep(shelf, shelf + slope, -score);
             double floor = (ShelfDepth + ((design.AbyssMetres - ShelfDepth) * fall)) * (0.85 + (0.3 * noise.Fbm01(lat, lon, 2400, 3.7)));
             elevation = Math.Min(SeamountCeiling, -floor + (SeamountShare * belts));
         }
@@ -122,8 +194,15 @@ internal sealed class ReliefModel
         foreach (BeltFeature belt in layout.Belts)
         {
             (double km, double crest) = belt.Line.Nearest(lat, lon, kmPerDegree, beltNeedKm);
-            if (km >= belt.HalfWidthKm) continue;
-            double x = km / belt.HalfWidthKm;
+            double halfWidth = belt.HalfWidthKm;
+            if (freedom > 0)
+            {
+                halfWidth *= 1 + (BeltWidthVary * freedom * noise.Fbm(lat, lon, BeltVaryWavelengthKm, 67.0, 3));
+                crest *= 1 + (BeltCrestVary * freedom * noise.Fbm(lat, lon, BeltVaryWavelengthKm, 63.0, 3));
+            }
+
+            if (km >= halfWidth) continue;
+            double x = km / halfWidth;
             double profile = Math.Pow(1 - (x * x), belt.Sharpness);
             double rough = noise.Ridged(lat, lon, Math.Max(belt.HalfWidthKm * 0.9, 60), 11.0);
             double u = crest * profile * (1 - (belt.Ruggedness * 0.4 * (1 - rough)));

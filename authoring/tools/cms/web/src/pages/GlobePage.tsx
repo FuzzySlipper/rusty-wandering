@@ -24,6 +24,7 @@ interface GlobeRun {
   seed: number;
   design: string;
   radiusKm: number;
+  freedom?: number;
   width: number;
   height: number;
   created: string;
@@ -57,6 +58,7 @@ interface RunSettings {
   random: string;
   peninsula: boolean;
   detail: string;
+  freedom: string;
 }
 
 const WIDTHS: Array<[string, string]> = [
@@ -93,6 +95,7 @@ export function GlobePage({ folder }: { folder?: string }) {
     random: '',
     peninsula: true,
     detail: '',
+    freedom: '',
   });
   const [run, setRun] = useState<GlobeRun | null>(null);
   const [busy, setBusy] = useState(false);
@@ -138,6 +141,7 @@ export function GlobePage({ folder }: { folder?: string }) {
     try {
       const body: Record<string, unknown> = { source, name, peninsula: settings.peninsula };
       if (settings.detail) body.detail = Number(settings.detail);
+      if ((settings.freedom ?? '').trim()) body.freedom = Number(settings.freedom);
       for (const key of ['seed', 'radius', 'width', 'random'] as const) if (settings[key].trim()) body[key] = Number(settings[key]);
       const result = await apiRequest<GlobeRun>('/api/worldsketch/runs', { method: 'POST', body });
       setRun(result);
@@ -206,6 +210,19 @@ export function GlobePage({ folder }: { folder?: string }) {
           <label>
             Seeded continents
             <input type="number" min={overview.limits.random[0]} max={overview.limits.random[1]} placeholder="the design’s" value={settings.random} onInput={event => update({ random: (event.currentTarget as HTMLInputElement).value })} />
+          </label>
+          <label>
+            Freedom (0 to 1)
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step={0.1}
+              placeholder="the design’s"
+              title="How far the world may stray from the design: bent outlines and belts, rougher coasts and shallows, a looser fit. Peaks, sites and the peninsula stay put."
+              value={settings.freedom ?? ''}
+              onInput={event => update({ freedom: (event.currentTarget as HTMLInputElement).value })}
+            />
           </label>
           <label>
             Detailed globe
@@ -334,6 +351,7 @@ function RunView({ run }: { run: GlobeRun }) {
           Design: run.design,
           Seed: run.seed,
           'Radius (km)': run.radiusKm,
+          ...(run.freedom !== undefined && run.freedom !== null ? { Freedom: run.freedom } : {}),
           Grid: `${run.width} × ${run.height}`,
           ...(run.detail ? { 'Detailed globe': `${run.detail.Width} × ${run.detail.Height} (heights in ${run.detail.Heights})` } : {}),
           Made: when(run.created, run.modified),

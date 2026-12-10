@@ -12,6 +12,9 @@ internal sealed class DetailedRelief
 {
     private const double AreaExponent = 0.45;
     private const double FitKm = 90;
+    // Freedom widens the span the land is fitted over and makes the rock wear more unevenly.
+    private const double FreeFitKm = 260;
+    private const double FreeHardness = 0.45;
     internal const int Passes = 24;
     private const double FitPower = 0.7;
     private const double MaxFitStep = 3;
@@ -75,6 +78,9 @@ internal sealed class DetailedRelief
         }
 
         Noise noise = new(s.Seed + 101, s.Design.RadiusKm);
+        double freedom = s.Model.Freedom;
+        FitSpanKm = FitKm + (FreeFitKm * freedom);
+        double hardnessReach = Hardness + (FreeHardness * freedom);
         Parallel.For(0, grid.Height, j =>
         {
             double lat = grid.Lat(j);
@@ -94,7 +100,7 @@ internal sealed class DetailedRelief
                 (double fi, double fj) = coarse.Fraction(lat, lon);
                 Sink[c] = coarse.Sample(closed, fi, fj) > 0.5;
                 Lake[c] = !Sink[c] && coarse.Sample(openLake, fi, fj) > 0.5;
-                double hardness = Math.Exp(Hardness * noise.Fbm(lat, lon, HardnessWavelengthKm, 7.7));
+                double hardness = Math.Exp(hardnessReach * (noise.Fbm(lat, lon, HardnessWavelengthKm, 7.7) + (freedom * 0.5 * noise.Fbm(lat, lon, HardnessWavelengthKm * 3, 9.1, 3))));
                 steep[c] = (float)(StartSteepness * hardness * (Lake[c] ? LakeSteepness : 1));
                 Height[c] = Sink[c]
                     ? (float)Math.Max(LowestLand, coarse.Sample(s.Relief.Elevation, fi, fj))
@@ -106,13 +112,13 @@ internal sealed class DetailedRelief
         Receiver = Flood();
         int[] order = [];
         float[] area = new float[n];
-        float[] smoothTarget = Smooth(target, FitKm);
+        float[] smoothTarget = Smooth(target, FitSpanKm);
         for (int pass = 0; pass < Passes; pass++)
         {
             order = Ordered(Receiver);
             Accumulate(order, Receiver, c => (float)grid.AreaKm2(c / grid.Width), area);
             Lift(order, steep, area);
-            float[] smooth = Smooth(Height, FitKm);
+            float[] smooth = Smooth(Height, FitSpanKm);
             double moved = 0;
             int counted = 0;
             for (int c = 0; c < n; c++)
@@ -148,6 +154,9 @@ internal sealed class DetailedRelief
     }
 
     internal Grid Grid { get; }
+
+    /// <summary>The span the land's height is fitted to the design over, km.</summary>
+    internal double FitSpanKm { get; }
 
     internal bool[] Land { get; }
 
@@ -201,7 +210,7 @@ internal sealed class DetailedRelief
     internal string Summary(Sketch s, double seconds)
     {
         System.Text.StringBuilder text = new();
-        text.AppendLine($"Detailed globe: grid {Grid.Width}×{Grid.Height} ({Grid.CellNorthKm:0.0} km a cell north-south), {Passes} passes, {seconds:0.0} s; the land stands within {Fit * 100:0}% of the design's height on average over {FitKm:0} km");
+        text.AppendLine($"Detailed globe: grid {Grid.Width}×{Grid.Height} ({Grid.CellNorthKm:0.0} km a cell north-south), {Passes} passes, {seconds:0.0} s; the land stands within {Fit * 100:0}% of the design's height on average over {FitSpanKm:0} km (freedom {s.Model.Freedom:0.##})");
         List<(int Cell, double Height)> summits = [];
         for (int c = 0; c < Grid.Count; c++)
         {

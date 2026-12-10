@@ -142,7 +142,7 @@ class WorldSketchStore:
         if design.startswith(str(self.library.repo)):
             design = self.library.rel(self.library.repo / design)
         return {"folder": folder.name, "name": run.get("Name"), "seed": run.get("Seed"), "design": design,
-                "radiusKm": run.get("RadiusKm"), "width": run.get("Width"), "height": run.get("Height"), "created": run.get("Created"),
+                "radiusKm": run.get("RadiusKm"), "freedom": run.get("Freedom"), "width": run.get("Width"), "height": run.get("Height"), "created": run.get("Created"),
                 "modified": (folder / "run.json").stat().st_mtime, "base": info.rstrip("/") + "/",
                 "pictures": [name for name in PICTURES if name in files], "hasStats": "stats.txt" in files,
                 "detail": run.get("Detail")}
@@ -187,6 +187,13 @@ class WorldSketchStore:
         design = self.design(body.get("source", "tracked"), body.get("name", ""))
         options = {key: self._option(body, key) for key in LIMITS}
         peninsula = body.get("peninsula", True) is not False
+        freedom = body.get("freedom")
+        if freedom not in (None, ""):
+            freedom = float(freedom)
+            if not 0 <= freedom <= 1:
+                raise BadRequestError("freedom runs from 0 to 1.")
+        else:
+            freedom = None
         detail = body.get("detail")
         if detail not in (None, "", 0) and detail not in DETAIL_WIDTHS:
             raise BadRequestError(f"detail is one of {', '.join(map(str, DETAIL_WIDTHS))}.")
@@ -208,6 +215,10 @@ class WorldSketchStore:
         if not peninsula:
             args.append("--no-peninsula")
             parts.append("nopeninsula")
+        if freedom is not None:
+            # How far the world may stray from the design's outlines (the design's own Freedom otherwise).
+            args += ["--freedom", f"{freedom:g}"]
+            parts.append(f"f{freedom:g}")
         if detail:
             args += ["--detail", str(detail)]
             parts.append(f"d{detail}")

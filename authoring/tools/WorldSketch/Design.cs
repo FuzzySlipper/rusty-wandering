@@ -24,6 +24,14 @@ internal sealed record WorldDesign
 
     public double CoastWavelengthKm { get; init; } = 1300;
 
+    /// <summary>
+    /// How far the world may stray from its design, 0 to 1: the land, belts and areas are bent along a smooth warp (up to
+    /// about 300 km at 1), coasts grow rougher, belts vary in crest and width along their length, the detailed globe
+    /// fits the design over a wider span, and biome edges ragged. Peaks, sites and the peninsula stay where they are
+    /// placed; the land about them bends less. 0 draws the design as given.
+    /// </summary>
+    public double Freedom { get; init; }
+
     /// <summary>The highest the lowland's own rolling relief reaches, metres, away from belts and peaks.</summary>
     public double LowlandPeak { get; init; } = 650;
 

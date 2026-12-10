@@ -11,7 +11,7 @@ CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 string root = RepositoryRoot();
 string designPath = Path.Combine(root, "authoring/tools/WorldSketch/designs/wandering-globe.json");
 int? seedOverride = null, widthOverride = null, randomOverride = null;
-double? radiusOverride = null;
+double? radiusOverride = null, freedomOverride = null;
 string? outDir = null;
 int scale = 2;
 int detailWidth = 0;
@@ -30,10 +30,11 @@ for (int k = 0; k < args.Length; k++)
         case "--random": randomOverride = int.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--scale": scale = int.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--out": outDir = Next(); break;
+        case "--freedom": freedomOverride = double.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--detail": detailWidth = int.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--no-peninsula": noPeninsula = true; break;
         case "-h" or "--help":
-            Console.WriteLine("worldsketch [--design FILE|none] [--seed N] [--width N] [--radius KM] [--random N] [--scale N] [--detail N] [--no-peninsula] [--out DIR]");
+            Console.WriteLine("worldsketch [--design FILE|none] [--seed N] [--width N] [--radius KM] [--random N] [--scale N] [--detail N] [--freedom 0-1] [--no-peninsula] [--out DIR]");
             return 0;
         default: throw new ArgumentException($"Unknown argument {args[k]} (try --help).");
     }
@@ -45,6 +46,7 @@ WorldDesign design = designPath == "none"
     ? new WorldDesign { Name = "random", Random = new DesignRandom { Count = 5 } }
     : WorldDesign.Load(Path.IsPathRooted(designPath) ? designPath : Path.Combine(Environment.CurrentDirectory, designPath));
 if (radiusOverride is { } radius) design = design with { RadiusKm = radius };
+if (freedomOverride is { } freedom) design = design with { Freedom = Math.Clamp(freedom, 0, 1) };
 if (widthOverride is { } width) design = design with { Width = width - (width % 2) };
 if (noPeninsula) design = design with { Peninsula = null, Sites = [.. design.Sites.Where(s => s.Design is null)], Chaos = design.Chaos with { Wards = [] } };
 if (randomOverride is { } count) design = design with { Random = (design.Random ?? new DesignRandom()) with { Count = count } };
@@ -123,6 +125,7 @@ File.WriteAllText(Path.Combine(output, "run.json"), JsonSerializer.Serialize(new
     Seed = seed,
     Design = designPath,
     design.RadiusKm,
+    design.Freedom,
     grid.Width,
     grid.Height,
     // detail-height.f32: little-endian float32 metres, rows from the north, columns east from 180°W.
