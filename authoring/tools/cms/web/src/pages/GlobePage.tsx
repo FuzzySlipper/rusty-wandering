@@ -93,7 +93,7 @@ const PICTURES: Record<string, string> = {
   'peninsula.png': 'The Leeward March up close, with the sketch’s prevailing wind',
   'climate.png': 'Temperature and currents; rain and winds',
   'chaos.png': 'Chaos with the wards holding, and with none',
-  'relief.png': 'Relief and biomes alone',
+  'relief.png': 'Relief and biomes, named',
 };
 
 const designKey = (design: Pick<GlobeDesign, 'source' | 'name'>): string => `${design.source}/${design.name}`;

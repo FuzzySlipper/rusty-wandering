@@ -91,7 +91,30 @@
    ]
   },
   "ward:The Wall, if it holds": {
-   "name": "The Divide, if it holds"
+   "name": "The Divide"
+  },
+  "belt:The old country's western mountains": {
+   "name": "Halden's western mountains"
+  },
+  "belt:The great southern ranges of the wider continent": {
+   "name": "The Wrack's southern ranges"
+  },
+  "crossing:The direct crossing": {
+   "name": "The Breakaways run",
+   "at": [
+    37,
+    -62
+   ]
+  },
+  "crossing:The northern crossing": {
+   "name": "The northern run",
+   "at": [
+    59,
+    -8
+   ]
+  },
+  "crossing:The western route": {
+   "name": "The western route"
   },
   "peak:The tower of the far interior": {
    "name": "The far interior's Prime tower"

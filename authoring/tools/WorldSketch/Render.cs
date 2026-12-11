@@ -57,6 +57,11 @@ internal static class Render
 
     private static readonly Rgb BlackoutLabelColour = (1, 0.75, 1);
     private static readonly Rgb SeaLabelColour = (0.75, 0.88, 1);
+    private static readonly Rgb BeltLabelColour = (1, 0.86, 0.7);
+    private static readonly Rgb WardLabelColour = (0.85, 0.78, 1);
+    private static readonly Rgb TowerLabelColour = (1, 0.9, 0.6);
+    private static readonly Rgb AreaLabelColour = (0.95, 0.95, 0.82);
+    private static readonly Rgb RouteLabelColour = (1, 0.95, 0.6);
     private static readonly Rgb White = (1, 1, 1);
     private static readonly Rgb OutlineColour = (0.98, 0.98, 0.94);
     private static readonly Rgb BeltColour = (0.62, 0.36, 0.16);
@@ -240,6 +245,35 @@ internal static class Render
             double lon1 = lonPrev + Geo.LonDelta(lonPrev, list[k].Lon);
             Segment(image, view, list[k - 1].Lat, lonPrev, list[k].Lat, lon1, colour, width, dash);
             lonPrev = lon1;
+        }
+    }
+
+    /// <summary>The relief with every name from the names file on it (#11520), and no design lines.</summary>
+    internal static Image Named(Sketch s, MapView view, Image relief, int textScale, double line)
+    {
+        Image image = new(view.Width, view.Height);
+        image.Paste(relief, 0, 0);
+        Names(s, view, image, line, textScale);
+        return image;
+    }
+
+    /// <summary>Every name on a picture (#11520): lands, seas, bands, groups, the peninsula, named features, then sites.</summary>
+    private static void Names(Sketch s, MapView view, Image image, double line, int textScale) =>
+        Sites(s, view, image, Labels(s, view, image, line, textScale), line, textScale);
+
+    /// <summary>
+    /// Names on each half of a two-panel world picture at grid resolution (climate, chaos): each panel is the whole world,
+    /// so each gets the names as the world map does.
+    /// </summary>
+    private static void PanelNames(Sketch s, Image image, int panels)
+    {
+        int w = image.Width / panels, h = image.Height;
+        MapView view = new(-180, 360, 90, 180, w, h, true);
+        for (int panel = 0; panel < panels; panel++)
+        {
+            Image part = image.Crop(panel * w, 0, w, h);
+            Names(s, view, part, 1, 1);
+            image.Paste(part, panel * w, 0);
         }
     }
 
@@ -440,6 +474,8 @@ internal static class Render
             Draw.Text(image, left, top, group.Name, White, textScale);
         }
 
+        FeatureLabels(s, view, image, placed, line, textScale);
+
         // On the world map only: up close, the red box marks the peninsula.
         if (view.Wraps && s.Layout.Frame is { } frame)
         {
@@ -449,6 +485,65 @@ internal static class Render
         }
 
         return placed;
+    }
+
+    /// <summary>
+    /// The named features (#11520): each mountain belt, ward, tower or peak, area and crossing the names file labels is named
+    /// beside it - a line at its middle, a point beside itself, an area at its centre, a crossing at its middle - or where its
+    /// label says (at). A feature the file does not label stays unnamed on the maps, so the design's own working names never
+    /// crowd them.
+    /// </summary>
+    private static void FeatureLabels(Sketch s, MapView view, Image image, List<LabelBox> placed, double line, int textScale)
+    {
+        void Beside(GlobeNames.Label label, (double Lat, double Lon) point, Rgb colour, double clear)
+        {
+            (double lat, double lon) = label.At is { } at ? (at[0], at[1]) : point;
+            double x = view.X(lon), y = view.Y(lat);
+            if (x < 0 || y < 0 || x >= view.Width || y >= view.Height) return;
+            if (label.At is not null)
+            {
+                FreeLabel(placed, image, view, [lat, lon], label.Name, colour, textScale);
+                return;
+            }
+
+            (double left, double top) = PlaceLabel(placed, image, x, y, line, label.Name, textScale, clear);
+            Draw.Text(image, left, top, label.Name, colour, textScale);
+        }
+
+        (double Lat, double Lon) Middle(Polyline polyline)
+        {
+            List<(double Lat, double Lon)> points = [.. polyline.Points()];
+            return points[points.Count / 2];
+        }
+
+        foreach (BeltFeature belt in s.Layout.Belts)
+        {
+            if (s.Names.LabelOf("belt", belt.Name) is { Shown: true } label) Beside(label, Middle(belt.Line), BeltLabelColour, 2 * line);
+        }
+
+        foreach (BandFeature ward in s.Layout.Wards)
+        {
+            if (s.Names.LabelOf("ward", ward.Name) is { Shown: true } label) Beside(label, Middle(ward.Line), WardLabelColour, 2 * line);
+        }
+
+        foreach (PeakFeature peak in s.Layout.Peaks)
+        {
+            if (s.Names.LabelOf("peak", peak.Name) is { Shown: true } label) Beside(label, (peak.Lat, peak.Lon), TowerLabelColour, 3 * line);
+        }
+
+        foreach (AreaFeature area in s.Layout.Areas)
+        {
+            if (s.Names.LabelOf("area", area.Name) is not { Shown: true } label) continue;
+            FreeLabel(placed, image, view, label.At ?? [area.Lat, area.Lon], label.Name, AreaLabelColour, textScale);
+        }
+
+        Grid grid = s.Grid;
+        foreach (Route route in s.Wandering.Routes)
+        {
+            if (s.Names.LabelOf("crossing", route.Name) is not { Shown: true } label || route.Cells.Count == 0) continue;
+            int middle = route.Cells[route.Cells.Count / 2];
+            Beside(label, (grid.Lat(middle / grid.Width), grid.Lon(middle % grid.Width)), RouteLabelColour, 2 * line);
+        }
     }
 
     /// <summary>A label set where its file says, centred there, when that is on the picture.</summary>
@@ -564,6 +659,7 @@ internal static class Render
             }
         }
 
+        PanelNames(s, image, 2);
         Draw.Text(image, 6, 6, "Temperature °C (0, 10, 20 lines); warm and cold currents", White, 1);
         Draw.Text(image, w + 6, 6, "Rain mm a year and winds", White, 1);
         Legend(image, 6, h - 20, [(-20, TemperatureColour(-20)), (0, TemperatureColour(0)), (10, TemperatureColour(10)), (20, TemperatureColour(20)), (28, TemperatureColour(28))]);
@@ -606,6 +702,7 @@ internal static class Render
             Path(image, left, ward.Line.Points(), WardColour, 2);
         }
 
+        PanelNames(s, image, 2);
         string bands = s.Layout.Blackouts.Count > 0 ? string.Join(", ", s.Layout.Blackouts.Select(band => s.Names.Of("blackout", band.Name))) + " hatched" : "no blackout bands";
         Draw.Text(image, 6, 6, s.Layout.Wards.Count > 0 ? $"Chaos with the wards holding (0.1, 0.25, 0.5, 0.75 lines); {bands}" : $"Chaos (0.1, 0.25, 0.5, 0.75 lines); {bands}", White, 1);
         Draw.Text(image, w + 6, 6, s.Layout.Wards.Count > 0 ? "Chaos with no wards: geography alone" : "(no wards in the design)", White, 1);

@@ -44,6 +44,18 @@ internal sealed class Image(int width, int height)
         }
     }
 
+    /// <summary>A copy of a part of the image.</summary>
+    internal Image Crop(int ox, int oy, int w, int h)
+    {
+        Image part = new(w, h);
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++) part.Set(x, y, Get(ox + x, oy + y));
+        }
+
+        return part;
+    }
+
     private static byte Byte(double channel) => (byte)Math.Clamp((int)Math.Round(channel * 255), 0, 255);
 
     internal void Save(string path)

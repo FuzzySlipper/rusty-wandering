@@ -31,15 +31,15 @@ A run takes a few seconds. It builds on its own (no `rusty install`, no submodul
 ## Output
 
 - `relief.png`: biomes, rock and snow, sea depth and sea ice under a north-west hillshade, with lakes, salt pans and
-  rivers (over 800 m³/s from a basin over 60,000 km²). Coasts and heights are drawn at the picture's own resolution;
-  climate and water come from the grid.
+  rivers (over 800 m³/s from a basin over 60,000 km²), named as the names file says (below) with no design lines. Coasts
+  and heights are drawn at the picture's own resolution; climate and water come from the grid.
 - `design.png`: the relief with the design over it: outlines (chaos land pink), forced zones, range belts (brown),
   peaks (ancient tower peaks gold), large areas, the peninsula's box (red) with its outline, neck (orange) and frontier,
   wards (violet), the chaos field (tint and lines at 0.25, 0.5, 0.75), blackout bands (magenta hatching), sea crossings
   (yellow dashes) and sites.
 - `climate.png`: annual mean temperature with the 0, 10 and 20 °C lines and the warm (orange) and cold (blue)
-  currents; annual rain with the prevailing winds.
-- `chaos.png`: the chaos field with the wards holding, and with no wards at all (geography alone).
+  currents; annual rain with the prevailing winds; each panel named as the world map is.
+- `chaos.png`: the chaos field with the wards holding, and with no wards at all (geography alone), each panel named.
 - `peninsula.png`: 1,400 km about the peninsula, with its design, the sketch's winds and the chaos lines.
 - With `--detail`: `detail.png`, the detailed globe at a pixel a cell; `detail-map.png`, the same with the graticule,
   ancient tower peaks, crossings, names and sites; `detail-height.f32`, its heights (little-endian float32 metres, rows
@@ -103,7 +103,11 @@ one never touches its geometry. `labels` is keyed by kind and id:
 
 - `land:`, `site:`, `belt:`, `peak:`, `area:`, `blackout:`, `ward:` and `crossing:` with the design's name for the
   feature: `name` (the map name) and `everyday` (what people say; the stats show both). `label: false` keeps a name off
-  the pictures. A band's name stands at its middle, or at `at`.
+  the pictures. Every picture of the world (relief, design, climate, chaos, the peninsula close-up and the detail map)
+  draws the same names. A land, site or blackout band is named whether or not it has a label; a mountain belt, ward,
+  peak, area or crossing only where the file labels it, so the design's working names never crowd the maps. A line (a
+  belt, ward or band) is named at its middle, a peak or site beside itself, an area at its centre, a crossing at the
+  middle of its way; `at` sets any of them where it says.
 - `sea:` and `group:` with an id of their own: a sea's name stands at `at` (`[latitude, longitude]`); a group names its
   `members` (the design's land names) once, at `at` or beside their middle, in place of each member's design name.
 - `peninsula:` names the red box on the world map; `random:` gives the seeded continents names (`names`, in order),

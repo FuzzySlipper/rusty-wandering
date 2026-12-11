@@ -108,7 +108,7 @@ string output = outDir ?? Path.Combine(root, "authoring/assets/worldsketch-out",
 Directory.CreateDirectory(output);
 MapView world = new(-180, 360, 90, 180, grid.Width * scale, grid.Height * scale, true);
 Image reliefImage = Render.Relief(sketch, world, 6);
-reliefImage.Save(Path.Combine(output, "relief.png"));
+Render.Named(sketch, world, reliefImage, scale, scale).Save(Path.Combine(output, "relief.png"));
 Render.Design(sketch, world, reliefImage, scale, scale).Save(Path.Combine(output, "design.png"));
 Render.Climate(sketch).Save(Path.Combine(output, "climate.png"));
 Render.Chaos(sketch).Save(Path.Combine(output, "chaos.png"));
