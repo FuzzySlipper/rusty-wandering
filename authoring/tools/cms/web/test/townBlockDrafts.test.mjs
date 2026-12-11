@@ -35,3 +35,33 @@ test('a draft unchanged since its save takes the file as its new baseline, with 
   assert.equal(stack.canUndo, false);
   assert.equal('file' in stack.current, false, 'the draft is the file, without what the listing adds');
 });
+
+test('undoing back to before the save while it is in flight leaves the draft unsaved against the file (R11517-2)', () => {
+  const drafts = new BlockDrafts();
+  const stack = drafts.for(listed([]));
+  stack.push({ ...stack.current, markers: [lamp(8)] });
+  const submitted = structuredClone(stack.current);
+  // Ctrl+Z before the save answers: the draft is back to no lamp.
+  stack.undo();
+  drafts.saved(listed([lamp(8)]), submitted);
+  assert.deepEqual(stack.current.markers, [], 'the undo is kept');
+  assert.ok(drafts.dirty('a'), 'and differs from the file, which has the lamp, so it can be saved');
+  assert.ok(stack.canRedo, 'redo still brings the lamp back');
+  stack.redo();
+  assert.equal(drafts.dirty('a'), false, 'which is what the file holds');
+});
+
+test('after a later edit is kept, undoing to the pre-save state is unsaved and redoing to the file is clean (R11517-2)', () => {
+  const drafts = new BlockDrafts();
+  const stack = drafts.for(listed([]));
+  stack.push({ ...stack.current, markers: [lamp(8)] });
+  const submitted = structuredClone(stack.current);
+  stack.push({ ...stack.current, markers: [lamp(12)] });
+  drafts.saved(listed([lamp(8)]), submitted);
+  stack.undo();
+  assert.deepEqual(stack.current.markers, [lamp(8)]);
+  assert.equal(drafts.dirty('a'), false, 'the saved lamp is what the file holds');
+  stack.undo();
+  assert.deepEqual(stack.current.markers, []);
+  assert.ok(drafts.dirty('a'), 'the pre-save block differs from the file');
+});
