@@ -62,14 +62,7 @@ internal static class Settlements
     private const double CanyonProbeMetres = 4;
 
     private const ulong NameSalt = 0x3C6EF372FE94F82BUL;
-    private const int NameStep = 7;
-
-    internal static readonly string[] PortNames =
-        ["Saltmouth", "Westharbour", "Greyhaven", "Brackwater", "Tidesend", "Gullhaven", "Merrow Quay", "Seagate", "Anchorage", "Kelpmouth"];
-
-    private static readonly string[] TownNames =
-        ["Ashford", "Two Waters", "Millbrook", "Fennick", "Kingsferry", "Reedmarsh", "Highwater", "Oxbow", "Stonebridge", "Willowbank",
-         "Coldwater", "Hartsford", "Alder Reach", "Larkspur", "Wending", "Otterholt", "Barrow Landing", "Sallow", "Fallow Ford", "Weirton"];
+    private const int NameStep = SettlementNames.Step;
 
     private sealed record Seating(IReadOnlyList<Settlement> Towns, IReadOnlyList<Settlement> Unfit);
 
@@ -103,6 +96,12 @@ internal static class Settlements
 
     /// <summary>Whether a kind is a farm (#11453), a farmstead or a hamlet of them: it stands inland on its site, never on a bank.</summary>
     internal static bool Farm(SettlementKind kind) => kind is SettlementKind.Farmstead or SettlementKind.Hamlet;
+
+    /// <summary>
+    /// Whether a kind stands back on its site where its bank is under water even for its least grid: a trading post (#11453) and a
+    /// village (#11519), rather than being passed over.
+    /// </summary>
+    internal static bool StandsBack(SettlementKind kind) => kind is SettlementKind.TradingPost or SettlementKind.Village;
 
     /// <summary>
     /// The kinds of the settled land (#11425) the walked world builds on their ground: its further ports and its villages (#11452),
@@ -178,17 +177,18 @@ internal static class Settlements
         int least = TownGround.Blocks(settlement.Kind).Least;
         if (settlement.Reach >= 0 && !Farm(settlement.Kind))
         {
-            // A trading post whose bank is under water even for its one block (#11453) stands back on its site instead.
+            // A trading post (#11453) or a village (#11519) whose bank is under water even for its one block stands back on its site
+            // instead: a place's name seeds its plan, so a renamed list must not leave a village passed over.
             Settlement onWater = seater.OnWater(settlement, least);
-            if (settlement.Kind != SettlementKind.TradingPost || !Unfit(onWater)) return onWater;
+            if (!StandsBack(settlement.Kind) || !Unfit(onWater)) return onWater;
         }
 
         // Inland (a crossroads village, #11454): the grid faces the place it gathers about, which its trail leads from. A farmstead
-        // or a hamlet (#11453) stands on its own site in the fields, off the floodplain, whatever water it is near; it and a post
+        // or a hamlet (#11453) stands on its own site in the fields, off the floodplain, whatever water it is near; it and a post or village
         // standing back move off a wet or steep site to the nearest ground that keeps them.
         Settlement? parent = towns.FirstOrDefault(town => town.Name == settlement.Parent) ?? country.FirstOrDefault(place => place.Name == settlement.Parent);
         (double X, double Z)? toward = parent is null ? null : (parent.X, parent.Z);
-        return Farm(settlement.Kind) || settlement.Kind == SettlementKind.TradingPost
+        return Farm(settlement.Kind) || settlement.Kind == SettlementKind.TradingPost || settlement.Reach >= 0
             ? seater.InlandNear(settlement, toward, least)
             : seater.Inland(settlement, toward, least);
     }
@@ -312,7 +312,7 @@ internal static class Settlements
         /// </summary>
         internal double MoveBound(Settlement settlement)
         {
-            double inland = Farm(settlement.Kind) || settlement.Kind == SettlementKind.TradingPost ? NearRingsMetres[^1] : 0;
+            double inland = Farm(settlement.Kind) || settlement.Kind == SettlementKind.TradingPost || (StandsBack(settlement.Kind) && settlement.Reach >= 0) ? NearRingsMetres[^1] : 0;
             if (settlement.Reach < 0 || Farm(settlement.Kind)) return inland;
             (RiverPoint nearest, double distance) = Nearest(settlement, Drainage.Shaped(settlement.Reach));
             return Math.Max(inland, distance + nearest.HalfWidth + WetSearchMetres + TownGround.Waterfront);
@@ -619,7 +619,7 @@ internal static class Settlements
         {
             if (Stand(grid, Shore(reach), Usable, StandCells(network, reach.Id)) is not int site) continue;
             // The start port is the capital (#11482), the one port set above every other.
-            Settlement chosenPort = new(Pick(PortNames, seed, 0), SettlementKind.Port, grid.X(site), grid.Z(site), reach.Id, SettlementReason.Mouth, score,
+            Settlement chosenPort = new(SettlementNames.Shared.Capital, SettlementKind.Port, grid.X(site), grid.Z(site), reach.Id, SettlementReason.Mouth, score,
                 shelter, flat, reach.Flow >= largestFlow)
             { Capital = true, Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Port, site) };
             if (!Seatable(chosenPort)) continue;
@@ -663,7 +663,7 @@ internal static class Settlements
         {
             if (chosen.Count >= townCount + 1) break;
             if (Temperature(node) < TownCoolest || Stand(grid, node, TownUsable, StandCells(network, reach)) is not int site) continue;
-            Settlement town = new(Pick(TownNames, seed, named + 1), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score)
+            Settlement town = new(Pick(SettlementNames.Shared.Of(SettlementKind.Town), seed, named + 1), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score)
             { Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Town, site) };
             if (!Seatable(town)) continue;
             named++;
@@ -698,7 +698,7 @@ internal static class Settlements
     /// <summary>A name from a list, drawn from the seed without repeating within a world.</summary>
     internal static string Pick(string[] names, ulong seed, int index)
     {
-        // A step of 7 is coprime to both lists' lengths, so a world never draws the same name twice.
+        // The step is coprime to every list's length (SettlementNames.Read refuses one it divides), so a world never draws the same name twice.
         int offset = Math.Clamp((int)(MapNoise.Unit(seed, 0, 0) * names.Length), 0, names.Length - 1);
         return names[(offset + (index * NameStep)) % names.Length];
     }

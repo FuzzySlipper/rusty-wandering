@@ -19,6 +19,7 @@ from http import HTTPStatus
 from pathlib import Path
 
 from cache import dir_stamp
+from checks import ensure_built
 from library import CONTENT_MOUNT, REPO
 from router import BadRequestError, ConflictError, NotFoundError, Response
 
@@ -31,7 +32,6 @@ CHECK_BUILD = f"dotnet build {CHECK_PROJECT} -c Release"
 # What the check is compiled from: a newer file than its build is rebuilt before the next check.
 CHECK_SOURCES = (CHECK_PROJECT, "src/CraftSurvive.Game/Modules/Towns", "src/CraftSurvive.Game/Modules/WorldGen", "Directory.Build.props")
 CHECK_TIMEOUT_S = 60
-BUILD_TIMEOUT_S = 300
 GIT_TIMEOUT_S = 5
 KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 # What the listing adds to a block's file, which a save leaves out again.
@@ -120,24 +120,7 @@ class TownStore:
 
     def _check_built(self):
         """The check's build, rebuilt first when the validator or the check has changed since."""
-        repo = self.code
-        dll = repo / CHECK_DLL
-        with self.build_lock:
-            built = dll.stat().st_mtime if dll.is_file() else None
-            stale = built is None or any(
-                path.stat().st_mtime > built
-                for source in CHECK_SOURCES
-                for path in ((repo / source).rglob("*") if (repo / source).is_dir() else [repo / source])
-                if path.is_file() and "/bin/" not in path.as_posix() and "/obj/" not in path.as_posix())
-            if stale:
-                try:
-                    process = subprocess.run(CHECK_BUILD.split(), cwd=repo, capture_output=True, text=True, timeout=BUILD_TIMEOUT_S)
-                except (OSError, subprocess.SubprocessError) as error:
-                    raise ConflictError(f"The town block check could not be built ({error}): run {CHECK_BUILD}.")
-                if process.returncode or not dll.is_file():
-                    tail = [line for line in process.stdout.splitlines() if "error" in line][-3:]
-                    raise ConflictError(f"The town block check does not build: {' '.join(tail) or 'run ' + CHECK_BUILD}.")
-        return dll
+        return ensure_built(self.code, CHECK_PROJECT, CHECK_DLL, CHECK_SOURCES, self.build_lock, "The town block check")
 
     def _candidate(self, key, body):
         if not KEY.match(key or ""):

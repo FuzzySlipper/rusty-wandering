@@ -256,9 +256,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// like a village, from farmstead blocks or a post's stockaded block;
     /// version 107 seats the walked places when first needed (#11514 review): a hinterland's index, which seeds its field lanes'
     /// wander, is its place among the farmed places whether or not each stands, so a place passed over as unfit no longer moves
-    /// the lanes of those listed after it.
+    /// the lanes of those listed after it;
+    /// version 108 names the settlements as the wiki's settled naming does (#11519): the capital is Port Lee and every other place
+    /// draws from content/game/settlements/names.json; a place's name is its key, which draws its town, farmland and seat.
     /// </summary>
-    internal const uint CurrentVersion = 107;
+    internal const uint CurrentVersion = 108;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

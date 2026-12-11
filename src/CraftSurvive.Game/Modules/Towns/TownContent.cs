@@ -145,7 +145,7 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
         string hint = services.RootElement.GetProperty("hint").GetString()!;
         using JsonDocument people = JsonDocument.Parse(content.ReadText(PeoplePath));
         Dictionary<string, TownPerson[]> keepers = people.RootElement.GetProperty("people").EnumerateObject().ToDictionary(
-            service => service.Name, service => service.Value.EnumerateArray().Select(person => new TownPerson(
+            service => service.Name, service => service.Value.GetProperty("keepers").EnumerateArray().Select(person => new TownPerson(
                 person.GetProperty("name").GetString()!, ReadPortrait(person), ReadFigure(content, person))).ToArray());
         using JsonDocument palettes = JsonDocument.Parse(content.ReadText(PalettesPath));
         Dictionary<string, IReadOnlyDictionary<string, Color>> treatments = palettes.RootElement.GetProperty("palettes").EnumerateObject()

@@ -45,7 +45,7 @@ internal static class CanyonSources
         new(CanyonSource.Natural, "Natural canyons", Built: true, Strength: 1,
             "Where a river crosses high, dry, layered rock well above its base level, it cuts a canyon (CanyonRule)."),
         new(CanyonSource.Ruin, "Ruin canyons", Built: true, Strength: 1,
-            "A disaster-cut network under a buried Ancient city, filled and dug out again where its land was raised, following the city's pattern (RuinCanyonRule)."),
+            "A disaster-cut network under a buried Primary city, filled and dug out again where its land was raised, following the city's pattern (RuinCanyonRule)."),
     ];
 
     internal static CanyonSourceSetting Of(CanyonSource source) => All[(int)source];

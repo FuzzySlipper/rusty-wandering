@@ -67,23 +67,7 @@ internal static class SettledLand
     private const double StreamMeetingWeight = 1, FordWeight = 0.8, HeadWeight = 1, PassFootWeight = 0.9, TowerApproachWeight = 0.8, FarShoreWeight = 0.7;
 
     private const ulong Salt = 0x2545F4914F6CDD1DUL;
-    private const int NameStep = 7;
-
-    private static readonly string[] VillageNames =
-        ["Ashby", "Bramblecote", "Brockhurst", "Calder", "Cresswell", "Dunmore", "Elmstead", "Fernford", "Foxley", "Galeby", "Hawkridge", "Hazelmere",
-         "Holloway", "Ivybridge", "Kestrel", "Langley", "Lowick", "Marsh Gibbon", "Netherby", "Oakhurst", "Pebworth", "Quarry End", "Redbrook", "Rushmere",
-         "Sedgewick", "Shepcote", "Thornbury", "Tolworth", "Underhill", "Wetherby", "Whitlow", "Wickham", "Yarrow", "Brookend", "Cobham", "Dunstan",
-         "Eastwick", "Goldthorn", "Kettlewell", "Mossdale"];
-
-    private static readonly string[] HamletNames =
-        ["Applegarth", "Barley Close", "Birchet", "Blackthorn", "Bridle End", "Burnside", "Clover Hill", "Cold Harbour", "Crowmere", "Dimmock",
-         "Elderslie", "Furzedown", "Gorsey", "Greenlees", "Hollins", "Honeystreet", "Larch Hill", "Linnet", "Lowfield", "Meadowcroft",
-         "Nettlebed", "Orchard End", "Owlpen", "Pightle", "Quickset", "Rookery", "Rowan Lea", "Sandpit", "Sloe Hill", "Sorrel",
-         "Stackyard", "Teasel", "Thistledown", "Twitchell", "Wadlow", "Warren End", "Whinfell", "Wildmoor", "Withybed", "Yewtree"];
-
-    private static readonly string[] TradingPostNames =
-        ["Far Post", "Lastwater", "Fur Landing", "Wilding", "Edgehold", "Trapper's Rest", "Outbound", "Cairn Post", "Bitterwell", "Highmark",
-         "Lonestake", "Waymark"];
+    private const int NameStep = SettlementNames.Step;
 
     private static readonly ConditionalWeakTable<WorldMap, SettledCountry> Laid = [];
 
@@ -317,7 +301,7 @@ internal static class SettledLand
             network.Mouths.Where(reach => reach.Class >= Navigability.Canoe && OnSaltWater(continent, network, reach)
                     && continent.Sample(grid.X(Shore(reach)), grid.Z(Shore(reach))).Temperature is >= Settlements.CalmCoolest and <= Settlements.CalmWarmest)
                 .Select(reach => (Shore(reach), reach.Id, SettlementReason.Mouth, reach.Flow, StandCells)),
-            (index, _) => new(Settlements.Pick(Settlements.PortNames, Settlements.NameSeed(continent), index), SettlementKind.Port, 0, 0, -1, SettlementReason.Mouth, 0));
+            (index, _) => new(Settlements.Pick(SettlementNames.Shared.Of(SettlementKind.Port), Settlements.NameSeed(continent), index - 1), SettlementKind.Port, 0, 0, -1, SettlementReason.Mouth, 0));
 
         // Villages: where a stream joins a canoe river, and at fords on gentle canoe rivers.
         IEnumerable<(int, int, SettlementReason, double, int)> VillageSites()
@@ -333,7 +317,7 @@ internal static class SettledLand
             }
         }
 
-        Settlement Village(int index, Settlement? _) => new(Pick(VillageNames, seed, index), SettlementKind.Village, 0, 0, -1, SettlementReason.Ford, 0);
+        Settlement Village(int index, Settlement? _) => new(Pick(SettlementNames.Shared.Of(SettlementKind.Village), seed, index), SettlementKind.Village, 0, 0, -1, SettlementReason.Ford, 0);
         DesignTrails? trailDesign = settled.Trails;
         int villages = settled.Of(SettlementKind.Village)?.Count ?? 0;
         // Without trails every village stands by a river; with them some are kept for the crossroads the trails make (#11454).
@@ -435,7 +419,7 @@ internal static class SettledLand
         // back from the navigable rivers and lakes, a path leading to each; without, on farming ground beside a river or stream.
         DesignSettlementKind? hamlet = settled.Of(SettlementKind.Hamlet);
         double hamletReach = hamlet?.WithinMetres is [_, double most] ? most : double.MaxValue;
-        Settlement Hamlet(int index, Settlement? _) => new(Pick(HamletNames, seed, index), SettlementKind.Hamlet, 0, 0, -1, SettlementReason.FarmingGround, 0);
+        Settlement Hamlet(int index, Settlement? _) => new(Pick(SettlementNames.Shared.Of(SettlementKind.Hamlet), seed, index), SettlementKind.Hamlet, 0, 0, -1, SettlementReason.FarmingGround, 0);
         // Where a path could be laid from the trails (#11482): a hamlet stands only there, and a trading post off the water is given one there.
         bool[]? reachable = router?.Reachable();
         if (trails is not null)
@@ -515,7 +499,7 @@ internal static class SettledLand
         // a lake's shore, or at a pass's foot or a tower's approach, where a trail is laid out to it if one can climb there (#11482);
         // the one kind allowed out in the wild, it stands there without one otherwise.
         foreach (Settlement post in Choose(SettlementKind.TradingPost, PostSites(),
-            (index, _) => new(Pick(TradingPostNames, seed, index), SettlementKind.TradingPost, 0, 0, -1, SettlementReason.HeadPastTowns, 0)))
+            (index, _) => new(Pick(SettlementNames.Shared.Of(SettlementKind.TradingPost), seed, index), SettlementKind.TradingPost, 0, 0, -1, SettlementReason.HeadPastTowns, 0)))
             if (trails is not null && post.Reason is SettlementReason.PassFoot or SettlementReason.TowerApproach && AnchorOf(post) is int at && reachable?[at] == true)
                 Spur(post);
 

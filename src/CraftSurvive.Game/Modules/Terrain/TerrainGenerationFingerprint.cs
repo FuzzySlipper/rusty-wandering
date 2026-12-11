@@ -79,6 +79,8 @@ internal static class TerrainGenerationFingerprint
         // Which species stand where, and the forest floor under them, follow the flora catalog (#10032):
         // a changed catalog is a changed world even where the startup probes miss a forest.
         hash = Mix(hash, recipe.Forest.Catalog.Fingerprint);
+        // A place's name is its key, which draws its town, farmland and seat (#11519): changed names are a changed world too.
+        hash = Mix(hash, SettlementNames.Shared.Fingerprint);
 
         // Heights over the whole world, edge to edge.
         long radius = ProbeRadius(recipe);

@@ -17,7 +17,7 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// </summary>
 internal sealed record DesignGreatRiver
 {
-    public string Name { get; init; } = "The great river";
+    public string Name { get; init; } = "The Keld";
 
     /// <summary>
     /// The courses the river may take, one drawn by the seed. Each is waypoints from head to mouth as [x, z, wander]: the seed

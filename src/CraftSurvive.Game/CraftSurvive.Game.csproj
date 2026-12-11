@@ -54,6 +54,8 @@
     <EmbeddedResource Include="Modules/WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <!-- The flora catalog (#10032): which species stand where is part of generation; the same file is content for the meshes. -->
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
+    <!-- The settlement names (#11519): a place's name is its key, which draws its town, so they are part of generation too. -->
+    <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
   </ItemGroup>
 
   <ItemGroup>

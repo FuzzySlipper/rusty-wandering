@@ -91,7 +91,7 @@ internal static class TerrainInfluences
             DesignPeak peak = design.Peaks[k];
             bool tower = peak.AskedKind == DesignPeakKind.AncientTower;
             all.Add(new($"peak:{k}", PeaksGroup, peak.Name, tower
-                    ? "An ancient tower peak (#11255): a mountain over a buried ancient tower, standing apart from the ranges' highest ground over gentler land; its crown is the tower's top. Calibrated until its summit stands as asked."
+                    ? "A Prime tower peak (#11255): a mountain over a buried Prime tower, standing apart from the ranges' highest ground over gentler land; its crown is the tower's top. Calibrated until its summit stands as asked."
                     : "A summit standing above its range's crest line, blending into the range about it. Calibrated until its summit stands as asked.",
                 [S("Kind", peak.Kind), S("At", $"{N(peak.At[0])}, {N(peak.At[1])}"), S("Summit", M(peak.Height)), S("Radius", N(peak.Radius)),
                  S("Flank", N(peak.Flank)), S("Ruggedness", N(peak.Ruggedness))],

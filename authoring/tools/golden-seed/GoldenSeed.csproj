@@ -148,7 +148,8 @@
     <Compile Include="$(ProductModules)Dungeons/CaveMaterials.cs" LinkBase="Product" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
-    <GoldenSeedSource Include="../../../content/game/flora/catalog.json;../../../content/game/towns/**/*.json" />
+    <EmbeddedResource Include="../../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
+    <GoldenSeedSource Include="../../../content/game/flora/catalog.json;../../../content/game/settlements/names.json;../../../content/game/towns/**/*.json" />
   </ItemGroup>
   <Import Project="GoldenSeedSource.targets" />
 </Project>

@@ -7,13 +7,15 @@
      "The Quayside",
      "The Harbour Lamp",
      "The Anchor",
-     "The Tidewater"
+     "The Tidewater",
+     "La Posada"
     ],
     "Town": [
      "The Landing",
      "The Ferry Rest",
      "The Kettle",
-     "The Riverside"
+     "The Riverside",
+     "The Portage House"
     ],
     "Village": [
      "The Plough",
@@ -69,13 +71,20 @@
        "when": [
         "port"
        ],
-       "text": "‘A good tide this morning. If you’re heading upriver, the barges will tell you how the water’s running.’"
+       "text": "‘A good tide this morning, and the signal mast has the Foul lying well out. If you’re heading upriver, the barges will tell you how the water’s running.’"
       },
       {
        "when": [
         "wet"
        ],
        "text": "‘The river’s high today. The ferry folk are keeping an eye on it. No harm in waiting here until the rain eases.’"
+      },
+      {
+       "when": [
+        "town",
+        "night"
+       ],
+       "text": "‘Quiet on the water tonight. A drover came in saying there’s Wrack about past the high pastures, so folk are keeping the stock close a few days.’"
       },
       {
        "text": "‘The ferry’s been busy since breakfast. If you’re heading upriver, you’ll find company at the landing.’"
@@ -92,6 +101,12 @@
       }
      ],
      "reply": [
+      {
+       "when": [
+        "port"
+       ],
+       "text": "‘You’re welcome to sit a while.’ {host} turns a cup in their hands. ‘The glassmen from the Reckoning House come in once the outlook’s posted. They’ll tell you how the Crossing lies, if you ask nicely.’"
+      },
       {
        "text": "‘You’re welcome to sit a while.’ {host} turns a cup in their hands. ‘Someone will be down soon with the day’s news.’"
       }
@@ -174,7 +189,7 @@
     ],
     "TradingPost": [
      "The Trading Post",
-     "The Fur Store",
+     "The Relic Counter",
      "Last Stores",
      "The Stockade Store"
     ]

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The data collections' check (#11519): the product's own readers, run over one content file the CMS is about to save, so a
+    saved file reads in the game as tests/Towns and tests/WorldMap read it. Studio's data editor calls it through the
+    wandering-api service (POST /api/data/validate, authoring/tools/cms/data.py). It compiles the product's sources as
+    tests/Towns does.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>DataCheck</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
+    <Compile Include="$(ProductModules)WorldGen/Settlement.cs;$(ProductModules)WorldGen/TownGround.cs;$(ProductModules)WorldGen/GenerationConstants.cs;$(ProductModules)WorldGen/SettlementNames.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/SaveEnvelope.cs;$(ProductModules)World/SaveManifest.cs;$(ProductModules)World/ProductSaveSlot.cs;$(ProductModules)World/ProductStore.cs;$(ProductModules)World/SaveRestore.cs;$(ProductModules)World/EngineClock.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)Content/PropMesh.cs;$(ProductModules)Content/PropMaterials.cs;$(ProductModules)Content/SurfaceMoss.cs" LinkBase="Product/Content" />
+  </ItemGroup>
+</Project>

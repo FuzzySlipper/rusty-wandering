@@ -30,6 +30,7 @@
     <Compile Include="$(ProductModules)Places/KnownPlaceKind.cs" LinkBase="Product/Places" />
     <Compile Include="$(ProductModules)WorldGen/*.cs" LinkBase="Product" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
     <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product/Weather" />
     <Compile Include="$(ProductModules)Weather/WeatherKinds.cs" LinkBase="Product/Weather" />

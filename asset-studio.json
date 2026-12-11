@@ -35,7 +35,8 @@
       {"id": "data", "label": "Game data", "runtime": "content/game/birds", "groupBy": "file"},
       {"id": "data", "label": "Game data", "runtime": "content/game/chemistry", "groupBy": "file"},
       {"id": "data", "label": "Game data", "runtime": "content/game/shaders", "groupBy": "file"},
-      {"id": "data", "label": "Game data", "runtime": "content/game/sky", "groupBy": "file"}
+      {"id": "data", "label": "Game data", "runtime": "content/game/sky", "groupBy": "file"},
+      {"id": "data", "label": "Game data", "runtime": "content/game/settlements", "groupBy": "file"}
     ]
   },
   "services": {
@@ -107,6 +108,57 @@
         {"key": "detail", "flag": "--detail", "kind": "choice", "choices": ["2048", "4096", "5120"]},
         {"key": "out", "flag": "--out", "kind": "path", "required": true, "roots": ["{worktree}/authoring/assets/worldsketch-out"]}
       ]
+    }
+  ],
+  "linkifiers": [
+    {"name": "den-wiki", "pattern": "(wandering-years/[a-z0-9-]+)", "url": "https://wiki.dragonden.stream/wiki/$1", "label": "den-wiki page"}
+  ],
+  "dataCollections": [
+    {
+      "id": "settlement-names",
+      "label": "Settlement names",
+      "description": "The names the world recipe draws for each kind of settlement, and the capital's.",
+      "icon": "🏷️",
+      "group": "Naming",
+      "sidebar": true,
+      "source": {"kind": "pack", "path": "content/game/settlements/names.json", "collectionPath": "kinds"},
+      "titleField": "label",
+      "listColumns": ["capital"],
+      "writable": true,
+      "saveWarning": "Settlement names are part of the world recipe: a place's name is its key, which draws its town. Saving moves the goldens, so bump the generator version and record them again.",
+      "wiki": ["wandering-years/naming-and-culture"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"},
+      "fields": [
+        {"path": "label", "label": "Kind", "readOnly": true},
+        {"path": "capital", "label": "Capital (the start port)"},
+        {"path": "names", "label": "Names", "widget": "tags", "help": "Drawn a step of 7 through the list: its length must not be a multiple of 7, and no name may repeat across the lists."}
+      ]
+    },
+    {
+      "id": "town-people",
+      "label": "Town keepers",
+      "description": "Who keeps each town service; a town draws one per service from its list.",
+      "icon": "🧑",
+      "group": "Town data",
+      "sidebar": true,
+      "source": {"kind": "pack", "path": "content/game/towns/people.json", "collectionPath": "people"},
+      "writable": true,
+      "wiki": ["wandering-years/naming-and-culture", "wandering-years/towns-and-explorers"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "town-services",
+      "label": "Town services",
+      "description": "Each town service's venue names, lines and choices.",
+      "icon": "🛎️",
+      "group": "Town data",
+      "sidebar": true,
+      "source": {"kind": "pack", "path": "content/game/towns/services.json", "collectionPath": "services", "settingsKeys": ["outcomes", "hint"]},
+      "titleField": "role",
+      "listColumns": ["summary"],
+      "writable": true,
+      "wiki": ["wandering-years/towns-and-explorers", "wandering-years/religion-and-customs"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
     }
   ],
   "plugins": [

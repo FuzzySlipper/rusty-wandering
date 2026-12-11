@@ -1,12 +1,12 @@
 // The frontier peninsula (Den design/frontier-peninsula, #9815; re-laid in #11255): an exaggerated Iberia. The playable
-// peninsula fills most of the map; across its north-east neck lies the forbidden mainland, behind a Himalaya-scale wall
-// crossed by two passes, where a grim mountain hold stands. Positions run -1 to 1 across the map (x east, z south); crest
+// peninsula (the Leeward March) fills most of the map; across its north-east neck lies the forbidden mainland (the Great Wrack),
+// behind a Himalaya-scale wall (the Divide) crossed by two passes, where a grim mountain hold stands. Positions run -1 to 1 across the map (x east, z south); crest
 // and summit heights are metres. The map is about 551 km across (MapScale.DefaultContinentalSize); widths are drawn for it,
 // so a range keeps the kilometre width its features were tuned at (MapScale.FeatureSize).
 //
 // The ranges are one network (#11255, Patch 2026-11-29): one northern chain runs from the plateau up through the north-west
 // massif to the north coast, along it, and into the Wall; the eastern spine runs from the Wall down the east into the
-// southern sierra. Peaks stand on the crests; seven ancient tower peaks stand apart from them over gentler land.
+// southern sierra. Peaks stand on the crests; seven Prime tower peaks stand apart from them over gentler land.
 {
   "Name": "frontier-peninsula",
   "CoastBand": 0.142,
@@ -32,7 +32,7 @@
   "Land": [
     {
       // The south-east reaches farther out than it did (#11255): room for the plateau's south and the sierra's eastward curve.
-      "Name": "The peninsula",
+      "Name": "The Leeward March",
       "Points": [
         [-0.78, -0.62], [-0.45, -0.70], [-0.10, -0.68], [0.10, -0.74], [0.70, -0.74], [0.82, -0.55],
         [0.74, -0.25], [0.84, 0.05], [0.84, 0.32], [0.76, 0.58], [0.58, 0.78], [0.30, 0.86], [0.00, 0.84],
@@ -40,14 +40,14 @@
       ]
     },
     {
-      "Name": "The mainland",
+      "Name": "The Great Wrack",
       "Forbidden": true,
       "Points": [ [0.05, -0.70], [0.00, -1.05], [1.05, -1.05], [1.05, -0.45], [0.86, -0.60], [0.80, -0.70] ]
     }
   ],
   "Belts": [
     {
-      "Name": "The Wall",
+      "Name": "The Divide",
       "HalfWidth": 0.065,
       "Sharpness": 1.3,
       "Ruggedness": 0.7,
@@ -56,7 +56,7 @@
     {
       // From the plateau's west, north-west up through the massif to the north coast, then east along the coast, its north
       // face dropping into the sea, and into the Wall: one chain, with the western gulf the ocean interrupting it.
-      "Name": "The northern chain",
+      "Name": "The North Crags",
       "HalfWidth": 0.05,
       "Sharpness": 1.2,
       "Ruggedness": 0.85,
@@ -66,7 +66,7 @@
       ]
     },
     {
-      "Name": "The massif's western arm",
+      "Name": "The North Crags' western arm",
       "HalfWidth": 0.045,
       "Sharpness": 1.2,
       "Ruggedness": 0.85,
@@ -74,7 +74,7 @@
     },
     {
       // From the Wall's highest part, between its passes, south down the east into the southern sierra.
-      "Name": "The eastern spine",
+      "Name": "The East Spine",
       "HalfWidth": 0.06,
       "Sharpness": 1.2,
       "Ruggedness": 0.85,
@@ -84,7 +84,7 @@
       ]
     },
     {
-      "Name": "The southern sierra",
+      "Name": "The South Range",
       "HalfWidth": 0.055,
       "Sharpness": 1.2,
       "Ruggedness": 0.85,
@@ -99,15 +99,15 @@
     { "Name": "The spine's north summit", "At": [0.40, -0.32], "Height": 4200, "Radius": 0.045, "Ruggedness": 0.7 },
     { "Name": "The spine's middle summit", "At": [0.375, -0.06], "Height": 3900, "Radius": 0.045, "Ruggedness": 0.7 },
     { "Name": "The knot", "At": [0.26, 0.47], "Height": 4300, "Radius": 0.045, "Ruggedness": 0.7 },
-    // Ancient tower peaks (#11255, Patch 2026-11-29): each set 35-75 km from the ranges' highest ground, rising alone 3-4.5 km
+    // Prime tower peaks (#11255, Patch 2026-11-29): each set 35-75 km from the ranges' highest ground, rising alone 3-4.5 km
     // over gentler land on broad concave flanks, like Kilimanjaro rather than Devil's Tower; the crown is the tower's top (#11254).
-    { "Name": "The tower over the plateau", "Kind": "AncientTower", "At": [-0.02, -0.03], "Height": 4500, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
-    { "Name": "The tower west of the massif", "Kind": "AncientTower", "At": [-0.76, -0.20], "Height": 4800, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
-    { "Name": "The tower before the Wall", "Kind": "AncientTower", "At": [0.24, -0.56], "Height": 5200, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
-    { "Name": "The tower east of the spine", "Kind": "AncientTower", "At": [0.53, -0.14], "Height": 4200, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
-    { "Name": "The tower over the southern desert", "Kind": "AncientTower", "At": [0.08, 0.40], "Height": 4400, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
-    { "Name": "The tower over the western forests", "Kind": "AncientTower", "At": [-0.30, 0.50], "Height": 3800, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
-    { "Name": "The tower above the south coast", "Kind": "AncientTower", "At": [0.18, 0.71], "Height": 4000, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 }
+    { "Name": "The Plateau Spire", "Kind": "AncientTower", "At": [-0.02, -0.03], "Height": 4500, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
+    { "Name": "The West Spire", "Kind": "AncientTower", "At": [-0.76, -0.20], "Height": 4800, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
+    { "Name": "The Divide Tower", "Kind": "AncientTower", "At": [0.24, -0.56], "Height": 5200, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
+    { "Name": "The Ash Crown", "Kind": "AncientTower", "At": [0.53, -0.14], "Height": 4200, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
+    { "Name": "The Salt Spire", "Kind": "AncientTower", "At": [0.08, 0.40], "Height": 4400, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
+    { "Name": "The Green Spire", "Kind": "AncientTower", "At": [-0.30, 0.50], "Height": 3800, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 },
+    { "Name": "The Sea Crown", "Kind": "AncientTower", "At": [0.18, 0.71], "Height": 4000, "Radius": 0.06, "Flank": 1.6, "Ruggedness": 0.5 }
   ],
   "Passes": [
     { "Name": "The east pass", "At": [0.32, -0.765], "Radius": 0.0177, "Depth": 0.62 },
@@ -141,14 +141,14 @@
     { "Name": "The spine's eastern tableland, south", "At": [0.48, 0.15], "Radius": 0.09, "Height": 1600, "Ruggedness": 0.05, "Rock": "Sandstone", "Dryness": 0.3, "Landform": "Plateau" },
     { "Name": "The tableland above the southern gorge", "At": [0.20, 0.30], "Radius": 0.09, "Height": 1600, "Ruggedness": 0.05, "Rock": "Sandstone", "Dryness": 0.3, "Landform": "Plateau" }
   ],
-  // The great central river (#11426, Patch 2026-12-06): one trunk from the north interior to an estuary on the calm
+  // The great central river, the Keld (#11426, Patch 2026-12-06; named in #11519): one trunk from the north interior to an estuary on the calm
   // west or south-west coast, where the start's port belongs. The seed draws one of the courses: south past the plateau
   // tower's east side and west across the western lowland; the same, then south-west between the western forests' tower
   // and the coast; or west through the gap between the plateau tower and the northern chain's tail. Each waypoint is
   // [x, z, wander]: the seed moves it that far, clear of the ranges and peaks; the mouth slides along the coast. The basin
   // and floor lifts lower the plain's uplift about the course, so erosion makes the trunk.
   "GreatRiver": {
-    "Name": "The great river",
+    "Name": "The Keld",
     "Courses": [
       [ [0.12, -0.45, 0.08], [0.14, -0.10, 0.06], [0.05, 0.14, 0.05], [-0.35, 0.18, 0.12], [-0.82, 0.24, 0.16] ],
       [ [0.12, -0.45, 0.08], [0.15, -0.08, 0.06], [0.02, 0.19, 0.04], [-0.33, 0.30, 0.06], [-0.55, 0.44, 0.05], [-0.70, 0.58, 0.10] ],
@@ -187,15 +187,15 @@
       { "Name": "The south coast", "At": [-0.05, 0.78], "Radius": 0.30, "Weight": 0.4 },
       { "Name": "The north-west coast", "At": [-0.55, -0.58], "Radius": 0.22, "Weight": 0.4 },
       { "Name": "The central plateau", "At": [0.00, 0.15], "Radius": 0.32, "Weight": 0.2 },
-      { "Name": "The eastern desert coast", "At": [0.72, 0.10], "Radius": 0.32, "Weight": 0.1, "Kinds": [ "TradingPost" ] },
-      // The ancient tower peaks' flanks stay wild; a trading post may stand on the approach beyond them.
-      { "Name": "The plateau tower's flanks", "At": [-0.02, -0.03], "Radius": 0.10, "Weight": 0 },
-      { "Name": "The western tower's flanks", "At": [-0.76, -0.20], "Radius": 0.10, "Weight": 0 },
-      { "Name": "The Wall tower's flanks", "At": [0.24, -0.56], "Radius": 0.10, "Weight": 0 },
-      { "Name": "The spine tower's flanks", "At": [0.53, -0.14], "Radius": 0.10, "Weight": 0 },
-      { "Name": "The desert tower's flanks", "At": [0.08, 0.40], "Radius": 0.10, "Weight": 0 },
-      { "Name": "The forest tower's flanks", "At": [-0.30, 0.50], "Radius": 0.10, "Weight": 0 },
-      { "Name": "The south coast tower's flanks", "At": [0.18, 0.71], "Radius": 0.10, "Weight": 0 }
+      { "Name": "The Ash Coast", "At": [0.72, 0.10], "Radius": 0.32, "Weight": 0.1, "Kinds": [ "TradingPost" ] },
+      // The Prime tower peaks' flanks stay wild; a trading post may stand on the approach beyond them.
+      { "Name": "The Plateau Spire's flanks", "At": [-0.02, -0.03], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The West Spire's flanks", "At": [-0.76, -0.20], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The Divide Tower's flanks", "At": [0.24, -0.56], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The Ash Crown's flanks", "At": [0.53, -0.14], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The Salt Spire's flanks", "At": [0.08, 0.40], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The Green Spire's flanks", "At": [-0.30, 0.50], "Radius": 0.10, "Weight": 0 },
+      { "Name": "The Sea Crown's flanks", "At": [0.18, 0.71], "Radius": 0.10, "Weight": 0 }
     ],
     "GreatRiverWeight": 1,
     "Elsewhere": 0.05,

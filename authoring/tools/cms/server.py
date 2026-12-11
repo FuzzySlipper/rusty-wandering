@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from cache import FileCache
+import data as data_module
 import golden as golden_module
 import inspect_asset as inspect_module
 from golden import GoldenStore
@@ -68,6 +69,7 @@ def create_router(workspace: Workspace) -> Router:
     # The plugins rebase every string in a JSON answer that starts with one of these, so it is reached through Studio.
     router.get("/api/mounts", lambda _req: {"mounts": [*workspace.library.mounts, PLUGIN_MOUNT]})
     router.get("/api/workspace/status", lambda _req: workspace.git_status())
+    data_module.register_routes(router, workspace)
     golden_module.register_routes(router, workspace)
     inspect_module.register_routes(router, workspace)
     traversal_module.register_routes(router, workspace)

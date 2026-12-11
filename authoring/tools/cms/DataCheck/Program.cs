@@ -1,0 +1,60 @@
+// The data collections' check (#11519): one content file, in place of its own, read by the product's reader for it.
+//
+//   dotnet DataCheck.dll <content/game> <file> <candidate.json>
+//
+// <file> is the file's path under content/game: towns/people.json or towns/services.json (the town content, read whole with
+// every block held to the services it names), or settlements/names.json. Prints {"problems": [...]} and exits 0, whether or
+// not there are problems; 2 when it cannot run.
+using System.Text;
+using System.Text.Json;
+using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.WorldGen;
+using Rusty.Engine;
+
+// Meshes and sounds are never read by the readers: leaving them out keeps the check to a moment.
+string[] unread = [".glb", ".ogg", ".wav", ".mp3"];
+string[] townFiles = ["towns/people.json", "towns/services.json"];
+const string NamesFile = "settlements/names.json";
+
+if (args.Length != 3)
+{
+    Console.Error.WriteLine("usage: DataCheck <content/game> <file> <candidate.json>");
+    return 2;
+}
+
+string root = Path.GetFullPath(args[0]);
+string file = args[1].Replace('\\', '/');
+string candidate = File.ReadAllText(args[2]);
+List<string> problems = [];
+try
+{
+    if (townFiles.Contains(file))
+    {
+        string towns = Path.Combine(root, "towns");
+        Dictionary<string, ReadOnlyMemory<byte>> files = Directory.GetFiles(towns, "*", SearchOption.AllDirectories)
+            .Where(path => !unread.Contains(Path.GetExtension(path)))
+            .ToDictionary(path => Path.GetRelativePath(root, path).Replace('\\', '/'), path => (ReadOnlyMemory<byte>)File.ReadAllBytes(path));
+        files[file] = Encoding.UTF8.GetBytes(candidate);
+        TownContent read = TownContent.Read(new ProductContent(files.Select(entry => new ProductContentFile(Encoding.UTF8.GetBytes(entry.Key), entry.Value)).ToArray()));
+        foreach (TownBlock block in read.Blocks.Values)
+            problems.AddRange(block.Problems(read.Kit, [.. read.Services.Keys]));
+    }
+    else if (file == NamesFile)
+    {
+        SettlementNames.Read(candidate);
+    }
+    else
+    {
+        Console.Error.WriteLine($"no reader for {file}");
+        return 2;
+    }
+}
+catch (Exception error) when (error is InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException
+                                   or IndexOutOfRangeException or ArgumentException)
+{
+    problems.Add(error.Message);
+}
+
+Console.WriteLine(JsonSerializer.Serialize(new { problems },
+    new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+return 0;

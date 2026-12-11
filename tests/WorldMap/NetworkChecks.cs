@@ -297,8 +297,8 @@ internal static class NetworkChecks
             (int columns, int rows) = TownGround.Sized(settlement.Kind, settlement.Key);
             Check.That(settlement.Walked && ground.Grid.Fit is TownFit.Level or TownFit.Dropped && ground.Grid.Columns <= columns && ground.Grid.Rows <= rows,
                 $"{settlement.Name} ({settlement.Kind}) stands levelled on {ground.Grid.Columns}x{ground.Grid.Rows} of its {columns}x{rows}");
-            // A trading post whose bank is under water stands back on its site (#11453).
-            Check.That(ground.Inland == (settlement.Reach < 0 || Settlements.Farm(settlement.Kind)) || (ground.Inland && settlement.Kind == SettlementKind.TradingPost),
+            // A trading post (#11453) or a village (#11519) whose bank is under water stands back on its site.
+            Check.That(ground.Inland == (settlement.Reach < 0 || Settlements.Farm(settlement.Kind)) || (ground.Inland && Settlements.StandsBack(settlement.Kind)),
                 $"{settlement.Name} ({settlement.Kind}) stands inland only where it has no water or is a farm ({settlement.Reason})");
             if (ground.Inland) inland++;
             else if (!settlement.ShoreMeasured) estimated++;

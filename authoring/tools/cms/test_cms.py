@@ -12,8 +12,10 @@ import urllib.request
 from pathlib import Path
 
 from cache import FileCache
+from data import COLLECTIONS, DataCheck
 from golden import GoldenStore
 from library import REPO, Library
+from router import BadRequestError
 from server import PLUGINS, Workspace, make_server
 from towns import TownStore
 import worldsketch
@@ -456,6 +458,45 @@ class TownBlockCheckTests(unittest.TestCase):
         self.assertTrue(any("0.5 m snap" in problem for problem in problems), problems)
         self.assertTrue(any("multiple of 15 degrees" in problem for problem in problems), problems)
         self.assertTrue(any("socket tiles" in problem for problem in problems), problems)
+
+
+class DataCheckTests(unittest.TestCase):
+    """The data collections' check (authoring/tools/cms/DataCheck), on the repository's own files: it is built if need be."""
+
+    def setUp(self):
+        self.check = DataCheck(Library())
+
+    def file(self, relative):
+        return (self.check.library.content / relative).read_text(encoding="utf-8")
+
+    def test_the_shipped_files_are_sound(self):
+        for relative in COLLECTIONS:
+            self.assertEqual(self.check.validate({"path": "content/game/" + relative, "content": self.file(relative)})["errors"], [], relative)
+
+    def test_a_record_alone_is_checked_in_the_file_as_it_stands(self):
+        names = json.loads(self.file("settlements/names.json"))
+        port = names["kinds"]["Port"] | {"names": names["kinds"]["Port"]["names"] + [names["kinds"]["Town"]["names"][0]]}
+        result = self.check.validate({"path": "content/game/settlements/names.json", "recordId": "Port", "record": port,
+                                      "content": json.dumps(port)})
+        self.assertFalse(result["ok"])
+        self.assertIn(names["kinds"]["Town"]["names"][0], result["errors"][0]["message"])
+
+    def test_the_game_readers_refuse_what_the_game_would(self):
+        people = json.loads(self.file("towns/people.json"))
+        people["people"]["inn"]["keepers"][0]["portrait"]["texel"] = 0
+        result = self.check.validate({"path": "content/game/towns/people.json", "content": json.dumps(people)})
+        self.assertFalse(result["ok"])
+        self.assertIn("portrait", result["errors"][0]["message"])
+        with self.assertRaises(BadRequestError):
+            self.check.validate({"path": "content/game/towns/kit.json", "content": "{}"})
+
+    def test_every_checked_collection_names_the_check(self):
+        manifest = json.loads((StudioManifestTests.ROOT / "asset-studio.json").read_text())
+        checked = {c["source"]["path"].removeprefix("content/game/"): c for c in manifest["dataCollections"] if c.get("validate")}
+        self.assertEqual(set(checked), set(COLLECTIONS))
+        for collection in checked.values():
+            self.assertEqual(collection["validate"], {"service": "wandering-api", "endpoint": "/api/data/validate"})
+            self.assertEqual(collection["source"]["collectionPath"], COLLECTIONS[collection["source"]["path"].removeprefix("content/game/")])
 
 
 class StudioManifestTests(unittest.TestCase):

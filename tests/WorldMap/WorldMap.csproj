@@ -44,6 +44,7 @@
     <None Include="../../content/game/textures/trees/fern-leaves.png" Link="Content/textures/trees/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
+    <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
     <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/WeatherKinds.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/WeatherFront.cs" LinkBase="Product" />

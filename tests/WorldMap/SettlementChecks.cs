@@ -208,6 +208,9 @@ internal static class SettlementChecks
         Settlement[] capitals = [.. places.Where(p => p.Capital)];
         Check.That(capitals.Length == 1 && capitals[0] == start && start.Kind == SettlementKind.Port,
             $"seed {seed}: one capital, the start port ({string.Join(", ", capitals.Select(p => p.Name))})");
+        Check.Equal(SettlementNames.Shared.Capital, start.Name, $"seed {seed}: the capital takes its settled name (#11519)");
+        string[] twice = [.. places.GroupBy(p => p.Name).Where(g => g.Count() > 1).Select(g => g.Key)];
+        Check.That(twice.Length == 0, $"seed {seed}: every place's name, its key, is its own ({string.Join(", ", twice)} twice)");
 
         Settlement[] towns = [.. places.Where(p => p.Kind == SettlementKind.Town)];
         int Farmsteads(Settlement place) => places.Count(p => p.Kind == SettlementKind.Farmstead && p.Parent == place.Name);

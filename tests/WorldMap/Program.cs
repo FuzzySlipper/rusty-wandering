@@ -177,6 +177,7 @@ Check.Section("continent design frontier", FrontierChecks.DesignsKeepTheirWayOpe
 Check.Section("rock model and influence rules", InfluenceChecks.Rules);
 Check.Section("the great river's course (#11426)", GreatRiverChecks.Rules);
 Check.Section("the great river's trunk on the golden seed (#11426)", GreatRiverChecks.Golden);
+Check.Section("settlement names (#11519)", SettlementNameChecks.Run);
 Check.Section("the settled land on the golden seed (#11425)", () => SettlementChecks.Continent(GreatRiverChecks.GoldenMap));
 Check.Section("the trails on the golden seed (#11454)", () => TrailChecks.Continent(GreatRiverChecks.GoldenMap));
 Check.Section("every village, hamlet, farmstead, trading post and further port on the golden seed stands from a sound plan (#11452, #11453)", () => NetworkChecks.Walked(GreatRiverChecks.GoldenMap));
