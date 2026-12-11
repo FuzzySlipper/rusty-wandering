@@ -37,6 +37,9 @@ catalog, provenance and reviews; this folder holds the project's own pages, as S
   `pages/CulturePage.tsx`), which reads `/api/culture/preview` from `data.py`: DataCheck's `culture` mode places the
   golden seed's settlements in their valleys from the export's `drainage.json` and draws their traditions by the
   product's own rules, so the map shows what the game would. The building spread per settlement is the preview's estimate.
+  A tradition links its made pieces with Studio's asset fields (`assetRef`: emblemArt and muralArt images, altarArt,
+  displayArt and waysideArt meshes), which show an image's thumbnail and open any asset's preview; `data.py` holds each
+  link to a catalog asset of its kind, and a draft leaves them out.
 - `inspect_asset.py` answers the inspector (`/api/inspect?path=`): the game data that names a file (wildlife kind,
   species, flora species, kit piece, block) and the provenance entries that name it.
 - `cache.py` caches parsed files by mtime and size.

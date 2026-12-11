@@ -10,12 +10,31 @@ internal enum CultureScope { LeeWide, Regional }
 internal enum CultureBuilding { Home, Shop, Institutional }
 
 /// <summary>
-/// One tradition (#11565): its names, its look (the art fields describe pieces until they are made) and how it is placed.
+/// The made pieces a tradition is linked to (#11565), each an asset id as Asset Studio's catalog names it (a runtime file's
+/// path under its category, without its extension: <c>models/places/cairn</c>), or empty while only its description exists:
+/// the emblem and mural are images, the house altar, shop display and wayside marker meshes. The authoring check
+/// (authoring/tools/cms/data.py) holds each to an asset of its kind.
+/// </summary>
+internal sealed record CultureArt(string Emblem, string Mural, string Altar, string Display, string Wayside)
+{
+    internal static readonly CultureArt None = new("", "", "", "", "");
+
+    /// <summary>The catalog fields and what each must link: an image or a mesh.</summary>
+    internal static readonly (string Field, bool Image)[] Fields =
+        [("emblemArt", true), ("muralArt", true), ("altarArt", false), ("displayArt", false), ("waysideArt", false)];
+}
+
+/// <summary>
+/// One tradition (#11565): its names, its look (the art fields describe pieces until they are made, and <see cref="Art"/> links
+/// the made ones) and how it is placed.
 /// </summary>
 internal sealed record CultureTradition(
     string Id, string Name, CultureScope Scope, string Kind, string Shading, string Status, string Summary, string[] Names,
     string Emblem, string[] Colours, string[] Motifs, string Altar, string Display, string Wayside, string Mural, string[] Slogans,
-    double UrbanWeight, double RuralWeight, double Grouping, bool Austere);
+    double UrbanWeight, double RuralWeight, double Grouping, bool Austere)
+{
+    internal CultureArt Art { get; init; } = CultureArt.None;
+}
 
 /// <summary>
 /// The culture catalog (#11565, <c>content/game/culture/catalog.json</c>) and the rules that place it, as den-wiki
@@ -61,6 +80,7 @@ internal sealed class TownCulture
         HamletLeeWide = 0.15, FarmsteadLeeWide = 0.15;
 
     private const string IdCharacters = "abcdefghijklmnopqrstuvwxyz0123456789-";
+    private const string AssetIdCharacters = "abcdefghijklmnopqrstuvwxyz0123456789-_./";
     private const ulong FnvOffsetBasis = 14695981039346656037UL, FnvPrime = 1099511628211UL;
 
     private TownCulture(IReadOnlyList<CultureTradition> all)
@@ -225,6 +245,17 @@ internal sealed class TownCulture
                 return allowed.Contains(text) ? text : throw new InvalidDataException($"{id}'s {field} is '{text}': one of {string.Join(", ", allowed)}.");
             }
 
+            // A linked piece is an asset id: lower-case path segments under a catalog category, never climbing out of it.
+            string Asset(string field)
+            {
+                string asset = Optional(field).Trim();
+                if (asset.Length == 0) return "";
+                if (asset.Any(c => !AssetIdCharacters.Contains(c)) || !asset.Contains('/') || asset.StartsWith('/') || asset.EndsWith('/')
+                    || asset.Split('/').Any(segment => segment is "" or "." or ".."))
+                    throw new InvalidDataException($"{id}'s {field} is '{asset}': an asset id as Asset Studio names it (models/places/cairn).");
+                return asset;
+            }
+
             CultureScope scope = OneOf("scope", ["lee-wide", "regional"]) == "lee-wide" ? CultureScope.LeeWide : CultureScope.Regional;
             bool austere = value.TryGetProperty("austere", out JsonElement a) && a.ValueKind == JsonValueKind.True;
             if (austere && scope == CultureScope.Regional) throw new InvalidDataException($"{id} is regional: only a Lee-wide tradition is austere.");
@@ -232,7 +263,10 @@ internal sealed class TownCulture
                 Optional("shading") is { Length: > 0 } ? OneOf("shading", Shadings) : "mixed", OneOf("status", Statuses), Text("summary"),
                 Texts("names", false), Optional("emblem"), Texts("colours", false), Texts("motifs", false), Optional("altar"), Optional("display"),
                 Optional("wayside"), Optional("mural"), Texts("slogans", true), Number("urbanWeight", double.MaxValue),
-                Number("ruralWeight", double.MaxValue), Number("grouping", 1), austere));
+                Number("ruralWeight", double.MaxValue), Number("grouping", 1), austere)
+            {
+                Art = new CultureArt(Asset("emblemArt"), Asset("muralArt"), Asset("altarArt"), Asset("displayArt"), Asset("waysideArt")),
+            });
         }
 
         TownCulture culture = new(read);

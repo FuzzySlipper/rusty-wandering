@@ -506,6 +506,18 @@ class DataCheckTests(unittest.TestCase):
         result = self.check.validate({"path": path, "content": json.dumps(catalog)})
         self.assertIn("No Lee-wide tradition is austere", result["errors"][0]["message"])
 
+    def test_a_traditions_linked_art_names_a_catalog_asset_of_its_kind(self):
+        path = "content/game/culture/catalog.json"
+        catalog = json.loads(self.file(path))
+        cairns = catalog["traditions"]["cairn-counters"]
+        cairns |= {"waysideArt": "models/places/cairn", "emblemArt": "textures/places/cairn", "muralArt": ""}
+        self.assertEqual(self.check.validate({"path": path, "content": json.dumps(catalog)})["errors"], [])
+        cairns["altarArt"] = "towns/kit/no-such-altar"
+        cairns["muralArt"] = "models/places/cairn"
+        messages = [e["message"] for e in self.check.validate({"path": path, "content": json.dumps(catalog)})["errors"]]
+        self.assertEqual(messages, ["cairn-counters's muralArt 'models/places/cairn' is not an image.",
+                                    "cairn-counters's altarArt 'towns/kit/no-such-altar' names no asset in Studio's catalog."])
+
     def test_the_culture_preview_places_each_settlement_in_its_valley(self):
         with tempfile.TemporaryDirectory() as temp:
             golden = Path(temp)

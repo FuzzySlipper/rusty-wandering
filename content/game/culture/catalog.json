@@ -1,5 +1,5 @@
 {
- "about": "Wandering Years' culture traditions (#11565), as den-wiki wandering-years/religion-and-customs settles them: religion and folkways as background texture, for the house altars, murals, slogans, shop displays and wayside markers a town's buildings show. lee-wide traditions span the Leeward March and dominate ports and river towns; regional ones are given to valleys, two to a valley, and dominate the villages and hamlets there. A tradition's art fields describe the pieces until they are made. urbanWeight and ruralWeight weigh a lee-wide tradition in towns and in the country (and a regional one's share of the valleys); grouping is how strongly a town block keeps one tradition; austere ones are what institutional buildings (a signal house, a Reckoning House office) show. Placement: CraftSurvive.Game.Modules.Towns.TownCulture.",
+ "about": "Wandering Years' culture traditions (#11565), as den-wiki wandering-years/religion-and-customs settles them: religion and folkways as background texture, for the house altars, murals, slogans, shop displays and wayside markers a town's buildings show. lee-wide traditions span the Leeward March and dominate ports and river towns; regional ones are given to valleys, two to a valley, and dominate the villages and hamlets there. A tradition's art fields describe the pieces until they are made; emblemArt and muralArt (images) and altarArt, displayArt and waysideArt (meshes) link the made ones by their Asset Studio asset id, and stay out of a draft. urbanWeight and ruralWeight weigh a lee-wide tradition in towns and in the country (and a regional one's share of the valleys); grouping is how strongly a town block keeps one tradition; austere ones are what institutional buildings (a signal house, a Reckoning House office) show. Placement: CraftSurvive.Game.Modules.Towns.TownCulture.",
  "wiki": [
   "wandering-years/religion-and-customs",
   "wandering-years/naming-and-culture"
@@ -226,7 +226,8 @@
    "urbanWeight": 1,
    "ruralWeight": 1,
    "grouping": 0.5,
-   "austere": false
+   "austere": false,
+   "waysideArt": "towns/kit/landing-bell"
   },
   "old-mother-keld": {
    "name": "Old Mother Keld",
@@ -360,7 +361,9 @@
    "urbanWeight": 1,
    "ruralWeight": 1,
    "grouping": 0.5,
-   "austere": false
+   "austere": false,
+   "emblemArt": "textures/places/cairn",
+   "waysideArt": "models/places/cairn"
   },
   "foul-lamps": {
    "name": "The Foul Lamps",

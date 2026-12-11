@@ -1541,6 +1541,20 @@ Check.Section("culture: the catalog reads, and towns draw Lee-wide, valleys thei
     edited = Catalog();
     edited["traditions"]!["Foul Lamps"] = edited["traditions"]!["foul-lamps"]!.DeepClone();
     Check.That(Refused(edited.ToJsonString(), "is no tradition id"), "an id is a slug");
+
+    // Linked art (#11565 review): optional asset ids beside the descriptions; a draft with none still reads.
+    Check.That(culture.All.Any(t => t.Art == CultureArt.None), "a draft with no art linked reads");
+    edited = Catalog();
+    edited["traditions"]!["cairn-counters"]!["waysideArt"] = "models/places/cairn";
+    edited["traditions"]!["cairn-counters"]!["emblemArt"] = "";
+    CultureTradition linked = TownCulture.Read(edited.ToJsonString()).All.Single(t => t.Id == "cairn-counters");
+    Check.That(linked.Art.Wayside == "models/places/cairn" && linked.Art.Emblem.Length == 0, "a linked wayside marker reads, and an emptied link is no link");
+    foreach (string bad in (string[])["../models/cairn", "/models/places/cairn", "cairn", "Models/Places/Cairn"])
+    {
+        edited = Catalog();
+        edited["traditions"]!["cairn-counters"]!["altarArt"] = bad;
+        Check.That(Refused(edited.ToJsonString(), $"altarArt is '{bad}'"), $"a linked piece is an asset id, not '{bad}'");
+    }
 });
 
 return Check.Finish("towns");

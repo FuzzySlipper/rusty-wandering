@@ -7,6 +7,10 @@ design they name.
 Studio sends the whole file as it would save it, or, for a dry run, the one record: a record is put in the file as it stands
 first, under the file's collection and the record's id.
 
+A culture tradition's linked art (#11565: emblemArt, muralArt, altarArt, displayArt, waysideArt) is an Asset Studio asset
+id; past the product's reader, the check holds each to an asset of the project's catalog (asset-studio.json `catalog`) of its
+kind, an image or a mesh, so Studio's asset field shows its preview.
+
 It also serves the culture preview (#11565, `/api/culture/preview`): the golden seed's settlements in their valleys with the
 traditions the product's rules draw for them, from DataCheck's `culture` mode over the catalog and the golden-seed export.
 """
@@ -25,6 +29,11 @@ CHECK_TIMEOUT_S = 60
 CONTENT = "content/game/"
 GLOBE_DESIGN = "authoring/tools/WorldSketch/designs/wandering-globe.json"
 CULTURE_CATALOG = "content/game/culture/catalog.json"
+# A tradition's linked art: each field, and whether it links an image (else a mesh).
+CULTURE_ART = {"emblemArt": True, "muralArt": True, "altarArt": False, "displayArt": False, "waysideArt": False}
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+MESH_SUFFIXES = (".glb", ".gltf", ".prop-mesh.json")
+MANIFEST = "asset-studio.json"
 # What the culture preview reads from the golden-seed export.
 CULTURE_EXPORT = ("places.json", "drainage.json", "manifest.json")
 
@@ -111,8 +120,42 @@ class DataCheck:
         if process.returncode:
             raise ConflictError(f"{checker.what} failed: {(process.stderr or process.stdout).strip()[-300:]}")
         problems = json.loads(process.stdout)["problems"]
+        if not problems and relative == CULTURE_CATALOG:
+            problems = self.art_problems(json.loads(text))
         return {"ok": not problems, "errors": [{"path": "", "message": problem} for problem in problems], "warnings": []}
 
+
+    def _asset_files(self, asset):
+        """The runtime files an asset id names: under each catalog category of its first segment, the rest of its path."""
+        manifest = json.loads((self.library.repo / MANIFEST).read_text(encoding="utf-8"))
+        category, _, rest = asset.partition("/")
+        found = []
+        for entry in manifest.get("catalog", {}).get("categories", []):
+            if entry.get("id") != category or not entry.get("runtime"):
+                continue
+            base = self.library.repo / entry["runtime"]
+            stem = base / rest
+            if stem.is_dir():
+                found.extend(path for path in stem.rglob("*") if path.is_file())
+            elif stem.parent.is_dir():
+                found.extend(path for path in stem.parent.iterdir() if path.is_file() and path.name.split(".", 1)[0] == stem.name)
+        return found
+
+    def art_problems(self, catalog):
+        """Each tradition's linked art that names no catalog asset, or one of the wrong kind."""
+        problems = []
+        for tradition_id, tradition in (catalog.get("traditions") or {}).items():
+            for field, image in CULTURE_ART.items():
+                asset = str(tradition.get(field) or "").strip()
+                if not asset:
+                    continue
+                files = [path.name.lower() for path in self._asset_files(asset)]
+                kind, suffixes = ("an image", IMAGE_SUFFIXES) if image else ("a mesh", MESH_SUFFIXES)
+                if not files:
+                    problems.append(f"{tradition_id}'s {field} '{asset}' names no asset in Studio's catalog.")
+                elif not any(name.endswith(suffixes) for name in files):
+                    problems.append(f"{tradition_id}'s {field} '{asset}' is not {kind}.")
+        return problems
 
     def culture_preview(self):
         """The culture preview, run again only when the catalog, the export or the check has changed since the last."""
