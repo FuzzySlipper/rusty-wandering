@@ -99,12 +99,14 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     /// <summary>
     /// A settlement's town, none where no plan is laid for it (the mountain hold). <paramref name="depthAt"/> gives the water's depth
     /// over the walked ground at a world point (m, none or negative on land); without it piers stand where their block puts them.
+    /// <paramref name="swaps"/> are its development (#11407), laid over the plan the rules laid (<see cref="TownDevelopment.Developed"/>).
     /// </summary>
     internal static TownSite? For(Settlement settlement, TownContent content, Func<double, double, double> groundAt,
-        Func<double, double, double>? depthAt = null)
+        Func<double, double, double>? depthAt = null, IReadOnlyList<TownSwap>? swaps = null)
     {
-        if (TownPlanner.For(settlement, content) is not TownPlan plan) return null;
+        if (TownPlanner.For(settlement, content) is not TownPlan laid) return null;
         ulong identity = Hash(settlement.Key);
+        TownPlan plan = TownDevelopment.Developed(laid, swaps ?? [], content, TownPlanner.Hash(settlement.Key));
         string[] palettes = [.. content.Palettes.Keys.Order(StringComparer.Ordinal)];
         TownGround ground = settlement.Ground;
         TownFrame frame = new(ground.X, ground.Height, ground.Z, ground.FacingX, ground.FacingZ);

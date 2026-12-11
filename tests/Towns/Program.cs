@@ -34,6 +34,11 @@ static Settlement Seated(string name, SettlementKind kind, double x, double z, d
     };
 }
 static double Flat(double x, double z) => PadHeight;
+static bool Throws(Action action)
+{
+    try { action(); return false; }
+    catch (InvalidOperationException) { return true; }
+}
 TownSite[] sites = [.. new[] { Seated("Brackwater", SettlementKind.Port, 120, -40, 0), Seated("Two Waters", SettlementKind.Town, 30_000, 8_000, 2.2) }
     .Select(settlement => TownSite.For(settlement, towns, Flat)!)];
 
@@ -59,8 +64,8 @@ Check.Section("town content is complete and every reference resolves", () =>
     foreach ((string palette, IReadOnlyDictionary<string, Color> tints) in towns.Palettes)
         foreach (string material in tints.Keys)
             Check.That(towns.Kit.Values.Any(piece => piece.Materials.Contains(material)), $"palette {palette} tints a material the kit uses ({material})");
-    Check.That(towns.Kit.Values.Where(piece => piece.Kind == "building").All(piece => piece.Entrance is not null && piece.Keeper is not null),
-        "every building has an entrance and a place for its keeper");
+    Check.That(towns.Kit.Values.Where(piece => piece.Kind == "building" && !piece.Lot).All(piece => piece.Entrance is not null && piece.Keeper is not null),
+        "every building has an entrance and a place for its keeper; a building lot has neither (#11407)");
     Check.That(towns.Kit.Values.Where(piece => piece.Kind == "building" && piece.Key.StartsWith("inn-", StringComparison.Ordinal)).All(piece => piece.Sign is not null && piece.Space is not null),
         "every inn hangs a sign and has a room");
     Check.That(towns.Kit.Values.Where(piece => piece.Counter).All(piece => piece.Entrance is not null && piece.Keeper is not null && piece.Space is not null),
@@ -450,6 +455,131 @@ Check.Section("a hamlet, a farmstead and a trading post get plans of their own b
             }
 });
 
+Check.Section("a town grows by swapping a block for one with the same building slots, and a revisit finds it as it was swapped (#11407)", () =>
+{
+    // Slot signatures: a swap block keeps its block's sides, ground and slots in every turn and flip; a slot's service, place or the
+    // ground under a block parts them.
+    TownBlock[] swapping = [.. towns.Blocks.Values.Where(block => block.SwapOf is not null)];
+    Check.That(swapping.Length >= 3, $"the library has blocks to swap in ({swapping.Length})");
+    foreach (TownBlock block in swapping)
+    {
+        TownBlock of = towns.Blocks[block.SwapOf!];
+        Check.Equal(of.SlotSignature, block.SlotSignature, $"{block.Key} keeps the slots, sides and ground of {of.Key}");
+        Check.That(block.Buildings.Any(building => building.Type == "lot") && block.Buildings.Zip(of.Buildings).Any(pair => pair.First.Type != pair.Second.Type),
+            $"{block.Key} has a building lot where {of.Key} has a building");
+        foreach (int turn in new[] { 0, 90, 180, 270 })
+            foreach (bool flip in new[] { false, true })
+            {
+                string variant = TownBlock.Variant(block.Key, turn, flip), from = TownBlock.Variant(of.Key, turn, flip);
+                if (!towns.Variants.ContainsKey(variant)) continue;
+                Check.That(towns.SwapGroups.TryGetValue(from, out string[]? group) && group.Contains(variant), $"{from} swaps with {variant}");
+                Check.That(towns.SwapGroups[variant].Contains(from), $"{variant} swaps back with {from}");
+            }
+    }
+
+    foreach ((string variant, string[] group) in towns.SwapGroups)
+        foreach (string other in group)
+            Check.Equal(towns.Variants[variant].SlotSignature, towns.Variants[other].SlotSignature, $"{variant} and {other} share a signature");
+    TownBlock houses = towns.Blocks["houses"];
+    Check.That(houses.Turned(90, false).SlotSignature != houses.SlotSignature, "a turned block is a signature of its own: its sides and slots moved");
+    Check.That((houses with { Buildings = [houses.Buildings[0] with { Service = TownPlanner.Inn }, .. houses.Buildings[1..]] }).SlotSignature != houses.SlotSignature,
+        "a slot that keeps a service is no swap for one that keeps none");
+    Check.That((houses with { Buildings = [houses.Buildings[0] with { At = houses.Buildings[0].At + Vector2.UnitX }, .. houses.Buildings[1..]] }).SlotSignature != houses.SlotSignature,
+        "a slot moved a metre is no swap");
+    BlockTile[,] ground = (BlockTile[,])houses.Ground.Clone();
+    ground[0, 0] = BlockTile.Yard;
+    Check.That((houses with { Ground = ground }).SlotSignature != houses.SlotSignature, "a block with other ground tiles is no swap: the walked ground stays as laid");
+
+    // The rules never lay a swap block: a town is laid as it was before any swap.
+    Settlement[] places =
+    [
+        .. sites.Select(site => site.Settlement),
+        .. new[] { "Hawkridge", "Sedgewick", "Kettlewell", "Holloway", "Thornbury", "Ashby" }.SelectMany(name => new[]
+        {
+            Seated(name, SettlementKind.Town, 2_000, 300, 1.1),
+            new Settlement(name, SettlementKind.Village, 0, 0, 0, SettlementReason.StreamMeeting, 1) { Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(2, 2, 10), Inland = true } },
+            new Settlement(name, SettlementKind.Hamlet, 0, 0, 0, SettlementReason.StreamMeeting, 1) { Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(2, 1, 10), Inland = true } },
+            new Settlement(name, SettlementKind.Farmstead, 0, 0, 0, SettlementReason.StreamMeeting, 1) { Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(1, 1, 10), Inland = true } },
+        }),
+    ];
+    int swappable = 0;
+    HashSet<SettlementKind> grown = [];
+    foreach (Settlement place in places)
+    {
+        if (TownPlanner.For(place, towns) is not TownPlan laid) continue;
+        Check.That(laid.All().All(cell => towns.Variants[cell.Cell.Variant].SwapOf is null) && laid.Swaps.Count == 0, $"{place.Key}: the rules lay no swap block");
+        ulong identity = TownPlanner.Hash(place.Key);
+        foreach ((int column, int row, PlanCell cell) in laid.All())
+            foreach (string choice in TownDevelopment.Choices(laid, towns, column, row))
+            {
+                swappable++;
+                string at = $"{place.Key} cell {column},{row}: {cell.Variant} to {choice}";
+                TownSwap swap = new(column, row, choice, 12);
+                Check.That(TownDevelopment.Refused(laid, towns, swap) is null, $"{at} is a swap");
+                TownPlan grownPlan = TownDevelopment.Developed(laid, [swap], towns, identity);
+                Check.Equal(choice, grownPlan.At(column, row).Variant, $"{at}: the cell is laid with the swap");
+                Check.That(grownPlan.Swaps.Count == 1 && grownPlan.Swaps[0] == swap, $"{at}: the plan keeps the swap and its day");
+                IReadOnlyList<string> problems = [.. TownPlanner.Problems(grownPlan, towns), .. TownPlanner.RoleProblems(grownPlan, towns)];
+                Check.That(problems.Count == 0, problems.Count == 0 ? $"{at} keeps the town sound" : string.Join("; ", problems));
+                Check.That(TownPlanner.SurfacesOf(grownPlan, towns).SequenceEqual(TownPlanner.SurfacesOf(laid, towns)), $"{at}: the ground tiles the terrain lays are the same");
+                Check.That(laid.All().Where(other => (other.Column, other.Row) != (column, row)).All(other =>
+                    towns.Variants[other.Cell.Variant].Buildings.All(building => grownPlan.Fills[(other.Column, other.Row, building.Slot)] == laid.Fills[(other.Column, other.Row, building.Slot)])),
+                    $"{at}: every other cell's buildings stand as they were");
+                TownBlock from = towns.Variants[cell.Variant], to = towns.Variants[choice];
+                foreach (BlockBuilding building in to.Buildings)
+                {
+                    string fill = grownPlan.Fills[(column, row, building.Slot)];
+                    Check.That(building.Fill.Contains(fill), $"{at}: slot {building.Slot} is filled from its own list ({fill})");
+                    if (from.Buildings.First(other => other.Slot == building.Slot) is { } was && was.Type == building.Type)
+                        Check.Equal(laid.Fills[(column, row, building.Slot)], fill, $"{at}: slot {building.Slot} keeps its {was.Type}");
+                }
+
+                // A revisit, a restored save or another session lay the same town from the same key and swaps.
+                TownContent again = TownContent.Read(content);
+                Settlement revisited = place with { };
+                TownPlan revisit = TownDevelopment.Developed(TownPlanner.For(revisited, again)!, [swap], again, identity);
+                Check.Equal(grownPlan.Describe, revisit.Describe, $"{at}: a revisit finds the same blocks");
+                Check.That(grownPlan.Fills.OrderBy(fill => fill.Key).SequenceEqual(revisit.Fills.OrderBy(fill => fill.Key)), $"{at}: a revisit finds the same buildings");
+                // Swapped back, the town is the one the rules laid.
+                TownPlan back = TownDevelopment.Developed(laid, [swap, new TownSwap(column, row, cell.Variant, 20)], towns, identity);
+                Check.That(back.Describe == laid.Describe && back.Fills.OrderBy(fill => fill.Key).SequenceEqual(laid.Fills.OrderBy(fill => fill.Key)) && back.Swaps.Count == 0,
+                    $"{at}: swapped back, the town is as the rules laid it");
+                grown.Add(place.Kind);
+            }
+
+        // A block from another group, or a cell off the grid, is refused, and laying it leaves the plan as it was.
+        TownSwap stray = new(0, 0, "market-square", 3), off = new(laid.Columns, 0, laid.At(0, 0).Variant, 3);
+        if (!TownDevelopment.Choices(laid, towns, 0, 0).Contains(stray.Variant))
+            Check.That(TownDevelopment.Refused(laid, towns, stray) is not null && TownDevelopment.Developed(laid, [stray], towns, identity) == laid,
+                $"{place.Key}: market-square does not swap into {laid.At(0, 0).Variant}");
+        Check.That(TownDevelopment.Refused(laid, towns, off) is not null, $"{place.Key}: a cell off the grid is refused");
+    }
+
+    Check.That(swappable >= 10, $"towns of several kinds have cells to swap ({swappable})");
+    Check.That(grown.Contains(SettlementKind.Town) && grown.Contains(SettlementKind.Village) && (grown.Contains(SettlementKind.Hamlet) || grown.Contains(SettlementKind.Farmstead)),
+        $"a town, a village and a farm each grow a lot ({string.Join(", ", grown)})");
+
+    // A swapped town stands its lot where its house stood, on the same frame, and a site laid without swaps is the town as laid.
+    (TownSite town, int c, int r, string lot) = places.Where(place => place.Kind == SettlementKind.Town).Select(place => TownSite.For(place, towns, Flat)).OfType<TownSite>()
+        .SelectMany(site => site.Plan.All().SelectMany(cell => TownDevelopment.Choices(site.Plan, towns, cell.Column, cell.Row)
+            .Where(choice => towns.Variants[choice].Buildings.Any(building => building.Type == TownBlock.LotType))
+            .Select(choice => (site, cell.Column, cell.Row, choice))))
+        .First();
+    TownSite swapped = TownSite.For(town.Settlement, towns, Flat, null, [new TownSwap(c, r, lot, 5)])!;
+    Check.That(swapped.Frame == town.Frame && swapped.Palette == town.Palette, $"{town.Key}: the swapped town stands on its frame in its palette");
+    Check.That(swapped.Pieces.Count(piece => piece.Piece == "building-lot") == 1 + town.Pieces.Count(piece => piece.Piece == "building-lot"), $"{town.Key}: the lot stands in the swapped cell");
+    Check.That(TownSite.For(town.Settlement, towns, Flat, null, [])!.Pieces.SequenceEqual(town.Pieces), $"{town.Key}: no swaps lay the town as it was");
+
+    // The development saves and restores as it was made.
+    SaveIdentity identityOfWorld = new(1, 77);
+    TownDevelopmentCodec codec = new(identityOfWorld);
+    StoredSwap[] saved = [new(TownPlanner.Hash("town:A"), 0, 1, TownPlanner.Hash("houses-lot"), 90, true, 40), new(TownPlanner.Hash("town:A"), 1, 0, TownPlanner.Hash("houses"), 0, false, 41)];
+    saved = [.. saved.OrderBy(swap => (swap.Town, swap.Column, swap.Row))];
+    Check.That(codec.Decode(codec.Encode(saved)).SequenceEqual(saved), "the development round-trips through its save");
+    Check.That(Throws(() => codec.Encode([saved[0], saved[0]])), "a cell swapped twice is no save");
+    Check.That(Throws(() => codec.Encode([saved[0] with { Turn = 45 }])), "a block turned other than by quarters is no save");
+});
+
 Check.Section("the town's buildings are built from parameters, each for the settlement types its palette set suits (#11468)", () =>
 {
     KitPiece[] generated = [.. towns.Kit.Values.Where(piece => piece.Kind == "building")];
@@ -525,7 +655,7 @@ Check.Section("a design is built in several variants within a set, and a town dr
 
 Check.Section("a town draws its buildings by its wealth, and each building's upkeep by its fortune (#11486)", () =>
 {
-    KitPiece[] generated = [.. towns.Kit.Values.Where(piece => piece.Kind == "building" && piece.Settlements is not null)];
+    KitPiece[] generated = [.. towns.Kit.Values.Where(piece => piece.Kind == "building" && piece.Settlements is not null && !piece.Lot)];
     foreach (KitPiece piece in generated)
     {
         Check.That(piece.Wealths is { Length: > 0 }, $"{piece.Key} names the wealth its set is built for");

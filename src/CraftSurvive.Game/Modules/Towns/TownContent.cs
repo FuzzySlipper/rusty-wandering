@@ -31,6 +31,12 @@ internal sealed record KitPiece(string Key, string Kind, string Mesh, string[] M
     SettlementKind[]? Settlements = null, Wealth[]? Wealths = null, IReadOnlyDictionary<Upkeep, KitWear>? Wear = null,
     KitWheel? Wheel = null)
 {
+    /// <summary>
+    /// Whether it is a building lot (#11407): a plot staked out where a building is still to be raised, filling a lot slot
+    /// (<see cref="TownBlock.LotType"/>) in a block that swaps with the block whose building stands there. No door, keeper or wear.
+    /// </summary>
+    internal bool Lot { get; init; }
+
     /// <summary>The places in its room an interior leaves empty.</summary>
     internal KitBox[] Clear => ClearBoxes ?? [];
 
@@ -109,6 +115,12 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
     /// <summary>The interior blocks by key (#11406): what fills a building's room for its trade.</summary>
     internal IReadOnlyDictionary<string, TownInterior> Interiors { get; init; } = new Dictionary<string, TownInterior>();
 
+    /// <summary>
+    /// Each variant's swap group (#11407), by variant key: the other variants with its <see cref="TownBlock.SlotSignature"/>, in
+    /// key order, any of which may replace it in a town (<see cref="TownDevelopment"/>). A variant that swaps with none is absent.
+    /// </summary>
+    internal IReadOnlyDictionary<string, string[]> SwapGroups { get; init; } = new Dictionary<string, string[]>();
+
     /// <summary>The hand-laid town plans (#11403), the start port's among them.</summary>
     internal IReadOnlyList<HandLaidPlan> HandLaid { get; init; } = [];
 
@@ -149,6 +161,7 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             Variants = TownPlanner.VariantsOf(blocks, kit, definitions.Keys, interiors),
             HandLaid = HandLaidPlan.ReadAll(content),
         };
+        read = read with { SwapGroups = TownDevelopment.GroupsOf(read.Variants) };
         read.Check();
         return read;
     }
@@ -162,6 +175,9 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             foreach (BlockBuilding building in block.Buildings)
                 if (building.Service is string service && !Services.ContainsKey(service))
                     throw new InvalidDataException($"Town block '{block.Key}' offers unknown service '{service}'.");
+            // A block authored to swap in (#11407) keeps the slots, sides and ground of the block it swaps with.
+            if (block.SwapOf is string of && (!Blocks.TryGetValue(of, out TownBlock? swapped) || swapped.SlotSignature != block.SlotSignature))
+                throw new InvalidDataException($"Town block '{block.Key}' swaps with '{of}', which is not a block with its sides, ground and building slots.");
         }
 
         foreach (TownInterior interior in Interiors.Values)
@@ -206,6 +222,7 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             }
 
             if (piece.TryGetProperty("keeper", out JsonElement keeper)) read = read with { Keeper = Vector(keeper) };
+            if (piece.TryGetProperty("lot", out JsonElement lot) && lot.GetBoolean()) read = read with { Lot = true };
             if (piece.TryGetProperty("counter", out JsonElement counter) && counter.GetBoolean()) read = read with { Counter = true };
             if (piece.TryGetProperty("space", out JsonElement space)) read = read with { Space = Box(space) };
             if (piece.TryGetProperty("settlements", out JsonElement settlements))

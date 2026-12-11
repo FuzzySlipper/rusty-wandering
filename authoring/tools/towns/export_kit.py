@@ -44,7 +44,7 @@ from landmarks import beacon, landing_bell
 from fittings import FITTINGS
 import generate
 from scenery import ferry_shelter, garden_patch, harbour_crane, market_canopy, pier, quay_wall, terrace_steps, terrace_wall, wattle_fence
-from farm import dry_stone_wall, field_gate, hayrick, palisade, scarecrow
+from farm import building_lot, dry_stone_wall, field_gate, hayrick, palisade, scarecrow
 
 # Shared material images are downscaled once; the fixed town camera never sees
 # a texel of the 1254 px sources at its working distances.
@@ -80,6 +80,12 @@ DRESSING = {
     # A trading post's stockade (#11453), laid as runs along its block's edges.
     "palisade": lambda: palisade((0, 0, 0)),
 }
+# Buildings not generated from designs: a building lot (#11407), which fills a building slot where nothing is raised yet.
+LOTS = {
+    "building-lot": lambda: building_lot((0, 0, 0)),
+}
+# The settlement types a lot is laid in: every type whose blocks have a lot to swap in.
+LOT_SETTLEMENTS = ["Port", "Town", "Village", "Hamlet", "Farmstead"]
 
 
 def reset(config, extra=None):
@@ -301,6 +307,8 @@ def main():
     }
     pieces |= {key: simple_piece(args.output, textures, config, key, build, "landmark") for key, build in LANDMARKS.items() if wanted(key)}
     pieces |= {key: simple_piece(args.output, textures, config, key, build, "dressing") for key, build in DRESSING.items() if wanted(key)}
+    pieces |= {key: simple_piece(args.output, textures, config, key, build, "building") | {"lot": True, "settlements": LOT_SETTLEMENTS}
+               for key, build in LOTS.items() if wanted(key)}
     pieces |= {key: simple_piece(args.output, textures, config, key, build, "fitting") for key, build in FITTINGS.items() if wanted(key)}
     if only is not None:
         unknown = only - pieces.keys()

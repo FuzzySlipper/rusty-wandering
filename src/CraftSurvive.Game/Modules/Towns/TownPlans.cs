@@ -124,6 +124,9 @@ internal sealed record TownPlan(string Source, int Columns, int Rows, PlanCell[]
     internal IReadOnlyDictionary<(int Column, int Row, string Slot), string> Interiors { get; init; } =
         new Dictionary<(int Column, int Row, string Slot), string>();
 
+    /// <summary>The swaps its town's development has laid over it (#11407, <see cref="TownDevelopment.Developed"/>); none as the rules laid it.</summary>
+    internal IReadOnlyList<TownSwap> Swaps { get; init; } = [];
+
     /// <summary>The settlement's wealth (#11486): what its edges are built with, its centre a step above.</summary>
     internal Wealth Wealth { get; init; } = Wealth.Comfortable;
 
@@ -545,7 +548,8 @@ internal static class TownPlanner
             ? village && cells >= VillageMarketFromCells && Draw(identity, "village-market") % VillageMarketOneIn == 0
             : land >= MarketFromCells;
         bool wantYard = village && cells >= VillageYardFromCells;
-        TownBlock[] library = [.. content.Variants.Values.Where(block => block.Suits(shape.Kind))];
+        // A block authored only to swap in (#11407) is never laid by the rules: a town is laid as it was before any swap.
+        TownBlock[] library = [.. content.Variants.Values.Where(block => block.Suits(shape.Kind) && block.SwapOf is null)];
         TownBlock?[] chosen = new TownBlock?[columns * rows];
         int tried = 0;
         TownPlan? found = null;

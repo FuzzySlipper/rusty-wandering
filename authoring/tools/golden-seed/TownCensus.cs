@@ -77,6 +77,28 @@ internal static class TownCensus
 
             double largest = grid.LargestStep;
 
+            // Each cell's swaps (#11407): for every block it may swap to, the town's pieces that swap takes away (by their index in
+            // its pieces) and the ones it stands, so the CMS shows the town before and after without laying it again.
+            Dictionary<(int, int), JsonArray> swaps = [];
+            string Identity(StoodPiece piece) => string.Create(CultureInfo.InvariantCulture,
+                $"{piece.Kit.Key}@{piece.Origin.X:F2},{piece.Origin.Y:F2},{piece.Origin.Z:F2}/{piece.Turn.Y:F3},{piece.Turn.W:F3}");
+            Dictionary<string, int> stoodAt = [];
+            for (int stood = 0; stood < pieces.Count; stood++) stoodAt.TryAdd(Identity(pieces[stood]), stood);
+            foreach ((int column, int row, PlanCell _) in plan.All())
+                foreach (string choice in TownDevelopment.Choices(plan, content, column, row))
+                {
+                    TownSite grown = TownSite.For(settlement, content, GroundAt, DepthAt, [new TownSwap(column, row, choice, 0)])!;
+                    IReadOnlyList<StoodPiece> after = TownStanding.Pieces(grown, content.Kit, drawn);
+                    HashSet<string> standing = [.. after.Select(Identity)];
+                    if (!swaps.TryGetValue((column, row), out JsonArray? choices)) swaps[(column, row)] = choices = [];
+                    choices.Add(new JsonObject
+                    {
+                        ["variant"] = choice, ["block"] = PlanCell.Parse(choice).Block, ["role"] = content.Variants[choice].Role,
+                        ["removed"] = new JsonArray([.. pieces.Select((piece, at) => (piece, at)).Where(entry => !standing.Contains(Identity(entry.piece))).Select(entry => (JsonNode)entry.at)]),
+                        ["added"] = new JsonArray([.. after.Where(piece => !stoodAt.ContainsKey(Identity(piece))).Select(piece => (JsonNode)Stood(piece))]),
+                    });
+                }
+
             // The water's edge against the waterfront, along the middle of each row: + a dry strip past the quay, - water on the grid.
             JsonArray shore = [];
             for (int row = 0; row < grid.Rows; row++)
@@ -174,7 +196,7 @@ internal static class TownCensus
                 ["plan"] = new JsonObject { ["source"] = plan.Source, ["describe"] = plan.Describe },
                 ["services"] = new JsonObject(site.ServiceNames.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value))),
                 ["keepers"] = new JsonObject(site.Keepers.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value.Name))),
-                ["cells"] = new JsonArray([.. plan.All().Select(entry => (JsonNode)Cell(grid, entry.Column, entry.Row, entry.Cell))]),
+                ["cells"] = new JsonArray([.. plan.All().Select(entry => (JsonNode)Cell(grid, entry.Column, entry.Row, entry.Cell, swaps.GetValueOrDefault((entry.Column, entry.Row))))]),
                 ["pieces"] = new JsonArray([.. pieces.Select(piece => (JsonNode)Stood(piece))]),
                 ["edges"] = new JsonArray([.. edges.Select(piece => (JsonNode)Stood(piece))]),
                 ["census"] = new JsonObject
@@ -199,7 +221,7 @@ internal static class TownCensus
             foreach (string row in site.BlockRows()) Line("  " + row);
 
             Line(string.Create(CultureInfo.InvariantCulture,
-                $"  largest step {largest:F0} m; water's edge past the waterfront by row (m): {(ground.Inland ? "inland" : Shore())}; rim clearance {(rim is double rc ? $"{rc:F0} m" : "no canyon near")}; {pieces.Count} pieces, {edges.Count} edge pieces; over water {overWater.Count}, off the pad {offPad.Count}, wet tiles {wetTiles}"));
+                $"  largest step {largest:F0} m; water's edge past the waterfront by row (m): {(ground.Inland ? "inland" : Shore())}; rim clearance {(rim is double rc ? $"{rc:F0} m" : "no canyon near")}; {pieces.Count} pieces, {edges.Count} edge pieces; {swaps.Count} cells may swap; over water {overWater.Count}, off the pad {offPad.Count}, wet tiles {wetTiles}"));
             foreach (JsonNode? wet in overWater) Line($"    over water: {wet!["piece"]} at {wet["x"]},{wet["z"]}, {wet["depth"]} m deep");
             foreach (JsonNode? off in offPad) Line($"    off the pad: {off!["piece"]} at {off["x"]},{off["z"]}, {off["outside"]} m outside");
             foreach (string problem in problems) Line($"    problem: {problem}");
@@ -234,14 +256,14 @@ internal static class TownCensus
         log($"wrote {towns.Count} towns and {rejected.Count} rejected sites to {folder}");
         return 0;
 
-        JsonObject Cell(TownGrid grid, int column, int row, PlanCell cell)
+        JsonObject Cell(TownGrid grid, int column, int row, PlanCell cell, JsonArray? swaps)
         {
             TownBlock block = content.Variants[cell.Variant];
             BlockTile[,] tiles = block.Ground;
             return new JsonObject
             {
                 ["column"] = column, ["row"] = row, ["block"] = cell.Block, ["variant"] = cell.Variant, ["turn"] = cell.Turn, ["flip"] = cell.Flip,
-                ["role"] = block.Role, ["level"] = grid.Level(column, row),
+                ["role"] = block.Role, ["level"] = grid.Level(column, row), ["swaps"] = swaps ?? [],
                 // Rows across the town (the block's z), each tile from land to water (its x).
                 ["ground"] = new JsonArray([.. Enumerable.Range(0, tiles.GetLength(0)).Select(z =>
                     (JsonNode)new string([.. Enumerable.Range(0, tiles.GetLength(1)).Select(x => TownBlock.Letter(tiles[z, x]))]))]),

@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
@@ -45,6 +47,38 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
     /// <summary>Whether a plan for a settlement type may lay this block.</summary>
     internal bool Suits(SettlementKind kind) => Settlements.Contains(kind);
 
+    /// <summary>
+    /// The block this one swaps with (#11407; den-wiki wandering-years/town-development, "How a town visibly changes"): a block
+    /// authored only to replace that one as its town grows or declines, never laid by the rules. Its <see cref="SlotSignature"/> is
+    /// that block's.
+    /// </summary>
+    internal string? SwapOf { get; init; }
+
+    /// <summary>
+    /// What a block shares with every block it may swap with (#11407): its sides, its ground tiles, and each building slot's name,
+    /// place, turn, footprint, service and whether it stands at the water. A swap keeps all of these, so the plan stays sound, the
+    /// walked ground under the town is the same, and every slot keeps its service; what a swap changes is a slot's type and the
+    /// buildings that fill it, and the block's loose pieces. Turned and flipped variants compare as they are laid.
+    /// </summary>
+    internal string SlotSignature
+    {
+        get
+        {
+            StringBuilder text = new();
+            foreach (BlockSide side in Enum.GetValues<BlockSide>()) text.Append(Edges[side]).Append(',');
+            for (int row = 0; row < Ground.GetLength(0); row++)
+            {
+                text.Append('/');
+                for (int column = 0; column < Ground.GetLength(1); column++) text.Append(Letter(Ground[row, column]));
+            }
+
+            foreach (BlockBuilding building in Buildings.OrderBy(building => building.Slot, StringComparer.Ordinal))
+                text.Append(CultureInfo.InvariantCulture,
+                    $"|{building.Slot}:{building.At.X:F2},{building.At.Y:F2}:{building.Yaw:F0}:{building.Footprint.X:F2}x{building.Footprint.Y:F2}:{building.Service}:{building.Water}");
+            return text.ToString();
+        }
+    }
+
     /// <summary>A block's side (m): four cells of the dungeon lattice's 8 m, on the 1 m voxel grid.</summary>
     internal const float Metres = 32;
 
@@ -77,6 +111,9 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
 
     /// <summary>The building slot type a mill fills (#11487).</summary>
     internal const string MillType = "mill";
+
+    /// <summary>The type of a slot where a building is still to be raised (#11407), filled by a kit building lot (<see cref="KitPiece.Lot"/>).</summary>
+    internal const string LotType = "lot";
 
     /// <summary>Two placements overlap when their footprints share more than this (m²).</summary>
     internal const float OverlapArea = .05f;
@@ -228,6 +265,7 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
             Settlements = root.TryGetProperty("settlements", out JsonElement kinds)
                 ? [.. kinds.EnumerateArray().Select(kind => Parse<SettlementKind>(key, kind.GetString()!))]
                 : TownKinds,
+            SwapOf = root.TryGetProperty("swaps", out JsonElement swaps) ? swaps.GetString() : null,
         };
     }
 
@@ -291,6 +329,8 @@ internal sealed record TownBlock(string Key, string Role, int Wide, int Deep, IR
                 if (piece.Min.X < -half.X - FootprintSlack || piece.Max.X > half.X + FootprintSlack
                     || piece.Min.Z < -half.Y - FootprintSlack || piece.Max.Z > half.Y + FootprintSlack)
                     Problem($"{name}: '{fill}' does not fit its {building.Footprint.X} x {building.Footprint.Y} m footprint");
+                if ((building.Type == LotType) != piece.Lot)
+                    Problem(piece.Lot ? $"{name}: '{fill}' is a building lot, which fills only a lot slot" : $"{name}: '{fill}' is a building, which a lot slot leaves unbuilt");
                 if (piece.Entrance is Vector3 entrance)
                 {
                     Vector2 step = Place(building.At, building.Yaw, new(entrance.X, half.Y + DoorStep));

@@ -1,0 +1,130 @@
+{
+ "key": "houses-close-lot",
+ "swaps": "houses-close",
+ "role": "houses",
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "street",
+  "south": "open",
+  "west": "open"
+ },
+ "ground": [
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRLLLLLLLLLLSS",
+  "GGGRLLLLLLLLLLSS",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY",
+  "GGGRYYYYYYYYYYYY"
+ ],
+ "buildings": [
+  {
+   "slot": "house-north",
+   "type": "house",
+   "at": [16, 7.5],
+   "yaw": 0,
+   "footprint": [9, 11.5],
+   "fill": [
+    "town-house-ochre-terracotta",
+    "town-house-ochre-terracotta-2",
+    "town-house-grey-slate",
+    "town-house-grey-slate-2",
+    "town-house-limewash-shakes",
+    "town-house-limewash-shakes-2",
+    "town-house-fieldstone-shakes",
+    "town-house-fieldstone-shakes-2",
+    "cottage-ochre-terracotta",
+    "cottage-ochre-terracotta-2",
+    "cottage-ochre-terracotta-3",
+    "cottage-grey-slate",
+    "cottage-grey-slate-2",
+    "cottage-grey-slate-3",
+    "cottage-limewash-shakes",
+    "cottage-limewash-shakes-2",
+    "cottage-limewash-shakes-3",
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  },
+  {
+   "slot": "house-south",
+   "type": "lot",
+   "at": [16, 24.5],
+   "yaw": 180,
+   "footprint": [9, 11.5],
+   "fill": [
+    "building-lot"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [27, 4]
+  },
+  {
+   "piece": "barrel",
+   "at": [27, 28]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 2],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 6],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [2, 10],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-greens",
+   "at": [2, 14],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-beans",
+   "at": [2, 18],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 22],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 26],
+   "yaw": 90
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 30],
+   "yaw": 90
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [25, 13]
+  }
+ ]
+}

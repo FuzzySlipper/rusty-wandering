@@ -5,8 +5,15 @@ namespace CraftSurvive.Game.Modules.Towns;
 /// <summary>Live checks of the expedition's walked towns (#9895, #11405); talking goes through the shared interaction module.</summary>
 public sealed class TownDebugModule(Func<string> read, Func<string> sites, Func<string, string> approach,
     Func<string, string> select, Func<string, string, string> choose, Func<string, string> go, Func<string, string> blocks,
-    Func<long, long, string> probe, Func<string, string> door, Func<string> keepers) : IDebugCommandModule
+    Func<long, long, string> probe, Func<string, string> door, Func<string> keepers, Func<string, string> swaps,
+    Func<string, long, long, string, string> swap) : IDebugCommandModule
 {
+    [DebugCommand("craft.town.swaps", Description = "A town's development (#11407): each cell's block as laid and as it stands, since which day, and the blocks it may swap to; \"near\" for the nearest town.")]
+    public string Swaps(string town) => swaps(town);
+
+    [DebugCommand("craft.town.swap", Description = "Swap a town's block (#11407): cell column,row takes a block of its swap group by key or variant (\"back\" undoes it); the town is stood again, its ground unchanged.")]
+    public string Swap(string town, long column, long row, string block) => swap(town, column, row, block);
+
     [DebugCommand("craft.town.goto", Description = "Stand at a town's arrival point looking into the town, by key (town:Name), name or slug (#11404); a far town waits for its ground (craft.player.where).")]
     public string Goto(string town) => go(town);
 

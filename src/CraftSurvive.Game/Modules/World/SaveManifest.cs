@@ -86,7 +86,11 @@ internal static class SaveManifest
     internal static SaveKey WildlifeLedger { get; } =
         new("wildlife/ledger", "wildlife/ledger.backup", "WildlifeModule", 0x4C44_4C57, 1);
 
+    /// <summary>How the expedition's towns have changed (#11407): each block swapped in, where and since when.</summary>
+    internal static SaveKey TownDevelopment { get; } =
+        new("towns/development", "towns/development.backup", "TownDevelopmentStore", 0x5645_4454, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, TravelHome, TravelSled, TravelBoat, WaterStage, WeatherSnow,
-            ChemistryScars, WildlifeLedger];
+            ChemistryScars, WildlifeLedger, TownDevelopment];
 }

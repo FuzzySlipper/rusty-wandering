@@ -124,7 +124,7 @@ internal sealed class TownPresence : IDisposable
     internal int Emitters => placed?.Smoke.Count ?? 0;
     internal int Pieces => placed?.Pieces.Count ?? 0;
 
-    /// <summary>Stands the nearest town within reach, releasing one the traveller has left behind.</summary>
+    /// <summary>Stands the nearest town within reach, releasing one the traveller has left behind or one whose blocks were swapped.</summary>
     internal void Follow(IReadOnlyList<TownSite> sites, double x, double z)
     {
         TownSite? nearest = null;
@@ -137,7 +137,8 @@ internal sealed class TownPresence : IDisposable
             nearest = site;
         }
 
-        if (nearest?.Key == placed?.Site.Key) return;
+        // The same town as it was; a town whose development changed (#11407) is a new site, stood again.
+        if (ReferenceEquals(nearest, placed?.Site)) return;
         Release();
         if (nearest is not null) Place(nearest);
     }

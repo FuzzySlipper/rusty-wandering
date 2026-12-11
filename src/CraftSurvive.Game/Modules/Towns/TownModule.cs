@@ -90,7 +90,8 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     {
         presence = placed;
         frame = drawing;
-        if (placed.Site?.Key == site?.Key) return;
+        // A town stood again for a swap (#11407) starts its services anew, as one walked back into does.
+        if (ReferenceEquals(placed.Site, site)) return;
         Back();
         site = placed.Site;
         services = site is null ? null : new(content, site);

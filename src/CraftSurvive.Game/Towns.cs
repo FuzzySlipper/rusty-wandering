@@ -43,6 +43,7 @@ public sealed partial class CraftSurviveProduct
     private const string TownContract = "craftsurvive.town.action.v1";
 
     private readonly TownContent townContent;
+    private TownDevelopmentStore townDevelopment = null!;
     private readonly TownModule town;
     private TownPresence? townPresence;
     private TownSite[] townSites = [];
@@ -77,7 +78,7 @@ public sealed partial class CraftSurviveProduct
     {
         if (townSites.FirstOrDefault(site => site.Key == place.Site.Key) is TownSite known) return known;
         townsAsked.TryAdd(place, 0);
-        if (!place.Stands || TownSite.For(place.Seated, townContent, TownGroundAt, WaterDepthAt) is not TownSite stood) return null;
+        if (!place.Stands || TownSite.For(place.Seated, townContent, TownGroundAt, WaterDepthAt, townDevelopment.For(place.Site.Key)) is not TownSite stood) return null;
         townSites = [.. townSites, stood];
         return stood;
     }
@@ -98,7 +99,7 @@ public sealed partial class CraftSurviveProduct
             if (!townsAsked.TryAdd(place, 0)) continue;
             _ = Task.Run(() => MapRegions.Carrying(true, () =>
             {
-                if (place.Stands && TownSite.For(place.Seated, townContent, TownGroundAt, WaterDepthAt) is TownSite stood) townsStood.Enqueue((world, stood));
+                if (place.Stands && TownSite.For(place.Seated, townContent, TownGroundAt, WaterDepthAt, townDevelopment.For(place.Site.Key)) is TownSite stood) townsStood.Enqueue((world, stood));
                 return 0;
             }));
         }
@@ -354,6 +355,48 @@ public sealed partial class CraftSurviveProduct
         return string.Create(CultureInfo.InvariantCulture,
             $"{site.Key} grid={grid.Columns}x{grid.Rows} fit={grid.Fit} plan={site.Plan.Source} arrival={site.Plan.Arrival.ToString().ToLowerInvariant()}@{site.Plan.ArrivalColumn} largestStep={grid.LargestStep:F0}\n")
             + string.Join('\n', site.BlockRows());
+    }
+
+    /// <summary>
+    /// A town's development (#11407): each cell as the rules laid it and as it stands now, since when, and the blocks it may swap
+    /// to (<see cref="TownDevelopment.Choices"/>). "near" reads the town nearest the traveller.
+    /// </summary>
+    private string TownSwapsReadout(string name)
+    {
+        if (!worldBuilt) return "no world";
+        if ((name is "" or "near" ? NearestTown() : TownNamed(name)) is not TownSite site) return $"No town '{name}'.";
+        TownPlan laid = TownPlanner.For(site.Settlement, townContent)!;
+        IEnumerable<string> cells = site.Plan.All().Select(entry =>
+        {
+            TownSwap[] made = [.. site.Plan.Swaps.Where(swap => swap.Column == entry.Column && swap.Row == entry.Row)];
+            string[] choices = TownDevelopment.Choices(laid, townContent, entry.Column, entry.Row);
+            return string.Create(CultureInfo.InvariantCulture,
+                $"  {entry.Column},{entry.Row} laid={laid.At(entry.Column, entry.Row).Variant} now={entry.Cell.Variant}{(made.Length > 0 ? $" since day {made[0].Since}" : "")} swaps={(choices.Length == 0 ? "none" : string.Join(",", choices))}");
+        });
+        return $"{site.Key} swapped={site.Plan.Swaps.Count} {townDevelopment.Readout}\n" + string.Join('\n', cells);
+    }
+
+    /// <summary>
+    /// Swaps a block of a town (#11407, debug assistance until a rule decides swaps): the cell at a column and row takes a block of its
+    /// swap group, named by its key or variant, from today; "back" lays the block the rules laid there again. The town is stood again
+    /// at once, its pieces and collision with it; the walked ground under it is the same.
+    /// </summary>
+    private string SwapTownBlock(string name, long column, long row, string block)
+    {
+        if (!worldBuilt) return "no world";
+        if ((name is "" or "near" ? NearestTown() : TownNamed(name)) is not TownSite site) return $"No town '{name}'.";
+        TownPlan laid = TownPlanner.For(site.Settlement, townContent)!;
+        if (column < 0 || row < 0 || column >= laid.Columns || row >= laid.Rows) return $"Cell {column},{row} is off {site.Key}'s {laid.Columns}x{laid.Rows} grid.";
+        int c = (int)column, r = (int)row;
+        string[] choices = TownDevelopment.Choices(laid, townContent, c, r);
+        string? variant = block is "back" || block == laid.At(c, r).Variant ? null
+            : choices.FirstOrDefault(choice => choice == block) ?? choices.FirstOrDefault(choice => PlanCell.Parse(choice).Block == block);
+        if (variant is null && block is not "back" && block != laid.At(c, r).Variant)
+            return $"{block} does not swap with {laid.At(c, r).Variant} in {site.Key}; it swaps with {(choices.Length == 0 ? "none" : string.Join(", ", choices))}.";
+        townDevelopment.Set(site.Key, c, r, variant is null ? null : PlanCell.Parse(variant), conditions.Time.Day);
+        if (TownSite.For(site.Settlement, townContent, TownGroundAt, WaterDepthAt, townDevelopment.For(site.Key)) is TownSite restood)
+            townSites = [.. townSites.Select(known => known.Key == site.Key ? restood : known)];
+        return TownSwapsReadout(site.Key);
     }
 
     /// <summary>What a point of a town is (#11404): the block, its level and the ground tile, or how far the nearest town's grid is.</summary>

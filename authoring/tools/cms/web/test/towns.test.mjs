@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { cellAt, pieceAt, steps, tileAt, toFrame, toWorld } from '../src/towns.ts';
+import { cellAt, pieceAt, steps, swappedTown, tileAt, toFrame, toWorld } from '../src/towns.ts';
 
 const close = (actual, expected, label) => assert.ok(Math.abs(actual - expected) < 1e-6, `${label}: ${actual} is not ${expected}`);
 
@@ -64,4 +64,23 @@ test('a piece corner is turned as three.js turns it', () => {
   const [x, z] = pieceAt(piece, [2.5, -1.5]);
   close(x, 10 + expected.x, 'x');
   close(z, -4 + expected.z, 'z');
+});
+
+test('a swapped town shows the block swapped in and its pieces, and nothing chosen is the town as laid (#11407)', () => {
+  const piece = (name, x) => ({ piece: name, kind: 'building', service: null, pier: false, at: [x, 0, 0], turn: [0, 0, 0, 1] });
+  const laid = {
+    cells: [
+      { column: 0, row: 0, block: 'houses', variant: 'houses@90', role: 'houses', swaps: [{ variant: 'houses-lot@90', block: 'houses-lot', role: 'houses', removed: [1], added: [piece('building-lot', 20)] }] },
+      { column: 0, row: 1, block: 'garden-lane', variant: 'garden-lane', role: 'garden', swaps: [] },
+    ],
+    pieces: [piece('cottage', 5), piece('cottage', 20), piece('barrel', 40)],
+  };
+  assert.equal(swappedTown(laid, {}), laid);
+  assert.equal(swappedTown(laid, { '0,1': 0 }), laid);
+  const grown = swappedTown(laid, { '0,0': 0 });
+  assert.deepEqual(grown.cells[0].variant, 'houses-lot@90');
+  assert.equal(grown.cells[0].block, 'houses-lot');
+  assert.equal(grown.cells[1], laid.cells[1]);
+  assert.deepEqual(grown.pieces.map(p => p.piece), ['cottage', 'barrel', 'building-lot']);
+  assert.equal(laid.pieces.length, 3);
 });

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { apiRequest } from '../host/api';
 import { reliefUrl, townBlocksUrl, townsUrl } from '../router';
 import { go } from '../host/route';
 import { Empty, FactList, PageHeading } from '../host/ui';
 import { TILE_COLOURS, TILE_NAMES, type KitEntry, type TownBlocksDocument } from '../townBlocks';
-import { flagged, pieceAt, steps, toFrame, type StoodPiece, type TownDetail, type TownsIndex } from '../towns';
+import { cellKey, flagged, pieceAt, steps, swappedTown, toFrame, type StoodPiece, type TownDetail, type TownsIndex } from '../towns';
 import type { TownGround, TownSceneHandle } from '../viewer/TownScene';
 
 /** The plan's scale: SVG pixels a metre. */
@@ -13,6 +13,7 @@ const WATER_STRIP_METRES = 10;
 const STEP_COLOUR = '#e05a3a';
 const ARRIVAL_COLOUR = '#f2c94c';
 const SERVICE_COLOUR = '#6fe0d0';
+const SWAP_COLOUR = '#b48cf2';
 /** How far from the relief camera a town is looked at from (km). */
 const RELIEF_KM = 3;
 /** Room above and below the grid (m) for the arrival point, which stands just outside it. */
@@ -149,8 +150,13 @@ export function TownsPage({ slug }: { slug?: string }) {
   );
 }
 
-function TownDetailView({ loaded: { town, ground }, kit }: { loaded: Loaded; kit: Record<string, KitEntry> }) {
-  const { grid, census } = town;
+function TownDetailView({ loaded: { town: laid, ground }, kit }: { loaded: Loaded; kit: Record<string, KitEntry> }) {
+  // Swaps (#11407): a block chosen for some cells, and whether the town is shown with them (after) or as laid (before).
+  const [chosen, setChosen] = useState<Record<string, number>>({});
+  const [after, setAfter] = useState(true);
+  useEffect(() => setChosen({}), [laid.slug]);
+  const town = useMemo(() => (after ? swappedTown(laid, chosen) : laid), [laid, chosen, after]);
+  const { grid, census } = laid;
   const shore = census.shore.map(edge => (edge === null ? 'none' : `${edge > 0 ? '+' : ''}${edge.toFixed(1)}`)).join(', ');
   return (
     <>
@@ -162,6 +168,19 @@ function TownDetailView({ loaded: { town, ground }, kit }: { loaded: Loaded; kit
         <section class="panel">
           <h3>Plan</h3>
           <TownPlan town={town} kit={kit} />
+          <TownSwaps
+            town={laid}
+            chosen={chosen}
+            after={after}
+            onChoose={(key, pick) => {
+              const next = { ...chosen };
+              if (pick === undefined) delete next[key];
+              else next[key] = pick;
+              setChosen(next);
+              setAfter(true);
+            }}
+            onAfter={setAfter}
+          />
           <ul class="legend">
             {Object.entries(TILE_NAMES).map(([letter, name]) => (
               <li key={letter}>
@@ -176,6 +195,10 @@ function TownDetailView({ loaded: { town, ground }, kit }: { loaded: Loaded; kit
             <li>
               <i style={{ background: ARRIVAL_COLOUR }} />
               arrival
+            </li>
+            <li>
+              <i style={{ background: SWAP_COLOUR }} />
+              block with swaps
             </li>
           </ul>
         </section>
@@ -265,7 +288,7 @@ function TownView({ town, ground, kit }: { town: TownDetail; ground: TownGround;
   useEffect(() => {
     setFailure(null);
     handle.current?.show(town, ground).catch(err => setFailure(String(err)));
-  }, [town.slug]);
+  }, [town]);
 
   useEffect(() => handle.current?.setPiecesShown(piecesShown), [piecesShown]);
 
@@ -345,7 +368,16 @@ function TownPlan({ town, kit }: { town: TownDetail; kit: Record<string, KitEntr
           <title>
             {cell.variant} ({cell.role}) at level {cell.level} m: open the block
           </title>
-          <rect x={cell.column * blockMetres} y={cell.row * blockMetres} width={blockMetres} height={blockMetres} fill="transparent" stroke="#000a" stroke-width={0.3} />
+          <rect
+            x={cell.column * blockMetres}
+            y={cell.row * blockMetres}
+            width={blockMetres}
+            height={blockMetres}
+            fill="transparent"
+            stroke={cell.swaps?.length ? SWAP_COLOUR : '#000a'}
+            stroke-width={cell.swaps?.length ? 0.6 : 0.3}
+            stroke-dasharray={cell.swaps?.length ? '1.5 1' : undefined}
+          />
           <text x={cell.column * blockMetres + 1.2} y={cell.row * blockMetres + 3.2} font-size={2.6} fill="#fff" stroke="#000" stroke-width={0.5} paint-order="stroke">
             {cell.variant}
           </text>
@@ -372,5 +404,67 @@ function TownPlan({ town, kit }: { town: TownDetail; kit: Record<string, KitEntr
       })}
       <circle cx={x(arrival.along)} cy={y(arrival.across)} r={1.6} fill={ARRIVAL_COLOUR} stroke="#000" stroke-width={0.3} />
     </svg>
+  );
+}
+
+/**
+ * A town's growth by block swaps (#11407): each cell that may swap, with the block it shows (as laid, or one of its swaps), and a
+ * toggle between the town before and after the swaps chosen. What decides a swap in the game is still open; the game's own command
+ * is craft.town.swap.
+ */
+function TownSwaps({
+  town,
+  chosen,
+  after,
+  onChoose,
+  onAfter,
+}: {
+  town: TownDetail;
+  chosen: Record<string, number>;
+  after: boolean;
+  onChoose: (key: string, pick: number | undefined) => void;
+  onAfter: (after: boolean) => void;
+}) {
+  const swappable = town.cells.filter(cell => cell.swaps?.length);
+  return (
+    <>
+      <h3>Swaps</h3>
+      {swappable.length === 0 ? (
+        <p class="muted">No block of this town has another with its building slots to swap to.</p>
+      ) : (
+        <>
+          <label class="toggle">
+            <input type="checkbox" checked={after} disabled={Object.keys(chosen).length === 0} onChange={event => onAfter((event.target as HTMLInputElement).checked)} />
+            After the swaps chosen ({Object.keys(chosen).length}); unchecked, the town as laid
+          </label>
+          <ul class="plain">
+            {swappable.map(cell => {
+              const key = cellKey(cell);
+              return (
+                <li key={key}>
+                  <label>
+                    {cell.column},{cell.row}{' '}
+                    <select
+                      value={chosen[key] === undefined ? '' : String(chosen[key])}
+                      onChange={event => {
+                        const value = (event.target as HTMLSelectElement).value;
+                        onChoose(key, value === '' ? undefined : Number(value));
+                      }}
+                    >
+                      <option value="">{cell.variant} (as laid)</option>
+                      {cell.swaps!.map((swap, index) => (
+                        <option key={swap.variant} value={String(index)}>
+                          {swap.variant}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </>
   );
 }

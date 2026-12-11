@@ -168,6 +168,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         terrain = new TerrainWorld(context.Engine, context.Content, worlds.Current.Map.Configuration, frame, store, ui, worlds.Current.Map,
             TownPlanner.Laid(townContent));
         terrain.Edited += entities.ApplyTerrainEdits;
+        // How its towns have changed (#11407), taken up before any town is stood.
+        townDevelopment = new TownDevelopmentStore(context.Engine, store, terrain.SaveIdentity, townContent);
+        townDevelopment.Start();
         // A continent's expedition starts at its sea port (#9895); a world without one at the spawn column.
         LocateTowns();
         System.Numerics.Vector2 start = StartColumn();
@@ -392,7 +395,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new MenuDebugModule(PauseReadout)));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
-            StandAtTownDoor, TownKeepers)));
+            StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(productDebug));

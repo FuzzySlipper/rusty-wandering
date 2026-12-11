@@ -215,6 +215,8 @@ Town blocks page shows them (Towns in Asset Studio, `view=/town-blocks`).
 - **`settlements`** (optional): the settlement types a plan may lay the block in. Without it a block is for
   the ports and river towns; the village blocks (`village-*`, #11452) say `["Village"]`, the farmstead blocks
   (`farmstead-*`, #11453) `["Farmstead", "Hamlet"]` and the `trading-post` block `["TradingPost"]`.
+- **`swaps`** (optional, #11407): the block this one swaps with as its town changes. Such a block is never laid
+  by the rules; it keeps that block's sides, ground and slots (see "Growth by swaps" below).
 - **`edges`** per side (`north`, `east`, `south`, `west`): `street` joins a neighbour, `open` does not,
   `water` is the town's water and `rim` a canyon's rim.
 - **`ground`**: 16 rows of 16 letters a block (row 0 is north, letter 0 west), each a 2 m tile:
@@ -228,6 +230,9 @@ Town blocks page shows them (Towns in Asset Studio, `view=/town-blocks`).
 - **`buildings`**: typed slots, `{slot, type, at: [x, z], yaw, footprint: [across, deep], fill, service?}`.
   `fill` lists the kit buildings that may stand there (a town picks one); the slot's footprint is
   what an interior block will fill (#11406). A building's front is its footprint's +Z side.
+  A slot of type `lot` (#11407) is filled by the kit's `building-lot` (`farm.py` `building_lot`, exported
+  with `"lot": true`): a staked, railed plot with timber and footing stones, where a building is still to be
+  raised. Only a lot slot takes a lot.
 - **`pieces`**: loose kit pieces, `{piece, at: [x, z], yaw, attached?, pier?}`. `attached` marks a piece fixed
   to the quay: the quay wall that is the paving's edge, a pier on it, a crane. It may touch other
   placements and stand on the street, since it is part of the quay's edge rather than in the way.
@@ -349,6 +354,30 @@ and another session find the same town.
 - **Slots.** Each building slot's kit building is drawn from its `fill`.
 
 The traveller arrives just outside the arrival row's market (or inn, or provisioner) street and walks in (#11405).
+
+## Growth by swaps
+
+A town changes by swapping a block of its plan for another of its **swap group** (#11407; design: den-wiki
+[Town development](https://wiki.dragonden.stream/wiki/wandering-years/town-development), "How a town visibly
+changes"), as Daggerfall's location variants swap blocks. A group is the variants of different blocks with the
+same **slot signature** (`TownBlock.SlotSignature`): the same sides, ground tiles, and building slots by name,
+place, turn, footprint, service and water. So a swap keeps the plan sound, every service where it was, and the
+walked ground under the town as laid (the terrain never changes for a swap, so no golden moves). What it changes
+is a slot's type and building, and the block's loose pieces. A slot whose type and fills stay keeps its building;
+any other draws its building (and interior) from the town's key and the block swapped in
+(`TownDevelopment.Developed`).
+
+- **The swap blocks.** Each town house block (`houses*-lot`), the village houses and the croft farmstead
+  (`farmstead-croft-lot`) has a twin with one house or the barn as a building lot. Written from their blocks by
+  copying the block and turning a slot into a lot; `tests/Towns` and `TownContent.Check` hold each to its
+  block's signature. The quays with a crane and with a beacon share a signature too, so they swap as well.
+- **The record.** A town's development is its swaps: `(column, row, variant, since)`, the day of the world's
+  clock. The plan is laid from the town's key as ever, and the swaps over it, so the same key and swaps give the
+  same town. The game saves them under `towns/development` (`TownDevelopmentStore`).
+- **What decides a swap** is still open design. For now it is by hand: `craft.town.swaps <town>` lists each
+  cell's block as laid and now and what it may swap to, and `craft.town.swap <town> <column> <row> <block>`
+  swaps it (`back` undoes it); the town is stood again at once. The CMS Towns page (`golden-seed towns`
+  exports each cell's swaps) has a swap chooser per cell and a before/after toggle.
 
 ## Audio
 

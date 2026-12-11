@@ -49,6 +49,16 @@ export interface TownCell {
   level: number;
   /** Rows across the town (the block's z), each a letter a 2 m tile from land to water (its x). */
   ground: string[];
+  /** The blocks the cell may swap to (#11407), each with the town's pieces it takes away (by index) and the ones it stands. */
+  swaps?: CellSwap[];
+}
+
+export interface CellSwap {
+  variant: string;
+  block: string;
+  role: string;
+  removed: number[];
+  added: StoodPiece[];
 }
 
 export interface StoodPiece {
@@ -181,4 +191,28 @@ export function steps(town: TownDetail): Array<{ a: TownCell; b: TownCell; rise:
 /** Whether a town needs a look: anything over water or off its pad, a problem, a shrunk grid. */
 export function flagged(town: TownSummary): boolean {
   return town.overWater > 0 || town.offPad > 0 || town.problems > 0 || town.fit !== 'Level';
+}
+
+/** A cell's key in a choice of swaps: "column,row". */
+export const cellKey = (cell: { column: number; row: number }) => `${cell.column},${cell.row}`;
+
+/**
+ * The town with some of its cells swapped (#11407): each chosen cell shows the block it swaps to, its pieces taken away and the
+ * swap's stood; the ground tiles are the same, as a swap keeps them. With no swap chosen, the town as the rules laid it.
+ */
+export function swappedTown(town: TownDetail, chosen: Record<string, number>): TownDetail {
+  const removed = new Set<number>();
+  const added: StoodPiece[] = [];
+  let any = false;
+  const cells = town.cells.map(cell => {
+    const pick = chosen[cellKey(cell)];
+    const swap = pick === undefined ? undefined : cell.swaps?.[pick];
+    if (!swap) return cell;
+    any = true;
+    swap.removed.forEach(index => removed.add(index));
+    added.push(...swap.added);
+    return { ...cell, variant: swap.variant, block: swap.block, role: swap.role };
+  });
+  if (!any) return town;
+  return { ...town, cells, pieces: [...town.pieces.filter((_, index) => !removed.has(index)), ...added] };
 }

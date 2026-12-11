@@ -150,6 +150,54 @@ def palisade(position=(0, 0, 0), length=3.0, height=2.5, seed=51):
     return root
 
 
+def building_lot(position=(0, 0, 0), width=8.4, depth=8.0, seed=61):
+    """A building lot (#11407): a plot staked out and railed off where a building is still to be raised, its front (the game's +Z,
+    Blender -Y) left open onto the street. Squared timbers lie stacked on bearers at the back, fieldstones for the footing are
+    heaped beside them, and a sawhorse stands in the middle. It fills a building slot in a block that swaps with the block whose
+    building stands there, so a town grows by a lot becoming a house or a barn. Its rails and timbers lie square to its frame, so
+    the kit's bounds (each object's box) stay its own.
+    """
+    root = empty("building.lot", position)
+    draw = random.Random(seed)
+    half_x, half_y = width / 2, depth / 2
+    post = 0.08
+    # Corner and side posts, each stake's lean laid in its own vertices; the front pair stand either side of the open front.
+    posts = [(-half_x + post, -half_y + post), (half_x - post, -half_y + post), (-half_x + post, half_y - post), (half_x - post, half_y - post),
+             (-half_x + post, 0), (half_x - post, 0), (0, half_y - post)]
+    for x, y in posts:
+        stake("lot.post", (x, y, -0.25), post, 1.35, root, lean=(draw.uniform(-2, 2), draw.uniform(-2, 2)), turn=draw.uniform(0, 360), point=0.12)
+    # Two rails along the back and each side, at knee and hip height; none across the front.
+    for level in (0.45, 0.9):
+        box("lot.rail.back", (0, half_y - post, level), (width - 0.2, 0.07, 0.08), "wood", root, bevel=0.01)
+        for side in (-1, 1):
+            box("lot.rail.side", (side * (half_x - post), 0, level), (0.07, depth - 0.2, 0.08), "wood", root, bevel=0.01)
+    # The timber stack on two bearers, behind the middle.
+    stack_y = half_y - 1.6
+    for x in (-1.4, 1.4):
+        box("lot.bearer", (x, stack_y, 0.08), (0.18, 1.5, 0.16), "wood", root, bevel=0.015)
+    for layer in range(3):
+        count = 5 - layer
+        for k in range(count):
+            y = stack_y + (k - (count - 1) / 2) * 0.27
+            length = 4.6 - layer * 0.35 + draw.uniform(-0.2, 0.2)
+            box("lot.timber", (draw.uniform(-0.08, 0.08), y, 0.27 + layer * 0.22), (length, 0.24, 0.22), "wood", root, bevel=0.015)
+    # A heap of footing stones beside it.
+    heap_x, heap_y = -half_x + 1.5, stack_y - 1.7
+    for k in range(16):
+        r = draw.uniform(0, 0.9)
+        angle = draw.uniform(0, math.tau)
+        rock("lot.stone", (heap_x + math.cos(angle) * r, heap_y + math.sin(angle) * r, 0.14 + (0.9 - r) * 0.42),
+             (draw.uniform(0.26, 0.38), draw.uniform(0.2, 0.3), draw.uniform(0.15, 0.22)), "drystone" if k % 3 else "drystone-dark").parent = root
+    # A sawhorse in the middle of the lot.
+    horse_y = -0.6
+    box("lot.sawhorse.bar", (0.6, horse_y, 0.72), (1.3, 0.12, 0.1), "wood", root, bevel=0.01)
+    for x in (0.05, 1.15):
+        for dy in (-0.22, 0.22):
+            box("lot.sawhorse.leg", (x, horse_y + dy, 0.34), (0.07, 0.07, 0.68), "wood", root, bevel=0.01)
+    box("lot.sawhorse.log", (0.6, horse_y, 0.85), (2.1, 0.2, 0.16), "wood", root, bevel=0.015)
+    return root
+
+
 def stake(name, location, radius, height, parent, lean=(0, 0), turn=0, sides=7, point=0.32):
     """A round log standing on its foot at `location`, sharpened to a point over its top `point` metres."""
     shaft = height - point

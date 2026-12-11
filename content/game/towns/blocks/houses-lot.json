@@ -1,0 +1,128 @@
+{
+ "key": "houses-lot",
+ "swaps": "houses",
+ "role": "houses",
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "street",
+  "south": "open",
+  "west": "street"
+ },
+ "ground": [
+  "GGGGGGGGGGGGGRRR",
+  "GGGGGGGGGGGGGRRR",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "SSLLLLLLLLLLLLSS",
+  "SSLLLLLLLLLLLLSS",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "RRRGGGGGGGGGGGGG",
+  "RRRGGGGGGGGGGGGG"
+ ],
+ "buildings": [
+  {
+   "slot": "house-north",
+   "type": "house",
+   "at": [8, 9],
+   "yaw": 0,
+   "footprint": [9, 11.5],
+   "fill": [
+    "town-house-ochre-terracotta",
+    "town-house-ochre-terracotta-2",
+    "town-house-grey-slate",
+    "town-house-grey-slate-2",
+    "town-house-limewash-shakes",
+    "town-house-limewash-shakes-2",
+    "town-house-fieldstone-shakes",
+    "town-house-fieldstone-shakes-2",
+    "cottage-ochre-terracotta",
+    "cottage-ochre-terracotta-2",
+    "cottage-ochre-terracotta-3",
+    "cottage-grey-slate",
+    "cottage-grey-slate-2",
+    "cottage-grey-slate-3",
+    "cottage-limewash-shakes",
+    "cottage-limewash-shakes-2",
+    "cottage-limewash-shakes-3",
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  },
+  {
+   "slot": "house-south",
+   "type": "lot",
+   "at": [22, 23.5],
+   "yaw": 180,
+   "footprint": [9, 11.5],
+   "fill": [
+    "building-lot"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "barrel",
+   "at": [15, 4]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [18, 2]
+  },
+  {
+   "piece": "garden-beans",
+   "at": [22, 2]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [18, 3.5],
+   "yaw": 180
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [22, 3.5],
+   "yaw": 180
+  },
+  {
+   "piece": "garden-beans",
+   "at": [8, 30]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [12, 30]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [8, 28.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [12, 28.5]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [30, 30]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [30, 28.5]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [16, 13]
+  }
+ ]
+}
