@@ -15,6 +15,7 @@ from cache import FileCache
 from golden import GoldenStore
 from library import Library
 from server import PLUGINS, Workspace, make_server
+from towns import TownStore
 
 
 def write(path: Path, data) -> Path:
@@ -353,6 +354,49 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(document["kit"]["inn"]["mesh"], "/media/content/towns/kit/inn.glb")
         self.assertEqual(document["kit"]["inn"]["entrance"], [0, 1.3, 3.1])
 
+    def post_status(self, path, body):
+        try:
+            return 200, self.post(path, body)
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.loads(error.read())
+
+    def test_a_block_is_saved_only_once_it_passes_the_check_and_keeps_its_gardens(self):
+        game = Path(self.temp.name) / "content/game/towns"
+        laid = {"key": "houses", "role": "houses", "ground": ["Y" * 16] * 16,
+                "pieces": [{"piece": "barrel", "at": [4, 4], "yaw": 0}, {"piece": "garden-greens", "at": [10, 2], "yaw": 0}]}
+        path = write(game / "blocks/houses.json", laid)
+        moved = laid | {"pieces": [{"piece": "barrel", "at": [6, 4], "yaw": 90}, {"piece": "garden-greens", "at": [1, 1], "yaw": 0}],
+                        "file": "content/game/towns/blocks/houses.json", "missing": []}
+        document = json.loads(self.get("/api/towns/blocks")[1])
+        self.assertEqual(document["generated"][0]["by"], "authoring/tools/towns/garden_pieces.py")
+        self.assertIn("garden-", document["generated"][0]["prefixes"])
+        with unittest.mock.patch.object(TownStore, "check", return_value=["houses: piece 'barrel' at (6, 4) stands on the street or a lane"]):
+            status, refused = self.post_status("/api/towns/blocks/houses", {"block": moved, "allowMain": True})
+        self.assertEqual(status, 422)
+        self.assertIn("nothing was saved", refused["error"])
+        self.assertEqual(refused["issues"][0]["message"], "houses: piece 'barrel' at (6, 4) stands on the street or a lane")
+        self.assertEqual(json.loads(path.read_text()), laid)
+        with unittest.mock.patch.object(TownStore, "check", return_value=[]) as check:
+            status, saved = self.post_status("/api/towns/blocks/houses", {"block": moved, "allowMain": True})
+        self.assertEqual((status, saved["saved"], saved["changed"]), (200, "content/game/towns/blocks/houses.json", True))
+        written = json.loads(path.read_text())
+        # The listing's own fields are left out, and the garden stays where garden_pieces.py laid it.
+        self.assertEqual(written["pieces"], [{"piece": "barrel", "at": [6, 4], "yaw": 90}, {"piece": "garden-greens", "at": [10, 2], "yaw": 0}])
+        self.assertNotIn("file", written)
+        self.assertEqual(check.call_args.args[1]["pieces"], written["pieces"])
+        self.assertIn('"at": [6, 4]', path.read_text(), "number pairs stay on one line, as the blocks are written")
+
+    def test_a_block_save_is_refused_on_the_main_checkout_unless_unlocked_and_for_a_wrong_key(self):
+        game = Path(self.temp.name) / "content/game/towns"
+        write(game / "blocks/houses.json", {"key": "houses", "ground": []})
+        with unittest.mock.patch.object(TownStore, "editing", return_value={"worktree": False}), \
+                unittest.mock.patch.object(TownStore, "check", return_value=[]):
+            self.assertEqual(self.post_status("/api/towns/blocks/houses", {"block": {"key": "houses", "ground": []}})[0], 409)
+            self.assertEqual(self.post_status("/api/towns/blocks/houses", {"block": {"key": "inn", "ground": []}, "allowMain": True})[0], 400)
+            self.assertEqual(self.post_status("/api/towns/blocks/nowhere", {"block": {"key": "nowhere"}, "allowMain": True})[0], 404)
+            self.assertEqual(self.post_status("/api/towns/blocks/houses", {"block": {"key": "houses", "ground": []}, "allowMain": True})[0], 200)
+
     def test_inspector_joins_a_file_to_the_game_data_and_provenance_that_name_it(self):
         game = Path(self.temp.name) / "content/game"
         write(game / "wildlife/kinds.json", {"kinds": [{"id": "mole", "name": "Giant mole", "mesh": {"file": "creatures/mole/mole.glb"}}]})
@@ -380,6 +424,26 @@ class ServerTests(unittest.TestCase):
                 self.get("/api/inspect?path=" + urllib.parse.quote(path))
             self.assertEqual(raised.exception.code, 400, path)
             raised.exception.close()
+
+
+class TownBlockCheckTests(unittest.TestCase):
+    """The town block check itself (authoring/tools/towns/BlockCheck), on the repository's own blocks: it is built if need be."""
+
+    def setUp(self):
+        self.store = TownStore(Library(), FileCache())
+        self.houses = json.loads((self.store.library.content / "towns/blocks/houses.json").read_text())
+
+    def test_an_authored_block_is_sound(self):
+        self.assertEqual(self.store.check("houses", self.houses), [])
+
+    def test_a_block_off_its_snap_or_over_its_socket_is_refused_with_each_rule_it_breaks(self):
+        ground = list(self.houses["ground"])
+        ground[7] = "Y" + ground[7][1:]
+        bad = self.houses | {"ground": ground, "pieces": self.houses.get("pieces", []) + [{"piece": "barrel", "at": [8.3, 9], "yaw": 10}]}
+        problems = self.store.check("houses", bad)
+        self.assertTrue(any("0.5 m snap" in problem for problem in problems), problems)
+        self.assertTrue(any("multiple of 15 degrees" in problem for problem in problems), problems)
+        self.assertTrue(any("socket tiles" in problem for problem in problems), problems)
 
 
 class StudioManifestTests(unittest.TestCase):

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The town block check (#11517): the product's block validator (TownContent.Read and TownBlock.Problems), run over the
+    content with one block put in place of its file. The CMS's Town blocks editor runs it before it saves a block, so a
+    saved block passes what tests/Towns asserts of every block. It compiles the product's sources as tests/Towns does.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>BlockCheck</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
+    <Compile Include="$(ProductModules)WorldGen/Settlement.cs;$(ProductModules)WorldGen/TownGround.cs;$(ProductModules)WorldGen/GenerationConstants.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/SaveEnvelope.cs;$(ProductModules)World/SaveManifest.cs;$(ProductModules)World/ProductSaveSlot.cs;$(ProductModules)World/ProductStore.cs;$(ProductModules)World/SaveRestore.cs;$(ProductModules)World/EngineClock.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)Content/PropMesh.cs;$(ProductModules)Content/PropMaterials.cs;$(ProductModules)Content/SurfaceMoss.cs" LinkBase="Product/Content" />
+  </ItemGroup>
+</Project>

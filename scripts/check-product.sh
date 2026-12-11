@@ -8,7 +8,8 @@
 #   scripts/check-product.sh [--ref <commit>] [--managed] [--propose [<version>]] [--keep]
 #
 #   --ref       the commit to check (default HEAD); uncommitted work is never included
-#   --managed   also run every tests/ lane and build MapLab and the golden-seed exporter
+#   --managed   also run every tests/ lane, build MapLab and the golden-seed exporter, and check every
+#               authored town block with authoring/tools/towns/BlockCheck
 #   --propose   first move the checkout's pin with `rusty update` (to <version>, else the newest
 #               published pair), to try a pair before the engine-pair workflow does; the pin is never
 #               committed here
@@ -107,6 +108,13 @@ managed_checks() {
         dotnet authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll check || failed+=("golden-seed check")
     else
         failed+=("golden-seed build")
+    fi
+    echo "-- town block check"
+    # The CMS's block editor saves through it (#11517): it builds, and finds every authored block sound.
+    if dotnet build authoring/tools/towns/BlockCheck -c Release; then
+        dotnet authoring/tools/towns/BlockCheck/bin/Release/net10.0/BlockCheck.dll content/game | grep -q '"problems":\[\]' || failed+=("town block check")
+    else
+        failed+=("town block check build")
     fi
     if ((${#failed[@]})); then
         printf 'FAILED managed check: %s\n' "${failed[@]}"

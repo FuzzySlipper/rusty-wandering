@@ -257,6 +257,19 @@ The validator (`TownBlock.Problems`) holds every block to these rules, and also 
 
 Each problem names its block and what is wrong.
 
+`BlockCheck` runs the same reading and checks quickly, without the rest of `tests/Towns`: the Towns page's
+block editor checks a candidate block with it before it saves, and CI runs it over every authored block.
+
+```sh
+dotnet build -c Release authoring/tools/towns/BlockCheck
+dotnet authoring/tools/towns/BlockCheck/bin/Release/net10.0/BlockCheck.dll content/game [<block key> <candidate.json>]
+```
+
+With a candidate, it reads the town content with the candidate in place of `towns/blocks/<key>.json` and checks
+that block; without one, every block. It prints `{"problems": [...], "checked": [...]}`: what `TownContent`
+refuses to read (an unknown piece or service, a swap that changes a block's slots), the town and village roles,
+and `TownBlock.Problems`.
+
 ### Gardens
 
 ```sh
