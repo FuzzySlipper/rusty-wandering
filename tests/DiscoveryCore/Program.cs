@@ -837,6 +837,34 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
 
     Check.That(towered > 0 && untowered > 0, $"Primary bridges must come both towered and not ({towered} towered, {untowered} not)");
 
+    // R11251-1: a long Primary bridge's rim ruins lie far past its span (crossing:467:676 on seed 19, 114 m, on flat rim ground at
+    // deck height so every fragment stands). Its collision must be held wherever any solid part of it is within a refresh step's
+    // reach of the walker, not only within a fixed radius of its midpoint.
+    {
+        CrossingSite longSite = new(467, 676, 119623, 173045, 119623, 173159, 394, AlongX: false, CrossingStyle.CanyonBridge, 394, 394);
+        CrossingBridgeGeometry longBuilt = CrossingLayout.Build(longSite, (_, _) => longSite.DeckY + CrossingLayout.GroundTopOffset);
+        double reach = CrossingLayout.CollisionReach(longBuilt);
+        CrossingBox[] solid = [.. longBuilt.Boxes.Where(b => b.Collidable)];
+        Check.That(solid.Any(b => MathF.Abs(b.Centre.Z) > (float)CrossingLayout.CollisionLeastMetres),
+            $"{longSite.Id}'s rim ruins must reach past {CrossingLayout.CollisionLeastMetres} m, the case R11251-1 found");
+        // The farthest a walker gets from where collision was last gathered before it is gathered again: a 16 m step on each axis.
+        const double StaleStep = 16 * 1.4143;
+        int held = 0, missed = 0;
+        foreach (CrossingBox box in solid)
+        {
+            System.Numerics.Vector3 world = longBuilt.WorldAnchor + System.Numerics.Vector3.Transform(box.Centre, longBuilt.Rotation);
+            for (int probe = 0; probe < 8; probe++)
+            {
+                double angle = probe * Math.PI / 4;
+                bool active = CrossingLayout.CollisionActive(longBuilt.WorldAnchor, reach,
+                    world.X + (StaleStep * Math.Cos(angle)), world.Z + (StaleStep * Math.Sin(angle)));
+                if (active) held++; else missed++;
+            }
+        }
+
+        Check.That(missed == 0, $"{longSite.Id}'s collision must be held near every solid part ({missed} of {held + missed} probes missed; reach {reach:F1} m)");
+    }
+
     Check.That(primaryShort > 0 && ropeLong > 0 && timberShort > 0,
         $"overlapping tiers must mix kits (Primary under the threshold {primaryShort}, rope over timber's reach {ropeLong}, timber {timberShort})");
 

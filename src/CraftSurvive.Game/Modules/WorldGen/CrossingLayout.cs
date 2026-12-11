@@ -383,6 +383,34 @@ internal static class CrossingLayout
             nearPitch, farPitch, boxes);
     }
 
+    /// <summary>
+    /// The least distance (m) from a bridge's anchor at which its collision is held, and the margin kept past its farthest solid
+    /// part: wider than a collision refresh step, so a walker reaches nothing solid of it before its collision is in place.
+    /// </summary>
+    internal const double CollisionLeastMetres = 64, CollisionMarginMetres = 32;
+
+    /// <summary>
+    /// How far (m, horizontally) a bridge's farthest collidable part reaches from its anchor in any direction: a bound over every
+    /// collidable box's corners, whatever its pitch. A long Primary bridge's rim ruins reach well past its span (R11251-1).
+    /// </summary>
+    internal static double CollisionReach(CrossingBridgeGeometry geometry)
+    {
+        double reach = 0;
+        foreach (CrossingBox box in geometry.Boxes)
+        {
+            if (!box.Collidable) continue;
+            double x = Math.Abs(box.Centre.X) + box.Half.X;
+            double z = Math.Abs(box.Centre.Z) + Math.Sqrt((box.Half.Y * (double)box.Half.Y) + (box.Half.Z * (double)box.Half.Z));
+            reach = Math.Max(reach, Math.Sqrt((x * x) + (z * z)));
+        }
+
+        return reach;
+    }
+
+    /// <summary>Whether a bridge with this collision reach must hold its collision for a walker at (x, z).</summary>
+    internal static bool CollisionActive(Vector3 anchor, double reach, double x, double z) =>
+        double.Hypot(anchor.X - x, anchor.Z - z) <= Math.Max(CollisionLeastMetres, reach + CollisionMarginMetres);
+
     private static CrossingBridgeGeometry Finish(
         CrossingSite site, Vector3 anchor, Quaternion rotation, double span, float deckWidth, double nearRunDouble, double nearTargetYDouble,
         double farRunDouble, double farTargetYDouble, float nearPitch, float farPitch, List<CrossingBox> boxes)

@@ -24,7 +24,7 @@ internal sealed class CrossingMeshes : IDisposable
     private const string PrimaryStoneTexture = "textures/bridges/primary-stone.png";
     private const string PrimaryInsertTexture = "textures/bridges/primary-insert.png";
     private const double LayoutStepMetres = 32;
-    private const double CollisionMetres = 64, CollisionStepMetres = 16;
+    private const double CollisionStepMetres = 16;
 
     /// <summary>Vertex colour: white with alpha 0 (solid bridge parts never sway in wind).</summary>
     private static readonly Color SolidVertex = new(1f, 1f, 1f, 0f);
@@ -69,6 +69,7 @@ internal sealed class CrossingMeshes : IDisposable
         Quaternion Rotation,
         Vector3[] CollisionPositions,
         Triangle[] CollisionTriangles,
+        double CollisionReach,
         ulong AssetId);
 
     internal void Follow(Vector3 player, double nearEdgeMetres)
@@ -152,7 +153,8 @@ internal sealed class CrossingMeshes : IDisposable
         int added = 0;
         foreach (BuiltBridge bridge in standing)
         {
-            if (Math.Max(Math.Abs(bridge.WorldAnchor.X - player.X), Math.Abs(bridge.WorldAnchor.Z - player.Z)) > CollisionMetres)
+            // Held out to the bridge's own farthest solid part, rim ruins included (R11251-1), not a fixed radius.
+            if (!CrossingLayout.CollisionActive(bridge.WorldAnchor, bridge.CollisionReach, player.X, player.Z))
             {
                 continue;
             }
@@ -249,7 +251,8 @@ internal sealed class CrossingMeshes : IDisposable
             groups.ToArray(), bindings.ToArray());
         MeshResource mesh = EngineClock.Time(() => engine.Graphics.CreateMeshResource(request));
         Appearance appearance = EngineClock.Time(() => engine.Graphics.CreateMeshAppearance(mesh));
-        return new BuiltBridge(site.Id, mesh, appearance, geometry.WorldAnchor, geometry.Rotation, [.. collisionPositions], triangles, nextAssetId++);
+        return new BuiltBridge(site.Id, mesh, appearance, geometry.WorldAnchor, geometry.Rotation, [.. collisionPositions], triangles,
+            CrossingLayout.CollisionReach(geometry), nextAssetId++);
     }
 
     private static string TextureFor(CrossingMaterial material) => material switch
