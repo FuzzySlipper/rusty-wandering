@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { apiRequest, isAbortError } from '../host/api';
+import { apiRequest, isAbortError } from '@asset-studio/plugin-kit';
 import { atlasUrl, caveUrl, cavesUrl } from '../router';
 import type { CaveView, GoldenCaveRow, GoldenPlaces } from '../types';
 import { Breadcrumb, Empty, FactList, PageHeading } from '../host/ui';
 import { GoldenNotes } from '../world/golden';
 import { CaveViewer3D } from '../components/CaveViewer3D';
-import { useSessionState } from '../host/useSessionState';
+import { useSessionState } from '../host/kit';
 
 const PAGE = 100;
 const KM = 1000;

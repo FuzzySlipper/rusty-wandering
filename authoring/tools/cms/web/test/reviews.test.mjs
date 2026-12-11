@@ -1,8 +1,7 @@
-// Golden reviews on Studio's store (#11516): run with `pnpm run test`.
+// Golden reviews on Studio's store through @asset-studio/plugin-kit (#11516, #11517): run with `pnpm run test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { attachApiBase } from '../src/host/api.ts';
-import { ScopeReviews } from '../src/host/reviews.ts';
+import { ScopeReviews, attachApiBase } from '@asset-studio/plugin-kit';
 
 // Studio's review store as its Go handlers keep it: an omitted contentHash keeps the stored one, and the listing
 // projects a rating made against another revision as stale.
@@ -36,12 +35,12 @@ for (const edit of [{ note: 'checked the bank' }, { marked: true }]) {
   test(`${Object.keys(edit)[0]} edit leaves a stale rating stale`, async () => {
     stored.clear();
     const first = new ScopeReviews('golden', 'export-a');
-    await first.loaded;
+    await first.load();
     await first.save('E12', { rating: 'good' });
 
     const later = new ScopeReviews('golden', 'export-b');
-    await later.loaded;
-    assert.equal(later.rows.get('E12').stale, true);
+    await later.load();
+    assert.equal(later.get('E12').stale, true);
 
     const saved = await later.save('E12', edit);
     assert.equal(saved.stale, true);
@@ -49,23 +48,23 @@ for (const edit of [{ note: 'checked the bank' }, { marked: true }]) {
     assert.equal(saved.previousRating, 'good');
 
     const reloaded = new ScopeReviews('golden', 'export-b');
-    await reloaded.loaded;
-    assert.equal(reloaded.rows.get('E12').stale, true, 'stale after reload too');
-    assert.equal(reloaded.rows.get('E12').previousRating, 'good');
+    await reloaded.load();
+    assert.equal(reloaded.get('E12').stale, true, 'stale after reload too');
+    assert.equal(reloaded.get('E12').previousRating, 'good');
   });
 }
 
 test('rating again renews it against the live export', async () => {
   stored.clear();
   const first = new ScopeReviews('golden', 'export-a');
-  await first.loaded;
+  await first.load();
   await first.save('E12', { rating: 'good' });
   const later = new ScopeReviews('golden', 'export-b');
-  await later.loaded;
+  await later.load();
   const saved = await later.save('E12', { rating: 'maybe' });
   assert.equal(saved.stale, false);
   assert.equal(saved.rating, 'maybe');
   const reloaded = new ScopeReviews('golden', 'export-b');
-  await reloaded.loaded;
-  assert.equal(reloaded.rows.get('E12').rating, 'maybe');
+  await reloaded.load();
+  assert.equal(reloaded.get('E12').rating, 'maybe');
 });

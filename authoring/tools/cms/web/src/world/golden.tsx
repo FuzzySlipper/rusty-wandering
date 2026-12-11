@@ -1,7 +1,6 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useState } from 'preact/hooks';
-import { apiRequest } from '../host/api';
-import { ReviewPanel } from '../host/ReviewPanel';
+import { apiRequest } from '@asset-studio/plugin-kit';
 import type { GoldenOverview } from '../types';
 
 interface GitStatus {
@@ -33,7 +32,11 @@ export const useGolden = (): GoldenState => useContext(GoldenContext);
 /** Notes on a golden-seed element (a grid reference, a cave's `poi:`), held against the export's fingerprint. */
 export function GoldenNotes({ id, heading }: { id: string; heading: string }) {
   const { overview } = useGolden();
-  return <ReviewPanel scope="golden" id={id} heading={heading} revision={overview?.manifest?.world.fingerprint ?? null} />;
+  return (
+    <section class="panel record-review">
+      <as-review-bar scope="golden" asset-id={id} heading={heading} revision={overview?.manifest?.world.fingerprint ?? ''} />
+    </section>
+  );
 }
 
 /**

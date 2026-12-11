@@ -1,4 +1,4 @@
-import { link } from './host/route';
+import { link } from '@asset-studio/plugin-kit';
 
 /**
  * Rusty Wandering's pages and the Studio plugin each lives in. A page's view is the path the standalone CMS had as its

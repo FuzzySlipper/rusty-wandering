@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { apiRequest } from '../host/api';
+import { apiRequest } from '@asset-studio/plugin-kit';
 import { atlasUrl, canyonStructuresUrl } from '../router';
 import { Breadcrumb, Empty, FactList, PageHeading } from '../host/ui';
 

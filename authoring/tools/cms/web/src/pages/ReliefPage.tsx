@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apiRequest, serverUrl } from '../host/api';
+import { apiRequest, serverUrl } from '@asset-studio/plugin-kit';
 import { atlasUrl, influencesUrl, reliefUrl } from '../router';
-import { syncView } from '../host/route';
+import { syncHref } from '../host/kit';
 import { cellCentre, cellMetres, digitsFor, gridRef, parseGridRef } from '../atlas/gridRef';
 import type { GoldenOverview } from '../types';
 import { Empty } from '../host/ui';
-import { useSessionState } from '../host/useSessionState';
+import { useSessionState } from '../host/kit';
 import { CHANGE_FULL_METRES, LOWERED_COLOUR, RAISED_COLOUR, biomeDrape, changeDrape, changeDrapeOf, footprintDrape, rockDrape, type Drape } from '../relief/drapes';
 import { decodeReliefTile, ruleEffect, switchedOff } from '../relief/grounds';
 import type { ReliefLine, ReliefSceneHandle, ReliefView, WalkedStatus } from '../viewer/ReliefScene';
@@ -271,7 +271,7 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
     scene.onSettled(() => {
       readCentre();
       if (resting) setPointer(scene.pick(resting.x, resting.y));
-      syncView(reliefUrl(scene.view()));
+      syncHref(reliefUrl(scene.view()));
     });
     const move = (event: PointerEvent) => {
       resting = { x: event.clientX, y: event.clientY };

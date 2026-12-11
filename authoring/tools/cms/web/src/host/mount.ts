@@ -1,7 +1,5 @@
+import { attachApiBase, attachRouteHost, followPluginLink, registerPluginKitElements, type StudioPluginContext } from '@asset-studio/plugin-kit';
 import { render, type ComponentChildren } from 'preact';
-import { attachApiBase } from './api';
-import { attachRouteHost, followPluginLink } from './route';
-import type { StudioPluginContext } from './studio';
 
 /** The stylesheet is scoped under this class, so it styles the plugin's tree and nothing of Studio's. */
 export const ROOT_CLASS = 'wandering-cms';
@@ -16,12 +14,14 @@ export interface PluginMount {
 }
 
 /**
- * Mount a Preact tree as a Studio plugin: attach the API base and the route host, scope the stylesheet, and follow
- * links to sibling plugins in place. Returns the dispose function Studio calls on unmount.
+ * Mount a Preact tree as a Studio plugin on @asset-studio/plugin-kit: attach the route host and the API base, register the
+ * kit's elements (`<as-review-bar>`, `<as-drift-banner>`), scope the stylesheet, and follow links to sibling plugins in
+ * place. Returns the dispose function Studio calls on unmount.
  */
 export async function mountPlugin(container: HTMLElement, ctx: StudioPluginContext, options: PluginMount, tree: () => ComponentChildren) {
-  const stopRoutes = attachRouteHost(ctx, options.siblings);
+  const routes = attachRouteHost(ctx, options.siblings);
   await attachApiBase(ctx.extBase, ctx.apiBase);
+  registerPluginKitElements();
   const style = document.createElement('style');
   style.textContent = options.css;
   const root = document.createElement('div');
@@ -30,7 +30,7 @@ export async function mountPlugin(container: HTMLElement, ctx: StudioPluginConte
   container.replaceChildren(style, root);
   render(tree(), root);
   return () => {
-    stopRoutes();
+    routes.dispose();
     render(null, root);
     root.removeEventListener('click', followPluginLink);
   };

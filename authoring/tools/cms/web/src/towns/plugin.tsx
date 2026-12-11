@@ -1,7 +1,7 @@
 import css from '../../style.css';
 import { mountPlugin } from '../host/mount';
 import { Shell, type NavEntry } from '../host/Shell';
-import type { StudioPluginContext } from '../host/studio';
+import { StudioPluginContext } from '@asset-studio/plugin-kit';
 import { TownBlocksPage } from '../pages/TownBlocksPage';
 import { TownsPage } from '../pages/TownsPage';
 import { PLUGINS, SIBLINGS, activeSection, townBlocksUrl, townsUrl } from '../router';

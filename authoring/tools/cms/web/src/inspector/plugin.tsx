@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import css from '../../style.css';
-import { apiRequest } from '../host/api';
+import { apiRequest } from '@asset-studio/plugin-kit';
 import { mountPlugin } from '../host/mount';
-import { link } from '../host/route';
-import type { StudioAsset, StudioPluginInspectorContext } from '../host/studio';
+import { link } from '@asset-studio/plugin-kit';
+import { type StudioPluginAssetInfo as StudioAsset, StudioPluginInspectorContext } from '@asset-studio/plugin-kit';
 import { Empty, JsonView } from '../host/ui';
 import { SIBLINGS } from '../router';
 

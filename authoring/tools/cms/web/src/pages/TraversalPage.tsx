@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apiRequest, isAbortError } from '../host/api';
+import { apiRequest, isAbortError } from '@asset-studio/plugin-kit';
 import { traversalUrl } from '../router';
 import type { TraversalSpot, TraversalSpotRecord, TraversalSpotRow } from '../types';
 import { Breadcrumb, Empty, FactList, JsonView, PageHeading } from '../host/ui';

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { apiRequest } from '../host/api';
+import { apiRequest } from '@asset-studio/plugin-kit';
 import { influencesUrl } from '../router';
 import { Empty, FactList, PageHeading } from '../host/ui';
 import { hexRgb } from '../atlas/layers';
-import { useSessionState } from '../host/useSessionState';
+import { useSessionState } from '../host/kit';
 
 /** A rule from the influences export (authoring/tools/golden-seed InfluenceExport, #11227). */
 interface InfluenceRule {

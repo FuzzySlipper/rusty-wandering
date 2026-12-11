@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apiRequest } from '../host/api';
+import { apiRequest } from '@asset-studio/plugin-kit';
 import { townBlocksUrl } from '../router';
-import { go } from '../host/route';
+import { useFlick } from '../host/kit';
 import { Empty, FactList, PageHeading } from '../host/ui';
 import type { TownBlockSceneHandle } from '../viewer/TownBlockScene';
 import {
@@ -53,18 +53,7 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
   const chosen = order.find(key => key === blockKey) ?? order[0];
   const block = doc?.blocks.find(candidate => candidate.key === chosen);
   const interior = interiors.find(candidate => INTERIOR + candidate.key === chosen);
-  useEffect(() => {
-    if (!chosen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
-      const step = event.key === 'ArrowRight' || event.key === 'j' ? 1 : event.key === 'ArrowLeft' || event.key === 'k' ? -1 : 0;
-      if (!step) return;
-      go(townBlocksUrl(order[(order.indexOf(chosen) + step + order.length) % order.length]));
-      event.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [chosen, order.length]);
+  useFlick(order, chosen, townBlocksUrl);
 
   if (error) return <Empty>The town blocks could not be read ({error}).</Empty>;
   if (!doc) return <p class="muted">Loading town blocks…</p>;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { apiRequest, serverUrl } from '../host/api';
+import { apiRequest, serverUrl } from '@asset-studio/plugin-kit';
 import { atlasUrl, caveUrl, reliefUrl, systemUrl, undergroundUrl } from '../router';
-import { syncView } from '../host/route';
+import { syncHref } from '../host/kit';
 import type {
   CanyonCensus,
   GoldenCaveRow,
@@ -21,7 +21,7 @@ import { digitsFor, gridRef } from '../atlas/gridRef';
 import { BASE_MODES, FARM_BANDS, loadContinent, paintContinent, paintFarmland, paintWindow, sampleAt, type BaseMode, type ContinentRaster, type Legend } from '../atlas/layers';
 import { Empty, FactList, JsonView } from '../host/ui';
 import { GoldenNotes } from '../world/golden';
-import { useSessionState } from '../host/useSessionState';
+import { useSessionState } from '../host/kit';
 
 /** Walked reaches below this flow (m³/s) stay on the server: there are tens of thousands of them. */
 const DEFAULT_MIN_FLOW = 1;
@@ -731,7 +731,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
               onCamera={setCamera}
               onPick={pick => {
                 setSelected(pick);
-                if (pick) syncView(atlasUrl(pick.ref));
+                if (pick) syncHref(atlasUrl(pick.ref));
               }}
               onHover={setHover}
             />

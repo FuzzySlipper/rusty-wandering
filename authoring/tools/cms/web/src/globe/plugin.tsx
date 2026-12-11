@@ -1,7 +1,7 @@
 import css from '../../style.css';
 import { mountPlugin } from '../host/mount';
 import { Shell } from '../host/Shell';
-import type { StudioPluginContext } from '../host/studio';
+import { StudioPluginContext } from '@asset-studio/plugin-kit';
 import { GlobePage } from '../pages/GlobePage';
 import { PLUGINS, SIBLINGS } from '../router';
 import { usePluginRoute } from '../views';

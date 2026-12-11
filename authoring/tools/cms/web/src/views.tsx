@@ -1,5 +1,6 @@
 import { useEffect } from 'preact/hooks';
-import { openedOn, openSibling, showView, useView } from './host/route';
+import { openedOn, openSibling, showView } from '@asset-studio/plugin-kit';
+import { useView } from './host/kit';
 import { parseView, pluginOf, type PluginId, type Route } from './router';
 
 /**

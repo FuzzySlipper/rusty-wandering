@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { apiRequest } from '../host/api';
+import { apiRequest } from '@asset-studio/plugin-kit';
 import { reliefUrl, townBlocksUrl, townsUrl } from '../router';
-import { go } from '../host/route';
+import { useFlick } from '../host/kit';
 import { Empty, FactList, PageHeading } from '../host/ui';
 import { TILE_COLOURS, TILE_NAMES, type KitEntry, type TownBlocksDocument } from '../townBlocks';
 import { cellKey, flagged, pieceAt, steps, swappedTown, toFrame, type StoodPiece, type TownDetail, type TownsIndex } from '../towns';
@@ -74,18 +74,7 @@ export function TownsPage({ slug }: { slug?: string }) {
     };
   }, [chosen?.slug]);
 
-  useEffect(() => {
-    if (!chosen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
-      const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'j' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'k' ? -1 : 0;
-      if (!step) return;
-      go(townsUrl(order[(order.indexOf(chosen) + step + order.length) % order.length].slug));
-      event.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [chosen?.slug, order.length]);
+  useFlick(order.map(town => town.slug), chosen?.slug, townsUrl);
 
   if (error) return <Empty>The towns could not be read ({error}).</Empty>;
   if (!index) return <p class="muted">Loading towns…</p>;
