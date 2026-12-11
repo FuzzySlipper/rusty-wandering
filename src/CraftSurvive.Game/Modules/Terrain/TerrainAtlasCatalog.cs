@@ -375,8 +375,7 @@ internal sealed class TerrainAtlasCatalog : IDisposable
             readout.Textures.Length != 1 ||
             readout.VoxelAtlases.Length != 1 ||
             readout.AtlasRegions.Length != layout.Regions.Count ||
-            readout.VoxelSurfaces.Length != materialsExpected ||
-            string.IsNullOrWhiteSpace(readout.CanonicalHash))
+            readout.VoxelSurfaces.Length != materialsExpected)
         {
             throw new InvalidOperationException(
                 $"Engine did not retain the complete CraftSurvive block catalog: {readout.Entries.Length} entries, " +
