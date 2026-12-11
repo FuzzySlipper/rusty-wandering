@@ -13,6 +13,8 @@ string designPath = Path.Combine(root, "authoring/tools/WorldSketch/designs/wand
 int? seedOverride = null, widthOverride = null, randomOverride = null;
 double? radiusOverride = null, freedomOverride = null;
 string? outDir = null;
+string? namesPath = null;
+string? checkNames = null;
 int scale = 2;
 int detailWidth = 0;
 // The detailed globe's cells are smaller, so its slopes are steeper than the sketch's; its hillshade is gentler.
@@ -33,8 +35,11 @@ for (int k = 0; k < args.Length; k++)
         case "--freedom": freedomOverride = double.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--detail": detailWidth = int.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--no-peninsula": noPeninsula = true; break;
+        case "--names": namesPath = Next(); break;
+        case "--check-names": checkNames = Next(); break;
         case "-h" or "--help":
-            Console.WriteLine("worldsketch [--design FILE|none] [--seed N] [--width N] [--radius KM] [--random N] [--scale N] [--detail N] [--freedom 0-2] [--no-peninsula] [--out DIR]");
+            Console.WriteLine("worldsketch [--design FILE|none] [--names FILE|none] [--seed N] [--width N] [--radius KM] [--random N] [--scale N] [--detail N] [--freedom 0-2] [--no-peninsula] [--out DIR]");
+            Console.WriteLine("worldsketch [--design FILE] --check-names FILE   (checks a names file against the design; prints {\"problems\": [...]})");
             return 0;
         default: throw new ArgumentException($"Unknown argument {args[k]} (try --help).");
     }
@@ -63,7 +68,30 @@ void Stage(string name)
     last = clock.Elapsed.TotalSeconds;
 }
 
+// The names (#11520): --names, else the design's own names file; "none" keeps the design names.
+string? namesFile = namesPath ?? design.Names;
+if (checkNames is not null)
+{
+    // Studio's data editor asks this before it saves the names file: it reads as the sketch reads it and names what the design has.
+    List<string> problems = [];
+    try
+    {
+        GlobeNames candidate = GlobeNames.Read(File.ReadAllText(checkNames), checkNames);
+        WorldLayout checkedLayout = WorldLayout.Build(design, seed, root, grid.CellNorthKm, notes);
+        problems.AddRange(candidate.Unmatched(checkedLayout, design).Select(key => $"{key} names nothing in the design {design.Name}"));
+    }
+    catch (Exception error) when (error is InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+    {
+        problems.Add(error.Message);
+    }
+
+    Console.WriteLine(JsonSerializer.Serialize(new { problems }, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+    return 0;
+}
+
+GlobeNames names = namesFile is null or "none" ? GlobeNames.None : GlobeNames.Load(Path.IsPathRooted(namesFile) ? namesFile : Path.Combine(namesPath is null ? root : Environment.CurrentDirectory, namesFile));
 WorldLayout layout = WorldLayout.Build(design, seed, root, grid.CellNorthKm, notes);
+notes.AddRange(names.Unmatched(layout, design).Select(key => $"the names file's {key} names nothing in this design"));
 Noise noise = new(seed, design.RadiusKm);
 ReliefModel model = new(design, layout, noise);
 ReliefGrid relief = new(grid, model);
@@ -74,7 +102,7 @@ Drainage drainage = new(grid, relief, climate, model.Smudge);
 Stage("drainage");
 WanderingLayers wandering = new(grid, design, layout, relief, climate, drainage, noise);
 Stage("chaos, blackouts, crossings");
-Sketch sketch = new(design, seed, grid, layout, model, relief, climate, drainage, wandering);
+Sketch sketch = new(design, seed, grid, layout, model, relief, climate, drainage, wandering, names);
 
 string output = outDir ?? Path.Combine(root, "authoring/assets/worldsketch-out", $"{design.Name}-seed{seed}");
 Directory.CreateDirectory(output);
@@ -124,6 +152,7 @@ File.WriteAllText(Path.Combine(output, "run.json"), JsonSerializer.Serialize(new
     design.Name,
     Seed = seed,
     Design = designPath,
+    Names = names.Source,
     design.RadiusKm,
     design.Freedom,
     grid.Width,

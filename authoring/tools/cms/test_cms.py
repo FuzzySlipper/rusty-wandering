@@ -467,14 +467,14 @@ class DataCheckTests(unittest.TestCase):
         self.check = DataCheck(Library())
 
     def file(self, relative):
-        return (self.check.library.content / relative).read_text(encoding="utf-8")
+        return (self.check.library.repo / relative).read_text(encoding="utf-8")
 
     def test_the_shipped_files_are_sound(self):
         for relative in COLLECTIONS:
-            self.assertEqual(self.check.validate({"path": "content/game/" + relative, "content": self.file(relative)})["errors"], [], relative)
+            self.assertEqual(self.check.validate({"path": relative, "content": self.file(relative)})["errors"], [], relative)
 
     def test_a_record_alone_is_checked_in_the_file_as_it_stands(self):
-        names = json.loads(self.file("settlements/names.json"))
+        names = json.loads(self.file("content/game/settlements/names.json"))
         port = names["kinds"]["Port"] | {"names": names["kinds"]["Port"]["names"] + [names["kinds"]["Town"]["names"][0]]}
         result = self.check.validate({"path": "content/game/settlements/names.json", "recordId": "Port", "record": port,
                                       "content": json.dumps(port)})
@@ -482,7 +482,7 @@ class DataCheckTests(unittest.TestCase):
         self.assertIn(names["kinds"]["Town"]["names"][0], result["errors"][0]["message"])
 
     def test_the_game_readers_refuse_what_the_game_would(self):
-        people = json.loads(self.file("towns/people.json"))
+        people = json.loads(self.file("content/game/towns/people.json"))
         people["people"]["inn"]["keepers"][0]["portrait"]["texel"] = 0
         result = self.check.validate({"path": "content/game/towns/people.json", "content": json.dumps(people)})
         self.assertFalse(result["ok"])
@@ -490,13 +490,22 @@ class DataCheckTests(unittest.TestCase):
         with self.assertRaises(BadRequestError):
             self.check.validate({"path": "content/game/towns/kit.json", "content": "{}"})
 
+    def test_the_globe_names_answer_to_worldsketch(self):
+        path = "authoring/tools/WorldSketch/designs/wandering-globe.names.json"
+        names = json.loads(self.file(path))
+        result = self.check.validate({"path": path, "recordId": "land:The old countrie", "record": {"name": "Halden"}, "content": "{}"})
+        self.assertEqual([e["message"] for e in result["errors"]], ["land:The old countrie names nothing in the design wandering-globe"])
+        names["labels"]["sea:crossing"].pop("at")
+        result = self.check.validate({"path": path, "content": json.dumps(names)})
+        self.assertIn("say where it stands", result["errors"][0]["message"])
+
     def test_every_checked_collection_names_the_check(self):
         manifest = json.loads((StudioManifestTests.ROOT / "asset-studio.json").read_text())
-        checked = {c["source"]["path"].removeprefix("content/game/"): c for c in manifest["dataCollections"] if c.get("validate")}
+        checked = {c["source"]["path"]: c for c in manifest["dataCollections"] if c.get("validate")}
         self.assertEqual(set(checked), set(COLLECTIONS))
-        for collection in checked.values():
+        for path, collection in checked.items():
             self.assertEqual(collection["validate"], {"service": "wandering-api", "endpoint": "/api/data/validate"})
-            self.assertEqual(collection["source"]["collectionPath"], COLLECTIONS[collection["source"]["path"].removeprefix("content/game/")])
+            self.assertEqual(collection["source"]["collectionPath"], COLLECTIONS[path][0])
 
 
 class StudioManifestTests(unittest.TestCase):

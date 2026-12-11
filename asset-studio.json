@@ -135,6 +135,29 @@
       ]
     },
     {
+      "id": "globe-names",
+      "label": "Globe names",
+      "description": "The world gazetteer: what WorldSketch's globe maps and stats call each landmass, sea, island group, site, band and crossing.",
+      "icon": "🗺️",
+      "group": "Naming",
+      "sidebar": true,
+      "source": {"kind": "pack", "path": "authoring/tools/WorldSketch/designs/wandering-globe.names.json", "collectionPath": "labels"},
+      "settingsKeys": ["about", "wiki"],
+      "titleField": "name",
+      "listColumns": ["everyday"],
+      "writable": true,
+      "wiki": ["wandering-years/naming-and-culture"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"},
+      "fields": [
+        {"path": "name", "label": "Map name"},
+        {"path": "everyday", "label": "Everyday name", "help": "What people say (the Lee, the Wrack); the stats show it beside the map name."},
+        {"path": "label", "label": "Shown on the maps", "help": "false keeps the name off the pictures; the stats still use it."},
+        {"path": "at", "label": "Stands at", "help": "[latitude, longitude] in degrees: where a sea's, group's or band's name is drawn."},
+        {"path": "members", "label": "Members", "widget": "tags", "help": "A group's land, by the design's names; the members' own design names are then left off the maps."},
+        {"path": "names", "label": "Pool", "widget": "tags", "help": "For a random:… label only: names for the seeded continents, in order."}
+      ]
+    },
+    {
       "id": "town-people",
       "label": "Town keepers",
       "description": "Who keeps each town service; a town draws one per service from its list.",

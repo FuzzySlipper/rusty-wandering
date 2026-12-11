@@ -49,27 +49,28 @@ internal static class Stats
             List<int> cells = [.. Enumerable.Range(0, grid.Count).Where(c => s.Relief.Land[c] && s.Relief.Owner[c] == k)];
             if (cells.Count == 0)
             {
-                text.AppendLine($"  {land.Name}: no land");
+                text.AppendLine($"  {Landmass(s, land)}: no land");
                 continue;
             }
 
-            text.AppendLine($"  {land.Name} ({land.Source}{(land.Chaos > 0 ? $", chaos source {land.Chaos:0.##}" : "")}): {Area(grid, cells) / 1e6:0.00} million km²; {Climate(s, cells)}; chaos mean {Mean(s, cells, s.Wandering.Chaos):0.00}, max {cells.Max(c => s.Wandering.Chaos[c]):0.00}");
+            text.AppendLine($"  {Landmass(s, land)} ({land.Source}{(land.Chaos > 0 ? $", chaos source {land.Chaos:0.##}" : "")}): {Area(grid, cells) / 1e6:0.00} million km²; {Climate(s, cells)}; chaos mean {Mean(s, cells, s.Wandering.Chaos):0.00}, max {cells.Max(c => s.Wandering.Chaos[c]):0.00}");
             text.AppendLine($"    {Shares(BiomeAreas(s, cells), Area(grid, cells), 4)}");
         }
 
         text.AppendLine();
+        Gazetteer(s, text);
         Peninsula(s, text);
         Crossings(s, text);
 
         text.AppendLine("Chaos");
         text.AppendLine($"  solved in {s.Wandering.ChaosIterations} sweeps; spreads about {s.Design.Chaos.LandReachKm:0} km over land, {s.Design.Chaos.SeaReachKm:0} km over the sea, {s.Design.Chaos.LakeReachKm:0} km over lakes; sources reach full strength {s.Design.Chaos.InlandKm:0} km from open water");
-        foreach (BandFeature ward in s.Layout.Wards) text.AppendLine($"  ward: {ward.Name}, strength {ward.Strength:0.##}, {ward.HalfWidthKm:0} km half-wide");
+        foreach (BandFeature ward in s.Layout.Wards) text.AppendLine($"  ward: {s.Names.Of("ward", ward.Name)}, strength {ward.Strength:0.##}, {ward.HalfWidthKm:0} km half-wide");
         text.AppendLine();
 
         text.AppendLine("Rivers (largest mouths)");
         foreach (Mouth mouth in s.Drainage.Mouths.Take(10))
         {
-            string owner = mouth.Owner >= 0 ? s.Layout.Land[mouth.Owner].Name : "?";
+            string owner = mouth.Owner >= 0 ? Landmass(s, s.Layout.Land[mouth.Owner]) : "?";
             text.AppendLine($"  {mouth.DischargeM3s,8:N0} m³/s from {mouth.BasinKm2 / 1e6,5:0.00} million km², {owner}, mouth at {Where(grid, mouth.Cell)}");
         }
 
@@ -89,7 +90,7 @@ internal static class Stats
     {
         if (s.Layout.Frame is not { } frame || s.Layout.Peninsula is not { } design) return;
         Grid grid = s.Grid;
-        text.AppendLine($"The peninsula ({design.Name})");
+        text.AppendLine($"{s.Names.Peninsula} ({design.Name})");
         text.AppendLine($"  box {frame.SizeKm:0} km about {Geo.LatLon(frame.Lat, frame.Lon)}, design north at bearing {frame.Bearing:0}°");
         int centre = grid.Nearest(frame.Lat, frame.Lon);
         double u = s.Climate.WindEast[centre], v = s.Climate.WindNorth[centre];
@@ -148,10 +149,37 @@ internal static class Stats
         text.AppendLine("Crossings");
         foreach (Route route in s.Wandering.Routes)
         {
-            string via = route.Via.Count > 0 ? $" by way of {string.Join(", ", route.Via)}" : "";
-            text.AppendLine($"  {route.Name}: {route.From} to {route.To}{via}, {route.Km:N0} km by sea");
+            string via = route.Via.Count > 0 ? $" by way of {string.Join(", ", route.Via.Select(site => s.Names.Of("site", site)))}" : "";
+            text.AppendLine($"  {s.Names.Of("crossing", route.Name)}: {s.Names.Of("site", route.From)} to {s.Names.Of("site", route.To)}{via}, {route.Km:N0} km by sea");
             text.AppendLine($"    {route.DaysOut:0} days out and {route.DaysBack:0} back at {route.KmPerDay:0} km a day in a fair wind; longest stretch on open ocean {route.OpenKm:N0} km (about {route.OpenKm / route.KmPerDay:0} days)");
-            text.AppendLine($"    {route.BlackoutKm:N0} km ({route.BlackoutKm / Math.Max(1, route.Km):P0}) through blackout bands; chaos on the way at most {route.MaxChaos:0.000}");
+            text.AppendLine($"    {route.BlackoutKm:N0} km ({route.BlackoutKm / Math.Max(1, route.Km):P0}) through {string.Join(" or ", s.Layout.Blackouts.Select(band => s.Names.Of("blackout", band.Name)).DefaultIfEmpty("blackout bands"))}; chaos on the way at most {route.MaxChaos:0.000}");
+        }
+
+        text.AppendLine();
+    }
+
+    /// <summary>A landmass as the stats name it: its map name (and everyday name), with its group's, and its design name where they differ.</summary>
+    private static string Landmass(Sketch s, LandFeature land)
+    {
+        if (s.Names.LabelOf("land", land.Name) is null && s.Names.GroupOf(land.Name) is { } group) return $"{group.Name}: {land.Name}";
+        string name = land.Source == "random" ? s.LandName(land) : s.Names.Spoken("land", land.Name);
+        return name == land.Name ? name : $"{name} [{land.Name}]";
+    }
+
+    /// <summary>Every label the names file gives (#11520), by kind, for checking the maps against.</summary>
+    private static void Gazetteer(Sketch s, StringBuilder text)
+    {
+        if (s.Names.Source is null) return;
+        text.AppendLine($"Names ({Path.GetFileName(s.Names.Source)})");
+        foreach (IGrouping<string, GlobeNames.Label> kind in s.Names.All.GroupBy(label => label.Kind))
+        {
+            string Entry(GlobeNames.Label label) => kind.Key switch
+            {
+                "random" => $"seeded continents: {string.Join(", ", label.Pool)}",
+                "group" => $"{label.Name}{(label.Everyday is { Length: > 0 } e ? $" (\"{e}\")" : "")}: {label.Members.Count} isles",
+                _ => $"{label.Name}{(label.Everyday is { Length: > 0 } e ? $" (\"{e}\")" : "")}{(label.Id.Length > 0 && label.Id != label.Name && GlobeNames.FeatureKinds.Contains(kind.Key) ? $" [{label.Id}]" : "")}",
+            };
+            text.AppendLine($"  {kind.Key}: {string.Join("; ", kind.Select(Entry))}");
         }
 
         text.AppendLine();

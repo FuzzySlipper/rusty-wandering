@@ -11,6 +11,12 @@ internal sealed record WorldDesign
 {
     public string Name { get; init; } = "world";
 
+    /// <summary>
+    /// The names file (#11520), relative to the repository root: what the maps and stats call each feature (<see cref="GlobeNames"/>).
+    /// None keeps every feature's design name.
+    /// </summary>
+    public string? Names { get; init; }
+
     /// <summary>Seeds the coast and relief noise and the random continents (the command line's --seed overrides it).</summary>
     public int Seed { get; init; } = 1;
 

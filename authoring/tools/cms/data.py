@@ -1,6 +1,8 @@
 """The data collections' check (#11519): Studio's data editor (asset-studio.json `dataCollections`, each with
 `validate: {"service": "wandering-api", "endpoint": "/api/data/validate"}`) asks it before saving a record, and the product's
 own reader for the file answers (authoring/tools/cms/DataCheck), so a saved file reads in the game as the test lanes read it.
+The globe's names (#11520) are WorldSketch's, so WorldSketch's own reader answers for them (`--check-names`), against the
+design they name.
 
 Studio sends the whole file as it would save it, or, for a dry run, the one record: a record is put in the file as it stands
 first, under the file's collection and the record's id.
@@ -16,37 +18,51 @@ from checks import ensure_built
 from library import REPO
 from router import BadRequestError, ConflictError
 
-CHECK_PROJECT = "authoring/tools/cms/DataCheck"
-CHECK_DLL = f"{CHECK_PROJECT}/bin/Release/net10.0/DataCheck.dll"
-CHECK_SOURCES = (CHECK_PROJECT, "src/CraftSurvive.Game/Modules/Towns", "src/CraftSurvive.Game/Modules/WorldGen", "Directory.Build.props")
 CHECK_TIMEOUT_S = 60
 CONTENT = "content/game/"
-# Each checked file, under content/game, and the key its records sit under.
+GLOBE_DESIGN = "authoring/tools/WorldSketch/designs/wandering-globe.json"
+
+
+class Checker:
+    """A dotnet tool that reads a candidate file as its owner does and prints {"problems": [...]}."""
+
+    def __init__(self, what, project, dll, sources, arguments):
+        self.what, self.project, self.dll, self.sources, self.arguments = what, project, dll, sources, arguments
+
+
+PRODUCT = Checker("The data check", "authoring/tools/cms/DataCheck", "authoring/tools/cms/DataCheck/bin/Release/net10.0/DataCheck.dll",
+                  ("authoring/tools/cms/DataCheck", "src/CraftSurvive.Game/Modules/Towns", "src/CraftSurvive.Game/Modules/WorldGen",
+                   "Directory.Build.props"),
+                  lambda repo, path, candidate: [str(repo / CONTENT), path.removeprefix(CONTENT), str(candidate)])
+GLOBE = Checker("The globe names check", "authoring/tools/WorldSketch", "authoring/tools/WorldSketch/bin/Release/net10.0/WorldSketch.dll",
+                ("authoring/tools/WorldSketch",),
+                lambda repo, path, candidate: ["--design", str(repo / GLOBE_DESIGN), "--check-names", str(candidate)])
+
+# Each checked file, from the repository root: the key its records sit under, and who reads it.
 COLLECTIONS = {
-    "towns/people.json": "people",
-    "towns/services.json": "services",
-    "settlements/names.json": "kinds",
+    "content/game/towns/people.json": ("people", PRODUCT),
+    "content/game/towns/services.json": ("services", PRODUCT),
+    "content/game/settlements/names.json": ("kinds", PRODUCT),
+    "authoring/tools/WorldSketch/designs/wandering-globe.names.json": ("labels", GLOBE),
 }
 
 
 class DataCheck:
     def __init__(self, library):
         self.library = library
-        # The check is the service's own checkout's code; the files are the library's content.
+        # The checks are the service's own checkout's code; the files are the library's (a worktree's, when Studio saves there).
         self.code = REPO
         self.build_lock = threading.Lock()
 
     def _file(self, path):
         relative = str(path or "").replace("\\", "/")
-        if relative.startswith(CONTENT):
-            relative = relative[len(CONTENT):]
         if relative not in COLLECTIONS:
-            raise BadRequestError(f"No check reads {path!r}: it checks {', '.join(CONTENT + name for name in COLLECTIONS)}.")
+            raise BadRequestError(f"No check reads {path!r}: it checks {', '.join(COLLECTIONS)}.")
         return relative
 
     def candidate(self, relative, content, record_id, record):
         """The whole file to check: `content` when it is the file, else the file as it stands with the record put in."""
-        key = COLLECTIONS[relative]
+        key = COLLECTIONS[relative][0]
         try:
             sent = json.loads(content) if content else None
         except json.JSONDecodeError as error:
@@ -55,7 +71,7 @@ class DataCheck:
             return content
         if record_id in (None, ""):
             raise BadRequestError("Send the whole file, or a record with its id.")
-        current = json.loads((self.library.content / relative).read_text(encoding="utf-8"))
+        current = json.loads((self.library.repo / relative).read_text(encoding="utf-8"))
         collection = current.get(key)
         if isinstance(collection, dict):
             collection[str(record_id)] = record if record is not None else sent
@@ -71,19 +87,20 @@ class DataCheck:
             raise BadRequestError("Send {path, content, recordId, record} as Studio's data editor does.")
         relative = self._file(body.get("path"))
         text = self.candidate(relative, body.get("content"), body.get("recordId"), body.get("record"))
-        dll = ensure_built(self.code, CHECK_PROJECT, CHECK_DLL, CHECK_SOURCES, self.build_lock, "The data check")
+        checker = COLLECTIONS[relative][1]
+        dll = ensure_built(self.code, checker.project, checker.dll, checker.sources, self.build_lock, checker.what)
         with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as file:
             file.write(text)
             candidate = Path(file.name)
         try:
-            process = subprocess.run(["dotnet", str(dll), str(self.library.content), relative, str(candidate)],
+            process = subprocess.run(["dotnet", str(dll), *checker.arguments(self.library.repo, relative, candidate)],
                                      cwd=self.code, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S)
         except (OSError, subprocess.SubprocessError) as error:
-            raise ConflictError(f"The data check did not run: {error}")
+            raise ConflictError(f"{checker.what} did not run: {error}")
         finally:
             candidate.unlink(missing_ok=True)
         if process.returncode:
-            raise ConflictError(f"The data check failed: {(process.stderr or process.stdout).strip()[-300:]}")
+            raise ConflictError(f"{checker.what} failed: {(process.stderr or process.stdout).strip()[-300:]}")
         problems = json.loads(process.stdout)["problems"]
         return {"ok": not problems, "errors": [{"path": "", "message": problem} for problem in problems], "warnings": []}
 

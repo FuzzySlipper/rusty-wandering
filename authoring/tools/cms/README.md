@@ -24,13 +24,14 @@ catalog, provenance and reviews; this folder holds the project's own pages, as S
   `runStudioToolJob` and follows its log (`followStudioJob` in `web/src/host/kit.ts`). The job's `args` and the
   service's `FLAGS` and limits must agree; `test_cms.py` holds them together.
 - `data.py` checks a save from Studio's data editor (#11519). The game-data collections (`dataCollections` in
-  `asset-studio.json`: Settlement names, Town keepers, Town services) are Studio's own sidebar entries, edited and saved by
+  `asset-studio.json`: Settlement names, Globe names, Town keepers, Town services) are Studio's own sidebar entries, edited and saved by
   Studio byte for byte into the checkout it reads (a worktree's with `&wt=`). Each names `validate: {"service":
   "wandering-api", "endpoint": "/api/data/validate"}`, so before a save Studio sends the file here, and the product's own
   reader for it (`DataCheck/`, which compiles `TownContent` and `SettlementNames` as the test lanes do) refuses what the game
-  would. A dry run sends one record, which is put into the file as it stands first. `checks.py` builds a check on demand,
+  would; the globe's names (#11520) answer to WorldSketch's own reader (`--check-names`, against `wandering-globe.json`).
+  A dry run sends one record, which is put into the file as it stands first. `checks.py` builds a check on demand,
   for this and the town block check alike. A new collection on a checked file adds the file to `COLLECTIONS` in `data.py`
-  and to `DataCheck/Program.cs`; `test_cms.py` holds the manifest and the list together.
+  with its checker (and a product file to `DataCheck/Program.cs`); `test_cms.py` holds the manifest and the list together.
 - `inspect_asset.py` answers the inspector (`/api/inspect?path=`): the game data that names a file (wildlife kind,
   species, flora species, kit piece, block) and the provenance entries that name it.
 - `cache.py` caches parsed files by mtime and size.

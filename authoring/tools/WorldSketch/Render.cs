@@ -32,7 +32,12 @@ internal sealed class MapView(double west, double lonSpan, double north, double 
 /// <summary>Everything a picture may read.</summary>
 internal sealed record Sketch(
     WorldDesign Design, int Seed, Grid Grid, WorldLayout Layout, ReliefModel Model, ReliefGrid Relief, Climate Climate,
-    Drainage Drainage, WanderingLayers Wandering);
+    Drainage Drainage, WanderingLayers Wandering, GlobeNames Names)
+{
+    /// <summary>A landmass's name on the maps: its label's, a seeded continent's from the pool, else its design name.</summary>
+    internal string LandName(LandFeature land) =>
+        land.Source == "random" && int.TryParse(land.Name.AsSpan(land.Name.LastIndexOf(' ') + 1), out int n) ? Names.Seeded(n) : Names.Of("land", land.Name);
+}
 
 /// <summary>The sketch's pictures.</summary>
 internal static class Render
@@ -47,6 +52,11 @@ internal static class Render
     private static readonly Rgb Snow = (0.95, 0.96, 0.98);
     private static readonly Rgb ChaosColour = (0.55, 0.06, 0.32);
     private static readonly Rgb BlackoutColour = (0.92, 0.35, 0.92);
+    /// <summary>How far, in line widths, a group's name may stand from its members' middle.</summary>
+    private const double GroupLabelReachLines = 12;
+
+    private static readonly Rgb BlackoutLabelColour = (1, 0.75, 1);
+    private static readonly Rgb SeaLabelColour = (0.75, 0.88, 1);
     private static readonly Rgb White = (1, 1, 1);
     private static readonly Rgb OutlineColour = (0.98, 0.98, 0.94);
     private static readonly Rgb BeltColour = (0.62, 0.36, 0.16);
@@ -294,8 +304,9 @@ internal static class Render
             double x = view.X(site.Lon), y = view.Y(site.Lat);
             Draw.Disc(image, x, y, 2.5 * line, Draw.Ink);
             Draw.Disc(image, x, y, 1.6 * line, site.Kind == "Port" ? RouteColour : White);
-            (double left, double top) = PlaceLabel(placed, image, x, y, line, site.Name, textScale);
-            Draw.Text(image, left, top, site.Name, White, textScale);
+            string name = s.Names.Of("site", site.Name);
+            (double left, double top) = PlaceLabel(placed, image, x, y, line, name, textScale);
+            Draw.Text(image, left, top, name, White, textScale);
         }
     }
 
@@ -357,7 +368,10 @@ internal static class Render
         for (int k = 0; k < s.Layout.Land.Count; k++)
         {
             LandFeature land = s.Layout.Land[k];
-            if (!land.Label) continue;
+            // A group's member is named by its group (#11520) unless the names file labels it too.
+            bool own = s.Names.LabelOf("land", land.Name) is { } label ? label.Shown : land.Label && s.Names.GroupOf(land.Name) is null;
+            if (!own) continue;
+            string name = s.LandName(land);
             int best = -1;
             double bestScore = 0;
             double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
@@ -374,29 +388,77 @@ internal static class Render
             if (best < 0) continue;
             double x = view.X(grid.Lon(best % grid.Width)), y = view.Y(grid.Lat(best / grid.Width));
             if (x < 0 || y < 0 || x >= view.Width || y >= view.Height) continue;
-            double width = Draw.TextWidth(land.Name.ToUpperInvariant(), textScale);
+            double width = Draw.TextWidth(name.ToUpperInvariant(), textScale);
             double across = Math.Max(maxX - minX, maxY - minY);
             if (across >= width)
             {
-                Draw.Text(image, x, y, land.Name, White, textScale, centre: true);
-                placed.Add(BoxOf(x - (width / 2.0), y, land.Name, textScale));
+                Draw.Text(image, x, y, name, White, textScale, centre: true);
+                placed.Add(BoxOf(x - (width / 2.0), y, name, textScale));
                 continue;
             }
 
             // Land narrower than its name (an isle) is named beside itself, as a site is, rather than hidden under it.
-            (double left, double top) = PlaceLabel(placed, image, (minX + maxX) / 2, (minY + maxY) / 2, line, land.Name, textScale, (across / 2) + line);
-            Draw.Text(image, left, top, land.Name, White, textScale);
+            (double left, double top) = PlaceLabel(placed, image, (minX + maxX) / 2, (minY + maxY) / 2, line, name, textScale, (across / 2) + line);
+            Draw.Text(image, left, top, name, White, textScale);
+        }
+
+        // Seas and oceans (#11520), and each Foul or blackout band where its label stands, else at its middle.
+        foreach (GlobeNames.Label sea in s.Names.Seas) FreeLabel(placed, image, view, sea.At!, sea.Name, SeaLabelColour, textScale);
+        foreach (BandFeature band in s.Layout.Blackouts)
+        {
+            if (s.Names.LabelOf("blackout", band.Name) is not { Shown: true } label) continue;
+            List<(double Lat, double Lon)> points = [.. band.Line.Points()];
+            (double lat, double lon) = label.At is { } at ? (at[0], at[1]) : points[points.Count / 2];
+            FreeLabel(placed, image, view, [lat, lon], label.Name, BlackoutLabelColour, textScale);
+        }
+
+        // An island group (#11520) is named once, where its file says or beside the middle of its members' land.
+        foreach (GlobeNames.Label group in s.Names.Groups.Where(group => group.Shown))
+        {
+            int[] members = [.. s.Layout.Land.Select((land, k) => (land, k)).Where(p => group.Members.Contains(p.land.Name)).Select(p => p.k)];
+            double sumX = 0, sumY = 0, minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
+            int count = 0;
+            for (int c = 0; c < grid.Count; c++)
+            {
+                if (!s.Relief.Land[c] || !members.Contains(s.Relief.Owner[c])) continue;
+                double cx = view.X(grid.Lon(c % grid.Width)), cy = view.Y(grid.Lat(c / grid.Width));
+                if (cx < 0 || cy < 0 || cx >= view.Width || cy >= view.Height) continue;
+                (sumX, sumY, count) = (sumX + cx, sumY + cy, count + 1);
+                (minX, maxX, minY, maxY) = (Math.Min(minX, cx), Math.Max(maxX, cx), Math.Min(minY, cy), Math.Max(maxY, cy));
+            }
+
+            if (group.At is { } at)
+            {
+                FreeLabel(placed, image, view, at, group.Name, White, textScale);
+                continue;
+            }
+
+            if (count == 0) continue;
+            // Beside the members' middle, but no farther out than a site's label: a strung-out chain keeps its name close.
+            double reach = Math.Min(Math.Max(maxX - minX, maxY - minY) / 2, GroupLabelReachLines * line) + line;
+            (double left, double top) = PlaceLabel(placed, image, sumX / count, sumY / count, line, group.Name, textScale, reach);
+            Draw.Text(image, left, top, group.Name, White, textScale);
         }
 
         // On the world map only: up close, the red box marks the peninsula.
         if (view.Wraps && s.Layout.Frame is { } frame)
         {
             (double lat, double lon) = frame.ToGlobe(1.25, 0.2);
-            Draw.Text(image, view.X(lon), view.Y(lat), "The peninsula", (1, 0.85, 0.8), textScale);
-            placed.Add(BoxOf(view.X(lon), view.Y(lat), "The peninsula", textScale));
+            Draw.Text(image, view.X(lon), view.Y(lat), s.Names.Peninsula, (1, 0.85, 0.8), textScale);
+            placed.Add(BoxOf(view.X(lon), view.Y(lat), s.Names.Peninsula, textScale));
         }
 
         return placed;
+    }
+
+    /// <summary>A label set where its file says, centred there, when that is on the picture.</summary>
+    private static void FreeLabel(List<LabelBox> placed, Image image, MapView view, double[] at, string text, Rgb colour, int textScale)
+    {
+        double x = view.X(at[1]), y = view.Y(at[0]);
+        if (x < 0 || y < 0 || x >= view.Width || y >= view.Height) return;
+        double width = Draw.TextWidth(text.ToUpperInvariant(), textScale);
+        Draw.Text(image, x, y, text, colour, textScale, centre: true);
+        placed.Add(BoxOf(x - (width / 2.0), y, text, textScale));
     }
 
     private static void Graticule(Image image, MapView view, int textScale, double line)
@@ -544,7 +606,8 @@ internal static class Render
             Path(image, left, ward.Line.Points(), WardColour, 2);
         }
 
-        Draw.Text(image, 6, 6, s.Layout.Wards.Count > 0 ? "Chaos with the wards holding (0.1, 0.25, 0.5, 0.75 lines); blackouts hatched" : "Chaos (0.1, 0.25, 0.5, 0.75 lines); blackouts hatched", White, 1);
+        string bands = s.Layout.Blackouts.Count > 0 ? string.Join(", ", s.Layout.Blackouts.Select(band => s.Names.Of("blackout", band.Name))) + " hatched" : "no blackout bands";
+        Draw.Text(image, 6, 6, s.Layout.Wards.Count > 0 ? $"Chaos with the wards holding (0.1, 0.25, 0.5, 0.75 lines); {bands}" : $"Chaos (0.1, 0.25, 0.5, 0.75 lines); {bands}", White, 1);
         Draw.Text(image, w + 6, 6, s.Layout.Wards.Count > 0 ? "Chaos with no wards: geography alone" : "(no wards in the design)", White, 1);
         return image;
     }

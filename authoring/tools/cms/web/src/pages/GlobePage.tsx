@@ -87,10 +87,10 @@ const WIDTHS: Array<[string, string]> = [
 
 /** What each picture shows, in the order the tabs offer them. */
 const PICTURES: Record<string, string> = {
-  'design.png': 'Design: relief with the outlines, belts, peaks, chaos, blackouts, sites and crossings',
+  'design.png': 'Design: relief with the outlines, belts, peaks, chaos, the Foul Belt, sites and crossings',
   'detail-map.png': 'The detailed globe, worn by rivers, with its names, sites and crossings',
   'detail.png': 'The detailed globe alone',
-  'peninsula.png': 'The peninsula up close, with the sketch’s prevailing wind',
+  'peninsula.png': 'The Leeward March up close, with the sketch’s prevailing wind',
   'climate.png': 'Temperature and currents; rain and winds',
   'chaos.png': 'Chaos with the wards holding, and with none',
   'relief.png': 'Relief and biomes alone',
@@ -216,7 +216,7 @@ export function GlobePage({ folder }: { folder?: string }) {
         intro={
           <>
             WorldSketch draws the whole planet at about 40 km a cell from a world design: relief, a latitude-band climate, rivers and lakes,
-            biomes, and Wandering’s own layers (the peninsula placed on the globe, the bad country’s chaos, blackouts and sea crossings).
+            biomes, and Wandering’s own layers (the Leeward March placed on the globe, the Wrack’s chaos, the Foul Belt and sea crossings); the maps’ names come from the Globe names entry.
             It is for planning: placeholder quality, and the game never reads it. Studio runs <code>{overview.command}</code> into{' '}
             <code>{overview.outputFolder}</code> as its <code>{overview.toolJob}</code> job, one sketch at a time.
           </>
@@ -291,7 +291,7 @@ export function GlobePage({ folder }: { folder?: string }) {
             </select>
           </label>
           <label class="toggle">
-            <input type="checkbox" checked={settings.peninsula} onChange={event => update({ peninsula: (event.currentTarget as HTMLInputElement).checked })} /> Place the peninsula
+            <input type="checkbox" checked={settings.peninsula} onChange={event => update({ peninsula: (event.currentTarget as HTMLInputElement).checked })} /> Place the Leeward March
           </label>
           <button class="primary" type="button" disabled={busy || !design || !!design.error} onClick={() => design && void sketch(design.source, design.name)}>
             {busy ? `Sketching… ${elapsed} s` : 'Sketch the globe'}

@@ -26,6 +26,7 @@
 // are a scattered cluster, a little farther east, fanning out into the southern continent.
 {
   "Name": "wandering-globe",
+  "Names": "authoring/tools/WorldSketch/designs/wandering-globe.names.json",
   "Seed": 11,
   "RadiusKm": 6371,
   "Width": 1024,

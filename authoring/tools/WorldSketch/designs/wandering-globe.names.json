@@ -1,0 +1,127 @@
+{
+ "about": "What the globe's maps and stats call each feature (#11520), as den-wiki wandering-years/naming-and-culture settles the gazetteer. A key is a kind and the design's own name for the feature (land:The old country), which stays its id in wandering-globe.json; seas, island groups and the peninsula are free labels with ids of their own. name is the map name, everyday what people say; a sea stands at [latitude, longitude]; a group names its members' land once; label: false keeps a name off the maps. A feature with no label here keeps its design name.",
+ "wiki": "wandering-years/naming-and-culture",
+ "labels": {
+  "peninsula:lee": {
+   "name": "The Leeward March",
+   "everyday": "the Lee"
+  },
+  "land:The wider continent": {
+   "name": "The Great Wrack",
+   "everyday": "the Wrack"
+  },
+  "land:The old country": {
+   "name": "Halden",
+   "everyday": "the Old Crowns"
+  },
+  "land:The southern continent": {
+   "name": "The Sun Main"
+  },
+  "land:The great isle": {
+   "name": "Redreach"
+  },
+  "land:The lesser continent": {
+   "name": "Fernland"
+  },
+  "group:breakaways": {
+   "name": "The Breakaways",
+   "members": [
+    "The mid-ocean isles",
+    "The mid-ocean isles (south-west)",
+    "The mid-ocean isles (south-east)"
+   ]
+  },
+  "group:cinder-chain": {
+   "name": "The Cinder Chain",
+   "members": [
+    "The belt isles (1)",
+    "The belt isles (2)",
+    "The belt isles",
+    "The belt isles (4)",
+    "The belt isles (5)"
+   ],
+   "at": [
+    12,
+    -14
+   ]
+  },
+  "group:beryl-isles": {
+   "name": "The Beryl Isles",
+   "everyday": "the Beryls",
+   "members": [
+    "The rich isles",
+    "The rich isles (south)",
+    "The rich isles (south-west)",
+    "The rich isles (north-east)",
+    "The rich isles (north)",
+    "The rich isles (middle)",
+    "The rich isles (4)",
+    "The rich isles (5)",
+    "The rich isles (6)",
+    "The rich isles (7)",
+    "The rich isles (8)",
+    "The rich isles (9)",
+    "The rich isles (10)",
+    "The rich isles (11)",
+    "The rich isles (12)",
+    "The rich isles (13)"
+   ]
+  },
+  "sea:crossing": {
+   "name": "The Crossing",
+   "at": [
+    32,
+    -20
+   ]
+  },
+  "sea:pale": {
+   "name": "The Pale Sea",
+   "everyday": "the Pale",
+   "at": [
+    -12,
+    -125
+   ]
+  },
+  "blackout:The blackout belt": {
+   "name": "The Foul Belt",
+   "everyday": "the Foul",
+   "at": [
+    -38,
+    -20
+   ]
+  },
+  "ward:The Wall, if it holds": {
+   "name": "The Divide, if it holds"
+  },
+  "peak:The tower of the far interior": {
+   "name": "The far interior's Prime tower"
+  },
+  "peak:The tower beyond the neck": {
+   "name": "The Prime tower beyond the neck"
+  },
+  "site:The port": {
+   "name": "Port Lee"
+  },
+  "site:The old country's port": {
+   "name": "Halden's east port"
+  },
+  "site:The old country's northern cape": {
+   "name": "Halden's northern cape"
+  },
+  "site:The old country's western port": {
+   "name": "Halden's west port"
+  },
+  "site:The southern continent's eastern cape": {
+   "name": "Cape Clear"
+  },
+  "site:The rich isles": {
+   "name": "The Beryls' port"
+  },
+  "site:The mid-ocean isles": {
+   "name": "The Breakaways' port"
+  },
+  "site:The bad continent's north-west cape": {
+   "name": "The Wrack's north-west cape"
+  }
+ }
+}

@@ -24,6 +24,9 @@ A run takes a few seconds. It builds on its own (no `rusty install`, no submodul
 - `--detail N`: also make the detailed globe, `N` columns wide (5120 is about 8 km a cell: some 40 s, 80 s smudged, and 3.5 GB; the
   CMS offers 2048, 4096 and 5120).
 - `--out DIR`: default `authoring/assets/worldsketch-out/<name>-seed<seed>/` (ignored, regenerable).
+- `--names FILE|none`: the names file (default the design's `Names`); `none` draws the design's own names.
+- `--check-names FILE`: read a names file against the design (`--design`) and print `{"problems": [...]}`, as Studio's
+  Globe names entry does before it saves; nothing is sketched.
 
 ## Output
 
@@ -85,10 +88,29 @@ and radii are kilometres. The vocabulary follows the product's continent designs
   peninsula design's `[x, z]` as `DesignPoints`), `Strength` 1 as strongly as the open sea does.
 - `Blackouts`: bands along a line, `HalfWidthKm` wide, over open water only, uneven like weather, and fading toward
   coasts over `CoastFadeKm` (350; 0 for a band that lies on its own islands).
+- `Names`: the names file (see Names).
 - `Sites`: named places at `At`, or at the peninsula design's `[x, z]` as `Design`. `Crossings` join two sites by sea, calling at the
   sites in `Via` in order (a harbour on the way, a cape to coast round).
 - `Climate`: `EquatorC`, `PoleC`, `Bands` (the trade-wind and westerly belts' edges, 30° and 60° on Earth), `Recycle`
   (how much rain the land gives back, so how far rain carries inland), `GlobalRainMm`, `ContinentalKm`, `Currents`.
+
+## Names
+
+What the maps and stats call each feature comes from a names file (#11520), the design's `Names` (relative to the
+repository root): `designs/wandering-globe.names.json` holds the gazetteer den-wiki `wandering-years/naming-and-culture`
+settles, and Studio edits it as its Globe names sidebar entry. The design's own names stay the features' ids, so renaming
+one never touches its geometry. `labels` is keyed by kind and id:
+
+- `land:`, `site:`, `belt:`, `peak:`, `area:`, `blackout:`, `ward:` and `crossing:` with the design's name for the
+  feature: `name` (the map name) and `everyday` (what people say; the stats show both). `label: false` keeps a name off
+  the pictures. A band's name stands at its middle, or at `at`.
+- `sea:` and `group:` with an id of their own: a sea's name stands at `at` (`[latitude, longitude]`); a group names its
+  `members` (the design's land names) once, at `at` or beside their middle, in place of each member's design name.
+- `peninsula:` names the red box on the world map; `random:` gives the seeded continents names (`names`, in order),
+  else they are "Seeded continent n".
+
+A label for a feature the design does not have is a note in `stats.txt` (and a problem to `--check-names`), so a renamed
+feature is caught. A feature with no label keeps its design name. The file is plain JSON so Studio saves it byte for byte.
 
 ## The model
 
