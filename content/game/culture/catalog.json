@@ -1,0 +1,432 @@
+{
+ "about": "Wandering Years' culture traditions (#11565), as den-wiki wandering-years/religion-and-customs settles them: religion and folkways as background texture, for the house altars, murals, slogans, shop displays and wayside markers a town's buildings show. lee-wide traditions span the Leeward March and dominate ports and river towns; regional ones are given to valleys, two to a valley, and dominate the villages and hamlets there. A tradition's art fields describe the pieces until they are made. urbanWeight and ruralWeight weigh a lee-wide tradition in towns and in the country (and a regional one's share of the valleys); grouping is how strongly a town block keeps one tradition; austere ones are what institutional buildings (a signal house, a Reckoning House office) show. Placement: CraftSurvive.Game.Modules.Towns.TownCulture.",
+ "wiki": [
+  "wandering-years/religion-and-customs",
+  "wandering-years/naming-and-culture"
+ ],
+ "statuses": [
+  "draft",
+  "icon-ready",
+  "meshed",
+  "placed"
+ ],
+ "traditions": {
+  "providence-chapels": {
+   "name": "The Providence Chapels",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Plain whitewashed meeting-houses and the household habit of thanking Providence for a safe road; the commonest register in the Lee.",
+   "names": [
+    "Providence",
+    "the Lord",
+    "Mercy"
+   ],
+   "emblem": "An open hand over a wheatsheaf",
+   "colours": [
+    "whitewash",
+    "slate blue"
+   ],
+   "motifs": [
+    "wheatsheaf",
+    "open hand",
+    "lantern"
+   ],
+   "altar": "A shelf with a plain wooden hand, a candle and the year's almanac",
+   "display": "A wheatsheaf tied with blue thread behind the counter",
+   "wayside": "A whitewashed post with a lantern hook at a crossroads",
+   "mural": "A blue hand over a door lintel",
+   "slogans": [
+    "Providence keeps the ford.",
+    "Bread for the road, light for the door.",
+    "Mercy on the house."
+   ],
+   "urbanWeight": 3,
+   "ruralWeight": 1.5,
+   "grouping": 0.4,
+   "austere": false
+  },
+  "heavenly-tree": {
+   "name": "The Heavenly Tree",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "A household shrine of a carved tree with a ribbon for each of the family, living and gone; people pray at it whoever they pray to.",
+   "names": [
+    "the Heavenly Tree",
+    "the Spirits of the Root",
+    "the Bough"
+   ],
+   "emblem": "A carved tree in a round frame",
+   "colours": [
+    "green",
+    "red ribbon"
+   ],
+   "motifs": [
+    "tree",
+    "ribbons",
+    "roots"
+   ],
+   "altar": "A carved tree on a shelf hung with family ribbons",
+   "display": "A ribbon tree by the till with a ribbon for every good year",
+   "wayside": "A ribboned sapling fenced with stakes",
+   "mural": "A painted tree with roots running down the wall",
+   "slogans": [
+    "Root deep, bough wide.",
+    "A ribbon for the road.",
+    "All of us under the one Tree."
+   ],
+   "urbanWeight": 2.5,
+   "ruralWeight": 2,
+   "grouping": 0.5,
+   "austere": false
+  },
+  "saints-calendar": {
+   "name": "The Saints' Calendar",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "The rambling crowd of saints and worthies, French and Spanish shaded, kept by feast days, painted cards and candles.",
+   "names": [
+    "San Tomas",
+    "Santa Clara",
+    "Saint-Remi",
+    "Our Lady of the Quays"
+   ],
+   "emblem": "A painted saint card in a tin frame",
+   "colours": [
+    "gold",
+    "terracotta",
+    "sea blue"
+   ],
+   "motifs": [
+    "saint cards",
+    "tin frames",
+    "candles"
+   ],
+   "altar": "A niche of painted saint cards and stub candles",
+   "display": "Saint cards tucked in the counter's glass, one for each trade",
+   "wayside": "A tin-roofed niche with a saint card and a jar of coins",
+   "mural": "A saint with a lantern painted over the quay door",
+   "slogans": [
+    "San Tomas, bring them home.",
+    "Santa Clara, keep the light.",
+    "Saint-Remi watch the road."
+   ],
+   "urbanWeight": 3,
+   "ruralWeight": 1,
+   "grouping": 0.7,
+   "austere": false
+  },
+  "lodges-of-the-current": {
+   "name": "The Lodges of the Current",
+   "scope": "lee-wide",
+   "kind": "spiritualist",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Mesmeric and fraternal lodges of the Current and the Passes; members wish each other an easy Crisis and keep a small Baquet in the back room.",
+   "names": [
+    "the Current",
+    "the Fluid",
+    "the Passes",
+    "the Crisis"
+   ],
+   "emblem": "A horseshoe magnet over a glass rod",
+   "colours": [
+    "iron grey",
+    "brass",
+    "deep violet"
+   ],
+   "motifs": [
+    "magnets",
+    "glass rods",
+    "the lodge eye"
+   ],
+   "altar": "A small magnetised tub with glass rods",
+   "display": "A horseshoe magnet and a lodge card above the scales",
+   "wayside": "A lodge mark cut into a milestone",
+   "mural": "The lodge eye between two rods over a door",
+   "slogans": [
+    "Mind the Current.",
+    "An easy Crisis to you.",
+    "Steady the Vessel."
+   ],
+   "urbanWeight": 2,
+   "ruralWeight": 0.6,
+   "grouping": 0.8,
+   "austere": false
+  },
+  "steady-glass": {
+   "name": "The Steady Glass",
+   "scope": "lee-wide",
+   "kind": "institutional",
+   "shading": "english",
+   "status": "draft",
+   "summary": "The Reckoners' quiet register: a prayer for a steady glass before the barometer is read. Sparse brass and paper, the same in every signal house.",
+   "names": [
+    "a steady glass",
+    "fair reckoning",
+    "the Outlook"
+   ],
+   "emblem": "A plain brass ring round a barometer face",
+   "colours": [
+    "brass",
+    "black",
+    "white paper"
+   ],
+   "motifs": [
+    "barometer",
+    "almanac page",
+    "signal flags"
+   ],
+   "altar": "One candle beside a barometer and an almanac page under glass",
+   "display": "A framed outlook card and a brass ring, nothing else",
+   "wayside": "A signal-flag post with the day's outlook pinned to it",
+   "mural": "A ruled almanac table painted on the signal house wall",
+   "slogans": [
+    "A steady glass and a safe crossing.",
+    "Read it twice.",
+    "Fair reckoning."
+   ],
+   "urbanWeight": 1,
+   "ruralWeight": 0.3,
+   "grouping": 0.2,
+   "austere": true
+  },
+  "ford-bells": {
+   "name": "The Ford Bells",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Bells hung on posts at fords and landings, rung once going over and once coming back.",
+   "names": [
+    "the Bell-keeper"
+   ],
+   "emblem": "A small bell on a crossed post",
+   "colours": [
+    "bronze",
+    "weathered grey"
+   ],
+   "motifs": [
+    "bells",
+    "crossed posts"
+   ],
+   "altar": "A row of little bells on a nail by the hearth",
+   "display": "A bell for every customer to ring on the way out",
+   "wayside": "A bell-post at the ford with rope worn smooth",
+   "mural": "Bells painted along a fence",
+   "slogans": [
+    "Ring once for the river.",
+    "Bell over, bell back."
+   ],
+   "urbanWeight": 1,
+   "ruralWeight": 1,
+   "grouping": 0.5,
+   "austere": false
+  },
+  "old-mother-keld": {
+   "name": "Old Mother Keld",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "A river worthy of the valleys: a clay mother with reeds in her hair, given a pinch of salt when the water rises.",
+   "names": [
+    "Old Mother Keld",
+    "the Reed Mother"
+   ],
+   "emblem": "A clay figure crowned with reeds",
+   "colours": [
+    "river clay",
+    "reed green"
+   ],
+   "motifs": [
+    "reeds",
+    "clay figures",
+    "salt dishes"
+   ],
+   "altar": "A clay mother on the sill with a dish of salt",
+   "display": "A reed crown hung over the scales",
+   "wayside": "A clay figure in a bank niche above the flood line",
+   "mural": "A woman of reeds painted down a gable",
+   "slogans": [
+    "Salt for the Mother.",
+    "Keep your banks, Mother."
+   ],
+   "urbanWeight": 1,
+   "ruralWeight": 1,
+   "grouping": 0.6,
+   "austere": false
+  },
+  "crow-wardens": {
+   "name": "The Crow Wardens",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Crow feathers and skulls nailed over doors and gates against Wrack coming down from the hills.",
+   "names": [
+    "the Crow",
+    "the Warden"
+   ],
+   "emblem": "A crow skull over crossed feathers",
+   "colours": [
+    "black",
+    "bone"
+   ],
+   "motifs": [
+    "crow skulls",
+    "feathers",
+    "nails"
+   ],
+   "altar": "A crow skull on the mantel with a feather fan",
+   "display": "Feathers nailed in a ring behind the counter",
+   "wayside": "A crow skull on a gatepost",
+   "mural": "A crow with spread wings painted over the door",
+   "slogans": [
+    "No Wrack past the crow.",
+    "Crow sees first."
+   ],
+   "urbanWeight": 1,
+   "ruralWeight": 1,
+   "grouping": 0.6,
+   "austere": false
+  },
+  "salt-saints": {
+   "name": "The Salt Saints",
+   "scope": "regional",
+   "kind": "devotional",
+   "shading": "spanish",
+   "status": "draft",
+   "summary": "In dry country, little cones of salt on every sill and sun-bleached boards of saints nobody else has heard of.",
+   "names": [
+    "San Salino",
+    "Santa Seca"
+   ],
+   "emblem": "A cone of salt on a painted board",
+   "colours": [
+    "salt white",
+    "sun-bleached ochre"
+   ],
+   "motifs": [
+    "salt cones",
+    "painted boards"
+   ],
+   "altar": "A row of salt cones before a bleached saint board",
+   "display": "A salt cone on the counter for luck with every sale",
+   "wayside": "A cairn capped with a salt cone",
+   "mural": "A saint with a water jar painted on a sunny wall",
+   "slogans": [
+    "Sal y paciencia.",
+    "Santa Seca, send the rain."
+   ],
+   "urbanWeight": 1,
+   "ruralWeight": 1,
+   "grouping": 0.6,
+   "austere": false
+  },
+  "cairn-counters": {
+   "name": "The Cairn Counters",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "A stone added to the house cairn for every winter got through; the oldest houses have the tallest cairns.",
+   "names": [
+    "the Winters",
+    "the Count"
+   ],
+   "emblem": "Stacked stones",
+   "colours": [
+    "fieldstone grey",
+    "lichen"
+   ],
+   "motifs": [
+    "cairns",
+    "tally marks"
+   ],
+   "altar": "A small cairn on the windowsill, one stone a winter",
+   "display": "A tally of winters scratched into the counter's edge",
+   "wayside": "A tall cairn at the head of the track",
+   "mural": "Tally marks painted in rows on a barn end",
+   "slogans": [
+    "One more stone.",
+    "Count the winters, not the days."
+   ],
+   "urbanWeight": 1,
+   "ruralWeight": 1,
+   "grouping": 0.5,
+   "austere": false
+  },
+  "foul-lamps": {
+   "name": "The Foul Lamps",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "french",
+   "status": "draft",
+   "summary": "Blue-glassed lamps lit in windows while the Foul is in, and left dark when the signal mast shows clear.",
+   "names": [
+    "the Lamp",
+    "la Veilleuse"
+   ],
+   "emblem": "A blue-glassed lantern",
+   "colours": [
+    "blue glass",
+    "soot black"
+   ],
+   "motifs": [
+    "lanterns",
+    "blue glass"
+   ],
+   "altar": "A blue lamp kept trimmed on the sill",
+   "display": "A blue lamp behind the counter, lit on Foul days",
+   "wayside": "A lantern post with a blue lamp at the landing",
+   "mural": "Blue lamps painted along the eaves",
+   "slogans": [
+    "Lamp's lit, Foul's out.",
+    "Veille bien."
+   ],
+   "urbanWeight": 1,
+   "ruralWeight": 1,
+   "grouping": 0.6,
+   "austere": false
+  },
+  "bridge-ribbons": {
+   "name": "The Bridge Ribbons",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "Ribbons and coins tied to bridge ropes and quay masts for a safe crossing; a bridge thick with them is an old one.",
+   "names": [
+    "the Crossing-luck"
+   ],
+   "emblem": "A ribbon knotted round a coin",
+   "colours": [
+    "faded red",
+    "verdigris"
+   ],
+   "motifs": [
+    "ribbons",
+    "coins",
+    "knots"
+   ],
+   "altar": "A coin on a ribbon hung over the door",
+   "display": "Coins on ribbons strung along the shelf edge",
+   "wayside": "Ribbons on the bridge rail and the mast stays",
+   "mural": "Knotted ribbons painted round a window",
+   "slogans": [
+    "A coin for the crossing.",
+    "Tie it tight."
+   ],
+   "urbanWeight": 1,
+   "ruralWeight": 1,
+   "grouping": 0.5,
+   "austere": false
+  }
+ }
+}

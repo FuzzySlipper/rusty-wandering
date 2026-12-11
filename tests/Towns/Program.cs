@@ -1471,6 +1471,78 @@ host.Call(engine =>
     });
 });
 
+Check.Section("culture: the catalog reads, and towns draw Lee-wide, valleys their own, institutions austere (#11565)", () =>
+{
+    string catalogJson = Encoding.UTF8.GetString(files["culture/catalog.json"].Span);
+    TownCulture culture = TownCulture.Read(catalogJson);
+    Check.That(culture.LeeWide.Count >= 4 && culture.Regional.Count >= 6, "the starter catalog has its Lee-wide and regional traditions");
+    Check.That(culture.Austere.Count > 0, "an austere Lee-wide tradition stands for the institutions");
+
+    // A river network: 0 -> 1 -> 2 (trunk) -> 3 (trunk, the mouth); 4 -> 2. A valley runs to the trunk it meets.
+    int[] down = [1, 2, 3, -1, 2];
+    double[] catchment = [10, 300, 5_000, 9_000, 20];
+    string Valley(int reach) => TownCulture.Valley(reach, r => down[r], r => catchment[r], r => $"reach:{r}", down.Length, 1_000, 2_000);
+    Check.That(Valley(0) == "reach:1" && Valley(1) == "reach:1", "a tributary's settlements share the valley where it meets the trunk");
+    Check.That(Valley(4) == "reach:4", "another tributary is another valley");
+    Check.That(Valley(2) == "reach:2", "a trunk reach is its own stretch");
+    Check.That(Valley(-1) == TownCulture.Valley(-1, r => -1, r => 0, r => "", 0, 31_000, 1), "a settlement with no reach takes its square of the map");
+
+    CultureTradition[] given = culture.VarietiesOf("reach:1");
+    Check.That(given.Length == TownCulture.VarietiesPerValley && given.Distinct().Count() == given.Length && given.All(t => t.Scope == CultureScope.Regional),
+        "a valley is given distinct regional traditions");
+    Check.That(given.SequenceEqual(culture.VarietiesOf("reach:1")), "the same valley is given the same traditions");
+    Check.That(Enumerable.Range(0, 200).Select(k => culture.VarietiesOf($"reach:{k}")[0].Id).Distinct().Count() >= culture.Regional.Count - 1,
+        "valleys are given the catalog's range, not one favourite");
+
+    double LeeWideShare(SettlementKind kind, CultureBuilding building)
+    {
+        const int Slots = 4_000;
+        return Enumerable.Range(0, Slots).Count(k => culture.Draw(kind, $"reach:{k % 40}", $"block:{k / 8}", $"slot:{kind}:{building}:{k}", building).Scope == CultureScope.LeeWide)
+            / (double)Slots;
+    }
+
+    double port = LeeWideShare(SettlementKind.Port, CultureBuilding.Home), hamlet = LeeWideShare(SettlementKind.Hamlet, CultureBuilding.Home);
+    Check.That(port > 0.75, $"a port is dominated by Lee-wide traditions ({port:P0})");
+    Check.That(hamlet is > 0.05 and < 0.3, $"a hamlet draws mostly its valley's, with a steady Lee-wide pull ({hamlet:P0})");
+    Check.That(LeeWideShare(SettlementKind.Village, CultureBuilding.Shop) < LeeWideShare(SettlementKind.Village, CultureBuilding.Home),
+        "a village shop carries its valley's fetishes more than a village home does");
+    Check.That(Enumerable.Range(0, 200).All(k => culture.Draw(SettlementKind.Village, $"reach:{k}", "block", $"office:{k}", CultureBuilding.Institutional).Austere),
+        "an institutional building shows an austere Lee-wide tradition, even in a village");
+    Check.That(culture.Draw(SettlementKind.Town, "reach:3", "block:a", "slot:a", CultureBuilding.Home) == culture.Draw(SettlementKind.Town, "reach:3", "block:a", "slot:a", CultureBuilding.Home),
+        "a slot draws the same tradition every visit");
+
+    // Ports group: a block's slots agree more often than slots across blocks.
+    int sameInBlock = Enumerable.Range(0, 400).Count(k => culture.Draw(SettlementKind.Port, "v", $"block:{k}", $"a{k}", CultureBuilding.Home) == culture.Draw(SettlementKind.Port, "v", $"block:{k}", $"b{k}", CultureBuilding.Home));
+    int sameAcross = Enumerable.Range(0, 400).Count(k => culture.Draw(SettlementKind.Port, "v", $"block:{k}", $"a{k}", CultureBuilding.Home) == culture.Draw(SettlementKind.Port, "v", $"block:{k + 1000}", $"b{k}", CultureBuilding.Home));
+    Check.That(sameInBlock > sameAcross, $"a port's block keeps a neighbourhood tradition ({sameInBlock} alike in a block, {sameAcross} across)");
+
+    static bool Refused(string json, string says)
+    {
+        try { TownCulture.Read(json); return false; }
+        catch (InvalidDataException error) { return error.Message.Contains(says, StringComparison.Ordinal); }
+    }
+
+    JsonObject Catalog() => JsonNode.Parse(catalogJson)!.AsObject();
+    JsonObject edited = Catalog();
+    edited["traditions"]!["ford-bells"]!["scope"] = "valley";
+    Check.That(Refused(edited.ToJsonString(), "scope is 'valley'"), "an unknown scope is refused");
+    edited = Catalog();
+    edited["traditions"]!["ford-bells"]!["austere"] = true;
+    Check.That(Refused(edited.ToJsonString(), "only a Lee-wide tradition is austere"), "a regional tradition is never austere");
+    edited = Catalog();
+    edited["traditions"]!["steady-glass"]!["austere"] = false;
+    Check.That(Refused(edited.ToJsonString(), "No Lee-wide tradition is austere"), "a catalog keeps an austere tradition for the institutions");
+    edited = Catalog();
+    edited["traditions"]!["foul-lamps"]!["grouping"] = 1.5;
+    Check.That(Refused(edited.ToJsonString(), "grouping is 1.5"), "grouping runs from 0 to 1");
+    edited = Catalog();
+    edited["traditions"]!["foul-lamps"]!["slogans"] = new JsonArray();
+    Check.That(Refused(edited.ToJsonString(), "needs at least one of slogans"), "a tradition has a slogan to paint");
+    edited = Catalog();
+    edited["traditions"]!["Foul Lamps"] = edited["traditions"]!["foul-lamps"]!.DeepClone();
+    Check.That(Refused(edited.ToJsonString(), "is no tradition id"), "an id is a slug");
+});
+
 return Check.Finish("towns");
 
 // Whether a triangle meets a box, by the separating axes: the box's three, the triangle's normal and the nine edge crosses.

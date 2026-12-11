@@ -20,10 +20,11 @@ export type Route =
   | { page: 'spot'; name: string }
   | { page: 'town-blocks'; key?: string }
   | { page: 'golden-towns'; slug?: string }
-  | { page: 'globe'; folder?: string };
+  | { page: 'globe'; folder?: string }
+  | { page: 'culture'; tradition?: string };
 
 /** The project's plugins (asset-studio.json). */
-export const PLUGINS = { world: 'world', towns: 'towns', globe: 'globe', inspector: 'wandering-inspector' } as const;
+export const PLUGINS = { world: 'world', towns: 'towns', globe: 'globe', culture: 'culture-map', inspector: 'wandering-inspector' } as const;
 export type PluginId = (typeof PLUGINS)[keyof typeof PLUGINS];
 export const SIBLINGS: readonly string[] = Object.values(PLUGINS);
 
@@ -35,6 +36,8 @@ export function pluginOf(page: Route['page']): PluginId {
       return PLUGINS.towns;
     case 'globe':
       return PLUGINS.globe;
+    case 'culture':
+      return PLUGINS.culture;
     default:
       return PLUGINS.world;
   }
@@ -58,6 +61,8 @@ export const townsUrl = (slug?: string): string => link(PLUGINS.towns, slug ? `/
 export const influencesUrl = (): string => world('/influences');
 /** The globe sketch (WorldSketch, #11503), showing one of its runs by folder name. */
 export const globeUrl = (folder?: string): string => link(PLUGINS.globe, folder ? `/globe/${encode(folder)}` : '/globe');
+/** The culture catalog on the golden seed (#11565), with one tradition picked. */
+export const cultureUrl = (tradition?: string): string => link(PLUGINS.culture, tradition ? `/culture/${encode(tradition)}` : '/culture');
 /** The relief view (#11263), looking at x, z (world metres) from km away. */
 export const reliefUrl = (view?: { x: number; z: number; km: number }): string =>
   world(view ? `/relief/${Math.round(view.x)},${Math.round(view.z)},${Math.round(view.km)}` : '/relief');
@@ -94,6 +99,8 @@ export function parseView(view: string): Route | null {
       return { page: 'golden-towns', slug: tail || undefined };
     case 'globe':
       return { page: 'globe', folder: tail || undefined };
+    case 'culture':
+      return { page: 'culture', tradition: tail || undefined };
     case 'system': {
       const level = decodeURIComponent(rest[0] ?? 'fine');
       const id = decodeURIComponent(rest.slice(1).join('/'));

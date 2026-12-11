@@ -32,6 +32,11 @@ catalog, provenance and reviews; this folder holds the project's own pages, as S
   A dry run sends one record, which is put into the file as it stands first. `checks.py` builds a check on demand,
   for this and the town block check alike. A new collection on a checked file adds the file to `COLLECTIONS` in `data.py`
   with its checker (and a product file to `DataCheck/Program.cs`); `test_cms.py` holds the manifest and the list together.
+- Culture (#11565) is two sidebar entries in the Culture group: the catalog (`content/game/culture/catalog.json`, the
+  `culture` data collection, checked by the product's `TownCulture` reader) and the Culture map plugin (`culture/`,
+  `pages/CulturePage.tsx`), which reads `/api/culture/preview` from `data.py`: DataCheck's `culture` mode places the
+  golden seed's settlements in their valleys from the export's `drainage.json` and draws their traditions by the
+  product's own rules, so the map shows what the game would. The building spread per settlement is the preview's estimate.
 - `inspect_asset.py` answers the inspector (`/api/inspect?path=`): the game data that names a file (wildlife kind,
   species, flora species, kit piece, block) and the provenance entries that name it.
 - `cache.py` caches parsed files by mtime and size.

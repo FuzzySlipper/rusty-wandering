@@ -3,8 +3,13 @@
 //   dotnet DataCheck.dll <content/game> <file> <candidate.json>
 //
 // <file> is the file's path under content/game: towns/people.json or towns/services.json (the town content, read whole with
-// every block held to the services it names), or settlements/names.json. Prints {"problems": [...]} and exits 0, whether or
-// not there are problems; 2 when it cannot run.
+// every block held to the services it names), settlements/names.json, or culture/catalog.json. Prints {"problems": [...]}
+// and exits 0, whether or not there are problems; 2 when it cannot run.
+//
+//   dotnet DataCheck.dll culture <content/game> <golden-seed dir>
+//
+// The culture preview (#11565): the golden seed's settlements, each in its valley (from the exported drainage), with the
+// traditions the product's rules (TownCulture) draw for a typical spread of its buildings. See CulturePreview.cs.
 using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Towns;
@@ -15,6 +20,21 @@ using Rusty.Engine;
 string[] unread = [".glb", ".ogg", ".wav", ".mp3"];
 string[] townFiles = ["towns/people.json", "towns/services.json"];
 const string NamesFile = "settlements/names.json";
+const string CultureFile = "culture/catalog.json";
+
+if (args.Length == 3 && args[0] == "culture")
+{
+    try
+    {
+        Console.WriteLine(CulturePreview.Run(TownCulture.Read(File.ReadAllText(Path.Combine(args[1], CultureFile))), args[2]));
+        return 0;
+    }
+    catch (Exception error) when (error is InvalidDataException or JsonException or KeyNotFoundException or IOException)
+    {
+        Console.Error.WriteLine(error.Message);
+        return 2;
+    }
+}
 
 if (args.Length != 3)
 {
@@ -42,6 +62,10 @@ try
     else if (file == NamesFile)
     {
         SettlementNames.Read(candidate);
+    }
+    else if (file == CultureFile)
+    {
+        TownCulture.Read(candidate);
     }
     else
     {

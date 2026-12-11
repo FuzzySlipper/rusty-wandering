@@ -15,7 +15,7 @@ from cache import FileCache
 from data import COLLECTIONS, DataCheck
 from golden import GoldenStore
 from library import REPO, Library
-from router import BadRequestError
+from router import BadRequestError, NotFoundError
 from server import PLUGINS, Workspace, make_server
 from towns import TownStore
 import worldsketch
@@ -498,6 +498,38 @@ class DataCheckTests(unittest.TestCase):
         names["labels"]["sea:crossing"].pop("at")
         result = self.check.validate({"path": path, "content": json.dumps(names)})
         self.assertIn("say where it stands", result["errors"][0]["message"])
+
+    def test_the_culture_catalog_answers_to_the_product(self):
+        path = "content/game/culture/catalog.json"
+        catalog = json.loads(self.file(path))
+        catalog["traditions"]["steady-glass"]["austere"] = False
+        result = self.check.validate({"path": path, "content": json.dumps(catalog)})
+        self.assertIn("No Lee-wide tradition is austere", result["errors"][0]["message"])
+
+    def test_the_culture_preview_places_each_settlement_in_its_valley(self):
+        with tempfile.TemporaryDirectory() as temp:
+            golden = Path(temp)
+            # A tributary (0, 1) meets a trunk (2); 3 is a lone creek. One settlement has no reach.
+            reaches = [{"key": f"reach:{k}", "id": k, "downstream": down, "catchmentKm2": area, "points": [k * 1000, 0, k * 1000 + 500, 0]}
+                       for k, (down, area) in enumerate([(1, 10), (2, 300), (-1, 9000), (-1, 50)])]
+            settlements = [{"key": f"village:V{k}", "name": f"V{k}", "kind": "Village", "x": k * 1000.0, "z": 0.0, "reach": reach}
+                           for k, reach in enumerate([0, 1, 3, -1])] + [{"key": "town:Port Lee", "name": "Port Lee", "kind": "Port", "x": 0.0, "z": 0.0, "reach": 2}]
+            (golden / "drainage.json").write_text(json.dumps({"reaches": reaches}))
+            (golden / "places.json").write_text(json.dumps({"settlements": settlements}))
+            (golden / "manifest.json").write_text(json.dumps({"world": {"seed": 19, "generatorVersion": 108}}))
+            preview = DataCheck(Library(golden_dir=golden)).culture_preview()
+        valley = {s["key"]: s["valley"] for s in preview["settlements"]}
+        self.assertEqual(valley["village:V0"], "reach:1")
+        self.assertEqual(valley["village:V1"], "reach:1")
+        self.assertEqual(valley["village:V2"], "reach:3")
+        self.assertTrue(valley["village:V3"].startswith("cell:"))
+        self.assertEqual(valley["town:Port Lee"], "reach:2")
+        self.assertEqual(preview["world"]["seed"], 19)
+        self.assertEqual(len(preview["trunks"]), 1)
+        port = next(s for s in preview["settlements"] if s["kind"] == "Port")
+        self.assertGreater(port["leeWide"], port["slots"] / 2)
+        with tempfile.TemporaryDirectory() as temp, self.assertRaises(NotFoundError):
+            DataCheck(Library(golden_dir=Path(temp))).culture_preview()
 
     def test_every_checked_collection_names_the_check(self):
         manifest = json.loads((StudioManifestTests.ROOT / "asset-studio.json").read_text())

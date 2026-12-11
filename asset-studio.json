@@ -36,7 +36,8 @@
       {"id": "data", "label": "Game data", "runtime": "content/game/chemistry", "groupBy": "file"},
       {"id": "data", "label": "Game data", "runtime": "content/game/shaders", "groupBy": "file"},
       {"id": "data", "label": "Game data", "runtime": "content/game/sky", "groupBy": "file"},
-      {"id": "data", "label": "Game data", "runtime": "content/game/settlements", "groupBy": "file"}
+      {"id": "data", "label": "Game data", "runtime": "content/game/settlements", "groupBy": "file"},
+      {"id": "data", "label": "Game data", "runtime": "content/game/culture", "groupBy": "file"}
     ]
   },
   "services": {
@@ -141,8 +142,7 @@
       "icon": "🗺️",
       "group": "Naming",
       "sidebar": true,
-      "source": {"kind": "pack", "path": "authoring/tools/WorldSketch/designs/wandering-globe.names.json", "collectionPath": "labels"},
-      "settingsKeys": ["about", "wiki"],
+      "source": {"kind": "pack", "path": "authoring/tools/WorldSketch/designs/wandering-globe.names.json", "collectionPath": "labels", "settingsKeys": ["about", "wiki"]},
       "titleField": "name",
       "listColumns": ["everyday"],
       "writable": true,
@@ -182,6 +182,41 @@
       "writable": true,
       "wiki": ["wandering-years/towns-and-explorers", "wandering-years/religion-and-customs"],
       "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "culture",
+      "label": "Culture",
+      "description": "Lee-wide and regional traditions: the names, emblems, altars, murals, slogans and shop displays a town's buildings show.",
+      "icon": "🕯️",
+      "group": "Culture",
+      "sidebar": true,
+      "source": {"kind": "pack", "path": "content/game/culture/catalog.json", "collectionPath": "traditions", "settingsKeys": ["about", "wiki", "statuses"]},
+      "titleField": "name",
+      "listColumns": ["scope", "kind", "status"],
+      "writable": true,
+      "wiki": ["wandering-years/religion-and-customs", "wandering-years/naming-and-culture"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"},
+      "fields": [
+        {"path": "name", "label": "Name"},
+        {"path": "scope", "label": "Scope", "help": "lee-wide: across the Leeward March, dominating ports and river towns; regional: given to valleys, two to a valley."},
+        {"path": "kind", "label": "Kind", "help": "devotional, spiritualist, lodge, folk or institutional."},
+        {"path": "shading", "label": "Tradition shading", "help": "english, french, spanish or mixed."},
+        {"path": "status", "label": "Status", "help": "draft, icon-ready, meshed or placed: how far its art has come."},
+        {"path": "summary", "label": "Summary", "widget": "textarea", "help": "One or two lines: what a traveller sees."},
+        {"path": "names", "label": "Names, figures and terms", "widget": "tags"},
+        {"path": "emblem", "label": "Emblem"},
+        {"path": "colours", "label": "Colour accents", "widget": "tags"},
+        {"path": "motifs", "label": "Motifs", "widget": "tags"},
+        {"path": "altar", "label": "House altar", "help": "The piece in a home; describes it until the art exists."},
+        {"path": "display", "label": "Shop display", "help": "What stands behind a counter."},
+        {"path": "wayside", "label": "Wayside marker"},
+        {"path": "mural", "label": "Mural"},
+        {"path": "slogans", "label": "Slogans and sayings", "widget": "tags", "help": "Short: chalked on a wall, painted over a door or said over the counter."},
+        {"path": "urbanWeight", "label": "Urban weight", "help": "A Lee-wide tradition's weight in ports and river towns."},
+        {"path": "ruralWeight", "label": "Rural weight", "help": "Its weight in the country; for a regional tradition, its share of the valleys."},
+        {"path": "grouping", "label": "Grouping (0 to 1)", "help": "How often a town block keeps to one tradition: neighbourhoods."},
+        {"path": "austere", "label": "Austere", "help": "Lee-wide only: what institutional buildings (a signal house, a Reckoning House office) show."}
+      ]
     }
   ],
   "plugins": [
@@ -200,6 +235,15 @@
       "tabLabel": "Globe",
       "group": "World",
       "uiModule": "plugin/globe.mjs",
+      "slots": ["tab"],
+      "apiProxy": {"service": "wandering-api"}
+    },
+    {
+      "id": "culture-map",
+      "label": "Culture map",
+      "tabLabel": "Culture map",
+      "group": "Culture",
+      "uiModule": "plugin/culture.mjs",
       "slots": ["tab"],
       "apiProxy": {"service": "wandering-api"}
     },

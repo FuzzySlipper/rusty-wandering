@@ -6,6 +6,9 @@ design they name.
 
 Studio sends the whole file as it would save it, or, for a dry run, the one record: a record is put in the file as it stands
 first, under the file's collection and the record's id.
+
+It also serves the culture preview (#11565, `/api/culture/preview`): the golden seed's settlements in their valleys with the
+traditions the product's rules draw for them, from DataCheck's `culture` mode over the catalog and the golden-seed export.
 """
 
 import json
@@ -16,11 +19,14 @@ from pathlib import Path
 
 from checks import ensure_built
 from library import REPO
-from router import BadRequestError, ConflictError
+from router import BadRequestError, ConflictError, NotFoundError
 
 CHECK_TIMEOUT_S = 60
 CONTENT = "content/game/"
 GLOBE_DESIGN = "authoring/tools/WorldSketch/designs/wandering-globe.json"
+CULTURE_CATALOG = "content/game/culture/catalog.json"
+# What the culture preview reads from the golden-seed export.
+CULTURE_EXPORT = ("places.json", "drainage.json", "manifest.json")
 
 
 class Checker:
@@ -43,6 +49,7 @@ COLLECTIONS = {
     "content/game/towns/people.json": ("people", PRODUCT),
     "content/game/towns/services.json": ("services", PRODUCT),
     "content/game/settlements/names.json": ("kinds", PRODUCT),
+    "content/game/culture/catalog.json": ("traditions", PRODUCT),
     "authoring/tools/WorldSketch/designs/wandering-globe.names.json": ("labels", GLOBE),
 }
 
@@ -53,6 +60,8 @@ class DataCheck:
         # The checks are the service's own checkout's code; the files are the library's (a worktree's, when Studio saves there).
         self.code = REPO
         self.build_lock = threading.Lock()
+        self.preview_lock = threading.Lock()
+        self.preview = (None, None)
 
     def _file(self, path):
         relative = str(path or "").replace("\\", "/")
@@ -105,6 +114,32 @@ class DataCheck:
         return {"ok": not problems, "errors": [{"path": "", "message": problem} for problem in problems], "warnings": []}
 
 
+    def culture_preview(self):
+        """The culture preview, run again only when the catalog, the export or the check has changed since the last."""
+        golden = self.library.golden
+        missing = [name for name in CULTURE_EXPORT if not (golden / name).is_file()]
+        if missing:
+            raise NotFoundError(f"The golden-seed export has no {', '.join(missing)}: run the golden-seed export first.")
+        dll = ensure_built(self.code, PRODUCT.project, PRODUCT.dll, PRODUCT.sources, self.build_lock, PRODUCT.what)
+        stamp = tuple(path.stat().st_mtime_ns for path in [self.library.repo / CULTURE_CATALOG, dll, *(golden / name for name in CULTURE_EXPORT)])
+        with self.preview_lock:
+            if self.preview[0] == stamp:
+                return self.preview[1]
+            try:
+                process = subprocess.run(["dotnet", str(dll), "culture", str(self.library.content), str(golden)],
+                                         cwd=self.code, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S)
+            except (OSError, subprocess.SubprocessError) as error:
+                raise ConflictError(f"The culture preview did not run: {error}")
+            if process.returncode:
+                raise ConflictError(f"The culture preview failed: {(process.stderr or process.stdout).strip()[-300:]}")
+            preview = json.loads(process.stdout)
+            world = json.loads((golden / "manifest.json").read_text(encoding="utf-8")).get("world", {})
+            preview["world"] = {key: world.get(key) for key in ("seed", "generatorVersion", "radius")}
+            self.preview = (stamp, preview)
+            return preview
+
+
 def register_routes(router, workspace):
     check = DataCheck(workspace.library)
     router.post("/api/data/validate", lambda req: check.validate(req.json()))
+    router.get("/api/culture/preview", lambda _req: check.culture_preview())

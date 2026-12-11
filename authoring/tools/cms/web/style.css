@@ -180,6 +180,11 @@ pre.json { max-height: 480px; font-size: .8rem; }
 @media (max-width: 1000px) { .town-blocks, .town-block-columns { grid-template-columns: 1fr; } .town-block-list { position: static; max-height: none; } }
 .globe-main { display: grid; gap: 12px; min-width: 0; align-content: start; }
 .globe-main > .panel { margin-bottom: 0; }
+.culture-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(240px, 1fr); gap: 14px; align-items: start; }
+.culture-map svg { width: 100%; height: auto; max-height: 72vh; display: block; background: #182029; border-radius: 5px; }
+.culture-map circle { cursor: pointer; }
+.culture-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+tr.selected td { background: rgba(228, 178, 130, .12); }
 .globe-editor textarea { display: block; width: 100%; min-height: 460px; margin: 8px 0; padding: 8px; font: .78rem/1.45 ui-monospace, SFMono-Regular, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
 .globe-editor .actions label { display: grid; gap: 3px; color: var(--muted); font-size: .86rem; }
 .globe-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; }
