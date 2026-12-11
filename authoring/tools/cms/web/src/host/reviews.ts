@@ -44,8 +44,17 @@ export function reviewRow(review: Review | undefined): ReviewRow {
     : { marked: review.marked, note: review.note, rating, previousRating: null };
 }
 
+/** A stored review as of the live revision, by the rule Studio's `/reviews?liveHash=` listing uses. */
+export function projectReview(review: Review, liveHash: string): Review {
+  const stale = liveHash !== '' && review.contentHash !== '' && review.contentHash !== liveHash;
+  if (!stale) return { ...review, stale: false };
+  return review.rating
+    ? { ...review, stale, rating: '', previousRating: review.rating }
+    : { ...review, stale };
+}
+
 /** One scope's reviews as of a revision, loaded once and shared by every panel showing that scope. */
-class ScopeReviews {
+export class ScopeReviews {
   rows = new Map<string, Review>();
   loaded: Promise<void>;
   private listeners = new Set<() => void>();
@@ -67,14 +76,17 @@ class ScopeReviews {
   }
 
   async save(assetId: string, patch: ReviewPatch): Promise<Review> {
+    // Only a rating is made against a revision. A note or mark leaves out contentHash, so Studio keeps the one the
+    // rating was made against and a stale rating stays stale.
+    const rates = patch.rating !== undefined && this.revision !== '';
     const saved = await studioRequest<Review>('/reviews', {
       method: 'PUT',
-      body: { scope: this.scope, assetId, contentHash: this.revision, ...patch },
+      body: { scope: this.scope, assetId, ...patch, ...(rates ? { contentHash: this.revision } : {}) },
     });
-    // Saving rates against the live revision, so what comes back holds.
-    this.rows.set(assetId, { ...saved, stale: false });
+    const projected = projectReview(saved, this.revision);
+    this.rows.set(assetId, projected);
     this.changed();
-    return saved;
+    return projected;
   }
 
   private changed() {

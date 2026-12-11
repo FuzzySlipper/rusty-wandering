@@ -90,11 +90,7 @@ pre.report { max-height: none; white-space: pre-wrap; font-size: .82rem; }
   .navigation { display: flex; flex-wrap: wrap; }
   .external { margin-top: 8px; width: fit-content; }
 }
-@media (max-width: 470px) {
-}
-
-  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
-}
+.rating-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .filters .mark-filter { display: flex; align-items: center; align-self: center; gap: 6px; padding: 20px 2px 4px; }
 button[data-mark][aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: #392e23; }
 .review-good { color: #d1f0d7; background: #224533; }

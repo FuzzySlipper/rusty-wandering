@@ -1,6 +1,7 @@
 """The wandering-api service against a scratch repository: the golden-seed export, towns, traversal, the globe sketch and the server."""
 
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -397,6 +398,19 @@ class StudioManifestTests(unittest.TestCase):
             module = plugin["uiModule"]
             self.assertTrue(module.startswith("plugin/"), module)
             self.assertTrue((PLUGINS / module.removeprefix("plugin/")).is_file(), module)
+
+    def test_the_stylesheet_stays_inside_the_plugin_root(self):
+        css = re.sub(r"/\*.*?\*/", "", (Path(__file__).parent / "web/style.css").read_text(), flags=re.S)
+        opened = css.index(".wandering-cms {")
+        self.assertEqual(css[:opened].strip(), "")
+        depth = 0
+        for at, char in enumerate(css[opened:], opened):
+            depth += {"{": 1, "}": -1}.get(char, 0)
+            self.assertGreaterEqual(depth, 0, f"unmatched brace near {css[max(0, at - 60):at]!r}")
+            if depth == 0 and char == "}":
+                self.assertEqual(css[at + 1:].strip(), "", f"rules after the root closes near {css[at:at + 80]!r}")
+                break
+        self.assertEqual(depth, 0)
 
 
 if __name__ == "__main__":
