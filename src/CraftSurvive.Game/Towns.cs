@@ -226,11 +226,16 @@ public sealed partial class CraftSurviveProduct
         if (!mapOpen) return "refused: open the map first";
         try { PlanToPlace(key); }
         catch (FormatException refused) { return $"refused: {refused.Message}"; }
-        return $"{worldMessage} | {TravelReadout()}";
+        string end = party?.Route is TravelRoute route ? string.Create(CultureInfo.InvariantCulture, $"end={route.Points[^1].X:F1},{route.Points[^1].Y:F1} | ") : "";
+        return $"{end}{worldMessage} | {TravelReadout()}";
     }
 
-    /// <summary>The arrival point of a town by its known-place key, for planning a journey there.</summary>
-    private (double X, double Z)? TownArrival(string key) => townSites.FirstOrDefault(site => site.Key == key)?.Arrival;
+    /// <summary>
+    /// The arrival point of a town by its known-place key, for planning a journey there: a town not stood yet is stood now
+    /// (#11514), so a journey ends at the same arrival whether or not the traveller has come near the town.
+    /// </summary>
+    private (double X, double Z)? TownArrival(string key) => townSites.FirstOrDefault(site => site.Key == key)?.Arrival
+        ?? (walkedPlaces.All.FirstOrDefault(place => place.Site.Key == key) is WalkedPlace place ? StandTown(place)?.Arrival : null);
 
     /// <summary>The live reasons a service choice cannot be taken now.</summary>
     private string? TownBlocked(ServiceChoice choice) => choice.Action switch

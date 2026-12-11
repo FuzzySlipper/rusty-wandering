@@ -253,9 +253,12 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 105 cuts a pit under each mill's wheel (#11487, Patch: turn every wheel): the walked bed is lowered 0.8 m under the
     /// water there, so the river fills it and the wheel turns;
     /// version 106 builds the hamlets, farmsteads and trading posts on their ground (#11453): each is seated and levelled on a pad
-    /// like a village, from farmstead blocks or a post's stockaded block.
+    /// like a village, from farmstead blocks or a post's stockaded block;
+    /// version 107 seats the walked places when first needed (#11514 review): a hinterland's index, which seeds its field lanes'
+    /// wander, is its place among the farmed places whether or not each stands, so a place passed over as unfit no longer moves
+    /// the lanes of those listed after it.
     /// </summary>
-    internal const uint CurrentVersion = 106;
+    internal const uint CurrentVersion = 107;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

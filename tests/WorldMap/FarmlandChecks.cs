@@ -24,6 +24,9 @@ internal static class FarmlandChecks
     /// <summary>The walked fields are read about one town on a lattice this many metres apart, this far each way from its seat.</summary>
     private const double WalkedStepMetres = 9, WalkedHalfMetres = 1800;
 
+    /// <summary>How finely a hinterland's lanes are read when an earlier place is passed over (m).</summary>
+    private const double PassedOverStepMetres = 6;
+
     /// <summary>Of the open columns of a ploughed field, at least this share are tilled earth (the rest are a trail's or a structure's).</summary>
     private const double LeastTilledShare = 0.98;
 
@@ -121,6 +124,46 @@ internal static class FarmlandChecks
         Farmland again = Farmland.Lay(map, design, drainage, all)!;
         Check.That(again.Cells.Count == farmland.Cells.Count && farmland.Cells.All(pair => again.Cells.TryGetValue(pair.Key, out FarmCell cell) && cell == pair.Value)
             && again.Hinterlands.Select(h => h.Settlement.Key).SequenceEqual(farmland.Hinterlands.Select(h => h.Settlement.Key)), "the farmland is laid the same way every time");
+
+        PassedOver(map, design, drainage, all, farmland);
+    }
+
+    /// <summary>
+    /// A walked place passed over as unfit leaves every other hinterland's lanes as they were (#11514 review, generator 107): a
+    /// hinterland's index, which seeds its lanes' wander, is its place among the farmed places whether or not any of them stands, so
+    /// it is known before they are seated. The first walked farmed place is passed over, and the last hinterland's lanes are read
+    /// about its seat with and without it.
+    /// </summary>
+    private static void PassedOver(WorldMap map, ContinentDesign design, MapDrainage drainage, Settlement[] all, Farmland farmland)
+    {
+        Hinterland? first = farmland.Hinterlands.FirstOrDefault(h => h.Settlement.Walked);
+        Hinterland last = farmland.Hinterlands[^1];
+        Check.That(first is not null && first != last, "the continent has a walked farmed place before its last hinterland");
+        if (first is null || first == last) return;
+        Settlement[] passed = [.. all.Select(s => s.Key == first.Settlement.Key
+            ? s with { Ground = s.Ground with { Grid = s.Ground.Grid with { Fit = TownFit.Steep } } } : s)];
+        Farmland without = Farmland.Lay(map, design, drainage, passed)!;
+        Check.That(without.Hinterlands.All(h => h.Settlement.Key != first.Settlement.Key), $"a place passed over ({first.Settlement.Name}) farms no hinterland");
+        Hinterland? kept = without.Hinterlands.FirstOrDefault(h => h.Settlement.Key == last.Settlement.Key);
+        Check.That(kept?.Index == last.Index, $"{last.Settlement.Name} keeps its index ({last.Index}) with {first.Settlement.Name} passed over ({kept?.Index})");
+        if (kept is null) return;
+
+        TerrainRecipe recipe = map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, map);
+        double Ground(double x, double z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
+        FarmFields alongside = new(farmland, recipe.Configuration.Seed, Ground, recipe.Geography, map.Sample);
+        FarmFields passedFields = new(without, recipe.Configuration.Seed, Ground, recipe.Geography, map.Sample);
+        int onLane = 0, differ = 0;
+        double cx = last.Settlement.X, cz = last.Settlement.Z, reach = last.OutfieldMetres;
+        for (double z = cz - reach; z <= cz + reach; z += PassedOverStepMetres)
+        for (double x = cx - reach; x <= cx + reach; x += PassedOverStepMetres)
+        {
+            bool lane = alongside.OnLane(last, x, z);
+            if (lane) onLane++;
+            if (passedFields.OnLane(kept, x, z) != lane) differ++;
+        }
+
+        Console.WriteLine($"passed over: {first.Settlement.Name}; {last.Settlement.Name}'s lanes {onLane} points, {differ} differ");
+        Check.That(onLane > 0 && differ == 0, $"{last.Settlement.Name}'s lanes lie the same with an earlier place passed over ({onLane} points on a lane, {differ} differ)");
     }
 
     /// <summary>

@@ -92,7 +92,8 @@ internal sealed class Farmland
     /// <summary>
     /// Every farmed settlement's hinterland, in the order the settlements are listed: every walked place seated and every hinterland
     /// walked to answer it (the census and the checks). A hinterland's <see cref="Hinterland.Index"/> is its settlement's place among
-    /// the farmed ones, a walked place passed over as unfit (#11514) keeping its place unheld.
+    /// the farmed ones, a walked place passed over as unfit keeping its place unheld (#11514, generator 107), so it is known before
+    /// any place is seated and one passed over moves no other hinterland's lanes.
     /// </summary>
     internal IReadOnlyList<Hinterland> Hinterlands => whole.Value.Hinterlands;
 
