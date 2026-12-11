@@ -388,7 +388,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             place => worldBuilt ? PlanToPlaceReadout(place) : "no world")));
         RequireRegistration(registrar.Register(new WorldMapDebugModule(() => worlds, () => Owner(terrain), () => mapView, style => requestedMapStyle = MapSurfaceStyle.Named(style),
             view => worldBuilt ? MapViewReadout(view) : "no world")));
-        RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, () => worldBuilt ? townSites : [])));
+        RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, EveryTown)));
         RequireRegistration(registrar.Register(new MenuDebugModule(PauseReadout)));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,

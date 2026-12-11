@@ -309,7 +309,29 @@ internal static class NetworkChecks
         }
 
         Console.WriteLine($"walked: {walked.Length} villages, hamlets, farmsteads, trading posts and further ports, {inland} inland, {estimated} on an estimated shore");
+
+        // Each place seats within the bounds it was indexed by before it was seated (#11514): a seat or pad past them would never be
+        // asked for where it stands, so its ground and its farmland would go unlaid there.
+        List<string> strays = [];
+        double tightest = double.PositiveInfinity;
+        foreach (WalkedPlace place in Settlements.Walking(continent).All)
+        {
+            Settlement seated = place.Seated;
+            TownGround ground = seated.Ground;
+            double moved = Math.Sqrt(Math.Pow(seated.X - place.Site.X, 2) + Math.Pow(seated.Z - place.Site.Z, 2));
+            double middle = Math.Sqrt(Math.Pow(ground.X - place.Site.X, 2) + Math.Pow(ground.Z - place.Site.Z, 2));
+            double reach = middle + ground.ReachMetres;
+            tightest = Math.Min(tightest, Math.Min(place.MoveMetres - Math.Max(moved, middle), place.ReachMetres - reach));
+            if (moved > place.MoveMetres + BoundToleranceMetres || middle > place.MoveMetres + BoundToleranceMetres || reach > place.ReachMetres + BoundToleranceMetres)
+                strays.Add(FormattableString.Invariant($"{seated.Name} ({seated.Kind}) moved {moved:F0}/{middle:F0} of {place.MoveMetres:F0} m, reaches {reach:F0} of {place.ReachMetres:F0} m"));
+        }
+
+        Console.WriteLine(FormattableString.Invariant($"walked bounds: {strays.Count} strays, tightest {tightest:F1} m to spare"));
+        Check.That(strays.Count == 0, FormattableString.Invariant($"every walked place seats within its bounds (tightest {tightest:F1} m to spare){(strays.Count == 0 ? "" : ": " + string.Join("; ", strays))}"));
     }
+
+    /// <summary>How far past its bounds (m) a seat may stand and still be within them: rounding only.</summary>
+    private const double BoundToleranceMetres = 1e-6;
 
     /// <summary>
     /// Every settlement's town gets a sound plan (#11403): the rules every town keeps, and a rule-laid town's roles too; its streets

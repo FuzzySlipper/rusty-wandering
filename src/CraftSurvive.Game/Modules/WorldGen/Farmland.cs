@@ -46,17 +46,41 @@ internal sealed class Farmland
 
     private static readonly ConditionalWeakTable<WorldMap, Holder> Laid = [];
 
+    /// <summary>The side of a square the hinterlands are indexed by (m), for what may reach a node.</summary>
+    private const double IndexCellMetres = 2048;
+
+    /// <summary>How many hinterlands are walked at once where all are asked for (the census and the checks).</summary>
+    private const int WholeWorkers = 8;
+
     private readonly MapGrid grid;
     private readonly ulong fraySeed;
-    private readonly Dictionary<int, FarmCell> cells;
+    private readonly Walker walker;
+    private readonly Candidate[] candidates;
+    private readonly Dictionary<(long X, long Z), Candidate[]> reaching = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, FarmCell?> cells = new();
+    private readonly Lazy<(IReadOnlyList<Hinterland> Hinterlands, IReadOnlyDictionary<int, FarmCell> Cells)> whole;
 
-    private Farmland(DesignFarmland design, MapGrid grid, ulong seed, IReadOnlyList<Hinterland> hinterlands, Dictionary<int, FarmCell> cells)
+    private Farmland(DesignFarmland design, Walker walker, ulong seed, Candidate[] candidates)
     {
         Design = design;
-        this.grid = grid;
+        this.walker = walker;
+        grid = walker.Grid;
         fraySeed = seed ^ FraySalt;
-        Hinterlands = hinterlands;
-        this.cells = cells;
+        this.candidates = candidates;
+        Dictionary<(long X, long Z), List<Candidate>> reached = [];
+        foreach (Candidate candidate in candidates)
+        {
+            double reach = candidate.ReachMetres;
+            for (long cz = IndexCell(candidate.Site.Z - reach); cz <= IndexCell(candidate.Site.Z + reach); cz++)
+                for (long cx = IndexCell(candidate.Site.X - reach); cx <= IndexCell(candidate.Site.X + reach); cx++)
+                {
+                    if (!reached.TryGetValue((cx, cz), out List<Candidate>? list)) reached[(cx, cz)] = list = [];
+                    list.Add(candidate);
+                }
+        }
+
+        foreach (((long X, long Z) cell, List<Candidate> list) in reached) reaching[cell] = [.. list];
+        whole = new(Whole, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     /// <summary>The design's farmland.</summary>
@@ -65,16 +89,27 @@ internal sealed class Farmland
     /// <summary>The walked drainage's lattice the hinterlands are laid on.</summary>
     internal MapGrid Grid => grid;
 
-    /// <summary>Every farmed settlement's hinterland, in the order the settlements are listed.</summary>
-    internal IReadOnlyList<Hinterland> Hinterlands { get; }
+    /// <summary>
+    /// Every farmed settlement's hinterland, in the order the settlements are listed: every walked place seated and every hinterland
+    /// walked to answer it (the census and the checks). A hinterland's <see cref="Hinterland.Index"/> is its settlement's place among
+    /// the farmed ones, a walked place passed over as unfit (#11514) keeping its place unheld.
+    /// </summary>
+    internal IReadOnlyList<Hinterland> Hinterlands => whole.Value.Hinterlands;
 
-    /// <summary>Every lattice node within some hinterland's reach.</summary>
-    internal IReadOnlyDictionary<int, FarmCell> Cells => cells;
+    /// <summary>Every lattice node within some hinterland's reach: every hinterland walked to answer it.</summary>
+    internal IReadOnlyDictionary<int, FarmCell> Cells => whole.Value.Cells;
 
-    /// <summary>A designed continent's farmland, laid once per map; none where the design asks for none.</summary>
+    /// <summary>How many places a hinterland's <see cref="Hinterland.Index"/> may take: what arrays by hinterland are sized by.</summary>
+    internal int Slots => candidates.Length;
+
+    /// <summary>
+    /// A designed continent's farmland, laid once per map; none where the design asks for none. Each hinterland is walked when a
+    /// point it may reach is first asked about (#11514), its settlement seated then.
+    /// </summary>
     internal static Farmland? For(WorldMap map) =>
         map.RegionFrame is null && map.Scale.Continental && ContinentDesign.For(map.Configuration.Size) is ContinentDesign design && design.Settlements?.Farmland is not null
-            ? Laid.GetValue(map, continent => new Holder(Lay(continent, design, MapRegions.For(continent).Drainage, SettledLand.Standing(continent)))).Farmland
+            ? Laid.GetValue(map, continent => new Holder(Lay(continent, design, MapRegions.For(continent).Drainage,
+                [.. Settlements.Walking(continent).All, .. SettledLand.For(continent).Where(settlement => !Settlements.Walks(settlement.Kind)).Select(settlement => new WalkedPlace(settlement))]))).Farmland
             : null;
 
     /// <summary>Whether a settlement farms the land about it: it was placed as farmed (#11482) and the design gives its kind bands.</summary>
@@ -83,13 +118,13 @@ internal sealed class Farmland
     /// <summary>The band a lattice node is farmed in.</summary>
     internal FarmBand BandAt(int node)
     {
-        if (!cells.TryGetValue(node, out FarmCell cell)) return FarmBand.None;
+        if (CellAt(node) is not FarmCell cell) return FarmBand.None;
         double x = grid.X(node), z = grid.Z(node);
-        return Classify(Hinterlands[cell.Owner], cell.Cost, cell.Quality, x, z);
+        return Classify(Owner(cell), cell.Cost, cell.Quality, x, z);
     }
 
     /// <summary>The hinterland a lattice node belongs to, or none outside every reach.</summary>
-    internal Hinterland? OwnerAt(int node) => cells.TryGetValue(node, out FarmCell cell) ? Hinterlands[cell.Owner] : null;
+    internal Hinterland? OwnerAt(int node) => CellAt(node) is FarmCell cell ? Owner(cell) : null;
 
     /// <summary>
     /// The band a world point is farmed in and the hinterland it belongs to: the nearest node's hinterland, with the cost and the
@@ -98,7 +133,7 @@ internal sealed class Farmland
     internal (FarmBand Band, Hinterland? Owner) At(double x, double z)
     {
         int nearest = grid.Nearest(x, z);
-        if (!cells.TryGetValue(nearest, out FarmCell near)) return (FarmBand.None, null);
+        if (CellAt(nearest) is not FarmCell near) return (FarmBand.None, null);
         double fx = Math.Clamp((x + grid.Radius) / grid.Spacing, 0, grid.Segments), fz = Math.Clamp((z + grid.Radius) / grid.Spacing, 0, grid.Segments);
         int cx = Math.Min((int)fx, grid.Segments - 1), cz = Math.Min((int)fz, grid.Segments - 1);
         double u = fx - cx, v = fz - cz, cost = 0, quality = 0;
@@ -107,17 +142,83 @@ internal sealed class Farmland
             int dx = corner & 1, dz = corner >> 1, node = ((cz + dz) * grid.Side) + cx + dx;
             double weight = (dx == 1 ? u : 1 - u) * (dz == 1 ? v : 1 - v);
             // A corner of another hinterland, or none, is read as the nearest node's cost walked on to it, and its own land.
-            bool own = cells.TryGetValue(node, out FarmCell cell) && cell.Owner == near.Owner;
-            cost += weight * (own ? cell.Cost : near.Cost + Distance(grid.X(node), grid.Z(node), grid.X(nearest), grid.Z(nearest)));
-            quality += weight * (cells.ContainsKey(node) ? cell.Quality : 0);
+            FarmCell? held = CellAt(node);
+            bool own = held is FarmCell cell && cell.Owner == near.Owner;
+            cost += weight * (own ? held!.Value.Cost : near.Cost + Distance(grid.X(node), grid.Z(node), grid.X(nearest), grid.Z(nearest)));
+            quality += weight * (held?.Quality ?? 0);
         }
 
-        Hinterland owner = Hinterlands[near.Owner];
+        Hinterland owner = Owner(near);
         return (Classify(owner, cost, quality, x, z), owner);
     }
 
     /// <summary>Whether a world point lies on a river's floodplain (its nearest node does), whose fields are often water meadow.</summary>
-    internal bool MeadowAt(double x, double z) => cells.TryGetValue(grid.Nearest(x, z), out FarmCell cell) && cell.Meadow;
+    internal bool MeadowAt(double x, double z) => CellAt(grid.Nearest(x, z)) is { Meadow: true };
+
+    private Hinterland Owner(FarmCell cell) => candidates[cell.Owner].Hinterland!;
+
+    /// <summary>A lattice node's cell, or none outside every reach: worked out when first asked for, from the hinterlands that may reach it.</summary>
+    private FarmCell? CellAt(int node)
+    {
+        if (node < 0 || node >= grid.Count) return null;
+        return cells.TryGetValue(node, out FarmCell? known) ? known : cells.GetOrAdd(node, Held);
+    }
+
+    /// <summary>
+    /// The hinterland a node belongs to: of those whose walk reached it, the one it lies furthest inside (the least share of that
+    /// hinterland's scrub reach), the earlier listed on a tie, compared as a laid cell keeps its cost.
+    /// </summary>
+    private FarmCell? Held(int node)
+    {
+        double x = grid.X(node), z = grid.Z(node);
+        if (!reaching.TryGetValue((IndexCell(x), IndexCell(z)), out Candidate[]? near)) return null;
+        FarmCell? held = null;
+        double heldScrub = 0;
+        foreach (Candidate candidate in near)
+        {
+            if (Distance(candidate.Site.X, candidate.Site.Z, x, z) > candidate.ReachMetres) continue;
+            if (candidate.Walked is not Dictionary<int, double> walked || !walked.TryGetValue(node, out double at)) continue;
+            double scrub = candidate.Hinterland!.ScrubMetres;
+            if (held is FarmCell before && !(at / scrub < before.Cost / heldScrub)) continue;
+            held = new FarmCell((short)candidate.Index, (float)at, walker.Quality(node), walker.OnFloodplain(node));
+            heldScrub = scrub;
+        }
+
+        return held;
+    }
+
+    private (IReadOnlyList<Hinterland> Hinterlands, IReadOnlyDictionary<int, FarmCell> Cells) Whole()
+    {
+        bool offUpdate = MapRegions.OffUpdate;
+        Dictionary<int, double>?[] walks = [.. candidates.AsParallel().AsOrdered().WithDegreeOfParallelism(WholeWorkers)
+            .Select(candidate => MapRegions.Carrying(offUpdate, () => candidate.Walked))];
+        Dictionary<int, FarmCell> all = [];
+        foreach (Dictionary<int, double>? walked in walks)
+            if (walked is not null)
+                foreach (int node in walked.Keys)
+                    if (!all.ContainsKey(node) && CellAt(node) is FarmCell cell) all[node] = cell;
+        return ([.. candidates.Select(candidate => candidate.Hinterland).OfType<Hinterland>()], all);
+    }
+
+    private static long IndexCell(double metres) => (long)Math.Floor(metres / IndexCellMetres);
+
+    /// <summary>
+    /// Walks every hinterland that may reach within <paramref name="metres"/> of a point, a few at a time, seating its place (#11514):
+    /// what a world's arrival makes ready so its first chunks wait on none.
+    /// </summary>
+    internal void Prepare(double x, double z, double metres)
+    {
+        bool offUpdate = MapRegions.OffUpdate;
+        HashSet<Candidate> near = [];
+        for (long cz = IndexCell(z - metres); cz <= IndexCell(z + metres); cz++)
+            for (long cx = IndexCell(x - metres); cx <= IndexCell(x + metres); cx++)
+                if (reaching.TryGetValue((cx, cz), out Candidate[]? list))
+                    foreach (Candidate candidate in list)
+                        if (Distance(candidate.Site.X, candidate.Site.Z, x, z) <= candidate.ReachMetres + metres) near.Add(candidate);
+        _ = near.AsParallel().WithDegreeOfParallelism(WholeWorkers).Select(candidate => MapRegions.Carrying(offUpdate, () => candidate.Walked)).ToArray();
+    }
+
+
 
     /// <summary>The band a point of a hinterland is farmed in, from the cost of walking there, the land's quality and the fraying.</summary>
     internal FarmBand Classify(Hinterland hinterland, double cost, double quality, double x, double z)
@@ -143,102 +244,173 @@ internal sealed class Farmland
     /// <summary>How many lattice nodes each hinterland has in each band, by hinterland then band.</summary>
     internal int[,] Tally()
     {
-        int[,] tally = new int[Hinterlands.Count, Enum.GetValues<FarmBand>().Length];
-        foreach ((int node, FarmCell cell) in cells) tally[cell.Owner, (int)BandAt(node)]++;
+        int[,] tally = new int[Slots, Enum.GetValues<FarmBand>().Length];
+        foreach ((int node, FarmCell cell) in Cells) tally[cell.Owner, (int)BandAt(node)]++;
         return tally;
     }
 
-    /// <summary>Lays the farmland about a continent's settlements: each farmed one's reach walked out over the lattice, then each node given to the hinterland it lies furthest inside.</summary>
-    internal static Farmland? Lay(WorldMap continent, ContinentDesign design, MapDrainage drainage, IEnumerable<Settlement> settlements)
+    /// <summary>Lays the farmland about settlements seated already: each farmed one's reach walked out over the lattice, then each node given to the hinterland it lies furthest inside.</summary>
+    internal static Farmland? Lay(WorldMap continent, ContinentDesign design, MapDrainage drainage, IEnumerable<Settlement> settlements) =>
+        Lay(continent, design, drainage, [.. settlements.Select(settlement => new WalkedPlace(settlement))]);
+
+    /// <summary>
+    /// Lays the farmland about a continent's places (#11514): each farmed one's hinterland walked out over the lattice when a node it
+    /// may reach is first asked about, its place seated then, and each node given to the hinterland it lies furthest inside.
+    /// </summary>
+    private static Farmland? Lay(WorldMap continent, ContinentDesign design, MapDrainage drainage, IReadOnlyList<WalkedPlace> places)
     {
         if (design.Settlements?.Farmland is not DesignFarmland farmland) return null;
         ulong seed = continent.Configuration.Contract.GeographyNoiseSeed;
-        MapGrid grid = drainage.Grid;
-        WaterNetwork network = drainage.Network;
-        double radius = continent.Radius;
-
-        List<Hinterland> hinterlands = [];
-        foreach (Settlement settlement in settlements)
+        Walker walker = new(continent, design, farmland, drainage);
+        List<Candidate> candidates = [];
+        foreach (WalkedPlace place in places)
         {
-            if (!Farms(farmland, settlement) || farmland.Of(settlement.Kind) is not DesignFarmedKind kind) continue;
-            // A walked town's or village's gardens reach at least past its grid's apron (#11452).
-            double close = settlement.Walked ? Math.Max(kind.CloseMetres, settlement.Ground.ReachMetres) : kind.CloseMetres;
-            double outfield = kind.OutfieldMetres[0] + ((kind.OutfieldMetres[1] - kind.OutfieldMetres[0]) * Draw(seed ^ ReachSalt, settlement.Key));
-            hinterlands.Add(new Hinterland(hinterlands.Count, settlement, close, Math.Max(close, kind.InfieldMetres), outfield, outfield * (1 + farmland.ScrubShare)));
+            if (!Farms(farmland, place.Site) || farmland.Of(place.Site.Kind) is not DesignFarmedKind kind) continue;
+            double outfield = kind.OutfieldMetres[0] + ((kind.OutfieldMetres[1] - kind.OutfieldMetres[0]) * Draw(seed ^ ReachSalt, place.Site.Key));
+            candidates.Add(new Candidate(candidates.Count, place, kind, outfield, outfield * (1 + farmland.ScrubShare), walker));
         }
+
+        return new Farmland(farmland, walker, seed, [.. candidates]);
+    }
+
+    /// <summary>
+    /// A settlement that may farm (#11514): its hinterland once its place is seated (none where the place is passed over as unfit), and
+    /// that hinterland's walk out over the lattice, each worked out when first asked for. Its walk reaches no node farther from its
+    /// site than its seat may stand off plus its scrub reach, since a step costs at least its length.
+    /// </summary>
+    private sealed class Candidate
+    {
+        private readonly Lazy<Hinterland?> hinterland;
+        private readonly Lazy<Dictionary<int, double>?> walked;
+
+        internal Candidate(int index, WalkedPlace place, DesignFarmedKind kind, double outfield, double scrub, Walker walker)
+        {
+            Index = index;
+            Site = place.Site;
+            ReachMetres = place.MoveMetres + scrub + 1;
+            hinterland = new(() =>
+            {
+                if (!place.Stands) return null;
+                Settlement settlement = place.Seated;
+                // A walked town's or village's gardens reach at least past its grid's apron (#11452).
+                double close = settlement.Walked ? Math.Max(kind.CloseMetres, settlement.Ground.ReachMetres) : kind.CloseMetres;
+                return new Hinterland(index, settlement, close, Math.Max(close, kind.InfieldMetres), outfield, scrub);
+            }, LazyThreadSafetyMode.ExecutionAndPublication);
+            walked = new(() => hinterland.Value is Hinterland held ? walker.Walk(held) : null, LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+
+        internal int Index { get; }
+
+        /// <summary>Where its settlement was chosen.</summary>
+        internal Settlement Site { get; }
+
+        /// <summary>The farthest from its site a node its walk reaches may lie (m).</summary>
+        internal double ReachMetres { get; }
+
+        internal Hinterland? Hinterland => hinterland.Value;
+
+        /// <summary>The cost of walking to each node its hinterland reaches (m), or none where it has no hinterland or no ground to start from.</summary>
+        internal Dictionary<int, double>? Walked => walked.Value;
+    }
+
+    /// <summary>
+    /// What a hinterland is walked out over (#11428): the lattice's passable nodes, each one's quality for farming and the rivers'
+    /// costs, each worked out once and shared by every walk (#11514: walks run on whichever thread first asks).
+    /// </summary>
+    private sealed class Walker
+    {
+        private readonly WorldMap continent;
+        private readonly ContinentDesign design;
+        private readonly DesignFarmland farmland;
+        private readonly MapDrainage drainage;
+        private readonly WaterNetwork network;
+        private readonly double radius;
+        private readonly int[] offsets;
+        private readonly Lazy<Dictionary<int, double>> riverCost;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> passable = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, float> qualities = new();
+
+        internal Walker(WorldMap continent, ContinentDesign design, DesignFarmland farmland, MapDrainage drainage)
+        {
+            this.continent = continent;
+            this.design = design;
+            this.farmland = farmland;
+            this.drainage = drainage;
+            Grid = drainage.Grid;
+            network = drainage.Network;
+            radius = continent.Radius;
+            offsets = Grid.Offsets();
+            riverCost = new(RiverCosts, LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+
+        internal MapGrid Grid { get; }
+
+        internal bool OnFloodplain(int node) => network.OnFloodplain(node);
 
         // The rivers a step out crosses: canoe rivers, and the boat rivers and great river dearer still; streams cost nothing.
-        Dictionary<int, double> riverCost = [];
-        foreach (Reach reach in network.Reaches)
+        private Dictionary<int, double> RiverCosts()
         {
-            if (reach.Class < Navigability.Canoe) continue;
-            double metres = reach.Class == Navigability.Canoe ? farmland.RiverMetres : farmland.BigRiverMetres;
-            foreach (int node in reach.Nodes)
-                if (node >= 0 && node < grid.Count) riverCost[node] = Math.Max(riverCost.GetValueOrDefault(node), metres);
-        }
-
-        bool Playable(double x, double z) =>
-            design.LandAt(x / radius, z / radius) is not { Forbidden: true } && !design.BeyondFrontier(x / radius, z / radius) && !design.InNeck(x / radius, z / radius);
-        Dictionary<int, bool> passable = [];
-        bool Passable(int node)
-        {
-            if (passable.TryGetValue(node, out bool known)) return known;
-            double x = grid.X(node), z = grid.Z(node), elevation = drainage.ElevationAt(node);
-            bool open = !grid.IsEdge(node) && elevation >= GenerationConstants.WaterLevel + DryMetres && Playable(x, z)
-                && !(continent.LakeAt(x, z) is Lake lake && elevation < lake.Level)
-                && !(drainage.Canyons.Any && drainage.Canyons.At(x, z) is CanyonInfluence canyon && CrossingDistribution.WithinDeepCanyon(in canyon));
-            passable[node] = open;
-            return open;
-        }
-
-        int[] offsets = grid.Offsets();
-        Dictionary<int, float> qualities = [];
-        float Quality(int node)
-        {
-            if (qualities.TryGetValue(node, out float known)) return known;
-            float value = 0;
-            // A river's own channel is not farmed; the floodplain about it is, often as water meadow (FarmCell.Meadow).
-            if (Passable(node) && !riverCost.ContainsKey(node))
+            Dictionary<int, double> costs = [];
+            foreach (Reach reach in network.Reaches)
             {
-                double elevation = drainage.ElevationAt(node), steepest = 0;
-                int column = node % grid.Side, row = node / grid.Side;
-                for (int k = 0; k < offsets.Length; k++)
-                {
-                    int other = node + offsets[k], oc = other % grid.Side, or = other / grid.Side;
-                    if (other < 0 || other >= grid.Count || Math.Abs(oc - column) > 1 || Math.Abs(or - row) > 1) continue;
-                    steepest = Math.Max(steepest, Math.Abs(drainage.ElevationAt(other) - elevation) / (MapGrid.StepLengths[k] * grid.Spacing));
-                }
-
-                MapSample climate = continent.Sample(grid.X(node), grid.Z(node));
-                value = (float)((1 - Ease(farmland.FlatGrade, farmland.SteepGrade, steepest))
-                    * Ease(farmland.DryMoisture, farmland.MoistMoisture, climate.Moisture)
-                    * Ease(farmland.ColdTemperature, farmland.MildTemperature, climate.Temperature));
+                if (reach.Class < Navigability.Canoe) continue;
+                double metres = reach.Class == Navigability.Canoe ? farmland.RiverMetres : farmland.BigRiverMetres;
+                foreach (int node in reach.Nodes)
+                    if (node >= 0 && node < Grid.Count) costs[node] = Math.Max(costs.GetValueOrDefault(node), metres);
             }
 
-            qualities[node] = value;
-            return value;
+            return costs;
         }
 
-        // Each hinterland's reach walked out from its seat, least cost first, as far as its scrub runs; a node goes to the
-        // hinterland it lies furthest inside (the least share of that hinterland's scrub reach), the earlier listed on a tie.
-        Dictionary<int, FarmCell> cells = [];
-        Dictionary<int, double> cost = [];
-        PriorityQueue<int, double> open = new();
-        foreach (Hinterland hinterland in hinterlands)
+        private bool Playable(double x, double z) =>
+            design.LandAt(x / radius, z / radius) is not { Forbidden: true } && !design.BeyondFrontier(x / radius, z / radius) && !design.InNeck(x / radius, z / radius);
+
+        internal bool Passable(int node) => passable.TryGetValue(node, out bool known) ? known : passable.GetOrAdd(node, OpenAt);
+
+        private bool OpenAt(int node)
         {
-            cost.Clear();
-            open.Clear();
+            double x = Grid.X(node), z = Grid.Z(node), elevation = drainage.ElevationAt(node);
+            return !Grid.IsEdge(node) && elevation >= GenerationConstants.WaterLevel + DryMetres && Playable(x, z)
+                && !(continent.LakeAt(x, z) is Lake lake && elevation < lake.Level)
+                && !(drainage.Canyons.Any && drainage.Canyons.At(x, z) is CanyonInfluence canyon && CrossingDistribution.WithinDeepCanyon(in canyon));
+        }
+
+        internal float Quality(int node) => qualities.TryGetValue(node, out float known) ? known : qualities.GetOrAdd(node, QualityAt);
+
+        private float QualityAt(int node)
+        {
+            // A river's own channel is not farmed; the floodplain about it is, often as water meadow (FarmCell.Meadow).
+            if (!Passable(node) || riverCost.Value.ContainsKey(node)) return 0;
+            double elevation = drainage.ElevationAt(node), steepest = 0;
+            int column = node % Grid.Side, row = node / Grid.Side;
+            for (int k = 0; k < offsets.Length; k++)
+            {
+                int other = node + offsets[k], oc = other % Grid.Side, or = other / Grid.Side;
+                if (other < 0 || other >= Grid.Count || Math.Abs(oc - column) > 1 || Math.Abs(or - row) > 1) continue;
+                steepest = Math.Max(steepest, Math.Abs(drainage.ElevationAt(other) - elevation) / (MapGrid.StepLengths[k] * Grid.Spacing));
+            }
+
+            MapSample climate = continent.Sample(Grid.X(node), Grid.Z(node));
+            return (float)((1 - Ease(farmland.FlatGrade, farmland.SteepGrade, steepest))
+                * Ease(farmland.DryMoisture, farmland.MoistMoisture, climate.Moisture)
+                * Ease(farmland.ColdTemperature, farmland.MildTemperature, climate.Temperature));
+        }
+
+        /// <summary>A hinterland's reach walked out from its seat, least cost first, as far as its scrub runs: the cost to each node reached.</summary>
+        internal Dictionary<int, double>? Walk(Hinterland hinterland)
+        {
+            MapGrid grid = Grid;
             int seat = grid.Nearest(hinterland.Settlement.X, hinterland.Settlement.Z);
-            if (Settlements.Stand(grid, seat, Passable) is not int start) continue;
+            if (Settlements.Stand(grid, seat, Passable) is not int start) return null;
+            Dictionary<int, double> cost = [];
+            PriorityQueue<int, double> open = new();
             double first = Distance(hinterland.Settlement.X, hinterland.Settlement.Z, grid.X(start), grid.Z(start));
             cost[start] = first;
             open.Enqueue(start, first);
+            Dictionary<int, double> riverCosts = riverCost.Value;
             while (open.TryDequeue(out int node, out double at))
             {
                 if (at > cost[node]) continue;
-                double share = at / hinterland.ScrubMetres;
-                if (!cells.TryGetValue(node, out FarmCell held) || share < held.Cost / hinterlands[held.Owner].ScrubMetres)
-                    cells[node] = new FarmCell((short)hinterland.Index, (float)at, Quality(node), network.OnFloodplain(node));
                 int column = node % grid.Side, row = node / grid.Side;
                 for (int k = 0; k < offsets.Length; k++)
                 {
@@ -246,7 +418,7 @@ internal sealed class Farmland
                     if (next < 0 || next >= grid.Count || Math.Abs(nc - column) > 1 || Math.Abs(nr - row) > 1 || !Passable(next)) continue;
                     double length = MapGrid.StepLengths[k] * grid.Spacing;
                     double grade = Math.Abs(drainage.ElevationAt(next) - drainage.ElevationAt(node)) / length / farmland.GradeScale;
-                    double step = (length * (1 + (grade * grade))) + riverCost.GetValueOrDefault(next);
+                    double step = (length * (1 + (grade * grade))) + riverCosts.GetValueOrDefault(next);
                     if (Quality(next) < farmland.LeastQuality) step += farmland.PoorLandMetres;
                     double reached = at + step;
                     if (reached > hinterland.ScrubMetres || reached >= cost.GetValueOrDefault(next, double.PositiveInfinity)) continue;
@@ -254,9 +426,9 @@ internal sealed class Farmland
                     open.Enqueue(next, reached);
                 }
             }
-        }
 
-        return new Farmland(farmland, grid, seed, hinterlands, cells);
+            return cost;
+        }
     }
 
     /// <summary>A stable draw from 0 to 1 for a settlement's key.</summary>

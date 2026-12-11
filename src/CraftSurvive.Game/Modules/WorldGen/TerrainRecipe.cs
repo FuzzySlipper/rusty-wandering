@@ -56,9 +56,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         regions = Map.Scale.Continental ? MapRegions.For(Map) : null;
         design = ContinentDesign.For(configuration.Size);
         // Every walked town and village (#11452), indexed by where its pad reaches.
-        towns = new(() => new TownIndex([.. Settlements.Walked(Map).Select(settlement =>
-            townGround?.Invoke(settlement) ?? settlement.Ground)]),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+        towns = new(() => new TownIndex(Settlements.Walking(Map), townGround), LazyThreadSafetyMode.ExecutionAndPublication);
         // The trails (#11454) on a designed continent; laid with its settled land, on arrival (MapRegions.PrepareArrival).
         trails = new(() => regions is null ? null : TrailNetwork.For(Map)?.Walked, LazyThreadSafetyMode.ExecutionAndPublication);
         // The farm fields (#11428) about the settlements; their farmland is laid with the settled land, on arrival.
@@ -1141,35 +1139,39 @@ internal sealed class TerrainRecipe : ITerrainColumns
     private TownGround[] TownsNear(double x, double z) => towns.Value.Near(x, z);
 
     /// <summary>
-    /// The walked towns' and villages' grounds by the squares of the world their pads reach into (#11452): some forty places on a
-    /// continent, of which a point reads only the one or two about it.
+    /// The walked places' grounds by the squares of the world their pads reach into (#11452), each square's read when first asked
+    /// for (#11514): the places that may reach it are seated then, so a world seats only the places about where it is read.
     /// </summary>
-    private sealed class TownIndex
+    private sealed class TownIndex(Settlements.WalkedPlaces places, Func<Settlement, TownGround?>? townGround)
     {
         /// <summary>The side of a square the index keeps (m).</summary>
         private const double CellMetres = 512;
 
-        private readonly Dictionary<(long X, long Z), TownGround[]> cells = [];
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(long X, long Z), TownGround[]> cells = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TownGround> grounds = new();
 
-        internal TownIndex(TownGround[] towns)
+        /// <summary>The towns whose pads may reach a point, in the walked places' order.</summary>
+        internal TownGround[] Near(double x, double z)
         {
-            Dictionary<(long X, long Z), List<TownGround>> reached = [];
-            foreach (TownGround town in towns)
-            {
-                double reach = town.ReachMetres;
-                for (long cz = Cell(town.Z - reach); cz <= Cell(town.Z + reach); cz++)
-                    for (long cx = Cell(town.X - reach); cx <= Cell(town.X + reach); cx++)
-                    {
-                        if (!reached.TryGetValue((cx, cz), out List<TownGround>? list)) reached[(cx, cz)] = list = [];
-                        list.Add(town);
-                    }
-            }
-
-            foreach (((long X, long Z) cell, List<TownGround> list) in reached) cells[cell] = [.. list];
+            (long X, long Z) cell = (Cell(x), Cell(z));
+            return cells.TryGetValue(cell, out TownGround[]? near) ? near : cells.GetOrAdd(cell, Resolve);
         }
 
-        /// <summary>The towns whose pads may reach a point.</summary>
-        internal TownGround[] Near(double x, double z) => cells.TryGetValue((Cell(x), Cell(z)), out TownGround[]? near) ? near : [];
+        private TownGround[] Resolve((long X, long Z) cell)
+        {
+            double half = CellMetres / 2, middleX = (cell.X * CellMetres) + half, middleZ = (cell.Z * CellMetres) + half;
+            WalkedPlace[] reaching = [.. places.Within(middleX, middleZ, half * Math.Sqrt(2))];
+            List<TownGround> near = [];
+            foreach (Settlement seated in Settlements.WalkedPlaces.Seat(reaching))
+            {
+                if (seated.Ground.Grid.Fit is TownFit.Steep or TownFit.Wet) continue;
+                TownGround ground = grounds.GetOrAdd(seated.Key, _ => townGround?.Invoke(seated) ?? seated.Ground);
+                double reach = ground.ReachMetres + half;
+                if (Math.Abs(ground.X - middleX) <= reach && Math.Abs(ground.Z - middleZ) <= reach) near.Add(ground);
+            }
+
+            return [.. near];
+        }
 
         private static long Cell(double metres) => (long)Math.Floor(metres / CellMetres);
     }

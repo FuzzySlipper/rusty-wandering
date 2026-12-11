@@ -118,7 +118,7 @@ internal sealed class FarmFields
     private readonly Func<double, double, double> ground;
     private readonly Func<double, double, MapSample> climate;
     private readonly ulong seed;
-    private readonly double[][] lanes;
+    private readonly double[]?[] lanes;
     private readonly FieldBoundary[] boundaries;
     private readonly Func<double, double, MapSample> seatClimate;
     private readonly SharedCache<(long X, long Z), FarmBand> blockBands = new(CacheLimit);
@@ -136,14 +136,8 @@ internal sealed class FarmFields
         this.ground = ground;
         this.climate = climate;
         this.seed = seed;
-        // Each hinterland's lanes: bearings evenly round it, the whole turned by a draw from its key.
-        lanes = [.. farmland.Hinterlands.Select(h =>
-        {
-            int count = design.Of(h.Settlement.Kind)?.Lanes ?? 0;
-            double turn = TerrainRecipe.HashUnit(Key(LaneSalt, h.Settlement.Key)) * Math.Tau;
-            return Enumerable.Range(0, count).Select(i => turn + (Math.Tau * i / count)).ToArray();
-        })];
-        boundaries = new FieldBoundary[farmland.Hinterlands.Count];
+        lanes = new double[]?[farmland.Slots];
+        boundaries = new FieldBoundary[farmland.Slots];
         this.seatClimate = seatClimate;
     }
 
@@ -270,13 +264,24 @@ internal sealed class FarmFields
         return CropKind.Fallow;
     }
 
+    /// <summary>A hinterland's lanes (#11428), worked out when first asked for: bearings evenly round it, the whole turned by a draw from its key.</summary>
+    private double[] LanesOf(Hinterland owner)
+    {
+        if (Volatile.Read(ref lanes[owner.Index]) is double[] known) return known;
+        int count = design.Of(owner.Settlement.Kind)?.Lanes ?? 0;
+        double turn = TerrainRecipe.HashUnit(Key(LaneSalt, owner.Settlement.Key)) * Math.Tau;
+        double[] bearings = [.. Enumerable.Range(0, count).Select(i => turn + (Math.Tau * i / count))];
+        Volatile.Write(ref lanes[owner.Index], bearings);
+        return bearings;
+    }
+
     /// <summary>Whether a point lies on one of a hinterland's field lanes, from just past its close gardens to its outfield's edge.</summary>
     internal bool OnLane(Hinterland owner, double x, double z)
     {
         double dx = x - owner.Settlement.X, dz = z - owner.Settlement.Z, r = Math.Sqrt((dx * dx) + (dz * dz));
         if (r < owner.CloseMetres || r > owner.OutfieldMetres) return false;
         double bearing = Math.Atan2(dz, dx);
-        foreach (double lane in lanes[owner.Index])
+        foreach (double lane in LanesOf(owner))
         {
             double wander = LaneWanderRadians * MapNoise.Gradient(seed ^ LaneSalt ^ (ulong)owner.Index, r / LaneWanderMetres, lane);
             double off = Math.IEEERemainder(bearing - (lane + wander), Math.Tau);

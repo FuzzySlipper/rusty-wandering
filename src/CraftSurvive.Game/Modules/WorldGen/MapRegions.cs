@@ -106,19 +106,35 @@ internal sealed class MapRegions
             // The settlements stand on the drainage: choose them here too, off the update, and first, since seating each town reads
             // the tiles about it and the ten towns' tiles (#11425) would otherwise push the arrival's out of the kept few.
             IReadOnlyList<Settlement> settlements = Settlements.For(map);
-            // The settled land and its trails (#11454), which the walked ground treads, laid here too rather than on a worker; then its
-            // villages and further ports seated on their ground (#11452), which reads the tiles about each, so before the arrival's.
+            // The settled land and its trails (#11454), which the walked ground treads, laid here too rather than on a worker.
             SettledLand.Country(map);
-            Settlements.Walked(map);
+            // The walked places about the arrival and the sea port, where a new expedition starts (#9895), seated on their ground, and
+            // the farmland there walked (#11428), which clears and tills it: the rest seat and walk when the world is first read about
+            // them (#11514), so a world's start stays the same however many places its settled land has. Each reads the tiles about
+            // it, so before the arrival's own, which are kept.
+            Settlement? port = settlements.FirstOrDefault(settlement => settlement.Kind == SettlementKind.Port);
+            Prepare(map, 0, 0);
+            if (port is not null) Prepare(map, port.X, port.Z, port.Ground.ReachMetres);
             foreach ((int X, int Z) tile in TilesNear(0, 0, PrefetchRadius)) regions.Tile(tile);
-            // A new expedition starts at the sea port (#9895), so its tiles are the arrival's too.
-            if (settlements.FirstOrDefault(settlement => settlement.Kind == SettlementKind.Port) is Settlement port)
+            if (port is not null)
                 foreach ((int X, int Z) tile in TilesNear(port.X, port.Z, PrefetchRadius)) regions.Tile(tile);
-            // And the farmland about them (#11428), which clears and tills the walked ground.
-            Farmland.For(map);
         }
         finally { background = false; }
     }
+
+    /// <summary>
+    /// Seats the walked places whose pads may reach within the arrival's reach of a point (#11514), and walks the farmland that may
+    /// reach there, so the first chunks and the first town read there wait on neither.
+    /// </summary>
+    private static void Prepare(WorldMap map, double x, double z, double padMetres = 0)
+    {
+        double metres = Math.Max(TerrainConstants.ArrivalReachMetres, padMetres) + PrepareSlackMetres;
+        Settlements.WalkedPlaces.Seat(Settlements.Walking(map).Within(x, z, metres));
+        Farmland.For(map)?.Prepare(x, z, metres);
+    }
+
+    /// <summary>How far past the arrival's reach the places and farmland about it are made ready (m): a town index square's diagonal.</summary>
+    private const double PrepareSlackMetres = 724;
 
     /// <summary>The continent's drainage network, built on first use (seconds; once per world).</summary>
     internal MapDrainage Drainage => drainage.Value;

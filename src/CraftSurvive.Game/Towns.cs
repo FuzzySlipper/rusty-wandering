@@ -26,6 +26,13 @@ public sealed partial class CraftSurviveProduct
     /// <summary>How far about a town's seat (m) no creature is placed: a town is a sanctuary.</summary>
     private const double SanctuaryMetres = 160;
 
+    /// <summary>
+    /// How far ahead of the traveller (m) a walked place's town is stood (#11514): past the reach the nearest town is drawn from
+    /// (<see cref="TownPresence.ReachMetres"/>), so it is ready before it is drawn; and how far the traveller moves before the
+    /// places about them are looked at again.
+    /// </summary>
+    private const double TownLookaheadMetres = 1500, TownLookStepMetres = 64;
+
 
     private const string NoTownHere = "No town by that name in this world.";
     private const string LeaveTownFirst = "Finish talking before changing the expedition.";
@@ -39,16 +46,72 @@ public sealed partial class CraftSurviveProduct
     private readonly TownModule town;
     private TownPresence? townPresence;
     private TownSite[] townSites = [];
+    private Settlements.WalkedPlaces walkedPlaces = Settlements.WalkedPlaces.None;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<WalkedPlace, byte> townsAsked = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(int World, TownSite Site)> townsStood = new();
+    private int townWorld;
+    private (double X, double Z)? townsLookedFrom;
     private readonly TownCollision townCollision;
     private ulong townCollided;
 
     /// <summary>
-    /// This world's town sites, read from its walked settlements (#11452: its ports, towns and villages) before the player stands
-    /// anywhere: a new expedition starts at the sea port's arrival point.
+    /// This world's walked places (#11452, #11453), each stood as a town when the traveller first comes near it (#11514), and the
+    /// sea port's stood before the player stands anywhere: a new expedition starts at its arrival point.
     /// </summary>
-    private void LocateTowns() => townSites = [.. Settlements.Walked(worlds.Current.Map)
-        .Select(settlement => TownSite.For(settlement, townContent, TownGroundAt, WaterDepthAt))
-        .OfType<TownSite>()];
+    private void LocateTowns()
+    {
+        townWorld++;
+        townsAsked.Clear();
+        townsStood.Clear();
+        townsLookedFrom = null;
+        townSites = [];
+        walkedPlaces = Settlements.Walking(worlds.Current.Map);
+        if (walkedPlaces.All.FirstOrDefault(place => place.Site.Kind == SettlementKind.Port) is WalkedPlace port) StandTown(port);
+    }
+
+    /// <summary>
+    /// A walked place's town stood now, on this thread (the sea port, and the debug commands that name a town): seated first if it
+    /// was not, which reads the region tiles about it. None where it is passed over or the library lays it no plan.
+    /// </summary>
+    private TownSite? StandTown(WalkedPlace place)
+    {
+        if (townSites.FirstOrDefault(site => site.Key == place.Site.Key) is TownSite known) return known;
+        townsAsked.TryAdd(place, 0);
+        if (!place.Stands || TownSite.For(place.Seated, townContent, TownGroundAt, WaterDepthAt) is not TownSite stood) return null;
+        townSites = [.. townSites, stood];
+        return stood;
+    }
+
+    /// <summary>
+    /// Stands the towns of the walked places about the traveller (#11514), each seated and laid off the update and taken in here
+    /// once ready, so the nearest is stood before it is drawn and a world's start waits on none but the port's.
+    /// </summary>
+    private void StandTownsNear(double x, double z)
+    {
+        while (townsStood.TryDequeue(out (int World, TownSite Site) ready))
+            if (ready.World == townWorld && townSites.All(site => site.Key != ready.Site.Key)) townSites = [.. townSites, ready.Site];
+        if (townsLookedFrom is (double lx, double lz) && ((lx - x) * (lx - x)) + ((lz - z) * (lz - z)) < TownLookStepMetres * TownLookStepMetres) return;
+        townsLookedFrom = (x, z);
+        int world = townWorld;
+        foreach (WalkedPlace place in walkedPlaces.Within(x, z, TownLookaheadMetres))
+        {
+            if (!townsAsked.TryAdd(place, 0)) continue;
+            _ = Task.Run(() => MapRegions.Carrying(true, () =>
+            {
+                if (place.Stands && TownSite.For(place.Seated, townContent, TownGroundAt, WaterDepthAt) is TownSite stood) townsStood.Enqueue((world, stood));
+                return 0;
+            }));
+        }
+    }
+
+    /// <summary>Every walked place's town, all stood now on this thread (the world export, debug assistance).</summary>
+    private IReadOnlyList<TownSite> EveryTown()
+    {
+        if (!worldBuilt) return [];
+        _ = Settlements.WalkedPlaces.Seat(walkedPlaces.All);
+        foreach (WalkedPlace place in walkedPlaces.All) StandTown(place);
+        return [.. walkedPlaces.All.Select(place => townSites.FirstOrDefault(site => site.Key == place.Site.Key)).OfType<TownSite>()];
+    }
 
     /// <summary>
     /// Towns stand on the recipe's continuous ground, which the drawn surface follows wherever it has
@@ -96,6 +159,8 @@ public sealed partial class CraftSurviveProduct
         townPresence?.Dispose();
         townPresence = null;
         townSites = [];
+        walkedPlaces = Settlements.WalkedPlaces.None;
+        townWorld++;
     }
 
     /// <summary>The standing town's draw facts; none from a separate space.</summary>
@@ -117,6 +182,7 @@ public sealed partial class CraftSurviveProduct
     {
         if (townPresence is null) return;
         System.Numerics.Vector3 feet = player.WorldFeetPosition;
+        StandTownsNear(feet.X, feet.Z);
         townPresence.Follow(townSites, feet.X, feet.Z);
         townPresence.Advance(hostSeconds);
         town.Stand(townPresence, frame);
@@ -222,9 +288,17 @@ public sealed partial class CraftSurviveProduct
         static string Change(double before, double after) => string.Create(CultureInfo.InvariantCulture, $"{before:F0}% → {after:F0}%");
     }
 
-    /// <summary>This world's towns: key, kind, seat, pad, facing, recipe and means (#11486), one per line.</summary>
-    private string TownSites() => townSites.Length == 0 ? "no towns in this world"
-        : string.Join('\n', townSites.Select(site => site.Describe));
+    /// <summary>
+    /// This world's towns stood so far (#11514): key, kind, seat, pad, facing, recipe and means (#11486), one per line; then how many
+    /// walked places are not stood yet (a named one is stood when asked for).
+    /// </summary>
+    private string TownSites()
+    {
+        if (walkedPlaces.All.Count == 0) return "no towns in this world";
+        string[] waiting = [.. walkedPlaces.All.Select(place => place.Site.Key).Where(key => townSites.All(site => site.Key != key))];
+        return string.Join('\n', townSites.Select(site => site.Describe))
+            + (waiting.Length == 0 ? "" : $"\n{waiting.Length} not stood yet: {string.Join(", ", waiting)}");
+    }
 
     /// <summary>Stands the traveller at a town's arrival point (debug assistance).</summary>
     private string ApproachTown(string key)
@@ -236,10 +310,10 @@ public sealed partial class CraftSurviveProduct
         return player.Teleport(x, terrain.GroundAt(x, z) + ArrivalClearance, z) is null ? $"No clear ground at {site.Name}'s arrival point." : site.Describe;
     }
 
-    /// <summary>A town by its key (town:Name), name or slug, any case (#11404).</summary>
-    private TownSite? TownNamed(string text) => townSites.FirstOrDefault(site =>
-        string.Equals(site.Key, text, StringComparison.OrdinalIgnoreCase) || string.Equals(site.Name, text, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(site.Name.Replace(' ', '-'), text, StringComparison.OrdinalIgnoreCase));
+    /// <summary>A town by its key (town:Name), name or slug, any case (#11404), stood now if it was not yet (#11514).</summary>
+    private TownSite? TownNamed(string text) => walkedPlaces.All.FirstOrDefault(place =>
+        string.Equals(place.Site.Key, text, StringComparison.OrdinalIgnoreCase) || string.Equals(place.Site.Name, text, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(place.Site.Name.Replace(' ', '-'), text, StringComparison.OrdinalIgnoreCase)) is WalkedPlace place ? StandTown(place) : null;
 
     /// <summary>The town nearest the traveller's feet.</summary>
     private TownSite? NearestTown()
@@ -255,7 +329,7 @@ public sealed partial class CraftSurviveProduct
     private string GotoTown(string name)
     {
         if (!worldBuilt) return "no world";
-        if (TownNamed(name) is not TownSite site) return $"No town '{name}'; this world's towns: {string.Join(", ", townSites.Select(s => s.Key))}.";
+        if (TownNamed(name) is not TownSite site) return $"No town '{name}'; this world's towns: {string.Join(", ", walkedPlaces.All.Select(place => place.Site.Key))}.";
         (double x, double z) = site.Arrival;
         string stood = ApproachTown(site.Key);
         // Looking into the town, toward its seat.

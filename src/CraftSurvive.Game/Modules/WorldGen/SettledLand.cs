@@ -101,7 +101,8 @@ internal static class SettledLand
 
     /// <summary>
     /// Every settlement as it stands on the walked ground (#11452): the walked ports, towns and villages seated on their ground
-    /// (<see cref="Settlements.Walked"/>), then the rest of the settled land at its site. What the farmland lays its hinterlands about.
+    /// (<see cref="Settlements.Walked"/>), then the rest of the settled land at its site: what the farmland lays its hinterlands about,
+    /// every place seated to answer it (the checks; the game's farmland seats each place when a point it may reach is first read, #11514).
     /// </summary>
     internal static IEnumerable<Settlement> Standing(WorldMap map) =>
         Settlements.Walked(map).Concat(For(map).Where(settlement => !Settlements.Walks(settlement.Kind)));

@@ -116,6 +116,8 @@ internal static class Settlements
     /// settled land's further ports and its villages (<see cref="Walks"/>), each seated beside its water and levelled as a town is. A
     /// village's grid may drop to a single block (<see cref="TownGround.LeastVillageBlocks"/>), so none is too steep to stand; a
     /// crossroads village away from any water stands inland, its pad eased into the country on every side. None without a design.
+    /// Every place seated to answer it, a few at a time (the census and the checks); the game asks <see cref="Walking"/> instead, for
+    /// the places about where it is read (#11514).
     /// </summary>
     internal static IReadOnlyList<Settlement> Walked(WorldMap map) => WalkedSeating(map).Towns;
 
@@ -123,45 +125,140 @@ internal static class Settlements
     internal static IReadOnlyList<Settlement> WalkedPassedOver(WorldMap map) => WalkedSeating(map).Unfit;
 
     /// <summary>
-    /// How many walked places are seated at once (#11452): each reads the few region tiles about it. Eight since the farms and posts
-    /// (#11453) more than quadrupled them: their seating then waits on cold tiles, which more readers share.
+    /// How many walked places are seated at once where many are asked for together (#11452): each reads the few region tiles about
+    /// it. Eight since the farms and posts (#11453) more than quadrupled them: their seating then waits on cold tiles, which more
+    /// readers share.
     /// </summary>
     private const int WalkedSeatingWorkers = 8;
 
-    private static Seating WalkedSeating(WorldMap map)
+    private static readonly ConditionalWeakTable<WorldMap, WalkedPlaces> WalkedLaid = [];
+
+    /// <summary>
+    /// Every place the walked world builds on its ground (#11514), each seated when first asked for rather than all at a world's start:
+    /// the seated ports, towns and hold (<see cref="For"/>), then the settled land's places that <see cref="Walks"/>, each with the
+    /// bound its seat keeps to. None without a design.
+    /// </summary>
+    internal static WalkedPlaces Walking(WorldMap map)
     {
         IReadOnlyList<Settlement> towns = For(map);
-        if (towns.Count == 0) return new([], []);
-        return WalkedChosen.GetValue(map, continent =>
+        if (towns.Count == 0) return WalkedPlaces.None;
+        return WalkedLaid.GetValue(map, continent =>
         {
             Seater seater = new(continent);
-            bool offUpdate = MapRegions.OffUpdate;
             IReadOnlyList<Settlement> country = SettledLand.For(continent);
-            // Each seat is a pure function of the map and its place, reading the region tiles about it, so they are seated a few at
-            // a time: a world's start waits on them (MapRegions.PrepareArrival), and the kept tiles hold what a few read at once.
-            Settlement[] levelled = [.. SettledLand.For(continent).Where(settlement => Walks(settlement.Kind)).AsParallel().AsOrdered()
-                .WithDegreeOfParallelism(WalkedSeatingWorkers).Select(settlement => MapRegions.Carrying(offUpdate, () =>
+            List<WalkedPlace> places = [.. towns.Select(town => new WalkedPlace(town))];
+            foreach (Settlement settlement in country.Where(settlement => Walks(settlement.Kind)))
             {
-                int least = TownGround.Blocks(settlement.Kind).Least;
-                if (settlement.Reach >= 0 && !Farm(settlement.Kind))
+                double move = seater.MoveBound(settlement);
+                double reach = move + TownGround.Stood(settlement.Kind, settlement.Key, 0, 0, 1, 0, 0).ReachMetres;
+                places.Add(new WalkedPlace(settlement, move, reach, () => SeatWalked(seater, settlement, towns, country)));
+            }
+
+            return new WalkedPlaces(places);
+        });
+    }
+
+    private static Seating WalkedSeating(WorldMap map)
+    {
+        WalkedPlaces places = Walking(map);
+        if (places.All.Count == 0) return new([], []);
+        return WalkedChosen.GetValue(map, _ =>
+        {
+            Settlement[] seated = places.SeatAll();
+            return new Seating([.. seated.Where(s => !Unfit(s))], [.. PassedOver(map), .. seated.Where(Unfit)]);
+        });
+    }
+
+    /// <summary>
+    /// A walked place of the settled land seated on its ground (#11452, #11453): a pure function of the map and the place, reading the
+    /// region tiles about it.
+    /// </summary>
+    private static Settlement SeatWalked(Seater seater, Settlement settlement, IReadOnlyList<Settlement> towns, IReadOnlyList<Settlement> country)
+    {
+        int least = TownGround.Blocks(settlement.Kind).Least;
+        if (settlement.Reach >= 0 && !Farm(settlement.Kind))
+        {
+            // A trading post whose bank is under water even for its one block (#11453) stands back on its site instead.
+            Settlement onWater = seater.OnWater(settlement, least);
+            if (settlement.Kind != SettlementKind.TradingPost || !Unfit(onWater)) return onWater;
+        }
+
+        // Inland (a crossroads village, #11454): the grid faces the place it gathers about, which its trail leads from. A farmstead
+        // or a hamlet (#11453) stands on its own site in the fields, off the floodplain, whatever water it is near; it and a post
+        // standing back move off a wet or steep site to the nearest ground that keeps them.
+        Settlement? parent = towns.FirstOrDefault(town => town.Name == settlement.Parent) ?? country.FirstOrDefault(place => place.Name == settlement.Parent);
+        (double X, double Z)? toward = parent is null ? null : (parent.X, parent.Z);
+        return Farm(settlement.Kind) || settlement.Kind == SettlementKind.TradingPost
+            ? seater.InlandNear(settlement, toward, least)
+            : seater.Inland(settlement, toward, least);
+    }
+
+    /// <summary>
+    /// The walked places of a continent (#11514), seated on first need, and the squares of the world each may reach into, so a point
+    /// asks for the seats of only the few about it.
+    /// </summary>
+    internal sealed class WalkedPlaces
+    {
+        /// <summary>The side of a square the index keeps (m).</summary>
+        private const double CellMetres = 1024;
+
+        private readonly Dictionary<(long X, long Z), WalkedPlace[]> cells = [];
+
+        internal static readonly WalkedPlaces None = new([]);
+
+        internal WalkedPlaces(IReadOnlyList<WalkedPlace> places)
+        {
+            All = places;
+            Dictionary<(long X, long Z), List<WalkedPlace>> reached = [];
+            foreach (WalkedPlace place in places)
+                foreach ((long X, long Z) cell in Cells(place.Site.X, place.Site.Z, place.ReachMetres))
                 {
-                    // A trading post whose bank is under water even for its one block (#11453) stands back on its site instead.
-                    Settlement onWater = seater.OnWater(settlement, least);
-                    if (settlement.Kind != SettlementKind.TradingPost || !Unfit(onWater)) return onWater;
+                    if (!reached.TryGetValue(cell, out List<WalkedPlace>? list)) reached[cell] = list = [];
+                    list.Add(place);
                 }
 
-                // Inland (a crossroads village, #11454): the grid faces the place it gathers about, which its trail leads from. A farmstead
-                // or a hamlet (#11453) stands on its own site in the fields, off the floodplain, whatever water it is near; it and a post
-                // standing back move off a wet or steep site to the nearest ground that keeps them.
-                Settlement? parent = towns.FirstOrDefault(town => town.Name == settlement.Parent) ?? country.FirstOrDefault(place => place.Name == settlement.Parent);
-                (double X, double Z)? toward = parent is null ? null : (parent.X, parent.Z);
-                return Farm(settlement.Kind) || settlement.Kind == SettlementKind.TradingPost
-                    ? seater.InlandNear(settlement, toward, least)
-                    : seater.Inland(settlement, toward, least);
-            }))];
-            return new Seating([.. towns, .. levelled.Where(s => !Unfit(s))],
-                [.. PassedOver(continent), .. levelled.Where(Unfit)]);
-        });
+            foreach (((long X, long Z) cell, List<WalkedPlace> list) in reached) cells[cell] = [.. list];
+        }
+
+        /// <summary>Every walked place, the seated ports and towns first, then the settled land's in its order.</summary>
+        internal IReadOnlyList<WalkedPlace> All { get; }
+
+        /// <summary>The places whose seated pads may reach a point, in their order: none of them seated by asking.</summary>
+        internal IEnumerable<WalkedPlace> Near(double x, double z) =>
+            cells.TryGetValue((Cell(x), Cell(z)), out WalkedPlace[]? near)
+                ? near.Where(place => Square(place.Site.X - x) + Square(place.Site.Z - z) <= Square(place.ReachMetres))
+                : [];
+
+        /// <summary>The places whose seated pads may reach within <paramref name="metres"/> of a point, in their order.</summary>
+        internal IEnumerable<WalkedPlace> Within(double x, double z, double metres)
+        {
+            HashSet<WalkedPlace> seen = [];
+            foreach ((long X, long Z) cell in Cells(x, z, metres))
+                if (cells.TryGetValue(cell, out WalkedPlace[]? near))
+                    foreach (WalkedPlace place in near)
+                        if (Square(place.Site.X - x) + Square(place.Site.Z - z) <= Square(place.ReachMetres + metres)) seen.Add(place);
+            return All.Where(seen.Contains);
+        }
+
+        /// <summary>Seats every place, a few at a time, as this thread would (#11452): what the census and the checks read.</summary>
+        internal Settlement[] SeatAll() => Seat(All);
+
+        /// <summary>Seats the places given, a few at a time, as this thread would, and returns their seats in order.</summary>
+        internal static Settlement[] Seat(IEnumerable<WalkedPlace> places)
+        {
+            bool offUpdate = MapRegions.OffUpdate;
+            return [.. places.AsParallel().AsOrdered().WithDegreeOfParallelism(WalkedSeatingWorkers)
+                .Select(place => MapRegions.Carrying(offUpdate, () => place.Seated))];
+        }
+
+        private static IEnumerable<(long X, long Z)> Cells(double x, double z, double metres)
+        {
+            for (long cz = Cell(z - metres); cz <= Cell(z + metres); cz++)
+                for (long cx = Cell(x - metres); cx <= Cell(x + metres); cx++)
+                    yield return (cx, cz);
+        }
+
+        private static long Cell(double metres) => (long)Math.Floor(metres / CellMetres);
     }
 
     /// <summary>
@@ -206,6 +303,19 @@ internal static class Settlements
             TownGround levelled = TownGround.Levelled(seated.Ground, Natural, seated.Ground.Height - TownGround.QuayMetres, least, Surface);
             // Where along its waterfront a mill's wheel would have water (#11487).
             return seated with { Ground = levelled with { WheelWater = TownGround.MeasureWheelWater(levelled, Natural, Surface) }, Walked = true };
+        }
+
+        /// <summary>
+        /// The farthest a walked place's seat can stand from its site (m, #11514), its own point or its pad's middle: on its water, as
+        /// far as the reach's nearest point, past it by the river's half width and the wet search, and back by the waterfront
+        /// (<see cref="Seat"/>); inland near its site, out to the last ring (<see cref="InlandNear"/>); a crossroads village keeps its site.
+        /// </summary>
+        internal double MoveBound(Settlement settlement)
+        {
+            double inland = Farm(settlement.Kind) || settlement.Kind == SettlementKind.TradingPost ? NearRingsMetres[^1] : 0;
+            if (settlement.Reach < 0 || Farm(settlement.Kind)) return inland;
+            (RiverPoint nearest, double distance) = Nearest(settlement, Drainage.Shaped(settlement.Reach));
+            return Math.Max(inland, distance + nearest.HalfWidth + WetSearchMetres + TownGround.Waterfront);
         }
 
         /// <summary>
@@ -279,20 +389,7 @@ internal static class Settlements
     internal static Settlement Seat(Settlement settlement, IReadOnlyList<RiverPoint> course, Func<double, double, ShoreSample>? water = null)
     {
         if (course.Count == 0) return settlement;
-        RiverPoint nearest = course[0];
-        double best = Square(settlement.X - nearest.X) + Square(settlement.Z - nearest.Z);
-        for (int k = 0; k + 1 < course.Count; k++)
-        {
-            RiverPoint a = course[k], b = course[k + 1];
-            double sx = b.X - a.X, sz = b.Z - a.Z, length = (sx * sx) + (sz * sz);
-            double t = length == 0 ? 0 : Math.Clamp((((settlement.X - a.X) * sx) + ((settlement.Z - a.Z) * sz)) / length, 0, 1);
-            double x = a.X + (sx * t), z = a.Z + (sz * t), squared = Square(settlement.X - x) + Square(settlement.Z - z);
-            if (squared >= best) continue;
-            best = squared;
-            nearest = new(x, z, a.Surface + ((b.Surface - a.Surface) * t), a.HalfWidth + ((b.HalfWidth - a.HalfWidth) * t), a.Depth);
-        }
-
-        double distance = Math.Sqrt(best);
+        (RiverPoint nearest, double distance) = Nearest(settlement, course);
         if (distance < 1) return settlement;
         // Toward the water: from the chosen site to the river's centre line.
         double facingX = (nearest.X - settlement.X) / distance, facingZ = (nearest.Z - settlement.Z) / distance;
@@ -316,6 +413,26 @@ internal static class Settlements
             Ground = TownGround.Stood(settlement.Kind, settlement.Key, seatX, seatZ, facingX, facingZ, Math.Max(surface, GenerationConstants.WaterLevel) + TownGround.QuayMetres),
             ShoreMeasured = measured,
         };
+    }
+
+    /// <summary>The point of a reach's course nearest a settlement, and how far it lies; the course's first point where it has one only.</summary>
+    private static (RiverPoint Nearest, double Distance) Nearest(Settlement settlement, IReadOnlyList<RiverPoint> course)
+    {
+        if (course.Count == 0) return (new(settlement.X, settlement.Z, 0, 0, 0), 0);
+        RiverPoint nearest = course[0];
+        double best = Square(settlement.X - nearest.X) + Square(settlement.Z - nearest.Z);
+        for (int k = 0; k + 1 < course.Count; k++)
+        {
+            RiverPoint a = course[k], b = course[k + 1];
+            double sx = b.X - a.X, sz = b.Z - a.Z, length = (sx * sx) + (sz * sz);
+            double t = length == 0 ? 0 : Math.Clamp((((settlement.X - a.X) * sx) + ((settlement.Z - a.Z) * sz)) / length, 0, 1);
+            double x = a.X + (sx * t), z = a.Z + (sz * t), squared = Square(settlement.X - x) + Square(settlement.Z - z);
+            if (squared >= best) continue;
+            best = squared;
+            nearest = new(x, z, a.Surface + ((b.Surface - a.Surface) * t), a.HalfWidth + ((b.HalfWidth - a.HalfWidth) * t), a.Depth);
+        }
+
+        return (nearest, Math.Sqrt(best));
     }
 
     /// <summary>

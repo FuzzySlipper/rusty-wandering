@@ -233,9 +233,9 @@ partial class Program
     /// <summary>The steepest metre-to-metre rise across a seam may not exceed the steepest within a tile by more than this.</summary>
     private const double SeamStepAllowance = 1.25;
     private const double SeamProbeMetres = 3000;
-    // A world's start seats every walked place first (MapRegions.PrepareArrival): about a minute on den-k8 since the farms and
-    // trading posts are built on foot (#11453).
-    private const int PrefetchWaitMs = 120_000;
+    // A world's start seats only the walked places about its arrival and port (MapRegions.PrepareArrival, #11514), so it does not grow
+    // with the settled land's places.
+    private const int PrefetchWaitMs = 60_000;
 
     /// <summary>Region tiles (#9550): deterministic, seamless in height and rivers, quick, and built ahead of a party.</summary>
     private static void RegionChecks(WorldMap continent)
