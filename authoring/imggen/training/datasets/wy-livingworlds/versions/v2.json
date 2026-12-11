@@ -1,0 +1,1300 @@
+{
+  "schema": "asset-studio/imggen-dataset-version/1",
+  "datasetId": "wy-livingworlds",
+  "version": 2,
+  "label": "Round 2 (252 full-spectrum)",
+  "parentVersion": 1,
+  "changelog": "Merged 99 Round 1 scenes + 153 curated Round 2 images (80 MOSS R1-1500 env/arch/overhead materials + 75 krea2-style wildlife/people/props, 2 rejected)",
+  "createdAt": "2026-12-11T12:04:11Z",
+  "triggerToken": "wy_livingworlds",
+  "captionInstruction": "Describe this natural environment scene in one or two concise sentences of at most 65 words, for an image-training caption. Name only concrete content: landforms, water, vegetation, rocks or weathered stone structures, sky and weather, time of day, light direction, and main colours. Do not mention art style, pixel art, VGA, painting, brushwork, stippling, dithering, illustration, game, rendering, or shading. Reply with the caption only.",
+  "bannedCaptionTerms": [
+    "pixel art",
+    "vga",
+    "painterly",
+    "brushwork",
+    "stippling",
+    "dithering",
+    "illustration",
+    "cartoon",
+    "video game",
+    "3d"
+  ],
+  "storage": {
+    "localDir": "../asset-pipeline/training/wandering-livingworlds-r2/dataset"
+  },
+  "buckets": [
+    {
+      "id": "A01-port-observatory-2001",
+      "label": "A01-port-observatory-2001",
+      "count": 1
+    },
+    {
+      "id": "A02-port-stucco-row-2002",
+      "label": "A02-port-stucco-row-2002",
+      "count": 1
+    },
+    {
+      "id": "A03-port-customs-quay-2003",
+      "label": "A03-port-customs-quay-2003",
+      "count": 1
+    },
+    {
+      "id": "A04-port-market-square-2004",
+      "label": "A04-port-market-square-2004",
+      "count": 1
+    },
+    {
+      "id": "A05-port-lighthouse-2005",
+      "label": "A05-port-lighthouse-2005",
+      "count": 1
+    },
+    {
+      "id": "A06-river-inn-quay-2006",
+      "label": "A06-river-inn-quay-2006",
+      "count": 1
+    },
+    {
+      "id": "A07-river-counter-shops-2007",
+      "label": "A07-river-counter-shops-2007",
+      "count": 1
+    },
+    {
+      "id": "A08-river-forecast-office-2008",
+      "label": "A08-river-forecast-office-2008",
+      "count": 1
+    },
+    {
+      "id": "A09-river-stone-bridge-2009",
+      "label": "A09-river-stone-bridge-2009",
+      "count": 1
+    },
+    {
+      "id": "A10-river-baker-butcher-2010",
+      "label": "A10-river-baker-butcher-2010",
+      "count": 1
+    },
+    {
+      "id": "A11-river-courtyard-well-2011",
+      "label": "A11-river-courtyard-well-2011",
+      "count": 1
+    },
+    {
+      "id": "A12-river-boatyard-2012",
+      "label": "A12-river-boatyard-2012",
+      "count": 1
+    },
+    {
+      "id": "A13-river-rainy-lane-2013",
+      "label": "A13-river-rainy-lane-2013",
+      "count": 1
+    },
+    {
+      "id": "A14-village-watermill-2014",
+      "label": "A14-village-watermill-2014",
+      "count": 1
+    },
+    {
+      "id": "A15-village-crossroads-inn-2015",
+      "label": "A15-village-crossroads-inn-2015",
+      "count": 1
+    },
+    {
+      "id": "A16-village-cottages-2016",
+      "label": "A16-village-cottages-2016",
+      "count": 1
+    },
+    {
+      "id": "A17-village-smithy-2017",
+      "label": "A17-village-smithy-2017",
+      "count": 1
+    },
+    {
+      "id": "A18-village-covered-bridge-2018",
+      "label": "A18-village-covered-bridge-2018",
+      "count": 1
+    },
+    {
+      "id": "A19-hamlet-fields-2019",
+      "label": "A19-hamlet-fields-2019",
+      "count": 1
+    },
+    {
+      "id": "A20-hamlet-barn-yard-2020",
+      "label": "A20-hamlet-barn-yard-2020",
+      "count": 1
+    },
+    {
+      "id": "A21-trading-post-red-2021",
+      "label": "A21-trading-post-red-2021",
+      "count": 1
+    },
+    {
+      "id": "A22-trading-post-yellow-2022",
+      "label": "A22-trading-post-yellow-2022",
+      "count": 1
+    },
+    {
+      "id": "A23-canyon-rim-town-2023",
+      "label": "A23-canyon-rim-town-2023",
+      "count": 1
+    },
+    {
+      "id": "A24-ancient-ruin-arch-2024",
+      "label": "A24-ancient-ruin-arch-2024",
+      "count": 1
+    },
+    {
+      "id": "A25-ancient-ruin-courtyard-2025",
+      "label": "A25-ancient-ruin-courtyard-2025",
+      "count": 1
+    },
+    {
+      "id": "A26-ancient-canyon-monolith-2026",
+      "label": "A26-ancient-canyon-monolith-2026",
+      "count": 1
+    },
+    {
+      "id": "A27-timber-wharf-dusk-2027",
+      "label": "A27-timber-wharf-dusk-2027",
+      "count": 1
+    },
+    {
+      "id": "A28-stone-gate-wall-2028",
+      "label": "A28-stone-gate-wall-2028",
+      "count": 1
+    },
+    {
+      "id": "M01-moss-meadow-understory-2101",
+      "label": "M01-moss-meadow-understory-2101",
+      "count": 1
+    },
+    {
+      "id": "M02-damp-forest-loam-2102",
+      "label": "M02-damp-forest-loam-2102",
+      "count": 1
+    },
+    {
+      "id": "M04-alpine-moss-scree-2104",
+      "label": "M04-alpine-moss-scree-2104",
+      "count": 1
+    },
+    {
+      "id": "M05-river-cobbles-wet-2105",
+      "label": "M05-river-cobbles-wet-2105",
+      "count": 1
+    },
+    {
+      "id": "M06-canyon-sandstone-floor-2106",
+      "label": "M06-canyon-sandstone-floor-2106",
+      "count": 1
+    },
+    {
+      "id": "M07-coastal-sand-wrack-2107",
+      "label": "M07-coastal-sand-wrack-2107",
+      "count": 1
+    },
+    {
+      "id": "M08-town-cobblestones-2108",
+      "label": "M08-town-cobblestones-2108",
+      "count": 1
+    },
+    {
+      "id": "M09-trodden-earth-lane-2109",
+      "label": "M09-trodden-earth-lane-2109",
+      "count": 1
+    },
+    {
+      "id": "M10-quarry-flagstones-2110",
+      "label": "M10-quarry-flagstones-2110",
+      "count": 1
+    },
+    {
+      "id": "M11-cedar-shakes-silver-2111",
+      "label": "M11-cedar-shakes-silver-2111",
+      "count": 1
+    },
+    {
+      "id": "M12-cedar-shakes-mossy-2112",
+      "label": "M12-cedar-shakes-mossy-2112",
+      "count": 1
+    },
+    {
+      "id": "M13-terracotta-roof-tiles-2113",
+      "label": "M13-terracotta-roof-tiles-2113",
+      "count": 1
+    },
+    {
+      "id": "M14-slate-roof-tiles-2114",
+      "label": "M14-slate-roof-tiles-2114",
+      "count": 1
+    },
+    {
+      "id": "M15-whitewash-fieldstone-2115",
+      "label": "M15-whitewash-fieldstone-2115",
+      "count": 1
+    },
+    {
+      "id": "M16-ochre-lime-stucco-2116",
+      "label": "M16-ochre-lime-stucco-2116",
+      "count": 1
+    },
+    {
+      "id": "M17-bare-fieldstone-wall-2117",
+      "label": "M17-bare-fieldstone-wall-2117",
+      "count": 1
+    },
+    {
+      "id": "M18-buff-dressed-stone-2118",
+      "label": "M18-buff-dressed-stone-2118",
+      "count": 1
+    },
+    {
+      "id": "M19-planks-unpainted-2119",
+      "label": "M19-planks-unpainted-2119",
+      "count": 1
+    },
+    {
+      "id": "M20-planks-red-ochre-2120",
+      "label": "M20-planks-red-ochre-2120",
+      "count": 1
+    },
+    {
+      "id": "M21-planks-dark-tarred-2121",
+      "label": "M21-planks-dark-tarred-2121",
+      "count": 1
+    },
+    {
+      "id": "M22-mossy-pine-bark-2122",
+      "label": "M22-mossy-pine-bark-2122",
+      "count": 1
+    },
+    {
+      "id": "M23-cliff-granite-face-2123",
+      "label": "M23-cliff-granite-face-2123",
+      "count": 1
+    },
+    {
+      "id": "M24-ancient-carved-stone-2124",
+      "label": "M24-ancient-carved-stone-2124",
+      "count": 1
+    },
+    {
+      "id": "N01-dawn-marsh-mist-2201",
+      "label": "N01-dawn-marsh-mist-2201",
+      "count": 1
+    },
+    {
+      "id": "N02-oldgrowth-fern-glade-2202",
+      "label": "N02-oldgrowth-fern-glade-2202",
+      "count": 1
+    },
+    {
+      "id": "N03-glacial-tarn-peaks-2203",
+      "label": "N03-glacial-tarn-peaks-2203",
+      "count": 1
+    },
+    {
+      "id": "N04-redrock-desert-wash-2204",
+      "label": "N04-redrock-desert-wash-2204",
+      "count": 1
+    },
+    {
+      "id": "N05-sea-cave-tidepools-2205",
+      "label": "N05-sea-cave-tidepools-2205",
+      "count": 1
+    },
+    {
+      "id": "N06-heather-moor-ridge-2206",
+      "label": "N06-heather-moor-ridge-2206",
+      "count": 1
+    },
+    {
+      "id": "N07-autumn-maple-slope-2207",
+      "label": "N07-autumn-maple-slope-2207",
+      "count": 1
+    },
+    {
+      "id": "N08-snowy-timberline-pass-2208",
+      "label": "N08-snowy-timberline-pass-2208",
+      "count": 1
+    },
+    {
+      "id": "N09-twilight-pine-ridge-2209",
+      "label": "N09-twilight-pine-ridge-2209",
+      "count": 1
+    },
+    {
+      "id": "N10-limestone-grotto-spring-2210",
+      "label": "N10-limestone-grotto-spring-2210",
+      "count": 1
+    },
+    {
+      "id": "N11-beaver-pond-meadow-2211",
+      "label": "N11-beaver-pond-meadow-2211",
+      "count": 1
+    },
+    {
+      "id": "N12-cypress-bayou-2212",
+      "label": "N12-cypress-bayou-2212",
+      "count": 1
+    },
+    {
+      "id": "N13-cliffside-cedar-grove-2213",
+      "label": "N13-cliffside-cedar-grove-2213",
+      "count": 1
+    },
+    {
+      "id": "N14-canyon-oasis-stream-2214",
+      "label": "N14-canyon-oasis-stream-2214",
+      "count": 1
+    },
+    {
+      "id": "N15-stormy-headland-2215",
+      "label": "N15-stormy-headland-2215",
+      "count": 1
+    },
+    {
+      "id": "N16-basalt-column-falls-2216",
+      "label": "N16-basalt-column-falls-2216",
+      "count": 1
+    },
+    {
+      "id": "N17-golden-meadow-clearing-2217",
+      "label": "N17-golden-meadow-clearing-2217",
+      "count": 1
+    },
+    {
+      "id": "N18-foggy-pine-shore-2218",
+      "label": "N18-foggy-pine-shore-2218",
+      "count": 1
+    },
+    {
+      "id": "N19-alpine-creek-bridge-log-2219",
+      "label": "N19-alpine-creek-bridge-log-2219",
+      "count": 1
+    },
+    {
+      "id": "N20-terracotta-mesa-dawn-2220",
+      "label": "N20-terracotta-mesa-dawn-2220",
+      "count": 1
+    },
+    {
+      "id": "N21-mossy-boulder-cluster-2221",
+      "label": "N21-mossy-boulder-cluster-2221",
+      "count": 1
+    },
+    {
+      "id": "N22-gnarled-oak-roots-2222",
+      "label": "N22-gnarled-oak-roots-2222",
+      "count": 1
+    },
+    {
+      "id": "N23-waterfall-spray-ledge-2223",
+      "label": "N23-waterfall-spray-ledge-2223",
+      "count": 1
+    },
+    {
+      "id": "N24-tidepool-kelp-rocks-2224",
+      "label": "N24-tidepool-kelp-rocks-2224",
+      "count": 1
+    },
+    {
+      "id": "N25-sandstone-hoodoo-detail-2225",
+      "label": "N25-sandstone-hoodoo-detail-2225",
+      "count": 1
+    },
+    {
+      "id": "N26-birch-grove-trunks-2226",
+      "label": "N26-birch-grove-trunks-2226",
+      "count": 1
+    },
+    {
+      "id": "N27-cavern-stalactite-pool-2227",
+      "label": "N27-cavern-stalactite-pool-2227",
+      "count": 1
+    },
+    {
+      "id": "N28-windswept-cliff-pine-2228",
+      "label": "N28-windswept-cliff-pine-2228",
+      "count": 1
+    },
+    {
+      "id": "P01-explorer-m-trail-3101",
+      "label": "P01-explorer-m-trail-3101",
+      "count": 1
+    },
+    {
+      "id": "P02-explorer-f-ridge-3102",
+      "label": "P02-explorer-f-ridge-3102",
+      "count": 1
+    },
+    {
+      "id": "P03-explorer-young-creek-3103",
+      "label": "P03-explorer-young-creek-3103",
+      "count": 1
+    },
+    {
+      "id": "P04-explorer-elder-winter-3104",
+      "label": "P04-explorer-elder-winter-3104",
+      "count": 1
+    },
+    {
+      "id": "P05-provisioner-counter-3105",
+      "label": "P05-provisioner-counter-3105",
+      "count": 1
+    },
+    {
+      "id": "P07-baker-hearth-3107",
+      "label": "P07-baker-hearth-3107",
+      "count": 1
+    },
+    {
+      "id": "P08-forecaster-m-quay-3108",
+      "label": "P08-forecaster-m-quay-3108",
+      "count": 1
+    },
+    {
+      "id": "P09-forecaster-f-parapet-3109",
+      "label": "P09-forecaster-f-parapet-3109",
+      "count": 1
+    },
+    {
+      "id": "P10-innkeeper-m-door-3110",
+      "label": "P10-innkeeper-m-door-3110",
+      "count": 1
+    },
+    {
+      "id": "P11-innkeeper-f-yard-3111",
+      "label": "P11-innkeeper-f-yard-3111",
+      "count": 1
+    },
+    {
+      "id": "P12-ferryman-wharf-3112",
+      "label": "P12-ferryman-wharf-3112",
+      "count": 1
+    },
+    {
+      "id": "P13-blacksmith-forge-3113",
+      "label": "P13-blacksmith-forge-3113",
+      "count": 1
+    },
+    {
+      "id": "P14-carpenter-boatyard-3114",
+      "label": "P14-carpenter-boatyard-3114",
+      "count": 1
+    },
+    {
+      "id": "P15-miller-waterwheel-3115",
+      "label": "P15-miller-waterwheel-3115",
+      "count": 1
+    },
+    {
+      "id": "P16-trader-post-3116",
+      "label": "P16-trader-post-3116",
+      "count": 1
+    },
+    {
+      "id": "P17-cartographer-boulder-3117",
+      "label": "P17-cartographer-boulder-3117",
+      "count": 1
+    },
+    {
+      "id": "P18-shepherd-hamlet-3118",
+      "label": "P18-shepherd-hamlet-3118",
+      "count": 1
+    },
+    {
+      "id": "P19-camp-two-explorers-3119",
+      "label": "P19-camp-two-explorers-3119",
+      "count": 1
+    },
+    {
+      "id": "P20-counter-shop-trade-3120",
+      "label": "P20-counter-shop-trade-3120",
+      "count": 1
+    },
+    {
+      "id": "P21-quay-unloading-3121",
+      "label": "P21-quay-unloading-3121",
+      "count": 1
+    },
+    {
+      "id": "P22-bridge-traveller-3122",
+      "label": "P22-bridge-traveller-3122",
+      "count": 1
+    },
+    {
+      "id": "P23-observatory-signal-3123",
+      "label": "P23-observatory-signal-3123",
+      "count": 1
+    },
+    {
+      "id": "P24-canyon-overlook-scout-3124",
+      "label": "P24-canyon-overlook-scout-3124",
+      "count": 1
+    },
+    {
+      "id": "P25-twilight-inn-arrival-3125",
+      "label": "P25-twilight-inn-arrival-3125",
+      "count": 1
+    },
+    {
+      "id": "PR01-wedge-tent-camp-3201",
+      "label": "PR01-wedge-tent-camp-3201",
+      "count": 1
+    },
+    {
+      "id": "PR02-canoe-riverbank-3202",
+      "label": "PR02-canoe-riverbank-3202",
+      "count": 1
+    },
+    {
+      "id": "PR03-trail-pack-log-3203",
+      "label": "PR03-trail-pack-log-3203",
+      "count": 1
+    },
+    {
+      "id": "PR04-quay-barrels-crates-3204",
+      "label": "PR04-quay-barrels-crates-3204",
+      "count": 1
+    },
+    {
+      "id": "PR05-quay-cargo-crane-3205",
+      "label": "PR05-quay-cargo-crane-3205",
+      "count": 1
+    },
+    {
+      "id": "PR06-handcart-cobbles-3206",
+      "label": "PR06-handcart-cobbles-3206",
+      "count": 1
+    },
+    {
+      "id": "PR07-counter-shop-shelves-3207",
+      "label": "PR07-counter-shop-shelves-3207",
+      "count": 1
+    },
+    {
+      "id": "PR08-forecaster-instruments-3208",
+      "label": "PR08-forecaster-instruments-3208",
+      "count": 1
+    },
+    {
+      "id": "PR09-signal-mast-flags-3209",
+      "label": "PR09-signal-mast-flags-3209",
+      "count": 1
+    },
+    {
+      "id": "PR10-almanac-press-3210",
+      "label": "PR10-almanac-press-3210",
+      "count": 1
+    },
+    {
+      "id": "PR11-courtyard-well-3211",
+      "label": "PR11-courtyard-well-3211",
+      "count": 1
+    },
+    {
+      "id": "PR12-smithy-anvil-tools-3212",
+      "label": "PR12-smithy-anvil-tools-3212",
+      "count": 1
+    },
+    {
+      "id": "PR13-millstones-sacks-3213",
+      "label": "PR13-millstones-sacks-3213",
+      "count": 1
+    },
+    {
+      "id": "PR14-hanging-lantern-sign-3214",
+      "label": "PR14-hanging-lantern-sign-3214",
+      "count": 1
+    },
+    {
+      "id": "PR15-firewood-eaves-3215",
+      "label": "PR15-firewood-eaves-3215",
+      "count": 1
+    },
+    {
+      "id": "PR16-trail-signpost-cairn-3216",
+      "label": "PR16-trail-signpost-cairn-3216",
+      "count": 1
+    },
+    {
+      "id": "PR17-garden-beds-tools-3217",
+      "label": "PR17-garden-beds-tools-3217",
+      "count": 1
+    },
+    {
+      "id": "PR18-boat-skiff-mooring-3218",
+      "label": "PR18-boat-skiff-mooring-3218",
+      "count": 1
+    },
+    {
+      "id": "PR19-apothecary-herbs-3219",
+      "label": "PR19-apothecary-herbs-3219",
+      "count": 1
+    },
+    {
+      "id": "PR20-ancient-waymarker-3220",
+      "label": "PR20-ancient-waymarker-3220",
+      "count": 1
+    },
+    {
+      "id": "PR21-ancient-stone-basin-3221",
+      "label": "PR21-ancient-stone-basin-3221",
+      "count": 1
+    },
+    {
+      "id": "PR22-ancient-bronze-vessel-3222",
+      "label": "PR22-ancient-bronze-vessel-3222",
+      "count": 1
+    },
+    {
+      "id": "PR23-timber-footbridge-3223",
+      "label": "PR23-timber-footbridge-3223",
+      "count": 1
+    },
+    {
+      "id": "PR24-camp-cooking-hearth-3224",
+      "label": "PR24-camp-cooking-hearth-3224",
+      "count": 1
+    },
+    {
+      "id": "PR25-harbor-bell-beacon-3225",
+      "label": "PR25-harbor-bell-beacon-3225",
+      "count": 1
+    },
+    {
+      "id": "W01-sloth-herd-meadow-3001",
+      "label": "W01-sloth-herd-meadow-3001",
+      "count": 1
+    },
+    {
+      "id": "W02-sloth-rearing-pine-3002",
+      "label": "W02-sloth-rearing-pine-3002",
+      "count": 1
+    },
+    {
+      "id": "W03-sloth-resting-bank-3003",
+      "label": "W03-sloth-resting-bank-3003",
+      "count": 1
+    },
+    {
+      "id": "W04-mammoth-autumn-river-3004",
+      "label": "W04-mammoth-autumn-river-3004",
+      "count": 1
+    },
+    {
+      "id": "W05-mammoth-herd-pass-3005",
+      "label": "W05-mammoth-herd-pass-3005",
+      "count": 1
+    },
+    {
+      "id": "W06-mammoth-lake-mist-3006",
+      "label": "W06-mammoth-lake-mist-3006",
+      "count": 1
+    },
+    {
+      "id": "W07-paraceratherium-trees-3007",
+      "label": "W07-paraceratherium-trees-3007",
+      "count": 1
+    },
+    {
+      "id": "W08-paraceratherium-plain-3008",
+      "label": "W08-paraceratherium-plain-3008",
+      "count": 1
+    },
+    {
+      "id": "W09-ancylotherium-glade-3009",
+      "label": "W09-ancylotherium-glade-3009",
+      "count": 1
+    },
+    {
+      "id": "W10-diprotodon-bluff-3010",
+      "label": "W10-diprotodon-bluff-3010",
+      "count": 1
+    },
+    {
+      "id": "W11-diprotodon-creek-3011",
+      "label": "W11-diprotodon-creek-3011",
+      "count": 1
+    },
+    {
+      "id": "W12-megacerops-ridge-3012",
+      "label": "W12-megacerops-ridge-3012",
+      "count": 1
+    },
+    {
+      "id": "W13-giant-deer-stag-3013",
+      "label": "W13-giant-deer-stag-3013",
+      "count": 1
+    },
+    {
+      "id": "W14-giant-deer-hinds-3014",
+      "label": "W14-giant-deer-hinds-3014",
+      "count": 1
+    },
+    {
+      "id": "W15-giant-beaver-dam-3015",
+      "label": "W15-giant-beaver-dam-3015",
+      "count": 1
+    },
+    {
+      "id": "W16-giant-beaver-swimming-3016",
+      "label": "W16-giant-beaver-swimming-3016",
+      "count": 1
+    },
+    {
+      "id": "W17-glyptodon-creek-3017",
+      "label": "W17-glyptodon-creek-3017",
+      "count": 1
+    },
+    {
+      "id": "W18-three-toed-horses-3018",
+      "label": "W18-three-toed-horses-3018",
+      "count": 1
+    },
+    {
+      "id": "W19-cave-goats-crag-3019",
+      "label": "W19-cave-goats-crag-3019",
+      "count": 1
+    },
+    {
+      "id": "W20-sivatherium-plain-3020",
+      "label": "W20-sivatherium-plain-3020",
+      "count": 1
+    },
+    {
+      "id": "W21-macrauchenia-oasis-3021",
+      "label": "W21-macrauchenia-oasis-3021",
+      "count": 1
+    },
+    {
+      "id": "W22-red-fox-mosslog-3022",
+      "label": "W22-red-fox-mosslog-3022",
+      "count": 1
+    },
+    {
+      "id": "W23-timber-wolf-snow-3023",
+      "label": "W23-timber-wolf-snow-3023",
+      "count": 1
+    },
+    {
+      "id": "W24-river-otters-cobbles-3024",
+      "label": "W24-river-otters-cobbles-3024",
+      "count": 1
+    },
+    {
+      "id": "W25-marsh-cranes-dawn-3025",
+      "label": "W25-marsh-cranes-dawn-3025",
+      "count": 1
+    },
+    {
+      "id": "fp01-cliff-waterfall-145",
+      "label": "fp01-cliff-waterfall-145",
+      "count": 1
+    },
+    {
+      "id": "fp01-cliff-waterfall-146",
+      "label": "fp01-cliff-waterfall-146",
+      "count": 1
+    },
+    {
+      "id": "fp02-misty-gorge-147",
+      "label": "fp02-misty-gorge-147",
+      "count": 1
+    },
+    {
+      "id": "fp02-misty-gorge-148",
+      "label": "fp02-misty-gorge-148",
+      "count": 1
+    },
+    {
+      "id": "fp03-karst-mouth-149",
+      "label": "fp03-karst-mouth-149",
+      "count": 1
+    },
+    {
+      "id": "fp03-karst-mouth-150",
+      "label": "fp03-karst-mouth-150",
+      "count": 1
+    },
+    {
+      "id": "fp04-lantern-cavern-151",
+      "label": "fp04-lantern-cavern-151",
+      "count": 1
+    },
+    {
+      "id": "fp04-lantern-cavern-152",
+      "label": "fp04-lantern-cavern-152",
+      "count": 1
+    },
+    {
+      "id": "fp05-sinkhole-shaft-153",
+      "label": "fp05-sinkhole-shaft-153",
+      "count": 1
+    },
+    {
+      "id": "fp05-sinkhole-shaft-154",
+      "label": "fp05-sinkhole-shaft-154",
+      "count": 1
+    },
+    {
+      "id": "fp06-funnel-cavern-155",
+      "label": "fp06-funnel-cavern-155",
+      "count": 1
+    },
+    {
+      "id": "fp06-funnel-cavern-156",
+      "label": "fp06-funnel-cavern-156",
+      "count": 1
+    },
+    {
+      "id": "fp07-cave-pool-157",
+      "label": "fp07-cave-pool-157",
+      "count": 1
+    },
+    {
+      "id": "fp07-cave-pool-158",
+      "label": "fp07-cave-pool-158",
+      "count": 1
+    },
+    {
+      "id": "fp08-flowstone-hall-159",
+      "label": "fp08-flowstone-hall-159",
+      "count": 1
+    },
+    {
+      "id": "fp08-flowstone-hall-160",
+      "label": "fp08-flowstone-hall-160",
+      "count": 1
+    },
+    {
+      "id": "fp09-canyon-grotto-161",
+      "label": "fp09-canyon-grotto-161",
+      "count": 1
+    },
+    {
+      "id": "fp09-canyon-grotto-162",
+      "label": "fp09-canyon-grotto-162",
+      "count": 1
+    },
+    {
+      "id": "fp10-natural-bridge-163",
+      "label": "fp10-natural-bridge-163",
+      "count": 1
+    },
+    {
+      "id": "fp10-natural-bridge-164",
+      "label": "fp10-natural-bridge-164",
+      "count": 1
+    },
+    {
+      "id": "fs01-mossy-spruce-125",
+      "label": "fs01-mossy-spruce-125",
+      "count": 1
+    },
+    {
+      "id": "fs01-mossy-spruce-126",
+      "label": "fs01-mossy-spruce-126",
+      "count": 1
+    },
+    {
+      "id": "fs02-rainy-oak-wood-127",
+      "label": "fs02-rainy-oak-wood-127",
+      "count": 1
+    },
+    {
+      "id": "fs02-rainy-oak-wood-128",
+      "label": "fs02-rainy-oak-wood-128",
+      "count": 1
+    },
+    {
+      "id": "fs03-fern-ravine-129",
+      "label": "fs03-fern-ravine-129",
+      "count": 1
+    },
+    {
+      "id": "fs03-fern-ravine-130",
+      "label": "fs03-fern-ravine-130",
+      "count": 1
+    },
+    {
+      "id": "fs04-fallen-giant-131",
+      "label": "fs04-fallen-giant-131",
+      "count": 1
+    },
+    {
+      "id": "fs04-fallen-giant-132",
+      "label": "fs04-fallen-giant-132",
+      "count": 1
+    },
+    {
+      "id": "fs05-emerald-canopy-133",
+      "label": "fs05-emerald-canopy-133",
+      "count": 1
+    },
+    {
+      "id": "fs05-emerald-canopy-134",
+      "label": "fs05-emerald-canopy-134",
+      "count": 1
+    },
+    {
+      "id": "fs06-cedar-fog-135",
+      "label": "fs06-cedar-fog-135",
+      "count": 1
+    },
+    {
+      "id": "fs06-cedar-fog-136",
+      "label": "fs06-cedar-fog-136",
+      "count": 1
+    },
+    {
+      "id": "fs07-moss-boulders-137",
+      "label": "fs07-moss-boulders-137",
+      "count": 1
+    },
+    {
+      "id": "fs07-moss-boulders-138",
+      "label": "fs07-moss-boulders-138",
+      "count": 1
+    },
+    {
+      "id": "fs08-cushion-hollow-139",
+      "label": "fs08-cushion-hollow-139",
+      "count": 1
+    },
+    {
+      "id": "fs08-cushion-hollow-140",
+      "label": "fs08-cushion-hollow-140",
+      "count": 1
+    },
+    {
+      "id": "fs09-twilight-trail-141",
+      "label": "fs09-twilight-trail-141",
+      "count": 1
+    },
+    {
+      "id": "fs09-twilight-trail-142",
+      "label": "fs09-twilight-trail-142",
+      "count": 1
+    },
+    {
+      "id": "fs10-wetland-alder-143",
+      "label": "fs10-wetland-alder-143",
+      "count": 1
+    },
+    {
+      "id": "fs10-wetland-alder-144",
+      "label": "fs10-wetland-alder-144",
+      "count": 1
+    },
+    {
+      "id": "ml01-river-valley-noon-101",
+      "label": "ml01-river-valley-noon-101",
+      "count": 1
+    },
+    {
+      "id": "ml01-river-valley-noon-102",
+      "label": "ml01-river-valley-noon-102",
+      "count": 1
+    },
+    {
+      "id": "ml02-meadow-bluff-dawn-103",
+      "label": "ml02-meadow-bluff-dawn-103",
+      "count": 1
+    },
+    {
+      "id": "ml02-meadow-bluff-dawn-104",
+      "label": "ml02-meadow-bluff-dawn-104",
+      "count": 1
+    },
+    {
+      "id": "ml03-mirror-tarn-105",
+      "label": "ml03-mirror-tarn-105",
+      "count": 1
+    },
+    {
+      "id": "ml03-mirror-tarn-106",
+      "label": "ml03-mirror-tarn-106",
+      "count": 1
+    },
+    {
+      "id": "ml04-estuary-marsh-107",
+      "label": "ml04-estuary-marsh-107",
+      "count": 1
+    },
+    {
+      "id": "ml04-estuary-marsh-108",
+      "label": "ml04-estuary-marsh-108",
+      "count": 1
+    },
+    {
+      "id": "ml05-wildflower-glade-109",
+      "label": "ml05-wildflower-glade-109",
+      "count": 1
+    },
+    {
+      "id": "ml05-wildflower-glade-110",
+      "label": "ml05-wildflower-glade-110",
+      "count": 1
+    },
+    {
+      "id": "ml06-rocky-cove-111",
+      "label": "ml06-rocky-cove-111",
+      "count": 1
+    },
+    {
+      "id": "ml06-rocky-cove-112",
+      "label": "ml06-rocky-cove-112",
+      "count": 1
+    },
+    {
+      "id": "ml07-flooded-oxbow-113",
+      "label": "ml07-flooded-oxbow-113",
+      "count": 1
+    },
+    {
+      "id": "ml07-flooded-oxbow-114",
+      "label": "ml07-flooded-oxbow-114",
+      "count": 1
+    },
+    {
+      "id": "ml08-chalk-spring-115",
+      "label": "ml08-chalk-spring-115",
+      "count": 1
+    },
+    {
+      "id": "ml08-chalk-spring-116",
+      "label": "ml08-chalk-spring-116",
+      "count": 1
+    },
+    {
+      "id": "ml09-upland-heath-117",
+      "label": "ml09-upland-heath-117",
+      "count": 1
+    },
+    {
+      "id": "ml09-upland-heath-118",
+      "label": "ml09-upland-heath-118",
+      "count": 1
+    },
+    {
+      "id": "ml10-river-bend-gold-119",
+      "label": "ml10-river-bend-gold-119",
+      "count": 1
+    },
+    {
+      "id": "ml10-river-bend-gold-120",
+      "label": "ml10-river-bend-gold-120",
+      "count": 1
+    },
+    {
+      "id": "ml11-pine-lakeshore-121",
+      "label": "ml11-pine-lakeshore-121",
+      "count": 1
+    },
+    {
+      "id": "ml11-pine-lakeshore-122",
+      "label": "ml11-pine-lakeshore-122",
+      "count": 1
+    },
+    {
+      "id": "ml12-hillside-birch-123",
+      "label": "ml12-hillside-birch-123",
+      "count": 1
+    },
+    {
+      "id": "ml12-hillside-birch-124",
+      "label": "ml12-hillside-birch-124",
+      "count": 1
+    },
+    {
+      "id": "mp01-alpine-pass-185",
+      "label": "mp01-alpine-pass-185",
+      "count": 1
+    },
+    {
+      "id": "mp01-alpine-pass-186",
+      "label": "mp01-alpine-pass-186",
+      "count": 1
+    },
+    {
+      "id": "mp02-timberline-snow-187",
+      "label": "mp02-timberline-snow-187",
+      "count": 1
+    },
+    {
+      "id": "mp02-timberline-snow-188",
+      "label": "mp02-timberline-snow-188",
+      "count": 1
+    },
+    {
+      "id": "mp03-twilight-pines-189",
+      "label": "mp03-twilight-pines-189",
+      "count": 1
+    },
+    {
+      "id": "mp03-twilight-pines-190",
+      "label": "mp03-twilight-pines-190",
+      "count": 1
+    },
+    {
+      "id": "mp04-granite-crag-191",
+      "label": "mp04-granite-crag-191",
+      "count": 1
+    },
+    {
+      "id": "mp04-granite-crag-192",
+      "label": "mp04-granite-crag-192",
+      "count": 1
+    },
+    {
+      "id": "mp05-frozen-tarn-193",
+      "label": "mp05-frozen-tarn-193",
+      "count": 1
+    },
+    {
+      "id": "mp05-frozen-tarn-194",
+      "label": "mp05-frozen-tarn-194",
+      "count": 1
+    },
+    {
+      "id": "mp06-snowmelt-brook-195",
+      "label": "mp06-snowmelt-brook-195",
+      "count": 1
+    },
+    {
+      "id": "mp06-snowmelt-brook-196",
+      "label": "mp06-snowmelt-brook-196",
+      "count": 1
+    },
+    {
+      "id": "mp07-winter-storm-197",
+      "label": "mp07-winter-storm-197",
+      "count": 1
+    },
+    {
+      "id": "mp07-winter-storm-198",
+      "label": "mp07-winter-storm-198",
+      "count": 1
+    },
+    {
+      "id": "mp08-alpenglow-range-199",
+      "label": "mp08-alpenglow-range-199",
+      "count": 1
+    },
+    {
+      "id": "mp08-alpenglow-range-200",
+      "label": "mp08-alpenglow-range-200",
+      "count": 1
+    },
+    {
+      "id": "ss01-terracotta-canyon-166",
+      "label": "ss01-terracotta-canyon-166",
+      "count": 1
+    },
+    {
+      "id": "ss02-ochre-mesas-167",
+      "label": "ss02-ochre-mesas-167",
+      "count": 1
+    },
+    {
+      "id": "ss02-ochre-mesas-168",
+      "label": "ss02-ochre-mesas-168",
+      "count": 1
+    },
+    {
+      "id": "ss03-golden-steppe-169",
+      "label": "ss03-golden-steppe-169",
+      "count": 1
+    },
+    {
+      "id": "ss03-golden-steppe-170",
+      "label": "ss03-golden-steppe-170",
+      "count": 1
+    },
+    {
+      "id": "ss04-twilight-monoliths-171",
+      "label": "ss04-twilight-monoliths-171",
+      "count": 1
+    },
+    {
+      "id": "ss04-twilight-monoliths-172",
+      "label": "ss04-twilight-monoliths-172",
+      "count": 1
+    },
+    {
+      "id": "ss05-ancient-ribs-173",
+      "label": "ss05-ancient-ribs-173",
+      "count": 1
+    },
+    {
+      "id": "ss05-ancient-ribs-174",
+      "label": "ss05-ancient-ribs-174",
+      "count": 1
+    },
+    {
+      "id": "ss06-canyon-overlook-175",
+      "label": "ss06-canyon-overlook-175",
+      "count": 1
+    },
+    {
+      "id": "ss06-canyon-overlook-176",
+      "label": "ss06-canyon-overlook-176",
+      "count": 1
+    },
+    {
+      "id": "ss07-dry-arroyo-177",
+      "label": "ss07-dry-arroyo-177",
+      "count": 1
+    },
+    {
+      "id": "ss07-dry-arroyo-178",
+      "label": "ss07-dry-arroyo-178",
+      "count": 1
+    },
+    {
+      "id": "ss08-dusk-saltflats-179",
+      "label": "ss08-dusk-saltflats-179",
+      "count": 1
+    },
+    {
+      "id": "ss08-dusk-saltflats-180",
+      "label": "ss08-dusk-saltflats-180",
+      "count": 1
+    },
+    {
+      "id": "ss09-wind-hoodoos-181",
+      "label": "ss09-wind-hoodoos-181",
+      "count": 1
+    },
+    {
+      "id": "ss09-wind-hoodoos-182",
+      "label": "ss09-wind-hoodoos-182",
+      "count": 1
+    },
+    {
+      "id": "ss10-ruin-canyon-arch-183",
+      "label": "ss10-ruin-canyon-arch-183",
+      "count": 1
+    },
+    {
+      "id": "ss10-ruin-canyon-arch-184",
+      "label": "ss10-ruin-canyon-arch-184",
+      "count": 1
+    }
+  ],
+  "stats": {
+    "imageCount": 252,
+    "captionedCount": 252,
+    "missingCaptionCount": 0,
+    "missingTriggerCount": 0,
+    "bannedTermHits": 0,
+    "resolutions": {
+      "1024x1024": 93,
+      "1216x832": 142,
+      "832x1216": 17
+    }
+  }
+}

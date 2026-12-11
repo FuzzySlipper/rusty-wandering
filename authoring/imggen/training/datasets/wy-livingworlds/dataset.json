@@ -1,0 +1,23 @@
+{
+  "schema": "asset-studio/imggen-dataset/1",
+  "id": "wy-livingworlds",
+  "name": "Wandering Years — Living Worlds House Style",
+  "triggerToken": "wy_livingworlds",
+  "captionInstruction": "Describe this natural environment scene in one or two concise sentences of at most 65 words, for an image-training caption. Name only concrete content: landforms, water, vegetation, rocks or weathered stone structures, sky and weather, time of day, light direction, and main colours. Do not mention art style, pixel art, VGA, painting, brushwork, stippling, dithering, illustration, game, rendering, or shading. Reply with the caption only.",
+  "bannedCaptionTerms": [
+    "pixel art",
+    "vga",
+    "painterly",
+    "brushwork",
+    "stippling",
+    "dithering",
+    "illustration",
+    "cartoon",
+    "video game",
+    "3d"
+  ],
+  "activeVersion": 2,
+  "latestVersion": 2,
+  "createdAt": "2026-12-11T12:03:53Z",
+  "updatedAt": "2026-12-11T12:04:11Z"
+}

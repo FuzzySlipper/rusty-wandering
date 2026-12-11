@@ -1,0 +1,32 @@
+{
+  "schema": "asset-studio/imggen-lora/1",
+  "id": "wy-livingworlds-zimage",
+  "name": "Living Worlds v2 (Z-Image Base)",
+  "family": "wy-livingworlds",
+  "description": "Wandering Years Living Worlds house-style LoRA on Z-Image Base (Huber loss, fp32 adapter weights, 252 curated Round 2 images). Strongest on overhead terrain/surface textures and seamless tiling; also runs on Z-Image Turbo at 4 s/img on the 5090.",
+  "baseModel": "zimage",
+  "baseUnet": "z_image_bf16.safetensors",
+  "triggerToken": "wy_livingworlds",
+  "status": "active",
+  "promoted": {
+    "runId": "2026-12-09-r2-zimage",
+    "checkpointStep": 3000,
+    "sourceFilename": "wy_livingworlds_r2_zimage_seg6_3000_steps_00001_.safetensors",
+    "publishedFilename": "wy-livingworlds-v2-zimage.safetensors",
+    "recommendedStrength": {
+      "min": 0.65,
+      "max": 1,
+      "default": 0.75
+    },
+    "gotchas": "On Z-Image Base use strength 0.75 (1.0 crushes dark shadows and puffs overhead moss). On Z-Image Turbo use strength 1.0 (4 s/img on 5090). Seamless tiling custom nodes (SeamlessTileModelDiT/MakeCircularVAEDiT) live on den-nimo and den-m5, not 5090.",
+    "syncedHosts": [
+      "nas",
+      "gpu-lab",
+      "den-nimo",
+      "den-m5"
+    ],
+    "promotedAt": "2026-12-11T12:04:34Z"
+  },
+  "createdAt": "2026-12-11T12:04:33Z",
+  "updatedAt": "2026-12-11T12:04:34Z"
+}

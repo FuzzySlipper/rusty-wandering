@@ -1,0 +1,127 @@
+{
+  "schema": "asset-studio/imggen-workflow-version/1",
+  "workflowId": "wy-livingworlds-zimage-turbo",
+  "version": 1,
+  "label": "v2 Z-Image Turbo @ 1.0 (4s/img on 5090)",
+  "changelog": "Initial promoted Round 2 Z-Image Turbo fast-draft workflow (2026-12-09)",
+  "status": "active",
+  "createdAt": "2026-12-11T12:05:35Z",
+  "contentHash": "sha256:4eab3f4e29ea2b2a",
+  "structureHash": "sha256:694321e9be9298c9",
+  "promptTemplate": {
+    "joiner": " ",
+    "sections": [
+      {
+        "id": "trigger",
+        "label": "House style trigger",
+        "role": "generic",
+        "text": "wy_livingworlds,"
+      },
+      {
+        "id": "subject",
+        "label": "Scene / subject brief",
+        "role": "variable",
+        "text": "{{subject}}"
+      },
+      {
+        "id": "exclusions",
+        "label": "Clean output guard",
+        "role": "generic",
+        "text": "No text, no lettering."
+      }
+    ],
+    "variables": [
+      {
+        "name": "subject",
+        "type": "string",
+        "required": true,
+        "example": "A 1740s colonial river-town street corner in three-quarter view: pale-grey lime-washed fieldstone house with silver-grey cedar shakes and slate-blue shutters beside a red-ochre plank counter shop with propped awning over stoneware jars, bright afternoon sun with cool shadows. No people."
+      }
+    ],
+    "targets": [
+      {
+        "nodeId": "text",
+        "input": "text"
+      },
+      {
+        "nodeId": "negative",
+        "input": "text",
+        "isNegative": true
+      }
+    ]
+  },
+  "graph": {
+    "apiFile": "versions/v1.api.json",
+    "parameterBindings": {
+      "cfg": [
+        {
+          "nodeId": "sample",
+          "input": "cfg"
+        }
+      ],
+      "denoise": [
+        {
+          "nodeId": "sample",
+          "input": "denoise"
+        }
+      ],
+      "height": [
+        {
+          "nodeId": "latent",
+          "input": "height"
+        }
+      ],
+      "seed": [
+        {
+          "nodeId": "sample",
+          "input": "seed"
+        }
+      ],
+      "steps": [
+        {
+          "nodeId": "sample",
+          "input": "steps"
+        }
+      ],
+      "width": [
+        {
+          "nodeId": "latent",
+          "input": "width"
+        }
+      ]
+    }
+  },
+  "summary": {
+    "provider": "comfyui",
+    "stages": [
+      {
+        "name": "Stage 1",
+        "nodeId": "sample",
+        "unet": "z_image_turbo_bf16.safetensors",
+        "steps": 8,
+        "cfg": 1,
+        "sampler": "res_multistep",
+        "scheduler": "simple",
+        "denoise": 1
+      }
+    ],
+    "resolution": {
+      "width": 1024,
+      "height": 1024
+    },
+    "models": [
+      "ae.safetensors",
+      "qwen_3_4b.safetensors",
+      "z_image_turbo_bf16.safetensors"
+    ],
+    "loras": [
+      {
+        "name": "wy-livingworlds-v2-zimage.safetensors",
+        "strengthModel": 1,
+        "nodeId": "lora0"
+      }
+    ],
+    "nodeCount": 11
+  },
+  "notes": "Runs in ~4 s/img on gpu-lab 5090 (8 steps, cfg 1.0, res_multistep/simple, strength 1.0). Great for rapid texture/composition exploration; use wy-livingworlds-moss for general-purpose final hero concepts, towns, people, and wildlife."
+}

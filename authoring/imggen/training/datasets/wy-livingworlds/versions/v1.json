@@ -1,0 +1,288 @@
+{
+  "schema": "asset-studio/imggen-dataset-version/1",
+  "datasetId": "wy-livingworlds",
+  "version": 1,
+  "label": "Round 1 (99 landscapes)",
+  "changelog": "99 curated figure-free environment scenes generated with krea2-style + 5 Mark Ferrari Living Worlds plates (1 rejected from 100)",
+  "createdAt": "2026-12-11T12:03:53Z",
+  "triggerToken": "wy_livingworlds",
+  "captionInstruction": "Describe this natural environment scene in one or two concise sentences of at most 65 words, for an image-training caption. Name only concrete content: landforms, water, vegetation, rocks or weathered stone structures, sky and weather, time of day, light direction, and main colours. Do not mention art style, pixel art, VGA, painting, brushwork, stippling, dithering, illustration, game, rendering, or shading. Reply with the caption only.",
+  "bannedCaptionTerms": [
+    "pixel art",
+    "vga",
+    "painterly",
+    "brushwork",
+    "stippling",
+    "dithering",
+    "illustration",
+    "cartoon",
+    "video game",
+    "3d"
+  ],
+  "storage": {
+    "localDir": "../asset-pipeline/training/wandering-livingworlds-r1/dataset"
+  },
+  "buckets": [
+    {
+      "id": "fp01",
+      "label": "fp01",
+      "count": 2
+    },
+    {
+      "id": "fp02",
+      "label": "fp02",
+      "count": 2
+    },
+    {
+      "id": "fp03",
+      "label": "fp03",
+      "count": 2
+    },
+    {
+      "id": "fp04",
+      "label": "fp04",
+      "count": 2
+    },
+    {
+      "id": "fp05",
+      "label": "fp05",
+      "count": 2
+    },
+    {
+      "id": "fp06",
+      "label": "fp06",
+      "count": 2
+    },
+    {
+      "id": "fp07",
+      "label": "fp07",
+      "count": 2
+    },
+    {
+      "id": "fp08",
+      "label": "fp08",
+      "count": 2
+    },
+    {
+      "id": "fp09",
+      "label": "fp09",
+      "count": 2
+    },
+    {
+      "id": "fp10",
+      "label": "fp10",
+      "count": 2
+    },
+    {
+      "id": "fs01",
+      "label": "fs01",
+      "count": 2
+    },
+    {
+      "id": "fs02",
+      "label": "fs02",
+      "count": 2
+    },
+    {
+      "id": "fs03",
+      "label": "fs03",
+      "count": 2
+    },
+    {
+      "id": "fs04",
+      "label": "fs04",
+      "count": 2
+    },
+    {
+      "id": "fs05",
+      "label": "fs05",
+      "count": 2
+    },
+    {
+      "id": "fs06",
+      "label": "fs06",
+      "count": 2
+    },
+    {
+      "id": "fs07",
+      "label": "fs07",
+      "count": 2
+    },
+    {
+      "id": "fs08",
+      "label": "fs08",
+      "count": 2
+    },
+    {
+      "id": "fs09",
+      "label": "fs09",
+      "count": 2
+    },
+    {
+      "id": "fs10",
+      "label": "fs10",
+      "count": 2
+    },
+    {
+      "id": "ml01",
+      "label": "ml01",
+      "count": 2
+    },
+    {
+      "id": "ml02",
+      "label": "ml02",
+      "count": 2
+    },
+    {
+      "id": "ml03",
+      "label": "ml03",
+      "count": 2
+    },
+    {
+      "id": "ml04",
+      "label": "ml04",
+      "count": 2
+    },
+    {
+      "id": "ml05",
+      "label": "ml05",
+      "count": 2
+    },
+    {
+      "id": "ml06",
+      "label": "ml06",
+      "count": 2
+    },
+    {
+      "id": "ml07",
+      "label": "ml07",
+      "count": 2
+    },
+    {
+      "id": "ml08",
+      "label": "ml08",
+      "count": 2
+    },
+    {
+      "id": "ml09",
+      "label": "ml09",
+      "count": 2
+    },
+    {
+      "id": "ml10",
+      "label": "ml10",
+      "count": 2
+    },
+    {
+      "id": "ml11",
+      "label": "ml11",
+      "count": 2
+    },
+    {
+      "id": "ml12",
+      "label": "ml12",
+      "count": 2
+    },
+    {
+      "id": "mp01",
+      "label": "mp01",
+      "count": 2
+    },
+    {
+      "id": "mp02",
+      "label": "mp02",
+      "count": 2
+    },
+    {
+      "id": "mp03",
+      "label": "mp03",
+      "count": 2
+    },
+    {
+      "id": "mp04",
+      "label": "mp04",
+      "count": 2
+    },
+    {
+      "id": "mp05",
+      "label": "mp05",
+      "count": 2
+    },
+    {
+      "id": "mp06",
+      "label": "mp06",
+      "count": 2
+    },
+    {
+      "id": "mp07",
+      "label": "mp07",
+      "count": 2
+    },
+    {
+      "id": "mp08",
+      "label": "mp08",
+      "count": 2
+    },
+    {
+      "id": "ss01",
+      "label": "ss01",
+      "count": 1
+    },
+    {
+      "id": "ss02",
+      "label": "ss02",
+      "count": 2
+    },
+    {
+      "id": "ss03",
+      "label": "ss03",
+      "count": 2
+    },
+    {
+      "id": "ss04",
+      "label": "ss04",
+      "count": 2
+    },
+    {
+      "id": "ss05",
+      "label": "ss05",
+      "count": 2
+    },
+    {
+      "id": "ss06",
+      "label": "ss06",
+      "count": 2
+    },
+    {
+      "id": "ss07",
+      "label": "ss07",
+      "count": 2
+    },
+    {
+      "id": "ss08",
+      "label": "ss08",
+      "count": 2
+    },
+    {
+      "id": "ss09",
+      "label": "ss09",
+      "count": 2
+    },
+    {
+      "id": "ss10",
+      "label": "ss10",
+      "count": 2
+    }
+  ],
+  "stats": {
+    "imageCount": 99,
+    "captionedCount": 99,
+    "missingCaptionCount": 0,
+    "missingTriggerCount": 0,
+    "bannedTermHits": 0,
+    "resolutions": {
+      "1024x1024": 22,
+      "1216x832": 77
+    }
+  }
+}

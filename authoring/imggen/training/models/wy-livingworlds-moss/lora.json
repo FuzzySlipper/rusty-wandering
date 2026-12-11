@@ -1,0 +1,31 @@
+{
+  "schema": "asset-studio/imggen-lora/1",
+  "id": "wy-livingworlds-moss",
+  "name": "Living Worlds v2 (MOSS-Base)",
+  "family": "wy-livingworlds",
+  "description": "General-purpose Wandering Years Living Worlds house-style LoRA on MOSS-Base (Huber loss, fp32 adapter weights, 252 curated Round 2 images across landscapes, 1700-1770 settlements, overhead materials, prehistoric wildlife, colonial people, and props).",
+  "baseModel": "moss-base",
+  "baseUnet": "moss_image_base_bf16.safetensors",
+  "triggerToken": "wy_livingworlds",
+  "status": "active",
+  "promoted": {
+    "runId": "2026-12-09-r2-moss",
+    "checkpointStep": 2000,
+    "sourceFilename": "wy_livingworlds_r2_moss_seg4_2000_steps_00001_.safetensors",
+    "publishedFilename": "wy-livingworlds-v2-moss.safetensors",
+    "recommendedStrength": {
+      "min": 0.85,
+      "max": 1.05,
+      "default": 1
+    },
+    "gotchas": "Run on den-nimo or den-m5 (~2 min/img; MOSS weights are not on the 5090). Use SkipLayerGuidanceDiTSimple single_layers=22 (0.0-0.5), 25 steps, cfg 2.5, er_sde/simple.",
+    "syncedHosts": [
+      "nas",
+      "den-nimo",
+      "den-m5"
+    ],
+    "promotedAt": "2026-12-11T12:04:33Z"
+  },
+  "createdAt": "2026-12-11T12:04:33Z",
+  "updatedAt": "2026-12-11T12:04:33Z"
+}

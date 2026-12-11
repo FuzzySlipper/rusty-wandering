@@ -1,0 +1,14 @@
+{
+  "schema": "asset-studio/imggen-workflow/1",
+  "id": "wy-livingworlds-texture-zimage",
+  "name": "Living Worlds Overhead Texture (Z-Image Base)",
+  "description": "Overhead terrain and architectural surface texture generator on Z-Image Base using wy-livingworlds-v2-zimage.safetensors at strength 0.75.",
+  "category": "tileable-texture",
+  "engine": "comfyui",
+  "status": "active",
+  "activeVersion": 1,
+  "recommendedVersion": 1,
+  "latestVersion": 1,
+  "createdAt": "2026-12-11T12:05:35Z",
+  "updatedAt": "2026-12-11T12:05:35Z"
+}

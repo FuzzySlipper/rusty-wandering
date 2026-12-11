@@ -17,6 +17,7 @@ authoring/
     cms/          the CMS's Studio plugins (world, globe, towns, inspector) and the backend they share
     golden-seed/  the golden seed (golden-seed.json) and its exporter (an Engine tool host running the product's generator)
     assets-sync.sh
+  imggen/       tracked; Asset Studio Image Gen workflows, LoRA training models and dataset manifests
   assets/       ignored, backed up to the den NAS; mirrors tools/ by area
     creatures/<species>/   concept sheets, reference views, species.json, prompts
     characters/            traveller concept and faces, cast face sheets, Quaternius cloth textures
@@ -65,6 +66,9 @@ Studio itself gives the generic pages:
   name that are gone, and the files no entry names.
 - **Reviews**: ratings, marks and notes, kept in `.asset-studio/studio.sqlite3` (ignored). A rating goes stale when the
   record's files change.
+- **Image Gen**: versioned ComfyUI workflows, LoRA training models, and dataset manifests under `authoring/imggen/`
+  (tracked), with featured example outputs in `.asset-studio/imggen-examples/` (ignored). Run workflows from the UI or
+  via `studio imggen run <workflow-id>`.
 
 The project's own pages are Studio plugins, served by one backend Studio starts (`wandering-api`,
 `authoring/tools/cms/server.py`):

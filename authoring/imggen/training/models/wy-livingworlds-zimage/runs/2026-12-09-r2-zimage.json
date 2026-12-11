@@ -1,0 +1,87 @@
+{
+  "schema": "asset-studio/imggen-training-run/1",
+  "id": "2026-12-09-r2-zimage",
+  "modelId": "wy-livingworlds-zimage",
+  "datasetRef": "wy-livingworlds@v2",
+  "status": "completed",
+  "host": "http://192.168.1.24:8188",
+  "algorithm": "LoRA",
+  "hyperparams": {
+    "rank": 32,
+    "learningRate": 0.0003,
+    "batchSize": 1,
+    "trainingDtype": "none",
+    "checkpointDepth": 1,
+    "bucket": true,
+    "totalSteps": 3000
+  },
+  "segments": [
+    {
+      "segment": 1,
+      "steps": 500,
+      "totalSteps": 500,
+      "saved": "wy_livingworlds_r2_zimage_seg1_500_steps_00001_.safetensors",
+      "promptId": "80dceed4-9090-49c1-9afc-c34659e2f8c2",
+      "durationSec": 8368,
+      "finishedAt": "2026-12-09T10:49:13"
+    },
+    {
+      "segment": 2,
+      "steps": 500,
+      "totalSteps": 1000,
+      "from": "wy_livingworlds_r2_zimage_seg1_500_steps_00001_.safetensors",
+      "saved": "wy_livingworlds_r2_zimage_seg2_1000_steps_00001_.safetensors",
+      "promptId": "c96971c8-4d0f-4aeb-a71e-bbd0e4b62772",
+      "finishedAt": "2026-12-09T13:04:06"
+    },
+    {
+      "segment": 3,
+      "steps": 500,
+      "totalSteps": 1500,
+      "from": "wy_livingworlds_r2_zimage_seg2_1000_steps_00001_.safetensors",
+      "saved": "wy_livingworlds_r2_zimage_seg3_1500_steps_00001_.safetensors",
+      "promptId": "a24f2163-cfd3-4696-998a-414e47be4430",
+      "durationSec": 7978,
+      "finishedAt": "2026-12-09T15:17:18"
+    },
+    {
+      "segment": 4,
+      "steps": 500,
+      "totalSteps": 2000,
+      "from": "wy_livingworlds_r2_zimage_seg3_1500_steps_00001_.safetensors",
+      "saved": "wy_livingworlds_r2_zimage_seg4_2000_steps_00001_.safetensors",
+      "promptId": "f4417f66-9c0f-4eb1-9154-8772f5eddd9c",
+      "durationSec": 7980,
+      "finishedAt": "2026-12-09T17:30:33"
+    },
+    {
+      "segment": 5,
+      "steps": 500,
+      "totalSteps": 2500,
+      "from": "wy_livingworlds_r2_zimage_seg4_2000_steps_00001_.safetensors",
+      "saved": "wy_livingworlds_r2_zimage_seg5_2500_steps_00001_.safetensors",
+      "promptId": "af4622e0-3640-4d27-a325-8ad4fa86b3ec",
+      "durationSec": 7923,
+      "finishedAt": "2026-12-09T19:42:51"
+    },
+    {
+      "segment": 6,
+      "steps": 500,
+      "totalSteps": 3000,
+      "from": "wy_livingworlds_r2_zimage_seg5_2500_steps_00001_.safetensors",
+      "saved": "wy_livingworlds_r2_zimage_seg6_3000_steps_00001_.safetensors",
+      "promptId": "9a8393fa-68e9-4d34-84b6-599be5e0ca95",
+      "durationSec": 7780,
+      "finishedAt": "2026-12-09T21:52:45",
+      "evals": [
+        {
+          "summary": "Strongest on overhead terrain/material textures at 1:1 native resolution (Base @ 0.75 lifts shadows cleanly vs 1.0; Turbo @ 1.0 renders in 4 s/img on the 5090). Less consistent than MOSS-Base for general scenes/characters.",
+          "verdict": "winner",
+          "createdAt": "2026-12-11T12:04:34Z"
+        }
+      ]
+    }
+  ],
+  "createdAt": "2026-12-11T12:04:34Z",
+  "updatedAt": "2026-12-11T12:04:34Z"
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "asset-studio/imggen-training-run/1",
+  "id": "2026-12-09-r2-moss",
+  "modelId": "wy-livingworlds-moss",
+  "datasetRef": "wy-livingworlds@v2",
+  "status": "completed",
+  "host": "http://192.168.1.23:8188",
+  "algorithm": "LoRA",
+  "hyperparams": {
+    "rank": 32,
+    "learningRate": 0.0003,
+    "batchSize": 1,
+    "trainingDtype": "none",
+    "checkpointDepth": 2,
+    "bucket": true,
+    "totalSteps": 2000
+  },
+  "segments": [
+    {
+      "segment": 1,
+      "steps": 500,
+      "totalSteps": 500,
+      "saved": "wy_livingworlds_r2_moss_seg1_500_steps_00001_.safetensors",
+      "promptId": "d2dbd4f1-fbf6-450c-9822-8ab59888972d",
+      "durationSec": 9880,
+      "finishedAt": "2026-12-09T11:14:15"
+    },
+    {
+      "segment": 2,
+      "steps": 500,
+      "totalSteps": 1000,
+      "from": "wy_livingworlds_r2_moss_seg1_500_steps_00001_.safetensors",
+      "saved": "wy_livingworlds_r2_moss_seg2_1000_steps_00001_.safetensors",
+      "promptId": "ccc2c1b5-0b56-4483-98f4-7d3cae715cfb",
+      "durationSec": 9356,
+      "finishedAt": "2026-12-09T13:50:20"
+    },
+    {
+      "segment": 3,
+      "steps": 500,
+      "totalSteps": 1500,
+      "from": "wy_livingworlds_r2_moss_seg2_1000_steps_00001_.safetensors",
+      "saved": "wy_livingworlds_r2_moss_seg3_1500_steps_00001_.safetensors",
+      "promptId": "b4341482-f46b-4bf0-ae56-07ad6be3a55e",
+      "durationSec": 9396,
+      "finishedAt": "2026-12-09T16:27:04"
+    },
+    {
+      "segment": 4,
+      "steps": 500,
+      "totalSteps": 2000,
+      "from": "wy_livingworlds_r2_moss_seg3_1500_steps_00001_.safetensors",
+      "saved": "wy_livingworlds_r2_moss_seg4_2000_steps_00001_.safetensors",
+      "promptId": "0054dfc0-dd6b-4463-b8e3-bc27c1e85989",
+      "durationSec": 9534,
+      "finishedAt": "2026-12-09T19:06:08",
+      "evals": [
+        {
+          "summary": "Won 6/6 unseen domains (landscape, colonial town, overhead moss swatch, mammoth wildlife, frontier cartographer person, wharf props) at 1:1 native resolution: crisp 1990s VGA pixel-stipple, balanced warm/cool lighting, zero black outlines, zero crushed blacks.",
+          "verdict": "winner",
+          "createdAt": "2026-12-11T12:04:33Z"
+        }
+      ]
+    }
+  ],
+  "createdAt": "2026-12-11T12:04:33Z",
+  "updatedAt": "2026-12-11T12:04:33Z"
+}

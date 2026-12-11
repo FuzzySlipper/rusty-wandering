@@ -1,0 +1,14 @@
+{
+  "schema": "asset-studio/imggen-workflow/1",
+  "id": "wy-livingworlds-moss",
+  "name": "Living Worlds Concept \u0026 Scene (MOSS-Base)",
+  "description": "General-purpose Wandering Years Living Worlds house-style generator on MOSS-Base (wy-livingworlds-v2-moss.safetensors). Covers landscapes, 1700-1770 settlements/buildings, overhead materials, prehistoric wildlife, colonial people, and props.",
+  "category": "concept",
+  "engine": "comfyui",
+  "status": "active",
+  "activeVersion": 1,
+  "recommendedVersion": 1,
+  "latestVersion": 1,
+  "createdAt": "2026-12-11T12:05:35Z",
+  "updatedAt": "2026-12-11T12:05:35Z"
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "asset-studio/imggen-workflow/1",
+  "id": "wy-livingworlds-zimage-turbo",
+  "name": "Living Worlds Fast Sketch \u0026 Texture (Z-Image Turbo)",
+  "description": "Ultra-fast 4 s/img 5090 sketch and texture draft generator on Z-Image Turbo using wy-livingworlds-v2-zimage.safetensors at strength 1.0.",
+  "category": "concept",
+  "engine": "comfyui",
+  "status": "active",
+  "activeVersion": 1,
+  "recommendedVersion": 1,
+  "latestVersion": 1,
+  "createdAt": "2026-12-11T12:05:35Z",
+  "updatedAt": "2026-12-11T12:05:35Z"
+}

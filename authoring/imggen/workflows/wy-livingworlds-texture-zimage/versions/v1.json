@@ -1,0 +1,133 @@
+{
+  "schema": "asset-studio/imggen-workflow-version/1",
+  "workflowId": "wy-livingworlds-texture-zimage",
+  "version": 1,
+  "label": "v2 Z-Image Base @ 0.75 (3000 steps, Huber fp32)",
+  "changelog": "Initial promoted Round 2 Z-Image Base texture workflow (2026-12-09)",
+  "status": "active",
+  "createdAt": "2026-12-11T12:05:35Z",
+  "contentHash": "sha256:baa29d782cd2a607",
+  "structureHash": "sha256:6a92e6dbf6142071",
+  "promptTemplate": {
+    "joiner": " ",
+    "sections": [
+      {
+        "id": "trigger",
+        "label": "House style trigger",
+        "role": "generic",
+        "text": "wy_livingworlds,"
+      },
+      {
+        "id": "framing",
+        "label": "Overhead orthographic framing",
+        "role": "generic",
+        "text": "Flat top-down overhead view of a seamless natural surface texture:"
+      },
+      {
+        "id": "material",
+        "label": "Surface material brief",
+        "role": "variable",
+        "text": "{{material}}"
+      },
+      {
+        "id": "lighting",
+        "label": "Even daylight \u0026 edge fill",
+        "role": "generic",
+        "text": "even bright daylight, zero sky, zero perspective horizon, filling the entire frame edge to edge."
+      }
+    ],
+    "variables": [
+      {
+        "name": "material",
+        "type": "string",
+        "required": true,
+        "example": "low velvet-green and golden-olive cushion moss, tiny creeping clover leaves, damp dark humus soil patches, and small weathered river pebbles, zero upright grass blades,"
+      }
+    ],
+    "targets": [
+      {
+        "nodeId": "text",
+        "input": "text"
+      },
+      {
+        "nodeId": "negative",
+        "input": "text",
+        "isNegative": true
+      }
+    ]
+  },
+  "graph": {
+    "apiFile": "versions/v1.api.json",
+    "parameterBindings": {
+      "cfg": [
+        {
+          "nodeId": "sample",
+          "input": "cfg"
+        }
+      ],
+      "denoise": [
+        {
+          "nodeId": "sample",
+          "input": "denoise"
+        }
+      ],
+      "height": [
+        {
+          "nodeId": "latent",
+          "input": "height"
+        }
+      ],
+      "seed": [
+        {
+          "nodeId": "sample",
+          "input": "seed"
+        }
+      ],
+      "steps": [
+        {
+          "nodeId": "sample",
+          "input": "steps"
+        }
+      ],
+      "width": [
+        {
+          "nodeId": "latent",
+          "input": "width"
+        }
+      ]
+    }
+  },
+  "summary": {
+    "provider": "comfyui",
+    "stages": [
+      {
+        "name": "Stage 1",
+        "nodeId": "sample",
+        "unet": "z_image_bf16.safetensors",
+        "steps": 25,
+        "cfg": 4,
+        "sampler": "res_multistep",
+        "scheduler": "simple",
+        "denoise": 1
+      }
+    ],
+    "resolution": {
+      "width": 1024,
+      "height": 1024
+    },
+    "models": [
+      "ae.safetensors",
+      "qwen_3_4b.safetensors",
+      "z_image_bf16.safetensors"
+    ],
+    "loras": [
+      {
+        "name": "wy-livingworlds-v2-zimage.safetensors",
+        "strengthModel": 0.75,
+        "nodeId": "lora0"
+      }
+    ],
+    "nodeCount": 11
+  },
+  "notes": "Runs on gpu-lab 5090 (~18 s/img) as well as den-nimo/den-m5. Keep LoRA strength around 0.75 on Z-Image Base (1.0 crushes dark shadows and puffs moss). For grassy terrain textures, describe the low horizontal moss/clover/humus bed beneath 3D grass—never upright grass blades."
+}

@@ -1,0 +1,131 @@
+{
+  "schema": "asset-studio/imggen-workflow-version/1",
+  "workflowId": "wy-livingworlds-moss",
+  "version": 1,
+  "label": "v2 MOSS-Base (2000 steps, Huber fp32)",
+  "changelog": "Initial promoted Round 2 MOSS-Base LoRA (2026-12-09, 252 curated images, Huber loss, fp32 adapter)",
+  "status": "active",
+  "createdAt": "2026-12-11T12:05:35Z",
+  "contentHash": "sha256:aa69948883f84260",
+  "structureHash": "sha256:54b80a00b9945de2",
+  "promptTemplate": {
+    "joiner": " ",
+    "sections": [
+      {
+        "id": "trigger",
+        "label": "House style trigger",
+        "role": "generic",
+        "text": "wy_livingworlds,"
+      },
+      {
+        "id": "subject",
+        "label": "Scene / subject brief",
+        "role": "variable",
+        "text": "{{subject}}"
+      },
+      {
+        "id": "exclusions",
+        "label": "Clean output guard",
+        "role": "generic",
+        "text": "No text, no lettering."
+      }
+    ],
+    "variables": [
+      {
+        "name": "subject",
+        "type": "string",
+        "required": true,
+        "example": "A 1740s colonial river-town street corner in three-quarter view: pale-grey lime-washed fieldstone house with silver-grey cedar shakes and slate-blue shutters beside a red-ochre plank counter shop with propped awning over stoneware jars, bright afternoon sun with cool shadows. No people."
+      }
+    ],
+    "targets": [
+      {
+        "nodeId": "text",
+        "input": "text"
+      },
+      {
+        "nodeId": "negative",
+        "input": "text",
+        "isNegative": true
+      }
+    ]
+  },
+  "graph": {
+    "apiFile": "versions/v1.api.json",
+    "parameterBindings": {
+      "cfg": [
+        {
+          "nodeId": "sample",
+          "input": "cfg"
+        }
+      ],
+      "denoise": [
+        {
+          "nodeId": "sample",
+          "input": "denoise"
+        }
+      ],
+      "height": [
+        {
+          "nodeId": "latent",
+          "input": "height"
+        }
+      ],
+      "seed": [
+        {
+          "nodeId": "sample",
+          "input": "seed"
+        }
+      ],
+      "steps": [
+        {
+          "nodeId": "sample",
+          "input": "steps"
+        }
+      ],
+      "width": [
+        {
+          "nodeId": "latent",
+          "input": "width"
+        }
+      ]
+    }
+  },
+  "summary": {
+    "provider": "comfyui",
+    "stages": [
+      {
+        "name": "Stage 1",
+        "nodeId": "sample",
+        "unet": "moss_image_base_bf16.safetensors",
+        "steps": 25,
+        "cfg": 2.5,
+        "sampler": "er_sde",
+        "scheduler": "simple",
+        "denoise": 1
+      }
+    ],
+    "resolution": {
+      "width": 1216,
+      "height": 832
+    },
+    "models": [
+      "flux2-vae.safetensors",
+      "moss_image_base_bf16.safetensors",
+      "qwen3.5_9b_bf16.safetensors"
+    ],
+    "loras": [
+      {
+        "name": "wy-livingworlds-v2-moss.safetensors",
+        "strengthModel": 1,
+        "nodeId": "lora0"
+      }
+    ],
+    "customNodes": [
+      "EmptyFlux2LatentImage",
+      "SkipLayerGuidanceDiTSimple"
+    ],
+    "nodeCount": 11
+  },
+  "notes": "Run on den-nimo or den-m5 (~2 min/img; MOSS weights are not on 5090). LoRA strength 1.0, 25 steps, cfg 2.5, er_sde/simple, SkipLayerGuidanceDiTSimple layer 22 (0.0-0.5). Holds crisp 1990s VGA pixel-stipple across all 6 domains on trigger-only."
+}
