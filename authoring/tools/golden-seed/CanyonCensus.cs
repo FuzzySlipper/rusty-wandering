@@ -116,6 +116,7 @@ internal static class CanyonCensus
             if (mid == Standing.None && near == Standing.None && far == Standing.None) return;
             found.Add(new JsonObject
             {
+                ["kit"] = site.Style == CrossingStyle.CanyonBridge ? Kit(CanyonBridgePlans.For(site)) : null,
                 ["id"] = site.Id, ["x"] = Math.Round(midX), ["z"] = Math.Round(midZ), ["style"] = site.Style.ToString(),
                 ["from"] = new JsonArray(site.FromX, site.FromZ), ["to"] = new JsonArray(site.ToX, site.ToZ),
                 ["span"] = Math.Round(site.SpanMetres, 1), ["deckY"] = site.DeckY, ["mid"] = mid.ToString(), ["near"] = near.ToString(), ["far"] = far.ToString(),
@@ -131,6 +132,22 @@ internal static class CanyonCensus
         result["crossingCounts"] = counts;
         result["crossings"] = new JsonArray([.. crossings]);
         log($"  crossings touching a canyon: {crossings.Length} ({string.Join(", ", counts.Select(kv => $"{kv.Key} {kv.Value}"))})");
+        // The canyon bridges' kits by span tier (#11251): where a crossing must stand on Primary work.
+        JsonObject[] rimBridges = [.. crossings.Where(c => c["kit"] is not null)];
+        JsonObject kits = [];
+        foreach (IGrouping<string, JsonObject> group in rimBridges.GroupBy(c => c["kit"]!["kind"]!.GetValue<string>()).OrderBy(g => g.Key, StringComparer.Ordinal))
+            kits[group.Key] = group.Count();
+        result["kitCounts"] = kits;
+        double[] spans = [.. rimBridges.Select(c => c["span"]!.GetValue<double>()).Order()];
+        log($"  canyon bridges: {rimBridges.Length} ({string.Join(", ", kits.Select(kv => $"{kv.Key} {kv.Value}"))}); spans "
+            + string.Join(" ", spans.Select(s => s.ToString("F0", CultureInfo.InvariantCulture))));
+        // The tiers' bounds, with 75 m and 100 m (the thresholds Patch asked to test) among them.
+        double[] bounds = [.. new[] { 0, CanyonBridgePlans.TimberMaximumSpanMetres, 75, 100, CanyonBridgePlans.PrimaryAssistedOverMetres, CrossingDistribution.CanyonMaximumSpanMetres }.Distinct().Order()];
+        for (int b = 0; b + 1 < bounds.Length; b++)
+            log(FormattableString.Invariant($"    span over {bounds[b]:F0} m to {bounds[b + 1]:F0} m: {spans.Count(s => s > bounds[b] && s <= bounds[b + 1])}"));
+        foreach (JsonObject bridge in rimBridges)
+            log(FormattableString.Invariant($"    {bridge["id"]} at ({bridge["x"]}, {bridge["z"]}) deck {bridge["deckY"]} span {bridge["span"]} m over {bridge["canyonDepth"]} m: {bridge["kit"]!["kind"]}, ")
+                + string.Join(" ", bridge["kit"]!["pieces"]!.AsArray().Select(p => FormattableString.Invariant($"{p!["kind"]} {p["from"]}-{p["to"]}"))));
         foreach (JsonObject crossing in crossings.Where(c => c["case"]!.GetValue<string>() is not ("rim" or "apron")))
             log(FormattableString.Invariant($"    {crossing["id"]} at ({crossing["x"]}, {crossing["z"]}) {crossing["style"]} span {crossing["span"]} m: mid {crossing["mid"]}, banks {crossing["near"]}/{crossing["far"]}, canyon {crossing["canyonDepth"]} m deep, rim to rim {crossing["rimSpan"]} m"));
 
@@ -154,6 +171,19 @@ internal static class CanyonCensus
             return canyon is CanyonInfluence c && c.Depth <= CrossingDistribution.ClimbableCanyonDepthMetres ? "floor-shallow" : "floor-deep";
         return (mid > banks ? mid : banks) == Standing.Rim ? "rim" : "apron";
     }
+
+    /// <summary>A canyon bridge's kit (#11251): its kind and, for a Primary bridge, its bays, which fell, and its deck stretches.</summary>
+    private static JsonObject Kit(CanyonBridgePlan plan) => new()
+    {
+        ["kind"] = plan.Kind.ToString(),
+        ["bays"] = plan.Bays,
+        ["fallen"] = plan.FallenBays.Count(f => f),
+        ["piers"] = new JsonArray([.. plan.Piers.Select(p => (JsonNode)Math.Round(p, 1))]),
+        ["pieces"] = new JsonArray([.. plan.Pieces.Select(p => (JsonNode)new JsonObject
+        {
+            ["kind"] = p.Kind.ToString(), ["from"] = Math.Round(p.From, 1), ["to"] = Math.Round(p.To, 1),
+        })]),
+    };
 
     private static double Reach(CanyonPoint point) => CanyonProfile.WallEnd(new CanyonInfluence(0, point.Floor, point.Depth, point.FloorHalfWidth, point.Rock));
 }

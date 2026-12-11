@@ -15,7 +15,7 @@ import type {
   UndergroundSystemSummary,
   UndergroundDrains,
 } from '../types';
-import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, SETTLEMENT_KINDS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
+import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, KIT_COLOURS, PLACE_COLOURS, SETTLEMENT_KINDS, crossingOf, placeOf, tileAt, type AtlasToggles, type Camera, type Pick } from '../atlas/AtlasView';
 import { placeCellOf } from '../atlas/placeKeys';
 import { digitsFor, gridRef } from '../atlas/gridRef';
 import { BASE_MODES, FARM_BANDS, loadContinent, paintContinent, paintFarmland, paintWindow, sampleAt, type BaseMode, type ContinentRaster, type Legend } from '../atlas/layers';
@@ -521,6 +521,22 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
                     </li>
                   ))}
                 </ul>
+                {census.kitCounts ? (
+                  <>
+                    Canyon bridges by kit:{' '}
+                    {Object.entries(census.kitCounts)
+                      .map(([name, count]) => `${count} ${name}`)
+                      .join(', ')}
+                    ; on each, its deck stretches and Primary piers (black).
+                    <ul class="legend">
+                      {['Primary', 'Rope', 'Timber'].map(name => (
+                        <li key={name}>
+                          <i style={{ background: KIT_COLOURS[name] }} /> {name}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
               </small>
             ) : census === false ? (
               <small class="muted">No census in this export: run golden-seed canyon-census.</small>

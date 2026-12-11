@@ -116,6 +116,14 @@ export const CENSUS_COLOURS: Record<string, string> = {
   Wall: '#ff9e3d',
   Floor: '#ff4d4d',
 };
+/** A canyon bridge's deck stretches by what carries them (#11251): Primary stone pale, rope straw, timber and planks brown. */
+export const KIT_COLOURS: Record<string, string> = {
+  PrimaryDeck: '#efe6cf',
+  Primary: '#efe6cf',
+  Rope: '#e8c547',
+  Timber: '#b07a45',
+  Planks: '#b07a45',
+};
 /** Places, caves and crossings show once a pixel is this many metres or fewer: closer than that they would be a smear. */
 export const DETAIL_METRES_PER_PIXEL = 40;
 const MIN_METRES_PER_PIXEL = 0.5;
@@ -538,6 +546,25 @@ export function AtlasView({
         context.strokeStyle = colour;
         context.lineWidth = 3;
         line([crossing.from[0], crossing.from[1], crossing.to[0], crossing.to[1]], 2);
+        if (crossing.kit) {
+          // Its deck stretches over the case line, in the kit's colours, and its Primary piers as dark ticks (#11251).
+          const span = crossing.span || 1;
+          const at = (along: number) => [
+            crossing.from[0] + ((crossing.to[0] - crossing.from[0]) * along) / span,
+            crossing.from[1] + ((crossing.to[1] - crossing.from[1]) * along) / span,
+          ];
+          context.lineWidth = 6;
+          for (const piece of crossing.kit.pieces) {
+            context.strokeStyle = KIT_COLOURS[piece.kind] ?? '#ffffff';
+            line([...at(piece.from), ...at(piece.to)], 2);
+          }
+          context.fillStyle = '#141414';
+          for (const pier of crossing.kit.piers) {
+            const [x, z] = at(pier);
+            const q = toScreen(x, z);
+            context.fillRect(q.sx - 2.5, q.sy - 2.5, 5, 5);
+          }
+        }
         const p = toScreen(crossing.x, crossing.z);
         context.fillStyle = colour;
         context.strokeStyle = '#141414';
@@ -685,7 +712,14 @@ export function AtlasView({
           candidates.push({ ref: settlement.key, kind: 'settlement', label: `${settlement.kind} ${settlement.name}`, x: settlement.x, z: settlement.z, data: settlement });
     if (toggles.census && census) {
       for (const crossing of census.crossings)
-        candidates.push({ ref: crossing.id, kind: 'census', label: `Crossing ${crossing.id} (${crossing.case})`, x: crossing.x, z: crossing.z, data: crossing });
+        candidates.push({
+          ref: crossing.id,
+          kind: 'census',
+          label: `Crossing ${crossing.id} (${crossing.case}${crossing.kit ? `, ${crossing.kit.kind} ${crossing.span} m` : ''})`,
+          x: crossing.x,
+          z: crossing.z,
+          data: crossing,
+        });
       for (const settlement of census.settlements)
         candidates.push({ ref: `census:${settlement.name}`, kind: 'census', label: `${settlement.kind} ${settlement.name} (pad: ${settlement.worst})`, x: settlement.x, z: settlement.z, data: settlement });
     }

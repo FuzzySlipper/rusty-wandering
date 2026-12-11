@@ -18,6 +18,11 @@ namespace CraftSurvive.Game.Modules.Places;
 internal sealed class CrossingMeshes : IDisposable
 {
     private const float Roughness = 0.90f;
+
+    /// <summary>The canyon bridge kit's own maps (#11251), at the construction maps' scale (<see cref="BoxMesh.MetresPerTile"/>).</summary>
+    private const string RopeTexture = "textures/bridges/rope.png";
+    private const string PrimaryStoneTexture = "textures/bridges/primary-stone.png";
+    private const string PrimaryInsertTexture = "textures/bridges/primary-insert.png";
     private const double LayoutStepMetres = 32;
     private const double CollisionMetres = 64, CollisionStepMetres = 16;
 
@@ -207,7 +212,15 @@ internal sealed class CrossingMeshes : IDisposable
         List<MeshGroup> groups = [];
         List<MeshMaterialBinding> bindings = [];
 
-        foreach (CrossingMaterial kind in (ReadOnlySpan<CrossingMaterial>)[CrossingMaterial.Planks, CrossingMaterial.Timber, CrossingMaterial.Masonry])
+        List<Vector3> collisionPositions = [], collisionNormals = [];
+        List<Vector2> collisionUvs = [];
+        List<uint> collisionIndices = [];
+        foreach (CrossingBox box in geometry.Boxes)
+        {
+            if (box.Collidable) BoxMesh.Add(new PieceBox(box.Centre, box.Half, box.Pitch), collisionPositions, collisionNormals, collisionUvs, collisionIndices);
+        }
+
+        foreach (CrossingMaterial kind in Enum.GetValues<CrossingMaterial>())
         {
             uint firstIndex = (uint)indices.Count;
             foreach (CrossingBox box in geometry.Boxes)
@@ -224,10 +237,10 @@ internal sealed class CrossingMeshes : IDisposable
         }
 
         Vector3[] posArray = positions.ToArray();
-        Triangle[] triangles = new Triangle[indices.Count / 3];
+        Triangle[] triangles = new Triangle[collisionIndices.Count / 3];
         for (int i = 0; i < triangles.Length; i++)
         {
-            triangles[i] = new Triangle(indices[3 * i], indices[(3 * i) + 1], indices[(3 * i) + 2]);
+            triangles[i] = new Triangle(collisionIndices[3 * i], collisionIndices[(3 * i) + 1], collisionIndices[(3 * i) + 2]);
         }
 
         Color[] colors = new Color[posArray.Length];
@@ -236,7 +249,7 @@ internal sealed class CrossingMeshes : IDisposable
             groups.ToArray(), bindings.ToArray());
         MeshResource mesh = EngineClock.Time(() => engine.Graphics.CreateMeshResource(request));
         Appearance appearance = EngineClock.Time(() => engine.Graphics.CreateMeshAppearance(mesh));
-        return new BuiltBridge(site.Id, mesh, appearance, geometry.WorldAnchor, geometry.Rotation, posArray, triangles, nextAssetId++);
+        return new BuiltBridge(site.Id, mesh, appearance, geometry.WorldAnchor, geometry.Rotation, [.. collisionPositions], triangles, nextAssetId++);
     }
 
     private static string TextureFor(CrossingMaterial material) => material switch
@@ -244,6 +257,9 @@ internal sealed class CrossingMeshes : IDisposable
         CrossingMaterial.Planks => PieceCatalog.Texture(PieceMaterial.Planks),
         CrossingMaterial.Timber => PieceCatalog.Texture(PieceMaterial.Timber),
         CrossingMaterial.Masonry => PieceCatalog.Texture(PieceMaterial.Masonry),
+        CrossingMaterial.Rope => RopeTexture,
+        CrossingMaterial.PrimaryStone => PrimaryStoneTexture,
+        CrossingMaterial.PrimaryInsert => PrimaryInsertTexture,
         _ => PieceCatalog.Texture(PieceMaterial.Timber),
     };
 }

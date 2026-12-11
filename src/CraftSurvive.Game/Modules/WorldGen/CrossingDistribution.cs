@@ -10,8 +10,8 @@ internal enum CrossingStyle : byte
     StoneBridge = 1,
 
     /// <summary>
-    /// A bridge over a canyon from rim to rim (#11247), with no piers to its floor. Provisional: built from the timber
-    /// footbridge's kit until Patch chooses its look (board thread den-01M8K57K8GPN84E7X81TW9C239).
+    /// A bridge over a canyon from rim to rim (#11247): rope and plank, a timber cantilever, or a Primary bridge patched with recent
+    /// rope and timber, by its span (<see cref="CanyonBridgePlans"/>, #11251).
     /// </summary>
     CanyonBridge = 2,
 }
@@ -107,8 +107,8 @@ internal static class CrossingDistribution
     internal const double ClimbableCanyonDepthMetres = CanyonProfile.LeastStepMetres;
 
     /// <summary>
-    /// The longest rim-to-rim canyon bridge (m). Provisional, for Patch to settle (board thread den-01M8K57K8GPN84E7X81TW9C239);
-    /// a wider canyon has no crossing there, and the traveller goes round.
+    /// The longest rim-to-rim canyon bridge (m), even on Primary piers (Patch, board thread den-01M8K57K8GPN84E7X81TW9C239); a wider
+    /// canyon has no crossing there, and the traveller goes round.
     /// </summary>
     internal const double CanyonMaximumSpanMetres = 120.0;
 

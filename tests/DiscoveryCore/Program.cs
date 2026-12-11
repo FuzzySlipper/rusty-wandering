@@ -680,7 +680,6 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
     CrossingPlacement wideCross = CreateContinentCrossings(wideCanyon);
     CrossingPlacement shallowCross = CreateContinentCrossings(shallowCanyon);
     int rimBridges = 0, wideCanyonBridges = 0, shallowBridges = 0, shallowRimBridges = 0;
-    float pierHalfHeight = CrossingLayout.PierDepth * 0.5f;
     foreach ((long cellX, long cellZ) in cells)
     {
         if (narrowCross.SiteAt(cellX, cellZ) is CrossingSite rim)
@@ -695,7 +694,11 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
             Check.That(Math.Abs(rim.DeckY - CanyonRiverColumns.Rim(30)) <= CrossingDistribution.CanyonRimToleranceMetres,
                 $"{rim.Id} must stand at the canyon's rim height ({CanyonRiverColumns.Rim(30):F0}), found deck {rim.DeckY}");
             CrossingBridgeGeometry built = CrossingLayout.Build(rim);
-            Check.That(!built.Boxes.Any(box => Math.Abs(box.Half.Y - pierHalfHeight) < 1e-3f), $"{rim.Id} must stand on its rims with no piers");
+            CanyonBridgePlan plan = CanyonBridgePlans.For(rim);
+            Check.That(plan.Kind == CanyonBridgePlans.KindFor(rim.SpanMetres, plan.Hash) && (plan.Kind == CanyonBridgeKind.Primary) == (plan.Piers.Length > 0),
+                $"{rim.Id} must stand on Primary piers only when it is a Primary bridge ({plan.Kind}, {plan.Piers.Length} piers)");
+            Check.That(built.Boxes.Any(box => box.Material is CrossingMaterial.Rope or CrossingMaterial.PrimaryStone || plan.Kind == CanyonBridgeKind.Timber),
+                $"{rim.Id} must be built from its kit ({plan.Kind})");
         }
 
         if (wideCross.SiteAt(cellX, cellZ) is not null) wideCanyonBridges++;
@@ -733,6 +736,90 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
     Check.That(!Settlements.ClearOfCanyons(canyons, new TownGround(0, 20, 0, -1, 101)), "a town seated on a canyon's floor must not be placed");
     Check.That(!Settlements.ClearOfCanyons(canyons, new TownGround(0, wallEnd + 10, 0, 1, 160)), "a town whose pad reaches a canyon's walls must not be placed");
     Check.That(Settlements.ClearOfCanyons(canyons, new TownGround(0, wallEnd + new TownGround(0, 0, 0, -1, 160).ReachMetres + 10, 0, -1, 160)), "a town clear of a canyon's walls may be placed");
+}
+
+// --- canyon bridge kit and patchwork (#11251): tiers by span, a Primary bridge never whole, a deck walkable end to end ---
+{
+    int primaryShort = 0, ropeLong = 0, timberShort = 0;
+    for (int i = 0; i < 600; i++)
+    {
+        long span = 8 + (i % 113);
+        CrossingSite site = new(i, -i, 1_000 * i, 50, (1_000 * i) + span, 50, 400, AlongX: true, CrossingStyle.CanyonBridge, 400, 400);
+        CanyonBridgePlan plan = CanyonBridgePlans.For(site);
+        CanyonBridgePlan again = CanyonBridgePlans.For(site);
+        Check.That(plan.Kind == again.Kind && plan.Pieces.SequenceEqual(again.Pieces) && plan.FallenBays.SequenceEqual(again.FallenBays),
+            $"{site.Id}'s plan must be a pure function of the crossing");
+        Check.That(span <= CanyonBridgePlans.PrimaryAssistedOverMetres || plan.Kind == CanyonBridgeKind.Primary,
+            $"a {span} m span must stand on Primary work, found {plan.Kind}");
+        Check.That(span <= CanyonBridgePlans.TimberMaximumSpanMetres || plan.Kind != CanyonBridgeKind.Timber,
+            $"a {span} m span is beyond a timber cantilever, found {plan.Kind}");
+        Check.That(span >= CanyonBridgePlans.PrimaryShortestSpanMetres || plan.Kind != CanyonBridgeKind.Primary,
+            $"a {span} m span is too short for a Primary bridge's bays");
+        if (plan.Kind == CanyonBridgeKind.Primary && span <= CanyonBridgePlans.PrimaryAssistedOverMetres) primaryShort++;
+        if (plan.Kind == CanyonBridgeKind.Rope && span > CanyonBridgePlans.TimberMaximumSpanMetres) ropeLong++;
+        if (plan.Kind == CanyonBridgeKind.Timber) timberShort++;
+
+        // The deck's stretches run end to end over the whole span, none empty.
+        double at = 0;
+        foreach (CanyonPiece piece in plan.Pieces)
+        {
+            Check.That(Math.Abs(piece.From - at) < 1e-9 && piece.Length > 0.1, $"{site.Id}'s deck must run unbroken: {piece} after {at:F2}");
+            at = piece.To;
+        }
+
+        Check.That(Math.Abs(at - plan.SpanMetres) < 1e-9, $"{site.Id}'s deck must reach the far rim ({at:F2} of {plan.SpanMetres:F2})");
+        if (plan.Kind == CanyonBridgeKind.Primary)
+        {
+            Check.That(plan.FallenBays.Any(f => f) && plan.FallenBays.Any(f => !f), $"{site.Id}: a Primary bridge neither survives whole nor falls entirely");
+            Check.That(plan.Pieces.All(p => p.Kind is not (CanyonPieceKind.Rope or CanyonPieceKind.Timber) || p.Length <= CanyonBridgePlans.PrimaryAssistedOverMetres),
+                $"{site.Id}: a patch must be no longer than a rope bridge may span alone");
+            Check.That(plan.Pieces.All(p => p.Kind != CanyonPieceKind.Timber || p.Length <= CanyonBridgePlans.TimberPatchMaximumMetres),
+                $"{site.Id}: laid logs cross only a short gap");
+        }
+
+        // Walk the deck's centre line: at every step a collidable top lies under the feet, never more than one plank missing, and
+        // no step up or down more than a low kerb.
+        CrossingBridgeGeometry built = CrossingLayout.Build(site);
+        float half = (float)(built.SpanMetres * 0.5);
+        float? last = null;
+        float gap = 0, worstGap = 0, worstStep = 0, lowest = 0;
+        for (float z = -half + 0.05f; z <= half - 0.05f; z += 0.05f)
+        {
+            float? top = DeckTopAt(built.Boxes, z);
+            // A top far below the last is something under the deck seen through a gap between planks, not a step.
+            if (top is not float y || (last is float above && y < above - 0.5f)) { gap += 0.05f; worstGap = MathF.Max(worstGap, gap); continue; }
+            gap = 0;
+            if (last is float before) worstStep = MathF.Max(worstStep, MathF.Abs(y - before));
+            lowest = MathF.Min(lowest, y);
+            last = y;
+        }
+
+        Check.That(worstGap <= 0.75f, $"{site.Id} ({plan.Kind}, {span} m) must be walkable end to end: a {worstGap:F2} m hole in the deck");
+        Check.That(worstStep <= 0.4f, $"{site.Id} ({plan.Kind}, {span} m) must have no step over a kerb: {worstStep:F2} m");
+        Check.That(lowest >= -(span * CanyonBridgeKit.RopeSagShare) - 0.5f, $"{site.Id} ({plan.Kind}, {span} m) sags {lowest:F2} m, more than a rope span");
+    }
+
+    Check.That(primaryShort > 0 && ropeLong > 0 && timberShort > 0,
+        $"overlapping tiers must mix kits (Primary under the threshold {primaryShort}, rope over timber's reach {ropeLong}, timber {timberShort})");
+
+    // The highest collidable top at (0, ·, z) in the deck's band: the walking surface along the centre line.
+    static float? DeckTopAt(CrossingBox[] boxes, float z)
+    {
+        float? best = null;
+        foreach (CrossingBox box in boxes)
+        {
+            if (!box.Collidable || MathF.Abs(box.Centre.X) > box.Half.X) continue;
+            float cos = MathF.Cos(box.Pitch), sin = MathF.Sin(box.Pitch);
+            float dz = z - box.Centre.Z;
+            // In the box's frame (pitched about x), its top face is local y = Half.Y.
+            float y = box.Centre.Y + ((box.Half.Y - (dz * sin)) / cos);
+            float localZ = (-(y - box.Centre.Y) * sin) + (dz * cos);
+            if (MathF.Abs(localZ) > box.Half.Z || y > 0.5f || y < -12f) continue;
+            if (best is null || y > best) best = y;
+        }
+
+        return best;
+    }
 }
 
 // --- ramp toe-to-ground continuity for unequal banks, rising banks, and live terrain (#11186 R11186-1) ---

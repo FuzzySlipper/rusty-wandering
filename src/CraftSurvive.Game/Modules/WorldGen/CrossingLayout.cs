@@ -8,6 +8,15 @@ internal enum CrossingMaterial : byte
     Planks = 0,
     Timber = 1,
     Masonry = 2,
+
+    /// <summary>Hemp rope: a canyon rope bridge's ropes, hangers and backstays (#11251).</summary>
+    Rope = 3,
+
+    /// <summary>Primary cast stone: a canyon bridge's piers, deck sections and fallen blocks (#11251).</summary>
+    PrimaryStone = 4,
+
+    /// <summary>A Primary fitted insert, still seated in its recess on a deck's fascia (#11251).</summary>
+    PrimaryInsert = 5,
 }
 
 /// <summary>
@@ -45,7 +54,8 @@ internal sealed record CrossingBridgeGeometry(
 /// stone-and-timber bridge oriented perpendicularly across any river channel, with adaptive sloped
 /// approach ramps that always meet both banks' actual terrain at a walkable grade (whether below,
 /// level with, or rising above the deck), deep bank abutments, riverbed piers, and side rails/parapets.
-/// A canyon bridge (#11247) is the timber footbridge from rim to rim, without piers.
+/// A canyon bridge (#11247) shares the abutments and approach ramps; its span is drawn by <see cref="CanyonBridgeKit"/> from
+/// its <see cref="CanyonBridgePlan"/> (#11251).
 /// </summary>
 internal static class CrossingLayout
 {
@@ -128,7 +138,9 @@ internal static class CrossingLayout
 
         (double nearRun, double nearTargetY) = SolveApproach(fromX, fromZ, -ux, -uz, deckTopY, groundTop);
         (double farRun, double farTargetY) = SolveApproach(toX, toZ, ux, uz, deckTopY, groundTop);
-        return BuildWithRamps(site, nearRun, nearTargetY, farRun, farTargetY);
+        double midX = (fromX + toX) * 0.5, midZ = (fromZ + toZ) * 0.5;
+        CanyonGroundBelow below = z => (float)(groundTop(midX + (ux * z), midZ + (uz * z)) - deckTopY);
+        return BuildWithRamps(site, nearRun, nearTargetY, farRun, farTargetY, below);
     }
 
     private static (double Run, double TargetY) SolveApproach(
@@ -177,7 +189,8 @@ internal static class CrossingLayout
     }
 
     private static CrossingBridgeGeometry BuildWithRamps(
-        CrossingSite site, double nearRunDouble, double nearTargetYDouble, double farRunDouble, double farTargetYDouble)
+        CrossingSite site, double nearRunDouble, double nearTargetYDouble, double farRunDouble, double farTargetYDouble,
+        CanyonGroundBelow? below = null)
     {
         double fromX = site.FromX + 0.5;
         double fromZ = site.FromZ + 0.5;
@@ -195,19 +208,25 @@ internal static class CrossingLayout
         Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
 
         bool stone = site.Style == CrossingStyle.StoneBridge;
-        float deckWidth = stone ? StoneDeckWidth : TimberDeckWidth;
+        CanyonBridgePlan? canyon = site.Style == CrossingStyle.CanyonBridge ? CanyonBridgePlans.For(site) : null;
+        bool primary = canyon?.Kind == CanyonBridgeKind.Primary;
+        float deckWidth = canyon is not null ? CanyonBridgeKit.DeckWidth(canyon.Kind) : stone ? StoneDeckWidth : TimberDeckWidth;
         float halfWidth = deckWidth * 0.5f;
-        CrossingMaterial deckMaterial = stone ? CrossingMaterial.Masonry : CrossingMaterial.Planks;
+        CrossingMaterial deckMaterial = primary ? CrossingMaterial.PrimaryStone : stone ? CrossingMaterial.Masonry : CrossingMaterial.Planks;
+        CrossingMaterial abutmentMaterial = primary ? CrossingMaterial.PrimaryStone : CrossingMaterial.Masonry;
         CrossingMaterial pierMaterial = stone ? CrossingMaterial.Masonry : CrossingMaterial.Timber;
 
         List<CrossingBox> boxes = new(28);
 
-        // 1. Main level deck: top surface at local y = 0.
+        // 1. Main level deck: top surface at local y = 0. A canyon bridge's span is its kit's (#11251).
         float deckLength = (float)span + (DeckOverhang * 2f);
-        boxes.Add(new CrossingBox(
-            deckMaterial,
-            new Vector3(0f, -DeckThickness * 0.5f, 0f),
-            new Vector3(halfWidth, DeckThickness * 0.5f, deckLength * 0.5f)));
+        if (canyon is null)
+        {
+            boxes.Add(new CrossingBox(
+                deckMaterial,
+                new Vector3(0f, -DeckThickness * 0.5f, 0f),
+                new Vector3(halfWidth, DeckThickness * 0.5f, deckLength * 0.5f)));
+        }
 
         // 2. Adaptive sloped approach ramps at both banks (exact deck-to-toe continuity for drops and rises).
         float nearRun = (float)nearRunDouble;
@@ -243,11 +262,11 @@ internal static class CrossingLayout
         float abutmentY = -DeckThickness - (AbutmentDepth * 0.5f);
         float abutmentZ = halfSpan + (AbutmentLength * 0.4f);
         boxes.Add(new CrossingBox(
-            CrossingMaterial.Masonry,
+            abutmentMaterial,
             new Vector3(0f, abutmentY, -abutmentZ),
             new Vector3(halfWidth + 0.12f, AbutmentDepth * 0.5f, AbutmentLength * 0.5f)));
         boxes.Add(new CrossingBox(
-            CrossingMaterial.Masonry,
+            abutmentMaterial,
             new Vector3(0f, abutmentY, abutmentZ),
             new Vector3(halfWidth + 0.12f, AbutmentDepth * 0.5f, AbutmentLength * 0.5f)));
 
@@ -256,7 +275,7 @@ internal static class CrossingLayout
             float midZ = -(halfSpan + (nearRun * 0.55f));
             float topY = (nearTargetY * 0.55f) - RampThickness;
             boxes.Add(new CrossingBox(
-                CrossingMaterial.Masonry,
+                abutmentMaterial,
                 new Vector3(0f, topY - (AbutmentDepth * 0.5f), midZ),
                 new Vector3(halfWidth, AbutmentDepth * 0.5f, MidRampSupportLength * 0.5f)));
         }
@@ -266,9 +285,16 @@ internal static class CrossingLayout
             float midZ = halfSpan + (farRun * 0.55f);
             float topY = (farTargetY * 0.55f) - RampThickness;
             boxes.Add(new CrossingBox(
-                CrossingMaterial.Masonry,
+                abutmentMaterial,
                 new Vector3(0f, topY - (AbutmentDepth * 0.5f), midZ),
                 new Vector3(halfWidth, AbutmentDepth * 0.5f, MidRampSupportLength * 0.5f)));
+        }
+
+        if (canyon is not null)
+        {
+            CanyonBridgeKit.Add(canyon, below, (nearRun, nearTargetY), (farRun, farTargetY), boxes);
+            return Finish(site, anchor, rotation, span, deckWidth, nearRunDouble, nearTargetYDouble, farRunDouble, farTargetYDouble,
+                nearPitch, farPitch, boxes);
         }
 
         // 4. Longitudinal under-deck stringers.
@@ -283,8 +309,8 @@ internal static class CrossingLayout
             new Vector3(stringerX, stringerY, 0f),
             new Vector3(StringerWidth * 0.5f, StringerHeight * 0.5f, deckLength * 0.5f)));
 
-        // 5. Riverbed piers along the span; a canyon bridge stands on its rims alone, high over the floor (#11247).
-        int pierCount = span >= 5.0 && site.Style != CrossingStyle.CanyonBridge ? Math.Max(1, (int)Math.Floor(span / PierSpacing)) : 0;
+        // 5. Riverbed piers along the span.
+        int pierCount = span >= 5.0 ? Math.Max(1, (int)Math.Floor(span / PierSpacing)) : 0;
         float pierTop = -DeckThickness - StringerHeight;
         float pierCentreY = pierTop - (PierDepth * 0.5f);
         for (int i = 0; i < pierCount; i++)
@@ -352,6 +378,17 @@ internal static class CrossingLayout
             }
         }
 
+        return Finish(site, anchor, rotation, span, deckWidth, nearRunDouble, nearTargetYDouble, farRunDouble, farTargetYDouble,
+            nearPitch, farPitch, boxes);
+    }
+
+    private static CrossingBridgeGeometry Finish(
+        CrossingSite site, Vector3 anchor, Quaternion rotation, double span, float deckWidth, double nearRunDouble, double nearTargetYDouble,
+        double farRunDouble, double farTargetYDouble, float nearPitch, float farPitch, List<CrossingBox> boxes)
+    {
+        double fromX = site.FromX + 0.5, fromZ = site.FromZ + 0.5, toX = site.ToX + 0.5, toZ = site.ToZ + 0.5;
+        double ux = (toX - fromX) / span, uz = (toZ - fromZ) / span;
+        double deckTopY = site.DeckY + GroundTopOffset;
         Vector3 nearToeWorld = new((float)(fromX - (ux * nearRunDouble)), (float)(deckTopY + nearTargetYDouble), (float)(fromZ - (uz * nearRunDouble)));
         Vector3 farToeWorld = new((float)(toX + (ux * farRunDouble)), (float)(deckTopY + farTargetYDouble), (float)(toZ + (uz * farRunDouble)));
         return new CrossingBridgeGeometry(anchor, rotation, span, deckWidth, nearRunDouble, farRunDouble, nearPitch, farPitch, nearToeWorld, farToeWorld, [.. boxes]);

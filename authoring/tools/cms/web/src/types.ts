@@ -194,6 +194,18 @@ export interface CensusCrossing {
   rimSpan: number | null;
   /** rim-bridge, floor-deep, floor-shallow, wall, rim or apron. */
   case: string;
+  /** A canyon bridge's kit (#11251): what carries it, where its Primary piers stand, and its deck stretches from the near rim. */
+  kit?: CanyonBridgeKit | null;
+}
+
+/** A canyon bridge's kit (#11251), from CanyonBridgePlans: Timber, Rope or Primary, its piers and deck stretches in metres along the span. */
+export interface CanyonBridgeKit {
+  kind: string;
+  bays: number;
+  fallen: number;
+  piers: number[];
+  /** PrimaryDeck, Rope, Timber or Planks, end to end from the near rim. */
+  pieces: Array<{ kind: string; from: number; to: number }>;
 }
 
 /** One settlement's pad against the canyons (#11247). */
@@ -216,6 +228,8 @@ export interface CanyonCensus {
   settlements: CensusSettlement[];
   canyonLines: Array<{ source: string; points: number[] }>;
   crossingCounts: Record<string, number>;
+  /** Canyon bridges by kit (#11251). */
+  kitCounts?: Record<string, number>;
   crossings: CensusCrossing[];
 }
 

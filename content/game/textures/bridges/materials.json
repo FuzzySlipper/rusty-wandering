@@ -1,0 +1,26 @@
+[
+  {
+    "id": "rope",
+    "width": 64,
+    "height": 64,
+    "sha256": "e4f29723a786bfe36a1f7165b387d7fe4c4b4e6f2dd6634530d8e1e985b65c4f",
+    "metresPerTile": 2.0,
+    "filter": "nearest"
+  },
+  {
+    "id": "primary-stone",
+    "width": 64,
+    "height": 64,
+    "sha256": "d05ff6373f76641665f4cdd950ed855218d16023ba4ff9d3ed195ea58a9eff07",
+    "metresPerTile": 2.0,
+    "filter": "nearest"
+  },
+  {
+    "id": "primary-insert",
+    "width": 64,
+    "height": 64,
+    "sha256": "2950aa01c021e4e39b9f914f97cbdfb1c580c001784dcd11080f2eceeb992ea8",
+    "metresPerTile": 2.0,
+    "filter": "nearest"
+  }
+]
