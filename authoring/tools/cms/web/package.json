@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node scripts/build.mjs --link && tsc --noEmit",
+    "check": "node scripts/build.mjs --check",
     "build": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "test": "node scripts/build.mjs --tests"

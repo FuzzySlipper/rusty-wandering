@@ -104,7 +104,15 @@ export interface TownBlocksDocument {
   kit: Record<string, KitEntry>;
   blockMetres: number;
   tileMetres: number;
+  /** The scripts that lay some blocks' pieces (#11423): the editor leaves those pieces as laid. */
+  generated?: Array<{ prefixes: string[]; by: string }>;
+  /** Where a save lands (#11517): a worktree's checkout, or the shared main one, which the editor unlocks first. */
+  editing?: { worktree: boolean };
 }
+
+/** The ground letters, and the marker kinds a block places. */
+export const TILE_LETTERS = ['S', 'L', 'Y', 'G', 'R', 'T', 'W'];
+export const MARKER_KINDS = ['arrival', 'counter', 'lamp', 'camera'] as const;
 
 export type BlockLayer = 'pieces' | 'ground' | 'edges' | 'slots' | 'markers';
 

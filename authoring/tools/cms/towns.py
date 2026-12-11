@@ -181,15 +181,15 @@ class TownStore:
         block = self._kept_gardens(key, self._candidate(key, body))
         if not self.editing()["worktree"] and not body.get("allowMain"):
             raise ConflictError("This is the shared main checkout: open a worktree (&wt=) to edit, or unlock editing on main.")
+        path = self.library.content / BLOCKS / f"{key}.json"
+        if not path.is_file():
+            raise NotFoundError(f"No town block {key}: the editor changes the blocks there are.")
         problems = self.check(key, block)
         if problems:
             return Response({"error": f"{key} breaks {len(problems)} town block rule{'s' if len(problems) != 1 else ''}; nothing was saved.",
                              "issues": [{"message": problem} for problem in problems]}, HTTPStatus.UNPROCESSABLE_ENTITY)
-        path = self.library.content / BLOCKS / f"{key}.json"
-        if not path.is_file():
-            raise NotFoundError(f"No town block {key}: the editor changes the blocks there are.")
         text = self.gardens.dumps(block) + "\n"
-        unchanged = path.is_file() and path.read_text(encoding="utf-8") == text
+        unchanged = path.read_text(encoding="utf-8") == text
         if not unchanged:
             path.write_text(text, encoding="utf-8")
         return {"saved": self.library.rel(path), "changed": not unchanged, "problems": []}

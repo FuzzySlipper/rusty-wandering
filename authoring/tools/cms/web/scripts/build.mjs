@@ -4,7 +4,8 @@
 //   node scripts/build.mjs            the plugins, minified
 //   node scripts/build.mjs --watch    the plugins, rebuilt on change, with source maps
 //   node scripts/build.mjs --tests    the tests, built for node and run
-//   node scripts/build.mjs --link     only link the checkout (for tsc)
+//   node scripts/build.mjs --link     only link the checkout
+//   node scripts/build.mjs --check    link it and type-check (tsc)
 //
 // The checkout is ASSET_STUDIO_ROOT, else ~/dev/asset-studio. It is linked as node_modules/.asset-studio, which
 // tsconfig.json's paths read, and every @asset-studio/NAME import is bundled from packages/NAME/src. `three` is always
@@ -34,6 +35,26 @@ if (!fs.existsSync(link) || fs.realpathSync(link) !== fs.realpathSync(root)) {
   fs.symlinkSync(root, link, 'dir');
 }
 if (process.argv.includes('--link')) process.exit(0);
+
+// The type check: tsc over this package, which reads the shared packages' sources through the link. They are held to
+// this package's rules too, except that an unused declaration in them is theirs to tidy (TS6133, TS6192, TS6196, TS6198),
+// so those are reported but do not fail the check.
+if (process.argv.includes('--check')) {
+  const tsc = path.join(web, 'node_modules', 'typescript', 'bin', 'tsc');
+  let output = '';
+  try {
+    output = execFileSync(process.execPath, [tsc, '--noEmit', '--pretty', 'false'], { cwd: web, encoding: 'utf8' });
+  } catch (err) {
+    output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+  }
+  const UNUSED = /error TS(6133|6192|6196|6198):/;
+  const lines = output.split('\n').filter(Boolean);
+  const theirs = line => UNUSED.test(line) && (line.includes('asset-studio/packages/') || line.includes('.asset-studio/'));
+  for (const line of lines.filter(theirs)) console.warn(`upstream, not failing: ${line}`);
+  const ours = lines.filter(line => !theirs(line));
+  for (const line of ours) console.error(line);
+  process.exit(ours.some(line => /error TS\d+/.test(line)) ? 1 : 0);
+}
 
 const alias = { three: path.join(web, 'node_modules', 'three') };
 for (const name of fs.readdirSync(packages)) {

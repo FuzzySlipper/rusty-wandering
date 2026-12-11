@@ -1,8 +1,7 @@
-// The town block view's contents (#11401): run with `pnpm run test`.
+// The town block view's contents (#11401) on @asset-studio/viewer-block (#11517): run with `pnpm run test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as THREE from 'three';
-import { createBlockContents } from '../src/viewer/TownBlockContents.ts';
+import { authored, blockOverlays, blockPlacements, editConstraints, elementOf, generatedBy, moved, placementOf } from '../src/viewer/townBlockAdapter.ts';
 import { fillDesigns, paletteSets, slotFill, variantCount, wealthSets } from '../src/townBlocks.ts';
 
 const ground = Array(16).fill('S'.repeat(16));
@@ -10,60 +9,52 @@ const edges = { north: 'street', east: 'street', south: 'street', west: 'street'
 const block = (key, piece) => ({ key, role: 'test', ground, edges, pieces: [{ piece, at: [8, 8] }], file: `${key}.json` });
 const kit = { anvil: { kind: 'dressing', mesh: '/anvil.glb' }, bench: { kind: 'dressing', mesh: '/bench.glb' } };
 
-// Kit meshes that load only when the test says so: a cold cache, under the test's control.
-function delayedMeshes() {
-  const pending = new Map();
-  const source = url => {
-    if (!pending.has(url)) {
-      let resolve;
-      const promise = new Promise(done => (resolve = done));
-      pending.set(url, { promise, resolve: () => resolve(Object.assign(new THREE.Group(), { name: url })) });
-    }
-    return pending.get(url).promise;
+test('a block becomes movable placements and its ground, edges and slots overlays (#11517)', () => {
+  const made = { ...kit, inn: { kind: 'building', mesh: '/inn.glb', entrance: [0, 0, 5], keeper: [0, 0, 1], wear: { worn: '/inn-worn.glb' } } };
+  const shown = {
+    ...block('a', 'anvil'),
+    buildings: [{ slot: 'inn', type: 'service', at: [16, 10], yaw: 90, footprint: [9, 9], fill: ['inn'] }],
+    markers: [{ kind: 'counter', at: [4, 4], yaw: 180 }],
   };
-  return { source, load: url => pending.get(url).resolve() };
-}
-
-const pieces = contents => contents.layers.pieces.children.map(child => child.userData.piece);
-const overlays = contents => contents.layers.ground.children.length + contents.layers.edges.children.length;
-
-test('a block whose meshes load after a later block was shown leaves the later block whole (R11401-2)', async () => {
-  const meshes = delayedMeshes();
-  const contents = createBlockContents(kit, meshes.source);
-  const a = contents.show(block('a', 'anvil'));
-  const b = contents.show(block('b', 'bench'));
-  meshes.load('/bench.glb');
-  await b;
-  meshes.load('/anvil.glb');
-  await a;
-  assert.deepEqual(pieces(contents), ['bench']);
-  assert.ok(overlays(contents) > 0, "the later block's overlays stay");
+  const placements = blockPlacements(shown, made, [], { upkeep: 'worn' });
+  assert.deepEqual(placements.map(p => p.id), ['building:inn', 'piece:0', 'marker:0']);
+  const inn = placements[0];
+  assert.deepEqual([inn.url, inn.position, inn.yawDeg], ['/inn.glb', [16, 0, 10], 90]);
+  assert.deepEqual(inn.attachments, [{ url: '/inn-worn.glb' }], 'a worn building stands under its wear overlay');
+  assert.equal(placements[2].fallbackObject().children.length, 2, 'a marker is a pin');
+  const overlays = blockOverlays(shown, made);
+  assert.equal(overlays.filter(o => o.layer === 'ground')[0].object.children.length, 16 * 16 + 1, 'a quad a tile and the grid');
+  assert.equal(overlays.filter(o => o.layer === 'edges').length, 4 + 4, 'a bar a side and a socket a street side');
+  assert.equal(overlays.filter(o => o.layer === 'slots').length, 2, "the slot's outline and its door post");
 });
 
-test('flicking A, B and back to A ends on A alone, whichever loads first', async () => {
-  const meshes = delayedMeshes();
-  const contents = createBlockContents(kit, meshes.source);
-  const first = contents.show(block('a', 'anvil'));
-  const second = contents.show(block('b', 'bench'));
-  const third = contents.show(block('a', 'anvil'));
-  meshes.load('/anvil.glb');
-  await Promise.all([first, third]);
-  meshes.load('/bench.glb');
-  await second;
-  // The first show of A is obsolete although its key is the shown one: only the latest show adds its mesh.
-  assert.deepEqual(pieces(contents), ['anvil']);
-  assert.ok(overlays(contents) > 0);
+test("pieces a script lays are read-only, and a kit piece the kit lacks still shows (#11423)", () => {
+  const shown = { ...block('a', 'garden-beans'), pieces: [{ piece: 'garden-beans', at: [8, 8] }, { piece: 'nowhere', at: [4, 4] }] };
+  const generated = [{ prefixes: ['garden-', 'wattle-fence'], by: 'authoring/tools/towns/garden_pieces.py' }];
+  const [garden, lost] = blockPlacements(shown, kit, [], {}, generated);
+  assert.equal(garden.readOnly, true);
+  assert.equal(garden.userData.generatedBy, 'authoring/tools/towns/garden_pieces.py');
+  assert.equal(lost.readOnly, false);
+  assert.ok(lost.fallbackObject(), 'a magenta stand-in to pick and move');
+  assert.equal(generatedBy('wattle-fence-long', generated), 'authoring/tools/towns/garden_pieces.py');
+  assert.equal(generatedBy('barrel', generated), undefined);
 });
 
-test('a block shown on its own gets its overlays at once and its meshes once they load', async () => {
-  const meshes = delayedMeshes();
-  const contents = createBlockContents(kit, meshes.source);
-  const shown = contents.show(block('a', 'anvil'));
-  assert.equal(contents.layers.ground.children.length, 16 * 16 + 1, 'a quad a tile and the grid');
-  assert.deepEqual(pieces(contents), []);
-  meshes.load('/anvil.glb');
-  await shown;
-  assert.deepEqual(pieces(contents), ['anvil']);
+test("the editor moves on the validator's snap, inside the block or out over its water (#11517)", () => {
+  const quay = { ...block('q', 'anvil'), edges: { ...edges, south: 'water' } };
+  const limits = editConstraints(quay);
+  assert.equal(limits.gridSnapM, 0.5);
+  assert.equal(limits.yawSnapDeg, 15);
+  assert.ok(limits.planeOnlyXZ);
+  assert.deepEqual(limits.bounds, { min: [-0, -10, -0], max: [32, 10, 32 + 12] });
+  const next = moved(quay, 'piece:0', [9.5, 3], 45);
+  assert.deepEqual(next.pieces[0], { piece: 'anvil', at: [9.5, 3], yaw: 45 });
+  assert.deepEqual(quay.pieces[0].at, [8, 8], 'the block it was moved from is unchanged');
+  assert.deepEqual(placementOf(next, 'piece:0'), { at: [9.5, 3], yaw: 45 });
+  assert.equal('yaw' in moved(next, 'piece:0', [9.5, 3], 0).pieces[0], false, 'a yaw of 0 is left out, as the files do');
+  assert.deepEqual(elementOf('building:inn-a'), { kind: 'building', slot: 'inn-a' });
+  assert.equal(elementOf('furnish:inn:0'), null, "a room's fitting is not the block's to move");
+  assert.equal('file' in authored(quay), false, 'the saved block is the file, without what the listing adds');
 });
 
 test('a slot steps through its building variants within a set, else shows the first (#11488)', () => {

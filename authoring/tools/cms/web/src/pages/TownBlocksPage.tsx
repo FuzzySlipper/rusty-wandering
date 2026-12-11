@@ -3,7 +3,9 @@ import { apiRequest } from '@asset-studio/plugin-kit';
 import { townBlocksUrl } from '../router';
 import { useFlick } from '../host/kit';
 import { Empty, FactList, PageHeading } from '../host/ui';
-import type { TownBlockSceneHandle } from '../viewer/TownBlockScene';
+import type { BlockEditing, TownBlockSceneHandle } from '../viewer/TownBlockScene';
+import { BLOCK_LAYERS, moved } from '../viewer/townBlockAdapter';
+import { BlockDrafts, BlockEditPanel, drafted, painted, type BlockDraft } from './TownBlockEdit';
 import {
   EDGE_COLOURS,
   MARKER_COLOURS,
@@ -27,14 +29,7 @@ import {
   type TownInterior,
 } from '../townBlocks';
 
-const LAYERS: Array<{ key: BlockLayer; label: string; swatch: string }> = [
-  { key: 'pieces', label: 'Kit meshes', swatch: '#c9b99a' },
-  { key: 'ground', label: 'Ground tiles', swatch: TILE_COLOURS.Y },
-  { key: 'edges', label: 'Edges and street sockets', swatch: EDGE_COLOURS.street },
-  { key: 'slots', label: 'Building footprints and doors', swatch: '#6fe0d0' },
-  { key: 'markers', label: 'Markers and keepers', swatch: MARKER_COLOURS.arrival },
-];
-const ALL_LAYERS = Object.fromEntries(LAYERS.map(layer => [layer.key, true])) as Record<BlockLayer, boolean>;
+const ALL_LAYERS = Object.fromEntries(BLOCK_LAYERS.map(layer => [layer.id, true])) as Record<BlockLayer, boolean>;
 const PLAN_SCALE = 14;
 const MINI_SCALE = 5;
 /** An interior's page key: the Town blocks page lists interiors after the blocks, under their own keys (#11406). */
@@ -44,9 +39,18 @@ const INTERIOR = 'interior:';
 export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
   const [doc, setDoc] = useState<TownBlocksDocument | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const load = () => apiRequest<TownBlocksDocument>('/api/towns/blocks').then(setDoc);
   useEffect(() => {
-    apiRequest<TownBlocksDocument>('/api/towns/blocks').then(setDoc).catch(err => setError(String(err)));
+    load().catch(err => setError(String(err)));
   }, []);
+  // Editing (#11517): a draft a block, kept while the page is open; the selected element and the ground brush.
+  const drafts = useRef(new BlockDrafts()).current;
+  const [editing, setEditing] = useState(false);
+  const [allowMain, setAllowMain] = useState(false);
+  const [, setRevision] = useState(0);
+  const changed = () => setRevision(revision => revision + 1);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [brush, setBrush] = useState('Y');
 
   const interiors = doc ? [...(doc.interiors ?? [])].sort((a, b) => a.trade.localeCompare(b.trade) || a.key.localeCompare(b.key)) : [];
   const order = doc ? [...byRole(doc.blocks).flatMap(([, blocks]) => blocks.map(block => block.key)), ...interiors.map(interior => INTERIOR + interior.key)] : [];
@@ -54,6 +58,16 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
   const block = doc?.blocks.find(candidate => candidate.key === chosen);
   const interior = interiors.find(candidate => INTERIOR + candidate.key === chosen);
   useFlick(order, chosen, townBlocksUrl);
+  useEffect(() => setSelected(null), [chosen]);
+  const onWorktree = Boolean(doc?.editing?.worktree);
+  const editable = Boolean(block && !block.error && editing && (onWorktree || allowMain));
+  const stack = editable && block ? drafts.for(block) : null;
+  const shown = block ? drafted(block, stack) : undefined;
+  const edit = (next: BlockDraft | null) => {
+    if (!stack || !next) return;
+    stack.push(next);
+    changed();
+  };
 
   if (error) return <Empty>The town blocks could not be read ({error}).</Empty>;
   if (!doc) return <p class="muted">Loading town blocks…</p>;
@@ -84,6 +98,7 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
                   <span>
                     {candidate.key}
                     {candidate.error || candidate.missing?.length ? <small class="warning-text">needs fixing</small> : null}
+                    {drafts.dirty(candidate.key) ? <small class="warning-text">unsaved</small> : null}
                   </span>
                 </a>
               ))}
@@ -105,8 +120,54 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
           ) : null}
         </nav>
         <div class="town-block-main">
-          <BlockScene block={block} interior={interior} doc={doc} />
-          {block ? <BlockDetail block={block} doc={doc} /> : null}
+          {block && !block.error ? (
+            <div class="cave-3d-controls town-block-editing">
+              <label class="toggle">
+                <input type="checkbox" checked={editing} onChange={event => setEditing((event.target as HTMLInputElement).checked)} />
+                Edit this block
+              </label>
+              {editing && !onWorktree ? (
+                <label class="toggle">
+                  <input type="checkbox" checked={allowMain} onChange={event => setAllowMain((event.target as HTMLInputElement).checked)} />
+                  Unlock the shared main checkout (a save changes the file there; a worktree, &amp;wt=, is the usual place to edit)
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+          <BlockScene
+            block={shown}
+            interior={interior}
+            doc={doc}
+            editing={
+              stack
+                ? {
+                    onSelect: setSelected,
+                    onMove: (id, at, yaw) => edit(moved(drafted(block!, stack), id, at, yaw) as BlockDraft),
+                  }
+                : null
+            }
+            selected={selected}
+          />
+          {stack && block ? (
+            <BlockEditPanel
+              block={block}
+              doc={doc}
+              stack={stack}
+              changed={changed}
+              selected={selected}
+              select={setSelected}
+              brush={brush}
+              setBrush={setBrush}
+              allowMain={allowMain}
+              onSaved={async () => {
+                await load();
+                const saved = (await apiRequest<TownBlocksDocument>('/api/towns/blocks')).blocks.find(candidate => candidate.key === block.key);
+                if (saved) drafts.saved(saved);
+                changed();
+              }}
+            />
+          ) : null}
+          {shown ? <BlockDetail block={shown} doc={doc} onTile={stack ? (row, column) => edit(painted(stack.current, row, column, brush)) : undefined} /> : null}
           {interior ? <InteriorDetail interior={interior} doc={doc} /> : null}
         </div>
       </div>
@@ -114,7 +175,7 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
   );
 }
 
-function BlockDetail({ block, doc }: { block: TownBlock; doc: TownBlocksDocument }) {
+function BlockDetail({ block, doc, onTile }: { block: TownBlock; doc: TownBlocksDocument; onTile?: (row: number, column: number) => void }) {
   if (block.error) return <Empty>{block.file}: {block.error}</Empty>;
   const buildings = block.buildings ?? [];
   const pieces = block.pieces ?? [];
@@ -128,7 +189,7 @@ function BlockDetail({ block, doc }: { block: TownBlock; doc: TownBlocksDocument
       <div class="town-block-columns">
         <section class="panel">
           <h3>Plan</h3>
-          <TilePlan block={block} scale={PLAN_SCALE} detail doc={doc} />
+          <TilePlan block={block} scale={PLAN_SCALE} detail doc={doc} onTile={onTile} />
           <ul class="legend">
             {Object.entries(TILE_NAMES).map(([letter, name]) => (
               <li key={letter}>
@@ -244,7 +305,19 @@ function InteriorDetail({ interior, doc }: { interior: TownInterior; doc: TownBl
  * The 3D view: one scene kept while flicking, so a block or interior change only swaps what is in it. An interior stands in one
  * of the buildings it fits, picked under the view.
  */
-function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: TownInterior; doc: TownBlocksDocument }) {
+function BlockScene({
+  block,
+  interior,
+  doc,
+  editing,
+  selected,
+}: {
+  block?: TownBlock;
+  interior?: TownInterior;
+  doc: TownBlocksDocument;
+  editing: BlockEditing | null;
+  selected: string | null;
+}) {
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<TownBlockSceneHandle | null>(null);
   const [layers, setLayers] = useState(ALL_LAYERS);
@@ -263,8 +336,12 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
   current.current = showing;
   const shown = (scene: TownBlockSceneHandle) => {
     const { block: b, interior: i, host: h, set: s, variant: v, upkeep: u } = current.current;
-    return b ? scene.show(b, s || undefined, v, u) : i && h ? scene.showInterior(i, h) : Promise.resolve();
+    return b ? scene.show(b, { set: s || undefined, variant: v, upkeep: u }, doc.generated) : i && h ? scene.showInterior(i, h) : Promise.resolve();
   };
+  // The scene's editing callbacks read the latest page state through a ref, since the scene keeps the object it is handed.
+  const callbacks = useRef(editing);
+  callbacks.current = editing;
+  const isEditing = Boolean(editing);
 
   useEffect(() => {
     let disposed = false;
@@ -273,6 +350,7 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
         if (disposed || !container.current) return;
         handle.current = mountTownBlocks(container.current, doc.kit, doc.interiors ?? []);
         handle.current.setLayers(layers);
+        applyEditing(handle.current);
         shown(handle.current).catch(err => setFailure(String(err)));
       })
       .catch(err => setFailure(String(err)));
@@ -283,20 +361,33 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
     };
   }, [doc]);
 
+  // A draft's every change re-shows it: the kit meshes come from the host's cache, so only the changed block is rebuilt.
+  const drawn = block ? JSON.stringify([block.key, block.size, block.edges, block.ground, block.buildings, block.pieces, block.markers]) : '';
   useEffect(() => {
     setFailure(null);
     if (handle.current) shown(handle.current).catch(err => setFailure(String(err)));
-  }, [block?.key, interior?.key, host, set, variant, upkeep]);
+  }, [drawn, interior?.key, host, set, variant, upkeep]);
+
+  const applyEditing = (scene: TownBlockSceneHandle) =>
+    scene.setEditing(
+      callbacks.current
+        ? { onSelect: id => callbacks.current?.onSelect(id), onMove: (id, at, yaw) => callbacks.current?.onMove(id, at, yaw) }
+        : null,
+    );
+  useEffect(() => {
+    if (handle.current) applyEditing(handle.current);
+  }, [isEditing]);
+  useEffect(() => handle.current?.select(isEditing ? selected : null), [selected, isEditing]);
 
   useEffect(() => handle.current?.setLayers(layers), [layers]);
 
   return (
     <section class="panel">
       <div class="cave-3d-controls">
-        {LAYERS.map(layer => (
-          <label key={layer.key} class="toggle">
-            <input type="checkbox" checked={layers[layer.key]} onChange={event => setLayers({ ...layers, [layer.key]: (event.target as HTMLInputElement).checked })} />
-            <i style={{ background: layer.swatch }} />
+        {BLOCK_LAYERS.map(layer => (
+          <label key={layer.id} class="toggle">
+            <input type="checkbox" checked={layers[layer.id]} onChange={event => setLayers({ ...layers, [layer.id]: (event.target as HTMLInputElement).checked })} />
+            <i style={{ background: layer.color }} />
             {layer.label}
           </label>
         ))}
@@ -371,7 +462,20 @@ function BlockScene({ block, interior, doc }: { block?: TownBlock; interior?: To
 }
 
 /** The block from above in SVG: ground tiles, edge bars, and with detail the footprints, doors, pieces and markers. */
-function TilePlan({ block, scale, detail = false, doc }: { block: TownBlock; scale: number; detail?: boolean; doc?: TownBlocksDocument }) {
+function TilePlan({
+  block,
+  scale,
+  detail = false,
+  doc,
+  onTile,
+}: {
+  block: TownBlock;
+  scale: number;
+  detail?: boolean;
+  doc?: TownBlocksDocument;
+  /** Painting the ground while editing: a click, or a drag with the button held, sets each tile it crosses. */
+  onTile?: (row: number, column: number) => void;
+}) {
   if (block.error || !block.ground?.length) return <svg class="town-plan" width={16 * scale} height={16 * scale} />;
   const rows = block.ground.length;
   const columns = block.ground[0].length;
@@ -388,7 +492,19 @@ function TilePlan({ block, scale, detail = false, doc }: { block: TownBlock; sca
     <svg class="town-plan" width={columns * TILE_METRES * scale * 0.5} height={rows * TILE_METRES * scale * 0.5} viewBox={`-1 -1 ${width + 2} ${depth + 2}`}>
       {block.ground.map((row, r) =>
         [...row].map((letter, c) => (
-          <rect key={`${r}-${c}`} x={c * TILE_METRES} y={r * TILE_METRES} width={TILE_METRES} height={TILE_METRES} fill={TILE_COLOURS[letter] ?? '#f0f'} stroke={detail ? '#0002' : 'none'} stroke-width={0.05} />
+          <rect
+            key={`${r}-${c}`}
+            x={c * TILE_METRES}
+            y={r * TILE_METRES}
+            width={TILE_METRES}
+            height={TILE_METRES}
+            fill={TILE_COLOURS[letter] ?? '#f0f'}
+            stroke={detail ? '#0002' : 'none'}
+            stroke-width={0.05}
+            class={onTile ? 'paintable' : undefined}
+            onPointerDown={onTile ? () => onTile(r, c) : undefined}
+            onPointerEnter={onTile ? event => event.buttons === 1 && onTile(r, c) : undefined}
+          />
         )),
       )}
       {(Object.keys(edgeLines) as Array<keyof typeof edgeLines>).map(side => {
