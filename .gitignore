@@ -32,3 +32,6 @@ __pycache__/
 # The diggers' props' working files (authoring/tools/diggers/build.sh remakes them; assets-sync backs them up).
 /authoring/assets/props/diggers/
 /authoring/tools/cms/web/node_modules/
+
+# Asset Studio state (review store, concept images)
+.asset-studio/

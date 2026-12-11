@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { apiRequest } from '../api';
-import { Empty, FactList, PageHeading } from '../components/ui';
+import { apiRequest } from '../host/api';
+import { influencesUrl } from '../router';
+import { Empty, FactList, PageHeading } from '../host/ui';
 import { hexRgb } from '../atlas/layers';
-import { useSessionState } from '../useSessionState';
+import { useSessionState } from '../host/useSessionState';
 
 /** A rule from the influences export (authoring/tools/golden-seed InfluenceExport, #11227). */
 interface InfluenceRule {
@@ -893,7 +894,7 @@ function TracePanel({ trace, where, manifest, onPick }: { trace: Trace; where: s
             <tr key={row.rule.id}>
               <td>
                 <a
-                  href="#influences"
+                  href={influencesUrl()}
                   onClick={event => {
                     event.preventDefault();
                     onPick(row.rule.id);

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apiRequest } from '../api';
+import { apiRequest, serverUrl } from '../host/api';
 import { atlasUrl, influencesUrl, reliefUrl } from '../router';
+import { syncView } from '../host/route';
 import { cellCentre, cellMetres, digitsFor, gridRef, parseGridRef } from '../atlas/gridRef';
 import type { GoldenOverview } from '../types';
-import { Empty } from '../components/ui';
-import { useSessionState } from '../useSessionState';
+import { Empty } from '../host/ui';
+import { useSessionState } from '../host/useSessionState';
 import { CHANGE_FULL_METRES, LOWERED_COLOUR, RAISED_COLOUR, biomeDrape, changeDrape, changeDrapeOf, footprintDrape, rockDrape, type Drape } from '../relief/drapes';
 import { decodeReliefTile, ruleEffect, switchedOff } from '../relief/grounds';
 import type { ReliefLine, ReliefSceneHandle, ReliefView, WalkedStatus } from '../viewer/ReliefScene';
@@ -155,7 +156,7 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
   // The ground, its drape and its lines, as the controls ask.
   useEffect(() => {
     if (!scene || !overview?.manifest || !game?.manifest || !world) return;
-    const golden = overview.mediaBase ?? '/media/golden/';
+    const golden = overview.mediaBase ?? serverUrl('/media/golden/');
     const gameBase = game.mediaBase!;
     const design = shown === 'proposal' ? proposal! : game;
     const designBase = design.mediaBase!;
@@ -270,7 +271,7 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
     scene.onSettled(() => {
       readCentre();
       if (resting) setPointer(scene.pick(resting.x, resting.y));
-      history.replaceState(null, '', reliefUrl(scene.view()));
+      syncView(reliefUrl(scene.view()));
     });
     const move = (event: PointerEvent) => {
       resting = { x: event.clientX, y: event.clientY };
@@ -340,7 +341,7 @@ export function ReliefPage({ initialView }: { initialView?: ReliefView }) {
         side,
         tiles,
         load: async (x, z) => {
-          const response = await fetch(`/api/golden/relief/${x}/${z}`);
+          const response = await fetch(serverUrl(`/api/golden/relief/${x}/${z}`));
           if (!response.ok) throw new Error(`relief tile ${x},${z}: ${response.status}`);
           return decodeReliefTile(await response.arrayBuffer(), side);
         },

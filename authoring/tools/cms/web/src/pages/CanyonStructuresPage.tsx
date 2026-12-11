@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
-import { apiRequest } from '../api';
+import { apiRequest } from '../host/api';
 import { atlasUrl, canyonStructuresUrl } from '../router';
-import { Breadcrumb, Empty, FactList, PageHeading } from '../components/ui';
+import { Breadcrumb, Empty, FactList, PageHeading } from '../host/ui';
 
 interface StructureBox {
   index: number;

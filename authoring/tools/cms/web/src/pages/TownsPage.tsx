@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apiRequest } from '../api';
+import { apiRequest } from '../host/api';
 import { reliefUrl, townBlocksUrl, townsUrl } from '../router';
-import { Empty, FactList, PageHeading } from '../components/ui';
+import { go } from '../host/route';
+import { Empty, FactList, PageHeading } from '../host/ui';
 import { TILE_COLOURS, TILE_NAMES, type KitEntry, type TownBlocksDocument } from '../townBlocks';
 import { flagged, pieceAt, steps, toFrame, type StoodPiece, type TownDetail, type TownsIndex } from '../towns';
 import type { TownGround, TownSceneHandle } from '../viewer/TownScene';
@@ -78,7 +79,7 @@ export function TownsPage({ slug }: { slug?: string }) {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'j' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'k' ? -1 : 0;
       if (!step) return;
-      window.location.hash = townsUrl(order[(order.indexOf(chosen) + step + order.length) % order.length].slug);
+      go(townsUrl(order[(order.indexOf(chosen) + step + order.length) % order.length].slug));
       event.preventDefault();
     };
     window.addEventListener('keydown', onKey);

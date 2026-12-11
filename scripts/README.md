@@ -203,7 +203,7 @@ node scripts/live.mjs cavewalk --resume <dir>/stall.json --back 4    # again fro
   the record's feet. It prints the walker's expectation at the stall then and now, and walks on. On a host with the world
   already restored but no cave asked for, the stall reproduces within a minute; a retry on a warm host takes about
   20 s, most of it re-laying the walker's way.
-- The CMS's **Traversal spots** page (`python3 authoring/tools/cms/server.py`) lists the recorded spots with their
+- The CMS's **Traversal spots** page (World in Asset Studio, `view=/traversal`; see `authoring/README.md`) lists the recorded spots with their
   verdicts. A spot's page shows its report and the 17 m cube in 3D:
   - the Engine's rock;
   - the cells the walker counts solid but are not rock (barely open: the walker stands on them, the collision does not);

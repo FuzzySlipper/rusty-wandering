@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apiRequest, isAbortError } from '../api';
+import { apiRequest, isAbortError } from '../host/api';
 import { atlasUrl, systemUrl, undergroundUrl } from '../router';
 import type {
   SystemKarstView,
@@ -12,8 +12,8 @@ import type {
   UndergroundQuantiles,
   UndergroundSystemDetail,
 } from '../types';
-import { Breadcrumb, Empty, FactList, PageHeading } from '../components/ui';
-import { useSessionState } from '../useSessionState';
+import { Breadcrumb, Empty, FactList, PageHeading } from '../host/ui';
+import { useSessionState } from '../host/useSessionState';
 import type { DetailSceneHandle, PlanSceneHandle } from '../viewer/SystemScene';
 
 const STATE_COLOURS: Record<number, [number, number, number]> = {

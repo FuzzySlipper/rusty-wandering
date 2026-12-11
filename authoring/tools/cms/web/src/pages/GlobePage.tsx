@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
-import { apiRequest } from '../api';
+import { apiRequest } from '../host/api';
 import { globeUrl } from '../router';
-import { Empty, FactList, PageHeading } from '../components/ui';
-import { useSessionState } from '../useSessionState';
+import { go } from '../host/route';
+import { Empty, FactList, PageHeading } from '../host/ui';
+import { useSessionState } from '../host/useSessionState';
 
 type Source = 'tracked' | 'working';
 
@@ -145,7 +146,7 @@ export function GlobePage({ folder }: { folder?: string }) {
       for (const key of ['seed', 'radius', 'width', 'random'] as const) if (settings[key].trim()) body[key] = Number(settings[key]);
       const result = await apiRequest<GlobeRun>('/api/worldsketch/runs', { method: 'POST', body });
       setRun(result);
-      window.location.hash = globeUrl(result.folder);
+      go(globeUrl(result.folder));
       await load();
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));

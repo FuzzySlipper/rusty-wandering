@@ -1,4 +1,4 @@
-"""Where the CMS reads from, and the browser mounts that serve those files."""
+"""Where the service reads from, and the media mounts that serve those files to the plugins."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,9 +6,6 @@ from urllib.parse import quote
 
 CMS = Path(__file__).resolve().parent
 REPO = CMS.parents[2]
-# Marks, ratings and notes: ignored with the other working assets, and backed up with them by assets-sync.sh.
-DEFAULT_REVIEWS = REPO / "authoring/assets/cms/reviews.sqlite3"
-DEFAULT_GOLDEN = REPO / "authoring/assets/golden-seed"
 GOLDEN_CONFIG = REPO / "authoring/tools/golden-seed/golden-seed.json"
 
 CONTENT_MOUNT = "/media/content/"
@@ -18,7 +15,7 @@ GOLDEN_MOUNT = "/media/golden/"
 
 @dataclass(frozen=True)
 class Library:
-    """The repository's content roots. Every path the CMS reads is under one of these."""
+    """The repository's content roots. Every path the service reads is under one of these."""
 
     repo: Path = REPO
     golden_dir: Path | None = None
@@ -27,11 +24,6 @@ class Library:
     def content(self) -> Path:
         """What the product stages: the game's runtime files."""
         return self.repo / "content/game"
-
-    @property
-    def content_meta(self) -> Path:
-        """The provenance files (`*.sources.json`) and Patch's own content beside content/game."""
-        return self.repo / "content"
 
     @property
     def authoring_assets(self) -> Path:
@@ -61,8 +53,3 @@ class Library:
             if resolved.is_relative_to(root):
                 return mount + quote(resolved.relative_to(root).as_posix(), safe="/")
         return None
-
-    def repo_path(self, relative: str) -> Path | None:
-        """A repository-relative path, refused if it leaves the repository."""
-        file = (self.repo / relative).resolve()
-        return file if file.is_relative_to(self.repo.resolve()) else None

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apiRequest, isAbortError } from '../api';
+import { apiRequest, isAbortError } from '../host/api';
 import { traversalUrl } from '../router';
 import type { TraversalSpot, TraversalSpotRecord, TraversalSpotRow } from '../types';
-import { Breadcrumb, Empty, FactList, JsonView, PageHeading } from '../components/ui';
+import { Breadcrumb, Empty, FactList, JsonView, PageHeading } from '../host/ui';
 import type { SpotLayer, SpotSceneHandle } from '../viewer/SpotScene';
 
 const LAYERS: Array<[SpotLayer, string, string]> = [

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { apiRequest } from '../api';
+import { apiRequest, serverUrl } from '../host/api';
 import { atlasUrl, caveUrl, reliefUrl, systemUrl, undergroundUrl } from '../router';
+import { syncView } from '../host/route';
 import type {
   CanyonCensus,
   GoldenCaveRow,
@@ -18,9 +19,9 @@ import { AtlasView, CENSUS_COLOURS, DETAIL_METRES_PER_PIXEL, PLACE_COLOURS, SETT
 import { placeCellOf } from '../atlas/placeKeys';
 import { digitsFor, gridRef } from '../atlas/gridRef';
 import { BASE_MODES, FARM_BANDS, loadContinent, paintContinent, paintFarmland, paintWindow, sampleAt, type BaseMode, type ContinentRaster, type Legend } from '../atlas/layers';
-import { Empty, FactList, JsonView } from '../components/ui';
-import { ReviewPanel } from '../components/ReviewControls';
-import { useSessionState } from '../useSessionState';
+import { Empty, FactList, JsonView } from '../host/ui';
+import { GoldenNotes } from '../world/golden';
+import { useSessionState } from '../host/useSessionState';
 
 /** Walked reaches below this flow (m³/s) stay on the server: there are tens of thousands of them. */
 const DEFAULT_MIN_FLOW = 1;
@@ -141,7 +142,7 @@ function Inspector({ pick, citation }: { pick: Pick; citation: string }) {
           <JsonView value={data} />
         </details>
       ) : null}
-      <ReviewPanel category="golden" id={pick.ref} heading="Notes on this element" />
+      <GoldenNotes id={pick.ref} heading="Notes on this element" />
     </section>
   );
 }
@@ -182,7 +183,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
         const radius = found.manifest.world.radius;
         setCamera({ x: 0, z: 0, metresPerPixel: (radius * 2) / Math.max(600, window.innerHeight - 200) });
         const [continent, named] = await Promise.all([
-          loadContinent(found.manifest, found.mediaBase ?? '/media/golden/'),
+          loadContinent(found.manifest, found.mediaBase ?? serverUrl('/media/golden/')),
           apiRequest<GoldenPlaces>('/api/golden/places'),
         ]);
         setRaster(continent);
@@ -653,7 +654,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
                   .map(tile => (
                     <li key={tile.tile.join('_')}>
                       <a
-                        href="#atlas"
+                        href={atlasUrl()}
                         onClick={event => {
                           event.preventDefault();
                           setCamera({ x: tile.tile[0] * spacing, z: tile.tile[1] * spacing, metresPerPixel: spacing / 600 });
@@ -714,7 +715,7 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
               onCamera={setCamera}
               onPick={pick => {
                 setSelected(pick);
-                if (pick) history.replaceState(null, '', atlasUrl(pick.ref));
+                if (pick) syncView(atlasUrl(pick.ref));
               }}
               onHover={setHover}
             />

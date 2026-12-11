@@ -1,21 +1,28 @@
 # Authoring CMS
 
-How to run it, and what it shows, is in [authoring/README.md](../../README.md). This file is for changing it.
+How to open it, and what it shows, is in [authoring/README.md](../../README.md). This file is for changing it.
 
-- `server.py` composes the workspace and the route table (`router.py`); `library.py` holds every root the CMS reads
-  and the browser mounts that serve them (`/media/content/`, `/media/authoring/`, `/media/golden/`).
-- `catalog.py` sorts `content/game/` into records, one builder per category, and indexes the provenance files. A
-  record id is `<category>-<key>`; keep keys stable, since marks and notes are stored by id.
-- `reviews.py` keeps marks, ratings and notes (category and id); `golden.py` serves the golden-seed export: its layers,
-  its region tiles (gzip pages, sent as they are) and cave views, which it asks of the exporter
-  (`authoring/tools/golden-seed`, `cave poi:CX:CZ`), one at a time.
+The CMS is Asset Studio's project `rusty-wandering` (`asset-studio.json` at the repository root). Studio owns the
+catalog, provenance and reviews; this folder holds the project's own pages, as Studio plugins, and the backend they share.
+
+- `server.py` is that backend, the service `wandering-api` Studio starts on loopback and proxies at
+  `/api/v1/p/rusty-wandering/ext/<plugin>/`. It composes the workspace and the route table (`router.py`), serves the
+  plugin bundles under `/plugin/` and the file mounts `library.py` names (`/media/content/`, `/media/authoring/`,
+  `/media/golden/`), listed at `/api/mounts`. It serves nothing else: no page of its own.
+- `golden.py` serves the golden-seed export: its layers, its region tiles (gzip pages, sent as they are) and cave views,
+  which it asks of the exporter (`authoring/tools/golden-seed`, `cave poi:CX:CZ`), one at a time. `towns.py` serves the
+  town blocks and kit, `traversal.py` the traversal spots.
 - `worldsketch.py` runs WorldSketch (`authoring/tools/WorldSketch`, by `dotnet run`, one sketch at a time) into
   `authoring/assets/worldsketch-out/` and lists its runs; it reads the designs as the tool does (comments and trailing
   commas allowed) and saves an edited one only as a working design under `authoring/assets/worldsketch/designs/`.
-- `cache.py` caches parsed files by mtime and size; the catalog is rebuilt when anything under `content/` or
-  `authoring/assets/creatures/` changes.
+- `inspect_asset.py` answers the inspector (`/api/inspect?path=`): the game data that names a file (wildlife kind,
+  species, flora species, kit piece, block) and the provenance entries that name it.
+- `cache.py` caches parsed files by mtime and size.
 
-The web app is Preact and TypeScript under `web/src/`, bundled by esbuild into `web/dist/` (tracked):
+To test against scratch data, pass `--repo` and `--golden`, and `--exporter` for a scratch build of the exporter. A
+worktree opened in Studio with `&wt=` gets `--golden` and `--exporter` from Studio's worktree settings.
+
+The plugins are Preact and TypeScript under `web/src/`, bundled by esbuild into `web/dist/` (tracked), one entry each:
 
 ```bash
 pnpm --dir authoring/tools/cms/web install
@@ -25,11 +32,20 @@ pnpm --dir authoring/tools/cms/web run build
 python3 -m unittest discover -s authoring/tools/cms
 ```
 
-A page is a component under `web/src/pages/` with a hash route in `web/src/router.ts` and an entry in
-`web/src/App.tsx`. The atlas draws the export on a 2D canvas (`web/src/atlas/`), loading the region tiles about the view once it is close
-enough to show places; the cave pages are `web/src/pages/CavesPage.tsx`, their 3D view `web/src/viewer/CaveScene.ts` (its own chunk, with the
-model viewer's three.js, pinned to an exact version); the 3D view loads three.js as its
-own chunk (`web/src/viewer/`). The relief page (`web/src/pages/ReliefPage.tsx`) reads the export's rasters straight from
+- `web/src/host/` is the Studio side, shared by every plugin: `mount.ts` mounts a tree into Studio's container with the
+  stylesheet (`web/style.css`, scoped under `.wandering-cms`); `api.ts` puts the plugin's API base on requests and on the
+  file URLs answers carry; `route.ts` keeps the page in Studio's `view=` and opens a sibling plugin's link in its own tab;
+  `reviews.ts` and `ReviewPanel.tsx` keep notes as Studio reviews.
+- `web/src/world/`, `globe/`, `towns/` and `inspector/` are the entries (`plugin.tsx`, exporting `mount` or
+  `mountInspector`), each with its pages. `web/src/router.ts` parses a view and says which plugin owns it
+  (`pluginOf`); a plugin given a view it does not own hands it to the owner (`web/src/views.tsx`), so old hash links
+  keep working.
+- Every plugin loads as its own module instance (Studio imports each from its own path), so state in `host/` is per
+  plugin.
+
+A page is a component under `web/src/pages/` with a route in `web/src/router.ts`, an owner in `pluginOf`, and a case in
+its plugin's `plugin.tsx`. The atlas draws the export on a 2D canvas (`web/src/atlas/`), loading the region tiles about the view once it is close
+enough to show places; the cave pages are `web/src/pages/CavesPage.tsx`, their 3D view `web/src/viewer/CaveScene.ts` (three.js, pinned to an exact version, loads as its own chunk). The relief page (`web/src/pages/ReliefPage.tsx`) reads the export's rasters straight from
 `/media/golden/` and drapes them (`web/src/relief/drapes.ts`) over a grid its scene (`web/src/viewer/ReliefScene.ts`)
 displaces in the shader, so switching the ground swaps one float texture; it needs no server route of its own. A rule's
 `off.elevation` raster is a difference, not a height, so the switched-off ground is the game's design moved by it
@@ -43,5 +59,4 @@ coloured by where it stands against it. The atlas's settled land (#11425) reads 
 field shows neither. Its trails (#11454), also from `places.json`, draw each path as the walked ground treads it, wider and
 darker where more routes merge, with the crossroads marked. Its farmland (#11428) reads each pixel's band from
 `continent/farmland.u8` and each walking-detail window's finer bands from `windows/ID.farmland.u8`, with the hinterlands in
-`farmland.json`; `golden-seed farmland --out EXPORT` writes them into an export in a minute or two, without a full export. To test against scratch data, pass `--repo`, `--reviews` and `--golden`, and `--exporter` for a scratch build of the
-exporter.
+`farmland.json`; `golden-seed farmland --out EXPORT` writes them into an export in a minute or two, without a full export.

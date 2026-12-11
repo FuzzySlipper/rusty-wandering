@@ -14,7 +14,7 @@ authoring/
     towns/        the town kit: Blender recipes to the kit GLBs
     MapLab/       world maps offline from a seed, size and recipe (dotnet run --project authoring/tools/MapLab)
     WorldSketch/  a coarse planning sketch of the whole globe from a world design (dotnet run --project authoring/tools/WorldSketch)
-    cms/          the content CMS: the catalog, provenance, review notes, the golden-seed atlas and the globe sketch
+    cms/          the CMS's Studio plugins (world, globe, towns, inspector) and the backend they share
     golden-seed/  the golden seed (golden-seed.json) and its exporter (an Engine tool host running the product's generator)
     assets-sync.sh
   assets/       ignored, backed up to the den NAS; mirrors tools/ by area
@@ -27,7 +27,6 @@ authoring/
     worldsketch/designs/   world designs edited in the CMS (backed up)
     golden-seed/           the golden-seed export (regenerable; not backed up)
     golden-seed-cache/     the exporter's tiles and cave views, by generator identity (regenerable; not backed up)
-    cms/                   the CMS's marks, ratings and notes (reviews.sqlite3; backed up)
 ```
 
 ## Assets
@@ -52,35 +51,48 @@ authoring/
 
 ## The CMS
 
-A local web app over this repository's content. From the repository root:
+The content CMS is this project in Asset Studio: on the hub at `http://192.168.1.10:7860/?p=rusty-wandering`, from any
+machine on the LAN. `asset-studio.json` at the repository root declares it; `authoring/style.json` is its style (the
+palette ramps of `content/style/palette.json`, which stays the file the stylisers read). It reads files in place and
+writes nothing in git.
 
-```bash
-python3 authoring/tools/cms/server.py
-```
+Studio itself gives the generic pages:
 
-It listens on every interface at port 8790, so it opens from any machine on the LAN at `http://<this host>:8790`
-(`--host` and `--port` change that; `den-serve up rusty-wandering-authoring -repo "$PWD/authoring/tools/cms"`
-runs it as a den-serve service). It reads files in place and writes nothing in git:
+- **Assets**: every file under `content/game/` sorted into records (creatures, characters, models, textures, towns,
+  audio, flora and game data). A creature's record also carries its working files under `authoring/assets/creatures/`.
+  A record shows its images, its model in 3D (GLB or prop mesh), its sound and the provenance entries that name its files.
+- **Provenance**: what `content/*.sources.json` and `content/game/towns/audio-provenance.json` record, the paths they
+  name that are gone, and the files no entry names.
+- **Reviews**: ratings, marks and notes, kept in `.asset-studio/studio.sqlite3` (ignored). A rating goes stale when the
+  record's files change.
 
-- **Catalog**: every file under `content/game/` sorted into records by what it is: creatures (joined to their wildlife
-  kind and their working files under `authoring/assets/creatures/`), flora species, town layouts, kit pieces, palettes
-  and people, characters, models, textures, audio and data. A record shows its images, its model in a 3D view (GLB
-  or prop mesh), its sound, its game data and the provenance entries that name its files.
-- **Provenance**: what `content/*.sources.json` records, the paths it names that are gone, and the generated or made
-  files no entry names.
-- **Marks, ratings and notes** on any record or atlas element, kept in `authoring/assets/cms/reviews.sqlite3`. A
-  rating goes stale when the record's files change.
-- **Globe sketch** (`#globe`): runs WorldSketch on a tracked or working world design, with a seed, radius, grid width,
-  seeded continents and the peninsula as asked, and shows its pictures and stats; past sketches stay listed. A design
-  edited there is saved under `authoring/assets/worldsketch/designs/`, never over a tracked one.
-- **Golden-seed atlas**: the export below, in layers.
-- **Relief (3D)**: the continent in relief from the same export, for judging design changes (its own look, not the
-  game's). See [Relief](#relief) below.
-- **Traversal spots**: where a live cave walk stalled (`authoring/assets/traversal-spots/`, written by
-  `node scripts/live.mjs cavewalk`; see `scripts/README.md`): each spot's report and its 17 m cube in 3D.
+The project's own pages are Studio plugins, served by one backend Studio starts (`wandering-api`,
+`authoring/tools/cms/server.py`):
 
-The web app is built into `authoring/tools/cms/web/dist/`, which is tracked, so the CMS runs without a build. After
-changing `web/src/`, rebuild it (`pnpm --dir authoring/tools/cms/web install` once). See `authoring/tools/cms/README.md`.
+- **World**: the golden-seed atlas, the relief in 3D (see [Relief](#relief) below), terrain influences, caves and their
+  views, the underground plan, the buried towers, the ruin canyons' structures and the traversal spots (where a live cave
+  walk stalled, `authoring/assets/traversal-spots/`, written by `node scripts/live.mjs cavewalk`; see
+  `scripts/README.md`). Notes on an atlas element are reviews in the scope `golden`; they go stale when the export's
+  fingerprint changes.
+- **Globe**: runs WorldSketch on a tracked or working world design, with a seed, radius, grid width, seeded continents
+  and the peninsula as asked, and shows its pictures and stats; past sketches stay listed. A design edited there is saved
+  under `authoring/assets/worldsketch/designs/`, never over a tracked one.
+- **Towns**: the golden-seed towns and the town blocks.
+- **Game data** in an asset's inspector: the wildlife kind, species, kit piece or block that names the file, and links
+  to the plugin page that shows it.
+
+A page's address is `?p=rusty-wandering&tab=plugin:<world|globe|towns>&view=/<page>`, where `<page>` is the old CMS's
+hash path (`atlas/…`, `relief/X,Z,KM`, `caves`, `cave/poi:CX:CZ`, `golden-towns/<slug>`, `town-blocks/<key>`, `globe`).
+A view opened in the wrong tab moves to its own, so an old `http://<host>:8790/#X` link becomes
+`http://192.168.1.10:7860/?p=rusty-wandering&tab=plugin:world&view=/X`.
+
+A git worktree opens with `&wt=<worktree>`: Studio starts a second backend rooted there, reading the worktree's own
+golden-seed export (or main's, if the worktree has none) and the exporter build chosen in Studio's top bar. Reviews are
+read-only there.
+
+Heavy exports and censuses stay command-line jobs; the CMS only shows their output. The plugins are built into
+`authoring/tools/cms/web/dist/`, which is tracked, so Studio runs them without a build. After changing `web/src/`,
+rebuild it (`pnpm --dir authoring/tools/cms/web install` once). See `authoring/tools/cms/README.md`.
 
 ## The golden seed
 
@@ -146,7 +158,7 @@ which of the natural rule's conditions each place meets. A design pins a buried 
 
 ### Relief
 
-The CMS's relief view (`#relief`, or "This view in 3D relief" on the atlas) shows the continent in 3D. It has its own
+The CMS's relief view (World, Relief (3D), or "This view in 3D relief" on the atlas) shows the continent in 3D. It has its own
 look, not the game's, and uses only what the exports already hold.
 
 - **Ground:** the export's continent raster (1024²), the influences export's design (512²), the same with any rule
@@ -155,7 +167,7 @@ look, not the game's, and uses only what the exports already hold.
   game's design.
 - **On top:** the map rivers, the canyons and the ancient tower crowns.
 - **Controls:** vertical exaggeration goes up to 30×, and T swaps the game's design with what it is compared to.
-- **Links:** the address follows the camera (`#relief/X,Z,KM`), so a view can be linked.
+- **Links:** the address follows the camera (`view=/relief/X,Z,KM`), so a view can be linked.
 - **Grid references:** the continent is cut into squares, one region tile (16,384 m) each, numbered 0-34 from the
   west and from the north: `5,2`. A place inside a square adds its position across it as digits, east then south. The
   digit count sets the precision: `5,2-1,3` is a 1.6 km cell, `5,2-19,32` a 164 m cell, `5,2-192,325` a 16 m cell.
@@ -191,7 +203,7 @@ dotnet run --project authoring/tools/golden-seed -c Release -- towers
 
 ### Golden-seed towns
 
-The CMS's Golden-seed towns page (`#golden-towns`) shows every town on the golden seed as the game lays it: a list to flick
+The CMS's Golden-seed towns page (Towns, `view=/golden-towns`) shows every town on the golden seed as the game lays it: a list to flick
 through with the arrow keys (or j and k), each town's plan from above (its blocks' ground tiles, names and levels, steps
 between blocks, building footprints and the arrival point; a block opens on the Town blocks page), the town in 3D with
 its pieces where the game stands them on a 1 m patch of the walked ground and water, and its census. It reads `towns/`,

@@ -1,4 +1,4 @@
-"""The CMS against a scratch repository: the catalog, provenance, reviews, the golden-seed export and the server."""
+"""The wandering-api service against a scratch repository: the golden-seed export, towns, traversal, the globe sketch and the server."""
 
 import json
 import tempfile
@@ -11,11 +11,9 @@ import urllib.request
 from pathlib import Path
 
 from cache import FileCache
-from catalog import Catalog
 from golden import GoldenStore
 from library import Library
-from reviews import ReviewStore
-from server import Workspace, make_server
+from server import PLUGINS, Workspace, make_server
 
 
 def write(path: Path, data) -> Path:
@@ -30,23 +28,8 @@ def write(path: Path, data) -> Path:
 def scratch_repo(root: Path) -> Path:
     game = root / "content/game"
     write(game / "creatures/mole/mole.glb", b"glTF")
-    write(game / "creatures/mole/mole.manifest.json", {"species": "mole", "clips": {"walk": {}, "idle": {}}})
-    write(game / "wildlife/kinds.json", {"kinds": [{"id": "mole", "name": "Giant mole", "habitat": {"Grassland": 1},
-                                                    "mesh": {"file": "creatures/mole/mole.glb"}}]})
-    write(game / "flora/catalog.json", {"species": {"oak": {"role": "tree", "bark": "oak", "leaves": "oak"}},
-                                        "barks": {"oak": {"pattern": "fissured"}}, "foliage": {"oak": {"ramp": "foliage"}}})
-    write(game / "models/trees/oak-p1.prop-mesh.json", {"name": "oak", "parts": [], "textures": {"bark": "textures/trees/oak-bark.png"}})
-    write(game / "textures/trees/oak-bark.png", b"\x89PNG")
-    write(game / "textures/sky/lonely.png", b"\x89PNG")
-    write(game / "audio/wind.wav", b"RIFF")
-    write(game / "sky/sky.stars.json", {"purpose": "The stars."})
-    write(root / "content/creatures.sources.json", {"purpose": "creatures", "items": [
-        {"mesh": "content/game/creatures/mole/mole.glb", "built": "from authoring/assets/creatures/mole/species.json"}]})
-    write(root / "content/trees.sources.json", {"purpose": "trees", "items": [{"texture": "content/game/textures/trees/oak-bark.png"},
-                                                                         {"model": "content/game/models/trees/oak-p1.prop-mesh.json"},
-                                                                         {"gone": "content/game/textures/trees/gone.png"}]})
-    write(root / "authoring/assets/creatures/mole/species.json", {"species": "mole"})
-    write(root / "authoring/assets/creatures/mole/concept/option-a.png", b"\x89PNG")
+    # Beside content/game, so a media path that climbs out of its mount would reach it.
+    write(root / "content/creatures.sources.json", {"purpose": "creatures"})
     return root
 
 
@@ -68,42 +51,6 @@ def golden_export(root: Path) -> Path:
     write(folder / "underground/medium/summary.json.gz", gzip.compress(json.dumps({"level": "medium", "systems": [{"id": "ug:medium:0:0:0"}]}).encode()))
     write(folder / "underground/medium/tiles/0_0.json.gz", gzip.compress(json.dumps({"tile": [0, 0], "level": "medium", "systems": [ug_sys]}).encode()))
     return folder
-
-
-class CatalogTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.library = Library(repo=scratch_repo(Path(self.temp.name)))
-        self.catalog = Catalog(self.library)
-
-    def tearDown(self):
-        self.temp.cleanup()
-
-    def test_every_content_file_is_in_a_record(self):
-        self.assertEqual(self.catalog.summary()["unclaimed"], [])
-
-    def test_creature_joins_kind_manifest_working_files_and_provenance(self):
-        mole = self.catalog.records["creatures-mole"]
-        self.assertEqual(mole["name"], "Giant mole")
-        self.assertEqual(mole["kind"], "wildlife kind")
-        self.assertEqual(mole["data"]["manifest"]["clips"], ["idle", "walk"])
-        self.assertEqual(mole["model"]["type"], "glb")
-        self.assertTrue(mole["preview"].endswith("concept/option-a.png"), "a creature's card shows its concept art first")
-        self.assertEqual([entry["source"] for entry in mole["provenance"]], ["content/creatures.sources.json"])
-        self.assertEqual(mole["unprovenanced"], [])
-
-    def test_flora_species_claims_its_meshes_and_textures(self):
-        oak = self.catalog.records["flora-oak"]
-        self.assertEqual(sorted(row["path"] for row in oak["files"]),
-                         ["content/game/models/trees/oak-p1.prop-mesh.json", "content/game/textures/trees/oak-bark.png"])
-        self.assertEqual(oak["data"]["bark"], {"pattern": "fissured"})
-        self.assertNotIn("textures-trees-oak-bark", self.catalog.records)
-
-    def test_unprovenanced_and_dangling(self):
-        self.assertEqual(self.catalog.records["textures-sky-lonely"]["unprovenanced"], ["content/game/textures/sky/lonely.png"])
-        self.assertEqual(self.catalog.records["audio-wind"]["unprovenanced"], ["content/game/audio/wind.wav"])
-        self.assertEqual(self.catalog.records["data-sky-sky-stars"]["unprovenanced"], [], "data is hand-authored and needs no provenance")
-        self.assertIn("content/game/textures/trees/gone.png", self.catalog.provenance.by_path)
 
 
 class GoldenTests(unittest.TestCase):
@@ -166,7 +113,7 @@ class ServerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         root = self.root = scratch_repo(Path(self.temp.name))
         golden_export(root)
-        workspace = Workspace(Library(repo=root), ReviewStore(root / "reviews.sqlite3"))
+        workspace = Workspace(Library(repo=root))
         self.server = make_server("127.0.0.1", 0, workspace)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.server.server_port}"
@@ -186,27 +133,27 @@ class ServerTests(unittest.TestCase):
         with urllib.request.urlopen(request) as response:
             return json.loads(response.read())
 
-    def test_catalog_record_and_media(self):
-        catalog = json.loads(self.get("/api/catalog")[1])
-        self.assertIn("creatures-mole", [record["id"] for record in catalog["records"]])
-        record = json.loads(self.get("/api/records/creatures-mole")[1])
-        status, body = self.get(record["model"]["url"])
-        self.assertEqual((status, body), (200, b"glTF"))
+    def test_media_mounts_are_named_and_served(self):
+        mounts = json.loads(self.get("/api/mounts")[1])["mounts"]
+        self.assertEqual(mounts, ["/media/content/", "/media/authoring/", "/media/golden/", "/plugin/"])
+        self.assertEqual(self.get("/media/content/creatures/mole/mole.glb"), (200, b"glTF"))
+
+    def test_plugin_bundles_are_served_and_nothing_else(self):
+        bundle = next(PLUGINS.glob("*.mjs"), None)
+        if bundle is not None:
+            with urllib.request.urlopen(f"{self.base}/plugin/{bundle.name}") as response:
+                self.assertEqual(response.headers["Content-Type"], "text/javascript")
+        for path in ("/", "/index.html", "/plugin/../server.py", "/api/catalog", "/api/reviews"):
+            with self.assertRaises(urllib.error.HTTPError, msg=path) as raised:
+                self.get(path)
+            self.assertEqual(raised.exception.code, 404, path)
+            raised.exception.close()
 
     def test_media_cannot_leave_its_root(self):
         with self.assertRaises(urllib.error.HTTPError) as raised:
             self.get("/media/content/../../content/creatures.sources.json")
         self.assertEqual(raised.exception.code, 404)
         raised.exception.close()
-
-    def test_a_rating_goes_stale_when_the_files_change(self):
-        record = json.loads(self.get("/api/records/creatures-mole")[1])
-        saved = self.post("/api/reviews/creatures/creatures-mole", {"rating": "good", "expectedRevision": record["revision"]})
-        self.assertEqual(saved["rating"], "good")
-        write(Path(self.temp.name) / "content/game/creatures/mole/mole.glb", b"glTF, rebuilt")
-        review = json.loads(self.get("/api/reviews/creatures/creatures-mole")[1])
-        self.assertIsNone(review["rating"])
-        self.assertEqual(review["previousRating"], "good")
 
     def test_tiles_are_sent_compressed_and_caves_listed(self):
         request = urllib.request.Request(self.base + "/api/golden/tiles/0/0", headers={"Accept-Encoding": "gzip"})
@@ -269,9 +216,7 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, code, path)
             raised.exception.close()
 
-    def test_golden_element_notes(self):
-        saved = self.post("/api/reviews/golden/town:Kelpmouth", {"note": "check the quay", "marked": True})
-        self.assertEqual((saved["note"], saved["marked"]), ("check the quay", True))
+    def test_drainage_is_filtered_by_flow(self):
         drainage = json.loads(self.get("/api/golden/drainage?minFlow=5")[1])
         self.assertEqual(len(drainage["reaches"]), 1)
 
@@ -406,8 +351,52 @@ class ServerTests(unittest.TestCase):
         self.assertIn("not JSON", blocks["broken"]["error"])
         self.assertEqual(document["kit"]["inn"]["mesh"], "/media/content/towns/kit/inn.glb")
         self.assertEqual(document["kit"]["inn"]["entrance"], [0, 1.3, 3.1])
-        catalog = json.loads(self.get("/api/catalog")[1])
-        self.assertIn("towns-block-inn-yard", [record["id"] for record in catalog["records"]])
+
+    def test_inspector_joins_a_file_to_the_game_data_and_provenance_that_name_it(self):
+        game = Path(self.temp.name) / "content/game"
+        write(game / "wildlife/kinds.json", {"kinds": [{"id": "mole", "name": "Giant mole", "mesh": {"file": "creatures/mole/mole.glb"}}]})
+        write(game / "creatures/style-kinds.json", {"kinds": [{"name": "mole", "mesh": "creatures/mole/mole.glb"}]})
+        write(game / "creatures/mole/mole.manifest.json", {"species": "mole", "clips": {"walk": {}, "idle": {}}})
+        write(game / "flora/catalog.json", {"species": {"oak": {"role": "tree", "bark": "oak", "leaves": "oak"}}, "barks": {"oak": {"pattern": "fissured"}}})
+        write(game / "towns/kit.json", {"pieces": {"inn": {"kind": "building", "mesh": "towns/kit/inn.glb", "wear": {"worn": {"mesh": "towns/kit/inn-worn.glb"}}}}})
+        write(game / "towns/blocks/inn-yard.json", {"role": "inn", "buildings": [{}], "pieces": []})
+        write(Path(self.temp.name) / "content/creatures.sources.json", {"items": [{"mesh": "content/game/creatures/mole/mole.glb", "tool": "tripo"}]})
+
+        def inspect(path):
+            return json.loads(self.get("/api/inspect?path=" + urllib.parse.quote(path))[1])
+
+        mole = inspect("content/game/creatures/mole/mole.glb")
+        self.assertEqual([row["label"] for row in mole["data"]], ["Wildlife kind mole", "Style kind", "Manifest"])
+        self.assertEqual(mole["data"][2]["value"]["clips"], ["idle", "walk"])
+        self.assertEqual([(entry["source"], entry["pointer"]) for entry in mole["provenance"]], [("content/creatures.sources.json", "/items/0")])
+        self.assertEqual([row["label"] for row in inspect("content/game/models/trees/oak-p2-far.prop-mesh.json")["data"]], ["Flora species oak"])
+        self.assertEqual(inspect("content/game/textures/trees/oak-bark.png")["data"][0]["value"]["bark"], {"pattern": "fissured"})
+        self.assertEqual([row["label"] for row in inspect("content/game/towns/kit/inn-worn.glb")["data"]], ["Kit piece inn"])
+        block = inspect("content/game/towns/blocks/inn-yard.json")
+        self.assertEqual((block["data"][0]["value"]["buildings"], block["links"][0]["view"]), (1, "/town-blocks/inn-yard"))
+        for path in ("", "../etc/passwd", "/etc/passwd"):
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                self.get("/api/inspect?path=" + urllib.parse.quote(path))
+            self.assertEqual(raised.exception.code, 400, path)
+            raised.exception.close()
+
+
+class StudioManifestTests(unittest.TestCase):
+    """The repository's Asset Studio files, read as they are."""
+
+    ROOT = Path(__file__).resolve().parents[3]
+
+    def test_style_carries_the_palette_the_stylisers_read(self):
+        style = json.loads((self.ROOT / "authoring/style.json").read_text())
+        palette = json.loads((self.ROOT / "content/style/palette.json").read_text())
+        self.assertEqual(style["palette"]["ramps"], palette["ramps"])
+
+    def test_every_plugin_bundle_is_built(self):
+        manifest = json.loads((self.ROOT / "asset-studio.json").read_text())
+        for plugin in manifest["plugins"]:
+            module = plugin["uiModule"]
+            self.assertTrue(module.startswith("plugin/"), module)
+            self.assertTrue((PLUGINS / module.removeprefix("plugin/")).is_file(), module)
 
 
 if __name__ == "__main__":

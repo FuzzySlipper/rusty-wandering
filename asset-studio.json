@@ -1,0 +1,106 @@
+{
+  "schema": "asset-studio/1",
+  "project": "rusty-wandering",
+  "title": "Rusty Wandering",
+  "mounts": {
+    "runtime": {"path": "content/game", "readonly": true, "textureBase": "."},
+    "authoring": {"path": "authoring/assets", "readonly": true}
+  },
+  "stores": {
+    "sqlite": ".asset-studio/studio.sqlite3",
+    "conceptImages": ".asset-studio/concept-images"
+  },
+  "style": "authoring/style.json",
+  "catalog": {
+    "enforceFullCoverage": true,
+    "provenanceGlobs": ["content/*.sources.json", "content/game/towns/audio-provenance.json"],
+    "categories": [
+      {"id": "creatures", "label": "Creatures", "runtime": "content/game/creatures", "authoring": "authoring/assets/creatures", "groupBy": "top"},
+      {"id": "characters", "label": "Characters", "runtime": "content/game/characters", "groupBy": "file"},
+      {"id": "models", "label": "Models", "runtime": "content/game/models", "groupBy": "file"},
+      {"id": "textures", "label": "Textures", "runtime": "content/game/textures", "groupBy": "file"},
+      {"id": "towns", "label": "Towns", "runtime": "content/game/towns", "groupBy": "file"},
+      {"id": "audio", "label": "Audio", "runtime": "content/game/audio", "groupBy": "file"},
+      {"id": "flora", "label": "Flora", "runtime": "content/game/flora", "groupBy": "file"},
+      {"id": "data", "label": "Game data", "runtime": "content/game/wildlife", "groupBy": "file"},
+      {"id": "data", "label": "Game data", "runtime": "content/game/birds", "groupBy": "file"},
+      {"id": "data", "label": "Game data", "runtime": "content/game/chemistry", "groupBy": "file"},
+      {"id": "data", "label": "Game data", "runtime": "content/game/shaders", "groupBy": "file"},
+      {"id": "data", "label": "Game data", "runtime": "content/game/sky", "groupBy": "file"}
+    ]
+  },
+  "services": {
+    "wandering-api": {
+      "label": "Rusty Wandering API",
+      "command": ["python3", "authoring/tools/cms/server.py", "--host", "127.0.0.1", "--port", "{port}"],
+      "healthPath": "/health",
+      "restartNote": "Restarting drops any cave view, system view or WorldSketch run in flight; they rerun on the next request."
+    }
+  },
+  "worktrees": {
+    "enabled": true,
+    "maxActive": 2,
+    "idleTimeoutMinutes": 20,
+    "serviceArgs": [
+      {
+        "key": "golden",
+        "flag": "--golden",
+        "label": "Golden Export",
+        "kind": "path",
+        "service": "wandering-api",
+        "roots": ["{worktree}/authoring/assets", "{main}/authoring/assets"],
+        "default": "{worktree}/authoring/assets/golden-seed",
+        "fallback": "{main}/authoring/assets/golden-seed"
+      },
+      {
+        "key": "exporter",
+        "flag": "--exporter",
+        "label": "Exporter Build",
+        "kind": "choice",
+        "service": "wandering-api",
+        "default": "auto",
+        "choices": [
+          {"id": "auto", "label": "Auto (worktree if built, else main)"},
+          {"id": "worktree", "label": "Worktree build", "path": "{worktree}/authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll"},
+          {"id": "main", "label": "Main build", "path": "{main}/authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll"}
+        ]
+      }
+    ]
+  },
+  "plugins": [
+    {
+      "id": "world",
+      "label": "World",
+      "tabLabel": "World",
+      "group": "World",
+      "uiModule": "plugin/world.mjs",
+      "slots": ["tab"],
+      "apiProxy": {"service": "wandering-api"}
+    },
+    {
+      "id": "globe",
+      "label": "Globe",
+      "tabLabel": "Globe",
+      "group": "World",
+      "uiModule": "plugin/globe.mjs",
+      "slots": ["tab"],
+      "apiProxy": {"service": "wandering-api"}
+    },
+    {
+      "id": "towns",
+      "label": "Towns",
+      "tabLabel": "Towns",
+      "group": "Towns",
+      "uiModule": "plugin/towns.mjs",
+      "slots": ["tab"],
+      "apiProxy": {"service": "wandering-api"}
+    },
+    {
+      "id": "wandering-inspector",
+      "label": "Game data",
+      "uiModule": "plugin/inspector.mjs",
+      "slots": ["inspector"],
+      "apiProxy": {"service": "wandering-api"}
+    }
+  ]
+}

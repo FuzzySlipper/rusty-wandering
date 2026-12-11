@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { apiRequest, isAbortError } from '../api';
-import { atlasUrl, caveUrl } from '../router';
+import { apiRequest, isAbortError } from '../host/api';
+import { atlasUrl, caveUrl, cavesUrl } from '../router';
 import type { CaveView, GoldenCaveRow, GoldenPlaces } from '../types';
-import { Breadcrumb, Empty, FactList, PageHeading } from '../components/ui';
-import { ReviewPanel } from '../components/ReviewControls';
+import { Breadcrumb, Empty, FactList, PageHeading } from '../host/ui';
+import { GoldenNotes } from '../world/golden';
 import { CaveViewer3D } from '../components/CaveViewer3D';
-import { useSessionState } from '../useSessionState';
+import { useSessionState } from '../host/useSessionState';
 
 const PAGE = 100;
 const KM = 1000;
@@ -307,7 +307,7 @@ export function CavePage({ id }: { id: string }) {
   if (!view)
     return (
       <>
-        <Breadcrumb href="#caves" label="Caves" />
+        <Breadcrumb href={cavesUrl()} label="Caves" />
         <p class="muted">Generating the cave under {id} as the game does (about ten seconds the first time)…</p>
       </>
     );
@@ -316,7 +316,7 @@ export function CavePage({ id }: { id: string }) {
   const scale = Math.max(1, Math.round(640 / Math.max(view.grid[0], view.grid[2])));
   return (
     <>
-      <Breadcrumb href="#caves" label="Caves" />
+      <Breadcrumb href={cavesUrl()} label="Caves" />
       <PageHeading
         title={`Cave under ${id}`}
         intro={`Generated as the walking session admits it: the karst cave under the mouth, with the way down from its tendril. Box ${sx} × ${sy} × ${sz} m.`}
@@ -410,7 +410,7 @@ export function CavePage({ id }: { id: string }) {
         </p>
         <RouteProfile view={view} />
       </section>
-      <ReviewPanel category="golden" id={id} heading="Notes on this cave" />
+      <GoldenNotes id={id} heading="Notes on this cave" />
       <section class="panel">
         <details>
           <summary>How reach is worked out</summary>

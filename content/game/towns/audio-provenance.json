@@ -3,7 +3,7 @@
   "purpose": "Bounded ambience/music trials for town presentation, not final recordings or simulated people.",
   "clips": [
     {
-      "file": "audio/river.wav",
+      "file": "content/game/towns/audio/river.wav",
       "seconds": 24,
       "sampleRate": 24000,
       "channels": 1,
@@ -12,7 +12,7 @@
       "authorship": "Original procedural composition/foley for this project; no external samples or borrowed melody."
     },
     {
-      "file": "audio/hearth.wav",
+      "file": "content/game/towns/audio/hearth.wav",
       "seconds": 28,
       "sampleRate": 24000,
       "channels": 1,
@@ -21,7 +21,7 @@
       "authorship": "Original procedural composition/foley for this project; no external samples or borrowed melody."
     },
     {
-      "file": "audio/activity.wav",
+      "file": "content/game/towns/audio/activity.wav",
       "seconds": 32,
       "sampleRate": 24000,
       "channels": 1,
@@ -30,7 +30,7 @@
       "authorship": "Original procedural composition/foley for this project; no external samples or borrowed melody."
     },
     {
-      "file": "audio/shelter-music.wav",
+      "file": "content/game/towns/audio/shelter-music.wav",
       "seconds": 42.35295833333333,
       "sampleRate": 24000,
       "channels": 1,

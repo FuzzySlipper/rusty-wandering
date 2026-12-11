@@ -1,9 +1,10 @@
+import { link } from './host/route';
+
+/**
+ * Rusty Wandering's pages and the Studio plugin each lives in. A page's view is the path the standalone CMS had as its
+ * hash (`#atlas/5,2-19,32` is `&view=/atlas/5,2-19,32`), so an old link maps to its plugin's view by moving the hash.
+ */
 export type Route =
-  | { page: 'overview' }
-  | { page: 'listing'; category: string }
-  | { page: 'record'; id: string }
-  | { page: 'provenance' }
-  | { page: 'search'; term: string }
   | { page: 'atlas'; ref?: string }
   | { page: 'relief'; view?: { x: number; z: number; km: number } }
   | { page: 'caves' }
@@ -21,43 +22,52 @@ export type Route =
   | { page: 'golden-towns'; slug?: string }
   | { page: 'globe'; folder?: string };
 
-const encode = (value: string): string => encodeURIComponent(value);
+/** The project's plugins (asset-studio.json). */
+export const PLUGINS = { world: 'world', towns: 'towns', globe: 'globe', inspector: 'wandering-inspector' } as const;
+export type PluginId = (typeof PLUGINS)[keyof typeof PLUGINS];
+export const SIBLINGS: readonly string[] = Object.values(PLUGINS);
 
-export const listingUrl = (category: string): string => `#${encode(category)}`;
-export const recordUrl = (id: string): string => `#record/${encode(id)}`;
-export const searchUrl = (term: string): string => `#search/${encode(term)}`;
-export const caveUrl = (id: string): string => `#cave/${encode(id)}`;
-export const atlasUrl = (ref?: string): string => (ref ? `#atlas/${encode(ref)}` : '#atlas');
-export const undergroundUrl = (): string => '#underground';
-export const traversalUrl = (name?: string): string => (name ? `#traversal/${encode(name)}` : '#traversal');
-export const towersUrl = (index?: number): string => (index === undefined ? '#towers' : `#towers/${index}`);
+/** The plugin that shows a page. */
+export function pluginOf(page: Route['page']): PluginId {
+  switch (page) {
+    case 'town-blocks':
+    case 'golden-towns':
+      return PLUGINS.towns;
+    case 'globe':
+      return PLUGINS.globe;
+    default:
+      return PLUGINS.world;
+  }
+}
+
+const encode = (value: string): string => encodeURIComponent(value);
+const world = (path: string): string => link(PLUGINS.world, path);
+
+export const caveUrl = (id: string): string => world(`/cave/${encode(id)}`);
+export const cavesUrl = (): string => world('/caves');
+export const atlasUrl = (ref?: string): string => world(ref ? `/atlas/${encode(ref)}` : '/atlas');
+export const undergroundUrl = (): string => world('/underground');
+export const traversalUrl = (name?: string): string => world(name ? `/traversal/${encode(name)}` : '/traversal');
+export const towersUrl = (index?: number): string => world(index === undefined ? '/towers' : `/towers/${index}`);
 /** The ruin canyons' structures (#11286, #11287), or one of them by its index. */
-export const canyonStructuresUrl = (index?: number): string => (index === undefined ? '#canyon-structures' : `#canyon-structures/${index}`);
+export const canyonStructuresUrl = (index?: number): string => world(index === undefined ? '/canyon-structures' : `/canyon-structures/${index}`);
 /** The town blocks (#11401), or one of them by its key. */
-export const townBlocksUrl = (key?: string): string => (key ? `#town-blocks/${encode(key)}` : '#town-blocks');
+export const townBlocksUrl = (key?: string): string => link(PLUGINS.towns, key ? `/town-blocks/${encode(key)}` : '/town-blocks');
 /** The towns on the golden seed (#11404), or one of them by its slug. */
-export const townsUrl = (slug?: string): string => (slug ? `#golden-towns/${encode(slug)}` : '#golden-towns');
-export const influencesUrl = (): string => '#influences';
+export const townsUrl = (slug?: string): string => link(PLUGINS.towns, slug ? `/golden-towns/${encode(slug)}` : '/golden-towns');
+export const influencesUrl = (): string => world('/influences');
 /** The globe sketch (WorldSketch, #11503), showing one of its runs by folder name. */
-export const globeUrl = (folder?: string): string => (folder ? `#globe/${encode(folder)}` : '#globe');
+export const globeUrl = (folder?: string): string => link(PLUGINS.globe, folder ? `/globe/${encode(folder)}` : '/globe');
 /** The relief view (#11263), looking at x, z (world metres) from km away. */
 export const reliefUrl = (view?: { x: number; z: number; km: number }): string =>
-  view ? `#relief/${Math.round(view.x)},${Math.round(view.z)},${Math.round(view.km)}` : '#relief';
-export const systemUrl = (level: string, id: string): string => `#system/${encode(level)}/${encode(id)}`;
+  world(view ? `/relief/${Math.round(view.x)},${Math.round(view.z)},${Math.round(view.km)}` : '/relief');
+export const systemUrl = (level: string, id: string): string => world(`/system/${encode(level)}/${encode(id)}`);
 
-export function parseHash(hash: string): Route {
-  const [head, ...rest] = hash.replace(/^#/, '').split('/');
+/** The page a view shows, or null for an empty or unknown view (the plugin shows its first page). */
+export function parseView(view: string): Route | null {
+  const [head, ...rest] = view.replace(/^[#/]+/, '').split('/');
   const tail = decodeURIComponent(rest.join('/'));
   switch (head) {
-    case '':
-    case 'overview':
-      return { page: 'overview' };
-    case 'record':
-      return { page: 'record', id: tail };
-    case 'provenance':
-      return { page: 'provenance' };
-    case 'search':
-      return { page: 'search', term: tail };
     case 'atlas':
       return { page: 'atlas', ref: tail || undefined };
     case 'caves':
@@ -90,17 +100,13 @@ export function parseHash(hash: string): Route {
       return { page: 'system', level, id };
     }
     default:
-      return { page: 'listing', category: decodeURIComponent(head) };
+      return null;
   }
 }
 
-/** The navigation entry a route belongs to: a record page highlights its category. */
+/** The navigation entry a route belongs to: a detail page highlights its index. */
 export function activeSection(route: Route): string {
   switch (route.page) {
-    case 'listing':
-      return route.category;
-    case 'record':
-      return route.id.split('-')[0];
     case 'cave':
       return 'caves';
     case 'system':

@@ -205,7 +205,7 @@ Towns are built from authored blocks laid on a grid, Daggerfall-style (#11401; d
 [Towns and fellow explorers](https://wiki.dragonden.stream/wiki/wandering-years/towns-and-explorers),
 "Town blocks"). A block is one JSON file, `content/game/towns/blocks/<key>.json`, read by
 `Modules/Towns/TownBlocks.cs`. `tests/Towns` runs the block validator over every block, and the CMS's
-Town blocks page shows them (`#town-blocks`).
+Town blocks page shows them (Towns in Asset Studio, `view=/town-blocks`).
 
 - **Frame.** Metres from the block's north-west corner: +X east, +Z south, +Y up from the block's own
   level. In a town, east is toward the water and south is across the town, along its plan's rows. A piece's front faces +Z (south) at yaw

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { apiRequest } from '../api';
+import { apiRequest } from '../host/api';
 import { townBlocksUrl } from '../router';
-import { Empty, FactList, PageHeading } from '../components/ui';
+import { go } from '../host/route';
+import { Empty, FactList, PageHeading } from '../host/ui';
 import type { TownBlockSceneHandle } from '../viewer/TownBlockScene';
 import {
   EDGE_COLOURS,
@@ -58,7 +59,7 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       const step = event.key === 'ArrowRight' || event.key === 'j' ? 1 : event.key === 'ArrowLeft' || event.key === 'k' ? -1 : 0;
       if (!step) return;
-      window.location.hash = townBlocksUrl(order[(order.indexOf(chosen) + step + order.length) % order.length]);
+      go(townBlocksUrl(order[(order.indexOf(chosen) + step + order.length) % order.length]));
       event.preventDefault();
     };
     window.addEventListener('keydown', onKey);
