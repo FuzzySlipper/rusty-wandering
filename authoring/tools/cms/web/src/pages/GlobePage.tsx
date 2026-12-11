@@ -35,7 +35,6 @@ interface GlobeRun {
   hasStats: boolean;
   detail?: { Width: number; Height: number; Heights: string } | null;
   stats?: string;
-  seconds?: number;
 }
 
 interface GlobeOverview {
@@ -121,6 +120,8 @@ export function GlobePage({ folder }: { folder?: string }) {
   const [elapsed, setElapsed] = useState(0);
   const [runError, setRunError] = useState<string | null>(null);
   const [log, setLog] = useState<string[]>([]);
+  /** How long the last sketch run here took, kept apart from the run so following its link does not lose it. */
+  const [took, setTook] = useState<{ folder: string; seconds: number } | null>(null);
 
   const load = () =>
     apiRequest<GlobeOverview>('/api/worldsketch')
@@ -183,8 +184,7 @@ export function GlobePage({ folder }: { folder?: string }) {
       const next = await load();
       const ran = folder ?? next?.runs[0]?.folder;
       if (!ran) return;
-      const result = await apiRequest<GlobeRun>(`/api/worldsketch/runs/${encodeURIComponent(ran)}`);
-      setRun({ ...result, seconds: Math.round((performance.now() - started) / 100) / 10 });
+      setTook({ folder: ran, seconds: Math.round((performance.now() - started) / 100) / 10 });
       go(globeUrl(ran));
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));
@@ -323,7 +323,7 @@ export function GlobePage({ folder }: { folder?: string }) {
             await load();
             if (andRun) await sketch(saved.source, saved.name);
           }} /> : null}
-          {run ? <RunView run={run} /> : <Empty>No sketch yet: pick a design and sketch it.</Empty>}
+          {run ? <RunView run={run} seconds={took?.folder === run.folder ? took.seconds : undefined} /> : <Empty>No sketch yet: pick a design and sketch it.</Empty>}
         </div>
       </div>
     </>
@@ -391,7 +391,7 @@ function DesignEditor({ design, overview, busy, open, onToggle, onSaved }: {
   );
 }
 
-function RunView({ run }: { run: GlobeRun }) {
+function RunView({ run, seconds }: { run: GlobeRun; seconds?: number }) {
   const [picture, setPicture] = useSessionState<string>('globe-picture', 'design.png');
   const tabs = [...run.pictures, ...(run.hasStats ? ['stats'] : [])];
   const current = tabs.includes(picture) ? picture : tabs[0];
@@ -400,7 +400,7 @@ function RunView({ run }: { run: GlobeRun }) {
     <section class="panel">
       <div class="section-heading">
         <h2>{run.folder}</h2>
-        {run.seconds !== undefined ? <small class="muted">sketched in {run.seconds} s</small> : null}
+        {seconds !== undefined ? <small class="muted">sketched in {seconds} s</small> : null}
       </div>
       <FactList
         facts={{
