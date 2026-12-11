@@ -13,6 +13,7 @@ using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
@@ -104,6 +105,10 @@ SavedForm[] forms =
     SavedForm.For(SaveManifest.ChemistryScars, new BurnScarsCodec(identity),
         (IReadOnlyList<ScarColumn>)[new ScarColumn(-6779, 2028, 9250.5), new ScarColumn(1187, 2028, 9251), new ScarColumn(-2, 8187, 12)], BurnScarsCodec.RecordBytes,
         (left, right) => left.SequenceEqual(right), seed => new BurnScarsCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.TownDevelopment, new TownDevelopmentCodec(identity),
+        (IReadOnlyList<StoredSwap>)[new StoredSwap(0x1234_5678_9ABC_DEF0UL, 0, 1, 77, 90, false, 3), new StoredSwap(0x1234_5678_9ABC_DEF0UL, 2, 0, 0xFFFF_0000_0000_0001UL, 270, true, 41),
+            new StoredSwap(0xF000_0000_0000_0002UL, 1, 1, 5, 0, false, 0)], TownDevelopmentCodec.RecordBytes,
+        (left, right) => left.SequenceEqual(right), seed => new TownDevelopmentCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.WildlifeLedger, new WildlifeLedgerCodec(identity),
         (IReadOnlyList<HerdLoss>)[new HerdLoss(12, 1, 402.5), new HerdLoss(0x8000_0000_0000_0040UL, 3, 0), new HerdLoss(ulong.MaxValue, 7, 1210.25)], WildlifeLedgerCodec.RecordBytes,
         (left, right) => left.SequenceEqual(right), seed => new WildlifeLedgerCodec(identity with { Seed = seed })),
