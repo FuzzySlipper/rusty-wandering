@@ -204,8 +204,10 @@ export interface CanyonBridgeKit {
   bays: number;
   fallen: number;
   piers: number[];
-  /** PrimaryDeck, Rope, Timber or Planks, end to end from the near rim. */
+  /** PrimaryDeck, Rope, Timber, Planks or Truss, end to end from the near rim. */
   pieces: Array<{ kind: string; from: number; to: number }>;
+  /** Primary towers standing clear beside the deck: metres along, side (-1 left, +1 right), rise above the deck. */
+  towers?: Array<{ along: number; side: number; rise: number }>;
 }
 
 /** One settlement's pad against the canyons (#11247). */

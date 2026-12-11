@@ -123,7 +123,11 @@ export const KIT_COLOURS: Record<string, string> = {
   Rope: '#e8c547',
   Timber: '#b07a45',
   Planks: '#b07a45',
+  Truss: '#7a4f28',
 };
+
+/** How far a Primary tower stands from a canyon bridge's line (m), as CanyonBridgeKit places it beside the deck. */
+const TOWER_OFFSET_METRES = 6.6;
 /** Places, caves and crossings show once a pixel is this many metres or fewer: closer than that they would be a smear. */
 export const DETAIL_METRES_PER_PIXEL = 40;
 const MIN_METRES_PER_PIXEL = 0.5;
@@ -563,6 +567,20 @@ export function AtlasView({
             const [x, z] = at(pier);
             const q = toScreen(x, z);
             context.fillRect(q.sx - 2.5, q.sy - 2.5, 5, 5);
+          }
+          // Its Primary towers beside the deck, as cream discs ringed dark.
+          const ux = (crossing.to[0] - crossing.from[0]) / span;
+          const uz = (crossing.to[1] - crossing.from[1]) / span;
+          for (const tower of crossing.kit.towers ?? []) {
+            const [x, z] = at(tower.along);
+            const q = toScreen(x + uz * tower.side * TOWER_OFFSET_METRES, z - ux * tower.side * TOWER_OFFSET_METRES);
+            context.fillStyle = KIT_COLOURS.Primary;
+            context.strokeStyle = '#141414';
+            context.lineWidth = 1.5;
+            context.beginPath();
+            context.arc(q.sx, q.sy, Math.max(3, 3.2 / c.metresPerPixel), 0, Math.PI * 2);
+            context.fill();
+            context.stroke();
           }
         }
         const p = toScreen(crossing.x, crossing.z);

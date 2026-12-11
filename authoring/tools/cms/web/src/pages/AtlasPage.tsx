@@ -527,9 +527,9 @@ export function AtlasPage({ initialRef }: { initialRef?: string }) {
                     {Object.entries(census.kitCounts)
                       .map(([name, count]) => `${count} ${name}`)
                       .join(', ')}
-                    ; on each, its deck stretches and Primary piers (black).
+                    ; on each, its deck stretches, Primary piers (black) and Primary towers (ringed discs beside it).
                     <ul class="legend">
-                      {['Primary', 'Rope', 'Timber'].map(name => (
+                      {['Primary', 'Rope', 'Timber', 'Truss'].map(name => (
                         <li key={name}>
                           <i style={{ background: KIT_COLOURS[name] }} /> {name}
                         </li>

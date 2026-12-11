@@ -3,7 +3,7 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// <summary>What carries a canyon bridge from rim to rim (#11251).</summary>
 internal enum CanyonBridgeKind : byte
 {
-    /// <summary>A timber cantilever: stacked beams reaching out from each rim, a level span laid between their tips.</summary>
+    /// <summary>A timber strut bridge: a level deck with lattice rails, carried out from each rim on raking struts footed in the walls.</summary>
     Timber = 0,
 
     /// <summary>A rope-and-plank suspension footbridge between posts on the rims.</summary>
@@ -22,12 +22,21 @@ internal enum CanyonPieceKind : byte
     /// <summary>A sagging rope-and-plank span between two supports.</summary>
     Rope = 1,
 
-    /// <summary>A timber span: a cantilever from rim to rim, or log stringers laid across a fallen bay.</summary>
+    /// <summary>A timber span: a strut bridge from rim to rim, or log stringers laid across a short fallen bay.</summary>
     Timber = 2,
 
     /// <summary>Recent planks on joists over a hole in a standing Primary deck.</summary>
     Planks = 3,
+
+    /// <summary>A timber truss slung across a long fallen bay of a towered Primary bridge, from stub to stub.</summary>
+    Truss = 4,
 }
+
+/// <summary>
+/// A Primary tower standing clear of a bridge's deck beside one of its piers (#11251): <see cref="Along"/> the span, on the
+/// <see cref="Side"/> (-1 left, +1 right of the deck), rising <see cref="Rise"/> metres above the deck to a flared crown.
+/// </summary>
+internal readonly record struct CanyonTower(double Along, int Side, double Rise);
 
 /// <summary>
 /// One stretch of deck from <see cref="From"/> to <see cref="To"/> metres along the span. A Primary stretch broken off at an end
@@ -40,7 +49,7 @@ internal readonly record struct CanyonPiece(CanyonPieceKind Kind, double From, d
 
 /// <summary>
 /// The kit and patchwork of one canyon bridge (#11251): what carries it, its deck stretches end to end over [0, span], and for a
-/// Primary bridge where its piers stand and which of its bays fell.
+/// Primary bridge where its piers stand, which of its bays fell and which towers stand beside it.
 /// </summary>
 internal sealed record CanyonBridgePlan(
     CanyonBridgeKind Kind,
@@ -48,6 +57,7 @@ internal sealed record CanyonBridgePlan(
     CanyonPiece[] Pieces,
     double[] Piers,
     bool[] FallenBays,
+    CanyonTower[] Towers,
     ulong Hash)
 {
     internal int Bays => FallenBays.Length;
@@ -64,14 +74,14 @@ internal sealed record CanyonBridgePlan(
 ///
 /// Tiers by span:
 /// <list type="bullet">
-/// <item>up to <see cref="TimberMaximumSpanMetres"/>: a timber cantilever or a rope bridge;</item>
+/// <item>up to <see cref="TimberMaximumSpanMetres"/>: a timber strut bridge or a rope bridge;</item>
 /// <item>up to <see cref="PrimaryAssistedOverMetres"/>: a rope bridge, one in four from <see cref="PrimaryShortestSpanMetres"/> the remains of a Primary one;</item>
 /// <item>longer: always on Primary piers.</item>
 /// </list>
 /// </summary>
 internal static class CanyonBridgePlans
 {
-    /// <summary>The longest a timber cantilever reaches from rim to rim (m): two stacked-beam arms and the span between their tips.</summary>
+    /// <summary>The longest a timber strut bridge reaches from rim to rim (m): two strutted arms and the span between their tips.</summary>
     internal const double TimberMaximumSpanMetres = 50.0;
 
     /// <summary>
@@ -88,7 +98,7 @@ internal static class CanyonBridgePlans
     private const ulong PrimaryShareOfRopeSpans = 1;
     private const ulong PrimaryShareScale = 4;
 
-    /// <summary>Of the spans a timber cantilever could cross, the share that is one: this many in <see cref="TimberShareScale"/>.</summary>
+    /// <summary>Of the spans a timber strut bridge could cross, the share that is one: this many in <see cref="TimberShareScale"/>.</summary>
     private const ulong TimberShareOfShortSpans = 3;
     private const ulong TimberShareScale = 5;
 
@@ -99,8 +109,18 @@ internal static class CanyonBridgePlans
     /// <summary>A fallen bay leaves a stub on each pier (or rim abutment) between these shares of the bay.</summary>
     internal const double StubLeastShare = 0.10, StubMostShare = 0.30;
 
-    /// <summary>A fallen bay's gap up to this long (m) is crossed by logs laid from stub to stub; longer, by a rope span.</summary>
+    /// <summary>A fallen bay's gap up to this long (m) is crossed by logs laid from stub to stub; longer, by a rope span or a truss.</summary>
     internal const double TimberPatchMaximumMetres = 14.0;
+
+    /// <summary>
+    /// One Primary bridge in this many is towered: one or two Primary towers stand clear beside its piers, rising above the deck,
+    /// and its long gaps are crossed by timber trusses rather than rope (Patch's pick, 2026-12-11: mostly the cliff-side branching
+    /// piers, now and then the offset towers and truss spans).
+    /// </summary>
+    internal const ulong PrimaryTowersOneIn = 3;
+
+    /// <summary>A tower rises this far above the deck at least, plus up to <see cref="TowerRiseExtraMetres"/>.</summary>
+    internal const double TowerRiseLeastMetres = 8.0, TowerRiseExtraMetres = 14.0;
 
     /// <summary>One standing bay in this many has a hole in its deck, planked over.</summary>
     private const ulong HoledBayOneIn = 3;
@@ -118,8 +138,8 @@ internal static class CanyonBridgePlans
         CanyonBridgeKind kind = KindFor(span, hash);
         return kind switch
         {
-            CanyonBridgeKind.Timber => new(kind, span, [new(CanyonPieceKind.Timber, 0, span)], [], [], hash),
-            CanyonBridgeKind.Rope => new(kind, span, [new(CanyonPieceKind.Rope, 0, span)], [], [], hash),
+            CanyonBridgeKind.Timber => new(kind, span, [new(CanyonPieceKind.Timber, 0, span)], [], [], [], hash),
+            CanyonBridgeKind.Rope => new(kind, span, [new(CanyonPieceKind.Rope, 0, span)], [], [], [], hash),
             _ => Primary(span, hash),
         };
     }
@@ -139,7 +159,7 @@ internal static class CanyonBridgePlans
     /// <summary>
     /// The patchwork rule: the span splits into equal bays between Primary piers; at least one bay fell and at least one stands,
     /// the rest by the crossing's draw. A fallen bay leaves a broken stub on each side, and its gap is crossed by logs when short
-    /// and by a rope span when long. A standing bay may have a hole planked over.
+    /// and, when long, by a rope span (or on a towered bridge a timber truss). A standing bay may have a hole planked over.
     /// </summary>
     private static CanyonBridgePlan Primary(double span, ulong hash)
     {
@@ -154,6 +174,17 @@ internal static class CanyonBridgePlans
         bool[] fallen = new bool[bays];
         for (int i = 0; i < fallenCount; i++) fallen[order[i]] = true;
 
+        // A towered bridge: one or two towers beside distinct piers, each on its own side and height.
+        CanyonTower[] towers = [];
+        if (Draw(hash, 3) % PrimaryTowersOneIn == 0)
+        {
+            int count = Math.Min(piers.Length, 1 + (int)(Draw(hash, 4) % 2));
+            towers = [.. Enumerable.Range(0, piers.Length).OrderBy(i => Draw(hash, 700 + (ulong)i)).Take(count).Order()
+                .Select(i => new CanyonTower(piers[i], Draw(hash, 800 + (ulong)i) % 2 == 0 ? -1 : 1,
+                    TowerRiseLeastMetres + (TowerRiseExtraMetres * Share(Draw(hash, 900 + (ulong)i), 0, 1))))];
+        }
+
+        CanyonPieceKind longPatch = towers.Length > 0 ? CanyonPieceKind.Truss : CanyonPieceKind.Rope;
         List<CanyonPiece> pieces = [];
         for (int i = 0; i < bays; i++)
         {
@@ -164,7 +195,7 @@ internal static class CanyonBridgePlans
                 double farStub = bay * Share(Draw(hash, 300 + (ulong)i), StubLeastShare, StubMostShare);
                 double gap = bay - nearStub - farStub;
                 pieces.Add(new(CanyonPieceKind.PrimaryDeck, from, from + nearStub, BrokenAtTo: true));
-                pieces.Add(new(gap <= TimberPatchMaximumMetres ? CanyonPieceKind.Timber : CanyonPieceKind.Rope, from + nearStub, to - farStub));
+                pieces.Add(new(gap <= TimberPatchMaximumMetres ? CanyonPieceKind.Timber : longPatch, from + nearStub, to - farStub));
                 pieces.Add(new(CanyonPieceKind.PrimaryDeck, to - farStub, to, BrokenAtFrom: true));
             }
             else if (Draw(hash, 400 + (ulong)i) % HoledBayOneIn == 0)
@@ -182,7 +213,7 @@ internal static class CanyonBridgePlans
             }
         }
 
-        return new CanyonBridgePlan(CanyonBridgeKind.Primary, span, [.. pieces], piers, fallen, hash);
+        return new CanyonBridgePlan(CanyonBridgeKind.Primary, span, [.. pieces], piers, fallen, towers, hash);
     }
 
     /// <summary>A crossing's own hash: its cell and both abutments, so the plan never depends on query order or another crossing.</summary>

@@ -10,7 +10,7 @@ internal enum CrossingStyle : byte
     StoneBridge = 1,
 
     /// <summary>
-    /// A bridge over a canyon from rim to rim (#11247): rope and plank, a timber cantilever, or a Primary bridge patched with recent
+    /// A bridge over a canyon from rim to rim (#11247): rope and plank, a timber strut bridge, or a Primary bridge patched with recent
     /// rope and timber, by its span (<see cref="CanyonBridgePlans"/>, #11251).
     /// </summary>
     CanyonBridge = 2,

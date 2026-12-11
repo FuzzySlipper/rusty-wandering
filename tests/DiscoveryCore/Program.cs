@@ -740,7 +740,10 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
 
 // --- canyon bridge kit and patchwork (#11251): tiers by span, a Primary bridge never whole, a deck walkable end to end ---
 {
-    int primaryShort = 0, ropeLong = 0, timberShort = 0;
+    // The walking line's half-width and the headroom a walker needs over the deck.
+    const float WalkCorridorHalf = 0.6f, HeadRoom = 2.2f;
+
+    int primaryShort = 0, ropeLong = 0, timberShort = 0, towered = 0, untowered = 0;
     for (int i = 0; i < 600; i++)
     {
         long span = 8 + (i % 113);
@@ -752,7 +755,7 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
         Check.That(span <= CanyonBridgePlans.PrimaryAssistedOverMetres || plan.Kind == CanyonBridgeKind.Primary,
             $"a {span} m span must stand on Primary work, found {plan.Kind}");
         Check.That(span <= CanyonBridgePlans.TimberMaximumSpanMetres || plan.Kind != CanyonBridgeKind.Timber,
-            $"a {span} m span is beyond a timber cantilever, found {plan.Kind}");
+            $"a {span} m span is beyond a timber strut bridge, found {plan.Kind}");
         Check.That(span >= CanyonBridgePlans.PrimaryShortestSpanMetres || plan.Kind != CanyonBridgeKind.Primary,
             $"a {span} m span is too short for a Primary bridge's bays");
         if (plan.Kind == CanyonBridgeKind.Primary && span <= CanyonBridgePlans.PrimaryAssistedOverMetres) primaryShort++;
@@ -771,10 +774,21 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
         if (plan.Kind == CanyonBridgeKind.Primary)
         {
             Check.That(plan.FallenBays.Any(f => f) && plan.FallenBays.Any(f => !f), $"{site.Id}: a Primary bridge neither survives whole nor falls entirely");
-            Check.That(plan.Pieces.All(p => p.Kind is not (CanyonPieceKind.Rope or CanyonPieceKind.Timber) || p.Length <= CanyonBridgePlans.PrimaryAssistedOverMetres),
+            Check.That(plan.Pieces.All(p => p.Kind is not (CanyonPieceKind.Rope or CanyonPieceKind.Timber or CanyonPieceKind.Truss) || p.Length <= CanyonBridgePlans.PrimaryAssistedOverMetres),
                 $"{site.Id}: a patch must be no longer than a rope bridge may span alone");
             Check.That(plan.Pieces.All(p => p.Kind != CanyonPieceKind.Timber || p.Length <= CanyonBridgePlans.TimberPatchMaximumMetres),
                 $"{site.Id}: laid logs cross only a short gap");
+            // A towered bridge slings trusses over its long gaps; an untowered one hangs rope; towers stand beside distinct piers.
+            bool hasTowers = plan.Towers.Length > 0;
+            if (hasTowers) towered++; else untowered++;
+            Check.That(plan.Pieces.All(p => p.Kind != (hasTowers ? CanyonPieceKind.Rope : CanyonPieceKind.Truss)),
+                $"{site.Id}: a towered bridge's long patches are trusses, an untowered one's rope");
+            Check.That(plan.Towers.All(t => plan.Piers.Contains(t.Along) && t.Side is -1 or 1) && plan.Towers.Select(t => t.Along).Distinct().Count() == plan.Towers.Length,
+                $"{site.Id}: each tower stands beside its own pier");
+        }
+        else
+        {
+            Check.That(plan.Towers.Length == 0, $"{site.Id}: only a Primary bridge has Primary towers");
         }
 
         // Walk the deck's centre line: at every step a collidable top lies under the feet, never more than one plank missing, and
@@ -797,7 +811,31 @@ Check.That(stoneBridges == nearTownBridges && timberBridges == wildernessBridges
         Check.That(worstGap <= 0.75f, $"{site.Id} ({plan.Kind}, {span} m) must be walkable end to end: a {worstGap:F2} m hole in the deck");
         Check.That(worstStep <= 0.4f, $"{site.Id} ({plan.Kind}, {span} m) must have no step over a kerb: {worstStep:F2} m");
         Check.That(lowest >= -(span * CanyonBridgeKit.RopeSagShare) - 0.5f, $"{site.Id} ({plan.Kind}, {span} m) sags {lowest:F2} m, more than a rope span");
+
+        // Nothing solid stands in the walking line over the span or its ramps: no tower, crossbar, brace or fragment overhead.
+        float reachNear = half + (float)built.NearRampRun, reachFar = half + (float)built.FarRampRun;
+        foreach (CrossingBox box in built.Boxes)
+        {
+            if (!box.Collidable || MathF.Abs(box.Centre.X) - box.Half.X > WalkCorridorHalf) continue;
+            float sin = MathF.Abs(MathF.Sin(box.Pitch)), cos = MathF.Abs(MathF.Cos(box.Pitch));
+            float topY = box.Centre.Y + (box.Half.Y * cos) + (box.Half.Z * sin);
+            float bottomY = box.Centre.Y - (box.Half.Y * cos) - (box.Half.Z * sin);
+            float zFrom = box.Centre.Z - (box.Half.Z * cos) - (box.Half.Y * sin), zTo = box.Centre.Z + (box.Half.Z * cos) + (box.Half.Y * sin);
+            if (zTo < -reachNear || zFrom > reachFar) continue;
+            Check.That(topY <= 0.5f || bottomY >= HeadRoom, $"{site.Id} ({plan.Kind}): a solid box in the walking line at z {box.Centre.Z:F1}, y {bottomY:F2}..{topY:F2}");
+        }
+
+        // A Primary bridge stands in a Primary site: fragments on the rims beyond both ramps' toes, clear of the walking line.
+        if (plan.Kind == CanyonBridgeKind.Primary)
+        {
+            CrossingBox[] site0 = [.. built.Boxes.Where(b => b.Centre.Z < -reachNear || b.Centre.Z > reachFar)];
+            Check.That(site0.Any(b => b.Centre.Z < 0) && site0.Any(b => b.Centre.Z > 0), $"{site.Id}: a Primary bridge has fragments on both rims");
+            Check.That(site0.All(b => MathF.Abs(b.Centre.X) - b.Half.X >= CanyonBridgeKit.SiteLineClear - 0.5f),
+                $"{site.Id}: the rims' fragments keep clear of the walking line");
+        }
     }
+
+    Check.That(towered > 0 && untowered > 0, $"Primary bridges must come both towered and not ({towered} towered, {untowered} not)");
 
     Check.That(primaryShort > 0 && ropeLong > 0 && timberShort > 0,
         $"overlapping tiers must mix kits (Primary under the threshold {primaryShort}, rope over timber's reach {ropeLong}, timber {timberShort})");

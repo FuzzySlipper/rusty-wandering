@@ -137,6 +137,7 @@ internal static class CanyonCensus
         JsonObject kits = [];
         foreach (IGrouping<string, JsonObject> group in rimBridges.GroupBy(c => c["kit"]!["kind"]!.GetValue<string>()).OrderBy(g => g.Key, StringComparer.Ordinal))
             kits[group.Key] = group.Count();
+        kits["PrimaryTowered"] = rimBridges.Count(c => c["kit"]!["towers"]!.AsArray().Count > 0);
         result["kitCounts"] = kits;
         double[] spans = [.. rimBridges.Select(c => c["span"]!.GetValue<double>()).Order()];
         log($"  canyon bridges: {rimBridges.Length} ({string.Join(", ", kits.Select(kv => $"{kv.Key} {kv.Value}"))}); spans "
@@ -146,7 +147,7 @@ internal static class CanyonCensus
         for (int b = 0; b + 1 < bounds.Length; b++)
             log(FormattableString.Invariant($"    span over {bounds[b]:F0} m to {bounds[b + 1]:F0} m: {spans.Count(s => s > bounds[b] && s <= bounds[b + 1])}"));
         foreach (JsonObject bridge in rimBridges)
-            log(FormattableString.Invariant($"    {bridge["id"]} at ({bridge["x"]}, {bridge["z"]}) deck {bridge["deckY"]} span {bridge["span"]} m over {bridge["canyonDepth"]} m: {bridge["kit"]!["kind"]}, ")
+            log(FormattableString.Invariant($"    {bridge["id"]} at ({bridge["x"]}, {bridge["z"]}) deck {bridge["deckY"]} span {bridge["span"]} m over {bridge["canyonDepth"]} m: {bridge["kit"]!["kind"]}{(bridge["kit"]!["towers"]!.AsArray().Count > 0 ? " towered" : "")}, ")
                 + string.Join(" ", bridge["kit"]!["pieces"]!.AsArray().Select(p => FormattableString.Invariant($"{p!["kind"]} {p["from"]}-{p["to"]}"))));
         foreach (JsonObject crossing in crossings.Where(c => c["case"]!.GetValue<string>() is not ("rim" or "apron")))
             log(FormattableString.Invariant($"    {crossing["id"]} at ({crossing["x"]}, {crossing["z"]}) {crossing["style"]} span {crossing["span"]} m: mid {crossing["mid"]}, banks {crossing["near"]}/{crossing["far"]}, canyon {crossing["canyonDepth"]} m deep, rim to rim {crossing["rimSpan"]} m"));
@@ -172,13 +173,17 @@ internal static class CanyonCensus
         return (mid > banks ? mid : banks) == Standing.Rim ? "rim" : "apron";
     }
 
-    /// <summary>A canyon bridge's kit (#11251): its kind and, for a Primary bridge, its bays, which fell, and its deck stretches.</summary>
+    /// <summary>A canyon bridge's kit (#11251): its kind and, for a Primary bridge, its bays, which fell, its towers and its deck stretches.</summary>
     private static JsonObject Kit(CanyonBridgePlan plan) => new()
     {
         ["kind"] = plan.Kind.ToString(),
         ["bays"] = plan.Bays,
         ["fallen"] = plan.FallenBays.Count(f => f),
         ["piers"] = new JsonArray([.. plan.Piers.Select(p => (JsonNode)Math.Round(p, 1))]),
+        ["towers"] = new JsonArray([.. plan.Towers.Select(t => (JsonNode)new JsonObject
+        {
+            ["along"] = Math.Round(t.Along, 1), ["side"] = t.Side, ["rise"] = Math.Round(t.Rise, 1),
+        })]),
         ["pieces"] = new JsonArray([.. plan.Pieces.Select(p => (JsonNode)new JsonObject
         {
             ["kind"] = p.Kind.ToString(), ["from"] = Math.Round(p.From, 1), ["to"] = Math.Round(p.To, 1),

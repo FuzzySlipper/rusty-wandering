@@ -139,7 +139,8 @@ internal static class CrossingLayout
         (double nearRun, double nearTargetY) = SolveApproach(fromX, fromZ, -ux, -uz, deckTopY, groundTop);
         (double farRun, double farTargetY) = SolveApproach(toX, toZ, ux, uz, deckTopY, groundTop);
         double midX = (fromX + toX) * 0.5, midZ = (fromZ + toZ) * 0.5;
-        CanyonGroundBelow below = z => (float)(groundTop(midX + (ux * z), midZ + (uz * z)) - deckTopY);
+        // Local +z runs along the span (ux, uz); local +x is the yaw's turn of world +x, (uz, -ux).
+        CanyonGroundBelow below = (x, z) => (float)(groundTop(midX + (ux * z) + (uz * x), midZ + (uz * z) - (ux * x)) - deckTopY);
         return BuildWithRamps(site, nearRun, nearTargetY, farRun, farTargetY, below);
     }
 
