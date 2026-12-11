@@ -5,7 +5,8 @@ import { useFlick } from '../host/kit';
 import { Empty, FactList, PageHeading } from '../host/ui';
 import type { BlockEditing, TownBlockSceneHandle } from '../viewer/TownBlockScene';
 import { BLOCK_LAYERS, moved } from '../viewer/townBlockAdapter';
-import { BlockDrafts, BlockEditPanel, drafted, painted, type BlockDraft } from './TownBlockEdit';
+import { BlockEditPanel, painted } from './TownBlockEdit';
+import { BlockDrafts, drafted, type BlockDraft } from '../townBlockDrafts';
 import {
   EDGE_COLOURS,
   MARKER_COLOURS,
@@ -159,10 +160,11 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
               brush={brush}
               setBrush={setBrush}
               allowMain={allowMain}
-              onSaved={async () => {
-                await load();
-                const saved = (await apiRequest<TownBlocksDocument>('/api/towns/blocks')).blocks.find(candidate => candidate.key === block.key);
-                if (saved) drafts.saved(saved);
+              onSaved={async submitted => {
+                const listed = await apiRequest<TownBlocksDocument>('/api/towns/blocks');
+                setDoc(listed);
+                const saved = listed.blocks.find(candidate => candidate.key === block.key);
+                if (saved) drafts.saved(saved, submitted);
                 changed();
               }}
             />

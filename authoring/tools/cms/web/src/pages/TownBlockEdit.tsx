@@ -1,39 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ApiError, apiRequest } from '@asset-studio/plugin-kit';
-import { UndoStack } from '@asset-studio/viewer-block';
+import type { UndoStack } from '@asset-studio/viewer-block';
 import { BLOCK_METRES, MARKER_KINDS, TILE_LETTERS, TILE_NAMES, type BlockEdge, type BlockSide, type TownBlock, type TownBlocksDocument } from '../townBlocks';
 import { SNAP_METRES, YAW_STEP, authored, elementOf, generatedBy, moved, placementOf } from '../viewer/townBlockAdapter';
-
-/** A block as its file holds it: what the editor drafts and saves. */
-export type BlockDraft = ReturnType<typeof authored>;
+import type { BlockDraft } from '../townBlockDrafts';
 
 const SIDES: BlockSide[] = ['north', 'east', 'south', 'west'];
 const EDGES: BlockEdge[] = ['street', 'open', 'water', 'rim'];
-
-/** Each edited block's undo stack, kept while the page is open so flicking away and back keeps a draft. */
-export class BlockDrafts {
-  private readonly stacks = new Map<string, UndoStack<BlockDraft>>();
-
-  for(block: TownBlock): UndoStack<BlockDraft> {
-    let stack = this.stacks.get(block.key);
-    if (!stack) this.stacks.set(block.key, (stack = new UndoStack<BlockDraft>(authored(block))));
-    return stack;
-  }
-
-  dirty(key: string): boolean {
-    return Boolean(this.stacks.get(key)?.dirty);
-  }
-
-  /** After a save, the block as the file now holds it is the new baseline, with no history. */
-  saved(block: TownBlock): void {
-    this.stacks.get(block.key)?.reset(authored(block));
-  }
-}
-
-/** The block being edited: the draft over its listing, so its file, missing pieces and error stay as listed. */
-export function drafted(block: TownBlock, stack: UndoStack<BlockDraft> | null): TownBlock {
-  return stack ? { ...block, ...structuredClone(stack.current) } : block;
-}
 
 const snap = (value: number, step: number) => Math.round(value / step) * step;
 
@@ -48,7 +21,8 @@ interface EditProps {
   brush: string;
   setBrush: (letter: string) => void;
   allowMain: boolean;
-  onSaved: () => Promise<void>;
+  /** Called with the draft the save sent, once it is written. */
+  onSaved: (submitted: BlockDraft) => Promise<void>;
 }
 
 /**
@@ -129,7 +103,7 @@ export function BlockEditPanel({ block, doc, stack, changed, selected, select, b
     select(`marker:${next.markers.length - 1}`);
   };
 
-  const request = (path: string) => apiRequest<{ problems?: string[] }>(path, { method: 'POST', body: { block: draft, allowMain } });
+  const request = (path: string, block: BlockDraft = draft) => apiRequest<{ problems?: string[] }>(path, { method: 'POST', body: { block, allowMain } });
   const check = async () => {
     setBusy(true);
     setStatus('Checking…');
@@ -147,9 +121,11 @@ export function BlockEditPanel({ block, doc, stack, changed, selected, select, b
     setBusy(true);
     setStatus('Checking and saving…');
     try {
-      await request(`/api/towns/blocks/${encodeURIComponent(block.key)}`);
+      // The editor stays open while the save runs: what was sent is kept apart from any edit made meanwhile.
+      const submitted = structuredClone(stack.current);
+      await request(`/api/towns/blocks/${encodeURIComponent(block.key)}`, submitted);
       setProblems([]);
-      await onSaved();
+      await onSaved(submitted);
       setStatus(`Saved ${block.file}.`);
     } catch (err) {
       if (err instanceof ApiError && err.issues.length) setProblems(err.issues.map(issue => issue.message));
