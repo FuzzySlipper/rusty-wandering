@@ -14,16 +14,29 @@ interface RouteHost {
 
 let host: RouteHost | null = null;
 let view = '';
+/** The view the page was opened on, if this plugin is the first of the project's to mount in it; else null. */
+let landing: string | null = null;
+/** Marks the page once any of the project's plugins has mounted (each plugin is its own module, so a global). */
+const PAGE_MARK = '__wanderingCmsMounted';
 const listeners = new Set<(view: string) => void>();
 
 /** Attach to Studio; `siblings` are the project's plugins whose links open in place rather than reload the page. */
 export function attachRouteHost(ctx: StudioPluginContext, siblings: readonly string[]): () => void {
   host = { pluginId: ctx.pluginId, siblings: new Set([ctx.pluginId, ...siblings]), navigate: ctx.navigate, openPlugin: ctx.openPlugin };
   view = ctx.route;
+  const page = window as unknown as Record<string, unknown>;
+  landing = page[PAGE_MARK] ? null : ctx.route;
+  page[PAGE_MARK] = true;
   return ctx.onRouteChange(next => showView(next, true));
 }
 
 export const currentView = (): string => view;
+
+/**
+ * Whether the page was opened on `path` (a link), rather than reached by switching tabs. Studio's sidebar keeps the
+ * previous tab's view when it switches plugins, so a view another plugin owns is only followed when it came by a link.
+ */
+export const openedOn = (path: string): boolean => landing === path;
 
 export function onViewChange(listener: (view: string) => void): () => void {
   listeners.add(listener);

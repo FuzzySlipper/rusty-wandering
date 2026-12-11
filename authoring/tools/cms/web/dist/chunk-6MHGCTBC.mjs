@@ -1,1 +1,0 @@
-import{h as r,i as n}from"./chunk-UWL6WRPG.mjs";function S(a,t){let s=`wandering-cms:${a}`,[u,o]=r(()=>{let e=sessionStorage.getItem(s);return e===null?t:JSON.parse(e)});return n(()=>{let e=sessionStorage.getItem(s);o(e===null?t:JSON.parse(e))},[s]),[u,e=>{sessionStorage.setItem(s,JSON.stringify(e)),o(e)}]}export{S as a};
