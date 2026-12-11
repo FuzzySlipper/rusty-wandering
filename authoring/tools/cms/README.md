@@ -10,8 +10,12 @@ catalog, provenance and reviews; this folder holds the project's own pages, as S
   plugin bundles under `/plugin/` and the file mounts `library.py` names (`/media/content/`, `/media/authoring/`,
   `/media/golden/`), listed at `/api/mounts`. It serves nothing else: no page of its own.
 - `golden.py` serves the golden-seed export: its layers, its region tiles (gzip pages, sent as they are) and cave views,
-  which it asks of the exporter (`authoring/tools/golden-seed`, `cave poi:CX:CZ`), one at a time. `towns.py` serves the
-  town blocks and kit, `traversal.py` the traversal spots.
+  which it asks of the exporter (`authoring/tools/golden-seed`, `cave poi:CX:CZ`), one at a time. `traversal.py` serves
+  the traversal spots.
+- `towns.py` serves the town blocks and kit, and saves an edited block (`POST /api/towns/blocks/KEY`) only once
+  `authoring/tools/towns/BlockCheck` passes it (`POST /api/towns/blocks/KEY/check` runs the check alone); it builds the
+  check first when the validator has changed. Pieces `garden_pieces.py` lays stay as the file has them. A save goes to the
+  checkout the service reads: a worktree's, or on the shared main checkout only when the editor unlocks it (`allowMain`).
 - `worldsketch.py` runs WorldSketch (`authoring/tools/WorldSketch`, by `dotnet run`, one sketch at a time) into
   `authoring/assets/worldsketch-out/` and lists its runs; it reads the designs as the tool does (comments and trailing
   commas allowed) and saves an edited one only as a working design under `authoring/assets/worldsketch/designs/`.
@@ -22,7 +26,14 @@ catalog, provenance and reviews; this folder holds the project's own pages, as S
 To test against scratch data, pass `--repo` and `--golden`, and `--exporter` for a scratch build of the exporter. A
 worktree opened in Studio with `&wt=` gets `--golden` and `--exporter` from Studio's worktree settings.
 
-The plugins are Preact and TypeScript under `web/src/`, bundled by esbuild into `web/dist/` (tracked), one entry each:
+Studio watches the export's staleness itself (`freshness` in `asset-studio.json`: the manifest's commit against the
+generator paths, the config keys, the exporter build); the World tabs show its banner when it measured the export the
+service serves, and the service's own drift otherwise (a worktree reading main's export, which Studio does not follow).
+
+The plugins are Preact and TypeScript under `web/src/`, bundled by esbuild into `web/dist/` (tracked), one entry each.
+They build on Asset Studio's shared packages (`@asset-studio/plugin-kit`, `viewer-block`, `viewer-atlas`,
+`viewer-relief`), compiled from an asset-studio checkout's sources (`ASSET_STUDIO_ROOT`, else `~/dev/asset-studio`;
+`web/scripts/build.mjs` says how), so a build needs that checkout:
 
 ```bash
 pnpm --dir authoring/tools/cms/web install
@@ -33,9 +44,9 @@ python3 -m unittest discover -s authoring/tools/cms
 ```
 
 - `web/src/host/` is the Studio side, shared by every plugin: `mount.ts` mounts a tree into Studio's container with the
-  stylesheet (`web/style.css`, scoped under `.wandering-cms`); `api.ts` puts the plugin's API base on requests and on the
-  file URLs answers carry; `route.ts` keeps the page in Studio's `view=` and opens a sibling plugin's link in its own tab;
-  `reviews.ts` and `ReviewPanel.tsx` keep notes as Studio reviews.
+  stylesheet (`web/style.css`, scoped under `.wandering-cms`) and attaches plugin-kit's API base and route host;
+  `kit.ts` gives the pages plugin-kit's view, session store and flick keys as Preact hooks. Notes are plugin-kit's
+  `<as-review-bar>`, kept as Studio reviews.
 - `web/src/world/`, `globe/`, `towns/` and `inspector/` are the entries (`plugin.tsx`, exporting `mount` or
   `mountInspector`), each with its pages. `web/src/router.ts` parses a view and says which plugin owns it
   (`pluginOf`); a plugin given a view it does not own hands it to the owner (`web/src/views.tsx`), so old hash links
@@ -44,7 +55,10 @@ python3 -m unittest discover -s authoring/tools/cms
   plugin.
 
 A page is a component under `web/src/pages/` with a route in `web/src/router.ts`, an owner in `pluginOf`, and a case in
-its plugin's `plugin.tsx`. The atlas draws the export on a 2D canvas (`web/src/atlas/`), loading the region tiles about the view once it is close
+its plugin's `plugin.tsx`. The town blocks' 3D view is viewer-block's host and placement editor
+(`web/src/viewer/TownBlockScene.ts`); `web/src/viewer/townBlockAdapter.ts` says what a block means to it (placements,
+overlays, the validator's snap as edit constraints), and `web/src/pages/TownBlockEdit.tsx` is the editor's panel. The atlas
+draws the export on viewer-atlas's canvas (`web/src/atlas/`: the rasters as its layers, the rest as one overlay), loading the region tiles about the view once it is close
 enough to show places; the cave pages are `web/src/pages/CavesPage.tsx`, their 3D view `web/src/viewer/CaveScene.ts` (three.js, pinned to an exact version, loads as its own chunk). The relief page (`web/src/pages/ReliefPage.tsx`) reads the export's rasters straight from
 `/media/golden/` and drapes them (`web/src/relief/drapes.ts`) over a grid its scene (`web/src/viewer/ReliefScene.ts`)
 displaces in the shader, so switching the ground swaps one float texture; it needs no server route of its own. A rule's
