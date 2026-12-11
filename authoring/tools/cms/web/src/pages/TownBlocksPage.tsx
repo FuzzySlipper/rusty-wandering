@@ -82,7 +82,7 @@ export function TownBlocksPage({ blockKey }: { blockKey?: string }) {
             interior fills, kit pieces and markers. Each file is <code>content/game/towns/blocks/&lt;key&gt;.json</code>; the format is in{' '}
             <code>authoring/tools/towns/README.md</code>, and <code>tests/Towns</code> holds every block to its rules. Interior blocks (#11406),
             <code>content/game/towns/interiors/&lt;key&gt;.json</code>, fill a stall's or the inn's room for its trade; a block shows its rooms
-            filled by the first interior that fits, and each interior shows standing in every building it fits. ← and → (or j and k) flick
+            filled by the first interior that fits, and each interior shows standing in every building it fits. The arrow keys (or j and k) flick
             between blocks and interiors.
           </>
         }

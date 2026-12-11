@@ -48,39 +48,25 @@ export function GoldenNotes({ id, heading }: { id: string; heading: string }) {
 }
 
 /**
- * Which export the world pages show and whether it is stale: commits since it was made, those touching the generator,
- * uncommitted generator changes, a changed golden-seed.json, and what is uncommitted under content and authoring.
- *
- * Studio's freshness banner says how stale it is when Studio measured this same export (the fingerprints match). A worktree
- * without an export of its own reads main's, which Studio does not follow (it looks for the worktree's own), so there the
- * service's drift says it instead.
+ * Which export the world pages show and whether it is stale. Studio's freshness check reads the export the service reads
+ * (`{serviceArg:golden}` in asset-studio.json), so in a worktree without an export of its own it measures main's. Without
+ * Studio (the service run by hand) the service's own drift says it instead.
  */
 export function GoldenStatus() {
   const { overview, git, freshness } = useGolden();
   if (!overview) return null;
   const world = overview.manifest?.world;
-  if (world && freshness?.manifestFound && freshness.fingerprint === world.fingerprint) {
-    return (
-      <section class="golden-status">
-        <span>
-          Golden seed {world.seed} · {(world.size / 1000).toFixed(0)} km · v{world.generatorVersion} · exported{' '}
-          {overview.manifest?.exportedAt?.slice(0, 16).replace('T', ' ')}
-          {overview.exporterBuilt === false ? ' · cave views need the exporter built' : ''}
-        </span>
-        <as-drift-banner data={freshness} />
-        <ModifiedFiles git={git} />
-      </section>
-    );
-  }
   const drift = overview.drift;
-  const stale = Boolean(drift?.generatorCommitsSince || drift?.dirtyNow || overview.configChanged);
+  const banner = Boolean(world && freshness?.manifestFound);
+  const stale = banner ? false : Boolean(drift?.generatorCommitsSince || drift?.dirtyNow || overview.configChanged);
   return (
     <section class={`golden-status${stale ? ' stale' : ''}`}>
       {world ? (
         <span>
           Golden seed {world.seed} · {(world.size / 1000).toFixed(0)} km · v{world.generatorVersion} · fingerprint <code>{world.fingerprint}</code> · exported{' '}
           {overview.manifest?.exportedAt?.slice(0, 16).replace('T', ' ')}
-          {drift ? (
+          {overview.ownExport === false ? " · main's export (this worktree has none)" : ''}
+          {!banner && drift ? (
             <>
               {' '}
               · <strong>{drift.generatorCommitsSince ?? '?'}</strong> generator commits since ({drift.commitsSince ?? '?'} in all)
@@ -95,7 +81,8 @@ export function GoldenStatus() {
           No golden-seed export yet: run <code>{overview.command}</code>.
         </span>
       )}
-      {overview.configChanged ? (
+      {banner ? <as-drift-banner data={freshness} /> : null}
+      {!banner && overview.configChanged ? (
         <span class="warning">
           golden-seed.json has changed since this export: run <code>{overview.command}</code>.
         </span>

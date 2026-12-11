@@ -56,6 +56,8 @@ export interface GoldenOverview {
   config: Record<string, unknown> | null;
   manifest?: GoldenManifest;
   configChanged?: boolean;
+  /** False where a worktree without an export of its own reads main's. */
+  ownExport?: boolean;
   mediaBase?: string;
   exporterBuilt?: boolean;
   drift?: { head: string | null; commitsSince: number | null; generatorCommitsSince: number | null; dirtyNow: boolean; dirtyAtExport: boolean } | null;

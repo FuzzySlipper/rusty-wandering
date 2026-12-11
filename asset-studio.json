@@ -80,12 +80,33 @@
     {
       "id": "golden-seed",
       "label": "Golden-seed export",
-      "manifestPath": "authoring/assets/golden-seed/manifest.json",
+      "manifestPath": "{serviceArg:golden}/manifest.json",
       "watchPaths": ["src/CraftSurvive.Game", "content/game", "Directory.Build.props"],
-      "exporterPath": "authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll",
+      "exporterPath": "{serviceArg:exporter}",
       "configPath": "authoring/tools/golden-seed/golden-seed.json",
       "configKeys": ["seed", "size", "pixels", "windows"],
       "generatorNote": "The generator has moved since this export: rerun dotnet run --project authoring/tools/golden-seed -c Release."
+    }
+  ],
+  "toolJobs": [
+    {
+      "id": "worldsketch",
+      "label": "WorldSketch",
+      "command": ["dotnet", "run", "--project", "authoring/tools/WorldSketch", "-c", "Release", "--"],
+      "lockMode": "reject",
+      "timeoutSeconds": 600,
+      "args": [
+        {"key": "design", "flag": "--design", "kind": "path", "required": true,
+         "roots": ["{worktree}/authoring/tools/WorldSketch/designs", "{worktree}/authoring/assets/worldsketch/designs"]},
+        {"key": "seed", "flag": "--seed", "kind": "int", "min": 0, "max": 2147483647},
+        {"key": "radius", "flag": "--radius", "kind": "int", "min": 1000, "max": 20000},
+        {"key": "width", "flag": "--width", "kind": "int", "min": 256, "max": 1536},
+        {"key": "random", "flag": "--random", "kind": "int", "min": 0, "max": 12},
+        {"key": "noPeninsula", "flag": "--no-peninsula", "kind": "bool"},
+        {"key": "freedom", "flag": "--freedom", "kind": "float", "min": 0, "max": 2},
+        {"key": "detail", "flag": "--detail", "kind": "choice", "choices": ["2048", "4096", "5120"]},
+        {"key": "out", "flag": "--out", "kind": "path", "required": true, "roots": ["{worktree}/authoring/assets/worldsketch-out"]}
+      ]
     }
   ],
   "plugins": [

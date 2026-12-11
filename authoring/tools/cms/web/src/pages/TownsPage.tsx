@@ -90,7 +90,7 @@ export function TownsPage({ slug }: { slug?: string }) {
           <>
             Every town on the golden seed (seed {index.seed}, {Math.round(index.size / 1000)} km, generator {index.generatorVersion}) as the game lays it
             (#11404): its grid of blocks with their levels, its ground tiles, and in 3D its pieces where the game stands them on the walked ground and
-            water. Written by <code>{index.command}</code> into the export's <code>towns/</code>, with the census in <code>towns/census.txt</code>. ← and →
+            water. Written by <code>{index.command}</code> into the export's <code>towns/</code>, with the census in <code>towns/census.txt</code>. The arrow keys
             (or j and k) flick between towns; a block in the plan opens it on the Town blocks page.
           </>
         }

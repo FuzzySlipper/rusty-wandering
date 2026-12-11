@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
-import { apiRequest } from '@asset-studio/plugin-kit';
+import { apiRequest, runStudioToolJob, studioRequest } from '@asset-studio/plugin-kit';
 import { globeUrl } from '../router';
-import { go } from '../host/kit';
+import { followStudioJob, go } from '../host/kit';
 import { Empty, FactList, PageHeading } from '../host/ui';
 import { useSessionState } from '../host/kit';
 
@@ -43,13 +43,30 @@ interface GlobeOverview {
   limits: Record<'seed' | 'radius' | 'width' | 'random', [number, number]>;
   detailWidths: number[];
   defaults: { radius: number; width: number };
-  running: boolean;
+  /** Studio's tool job that runs a sketch (asset-studio.json `toolJobs`). */
+  toolJob: string;
   trackedFolder: string;
   workingFolder: string;
   outputFolder: string;
   designs: GlobeDesign[];
   runs: GlobeRun[];
 }
+
+/** A sketch as the service plans it: the tool job's arguments and the folder the run writes. */
+interface GlobePlan {
+  tool: string;
+  args: Record<string, unknown>;
+  folder: string;
+  command: string;
+}
+
+/** Studio's tool jobs (`/tools`), for a sketch already running when the page opens. */
+interface StudioTools {
+  tools: Array<{ id: string; busy: boolean; activeJobId?: string }>;
+}
+
+/** The log lines shown while a sketch runs. */
+const LOG_LINES = 8;
 
 interface RunSettings {
   design: string;
@@ -103,12 +120,28 @@ export function GlobePage({ folder }: { folder?: string }) {
   const [editorOpen, setEditorOpen] = useSessionState('globe-editor-open', false);
   const [elapsed, setElapsed] = useState(0);
   const [runError, setRunError] = useState<string | null>(null);
+  const [log, setLog] = useState<string[]>([]);
 
   const load = () =>
     apiRequest<GlobeOverview>('/api/worldsketch')
-      .then(setOverview)
-      .catch(err => setError(String(err)));
+      .then(next => {
+        setOverview(next);
+        return next;
+      })
+      .catch(err => {
+        setError(String(err));
+        return null;
+      });
   useEffect(() => void load(), []);
+
+  // A sketch Studio is already running (started here before a reload, or elsewhere): follow it to its end.
+  useEffect(() => {
+    if (!overview?.toolJob || busy) return;
+    studioRequest<StudioTools>('/tools')
+      .then(({ tools }) => tools.find(tool => tool.id === overview.toolJob && tool.busy && tool.activeJobId))
+      .then(active => active?.activeJobId && void follow(active.activeJobId, null))
+      .catch(() => undefined);
+  }, [overview?.toolJob]);
 
   const shown = folder ?? overview?.runs[0]?.folder;
   useEffect(() => {
@@ -136,22 +169,43 @@ export function GlobePage({ folder }: { folder?: string }) {
   const design = overview.designs.find(d => designKey(d) === settings.design) ?? overview.designs[0];
   const update = (change: Partial<RunSettings>) => setSettings({ ...settings, ...change });
 
-  const sketch = async (source: Source, name: string) => {
+  /** Follow a running sketch's job to its end, then show its run (`folder`, else the newest). */
+  async function follow(jobId: string, folder: string | null) {
     setBusy(true);
+    setLog([]);
+    const started = performance.now();
+    try {
+      const end = await followStudioJob(jobId, line => setLog(lines => [...lines.slice(1 - LOG_LINES), line]));
+      if (end.status !== 'done') {
+        setRunError(`The sketch ${end.status === 'canceled' ? 'was canceled' : 'failed'}${end.error ? `: ${end.error}` : '.'}${end.tail.length ? `\n${end.tail.join('\n')}` : ''}`);
+        return;
+      }
+      const next = await load();
+      const ran = folder ?? next?.runs[0]?.folder;
+      if (!ran) return;
+      const result = await apiRequest<GlobeRun>(`/api/worldsketch/runs/${encodeURIComponent(ran)}`);
+      setRun({ ...result, seconds: Math.round((performance.now() - started) / 100) / 10 });
+      go(globeUrl(ran));
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Plan a sketch with the service, which checks it and names its folder, and run it as Studio's tool job. */
+  const sketch = async (source: Source, name: string) => {
     setRunError(null);
     try {
       const body: Record<string, unknown> = { source, name, peninsula: settings.peninsula };
       if (settings.detail) body.detail = Number(settings.detail);
       if ((settings.freedom ?? '').trim()) body.freedom = Number(settings.freedom);
       for (const key of ['seed', 'radius', 'width', 'random'] as const) if (settings[key].trim()) body[key] = Number(settings[key]);
-      const result = await apiRequest<GlobeRun>('/api/worldsketch/runs', { method: 'POST', body });
-      setRun(result);
-      go(globeUrl(result.folder));
-      await load();
+      const plan = await apiRequest<GlobePlan>('/api/worldsketch/plan', { method: 'POST', body });
+      const job = await runStudioToolJob(plan.tool, plan.args, `WorldSketch ${plan.folder}`);
+      await follow(job.id, plan.folder);
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -163,8 +217,8 @@ export function GlobePage({ folder }: { folder?: string }) {
           <>
             WorldSketch draws the whole planet at about 40 km a cell from a world design: relief, a latitude-band climate, rivers and lakes,
             biomes, and Wandering’s own layers (the peninsula placed on the globe, the bad country’s chaos, blackouts and sea crossings).
-            It is for planning: placeholder quality, and the game never reads it. Runs <code>{overview.command}</code> into{' '}
-            <code>{overview.outputFolder}</code>.
+            It is for planning: placeholder quality, and the game never reads it. Studio runs <code>{overview.command}</code> into{' '}
+            <code>{overview.outputFolder}</code> as its <code>{overview.toolJob}</code> job, one sketch at a time.
           </>
         }
       />
@@ -245,6 +299,7 @@ export function GlobePage({ folder }: { folder?: string }) {
           <small class="muted">
             A sketch takes a few seconds, a detailed globe up to a minute more; the first after a change to the tool builds it first.
           </small>
+          {busy && log.length ? <pre class="report globe-log">{log.join('\n')}</pre> : null}
           {runError ? <p class="globe-error">{runError}</p> : null}
           <h3>Earlier sketches</h3>
           {overview.runs.length ? (

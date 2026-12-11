@@ -36,24 +36,16 @@ if (!fs.existsSync(link) || fs.realpathSync(link) !== fs.realpathSync(root)) {
 }
 if (process.argv.includes('--link')) process.exit(0);
 
-// The type check: tsc over this package, which reads the shared packages' sources through the link. They are held to
-// this package's rules too, except that an unused declaration in them is theirs to tidy (TS6133, TS6192, TS6196, TS6198),
-// so those are reported but do not fail the check.
+// The type check: tsc over this package, which reads the shared packages' sources through the link and holds them to
+// this package's rules too. Any diagnostic fails it.
 if (process.argv.includes('--check')) {
   const tsc = path.join(web, 'node_modules', 'typescript', 'bin', 'tsc');
-  let output = '';
   try {
-    output = execFileSync(process.execPath, [tsc, '--noEmit', '--pretty', 'false'], { cwd: web, encoding: 'utf8' });
-  } catch (err) {
-    output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    execFileSync(process.execPath, [tsc, '--noEmit', '--pretty', 'false'], { cwd: web, stdio: 'inherit' });
+  } catch {
+    process.exit(1);
   }
-  const UNUSED = /error TS(6133|6192|6196|6198):/;
-  const lines = output.split('\n').filter(Boolean);
-  const theirs = line => UNUSED.test(line) && (line.includes('asset-studio/packages/') || line.includes('.asset-studio/'));
-  for (const line of lines.filter(theirs)) console.warn(`upstream, not failing: ${line}`);
-  const ours = lines.filter(line => !theirs(line));
-  for (const line of ours) console.error(line);
-  process.exit(ours.some(line => /error TS\d+/.test(line)) ? 1 : 0);
+  process.exit(0);
 }
 
 const alias = { three: path.join(web, 'node_modules', 'three') };

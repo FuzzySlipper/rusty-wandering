@@ -189,5 +189,6 @@ pre.json { max-height: 480px; font-size: .8rem; }
 .globe-runs li { display: grid; font-size: .86rem; }
 .globe-runs a[aria-current] { color: var(--text); font-weight: 600; }
 .globe-error { color: #ffb5ac; white-space: pre-wrap; font-size: .86rem; margin: 0; }
+.globe-log { font-size: .74rem; max-height: 10rem; overflow: auto; margin: 0; white-space: pre-wrap; }
 .globe-controls input:not([type="checkbox"]), .globe-controls select { width: 100%; min-width: 0; }
 }

@@ -16,9 +16,13 @@ catalog, provenance and reviews; this folder holds the project's own pages, as S
   `authoring/tools/towns/BlockCheck` passes it (`POST /api/towns/blocks/KEY/check` runs the check alone); it builds the
   check first when the validator has changed. Pieces `garden_pieces.py` lays stay as the file has them. A save goes to the
   checkout the service reads: a worktree's, or on the shared main checkout only when the editor unlocks it (`allowMain`).
-- `worldsketch.py` runs WorldSketch (`authoring/tools/WorldSketch`, by `dotnet run`, one sketch at a time) into
-  `authoring/assets/worldsketch-out/` and lists its runs; it reads the designs as the tool does (comments and trailing
-  commas allowed) and saves an edited one only as a working design under `authoring/assets/worldsketch/designs/`.
+- `worldsketch.py` plans WorldSketch runs (`authoring/tools/WorldSketch`) and lists them from
+  `authoring/assets/worldsketch-out/`; it reads the designs as the tool does (comments and trailing commas allowed) and
+  saves an edited one only as a working design under `authoring/assets/worldsketch/designs/`. Studio runs the tool, as
+  the `worldsketch` tool job in `asset-studio.json` (one at a time, refusing a second): the Globe page asks the service to
+  plan a run (`POST /api/worldsketch/plan` checks the values and names the folder), starts the job with plugin-kit's
+  `runStudioToolJob` and follows its log (`followStudioJob` in `web/src/host/kit.ts`). The job's `args` and the
+  service's `FLAGS` and limits must agree; `test_cms.py` holds them together.
 - `inspect_asset.py` answers the inspector (`/api/inspect?path=`): the game data that names a file (wildlife kind,
   species, flora species, kit piece, block) and the provenance entries that name it.
 - `cache.py` caches parsed files by mtime and size.
@@ -27,8 +31,9 @@ To test against scratch data, pass `--repo` and `--golden`, and `--exporter` for
 worktree opened in Studio with `&wt=` gets `--golden` and `--exporter` from Studio's worktree settings.
 
 Studio watches the export's staleness itself (`freshness` in `asset-studio.json`: the manifest's commit against the
-generator paths, the config keys, the exporter build); the World tabs show its banner when it measured the export the
-service serves, and the service's own drift otherwise (a worktree reading main's export, which Studio does not follow).
+generator paths, the config keys, the exporter build). Its paths are `{serviceArg:golden}` and `{serviceArg:exporter}`, so
+it measures the export and exporter the service reads, main's in a worktree without its own; the World tabs show its
+banner, and the service's own drift only without Studio (the service run by hand).
 
 The plugins are Preact and TypeScript under `web/src/`, bundled by esbuild into `web/dist/` (tracked), one entry each.
 They build on Asset Studio's shared packages (`@asset-studio/plugin-kit`, `viewer-block`, `viewer-atlas`,

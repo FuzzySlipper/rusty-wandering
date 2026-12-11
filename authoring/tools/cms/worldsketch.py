@@ -4,15 +4,16 @@ The tool (`authoring/tools/WorldSketch`) reads a world design and writes its pic
 folder under `authoring/assets/worldsketch-out/`, which the command line uses too. The tracked designs are the tool's
 `designs/`; the CMS edits nothing in git, so a design edited here is saved as a working design under
 `authoring/assets/worldsketch/designs/` (ignored, backed up by assets-sync.sh).
+
+Studio runs the tool, as the `worldsketch` tool job in asset-studio.json (#11517): one at a time, with its log streamed
+to the Globe page. The service plans a run (checks the asked values against the design and names its folder) and reads
+the runs back; it never runs the tool itself.
 """
 
 import json
 import re
-import subprocess
-import threading
-import time
 
-from router import ApiError, BadRequestError, ConflictError, NotFoundError
+from router import BadRequestError, ConflictError, NotFoundError
 
 TOOL = "authoring/tools/WorldSketch"
 TRACKED_DESIGNS = f"{TOOL}/designs"
@@ -21,8 +22,11 @@ WORKING_DESIGNS = "worldsketch/designs"
 OUTPUT = "worldsketch-out"
 COMMAND = f"dotnet run --project {TOOL} -c Release"
 SOURCES = ("tracked", "working")
-# The first run after a change to the tool builds it (half a minute or so); a sketch itself takes a few seconds.
-RUN_TIMEOUT_S = 300
+# Studio's tool job that runs a planned sketch (asset-studio.json `toolJobs`).
+TOOL_JOB = "worldsketch"
+# The tool's flag for each of the job's arguments (the job's `args` in asset-studio.json name the same).
+FLAGS = {"design": "--design", "seed": "--seed", "radius": "--radius", "width": "--width", "random": "--random",
+         "noPeninsula": "--no-peninsula", "freedom": "--freedom", "detail": "--detail", "out": "--out"}
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 DESIGN_MAX_BYTES = 1 << 20
@@ -71,8 +75,6 @@ def lenient_json(text):
 class WorldSketchStore:
     def __init__(self, library):
         self.library = library
-        # One sketch at a time: each fills the cores for a few seconds.
-        self.run_lock = threading.Lock()
 
     @property
     def output(self):
@@ -169,7 +171,7 @@ class WorldSketchStore:
         return self._run_row(path) | {"stats": stats.read_text(encoding="utf-8") if stats.is_file() else ""}
 
     def overview(self):
-        return {"command": COMMAND, "limits": LIMITS, "detailWidths": DETAIL_WIDTHS, "defaults": DEFAULTS, "running": self.run_lock.locked(),
+        return {"command": COMMAND, "limits": LIMITS, "detailWidths": DETAIL_WIDTHS, "defaults": DEFAULTS, "toolJob": TOOL_JOB,
                 "trackedFolder": TRACKED_DESIGNS, "workingFolder": f"authoring/assets/{WORKING_DESIGNS}",
                 "outputFolder": f"authoring/assets/{OUTPUT}", "designs": self.designs(), "runs": self.runs()}
 
@@ -183,8 +185,8 @@ class WorldSketchStore:
             raise BadRequestError(f"{key} runs from {low} to {high}.")
         return int(number)
 
-    def sketch(self, body):
-        """Runs the tool on a design with the asked changes, into a folder named by them, and answers with the run."""
+    def plan(self, body):
+        """The tool job's arguments for a design with the asked changes, and the folder named by them that the run writes."""
         body = body if isinstance(body, dict) else {}
         design = self.design(body.get("source", "tracked"), body.get("name", ""))
         options = {key: self._option(body, key) for key in LIMITS}
@@ -204,45 +206,30 @@ class WorldSketchStore:
             raise BadRequestError(f"The design does not read: {design.get('error')}")
         # A working design never takes a tracked one's name, so the name alone keeps their runs apart.
         parts = [design["name"], f"seed{seed}"]
-        args = ["--design", str(self.library.repo / design["path"]), "--seed", str(seed)]
+        args = {"design": design["path"], "seed": seed}
         own = {"radius": design.get("radiusKm"), "width": design.get("width")}
-        for key, flag, tag in (("radius", "--radius", "r"), ("width", "--width", "w"), ("random", "--random", "c")):
+        for key, tag in (("radius", "r"), ("width", "w"), ("random", "c")):
             value = options[key]
             if value is None:
                 continue
             # Every value asked for goes to the tool; the folder names those that differ from the design's own.
-            args += [flag, str(value)]
+            args[key] = value
             if key not in own or value != own[key]:
                 parts.append(f"{tag}{value}")
         if not peninsula:
-            args.append("--no-peninsula")
+            args["noPeninsula"] = True
             parts.append("nopeninsula")
         if freedom is not None:
             # How far the world may stray from the design's outlines (the design's own Freedom otherwise).
-            args += ["--freedom", f"{freedom:g}"]
+            args["freedom"] = freedom
             parts.append(f"f{freedom:g}")
         if detail:
-            args += ["--detail", str(detail)]
+            args["detail"] = str(detail)
             parts.append(f"d{detail}")
         folder = "-".join(parts)
-        if not self.run_lock.acquire(blocking=False):
-            raise ConflictError("A sketch is already running; try again when it is done.")
-        try:
-            started = time.monotonic()
-            try:
-                process = subprocess.run(["dotnet", "run", "--project", TOOL, "-c", "Release", "--", *args, "--out", str(self.output / folder)],
-                                         cwd=self.library.repo, capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
-            except subprocess.TimeoutExpired as error:
-                raise ApiError(504, f"The sketch took longer than {RUN_TIMEOUT_S} s.") from error
-            except OSError as error:
-                raise ApiError(503, f"Could not run dotnet: {error}") from error
-        finally:
-            self.run_lock.release()
-        if process.returncode:
-            lines = [line for line in (process.stderr or process.stdout).splitlines() if line.strip()]
-            reason = next((line for line in lines if "Exception:" in line), lines[-1] if lines else "no output")
-            raise ApiError(500, f"The sketch failed: {reason.strip().removeprefix('Unhandled exception. ')}", details={"command": f"{COMMAND} -- {' '.join(args)}"})
-        return self.run(folder) | {"seconds": round(time.monotonic() - started, 1)}
+        args["out"] = f"authoring/assets/{OUTPUT}/{folder}"
+        flags = " ".join(FLAGS[key] if value is True else f"{FLAGS[key]} {value}" for key, value in args.items())
+        return {"tool": TOOL_JOB, "args": args, "folder": folder, "command": f"{COMMAND} -- {flags}"}
 
 
 def register_routes(router, workspace):
@@ -251,4 +238,4 @@ def register_routes(router, workspace):
     router.get("/api/worldsketch/designs/{source}/{name}", lambda req: store.design(req.params["source"], req.params["name"]))
     router.post("/api/worldsketch/designs/working/{name}", lambda req: store.save(req.params["name"], req.json()))
     router.get("/api/worldsketch/runs/{folder}", lambda req: store.run(req.params["folder"]))
-    router.post("/api/worldsketch/runs", lambda req: store.sketch(req.json()))
+    router.post("/api/worldsketch/plan", lambda req: store.plan(req.json()))

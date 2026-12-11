@@ -22,6 +22,7 @@ TOWN_SLUG = re.compile(r"^[a-z0-9-]+$")
 RELIEF_FOLDER = re.compile(r"^\d+$")
 BUILD_COMMAND = "dotnet build authoring/tools/golden-seed -c Release"
 EXPORTER = "authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll"
+OWN_EXPORT = "authoring/assets/golden-seed"
 # A cave is generated on its first view (a couple of seconds); later views read the exporter's cache.
 CAVE_TIMEOUT_S = 180
 SYSTEM_TIMEOUT_S = 300
@@ -78,10 +79,12 @@ class GoldenStore:
     def overview(self):
         manifest = self.manifest()
         config = self.config()
+        # Whether this checkout reads its own export: a worktree without one reads main's (Studio's --golden fallback).
+        own = self.root.resolve() == (self.library.repo / OWN_EXPORT).resolve()
         if not manifest:
-            return {"available": False, "config": config, "command": EXPORT_COMMAND}
+            return {"available": False, "config": config, "command": EXPORT_COMMAND, "ownExport": own}
         exported = manifest.get("config") or {}
-        return {"available": True, "manifest": manifest, "config": config, "command": EXPORT_COMMAND,
+        return {"available": True, "manifest": manifest, "config": config, "command": EXPORT_COMMAND, "ownExport": own,
                 "exporterBuilt": (self.exporter or (self.library.repo / EXPORTER)).is_file(),
                 "configChanged": bool(config) and any(config.get(key) != exported.get(key) for key in ("seed", "size", "pixels", "windows")),
                 "drift": self.drift(manifest), "mediaBase": GOLDEN_MOUNT}

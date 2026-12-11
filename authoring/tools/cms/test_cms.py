@@ -13,9 +13,10 @@ from pathlib import Path
 
 from cache import FileCache
 from golden import GoldenStore
-from library import Library
+from library import REPO, Library
 from server import PLUGINS, Workspace, make_server
 from towns import TownStore
+import worldsketch
 
 
 def write(path: Path, data) -> Path:
@@ -280,8 +281,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((run["pictures"], run["stats"], run["design"]), (["design.png"], "WorldSketch: globe\n", "authoring/tools/WorldSketch/designs/globe.json"))
         self.assertEqual(self.get(run["base"] + "design.png"), (200, b"\x89PNG"))
         self.assertEqual(json.loads(self.get("/api/worldsketch")[1])["runs"][0]["folder"], "globe-seed11")
-        for path, body, code in (("/api/worldsketch/runs", {"source": "tracked", "name": "missing"}, 404),
-                                 ("/api/worldsketch/runs", {"source": "tracked", "name": "globe", "width": 99999}, 400)):
+        for path, body, code in (("/api/worldsketch/plan", {"source": "tracked", "name": "missing"}, 404),
+                                 ("/api/worldsketch/plan", {"source": "tracked", "name": "globe", "width": 99999}, 400)):
             with self.assertRaises(urllib.error.HTTPError) as raised:
                 self.post(path, body)
             self.assertEqual(raised.exception.code, code, body)
@@ -303,40 +304,51 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 400, text)
             raised.exception.close()
         with self.assertRaises(urllib.error.HTTPError) as raised:
-            self.post("/api/worldsketch/runs", {"source": "working", "name": "bare"})
+            self.post("/api/worldsketch/plan", {"source": "working", "name": "bare"})
         self.assertEqual(raised.exception.code, 400)
         raised.exception.close()
         fixed = self.post("/api/worldsketch/designs/working/bare", {"text": '{ "Name": "bare" }'})
         self.assertEqual((fixed["seed"], fixed.get("error")), (1, None))
 
-    def test_globe_sketch_forwards_every_override_and_names_the_folder_by_changes_from_the_design(self):
+    def test_globe_sketch_plans_every_override_and_names_the_folder_by_changes_from_the_design(self):
         root = Path(self.temp.name)
         write(root / "authoring/assets/worldsketch/designs/small.json", '{ "Name": "small", "Seed": 4, "RadiusKm": 5200, "Width": 512 }')
-        calls = []
 
-        def run(argv, **_kwargs):
-            calls.append(argv)
-            out = Path(argv[argv.index("--out") + 1])
-            write(out / "run.json", {"Name": "small", "Seed": 4, "Files": []})
-            return unittest.mock.Mock(returncode=0, stdout="", stderr="")
+        def plan(body):
+            return self.post("/api/worldsketch/plan", {"source": "working", "name": "small"} | body)
 
-        def flags(argv):
-            return {flag: argv[argv.index(flag) + 1] for flag in ("--radius", "--width", "--random") if flag in argv}
-
-        with unittest.mock.patch("worldsketch.subprocess.run", run):
-            # The CMS's usual values, asked for on a design that has others: both reach the tool and name the folder.
-            asked = self.post("/api/worldsketch/runs", {"source": "working", "name": "small", "radius": 6371, "width": 1024})
-            self.assertEqual(flags(calls[-1]), {"--radius": "6371", "--width": "1024"})
-            self.assertEqual(asked["folder"], "small-seed4-r6371-w1024")
-            # The design's own values asked for: sent all the same, the folder the plain run's.
-            own = self.post("/api/worldsketch/runs", {"source": "working", "name": "small", "radius": 5200, "width": 512, "random": 0})
-            self.assertEqual(flags(calls[-1]), {"--radius": "5200", "--width": "512", "--random": "0"})
-            self.assertEqual(own["folder"], "small-seed4-c0")
-            plain = self.post("/api/worldsketch/runs", {"source": "working", "name": "small"})
-            self.assertEqual((flags(calls[-1]), plain["folder"]), ({}, "small-seed4"))
+        # The CMS's usual values, asked for on a design that has others: both reach the tool and name the folder.
+        asked = plan({"radius": 6371, "width": 1024})
+        self.assertEqual(asked, {"tool": "worldsketch", "folder": "small-seed4-r6371-w1024",
+                                 "args": {"design": "authoring/assets/worldsketch/designs/small.json", "seed": 4, "radius": 6371, "width": 1024,
+                                          "out": "authoring/assets/worldsketch-out/small-seed4-r6371-w1024"},
+                                 "command": "dotnet run --project authoring/tools/WorldSketch -c Release -- --design authoring/assets/worldsketch/designs/small.json"
+                                            " --seed 4 --radius 6371 --width 1024 --out authoring/assets/worldsketch-out/small-seed4-r6371-w1024"})
+        # The design's own values asked for: sent all the same, the folder the plain run's.
+        own = plan({"radius": 5200, "width": 512, "random": 0})
+        self.assertEqual(({key: own["args"].get(key) for key in ("radius", "width", "random")}, own["folder"]),
+                         ({"radius": 5200, "width": 512, "random": 0}, "small-seed4-c0"))
+        plain = plan({})
+        self.assertEqual((sorted(plain["args"]), plain["folder"]), (["design", "out", "seed"], "small-seed4"))
+        every = plan({"seed": 9, "peninsula": False, "freedom": 1.5, "detail": 4096})
+        self.assertEqual((every["args"] | {"design": "", "out": ""}, every["folder"]),
+                         ({"design": "", "out": "", "seed": 9, "noPeninsula": True, "freedom": 1.5, "detail": "4096"}, "small-seed9-nopeninsula-f1.5-d4096"))
         self.assertEqual(json.loads(self.get("/api/worldsketch")[1])["designs"][0] | {"modified": 0},
                          {"source": "working", "name": "small", "path": "authoring/assets/worldsketch/designs/small.json", "modified": 0,
                           "title": "small", "seed": 4, "radiusKm": 5200, "width": 512})
+
+    def test_globe_sketch_plan_matches_studios_tool_job(self):
+        """asset-studio.json's worldsketch job takes every argument a plan gives, with the same flags and limits."""
+        config = json.loads((REPO / "asset-studio.json").read_text(encoding="utf-8"))
+        job = next(tool for tool in config["toolJobs"] if tool["id"] == worldsketch.TOOL_JOB)
+        specs = {arg["key"]: arg for arg in job["args"]}
+        self.assertEqual({key: spec["flag"] for key, spec in specs.items()}, worldsketch.FLAGS)
+        for key, (low, high) in worldsketch.LIMITS.items():
+            self.assertEqual((specs[key]["min"], specs[key]["max"]), (low, high), key)
+        self.assertEqual(specs["freedom"]["max"], worldsketch.MAX_FREEDOM)
+        self.assertEqual(specs["detail"]["choices"], [str(width) for width in worldsketch.DETAIL_WIDTHS])
+        self.assertEqual(job["command"], [*worldsketch.COMMAND.split(), "--"])
+        self.assertEqual(job["lockMode"], "reject")
 
     def test_town_blocks_carry_their_kit_and_name_missing_pieces(self):
         game = Path(self.temp.name) / "content/game/towns"
