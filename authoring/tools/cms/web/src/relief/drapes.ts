@@ -1,3 +1,4 @@
+import { computeChangeDrape } from '@asset-studio/viewer-relief';
 import { hexRgb } from '../atlas/layers';
 
 /** The colours the relief view drapes over the ground (#11263): one RGBA texel per raster pixel, north-west first. */
@@ -9,6 +10,7 @@ export interface Drape {
 
 /** A change of this many metres or more takes the full colour; smaller ones fade toward grey (square-root scaled). */
 export const CHANGE_FULL_METRES = 1500;
+/** The colours computeChangeDrape uses, for the legend. */
 export const RAISED_COLOUR = '#eb6e3c';
 export const LOWERED_COLOUR = '#4696f0';
 /** The grey an unchanged pixel takes in a change drape. */
@@ -70,21 +72,12 @@ export function footprintDrape(weight: Uint8Array, biome: Uint8Array, colours: s
   });
 }
 
-/** How much higher `after` stands than `before`: raised warm, lowered blue, unchanged grey. */
+/** How much higher `after` stands than `before`: raised warm, lowered blue, unchanged grey (@asset-studio/viewer-relief, #11517). */
 export function changeDrape(after: Float32Array, before: Float32Array): Drape {
-  const change = new Float32Array(after.length);
-  for (let i = 0; i < after.length; i++) change[i] = after[i] - before[i];
-  return changeDrapeOf(change);
+  return { rgba: computeChangeDrape(after, before, CHANGE_FULL_METRES), pixels: Math.round(Math.sqrt(after.length)) };
 }
 
 /** A change in metres per pixel: raised warm, lowered blue, unchanged grey. */
 export function changeDrapeOf(changes: Float32Array): Drape {
-  const pixels = Math.round(Math.sqrt(changes.length));
-  const raised = hexRgb(RAISED_COLOUR), lowered = hexRgb(LOWERED_COLOUR);
-  return fill(pixels, i => {
-    const change = changes[i];
-    const t = Math.min(1, Math.sqrt(Math.abs(change) / CHANGE_FULL_METRES));
-    const to = change > 0 ? raised : lowered;
-    return [UNCHANGED + (to[0] - UNCHANGED) * t, UNCHANGED + (to[1] - UNCHANGED) * t, UNCHANGED + (to[2] - UNCHANGED) * t];
-  });
+  return changeDrape(changes, new Float32Array(changes.length));
 }

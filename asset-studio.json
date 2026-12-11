@@ -67,6 +67,18 @@
       }
     ]
   },
+  "freshness": [
+    {
+      "id": "golden-seed",
+      "label": "Golden-seed export",
+      "manifestPath": "authoring/assets/golden-seed/manifest.json",
+      "watchPaths": ["src/CraftSurvive.Game", "content/game", "Directory.Build.props"],
+      "exporterPath": "authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll",
+      "configPath": "authoring/tools/golden-seed/golden-seed.json",
+      "configKeys": ["seed", "size", "pixels", "windows"],
+      "generatorNote": "The generator has moved since this export: rerun dotnet run --project authoring/tools/golden-seed -c Release."
+    }
+  ],
   "plugins": [
     {
       "id": "world",

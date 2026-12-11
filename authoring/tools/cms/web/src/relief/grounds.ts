@@ -1,3 +1,4 @@
+import { decodeDeltaInt16Relief } from '@asset-studio/viewer-relief';
 /**
  * The relief view's grounds (#11263). An influences export's rule-off elevation (`RULE.off.elevation.f32`) is not a
  * height: it is how far the continent's broad ground moves with the rule switched off (the variant's broad elevation
@@ -31,16 +32,9 @@ export const RELIEF_OFF_MAP = -32768;
 export function decodeReliefTile(buffer: ArrayBuffer, side: number): Float32Array {
   const deltas = new Int16Array(buffer);
   if (deltas.length !== side * side) throw new Error(`A relief tile has ${deltas.length} samples, not ${side}².`);
-  const heights = new Float32Array(deltas.length);
-  const running = new Int16Array(1);
-  for (let row = 0; row < side; row++) {
-    running[0] = 0;
-    for (let column = 0; column < side; column++) {
-      const at = row * side + column;
-      running[0] += deltas[at];
-      heights[at] = running[0];
-    }
-  }
+  // The shared decoder (@asset-studio/viewer-relief, #11517) marks off-map samples NaN; the scene's shader reads the marker.
+  const heights = decodeDeltaInt16Relief(deltas, side, RELIEF_OFF_MAP);
+  for (let i = 0; i < heights.length; i++) if (Number.isNaN(heights[i])) heights[i] = RELIEF_OFF_MAP;
   return heights;
 }
 

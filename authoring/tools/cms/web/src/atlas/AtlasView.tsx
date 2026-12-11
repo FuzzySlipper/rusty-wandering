@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
+import { mountAtlasCanvas, type AtlasCamera, type AtlasCanvasHandle } from '@asset-studio/viewer-atlas';
 import { GRID_ORIGIN, SQUARES, SQUARE_METRES } from './gridRef';
 import type {
   CanyonCensus,
@@ -187,10 +188,9 @@ export function AtlasView({
   onHover: (point: { x: number; z: number } | null) => void;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const atlas = useRef<AtlasCanvasHandle | null>(null);
+  // The camera the canvas draws with, which leads the page's during a drag or a wheel zoom, and the canvas's size.
   const cameraRef = useRef(camera);
-  cameraRef.current = camera;
-  const drag = useRef<{ x: number; y: number; camera: Camera; moved: boolean } | null>(null);
   const size = useRef({ width: 800, height: 600 });
 
   const toScreen = (x: number, z: number, c = cameraRef.current) => ({
@@ -202,47 +202,12 @@ export function AtlasView({
     z: (sy - size.current.height / 2) * c.metresPerPixel + c.z,
   });
 
-  function draw() {
-    const element = canvas.current;
-    if (!element) return;
-    const context = element.getContext('2d')!;
+  /** The atlas's vectors over the rasters the canvas draws (#11517): rivers, places, caves, towns, the grid, the selection. */
+  function draw(context: CanvasRenderingContext2D) {
     const { width, height } = size.current;
-    const ratio = window.devicePixelRatio || 1;
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.fillStyle = '#101412';
-    context.fillRect(0, 0, width, height);
     const c = cameraRef.current;
-    const radius = world.radius;
     const fine = c.metresPerPixel <= DETAIL_METRES_PER_PIXEL;
     context.imageSmoothingEnabled = false;
-    if (base) {
-      const topLeft = toScreen(-radius, -radius);
-      context.drawImage(base, topLeft.sx, topLeft.sy, (2 * radius) / c.metresPerPixel, (2 * radius) / c.metresPerPixel);
-    }
-    if (toggles.farmland && farmland.continent) {
-      // The farmland (#11428): the continent's bands over its base, under the walking detail, which draws its own finer bands.
-      const topLeft = toScreen(-radius, -radius);
-      context.drawImage(farmland.continent, topLeft.sx, topLeft.sy, (2 * radius) / c.metresPerPixel, (2 * radius) / c.metresPerPixel);
-    }
-    if (toggles.detail) {
-      for (const window of windows) {
-        const image = detailImages[window.id];
-        if (!image) continue;
-        const half = window.half + window.step / 2;
-        const corner = toScreen(window.x - half, window.z - half);
-        context.drawImage(image, corner.sx, corner.sy, (2 * half) / c.metresPerPixel, (2 * half) / c.metresPerPixel);
-      }
-    }
-    if (toggles.farmland && toggles.detail) {
-      // Each walking-detail window's finer farmland bands (#11428), over its ground.
-      for (const window of windows) {
-        const image = farmland.windows[window.id];
-        if (!image) continue;
-        const half = window.half + window.step / 2;
-        const corner = toScreen(window.x - half, window.z - half);
-        context.drawImage(image, corner.sx, corner.sy, (2 * half) / c.metresPerPixel, (2 * half) / c.metresPerPixel);
-      }
-    }
     // A flat point list: x then z at zOffset within each stride (rivers x,z[,halfWidth]; cave ways x,y,z).
     const line = (points: number[], stride: number, zOffset = 1) => {
       context.beginPath();
@@ -851,74 +816,95 @@ export function AtlasView({
     return { ref: reachBest.key, kind: 'reach', label: `Reach ${reachBest.key}`, x: reachBest.points[middle], z: reachBest.points[middle + 1], data: reachBest };
   }
 
-  const drawRef = useRef(draw);
-  drawRef.current = draw;
+  const latest = useRef({ draw, pickAt, onCamera, onPick, onHover });
+  latest.current = { draw, pickAt, onCamera, onPick, onHover };
+
+  // One canvas a mount (@asset-studio/viewer-atlas): it pans and zooms, and this view draws over it and answers its clicks.
   useEffect(() => {
     const element = wrap.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => {
-      const ratio = window.devicePixelRatio || 1;
-      size.current = { width: element.clientWidth, height: element.clientHeight };
-      if (canvas.current) {
-        canvas.current.width = element.clientWidth * ratio;
-        canvas.current.height = element.clientHeight * ratio;
-      }
-      drawRef.current();
+    const bounds = { minX: -world.radius, maxX: world.radius, minY: -world.radius, maxY: world.radius };
+    const shortest = Math.max(1, Math.min(element.clientWidth || 800, element.clientHeight || 600));
+    const handle = mountAtlasCanvas(element, {
+      bounds,
+      initialCamera: toAtlas(cameraRef.current),
+      minZoom: shortest / (world.radius * 2.4),
+      maxZoom: 1 / MIN_METRES_PER_PIXEL,
+      wheelFactor: ZOOM_STEP,
+      background: BACKGROUND,
+      onCameraChange: next => {
+        cameraRef.current = fromAtlas(next);
+        latest.current.onCamera(cameraRef.current);
+      },
+      onPick: (_hit, wx, wy) => {
+        const [sx, sy] = toPixels(wx, wy);
+        latest.current.onPick(latest.current.pickAt(sx, sy));
+      },
+      onHover: (_hit, wx, wy) => latest.current.onHover({ x: wx, z: wy }),
     });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(draw);
-
-  function onWheel(event: WheelEvent) {
-    event.preventDefault();
-    const rect = canvas.current!.getBoundingClientRect();
-    const sx = event.clientX - rect.left;
-    const sy = event.clientY - rect.top;
-    const c = cameraRef.current;
-    const anchor = toWorld(sx, sy, c);
-    const limit = (world.radius * 2.4) / Math.min(size.current.width, size.current.height);
-    const metresPerPixel = Math.min(limit, Math.max(MIN_METRES_PER_PIXEL, c.metresPerPixel * (event.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP)));
-    onCamera({
-      metresPerPixel,
-      x: anchor.x - (sx - size.current.width / 2) * metresPerPixel,
-      z: anchor.z - (sy - size.current.height / 2) * metresPerPixel,
+    const toPixels = (wx: number, wy: number) => {
+      const { width, height, camera: at } = handle.getViewport();
+      return [(wx - at.cx) * at.zoom + width / 2, (wy - at.cy) * at.zoom + height / 2] as const;
+    };
+    const removeOverlay = handle.addOverlay('wandering', 0, ({ ctx, viewport }) => {
+      size.current = { width: viewport.width, height: viewport.height };
+      cameraRef.current = fromAtlas(viewport.camera);
+      latest.current.draw(ctx);
     });
-  }
+    const left = () => latest.current.onHover(null);
+    handle.canvas.addEventListener('pointerleave', left);
+    atlas.current = handle;
+    return () => {
+      handle.canvas.removeEventListener('pointerleave', left);
+      removeOverlay();
+      handle.dispose();
+      atlas.current = null;
+    };
+  }, [world.radius]);
 
-  return (
-    <div class="atlas-canvas" ref={wrap}>
-      <canvas
-        ref={canvas}
-        onWheel={onWheel}
-        onPointerDown={event => {
-          (event.currentTarget as HTMLCanvasElement).setPointerCapture(event.pointerId);
-          drag.current = { x: event.clientX, y: event.clientY, camera: cameraRef.current, moved: false };
-        }}
-        onPointerMove={event => {
-          const rect = canvas.current!.getBoundingClientRect();
-          onHover(toWorld(event.clientX - rect.left, event.clientY - rect.top));
-          const d = drag.current;
-          if (!d) return;
-          const dx = event.clientX - d.x;
-          const dy = event.clientY - d.y;
-          if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
-          if (d.moved) onCamera({ ...d.camera, x: d.camera.x - dx * d.camera.metresPerPixel, z: d.camera.z - dy * d.camera.metresPerPixel });
-        }}
-        onPointerUp={event => {
-          const d = drag.current;
-          drag.current = null;
-          if (d && !d.moved) {
-            const rect = canvas.current!.getBoundingClientRect();
-            onPick(pickAt(event.clientX - rect.left, event.clientY - rect.top));
-          }
-        }}
-        onPointerLeave={() => onHover(null)}
-      />
-    </div>
-  );
+  // The page moved the camera (a link, a search, a fly to): the canvas follows. Its own moves come back equal.
+  useEffect(() => {
+    const handle = atlas.current;
+    if (!handle) return;
+    const shown = fromAtlas(handle.getCamera());
+    const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-6, Math.abs(b) * 1e-9);
+    if (!close(shown.x, camera.x) || !close(shown.z, camera.z) || !close(shown.metresPerPixel, camera.metresPerPixel)) {
+      cameraRef.current = camera;
+      handle.setCamera(toAtlas(camera));
+    }
+  }, [camera.x, camera.z, camera.metresPerPixel]);
+
+  // The rasters under the vectors: the continent's base and farmland, each walking-detail window's ground and farmland.
+  useEffect(() => {
+    const handle = atlas.current;
+    if (!handle) return;
+    const continent = { minX: -world.radius, maxX: world.radius, minY: -world.radius, maxY: world.radius };
+    const layers: Array<{ id: string; source: HTMLCanvasElement | null | undefined; bounds: typeof continent; visible: boolean }> = [
+      { id: 'base', source: base, bounds: continent, visible: true },
+      { id: 'farmland', source: farmland.continent, bounds: continent, visible: Boolean(toggles.farmland) },
+    ];
+    for (const window of windows) {
+      const half = window.half + window.step / 2;
+      const square = { minX: window.x - half, maxX: window.x + half, minY: window.z - half, maxY: window.z + half };
+      layers.push({ id: `detail:${window.id}`, source: detailImages[window.id], bounds: square, visible: Boolean(toggles.detail) });
+      layers.push({ id: `detail-farmland:${window.id}`, source: farmland.windows[window.id], bounds: square, visible: Boolean(toggles.detail && toggles.farmland) });
+    }
+    layers.forEach((layer, zIndex) => {
+      if (layer.source) handle.setRasterLayer({ id: layer.id, source: layer.source, bounds: layer.bounds, visible: layer.visible, smoothing: false, zIndex });
+      else handle.removeRasterLayer(layer.id);
+    });
+    return () => layers.forEach(layer => handle.removeRasterLayer(layer.id));
+  }, [world.radius, base, farmland, windows, detailImages, toggles.farmland, toggles.detail]);
+
+  // Anything else the page changed (toggles, data, the selection) is drawn on the next frame.
+  useEffect(() => atlas.current?.redraw());
+
+  return <div class="atlas-canvas" ref={wrap} />;
 }
+
+const BACKGROUND = '#101412';
+const toAtlas = (camera: Camera): AtlasCamera => ({ cx: camera.x, cy: camera.z, zoom: 1 / camera.metresPerPixel });
+const fromAtlas = (camera: AtlasCamera): Camera => ({ x: camera.cx, z: camera.cy, metresPerPixel: 1 / camera.zoom });
 
 function segmentDistance(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
   const dx = bx - ax;
