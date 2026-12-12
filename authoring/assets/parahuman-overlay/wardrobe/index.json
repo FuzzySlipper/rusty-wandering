@@ -1,0 +1,25 @@
+{
+  "schema": "parahuman-wardrobe-index/1",
+  "pieces": [
+    {
+      "id": "slouch-felt",
+      "slot": "hat",
+      "label": "1840s Weathered Wool Felt Slouch Hat",
+      "tags": [
+        "1840s",
+        "frontier",
+        "hat",
+        "felt",
+        "wandering-years"
+      ],
+      "file": "hat/slouch-felt.glb",
+      "meta": "hat/slouch-felt.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 107,
+      "glbBytes": 1152084,
+      "source": "blip3d-text",
+      "updatedAt": "2026-12-12T10:43:56Z"
+    }
+  ]
+}
