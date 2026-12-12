@@ -18,7 +18,7 @@
   "tris": 2600,
   "verts": 1294,
   "uvIslands": 107,
-  "glbBytes": 1152084,
+  "glbBytes": 1172756,
   "boundsMin": [
     -0.4441,
     -0.4992,
@@ -64,5 +64,5 @@
     "tuckCrownYM": 0.095,
     "tuckCrownScale": 0.78
   },
-  "updatedAt": "2026-12-12T10:43:56Z"
+  "updatedAt": "2026-12-12T12:08:12Z"
 }

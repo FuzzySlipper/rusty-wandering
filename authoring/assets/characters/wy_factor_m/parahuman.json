@@ -8,8 +8,8 @@
   "pose": "portrait",
   "mittenHands": false,
   "wardrobe": {
-    "boots": "ranger-laced-amiga",
-    "belt": "leather-simple",
+    "boots": "wy-riding-boots",
+    "belt": "wy-leather-belt",
     "hair": "swept-parted-tintable",
     "hat": "slouch-felt"
   },
@@ -54,5 +54,22 @@
     "style.hairStyle": "crop",
     "style.hairColor": "#433429",
     "style.facialHair": "none"
+  },
+  "garmentTextures": {
+    "top": "wy-oatmeal-folded-shirt",
+    "bottom": "wy-ochre-canvas-trousers",
+    "cloak": "wy-olive-frock-coat"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-factor",
+    "brows": "wy-factor",
+    "lips": "wy-factor",
+    "nose": "wy-factor",
+    "complexion": "wy-factor",
+    "irises": "amiga-crisp",
+    "browColor": "#3b2d22",
+    "eyeColor": "#536052",
+    "nearest": true
   }
 }

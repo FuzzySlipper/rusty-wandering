@@ -1,0 +1,250 @@
+{
+  "schema": "parahuman-faces-index/1",
+  "layers": [
+    {
+      "id": "wy-botanist",
+      "slot": "brows",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "brows/wy-botanist.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#543828",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "brows",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "brows/wy-factor.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#693b2c",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "brows",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "brows/wy-wharfhand.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#482d1f",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-botanist",
+      "slot": "complexion",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "complexion/wy-botanist.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "complexion/wy-factor.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "complexion",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "complexion/wy-wharfhand.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-botanist",
+      "slot": "eyes",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "eyes/wy-botanist.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "eyes/wy-factor.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "eyes",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "eyes/wy-wharfhand.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-botanist",
+      "slot": "lips",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "lips/wy-botanist.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#763f31",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "lips",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "lips/wy-factor.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#7a3e2c",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "lips",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "lips/wy-wharfhand.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#8b4937",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-botanist",
+      "slot": "nose",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "nose/wy-botanist.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "nose",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "nose/wy-factor.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "nose",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "nose/wy-wharfhand.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    }
+  ]
+}

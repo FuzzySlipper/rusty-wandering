@@ -1,0 +1,176 @@
+{
+  "schema": "parahuman-garments-index/1",
+  "textures": [
+    {
+      "id": "wy-oatmeal-slit-workshirt",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Oatmeal Slit-Placket Workshirt (1840s)",
+      "file": "shirt/wy-oatmeal-slit-workshirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "linen",
+        "oatmeal",
+        "workshirt",
+        "slit",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "uvBounds": {
+        "vMin": 0.092,
+        "vMax": 0.972
+      },
+      "sleeve": "short"
+    },
+    {
+      "id": "wy-charcoal-duck-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal-Indigo Duck-Cloth Work Trousers (1840s)",
+      "file": "trousers/wy-charcoal-duck-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "charcoal",
+        "workwear",
+        "pixel-256"
+      ],
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.924
+      }
+    },
+    {
+      "id": "wy-sage-bodice-blouse",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Muted Sage-Grey Gathered Linen Bodice Blouse (1840s)",
+      "file": "shirt/wy-sage-bodice-blouse.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "sage",
+        "linen",
+        "female",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "uvBounds": {
+        "vMin": 0.23,
+        "vMax": 0.98
+      },
+      "sleeve": "long"
+    },
+    {
+      "id": "wy-russet-wool-long-skirt",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Russet-Umber Homespun Wool Long Skirt (1840s)",
+      "file": "skirt/wy-russet-wool-long-skirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "russet",
+        "wool",
+        "female",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.514,
+        "vMax": 0.98
+      }
+    },
+    {
+      "id": "wy-olive-frock-coat",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Weathered Olive-Umber Tailored Wool Frock Coat (1840s)",
+      "file": "coat/wy-olive-frock-coat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "frock-coat",
+        "olive",
+        "wool",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.964
+      },
+      "sleeve": "long"
+    },
+    {
+      "id": "wy-oatmeal-folded-shirt",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Oatmeal Linen Folded-Collar Shirt (1840s)",
+      "file": "shirt/wy-oatmeal-folded-shirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shirt",
+        "folded-collar",
+        "oatmeal",
+        "linen",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "shirt:folded",
+      "uvBounds": {
+        "vMin": 0.021,
+        "vMax": 0.978
+      },
+      "sleeve": "long"
+    },
+    {
+      "id": "wy-ochre-canvas-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Earth-Ochre Heavy Canvas Work Trousers (1840s)",
+      "file": "trousers/wy-ochre-canvas-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "ochre",
+        "canvas",
+        "pixel-256"
+      ],
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.985
+      }
+    }
+  ]
+}

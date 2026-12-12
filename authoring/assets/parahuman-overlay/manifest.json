@@ -1,0 +1,9 @@
+{
+  "schema": "parahuman-overlay/1",
+  "id": "rusty-wandering",
+  "label": "Wandering Years 1820-1865 Character Overlay",
+  "version": 1,
+  "wardrobeIndex": "wardrobe/index.json",
+  "garmentsIndex": "garments/index.json",
+  "facesIndex": "faces/index.json"
+}

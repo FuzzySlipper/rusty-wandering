@@ -8,8 +8,8 @@
   "pose": "portrait",
   "mittenHands": false,
   "wardrobe": {
-    "boots": "ranger-laced-amiga",
-    "belt": "leather-simple",
+    "boots": "wy-work-boots",
+    "belt": "wy-leather-belt",
     "hair": "tousled-medium-tintable",
     "beard": "trimmed-full-amiga"
   },
@@ -18,12 +18,12 @@
     "body.gender": 1,
     "body.age": 0.48,
     "body.muscle": 0.56,
-    "body.fat": 0.30,
-    "body.proportions": 0.80,
-    "body.chestShape": 0.10,
+    "body.fat": 0.3,
+    "body.proportions": 0.8,
+    "body.chestShape": 0.1,
     "body.stomachTone": 0.52,
     "body.shoulderWidth": 1.08,
-    "body.waistWidth": 1.00,
+    "body.waistWidth": 1.0,
     "body.hipWidth": 0.98,
     "body.armGirth": 1.08,
     "body.legGirth": 1.04,
@@ -54,5 +54,21 @@
     "style.hairStyle": "crop",
     "style.hairColor": "#3b2c22",
     "style.facialHair": "none"
+  },
+  "garmentTextures": {
+    "top": "wy-oatmeal-slit-workshirt",
+    "bottom": "wy-charcoal-duck-trousers"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-wharfhand",
+    "brows": "wy-wharfhand",
+    "lips": "wy-wharfhand",
+    "nose": "wy-wharfhand",
+    "complexion": "wy-wharfhand",
+    "irises": "amiga-crisp",
+    "browColor": "#2b2018",
+    "eyeColor": "#4c4a38",
+    "nearest": true
   }
 }

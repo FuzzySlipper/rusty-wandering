@@ -2,6 +2,112 @@
   "schema": "parahuman-wardrobe-index/1",
   "pieces": [
     {
+      "id": "wy-leather-belt",
+      "slot": "belt",
+      "label": "Wandering Years Worn Espresso Leather Belt & Brass Buckle (1840s)",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "belt",
+        "leather",
+        "brass",
+        "pixel-128"
+      ],
+      "file": "belt/wy-leather-belt.glb",
+      "meta": "belt/wy-leather-belt.json",
+      "mirror": false,
+      "tris": 840,
+      "uvIslands": 8,
+      "glbBytes": 106208,
+      "source": "overlay-retex:belt/leather-simple",
+      "updatedAt": "2026-12-12T12:08:12Z"
+    },
+    {
+      "id": "wy-narrow-belt",
+      "slot": "belt",
+      "label": "Wandering Years Dark-Charcoal Waist Belt & Iron Buckle (1840s)",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "belt",
+        "leather",
+        "charcoal",
+        "pixel-128"
+      ],
+      "file": "belt/wy-narrow-belt.glb",
+      "meta": "belt/wy-narrow-belt.json",
+      "mirror": false,
+      "tris": 840,
+      "uvIslands": 8,
+      "glbBytes": 105892,
+      "source": "overlay-retex:belt/leather-simple",
+      "updatedAt": "2026-12-12T12:08:12Z"
+    },
+    {
+      "id": "wy-riding-boots",
+      "slot": "boots",
+      "label": "Wandering Years Tall Charcoal-Espresso Riding Boots (1840s)",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "boots",
+        "riding-boots",
+        "leather",
+        "pixel-256"
+      ],
+      "file": "boots/wy-riding-boots.glb",
+      "meta": "boots/wy-riding-boots.json",
+      "mirror": true,
+      "tris": 2400,
+      "uvIslands": 82,
+      "glbBytes": 1314140,
+      "source": "overlay-retex:boots/ranger-laced-amiga",
+      "updatedAt": "2026-12-12T12:08:12Z"
+    },
+    {
+      "id": "wy-walking-shoes",
+      "slot": "boots",
+      "label": "Wandering Years Buckled Leather Walking Shoes (1840s)",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shoes",
+        "boots",
+        "leather",
+        "female",
+        "pixel-256"
+      ],
+      "file": "boots/wy-walking-shoes.glb",
+      "meta": "boots/wy-walking-shoes.json",
+      "mirror": true,
+      "tris": 2200,
+      "uvIslands": 108,
+      "glbBytes": 1388012,
+      "source": "overlay-retex:boots/alchemist-oxford-amiga",
+      "updatedAt": "2026-12-12T12:08:12Z"
+    },
+    {
+      "id": "wy-work-boots",
+      "slot": "boots",
+      "label": "Wandering Years Weathered Laced Work Boots (1840s)",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "boots",
+        "leather",
+        "weathered",
+        "pixel-256"
+      ],
+      "file": "boots/wy-work-boots.glb",
+      "meta": "boots/wy-work-boots.json",
+      "mirror": true,
+      "tris": 2400,
+      "uvIslands": 82,
+      "glbBytes": 1320272,
+      "source": "overlay-retex:boots/ranger-laced-amiga",
+      "updatedAt": "2026-12-12T12:08:12Z"
+    },
+    {
       "id": "slouch-felt",
       "slot": "hat",
       "label": "1840s Weathered Wool Felt Slouch Hat",
@@ -17,9 +123,9 @@
       "mirror": false,
       "tris": 2600,
       "uvIslands": 107,
-      "glbBytes": 1152084,
+      "glbBytes": 1172756,
       "source": "blip3d-text",
-      "updatedAt": "2026-12-12T10:43:56Z"
+      "updatedAt": "2026-12-12T12:08:12Z"
     }
   ]
 }

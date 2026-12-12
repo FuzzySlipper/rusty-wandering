@@ -1,0 +1,51 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "wy-leather-belt",
+  "slot": "belt",
+  "label": "Wandering Years Worn Espresso Leather Belt & Brass Buckle (1840s)",
+  "tags": [
+    "wandering-years",
+    "1840s",
+    "belt",
+    "leather",
+    "brass",
+    "pixel-128"
+  ],
+  "file": "belt/wy-leather-belt.glb",
+  "mirror": false,
+  "source": "overlay-retex:belt/leather-simple",
+  "prompt": "",
+  "rawTris": 840,
+  "tris": 840,
+  "verts": 585,
+  "uvIslands": 8,
+  "glbBytes": 106208,
+  "boundsMin": [
+    -0.4962,
+    -0.0925,
+    -0.3662
+  ],
+  "boundsMax": [
+    0.4962,
+    0.0925,
+    0.3884
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.04,
+      1.08,
+      1.06
+    ],
+    "offsetM": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "updatedAt": "2026-12-12T12:08:12Z"
+}
