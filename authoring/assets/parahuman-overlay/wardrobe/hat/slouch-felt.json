@@ -8,7 +8,8 @@
     "frontier",
     "hat",
     "felt",
-    "wandering-years"
+    "wandering-years",
+    "tintable"
   ],
   "file": "hat/slouch-felt.glb",
   "mirror": false,
@@ -18,7 +19,7 @@
   "tris": 2600,
   "verts": 1294,
   "uvIslands": 107,
-  "glbBytes": 1172756,
+  "glbBytes": 1170820,
   "boundsMin": [
     -0.4441,
     -0.4992,
@@ -45,7 +46,8 @@
       0.014,
       -0.004
     ],
-    "hairPolicy": "tuck-crown"
+    "hairPolicy": "tuck-crown",
+    "tintable": true
   },
   "attach": {
     "mode": "bone-box",
@@ -64,5 +66,7 @@
     "tuckCrownYM": 0.095,
     "tuckCrownScale": 0.78
   },
-  "updatedAt": "2026-12-12T12:08:12Z"
+  "updatedAt": "2026-12-12T12:59:58Z",
+  "tintable": true,
+  "defaultTint": "#4b4336"
 }

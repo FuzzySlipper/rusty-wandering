@@ -2,77 +2,31 @@
   "schema": "parahuman-garments-index/1",
   "textures": [
     {
-      "id": "wy-oatmeal-slit-workshirt",
-      "garment": "shirt",
-      "slot": "top",
-      "label": "Wandering Years Oatmeal Slit-Placket Workshirt (1840s)",
-      "file": "shirt/wy-oatmeal-slit-workshirt.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "linen",
-        "oatmeal",
-        "workshirt",
-        "slit",
-        "pixel-256"
-      ],
-      "uvLayout": "v2",
-      "shell": "shirt",
-      "uvBounds": {
-        "vMin": 0.092,
-        "vMax": 0.972
-      },
-      "sleeve": "short"
-    },
-    {
-      "id": "wy-charcoal-duck-trousers",
-      "garment": "trousers",
+      "id": "wy-long-skirt-tintable",
+      "garment": "skirt",
       "slot": "bottom",
-      "label": "Wandering Years Charcoal-Indigo Duck-Cloth Work Trousers (1840s)",
-      "file": "trousers/wy-charcoal-duck-trousers.png",
+      "label": "Wandering Years Homespun Wool Long Skirt (Tintable, 1840s)",
+      "file": "skirt/wy-long-skirt-tintable.png",
       "source": "nb3-isolated-garment",
       "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#6c3620",
       "tags": [
         "wandering-years",
         "1840s",
-        "trousers",
-        "charcoal",
-        "workwear",
-        "pixel-256"
-      ],
-      "uvLayout": "v1",
-      "shell": "trousers",
-      "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.924
-      }
-    },
-    {
-      "id": "wy-sage-bodice-blouse",
-      "garment": "shirt",
-      "slot": "top",
-      "label": "Wandering Years Muted Sage-Grey Gathered Linen Bodice Blouse (1840s)",
-      "file": "shirt/wy-sage-bodice-blouse.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "blouse",
-        "sage",
-        "linen",
+        "skirt",
+        "long-skirt",
+        "wool",
         "female",
+        "tintable",
         "pixel-256"
       ],
       "uvLayout": "v2",
-      "shell": "shirt",
+      "shell": "skirt:long",
       "uvBounds": {
-        "vMin": 0.23,
+        "vMin": 0.514,
         "vMax": 0.98
-      },
-      "sleeve": "long"
+      }
     },
     {
       "id": "wy-russet-wool-long-skirt",
@@ -100,6 +54,131 @@
       }
     },
     {
+      "id": "wy-charcoal-duck-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal-Indigo Duck-Cloth Work Trousers (1840s)",
+      "file": "trousers/wy-charcoal-duck-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "charcoal",
+        "workwear",
+        "pixel-256"
+      ],
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.924
+      }
+    },
+    {
+      "id": "wy-ochre-canvas-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Earth-Ochre Heavy Canvas Work Trousers (1840s)",
+      "file": "trousers/wy-ochre-canvas-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "ochre",
+        "canvas",
+        "pixel-256"
+      ],
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.985
+      }
+    },
+    {
+      "id": "wy-trousers-tintable",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Heavy Canvas Work Trousers (Tintable, 1840s)",
+      "file": "trousers/wy-trousers-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#8c7654",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "canvas",
+        "workwear",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.985
+      }
+    },
+    {
+      "id": "wy-apron-tintable",
+      "garment": "apron",
+      "slot": "cloak",
+      "label": "Wandering Years Frontier Linen Work Apron (Tintable, 1840s)",
+      "file": "apron/wy-apron-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#cfc6b2",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "apron",
+        "linen",
+        "workwear",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "cloak:apron",
+      "uvBounds": {
+        "vMin": 0.04,
+        "vMax": 0.92
+      }
+    },
+    {
+      "id": "wy-frock-coat-tintable",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Tailored Wool Frock Coat (Tintable, 1840s)",
+      "file": "coat/wy-frock-coat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#464234",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "frock-coat",
+        "wool",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.964
+      },
+      "sleeve": "long"
+    },
+    {
       "id": "wy-olive-frock-coat",
       "garment": "coat",
       "slot": "cloak",
@@ -121,6 +200,86 @@
       "uvBounds": {
         "vMin": 0.02,
         "vMax": 0.964
+      },
+      "sleeve": "long"
+    },
+    {
+      "id": "wy-waistcoat-tintable",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Tailored Wool Waistcoat (Tintable, 1840s)",
+      "file": "waistcoat/wy-waistcoat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#6e563e",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "waistcoat",
+        "vest",
+        "wool",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.508,
+        "vMax": 0.98
+      }
+    },
+    {
+      "id": "wy-bodice-blouse-tintable",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Gathered Linen Bodice Blouse (Tintable, 1840s)",
+      "file": "shirt/wy-bodice-blouse-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#7f8c7a",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "linen",
+        "female",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "uvBounds": {
+        "vMin": 0.23,
+        "vMax": 0.98
+      },
+      "sleeve": "long"
+    },
+    {
+      "id": "wy-folded-shirt-tintable",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Linen Folded-Collar Shirt (Tintable, 1840s)",
+      "file": "shirt/wy-folded-shirt-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#d2ccb8",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shirt",
+        "folded-collar",
+        "linen",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "shirt:folded",
+      "uvBounds": {
+        "vMin": 0.021,
+        "vMax": 0.978
       },
       "sleeve": "long"
     },
@@ -150,27 +309,82 @@
       "sleeve": "long"
     },
     {
-      "id": "wy-ochre-canvas-trousers",
-      "garment": "trousers",
-      "slot": "bottom",
-      "label": "Wandering Years Earth-Ochre Heavy Canvas Work Trousers (1840s)",
-      "file": "trousers/wy-ochre-canvas-trousers.png",
+      "id": "wy-oatmeal-slit-workshirt",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Oatmeal Slit-Placket Workshirt (1840s)",
+      "file": "shirt/wy-oatmeal-slit-workshirt.png",
       "source": "nb3-isolated-garment",
       "pixelated": true,
       "tags": [
         "wandering-years",
         "1840s",
-        "trousers",
-        "ochre",
-        "canvas",
+        "linen",
+        "oatmeal",
+        "workshirt",
+        "slit",
         "pixel-256"
       ],
-      "uvLayout": "v1",
-      "shell": "trousers",
+      "uvLayout": "v2",
+      "shell": "shirt",
       "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.985
-      }
+        "vMin": 0.092,
+        "vMax": 0.972
+      },
+      "sleeve": "short"
+    },
+    {
+      "id": "wy-sage-bodice-blouse",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Muted Sage-Grey Gathered Linen Bodice Blouse (1840s)",
+      "file": "shirt/wy-sage-bodice-blouse.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "sage",
+        "linen",
+        "female",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "uvBounds": {
+        "vMin": 0.23,
+        "vMax": 0.98
+      },
+      "sleeve": "long"
+    },
+    {
+      "id": "wy-slit-workshirt-tintable",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Slit-Placket Workshirt (Tintable, 1840s)",
+      "file": "shirt/wy-slit-workshirt-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#cfc5ae",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shirt",
+        "workshirt",
+        "slit",
+        "linen",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "uvBounds": {
+        "vMin": 0.092,
+        "vMax": 0.972
+      },
+      "sleeve": "short"
     }
   ]
 }

@@ -1,0 +1,237 @@
+{
+  "schema": "parahuman-archetype/1",
+  "id": "wy-townswoman",
+  "label": "Wandering Years Townswoman (1840s)",
+  "description": "Coherent 1840s North American frontier townswoman/provisioner archetype mixing gathered linen bodices, long homespun wool skirts, optional linen work aprons, and cloth sunbonnets across 5 Living Worlds colorways.",
+  "tags": [
+    "wandering-years",
+    "1840s",
+    "female",
+    "townsfolk",
+    "archetype"
+  ],
+  "base": {
+    "schema": "parahuman/1",
+    "preset": "mpfb-wayfarer",
+    "gender": "female",
+    "quality": "medium",
+    "clothQuality": "high",
+    "surface": "styled",
+    "pose": "portrait",
+    "mittenHands": false,
+    "params": {
+      "body.archetype": "neutral",
+      "body.gender": 0,
+      "body.proportions": 0.8,
+      "outfit.top": "shirt",
+      "outfit.neckline": "crew",
+      "outfit.neckDepth": -0.012,
+      "outfit.neckWidth": -0.008,
+      "outfit.hemLength": -0.14,
+      "outfit.sleeveLength": 1.08,
+      "outfit.bottom": "long-skirt",
+      "outfit.armor": "none",
+      "outfit.belt": "cinched",
+      "outfit.cloak": "none",
+      "outfit.shoes": "boots",
+      "outfit.fit": 0.62,
+      "outfit.fullness": 0.58
+    }
+  },
+  "bodyRanges": {
+    "frame.height": [
+      1.58,
+      1.72
+    ],
+    "body.age": [
+      0.22,
+      0.62
+    ],
+    "body.muscle": [
+      0.26,
+      0.44
+    ],
+    "body.fat": [
+      0.22,
+      0.44
+    ],
+    "body.hourglass": [
+      0.28,
+      0.56
+    ],
+    "body.hipWidth": [
+      0.94,
+      1.05
+    ]
+  },
+  "palettes": {
+    "style.skinTone": [
+      "#dfb395",
+      "#cfa286",
+      "#bc8b6c",
+      "#e4bda2"
+    ],
+    "style.hairColor": [
+      "#4a3121",
+      "#6b472d",
+      "#2c221d",
+      "#87613d",
+      "#67615a"
+    ],
+    "style.eyeColor": [
+      "#4c3526",
+      "#4b6270",
+      "#51634b",
+      "#5c5143"
+    ]
+  },
+  "colorways": [
+    {
+      "id": "botanist-sage",
+      "label": "Sage Linen & Russet Wool",
+      "weight": 1.2,
+      "slots": {
+        "top": "#7f8c7a",
+        "bottom": "#66311c",
+        "cloak": "#cfc7b4",
+        "hat": "#c8bfa8"
+      }
+    },
+    {
+      "id": "hearth-ochre",
+      "label": "Oatmeal & Hearth Umber",
+      "weight": 1.1,
+      "slots": {
+        "top": "#cfc6b2",
+        "bottom": "#6e5238",
+        "cloak": "#dcd4c2",
+        "hat": "#c6b99f"
+      }
+    },
+    {
+      "id": "indigo-linen",
+      "label": "Dove Slate & Indigo Wool",
+      "weight": 1.1,
+      "slots": {
+        "top": "#a8afb4",
+        "bottom": "#2f4156",
+        "cloak": "#d4cdbc",
+        "hat": "#bcc0be"
+      }
+    },
+    {
+      "id": "meadow-olive",
+      "label": "Cream & Meadow Olive",
+      "weight": 0.9,
+      "slots": {
+        "top": "#d8d0bc",
+        "bottom": "#4d563e",
+        "cloak": "#c8bfa8",
+        "hat": "#b8b49d"
+      }
+    },
+    {
+      "id": "heather-charcoal",
+      "label": "Heather Plum & Charcoal",
+      "weight": 0.8,
+      "slots": {
+        "top": "#876c74",
+        "bottom": "#3b3e46",
+        "cloak": "#d2cab8",
+        "hat": "#b7aaab"
+      }
+    }
+  ],
+  "outfitPools": {
+    "top": [
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 1.08,
+        "hemLength": -0.14,
+        "texture": "wy-bodice-blouse-tintable",
+        "weight": 0.7
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.08,
+        "hemLength": -0.14,
+        "texture": "wy-folded-shirt-tintable",
+        "weight": 0.3
+      }
+    ],
+    "bottom": [
+      {
+        "style": "long-skirt",
+        "texture": "wy-long-skirt-tintable",
+        "weight": 1.0
+      }
+    ],
+    "cloak": [
+      {
+        "style": "apron",
+        "texture": "wy-apron-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "none",
+        "weight": 0.45
+      }
+    ]
+  },
+  "wardrobePools": {
+    "hat": [
+      {
+        "id": null,
+        "weight": 0.55
+      }
+    ],
+    "hair": [
+      {
+        "id": "braid-crown-tintable",
+        "weight": 1.0
+      },
+      {
+        "id": "bob-wavy-tintable",
+        "weight": 0.75
+      },
+      {
+        "id": "low-ponytail-tintable",
+        "weight": 0.65
+      },
+      {
+        "id": "braid-side-tintable",
+        "weight": 0.45
+      }
+    ],
+    "boots": [
+      {
+        "id": "wy-walking-shoes",
+        "weight": 1.0
+      }
+    ],
+    "belt": [
+      {
+        "id": "wy-narrow-belt",
+        "weight": 1.0
+      }
+    ]
+  },
+  "faceSets": [
+    {
+      "id": "wy-botanist",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-botanist",
+      "brows": "wy-botanist",
+      "lips": "wy-botanist",
+      "nose": "wy-botanist",
+      "complexion": "wy-botanist",
+      "irises": "amiga-crisp",
+      "browColor": "#4b3222",
+      "nearest": true,
+      "irisPx": 9
+    }
+  ]
+}
