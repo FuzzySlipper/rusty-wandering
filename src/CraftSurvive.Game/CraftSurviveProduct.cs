@@ -2,7 +2,6 @@ using Rusty.Engine;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine.Debugging;
 using CraftSurvive.Game.Modules.Building;
-using CraftSurvive.Game.Modules.Characters;
 using CraftSurvive.Game.Modules.Chemistry;
 using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Audio;
@@ -117,8 +116,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>The map on the skyline (#9779), in the Engine's backdrop.</summary>
     private HorizonBackdrop horizon = null!;
 
-    /// <summary>The character style test's travellers (#10014): a test aid placed only by live debug.</summary>
-    private CharacterStyleTest styleTest = null!;
     /// <summary>The creature style test (#10568): a test aid placed only by live debug.</summary>
     private CreatureStyleTest creatureStyle = null!;
     private PlaceStudyTest placeStudy = null!;
@@ -290,7 +287,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         };
         gameplay = [conditions, weather, snow, riverStage, dungeons, survival, creatures, wildlife, birds, parties, discovery, inventory, blast, build, pieces, entityStore, lamps, chemistry, casting, feedback, cold, tracks, horizon];
         CreateTowns();
-        styleTest = new CharacterStyleTest(context.Engine, context.Content, frame, (x, z) => terrain.GroundAt(x, z), () => player.WorldFeetPosition);
         creatureStyle = new CreatureStyleTest(context.Engine, context.Content, frame, (x, z) => terrain.GroundAt(x, z), () => player.WorldFeetPosition);
         placeStudy = new PlaceStudyTest(context.Engine, context.Content, frame, (x, z) => terrain.GroundAt(x, z), () => player.WorldFeetPosition, terrain.Moss);
         actions.ChooseOption = ChooseOption;
@@ -362,11 +358,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (!worldBuilt) return;
         worldBuilt = false;
         ReleaseTowns();
-        styleTest.Clear();
         creatureStyle.Clear();
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
         townPresence?.AfterAppearanceSnapshot();
-        styleTest.Dispose();
         creatureStyle.Dispose();
         placeStudy.Dispose();
         foreach (IProductModule module in gameplay.Reverse())
@@ -403,7 +397,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new Modules.Birds.BirdDebugModule(() => Owner(birds), () => Owner(parties))));
         RequireRegistration(registrar.Register(new Modules.Wildlife.WildlifeDebugModule(() => Owner(wildlife),
             () => worldBuilt ? Owner(wildlife).NavigationCost(Owner(creatures).MeasureNavigation) : "no world")));
-        RequireRegistration(registrar.Register(new CharacterStyleDebugModule(() => Owner(styleTest))));
         RequireRegistration(registrar.Register(new CreatureStyleDebugModule(() => Owner(creatureStyle))));
         RequireRegistration(registrar.Register(new PlaceStudyDebugModule(() => Owner(placeStudy))));
         RequireRegistration(registrar.Register(new DiscoveryDebugModule(() => Owner(discovery))));
@@ -494,7 +487,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             player.ClearInput();
             town.Advance(update.Facts.HostElapsedSeconds);
             townPresence?.Advance(update.Facts.HostElapsedSeconds);
-            styleTest.Advance(update.Facts.HostElapsedSeconds);
             creatureStyle.Advance(update.Facts.HostElapsedSeconds);
             terrain.AdvanceSea(talk.ElapsedSeconds, weather.Hours, sky.Look.Wind, sky.Look.Flow, player.WorldPosition);
             sky.Sway(talk.ElapsedSeconds);
@@ -559,7 +551,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Mark("modules");
         terrain.Update(step);
         walkingUpdates.Mark("terrain");
-        styleTest.Advance(update.Facts.HostElapsedSeconds);
         creatureStyle.Advance(update.Facts.HostElapsedSeconds);
         PublishSled();
         PublishAppearanceSnapshot();
@@ -660,7 +651,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         townPresence?.Release();
         if (worldBuilt)
         {
-            styleTest.Clear();
             creatureStyle.Clear();
         }
 
@@ -669,7 +659,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         mapView?.Dispose();
         if (worldBuilt)
         {
-            styleTest.Dispose();
             creatureStyle.Dispose();
             placeStudy.Dispose();
             foreach (IProductModule module in gameplay.Reverse())
@@ -784,8 +773,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private const long LargeSnapshotPartBytes = 32 * 1024;
     private readonly List<string> snapshotParts = [];
 
-    /// <summary>The style tests' travellers and creatures and the place study's variants, unless the player is in a separate space.</summary>
-    private IEnumerable<AppearanceFact> StyleFacts() => player.InSeparateSpace ? [] : [.. styleTest.Facts, .. creatureStyle.Facts, .. placeStudy.Facts];
+    /// <summary>The style tests' creatures and the place study's variants, unless the player is in a separate space.</summary>
+    private IEnumerable<AppearanceFact> StyleFacts() => player.InSeparateSpace ? [] : [.. creatureStyle.Facts, .. placeStudy.Facts];
 
     /// <summary>The product's one complete appearance snapshot: every object it publishes.</summary>
     private void PublishAppearanceSnapshot()
@@ -838,7 +827,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         chemistry.AfterAppearanceSnapshot();
         townPresence?.AfterAppearanceSnapshot();
         town.AfterAppearanceSnapshot();
-        styleTest.AfterAppearanceSnapshot();
         creatureStyle.AfterAppearanceSnapshot();
         if (mapOpen) mapView?.AfterAppearanceSnapshot();
         EngineClock.Add(System.Diagnostics.Stopwatch.GetTimestamp() - publishing);

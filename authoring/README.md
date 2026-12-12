@@ -8,7 +8,6 @@ checkout (`../asset-pipeline`); what is specific to CraftSurvive is here. Each t
 authoring/
   tools/        tracked
     generators/   procedural content: textures, sky, flora, boats, sounds, decals, the terrain atlas
-    characters/   the 3D character studies (MakeHuman cast, Quaternius test, traveller)
     creatures/    the wildlife pipeline: species specs to rigged, animated GLBs and ragdolls
     people/       the town's people (2D parts rigs) and their palettes
     towns/        the town kit: Blender recipes to the kit GLBs
@@ -20,7 +19,7 @@ authoring/
   imggen/       tracked; Asset Studio Image Gen workflows, LoRA training models and dataset manifests
   assets/       ignored, backed up to the den NAS; mirrors tools/ by area
     creatures/<species>/   concept sheets, reference views, species.json, prompts
-    characters/            traveller concept and faces, cast face sheets, Quaternius cloth textures
+    characters/<id>/       Parahuman character workspaces (parahuman.json, concepts, bakes, proofs)
     towns/source/          the inn concept
     textures/, terrain-studies/   the generated source images behind content/game/textures
     maplab-out/            MapLab's default output (regenerable; not backed up)

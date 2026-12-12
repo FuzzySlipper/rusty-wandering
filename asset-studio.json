@@ -4,7 +4,12 @@
   "title": "Rusty Wandering",
   "mounts": {
     "runtime": {"path": "content/game", "readonly": true, "textureBase": "."},
-    "authoring": {"path": "authoring/assets", "readonly": true}
+    "authoring": {"path": "authoring/assets", "readonly": true},
+    "characters": {"path": "authoring/assets/characters"}
+  },
+  "pipelines": {
+    "workspace": "authoring/assets/characters",
+    "gpuHosts": ["den-nimo", "den-m5"]
   },
   "stores": {
     "sqlite": ".asset-studio/studio.sqlite3",
@@ -25,7 +30,7 @@
     "provenanceGlobs": ["content/*.sources.json", "content/game/towns/audio-provenance.json"],
     "categories": [
       {"id": "creatures", "label": "Creatures", "runtime": "content/game/creatures", "authoring": "authoring/assets/creatures", "groupBy": "top"},
-      {"id": "characters", "label": "Characters", "runtime": "content/game/characters", "groupBy": "file"},
+      {"id": "characters", "label": "Characters", "runtime": "authoring/assets/characters", "authoring": "authoring/assets/characters", "groupBy": "top"},
       {"id": "models", "label": "Models", "runtime": "content/game/models", "groupBy": "file"},
       {"id": "textures", "label": "Textures", "runtime": "content/game/textures", "groupBy": "file"},
       {"id": "towns", "label": "Towns", "runtime": "content/game/towns", "groupBy": "file"},
