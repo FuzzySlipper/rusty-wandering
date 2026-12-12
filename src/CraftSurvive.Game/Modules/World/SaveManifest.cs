@@ -90,7 +90,11 @@ internal static class SaveManifest
     internal static SaveKey TownDevelopment { get; } =
         new("towns/development", "towns/development.backup", "TownDevelopmentStore", 0x5645_4454, 1);
 
+    /// <summary>Sparse human resident diffs (#11638): only people diverged from their deterministic baseline (0 bytes untouched).</summary>
+    internal static SaveKey PeopleLedger { get; } =
+        new("people/ledger", "people/ledger.backup", "PeopleLedgerStore", 0x4C50_5057, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, TravelHome, TravelSled, TravelBoat, WaterStage, WeatherSnow,
-            ChemistryScars, WildlifeLedger, TownDevelopment];
+            ChemistryScars, WildlifeLedger, TownDevelopment, PeopleLedger];
 }

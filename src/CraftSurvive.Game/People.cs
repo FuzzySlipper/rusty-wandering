@@ -19,6 +19,7 @@ public sealed partial class CraftSurviveProduct
 
     private readonly TownCulture townCulture;
     private readonly PeopleCatalog peopleCatalog;
+    private PeopleLedgerStore peopleLedger = null!;
 
     private static TownCulture ReadTownCulture(ProductContent content) =>
         TownCulture.Read(content.ReadText(CultureCatalogPath));
@@ -42,11 +43,33 @@ public sealed partial class CraftSurviveProduct
             settlement.Z);
     }
 
-    /// <summary>Resolves one stood town's human population lazily from the current world seed.</summary>
+    /// <summary>Resolves one stood town's human population lazily from the current world seed and prunes stale ledger slots.</summary>
     private TownRoster ResolvePeople(TownSite site)
     {
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
-        return TownPopulation.Resolve(worldSeed, site, townContent, ValleyOf(site.Settlement), townCulture, peopleCatalog);
+        TownRoster roster = TownPopulation.Resolve(worldSeed, site, townContent, ValleyOf(site.Settlement), townCulture, peopleCatalog);
+        peopleLedger.ReconcileTown(roster);
+        return roster;
+    }
+
+    /// <summary>Live readout for <c>craft.people.ledger</c>: sparse entry counts and any diverged people.</summary>
+    private string PeopleLedgerReadout()
+    {
+        if (!worldBuilt) return "no world";
+        (bool present, int bytes) = peopleLedger.Probe();
+        StringBuilder sb = new();
+        sb.Append(string.Create(CultureInfo.InvariantCulture, $"{peopleLedger.Readout} stored={(present ? $"{bytes}B" : "absent(0B)")}"));
+        foreach (PersonLedgerEntry entry in peopleLedger.Ledger.All)
+        {
+            sb.AppendLine();
+            sb.Append($"  {entry.Id.ShortHex[..8]} origin={entry.Origin.Kind}({entry.Origin.SettlementKey ?? entry.Origin.NotableId ?? entry.Origin.RoleId})");
+            if (entry.Vitals is { } v) sb.Append($" vitals={v.Kind}@d{v.Day}");
+            if (entry.Location is { } l) sb.Append($" loc={l.Kind}({l.SettlementKey ?? l.RouteId ?? "off"})");
+            if (entry.Identity is { } i) sb.Append($" id=({i.GivenName ?? "-"} {i.Surname ?? "-"}/{i.RoleId ?? "-"})");
+            if (entry.Memory is { } m) sb.Append($" mem=(met={m.Met},delta={m.StandingDelta},tags={m.Tags?.Length ?? 0})");
+        }
+
+        return sb.ToString();
     }
 
     private TownSite? ResolveTownForPeople(string name) =>
@@ -86,9 +109,11 @@ public sealed partial class CraftSurviveProduct
         foreach (PersonRecord person in roster.People)
         {
             string work = person.Work is { } w ? w.Key : "none";
+            bool suppressed = peopleLedger.Ledger.IsHomeSlotSuppressed(person.Id, roster.SettlementKey);
+            string delta = suppressed ? " [suppressed]" : peopleLedger.Ledger.TryGet(person.Id, out _) ? " [diff]" : "";
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
                 $"  {person.Id.ShortHex[..8]} {person.FullName} ({person.Gender.ToString().ToLowerInvariant()}/{PeopleCatalog.AgeBandName(person.AgeBand)}) " +
-                $"role={person.RoleId} sched={person.ScheduleId} shading={person.Shading} trad={person.TraditionId} home={person.Home.Key} work={work} look={person.Look.ProfileId}/{person.Look.PaletteId}"));
+                $"role={person.RoleId} sched={person.ScheduleId} shading={person.Shading} trad={person.TraditionId} home={person.Home.Key} work={work} look={person.Look.ProfileId}/{person.Look.PaletteId}{delta}"));
         }
 
         return sb.ToString().TrimEnd();
@@ -107,6 +132,11 @@ public sealed partial class CraftSurviveProduct
             ? "none"
             : string.Join(", ", person.Look.GarmentSlots.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"));
 
+        string ledgerStatus = peopleLedger.Ledger.TryGet(person.Id, out PersonLedgerEntry? delta) && delta is not null
+            ? $"vitals={delta.Vitals?.Kind.ToString() ?? "healthy"} loc={delta.Location?.Kind.ToString() ?? "home"} " +
+              $"suppressed={peopleLedger.Ledger.IsHomeSlotSuppressed(person.Id, roster.SettlementKey)}"
+            : "baseline (0 save bytes)";
+
         return string.Create(CultureInfo.InvariantCulture,
             $"id={person.Id.ShortHex} origin={person.Origin} town={person.SettlementKey} slot={person.SlotKey}\n" +
             $"name={person.FullName} household={person.HouseholdId} ({person.HouseholdKind}) gender={person.Gender} age={PeopleCatalog.AgeBandName(person.AgeBand)}\n" +
@@ -116,6 +146,7 @@ public sealed partial class CraftSurviveProduct
             $"look={person.Look.ProfileId} archetype={person.Look.ArchetypeId} skinMode={person.Look.SkinMode} irisPx={person.Look.IrisPx} " +
             $"height={person.Look.HeightMetres:F3}m ageParam={person.Look.AgeParam:F3} muscle={person.Look.MuscleParam:F3} fat={person.Look.FatParam:F3}\n" +
             $"colours=(skin={person.Look.SkinTone}, hair={person.Look.HairColour}, eyes={person.Look.EyeColour}, palette={person.Look.PaletteId}:{person.Look.AccentColour})\n" +
-            $"garments=[{garments}] tags=[{string.Join(", ", person.Look.WardrobeTags)}] recipeSeed={person.RecipeSeed:x16}");
+            $"garments=[{garments}] tags=[{string.Join(", ", person.Look.WardrobeTags)}] recipeSeed={person.RecipeSeed:x16}\n" +
+            $"ledger={ledgerStatus}");
     }
 }

@@ -1,9 +1,11 @@
 using System.Text;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
+using Rusty.Engine.Testing;
 
 const ulong TestWorldSeed = 19UL;
 const double PadHeight = 10;
@@ -219,6 +221,212 @@ Check.Section("WorldNotable contract builds stable notable IDs without requiring
 
     Check.That(notable.Id == TownPopulation.NotablePersonId("port-lee-reckoner-chief") && notable.FullName == "Gideon Caldwell",
         "WorldNotable contract should produce stable ID and full name");
+});
+
+Check.Section("PeopleLedger self-prunes baseline entries and enforces single-body suppression (#11638)", () =>
+{
+    PeopleLedger ledger = new();
+    Check.That(ledger.Count == 0 && ledger.Capture().Length == 0, "fresh ledger holds zero entries");
+
+    string homeTown = "town:Port Lee";
+    string slotKey = TownPopulation.AdultSlotKey(0, 1, "house-north", 0);
+    PersonId residentId = TownPopulation.TownSlotId(homeTown, slotKey);
+    PersonOrigin residentOrigin = PersonOrigin.TownSlot(homeTown, slotKey);
+
+    // Upserting a pure baseline deterministic entry must immediately self-prune to 0 entries.
+    Check.That(!ledger.Upsert(new PersonLedgerEntry(residentId, residentOrigin)),
+        "untouched deterministic TownSlot entry must self-prune");
+    Check.That(ledger.Count == 0, "ledger remains empty after baseline upsert");
+
+    // Injured at home does not suppress the home slot; healing self-prunes back to 0.
+    Check.That(ledger.MarkInjured(residentId, residentOrigin, day: 5), "MarkInjured stores sparse diff");
+    Check.That(ledger.Count == 1 && !ledger.IsHomeSlotSuppressed(residentId, homeTown),
+        "injured resident at home stays at home slot");
+    Check.That(!ledger.ClearVitals(residentId) && ledger.Count == 0,
+        "clearing vitals on otherwise-baseline resident self-prunes to zero entries");
+
+    // Relocating to another town suppresses home slot and surfaces in EntriesAtSettlement; returning home self-prunes.
+    Check.That(ledger.Relocate(residentId, residentOrigin, "town:Stonebridge"), "Relocate stores location diff");
+    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown), "relocated resident suppresses home slot");
+    Check.That(ledger.EntriesAtSettlement("town:Stonebridge").Select(e => e.Id).SequenceEqual([residentId]),
+        "relocated resident appears at destination settlement");
+    Check.That(!ledger.Relocate(residentId, residentOrigin, homeTown) && ledger.Count == 0,
+        "relocating back to home settlement without target slot self-prunes to zero entries");
+
+    // Relocating within same town to a different slot still suppresses the original home slot.
+    Check.That(ledger.Relocate(residentId, residentOrigin, homeTown, "1,1/house-west/0"),
+        "relocating to a different slot in the same town keeps a delta");
+    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown),
+        "relocating to another slot in the same town suppresses original home slot");
+    Check.That(!ledger.ReturnHome(residentId) && ledger.Count == 0,
+        "ReturnHome self-prunes back to zero entries");
+
+    // Travelling, OffStage, Dead, and Removed all suppress home slot and never duplicate across settlements.
+    Check.That(ledger.SetTravelling(residentId, residentOrigin, "trail:keld-west"), "SetTravelling stores transit diff");
+    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown)
+        && ledger.EntriesTravelling("trail:keld-west").Count == 1
+        && ledger.EntriesAtSettlement(homeTown).Count == 0,
+        "travelling resident is suppressed at home and listed on route");
+
+    Check.That(ledger.SetOffStage(residentId, residentOrigin), "SetOffStage stores off-stage diff");
+    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown), "off-stage resident suppresses home slot");
+
+    Check.That(ledger.MarkDead(residentId, residentOrigin, day: 12, (-183801.5, 4.0, 133434.25)), "MarkDead stores death diff");
+    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown) && ledger.EntriesAtSettlement(homeTown).Count == 0,
+        "dead resident suppresses home slot and is excluded from living settlement arrivals");
+
+    // Memory tags normalize, deduplicate, and collapse to null when cleared.
+    PersonId notableId = TownPopulation.NotablePersonId("port-lee-factor");
+    PersonOrigin notableOrigin = PersonOrigin.Notable("port-lee-factor");
+    Check.That(ledger.RecordMemory(notableId, notableOrigin, met: true, standingDelta: 10, addTag: "referred"), "RecordMemory stores sparse memory");
+    Check.That(ledger.RecordMemory(notableId, notableOrigin, addTag: "almanac"), "adding second memory tag succeeds");
+    Check.That(ledger.TryGet(notableId, out PersonLedgerEntry? notableEntry) && notableEntry?.Memory?.Tags?.SequenceEqual(["almanac", "referred"]) == true,
+        "memory tags are sorted canonically");
+    Check.That(!ledger.RecordMemory(notableId, notableOrigin, met: false, standingDelta: 0, removeTag: "almanac") || ledger.Count > 0,
+        "partial memory clear still keeps remaining tag");
+    Check.That(!ledger.RecordMemory(notableId, notableOrigin, removeTag: "referred") && !ledger.TryGet(notableId, out _),
+        "clearing last memory field self-prunes notable entry");
+
+    // Minted entries do not auto-prune when all optional diffs are null.
+    PersonId mintedId = new(0x7000_0000_0000_0001UL);
+    PersonOrigin mintedOrigin = PersonOrigin.Minted(0xABCD_1234UL, "traveller", "spanish");
+    Check.That(ledger.Upsert(new PersonLedgerEntry(mintedId, mintedOrigin)),
+        "Minted entry with null deltas stays persisted because it has no deterministic baseline");
+});
+
+Check.Section("PeopleLedger prunes unresolvable targets cleanly on load or town block swap (#11638)", () =>
+{
+    PeopleLedger ledger = new();
+    Settlement townSettlement = Seated("Alder Reach", SettlementKind.Town, -50_000, 35_000, farmed: true);
+    TownSite baseSite = TownSite.For(townSettlement, towns, Flat)!;
+    TownRoster baseRoster = TownPopulation.Resolve(TestWorldSeed, baseSite, towns, "valley:alder", culture, people);
+
+    // Record a diff on one real resident, one stale renamed-town resident, one stale notable, and one minted person.
+    PersonRecord real = baseRoster.People[0];
+    ledger.MarkInjured(real.Id, PersonOrigin.TownSlot(real.SettlementKey, real.SlotKey), day: 3);
+
+    PersonId staleSlotId = TownPopulation.TownSlotId(baseRoster.SettlementKey, "9,9/removed-house/0");
+    ledger.MarkDead(staleSlotId, PersonOrigin.TownSlot(baseRoster.SettlementKey, "9,9/removed-house/0"), day: 2);
+
+    PersonId renamedTownId = TownPopulation.TownSlotId("town:Old Renamed Town", "0,0/house-north/0");
+    ledger.MarkDead(renamedTownId, PersonOrigin.TownSlot("town:Old Renamed Town", "0,0/house-north/0"), day: 2);
+
+    PersonId staleNotableId = TownPopulation.NotablePersonId("retired-notable");
+    ledger.SetOffStage(staleNotableId, PersonOrigin.Notable("retired-notable"));
+
+    PersonId mintedId = new(0x8000_0000_0000_0099UL);
+    ledger.Upsert(new PersonLedgerEntry(mintedId, PersonOrigin.Minted(42UL, "traveller", "french")));
+
+    int prunedTown = ledger.PruneStaleTownSlots(baseRoster.SettlementKey, new HashSet<PersonId>(baseRoster.People.Select(p => p.Id)));
+    Check.Equal(1, prunedTown, "PruneStaleTownSlots drops only the stale slot in that settlement");
+    Check.That(ledger.TryGet(real.Id, out _) && !ledger.TryGet(staleSlotId, out _),
+        "valid resident kept while unresolvable slot in same town is pruned");
+    Check.That(ledger.TryGet(renamedTownId, out _) && ledger.TryGet(mintedId, out _),
+        "other towns and minted entries untouched by single-town prune");
+
+    int prunedWorld = ledger.PruneUnresolvable((origin, id) =>
+        origin.Kind == PersonOriginKind.TownSlot && origin.SettlementKey == baseRoster.SettlementKey && id == real.Id);
+    Check.Equal(2, prunedWorld, "PruneUnresolvable drops renamed-town slot and unresolvable notable");
+    Check.That(ledger.Count == 2 && ledger.TryGet(real.Id, out _) && ledger.TryGet(mintedId, out _),
+        "only resolvable TownSlot and Minted entries survive world prune");
+});
+
+Check.Section("PeopleLedgerCodec validates, round-trips, and rejects invalid/unsorted blobs (#11638)", () =>
+{
+    SaveIdentity id = new(GeneratorVersion: 108, Seed: TestWorldSeed);
+    PeopleLedgerCodec codec = new(id);
+
+    byte[] emptyBlob = codec.Encode([]);
+    Check.Equal(SaveEnvelope.HeaderBytes, emptyBlob.Length, "empty ledger encodes to 32-byte envelope with 0 payload bytes");
+    Check.Equal(0, codec.Decode(emptyBlob).Count, "empty ledger decodes to 0 entries");
+
+    PersonId p1 = TownPopulation.TownSlotId("town:Port Lee", "0,1/house-north/0");
+    PersonId p2 = TownPopulation.NotablePersonId("port-lee-factor");
+    PersonId p3 = new(0x9000_0000_0000_0005UL);
+    PersonLedgerEntry[] entries =
+    [
+        .. new[]
+        {
+            new PersonLedgerEntry(p1, PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"),
+                Vitals: PersonVitalDiff.Dead(14, (-183801.5, 4.0, 133434.25)),
+                Identity: new PersonIdentityDiff(GivenName: "Old Martin", RoleId: "keeper"),
+                Memory: new PersonMemoryDiff(true, -5, ["grudge", "met-at-quay"])),
+            new PersonLedgerEntry(p2, PersonOrigin.Notable("port-lee-factor"),
+                Location: PersonLocationDiff.Travelling("trail:keld")),
+            new PersonLedgerEntry(p3, PersonOrigin.Minted(777UL, "traveller", "spanish"),
+                Location: PersonLocationDiff.Relocated("town:Stonebridge", "1,0/inn/0")),
+        }.OrderBy(e => e.Id),
+    ];
+
+    byte[] encoded = codec.Encode(entries);
+    IReadOnlyList<PersonLedgerEntry> decoded = codec.Decode(encoded);
+    Check.That(entries.SequenceEqual(decoded), "codec round-trips TownSlot, Notable, and Minted entries identically");
+
+    // Reject empty baseline deterministic entry at codec boundary.
+    Check.Throws<InvalidOperationException>(() =>
+        codec.Encode([new PersonLedgerEntry(p1, PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"))]),
+        "codec refuses empty baseline deterministic entry");
+
+    // Reject mismatched deterministic PersonId.
+    Check.Throws<InvalidOperationException>(() =>
+        codec.Encode([new PersonLedgerEntry(new PersonId(12345UL), PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"), Vitals: PersonVitalDiff.Injured(1))]),
+        "codec refuses mismatched deterministic PersonId");
+
+    // Reject unsorted entries.
+    Check.Throws<InvalidOperationException>(() => codec.Encode([entries[1], entries[0]]),
+        "codec refuses entries out of canonical PersonId order");
+
+    // Reject non-finite death coordinates.
+    Check.Throws<InvalidOperationException>(() =>
+        codec.Encode([new PersonLedgerEntry(p1, PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"), Vitals: PersonVitalDiff.Dead(1, (double.NaN, 0, 0)))]),
+        "codec refuses non-finite death coordinates");
+});
+
+Check.Section("PeopleLedgerStore persists zero bytes while untouched and round-trips through ProductStore (#11638)", () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "craft-people-ledger-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        SaveIdentity id = new(GeneratorVersion: 108, Seed: TestWorldSeed);
+        string homeTown = "town:Port Lee";
+        string slotKey = TownPopulation.AdultSlotKey(0, 1, "house-north", 0);
+        PersonId residentId = TownPopulation.TownSlotId(homeTown, slotKey);
+        PersonOrigin origin = PersonOrigin.TownSlot(homeTown, slotKey);
+
+        using EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root });
+        host.Call(engine =>
+        {
+            using ProductStore store = new(engine);
+            PeopleLedgerStore first = new(engine, store, id);
+            first.Start();
+
+            // Saving an untouched ledger writes 0 bytes (key remains absent on disk).
+            Check.That(first.Save(), "saving untouched ledger succeeds as no-op");
+            (bool presentUntouched, int bytesUntouched) = first.Probe();
+            Check.That(!presentUntouched && bytesUntouched == 0, "untouched world writes 0 bytes for people/ledger");
+
+            // Recording a real sparse diff writes the blob; reloading restores it cleanly.
+            Check.That(first.ApplyAndSave(l => l.MarkDead(residentId, origin, day: 9, (10.5, 4.0, -22.25))),
+                "recording death diff saves ledger");
+            (bool presentAfter, int bytesAfter) = first.Probe();
+            Check.That(presentAfter && bytesAfter > SaveEnvelope.HeaderBytes, "diverged resident persists non-empty ledger");
+
+            PeopleLedgerStore reloaded = new(engine, store, id);
+            reloaded.Start();
+            Check.That(reloaded.Ledger.Count == 1 && reloaded.Ledger.IsHomeSlotSuppressed(residentId, homeTown),
+                "reloaded store restores sparse death diff and suppresses home slot");
+
+            // Clearing the diff self-prunes to 0 entries and saves cleanly so a subsequent reload stays empty.
+            Check.That(reloaded.ApplyAndSave(l => l.ClearVitals(residentId)), "clearing vitals self-prunes and saves");
+            PeopleLedgerStore afterClear = new(engine, store, id);
+            afterClear.Start();
+            Check.Equal(0, afterClear.Ledger.Count, "reloading after self-prune stays at zero entries");
+        });
+    }
+    finally
+    {
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+    }
 });
 
 return Check.Finish("People");

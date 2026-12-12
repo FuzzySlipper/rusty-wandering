@@ -170,6 +170,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // How its towns have changed (#11407), taken up before any town is stood.
         townDevelopment = new TownDevelopmentStore(context.Engine, store, terrain.SaveIdentity, townContent);
         townDevelopment.Start();
+        peopleLedger = new Modules.People.PeopleLedgerStore(context.Engine, store, terrain.SaveIdentity);
+        peopleLedger.Start();
         // A continent's expedition starts at its sea port (#9895); a world without one at the spawn column.
         LocateTowns();
         System.Numerics.Vector2 start = StartColumn();
@@ -392,7 +394,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
-        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout)));
+        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(productDebug));

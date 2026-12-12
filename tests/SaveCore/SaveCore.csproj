@@ -69,5 +69,7 @@
     <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
     <Compile Include="$(ProductModules)Options/GameOptions.cs" LinkBase="Product/Options" />
     <Compile Include="$(ProductModules)Towns/TownDevelopmentCodec.cs" LinkBase="Product/Towns" />
+    <Compile Include="$(ProductModules)Towns/TownWealth.cs;$(ProductModules)Towns/TownCulture.cs;$(ProductModules)Towns/TownBlocks.cs;$(ProductModules)Towns/TownContent.cs;$(ProductModules)Towns/TownInteriors.cs;$(ProductModules)Towns/TownPlans.cs;$(ProductModules)Towns/TownDevelopment.cs;$(ProductModules)Towns/TownSite.cs" LinkBase="Product/Towns" />
+    <Compile Include="$(ProductModules)People/PersonModels.cs;$(ProductModules)People/PeopleCatalog.cs;$(ProductModules)People/TownPopulation.cs;$(ProductModules)People/PeopleLedger.cs;$(ProductModules)People/PeopleLedgerCodec.cs" LinkBase="Product/People" />
   </ItemGroup>
 </Project>
