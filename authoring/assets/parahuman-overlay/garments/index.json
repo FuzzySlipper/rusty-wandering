@@ -54,6 +54,31 @@
       }
     },
     {
+      "id": "wy-striped-wool-skirt",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal & Ochre Striped Wool Skirt (1840s)",
+      "file": "skirt/wy-striped-wool-skirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.554,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "striped",
+        "wool",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-charcoal-duck-trousers",
       "garment": "trousers",
       "slot": "bottom",
@@ -198,6 +223,83 @@
         "vMin": 0.04,
         "vMax": 0.92
       }
+    },
+    {
+      "id": "wy-leather-apron",
+      "garment": "apron",
+      "slot": "cloak",
+      "label": "Wandering Years Heavy Oiled Leather Artisan Apron (1840s)",
+      "file": "apron/wy-leather-apron.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:apron",
+      "uvBounds": {
+        "vMin": 0.04,
+        "vMax": 0.92
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "apron",
+        "leather",
+        "blacksmith",
+        "craftsman",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-cranberry-wool-shawl",
+      "garment": "cloak",
+      "slot": "cloak",
+      "label": "Wandering Years Cranberry Fringed Wool Shawl (1840s)",
+      "file": "cloak/wy-cranberry-wool-shawl.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "cloak:short",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.718
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shawl",
+        "cloak",
+        "capelet",
+        "wool",
+        "female",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-wool-shawl-tintable",
+      "garment": "cloak",
+      "slot": "cloak",
+      "label": "Wandering Years Fringed Woven Wool Shawl (Tintable, 1840s)",
+      "file": "cloak/wy-wool-shawl-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#6e383d",
+      "uvLayout": "v1",
+      "shell": "cloak:short",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.718
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shawl",
+        "cloak",
+        "capelet",
+        "wool",
+        "tintable",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-frock-coat-tintable",
@@ -509,6 +611,34 @@
         "vMax": 0.972
       },
       "sleeve": "short"
+    },
+    {
+      "id": "wy-frontier-smock-tintable",
+      "garment": "tunic",
+      "slot": "top",
+      "label": "Wandering Years Belted Linen Frontier Work Smock (Tintable, 1840s)",
+      "file": "tunic/wy-frontier-smock-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#c6c0b2",
+      "uvLayout": "v2",
+      "shell": "tunic",
+      "sleeve": "short",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.952
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "tunic",
+        "smock",
+        "linen",
+        "workwear",
+        "tintable",
+        "pixel-256"
+      ]
     }
   ]
 }

@@ -1,0 +1,61 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "male",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-work-boots",
+    "belt": "wy-leather-belt",
+    "hair": "swept-short-tintable",
+    "beard": "trimmed-full-amiga"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 1,
+    "body.age": 0.76,
+    "body.muscle": 0.68,
+    "body.fat": 0.32,
+    "body.proportions": 0.8,
+    "body.shoulderWidth": 1.08,
+    "body.waistWidth": 1.02,
+    "frame.height": 1.8,
+    "outfit.top": "tunic",
+    "outfit.neckline": "slit",
+    "outfit.hemLength": 0.14,
+    "outfit.sleeveLength": 0.9,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "apron",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.54,
+    "outfit.fullness": 0.48,
+    "style.skinTone": "#bf8966",
+    "style.eyeColor": "#5c6468",
+    "style.hairColor": "#6e6e6c"
+  },
+  "garmentTextures": {
+    "top": "wy-frontier-smock-tintable",
+    "bottom": "wy-charcoal-duck-trousers",
+    "cloak": "wy-leather-apron"
+  },
+  "garmentTints": {
+    "top": "#c4beb0"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-elder-m",
+    "brows": "wy-elder-m",
+    "lips": "wy-elder-m",
+    "nose": "wy-elder-m",
+    "complexion": "wy-elder-m",
+    "irises": "amiga-crisp",
+    "browColor": "#636260",
+    "eyeColor": "#5c6468",
+    "nearest": true,
+    "irisPx": 9
+  }
+}

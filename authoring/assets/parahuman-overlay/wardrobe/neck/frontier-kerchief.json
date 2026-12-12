@@ -1,0 +1,69 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "frontier-kerchief",
+  "slot": "neck",
+  "label": "1840s Folded Cloth Frontier Kerchief",
+  "tags": [
+    "1840s",
+    "frontier",
+    "neck",
+    "kerchief",
+    "bandana",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "neck/frontier-kerchief.glb",
+  "mirror": false,
+  "source": "blip3d-image",
+  "prompt": "1840s folded triangular cloth neck kerchief collar ring matching <Picture 1>, hollow open center ring, neat front knot",
+  "rawTris": 195184,
+  "tris": 1800,
+  "verts": 890,
+  "uvIslands": 227,
+  "glbBytes": 103156,
+  "boundsMin": [
+    -0.4796,
+    -0.4123,
+    -0.4967
+  ],
+  "boundsMax": [
+    0.4787,
+    0.4152,
+    0.4985
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.04,
+      1.04,
+      1.04
+    ],
+    "offsetM": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "neck",
+    "boxMinM": [
+      -0.11,
+      -0.095,
+      -0.095
+    ],
+    "boxMaxM": [
+      0.11,
+      0.045,
+      0.115
+    ]
+  },
+  "updatedAt": "2026-12-12T15:11:41Z",
+  "tintable": true,
+  "defaultTint": "#7a3b34"
+}

@@ -1,0 +1,325 @@
+{
+  "schema": "parahuman-archetype/1",
+  "id": "wy-traveler",
+  "label": "Wandering Years Frontier Traveler & Surveyor (1840s)",
+  "description": "1840s trail surveyor, courier, and wayfarer archetype with weathered coats & plaid waistcoats, waxed canvas rucksacks or leather satchels, folded kerchiefs, slouch & round-crown hats, and tall riding boots.",
+  "tags": [
+    "wandering-years",
+    "1840s",
+    "male",
+    "traveler",
+    "surveyor",
+    "archetype"
+  ],
+  "base": {
+    "schema": "parahuman/1",
+    "preset": "mpfb-wayfarer",
+    "gender": "male",
+    "quality": "medium",
+    "clothQuality": "high",
+    "surface": "styled",
+    "pose": "portrait",
+    "mittenHands": false,
+    "params": {
+      "body.archetype": "neutral",
+      "body.gender": 1,
+      "body.proportions": 0.8,
+      "outfit.top": "shirt",
+      "outfit.neckline": "folded",
+      "outfit.hemLength": -0.06,
+      "outfit.sleeveLength": 1.06,
+      "outfit.bottom": "trousers",
+      "outfit.cloak": "coat",
+      "outfit.armor": "none",
+      "outfit.belt": "cinched",
+      "outfit.shoes": "boots",
+      "outfit.fit": 0.56,
+      "outfit.fullness": 0.42
+    }
+  },
+  "bodyRanges": {
+    "frame.height": [
+      1.72,
+      1.85
+    ],
+    "body.age": [
+      0.26,
+      0.62
+    ],
+    "body.muscle": [
+      0.38,
+      0.6
+    ],
+    "body.fat": [
+      0.14,
+      0.3
+    ],
+    "body.shoulderWidth": [
+      0.96,
+      1.06
+    ],
+    "body.waistWidth": [
+      0.88,
+      0.98
+    ]
+  },
+  "palettes": {
+    "style.skinTone": [
+      "#c89370",
+      "#bc8663",
+      "#ab7756",
+      "#d8a888"
+    ],
+    "style.hairColor": [
+      "#3d2c20",
+      "#5a3f2b",
+      "#2a231e",
+      "#6d5037",
+      "#5c5751"
+    ],
+    "style.eyeColor": [
+      "#4c5a4c",
+      "#534632",
+      "#4d6175",
+      "#5a6063"
+    ]
+  },
+  "colorways": [
+    {
+      "id": "trail-olive",
+      "label": "Trail Olive & Ochre",
+      "weight": 1.2,
+      "slots": {
+        "cloak": "#464234",
+        "top": "#d2ccb8",
+        "bottom": "#8c744e",
+        "hat": "#484234",
+        "neck": "#7a3b34"
+      }
+    },
+    {
+      "id": "ridge-umber",
+      "label": "Ridge Umber & Corduroy",
+      "weight": 1.1,
+      "slots": {
+        "cloak": "#543e2d",
+        "top": "#d6ceba",
+        "bottom": "#4a3f34",
+        "hat": "#3f3227",
+        "neck": "#465848"
+      }
+    },
+    {
+      "id": "river-slate",
+      "label": "River Slate & Buff",
+      "weight": 1.0,
+      "slots": {
+        "cloak": "#35404a",
+        "top": "#cbc5b4",
+        "bottom": "#7d725c",
+        "hat": "#30363c",
+        "neck": "#854a30"
+      }
+    },
+    {
+      "id": "pine-moss",
+      "label": "Pine Moss & Charcoal",
+      "weight": 0.9,
+      "slots": {
+        "cloak": "#454e3d",
+        "top": "#d4ccb8",
+        "bottom": "#3b3f45",
+        "hat": "#3d4338",
+        "neck": "#8a5a32"
+      }
+    }
+  ],
+  "outfitPools": {
+    "top": [
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.1,
+        "hemLength": -0.06,
+        "texture": "wy-folded-shirt-tintable",
+        "weight": 0.75
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.92,
+        "hemLength": -0.04,
+        "texture": "wy-slit-workshirt-tintable",
+        "weight": 0.25
+      }
+    ],
+    "bottom": [
+      {
+        "style": "trousers",
+        "texture": "wy-corduroy-trousers-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-trousers-tintable",
+        "weight": 0.45
+      }
+    ],
+    "cloak": [
+      {
+        "style": "coat",
+        "hemLength": -0.04,
+        "texture": "wy-frock-coat-tintable",
+        "weight": 0.5
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-plaid-waistcoat",
+        "weight": 0.3
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-waistcoat-tintable",
+        "weight": 0.2
+      }
+    ]
+  },
+  "wardrobePools": {
+    "hat": [
+      {
+        "id": "slouch-felt",
+        "weight": 0.55
+      },
+      {
+        "id": "round-crown-hat",
+        "weight": 0.25
+      },
+      {
+        "id": "flat-cap",
+        "weight": 0.15
+      },
+      {
+        "id": null,
+        "weight": 0.05
+      }
+    ],
+    "neck": [
+      {
+        "id": "frontier-kerchief",
+        "weight": 0.65
+      },
+      {
+        "id": null,
+        "weight": 0.35
+      }
+    ],
+    "pack": [
+      {
+        "id": "canvas-rucksack",
+        "weight": 0.65
+      },
+      {
+        "id": null,
+        "weight": 0.35
+      }
+    ],
+    "satchel": [
+      {
+        "id": "surveyor-satchel",
+        "weight": 0.45
+      },
+      {
+        "id": null,
+        "weight": 0.55
+      }
+    ],
+    "hair": [
+      {
+        "id": "swept-parted-tintable",
+        "weight": 1.0
+      },
+      {
+        "id": "tousled-medium-tintable",
+        "weight": 0.9
+      },
+      {
+        "id": "swept-short-tintable",
+        "weight": 0.6
+      }
+    ],
+    "beard": [
+      {
+        "id": null,
+        "weight": 0.5
+      },
+      {
+        "id": "trimmed-full-amiga",
+        "weight": 0.4
+      },
+      {
+        "id": "goatee-pointed-amiga",
+        "weight": 0.1
+      }
+    ],
+    "boots": [
+      {
+        "id": "wy-riding-boots",
+        "weight": 0.6
+      },
+      {
+        "id": "wy-work-boots",
+        "weight": 0.4
+      }
+    ],
+    "belt": [
+      {
+        "id": "wy-leather-belt",
+        "weight": 1.0
+      }
+    ]
+  },
+  "faceSets": [
+    {
+      "id": "wy-factor",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-factor",
+      "brows": "wy-factor",
+      "lips": "wy-factor",
+      "nose": "wy-factor",
+      "complexion": "wy-factor",
+      "irises": "amiga-crisp",
+      "browColor": "#3b2d22",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-drover",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-drover",
+      "brows": "wy-drover",
+      "lips": "wy-drover",
+      "nose": "wy-drover",
+      "complexion": "wy-drover",
+      "irises": "amiga-crisp",
+      "browColor": "#4c3524",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-wharfhand",
+      "weight": 0.8,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-wharfhand",
+      "brows": "wy-wharfhand",
+      "lips": "wy-wharfhand",
+      "nose": "wy-wharfhand",
+      "complexion": "wy-wharfhand",
+      "irises": "amiga-crisp",
+      "browColor": "#2b2018",
+      "nearest": true,
+      "irisPx": 9
+    }
+  ]
+}

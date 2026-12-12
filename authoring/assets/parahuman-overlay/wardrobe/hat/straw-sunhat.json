@@ -1,0 +1,69 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "straw-sunhat",
+  "slot": "hat",
+  "label": "1840s Braided Straw Wide-Brim Sun Hat",
+  "tags": [
+    "1840s",
+    "frontier",
+    "hat",
+    "straw",
+    "harvest",
+    "wandering-years"
+  ],
+  "file": "hat/straw-sunhat.glb",
+  "mirror": false,
+  "source": "blip3d-image",
+  "prompt": "1840s braided golden straw wide-brim sun hat matching <Picture 1>, low flat-top crown, dark olive ribbon bow",
+  "rawTris": 192924,
+  "tris": 2600,
+  "verts": 1266,
+  "uvIslands": 209,
+  "glbBytes": 199228,
+  "boundsMin": [
+    -0.4983,
+    -0.4918,
+    -0.1886
+  ],
+  "boundsMax": [
+    0.4997,
+    0.4922,
+    0.1907
+  ],
+  "fit": {
+    "rotDeg": [
+      -3.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.08,
+      1.08,
+      1.08
+    ],
+    "offsetM": [
+      0.0,
+      0.012,
+      -0.004
+    ],
+    "hairPolicy": "tuck-crown"
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.72
+  },
+  "updatedAt": "2026-12-12T15:11:41Z"
+}

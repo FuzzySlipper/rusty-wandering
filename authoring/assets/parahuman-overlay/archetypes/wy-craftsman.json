@@ -1,0 +1,300 @@
+{
+  "schema": "parahuman-archetype/1",
+  "id": "wy-craftsman",
+  "label": "Wandering Years Craftsman & Smith (1840s)",
+  "description": "1840s river-town artisan, carpenter, wheelwright, and blacksmith archetype featuring belted linen work smocks, heavy oiled-leather and canvas aprons, flat caps, and frontier kerchiefs.",
+  "tags": [
+    "wandering-years",
+    "1840s",
+    "male",
+    "craftsman",
+    "artisan",
+    "archetype"
+  ],
+  "base": {
+    "schema": "parahuman/1",
+    "preset": "mpfb-wayfarer",
+    "gender": "male",
+    "quality": "medium",
+    "clothQuality": "high",
+    "surface": "styled",
+    "pose": "portrait",
+    "mittenHands": false,
+    "params": {
+      "body.archetype": "neutral",
+      "body.gender": 1,
+      "body.proportions": 0.8,
+      "outfit.top": "tunic",
+      "outfit.neckline": "slit",
+      "outfit.hemLength": 0.12,
+      "outfit.sleeveLength": 0.9,
+      "outfit.bottom": "trousers",
+      "outfit.cloak": "apron",
+      "outfit.armor": "none",
+      "outfit.belt": "cinched",
+      "outfit.shoes": "boots",
+      "outfit.fit": 0.54,
+      "outfit.fullness": 0.46
+    }
+  },
+  "bodyRanges": {
+    "frame.height": [
+      1.72,
+      1.86
+    ],
+    "body.age": [
+      0.3,
+      0.78
+    ],
+    "body.muscle": [
+      0.48,
+      0.74
+    ],
+    "body.fat": [
+      0.18,
+      0.4
+    ],
+    "body.shoulderWidth": [
+      1.0,
+      1.12
+    ],
+    "body.waistWidth": [
+      0.92,
+      1.06
+    ]
+  },
+  "palettes": {
+    "style.skinTone": [
+      "#c89370",
+      "#bc8663",
+      "#a87454",
+      "#d6a686"
+    ],
+    "style.hairColor": [
+      "#36281f",
+      "#523b2c",
+      "#26201c",
+      "#6c6c6a",
+      "#858481"
+    ],
+    "style.eyeColor": [
+      "#4c5a4c",
+      "#543f2d",
+      "#5a6063",
+      "#4c5f73"
+    ]
+  },
+  "colorways": [
+    {
+      "id": "forge-chestnut",
+      "label": "Forge Leather & Slate",
+      "weight": 1.2,
+      "slots": {
+        "top": "#c4beb0",
+        "bottom": "#343b44",
+        "cloak": "#6b4730",
+        "hat": "#3b3e42",
+        "neck": "#7a3b34"
+      }
+    },
+    {
+      "id": "timber-ochre",
+      "label": "Timber Duck & Umber",
+      "weight": 1.1,
+      "slots": {
+        "top": "#cfc7b2",
+        "bottom": "#5c4d3e",
+        "cloak": "#c2b69e",
+        "hat": "#4e4336",
+        "neck": "#465848"
+      }
+    },
+    {
+      "id": "mill-charcoal",
+      "label": "Mill Linen & Charcoal",
+      "weight": 1.0,
+      "slots": {
+        "top": "#bab7ad",
+        "bottom": "#3a3836",
+        "cloak": "#57483c",
+        "hat": "#35383c",
+        "neck": "#3d5066"
+      }
+    },
+    {
+      "id": "cooper-sage",
+      "label": "Cooper Sage & Corduroy",
+      "weight": 0.9,
+      "slots": {
+        "top": "#b5b8aa",
+        "bottom": "#45392f",
+        "cloak": "#b8b09c",
+        "hat": "#454a42",
+        "neck": "#855232"
+      }
+    }
+  ],
+  "outfitPools": {
+    "top": [
+      {
+        "style": "tunic",
+        "neckline": "slit",
+        "sleeveLength": 0.9,
+        "hemLength": 0.14,
+        "texture": "wy-frontier-smock-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.88,
+        "hemLength": -0.04,
+        "texture": "wy-slit-workshirt-tintable",
+        "weight": 0.45
+      }
+    ],
+    "bottom": [
+      {
+        "style": "trousers",
+        "texture": "wy-trousers-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-corduroy-trousers-tintable",
+        "weight": 0.45
+      }
+    ],
+    "cloak": [
+      {
+        "style": "apron",
+        "texture": "wy-leather-apron",
+        "weight": 0.5
+      },
+      {
+        "style": "apron",
+        "texture": "wy-apron-tintable",
+        "weight": 0.3
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-waistcoat-tintable",
+        "weight": 0.2
+      }
+    ]
+  },
+  "wardrobePools": {
+    "hat": [
+      {
+        "id": "flat-cap",
+        "weight": 0.45
+      },
+      {
+        "id": "slouch-felt",
+        "weight": 0.15
+      },
+      {
+        "id": null,
+        "weight": 0.4
+      }
+    ],
+    "neck": [
+      {
+        "id": "frontier-kerchief",
+        "weight": 0.45
+      },
+      {
+        "id": null,
+        "weight": 0.55
+      }
+    ],
+    "hair": [
+      {
+        "id": "swept-short-tintable",
+        "weight": 1.0
+      },
+      {
+        "id": "tousled-medium-tintable",
+        "weight": 0.85
+      },
+      {
+        "id": "buzz-short-tintable",
+        "weight": 0.55
+      },
+      {
+        "id": "curly-short-tintable",
+        "weight": 0.45
+      }
+    ],
+    "beard": [
+      {
+        "id": "trimmed-full-amiga",
+        "weight": 0.55
+      },
+      {
+        "id": null,
+        "weight": 0.35
+      },
+      {
+        "id": "goatee-pointed-amiga",
+        "weight": 0.1
+      }
+    ],
+    "boots": [
+      {
+        "id": "wy-work-boots",
+        "weight": 1.0
+      }
+    ],
+    "belt": [
+      {
+        "id": "wy-leather-belt",
+        "weight": 1.0
+      }
+    ]
+  },
+  "faceSets": [
+    {
+      "id": "wy-elder-m",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-elder-m",
+      "brows": "wy-elder-m",
+      "lips": "wy-elder-m",
+      "nose": "wy-elder-m",
+      "complexion": "wy-elder-m",
+      "irises": "amiga-crisp",
+      "browColor": "#636260",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-wharfhand",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-wharfhand",
+      "brows": "wy-wharfhand",
+      "lips": "wy-wharfhand",
+      "nose": "wy-wharfhand",
+      "complexion": "wy-wharfhand",
+      "irises": "amiga-crisp",
+      "browColor": "#2b2018",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-drover",
+      "weight": 0.8,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-drover",
+      "brows": "wy-drover",
+      "lips": "wy-drover",
+      "nose": "wy-drover",
+      "complexion": "wy-drover",
+      "irises": "amiga-crisp",
+      "browColor": "#4c3524",
+      "nearest": true,
+      "irisPx": 9
+    }
+  ]
+}

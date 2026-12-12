@@ -165,24 +165,34 @@
       {
         "style": "long-skirt",
         "texture": "wy-long-skirt-tintable",
-        "weight": 1.0
+        "weight": 0.65
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-striped-wool-skirt",
+        "weight": 0.35
       }
     ],
     "cloak": [
       {
         "style": "apron",
         "texture": "wy-apron-tintable",
-        "weight": 0.4
+        "weight": 0.32
       },
       {
         "style": "coat",
         "hemLength": -0.04,
         "texture": "wy-pelisse-coat-tintable",
-        "weight": 0.35
+        "weight": 0.28
+      },
+      {
+        "style": "short",
+        "texture": "wy-wool-shawl-tintable",
+        "weight": 0.22
       },
       {
         "style": "none",
-        "weight": 0.25
+        "weight": 0.18
       }
     ]
   },
@@ -190,11 +200,15 @@
     "hat": [
       {
         "id": "sun-bonnet",
-        "weight": 0.42
+        "weight": 0.28
+      },
+      {
+        "id": "straw-sunhat",
+        "weight": 0.22
       },
       {
         "id": null,
-        "weight": 0.58
+        "weight": 0.5
       }
     ],
     "hair": [
@@ -254,6 +268,20 @@
       "complexion": "wy-provisioner",
       "irises": "amiga-crisp",
       "browColor": "#3c312a",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-elder-f",
+      "weight": 0.7,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-elder-f",
+      "brows": "wy-elder-f",
+      "lips": "wy-elder-f",
+      "nose": "wy-elder-f",
+      "complexion": "wy-elder-f",
+      "irises": "amiga-crisp",
+      "browColor": "#757370",
       "nearest": true,
       "irisPx": 9
     }

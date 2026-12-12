@@ -31,6 +31,32 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-elder-f",
+      "slot": "brows",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "brows/wy-elder-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#835741",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "brows",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "brows/wy-elder-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#503d32",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-factor",
       "slot": "brows",
       "label": "Wandering Years Frontier Factor Face (1840s)",
@@ -97,6 +123,32 @@
       "slot": "complexion",
       "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
       "file": "complexion/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-f",
+      "slot": "complexion",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "complexion/wy-elder-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "complexion",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "complexion/wy-elder-m.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -181,6 +233,32 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-elder-f",
+      "slot": "eyes",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "eyes/wy-elder-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "eyes",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "eyes/wy-elder-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-factor",
       "slot": "eyes",
       "label": "Wandering Years Frontier Factor Face (1840s)",
@@ -256,6 +334,32 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-elder-f",
+      "slot": "lips",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "lips/wy-elder-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#763829",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "lips",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "lips/wy-elder-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#985945",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-factor",
       "slot": "lips",
       "label": "Wandering Years Frontier Factor Face (1840s)",
@@ -322,6 +426,32 @@
       "slot": "nose",
       "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
       "file": "nose/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-f",
+      "slot": "nose",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "nose/wy-elder-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "nose",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "nose/wy-elder-m.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [

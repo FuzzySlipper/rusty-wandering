@@ -179,6 +179,27 @@
       "updatedAt": "2026-12-12T12:59:58Z"
     },
     {
+      "id": "straw-sunhat",
+      "slot": "hat",
+      "label": "1840s Braided Straw Wide-Brim Sun Hat",
+      "tags": [
+        "1840s",
+        "frontier",
+        "hat",
+        "straw",
+        "harvest",
+        "wandering-years"
+      ],
+      "file": "hat/straw-sunhat.glb",
+      "meta": "hat/straw-sunhat.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 209,
+      "glbBytes": 199228,
+      "source": "blip3d-image",
+      "updatedAt": "2026-12-12T15:11:41Z"
+    },
+    {
       "id": "sun-bonnet",
       "slot": "hat",
       "label": "1840s Frontier Cloth Sunbonnet",
@@ -202,6 +223,53 @@
       "updatedAt": "2026-12-12T14:54:43Z",
       "tintable": true,
       "defaultTint": "#c8bfa8"
+    },
+    {
+      "id": "frontier-kerchief",
+      "slot": "neck",
+      "label": "1840s Folded Cloth Frontier Kerchief",
+      "tags": [
+        "1840s",
+        "frontier",
+        "neck",
+        "kerchief",
+        "bandana",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "neck/frontier-kerchief.glb",
+      "meta": "neck/frontier-kerchief.json",
+      "mirror": false,
+      "tris": 1800,
+      "uvIslands": 227,
+      "glbBytes": 103156,
+      "source": "blip3d-image",
+      "updatedAt": "2026-12-12T15:11:41Z",
+      "tintable": true,
+      "defaultTint": "#7a3b34"
+    },
+    {
+      "id": "canvas-rucksack",
+      "slot": "pack",
+      "label": "1840s Waxed Canvas & Leather Rucksack",
+      "tags": [
+        "1840s",
+        "frontier",
+        "pack",
+        "backpack",
+        "canvas",
+        "leather",
+        "traveler",
+        "wandering-years"
+      ],
+      "file": "pack/canvas-rucksack.glb",
+      "meta": "pack/canvas-rucksack.json",
+      "mirror": false,
+      "tris": 2800,
+      "uvIslands": 738,
+      "glbBytes": 251792,
+      "source": "blip3d-image",
+      "updatedAt": "2026-12-12T15:11:41Z"
     },
     {
       "id": "surveyor-satchel",

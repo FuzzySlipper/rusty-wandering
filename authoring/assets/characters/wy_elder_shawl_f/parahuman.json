@@ -1,0 +1,61 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "female",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-walking-shoes",
+    "belt": "wy-narrow-belt",
+    "hair": "low-ponytail-tintable"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 0,
+    "body.age": 0.82,
+    "body.muscle": 0.28,
+    "body.fat": 0.48,
+    "body.proportions": 0.78,
+    "body.hourglass": 0.28,
+    "body.chestShape": 0.36,
+    "body.hipWidth": 1.04,
+    "frame.height": 1.6,
+    "outfit.top": "shirt",
+    "outfit.neckline": "crew",
+    "outfit.hemLength": -0.14,
+    "outfit.sleeveLength": 1.04,
+    "outfit.bottom": "long-skirt",
+    "outfit.cloak": "short",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.56,
+    "outfit.fullness": 0.68,
+    "style.skinTone": "#cfa286",
+    "style.eyeColor": "#4c3b2e",
+    "style.hairColor": "#8c8b89"
+  },
+  "garmentTextures": {
+    "top": "wy-bodice-blouse-tintable",
+    "bottom": "wy-striped-wool-skirt",
+    "cloak": "wy-cranberry-wool-shawl"
+  },
+  "garmentTints": {
+    "top": "#bdb5a2"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-elder-f",
+    "brows": "wy-elder-f",
+    "lips": "wy-elder-f",
+    "nose": "wy-elder-f",
+    "complexion": "wy-elder-f",
+    "irises": "amiga-crisp",
+    "browColor": "#757370",
+    "eyeColor": "#4c3b2e",
+    "nearest": true,
+    "irisPx": 9
+  }
+}
