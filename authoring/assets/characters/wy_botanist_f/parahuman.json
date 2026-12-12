@@ -156,6 +156,7 @@
     "irises": "amiga-crisp",
     "browColor": "#4b3222",
     "eyeColor": "#4c3526",
-    "nearest": true
+    "nearest": true,
+    "irisPx": 9
   }
 }

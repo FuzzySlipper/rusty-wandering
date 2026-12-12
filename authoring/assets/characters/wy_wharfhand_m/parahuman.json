@@ -69,6 +69,7 @@
     "irises": "amiga-crisp",
     "browColor": "#2b2018",
     "eyeColor": "#4c4a38",
-    "nearest": true
+    "nearest": true,
+    "irisPx": 9
   }
 }
