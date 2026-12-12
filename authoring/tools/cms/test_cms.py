@@ -644,14 +644,18 @@ class DataCheckTests(unittest.TestCase):
             "content/game/people/roles.json",
             "content/game/people/cultures.json",
             "content/game/people/looks.json",
+            "content/game/people/schedules.json",
         ):
             result = checker.validate({"path": rel, "content": (StudioManifestTests.ROOT / rel).read_text(encoding="utf-8")})
             self.assertTrue(result["ok"], f"{rel} failed validation: {result['errors']}")
 
-        # A broken cross-file palette reference in cultures.json must be rejected.
+        # A broken cross-file palette reference in cultures.json and broken schedule reference in roles.json must be rejected.
         bad_cultures = (StudioManifestTests.ROOT / "content/game/people/cultures.json").read_text(encoding="utf-8").replace("slate-blue", "no-such-palette")
         rejected = checker.validate({"path": "content/game/people/cultures.json", "content": bad_cultures})
         self.assertFalse(rejected["ok"])
+        bad_roles = (StudioManifestTests.ROOT / "content/game/people/roles.json").read_text(encoding="utf-8").replace("\"shopkeeper\"", "\"no-such-schedule\"")
+        rejected_roles = checker.validate({"path": "content/game/people/roles.json", "content": bad_roles})
+        self.assertFalse(rejected_roles["ok"])
 
         with tempfile.TemporaryDirectory() as temp:
             golden = Path(temp)

@@ -33,7 +33,7 @@ const string NamesFile = "settlements/names.json";
 const string CultureFile = "culture/catalog.json";
 const string WildlifeFile = "wildlife/kinds.json";
 const string BirdsFile = "birds/birds.json";
-string[] peopleFiles = [PeopleCatalog.SettlementsFile, PeopleCatalog.RolesFile, PeopleCatalog.CulturesFile, PeopleCatalog.LooksFile];
+string[] peopleFiles = [PeopleCatalog.SettlementsFile, PeopleCatalog.RolesFile, PeopleCatalog.CulturesFile, PeopleCatalog.LooksFile, PeopleCatalog.SchedulesFile];
 
 if (args.Length == 3 && args[0] == "people")
 {
@@ -191,5 +191,6 @@ static PeopleCatalog ReadPeopleCatalog(string contentRoot, TownCulture? culture,
         Text(PeopleCatalog.RolesFile),
         Text(PeopleCatalog.CulturesFile),
         Text(PeopleCatalog.LooksFile),
+        Text(PeopleCatalog.SchedulesFile),
         culture);
 }

@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using CraftSurvive.Game.Modules.People;
+using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
@@ -70,6 +72,59 @@ public sealed partial class CraftSurviveProduct
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Live readout for <c>craft.people.schedule</c> (#11639): evaluates pure analytical placements for every resident
+    /// using <see cref="WorldClock"/> and <see cref="WeatherField"/>'s continuous <see cref="EnvironmentChannels"/>
+    /// (with optional hour and rain channel overrides for diagnosis).
+    /// </summary>
+    private string PeopleScheduleReadout(string townName, string hourSpec, string rainSpec)
+    {
+        if (!worldBuilt) return "no world";
+        if (ResolveTownForPeople(townName) is not TownSite site) return $"No town '{townName}'.";
+
+        WorldTime time = conditions.Time;
+        if (!string.IsNullOrWhiteSpace(hourSpec))
+        {
+            if (!double.TryParse(hourSpec, NumberStyles.Float, CultureInfo.InvariantCulture, out double hour) || !double.IsFinite(hour))
+                return $"Invalid hour '{hourSpec}' (expected 0-24).";
+            double frac = ((hour / 24.0) % 1.0 + 1.0) % 1.0;
+            time = new WorldTime(time.Day, frac);
+        }
+
+        EnvironmentChannels channels = weather.Here.Channels;
+        if (!string.IsNullOrWhiteSpace(rainSpec))
+        {
+            if (!double.TryParse(rainSpec, NumberStyles.Float, CultureInfo.InvariantCulture, out double precip) || !double.IsFinite(precip))
+                return $"Invalid rain channel '{rainSpec}' (expected 0-1).";
+            channels = channels with { Precipitation = Math.Clamp(precip, 0, 1) };
+        }
+
+        TownRoster roster = ResolvePeople(site);
+        double drawn = TownStanding.Drawn(site.Settlement.Ground, TownGroundAt);
+        TownAnchorSet anchors = TownAnchors.Build(site, townContent, drawn);
+        IReadOnlyList<ScheduledActivity> activities = PeopleSchedulePolicy.EvaluateTown(
+            roster, anchors, peopleCatalog, peopleLedger.Ledger, time, channels, PeopleShelterElapsed.Settled);
+
+        int outdoors = activities.Count(a => a.Presence == PersonPresenceMode.Outdoors);
+        int indoors = activities.Count(a => a.Presence == PersonPresenceMode.IndoorsOffStage);
+        int suppressed = activities.Count(a => a.Presence == PersonPresenceMode.Suppressed);
+
+        StringBuilder sb = new();
+        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
+            $"{roster.SettlementKey} at {WorldClock.Describe(time)} precip={channels.Precipitation:F2} cold={channels.Cold:F2} wind={channels.Wind:F2} " +
+            $"anchors={anchors.All.Count} outdoors={outdoors} indoors={indoors} suppressed={suppressed}"));
+        for (int i = 0; i < roster.People.Count; i++)
+        {
+            PersonRecord person = roster.People[i];
+            ScheduledActivity act = activities[i];
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                $"  {person.Id.ShortHex[..8]} {person.FullName} ({person.RoleId}) -> {act.Presence} [{act.Activity}/{act.Reason}] " +
+                $"anchor={act.Anchor.Id}({act.Anchor.Kind})@{act.Anchor.WorldPos.X:F1},{act.Anchor.WorldPos.Y:F1},{act.Anchor.WorldPos.Z:F1} jitter={act.JitterMinutes:+#;-#;0}m"));
+        }
+
+        return sb.ToString().TrimEnd();
     }
 
     private TownSite? ResolveTownForPeople(string name) =>

@@ -1,0 +1,160 @@
+{
+  "about": "Wandering Years' daily human schedule profiles (#11639): pure analytical time-of-day blocks and continuous weather-channel shelter thresholds (EnvironmentChannels.Precipitation and Cold — never a weather enum). Read by CraftSurvive.Game.Modules.People.PeopleCatalog and PeopleSchedulePolicy.",
+  "wiki": [
+    "wandering-years/towns-and-explorers"
+  ],
+  "innCapacity": 10,
+  "schedules": {
+    "shopkeeper": {
+      "name": "Shop & counter keeper",
+      "summary": "Opens the stall or counter soon after dawn, tends custom through dusk, and visits the inn or heads home in the evening.",
+      "jitterMinutes": 20,
+      "shelterRainThreshold": 0.45,
+      "shelterColdThreshold": 0.75,
+      "shelterDelayMinMinutes": 3,
+      "shelterDelayMaxMinutes": 10,
+      "eveningSocialShare": 0.45,
+      "devotionalShare": 0.25,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 1320, "endMinute": 390, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "morning-yard", "startMinute": 390, "endMinute": 450, "target": "home-door", "indoors": false, "sheltersInWeather": true },
+        { "activity": "work", "startMinute": 450, "endMinute": 1080, "target": "work-post", "indoors": false, "sheltersInWeather": true },
+        { "activity": "evening-social", "startMinute": 1080, "endMinute": 1260, "target": "inn", "indoors": false, "sheltersInWeather": true },
+        { "activity": "stroll", "startMinute": 1260, "endMinute": 1320, "target": "street-stroll", "indoors": false, "sheltersInWeather": true }
+      ]
+    },
+    "tavern-staff": {
+      "name": "Inn & tavern staff",
+      "summary": "Sleeps past dawn, runs a morning market errand, and works the inn from late morning through midnight.",
+      "jitterMinutes": 15,
+      "shelterRainThreshold": 0.40,
+      "shelterColdThreshold": 0.75,
+      "shelterDelayMinMinutes": 2,
+      "shelterDelayMaxMinutes": 8,
+      "eveningSocialShare": 0.0,
+      "devotionalShare": 0.15,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 30, "endMinute": 510, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "errand", "startMinute": 510, "endMinute": 630, "target": "market", "indoors": false, "sheltersInWeather": true },
+        { "activity": "work", "startMinute": 630, "endMinute": 1410, "target": "work-post", "indoors": false, "sheltersInWeather": false },
+        { "activity": "sleep", "startMinute": 1410, "endMinute": 30, "target": "home-indoors", "indoors": true, "sheltersInWeather": false }
+      ]
+    },
+    "day-labour": {
+      "name": "Day labourer & trades",
+      "summary": "Early start at quays, mills, or workshops; hardy in light rain, midday break, evening inn mixer or home.",
+      "jitterMinutes": 25,
+      "shelterRainThreshold": 0.55,
+      "shelterColdThreshold": 0.80,
+      "shelterDelayMinMinutes": 4,
+      "shelterDelayMaxMinutes": 12,
+      "eveningSocialShare": 0.55,
+      "devotionalShare": 0.20,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 1290, "endMinute": 345, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "morning-yard", "startMinute": 345, "endMinute": 390, "target": "home-door", "indoors": false, "sheltersInWeather": true },
+        { "activity": "work", "startMinute": 390, "endMinute": 720, "target": "work-post", "indoors": false, "sheltersInWeather": true },
+        { "activity": "midday", "startMinute": 720, "endMinute": 780, "target": "market", "indoors": false, "sheltersInWeather": true },
+        { "activity": "work", "startMinute": 780, "endMinute": 1050, "target": "work-post", "indoors": false, "sheltersInWeather": true },
+        { "activity": "evening-social", "startMinute": 1050, "endMinute": 1230, "target": "inn", "indoors": false, "sheltersInWeather": true },
+        { "activity": "sleep", "startMinute": 1230, "endMinute": 1290, "target": "home-indoors", "indoors": true, "sheltersInWeather": false }
+      ]
+    },
+    "farm-dawn": {
+      "name": "Crofter & kitchen gardener",
+      "summary": "Up before sunrise to tend barns and plots, midday rest at the door or market, early to bed after dusk.",
+      "jitterMinutes": 25,
+      "shelterRainThreshold": 0.55,
+      "shelterColdThreshold": 0.80,
+      "shelterDelayMinMinutes": 4,
+      "shelterDelayMaxMinutes": 12,
+      "eveningSocialShare": 0.30,
+      "devotionalShare": 0.30,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 1230, "endMinute": 300, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "work", "startMinute": 300, "endMinute": 690, "target": "work-post", "indoors": false, "sheltersInWeather": true },
+        { "activity": "midday", "startMinute": 690, "endMinute": 780, "target": "home-door", "indoors": false, "sheltersInWeather": true },
+        { "activity": "work", "startMinute": 780, "endMinute": 1020, "target": "garden", "indoors": false, "sheltersInWeather": true },
+        { "activity": "errand", "startMinute": 1020, "endMinute": 1170, "target": "market", "indoors": false, "sheltersInWeather": true },
+        { "activity": "sleep", "startMinute": 1170, "endMinute": 1230, "target": "home-indoors", "indoors": true, "sheltersInWeather": false }
+      ]
+    },
+    "homemaker": {
+      "name": "Household keeper",
+      "summary": "Morning doorstep chores, market errands, midday indoor hearth work, afternoon stroll or garden visit.",
+      "jitterMinutes": 30,
+      "shelterRainThreshold": 0.25,
+      "shelterColdThreshold": 0.65,
+      "shelterDelayMinMinutes": 2,
+      "shelterDelayMaxMinutes": 9,
+      "eveningSocialShare": 0.25,
+      "devotionalShare": 0.35,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 1290, "endMinute": 360, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "morning-yard", "startMinute": 360, "endMinute": 510, "target": "home-door", "indoors": false, "sheltersInWeather": true },
+        { "activity": "errand", "startMinute": 510, "endMinute": 690, "target": "market", "indoors": false, "sheltersInWeather": true },
+        { "activity": "work", "startMinute": 690, "endMinute": 870, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "stroll", "startMinute": 870, "endMinute": 1050, "target": "street-stroll", "indoors": false, "sheltersInWeather": true },
+        { "activity": "evening-social", "startMinute": 1050, "endMinute": 1200, "target": "inn", "indoors": false, "sheltersInWeather": true },
+        { "activity": "sleep", "startMinute": 1200, "endMinute": 1290, "target": "home-indoors", "indoors": true, "sheltersInWeather": false }
+      ]
+    },
+    "town-stroll": {
+      "name": "Town resident",
+      "summary": "Leisurely morning errands, afternoon walk along streets and quays, and evening inn or home hearth.",
+      "jitterMinutes": 35,
+      "shelterRainThreshold": 0.25,
+      "shelterColdThreshold": 0.65,
+      "shelterDelayMinMinutes": 2,
+      "shelterDelayMaxMinutes": 10,
+      "eveningSocialShare": 0.50,
+      "devotionalShare": 0.30,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 1320, "endMinute": 420, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "morning-yard", "startMinute": 420, "endMinute": 540, "target": "home-door", "indoors": false, "sheltersInWeather": true },
+        { "activity": "errand", "startMinute": 540, "endMinute": 720, "target": "market", "indoors": false, "sheltersInWeather": true },
+        { "activity": "midday", "startMinute": 720, "endMinute": 840, "target": "inn", "indoors": false, "sheltersInWeather": true },
+        { "activity": "stroll", "startMinute": 840, "endMinute": 1080, "target": "street-stroll", "indoors": false, "sheltersInWeather": true },
+        { "activity": "evening-social", "startMinute": 1080, "endMinute": 1260, "target": "inn", "indoors": false, "sheltersInWeather": true },
+        { "activity": "sleep", "startMinute": 1260, "endMinute": 1320, "target": "home-indoors", "indoors": true, "sheltersInWeather": false }
+      ]
+    },
+    "scholar": {
+      "name": "Reckoner & clerk",
+      "summary": "Regular daytime instrument and office hours with brief evening walks and austere habits.",
+      "jitterMinutes": 15,
+      "shelterRainThreshold": 0.25,
+      "shelterColdThreshold": 0.65,
+      "shelterDelayMinMinutes": 2,
+      "shelterDelayMaxMinutes": 6,
+      "eveningSocialShare": 0.20,
+      "devotionalShare": 0.20,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 1320, "endMinute": 420, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "work", "startMinute": 420, "endMinute": 720, "target": "work-post", "indoors": false, "sheltersInWeather": true },
+        { "activity": "midday", "startMinute": 720, "endMinute": 780, "target": "street-stroll", "indoors": false, "sheltersInWeather": true },
+        { "activity": "work", "startMinute": 780, "endMinute": 1080, "target": "work-post", "indoors": false, "sheltersInWeather": true },
+        { "activity": "evening-social", "startMinute": 1080, "endMinute": 1230, "target": "inn", "indoors": false, "sheltersInWeather": true },
+        { "activity": "sleep", "startMinute": 1230, "endMinute": 1320, "target": "home-indoors", "indoors": true, "sheltersInWeather": false }
+      ]
+    },
+    "itinerant": {
+      "name": "Fellow explorer & traveller",
+      "summary": "Active across market, quay, and streets through the day; shelters at the inn in storms and sleeps indoors at night.",
+      "jitterMinutes": 30,
+      "shelterRainThreshold": 0.50,
+      "shelterColdThreshold": 0.75,
+      "shelterDelayMinMinutes": 3,
+      "shelterDelayMaxMinutes": 10,
+      "eveningSocialShare": 0.75,
+      "devotionalShare": 0.10,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 1350, "endMinute": 390, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "errand", "startMinute": 390, "endMinute": 600, "target": "market", "indoors": false, "sheltersInWeather": true },
+        { "activity": "stroll", "startMinute": 600, "endMinute": 960, "target": "quay", "indoors": false, "sheltersInWeather": true },
+        { "activity": "stroll", "startMinute": 960, "endMinute": 1080, "target": "street-stroll", "indoors": false, "sheltersInWeather": true },
+        { "activity": "evening-social", "startMinute": 1080, "endMinute": 1350, "target": "inn", "indoors": false, "sheltersInWeather": true }
+      ]
+    }
+  }
+}

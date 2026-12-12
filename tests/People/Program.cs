@@ -1,6 +1,8 @@
 using System.Text;
 using CraftSurvive.Game.Modules.People;
+using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
@@ -48,36 +50,54 @@ Check.Section("people catalogs load and cross-validate cleanly against TownCultu
         && people.Cultures.Shadings.ContainsKey("french")
         && people.Cultures.Shadings.ContainsKey("spanish"), "expected english, french and spanish shadings");
     Check.That(people.Looks.SkinMode == "amiga-pixel" && people.Looks.IrisPx == 9, "looks.json should match parahuman pixel/iris defaults");
+    Check.Equal(8, people.Schedules.Profiles.Count, "expected 8 hand-authored schedule profiles in schedules.json");
+    Check.That(people.Schedules.InnCapacity > 0, "expected positive inn capacity in schedules.json");
 
     string settlementsJson = content.ReadText(PeopleCatalog.SettlementsFile);
     string rolesJson = content.ReadText(PeopleCatalog.RolesFile);
     string culturesJson = content.ReadText(PeopleCatalog.CulturesFile);
     string looksJson = content.ReadText(PeopleCatalog.LooksFile);
+    string schedulesJson = content.ReadText(PeopleCatalog.SchedulesFile);
 
     // Reject referencing an unplaced role inside settlements.json.
     Check.Throws<InvalidDataException>(() =>
-        PeopleCatalog.Read(settlementsJson.Replace("\"dockhand\"", "\"reckoner\""), rolesJson, culturesJson, looksJson, culture),
+        PeopleCatalog.Read(settlementsJson.Replace("\"dockhand\"", "\"reckoner\""), rolesJson, culturesJson, looksJson, schedulesJson, culture),
         "settlements referencing placed=false role must fail");
 
     // Reject unknown TownCulture tradition in cultures.json.
     Check.Throws<InvalidDataException>(() =>
-        PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson.Replace("\"steady-glass\"", "\"no-such-tradition\""), looksJson, culture),
+        PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson.Replace("\"steady-glass\"", "\"no-such-tradition\""), looksJson, schedulesJson, culture),
         "cultures referencing unknown tradition must fail");
 
     // Reject unknown palette in cultures.json.
     Check.Throws<InvalidDataException>(() =>
-        PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson.Replace("\"slate-blue\"", "\"neon-pink\""), looksJson, culture),
+        PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson.Replace("\"slate-blue\"", "\"neon-pink\""), looksJson, schedulesJson, culture),
         "cultures referencing unknown palette must fail");
 
     // Reject missing reserved 'child' band in roles.json.
     Check.Throws<InvalidDataException>(() =>
-        PeopleCatalog.Read(settlementsJson, rolesJson.Replace("\"child\",", ""), culturesJson, looksJson, culture),
+        PeopleCatalog.Read(settlementsJson, rolesJson.Replace("\"child\",", ""), culturesJson, looksJson, schedulesJson, culture),
         "roles missing reserved child age band must fail");
 
     // Reject invalid hex colour in looks.json.
     Check.Throws<InvalidDataException>(() =>
-        PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson, looksJson.Replace("#4c6278", "not-a-color"), culture),
+        PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson, looksJson.Replace("#4c6278", "not-a-color"), schedulesJson, culture),
         "looks with invalid hex colour must fail");
+
+    // Reject role referencing an unknown schedule profile in schedules.json.
+    Check.Throws<InvalidDataException>(() =>
+        PeopleCatalog.Read(settlementsJson, rolesJson.Replace("\"shopkeeper\"", "\"no-such-schedule\""), culturesJson, looksJson, schedulesJson, culture),
+        "roles referencing unknown scheduleId must fail");
+
+    // Reject malformed schedule block with equal start and end minutes.
+    Check.Throws<InvalidDataException>(() =>
+        PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson, looksJson, schedulesJson.Replace("\"startMinute\": 390, \"endMinute\": 450", "\"startMinute\": 390, \"endMinute\": 390"), culture),
+        "schedule block with zero-length window must fail");
+
+    // Reject out-of-range continuous weather threshold.
+    Check.Throws<InvalidDataException>(() =>
+        PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson, looksJson, schedulesJson.Replace("\"shelterRainThreshold\": 0.45", "\"shelterRainThreshold\": 1.5"), culture),
+        "schedule with out-of-range shelterRainThreshold must fail");
 });
 
 Check.Section("lazy town resolution is deterministic and covers every walkable settlement kind", () =>
@@ -427,6 +447,223 @@ Check.Section("PeopleLedgerStore persists zero bytes while untouched and round-t
     {
         if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
     }
+});
+
+static bool IsFiniteAnchor(TownAnchor anchor) =>
+    double.IsFinite(anchor.WorldPos.X) && double.IsFinite(anchor.WorldPos.Y) && double.IsFinite(anchor.WorldPos.Z)
+    && float.IsFinite(anchor.YawRadians);
+
+Check.Section("TownAnchors extracts valid doorway, counter, workpost, market, quay, garden, street, and shrine anchors (#11639)", () =>
+{
+    Settlement[] sample =
+    [
+        Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false),
+        Seated("Stonebridge", SettlementKind.Town, -122_780, 110_810, farmed: true),
+        Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true),
+        Seated("Clover Hill", SettlementKind.Hamlet, -75_000, 62_000, farmed: true),
+        Seated("Long Acre", SettlementKind.Farmstead, -72_000, 60_000, farmed: true),
+        Seated("Cairn Post", SettlementKind.TradingPost, 45_000, -15_000, farmed: false, inland: true),
+    ];
+
+    foreach (Settlement settlement in sample)
+    {
+        TownSite site = TownSite.For(settlement, towns, Flat)!;
+        TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, $"valley:{settlement.Name}", culture, people);
+        TownAnchorSet anchors = TownAnchors.Build(site, towns);
+
+        Check.That(anchors.All.Count > 0 && anchors.All.All(IsFiniteAnchor), $"{settlement.Key} anchors must be non-empty and finite");
+        Check.That(anchors.ByKind(TownAnchorKind.StreetStroll).Count > 0, $"{settlement.Key} must have at least one StreetStroll anchor");
+        Check.That(anchors.ByKind(TownAnchorKind.Shrine).Count > 0, $"{settlement.Key} must have a Shrine anchor");
+        Check.That(anchors.ByKind(TownAnchorKind.HomeDoor).Count > 0, $"{settlement.Key} must have at least one HomeDoor anchor");
+
+        foreach (PersonRecord person in roster.People)
+        {
+            TownAnchor homeDoor = anchors.HomeDoorFor(person.Home);
+            Check.That(IsFiniteAnchor(homeDoor) && homeDoor.Kind == TownAnchorKind.HomeDoor,
+                $"{settlement.Key} resident {person.FullName} must resolve a real HomeDoor anchor");
+
+            if (person.Work is not null)
+            {
+                TownAnchor? workAnchor = anchors.WorkAnchorFor(person.Work, person.Id.Value);
+                Check.That(workAnchor is not null && IsFiniteAnchor(workAnchor),
+                    $"{settlement.Key} resident {person.FullName} work ref '{person.Work.Key}' must resolve a valid anchor");
+            }
+        }
+    }
+
+    // Port Lee should have counters (marked Covered), inn doors, quays, and market spots.
+    TownSite portSite = TownSite.For(sample[0], towns, Flat)!;
+    TownAnchorSet portAnchors = TownAnchors.Build(portSite, towns);
+    Check.That(portAnchors.ByKind(TownAnchorKind.Counter).Count > 0 && portAnchors.ByKind(TownAnchorKind.Counter).All(a => a.Covered),
+        "Port Lee counters must be marked Covered");
+    Check.That(portAnchors.ByKind(TownAnchorKind.InnDoor).Count > 0, "Port Lee must expose InnDoor anchors");
+    Check.That(portAnchors.ByKind(TownAnchorKind.Quay).Count > 0, "Port Lee must expose Quay anchors");
+});
+
+Check.Section("PeopleSchedulePolicy resolves time-of-day rhythms purely and deterministically (#11639)", () =>
+{
+    TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    TownAnchorSet anchors = TownAnchors.Build(portSite, towns);
+    PeopleLedger untouchedLedger = new();
+
+    WorldTime night = new(Day: 3, DayFraction: 2.0 / 24.0);
+    WorldTime morning = new(Day: 3, DayFraction: 10.0 / 24.0);
+    WorldTime evening = new(Day: 3, DayFraction: 19.5 / 24.0);
+
+    IReadOnlyList<ScheduledActivity> atNight = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, untouchedLedger, night, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+    IReadOnlyList<ScheduledActivity> atMorning = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, untouchedLedger, morning, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+    IReadOnlyList<ScheduledActivity> atEvening = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, untouchedLedger, evening, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+
+    // Night (02:00): every resident is sleeping indoors off-stage behind their HomeDoor.
+    Check.Equal(roster.People.Count, atNight.Count, "night evaluation covers every resident");
+    Check.That(atNight.All(a => a.Presence == PersonPresenceMode.IndoorsOffStage && a.Activity == "sleep" && a.DoorAnchor.Kind == TownAnchorKind.HomeDoor),
+        "at 02:00 all residents should be IndoorsOffStage sleeping behind their HomeDoor");
+
+    // Midday clear (10:00): strong outdoor presence across workposts, counters, market, and streets.
+    int morningOutdoors = atMorning.Count(a => a.Presence == PersonPresenceMode.Outdoors);
+    Check.That(morningOutdoors >= roster.People.Count / 2, "at 10:00 clear weather most residents should be outdoors");
+    Check.That(atMorning.Any(a => a.Presence == PersonPresenceMode.Outdoors && a.Anchor.Kind == TownAnchorKind.Counter),
+        "at 10:00 counter keepers should stand at Covered Counter anchors");
+
+    // Evening (19:30): inn doors host evening social crowd up to inn capacity, remainder stay home indoors or work inn.
+    int innCap = anchors.ByKind(TownAnchorKind.InnDoor).Count * people.Schedules.InnCapacity;
+    int eveningInnCount = atEvening.Count(a => a.Presence != PersonPresenceMode.Suppressed && a.Anchor.Kind == TownAnchorKind.InnDoor);
+    Check.That(eveningInnCount > 0 && eveningInnCount <= innCap,
+        $"evening inn crowd ({eveningInnCount}) must be positive and within inn capacity ({innCap})");
+
+    // Pure time-jump determinism: jumping forward and back yields identical placements and 0 ledger bytes.
+    IReadOnlyList<ScheduledActivity> atMorningAgain = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, untouchedLedger, morning, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+    Check.That(atMorning.SequenceEqual(atMorningAgain), "analytical schedule evaluation must be purely deterministic across time jumps");
+    Check.Equal(0, untouchedLedger.Count, "schedule evaluation must never mutate or dirty PeopleLedger");
+});
+
+Check.Section("PeopleSchedulePolicy reads continuous EnvironmentChannels with staggered shelter onset (#11639)", () =>
+{
+    TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    TownAnchorSet anchors = TownAnchors.Build(portSite, towns);
+
+    WorldTime midday = new(Day: 4, DayFraction: 10.0 / 24.0);
+    EnvironmentChannels clear = EnvironmentChannels.Clear;
+    EnvironmentChannels lightRain = new(Precipitation: 0.30, Cloud: 0.65, Wind: 0.20, Cold: 0.25, Murk: 0.10, Arcane: 0);
+    EnvironmentChannels heavyRain = new(Precipitation: 0.75, Cloud: 0.90, Wind: 0.45, Cold: 0.35, Murk: 0.25, Arcane: 0);
+    EnvironmentChannels bitterCold = new(Precipitation: 0.0, Cloud: 0.40, Wind: 0.30, Cold: 0.85, Murk: 0.05, Arcane: 0);
+
+    IReadOnlyList<ScheduledActivity> inClear = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, midday, clear, PeopleShelterElapsed.Settled);
+    IReadOnlyList<ScheduledActivity> inLightRain = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, midday, lightRain, PeopleShelterElapsed.Settled);
+    IReadOnlyList<ScheduledActivity> inHeavyRain = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, midday, heavyRain, PeopleShelterElapsed.Settled);
+    IReadOnlyList<ScheduledActivity> inBitterCold = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, midday, bitterCold, PeopleShelterElapsed.Settled);
+
+    // Light rain (0.30): sensitive profiles (0.25 threshold) shelter, while hardy day-labour (0.55) and covered counters stay out.
+    int lightRainSheltered = inLightRain.Count(a => a.Activity == "shelter");
+    int clearOutdoors = inClear.Count(a => a.Presence == PersonPresenceMode.Outdoors);
+    int lightRainOutdoors = inLightRain.Count(a => a.Presence == PersonPresenceMode.Outdoors);
+    Check.That(lightRainSheltered > 0 && lightRainOutdoors > 0 && lightRainOutdoors < clearOutdoors,
+        "light rain (0.30) must shelter sensitive townsfolk while leaving hardy/covered workers outdoors");
+    Check.That(inLightRain.Any(a => a.Presence == PersonPresenceMode.Outdoors && a.Anchor.Covered),
+        "covered counter workers should stay outdoors in light rain");
+    Check.That(inLightRain.Any(a => a.Presence == PersonPresenceMode.Outdoors && a.ScheduleId == "day-labour"),
+        "hardy day-labourers (threshold 0.55) should stay outdoors in light rain (0.30)");
+
+    // Heavy rain (0.75) and bitter cold (0.85): nearly all shelter-eligible outdoor townsfolk move indoors.
+    int heavyRainOutdoors = inHeavyRain.Count(a => a.Presence == PersonPresenceMode.Outdoors);
+    int bitterColdOutdoors = inBitterCold.Count(a => a.Presence == PersonPresenceMode.Outdoors);
+    Check.That(heavyRainOutdoors < lightRainOutdoors, "heavy rain (0.75) must shelter more residents than light rain");
+    Check.That(bitterColdOutdoors < clearOutdoors, "bitter cold (0.85) must shelter outdoor residents without needing rain");
+
+    // Staggered shelter clock: live transition from clear -> light rain lingers during first minute, then settles by 15 minutes.
+    PeopleWeatherShelterClock clock = new();
+    PeopleShelterElapsed atClear = clock.Observe(clear, midday);
+    Check.Equal(0, atClear.RainElapsedMinutes, "clear weather has 0 elapsed rain minutes");
+
+    WorldTime rainStart = new(Day: 4, DayFraction: 10.0 / 24.0);
+    PeopleShelterElapsed atOnset = clock.Observe(lightRain, rainStart);
+    Check.Equal(0, atOnset.RainElapsedMinutes, "first minute of rain starts elapsed timer at 0");
+
+    WorldTime oneMinuteLater = new(Day: 4, DayFraction: (601.0) / 1440.0);
+    PeopleShelterElapsed atOneMin = clock.Observe(lightRain, oneMinuteLater);
+    Check.Equal(1, atOneMin.RainElapsedMinutes, "1 minute into rain reports elapsed=1");
+
+    IReadOnlyList<ScheduledActivity> atOnsetEval = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, oneMinuteLater, lightRain, atOneMin);
+    Check.That(atOnsetEval.Any(a => a.Reason.EndsWith("-weather-linger", StringComparison.Ordinal)),
+        "at 1 minute after rain onset, sensitive residents should linger before their 2..10m delay elapses");
+    Check.Equal(0, atOnsetEval.Count(a => a.Activity == "shelter"),
+        "no resident should shelter before the minimum 2-minute shelter delay");
+
+    WorldTime fifteenMinutesLater = new(Day: 4, DayFraction: (615.0) / 1440.0);
+    PeopleShelterElapsed atFifteenMin = clock.Observe(lightRain, fifteenMinutesLater);
+    Check.Equal(15, atFifteenMin.RainElapsedMinutes, "15 minutes into rain reports elapsed=15");
+    IReadOnlyList<ScheduledActivity> atFifteenEval = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, fifteenMinutesLater, lightRain, atFifteenMin);
+    Check.That(atFifteenEval.Count(a => a.Activity == "shelter") > 0,
+        "after 15 minutes of rain, sensitive residents have sheltered indoors");
+
+    // Fresh clock observed directly in rain settles immediately (e.g. loading save or entering town during rain).
+    PeopleWeatherShelterClock loadInRain = new();
+    PeopleShelterElapsed settledOnLoad = loadInRain.Observe(lightRain, midday);
+    Check.Equal(int.MaxValue, settledOnLoad.RainElapsedMinutes, "initial observation during rain settles immediately");
+});
+
+Check.Section("PeopleSchedulePolicy enforces inn capacity overflow and PeopleLedger single-body suppression (#11639)", () =>
+{
+    TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    TownAnchorSet anchors = TownAnchors.Build(portSite, towns);
+
+    // Pick a subset of residents to mark Dead, Travelling, and Relocated in PeopleLedger.
+    PersonRecord deadPerson = roster.People[0];
+    PersonRecord travellingPerson = roster.People[1];
+    PersonRecord relocatedPerson = roster.People[2];
+
+    PeopleLedger ledger = new();
+    ledger.MarkDead(deadPerson.Id, PersonOrigin.TownSlot(deadPerson.SettlementKey, deadPerson.SlotKey), day: 2, (0, 10, 0));
+    ledger.SetTravelling(travellingPerson.Id, PersonOrigin.TownSlot(travellingPerson.SettlementKey, travellingPerson.SlotKey), "trail:keld");
+    ledger.Relocate(relocatedPerson.Id, PersonOrigin.TownSlot(relocatedPerson.SettlementKey, relocatedPerson.SlotKey), "town:Stonebridge");
+
+    WorldTime evening = new(Day: 5, DayFraction: 19.5 / 24.0);
+    EnvironmentChannels heavyStorm = new(Precipitation: 0.80, Cloud: 0.95, Wind: 0.75, Cold: 0.75, Murk: 0.30, Arcane: 0);
+
+    IReadOnlyList<ScheduledActivity> eveningActs = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, ledger, evening, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+    Dictionary<PersonId, ScheduledActivity> byId = eveningActs.ToDictionary(a => a.PersonId);
+
+    Check.That(byId[deadPerson.Id].Presence == PersonPresenceMode.Suppressed
+        && byId[travellingPerson.Id].Presence == PersonPresenceMode.Suppressed
+        && byId[relocatedPerson.Id].Presence == PersonPresenceMode.Suppressed,
+        "dead, travelling, and relocated residents must evaluate as Suppressed at home");
+
+    // Verify storm shelter and evening inn capacity both respect the per-inn cap and overflow cleanly to home indoors.
+    IReadOnlyList<ScheduledActivity> stormActs = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, ledger, new WorldTime(Day: 5, DayFraction: 10.0 / 24.0), heavyStorm, PeopleShelterElapsed.Settled);
+    int innCap = anchors.ByKind(TownAnchorKind.InnDoor).Count * people.Schedules.InnCapacity;
+    Check.That(stormActs.Count(a => a.Presence != PersonPresenceMode.Suppressed && a.Anchor.Kind == TownAnchorKind.InnDoor) <= innCap,
+        "storm inn shelter crowd must not exceed innCapacity");
+
+    // With innCapacity artificially lowered to 1, verify overflow redirects excess inn visitors back to HomeDoor.
+    PeopleCatalog tightInnCatalog = PeopleCatalog.Read(
+        content.ReadText(PeopleCatalog.SettlementsFile),
+        content.ReadText(PeopleCatalog.RolesFile),
+        content.ReadText(PeopleCatalog.CulturesFile),
+        content.ReadText(PeopleCatalog.LooksFile),
+        content.ReadText(PeopleCatalog.SchedulesFile).Replace("\"innCapacity\": 10", "\"innCapacity\": 1"),
+        culture);
+    IReadOnlyList<ScheduledActivity> tightEvening = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, tightInnCatalog, ledger, evening, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+    int tightCap = anchors.ByKind(TownAnchorKind.InnDoor).Count;
+    int tightInnCount = tightEvening.Count(a => a.Presence != PersonPresenceMode.Suppressed && a.Anchor.Kind == TownAnchorKind.InnDoor);
+    Check.That(tightInnCount <= tightCap, "tight innCapacity=1 must be strictly enforced");
+    Check.That(tightEvening.Any(a => a.Reason.EndsWith("-inn-overflow-home", StringComparison.Ordinal) && a.Presence == PersonPresenceMode.IndoorsOffStage && a.Anchor.Kind == TownAnchorKind.HomeDoor),
+        "overflowing inn visitors must fall back cleanly to IndoorsOffStage behind their HomeDoor");
 });
 
 return Check.Finish("People");

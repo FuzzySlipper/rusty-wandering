@@ -34,6 +34,7 @@ PEOPLE_FILES = (
     "content/game/people/roles.json",
     "content/game/people/cultures.json",
     "content/game/people/looks.json",
+    "content/game/people/schedules.json",
 )
 WILDLIFE_KINDS = "content/game/wildlife/kinds.json"
 BIRDS_KINDS = "content/game/birds/birds.json"
@@ -75,6 +76,7 @@ COLLECTIONS = {
     "content/game/people/roles.json": ("roles", PRODUCT),
     "content/game/people/cultures.json": ("shadings", PRODUCT),
     "content/game/people/looks.json": ("profiles", PRODUCT),
+    "content/game/people/schedules.json": ("schedules", PRODUCT),
     "content/game/wildlife/kinds.json": ("kinds", PRODUCT),
     "content/game/birds/birds.json": ("kinds", PRODUCT),
     "authoring/tools/WorldSketch/designs/wandering-globe.names.json": ("labels", GLOBE),

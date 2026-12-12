@@ -343,6 +343,25 @@
       "writable": true,
       "wiki": ["wandering-years/visual-direction", "wandering-years/towns-and-explorers"],
       "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "people-schedules",
+      "label": "People schedules",
+      "description": "Daily analytical schedule profiles, minute-jitter bounds, evening social shares, and continuous weather-channel shelter thresholds.",
+      "icon": "🕰️",
+      "group": "People",
+      "sidebar": true,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/people/schedules.json",
+        "collectionPath": "schedules",
+        "settingsKeys": ["about", "wiki", "innCapacity"]
+      },
+      "titleField": "name",
+      "listColumns": ["jitterMinutes", "eveningSocialShare"],
+      "writable": true,
+      "wiki": ["wandering-years/towns-and-explorers"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
     }
   ],
   "plugins": [

@@ -111,10 +111,52 @@ internal sealed record PeopleLooksConfig(
     IReadOnlyDictionary<string, string> Palettes,
     IReadOnlyDictionary<string, LookProfileSpec> Profiles);
 
+/// <summary>Semantic anchor target referenced by one daily schedule block (#11639).</summary>
+internal enum ScheduleTargetKind
+{
+    HomeIndoors,
+    HomeDoor,
+    WorkPost,
+    Market,
+    Inn,
+    Quay,
+    Garden,
+    StreetStroll,
+    Shrine,
+}
+
+/// <summary>One time-of-day block inside a <see cref="PeopleScheduleProfile"/> (#11639).</summary>
+internal sealed record ScheduleBlockSpec(
+    string Activity,
+    int StartMinute,
+    int EndMinute,
+    ScheduleTargetKind Target,
+    bool Indoors,
+    bool SheltersInWeather);
+
+/// <summary>One hand-authored daily schedule profile read from <c>content/game/people/schedules.json</c> (#11639).</summary>
+internal sealed record PeopleScheduleProfile(
+    string Id,
+    string Name,
+    string Summary,
+    int JitterMinutes,
+    double ShelterRainThreshold,
+    double ShelterColdThreshold,
+    int ShelterDelayMinMinutes,
+    int ShelterDelayMaxMinutes,
+    double EveningSocialShare,
+    double DevotionalShare,
+    ScheduleBlockSpec[] Blocks);
+
+/// <summary>All daily schedule profiles and town inn capacity read from <c>content/game/people/schedules.json</c> (#11639).</summary>
+internal sealed record PeopleSchedulesConfig(
+    int InnCapacity,
+    IReadOnlyDictionary<string, PeopleScheduleProfile> Profiles);
+
 /// <summary>
-/// All four composable people config catalogs (<c>content/game/people/*.json</c>) validated together (#11637).
+/// All five composable people config catalogs (<c>content/game/people/*.json</c>) validated together (#11637, #11639).
 /// Both the game and Studio's CMS validator (<c>authoring/tools/cms/DataCheck</c>) read through <see cref="Read"/> so any
-/// broken cross-file role, shading, palette or tradition reference is caught before save.
+/// broken cross-file role, schedule, shading, palette or tradition reference is caught before save.
 /// </summary>
 internal sealed class PeopleCatalog
 {
@@ -123,11 +165,16 @@ internal sealed class PeopleCatalog
     internal const string RolesFile = Root + "roles.json";
     internal const string CulturesFile = Root + "cultures.json";
     internal const string LooksFile = Root + "looks.json";
+    internal const string SchedulesFile = Root + "schedules.json";
 
     private const string IdCharacters = "abcdefghijklmnopqrstuvwxyz0123456789-.";
     private const double MinFortuneDensity = 0.1, MaxFortuneDensity = 4.0;
     private const double MinHeightMetres = 0.8, MaxHeightMetres = 2.4;
     private const int MinIrisPx = 1, MaxIrisPx = 64;
+    private const int MinutesPerDay = 24 * 60;
+    private const int MaxJitterMinutes = 120;
+    private const int MaxShelterDelayMinutes = 60;
+    private const int MaxInnCapacity = 100;
 
     private static readonly string[] ConcreteShadings = ["english", "french", "spanish"];
 
@@ -135,44 +182,113 @@ internal sealed class PeopleCatalog
         PeopleSettlementsConfig settlements,
         IReadOnlyDictionary<string, PersonRoleSpec> roles,
         PeopleCulturesConfig cultures,
-        PeopleLooksConfig looks)
+        PeopleLooksConfig looks,
+        PeopleSchedulesConfig schedules)
     {
         Settlements = settlements;
         Roles = roles;
         Cultures = cultures;
         Looks = looks;
+        Schedules = schedules;
     }
 
     internal PeopleSettlementsConfig Settlements { get; }
     internal IReadOnlyDictionary<string, PersonRoleSpec> Roles { get; }
     internal PeopleCulturesConfig Cultures { get; }
     internal PeopleLooksConfig Looks { get; }
+    internal PeopleSchedulesConfig Schedules { get; }
 
-    /// <summary>Reads and cross-validates all four people config files from staged product content.</summary>
+    /// <summary>Reads and cross-validates all five people config files from staged product content.</summary>
     internal static PeopleCatalog Read(ProductContent content, TownCulture? culture = null) =>
         Read(
             content.ReadText(SettlementsFile),
             content.ReadText(RolesFile),
             content.ReadText(CulturesFile),
             content.ReadText(LooksFile),
+            content.ReadText(SchedulesFile),
             culture);
 
-    /// <summary>Reads and cross-validates all four people config files from raw JSON text.</summary>
+    /// <summary>Reads and cross-validates all five people config files from raw JSON text.</summary>
     internal static PeopleCatalog Read(
         string settlementsJson,
         string rolesJson,
         string culturesJson,
         string looksJson,
+        string schedulesJson,
         TownCulture? culture = null)
     {
-        IReadOnlyDictionary<string, PersonRoleSpec> roles = ReadRoles(rolesJson);
+        PeopleSchedulesConfig schedules = ReadSchedules(schedulesJson);
+        IReadOnlyDictionary<string, PersonRoleSpec> roles = ReadRoles(rolesJson, schedules.Profiles);
         PeopleSettlementsConfig settlements = ReadSettlements(settlementsJson, roles);
         PeopleLooksConfig looks = ReadLooks(looksJson);
         PeopleCulturesConfig cultures = ReadCultures(culturesJson, looks.Palettes, culture);
-        return new PeopleCatalog(settlements, roles, cultures, looks);
+        return new PeopleCatalog(settlements, roles, cultures, looks, schedules);
     }
 
-    private static IReadOnlyDictionary<string, PersonRoleSpec> ReadRoles(string json)
+    private static PeopleSchedulesConfig ReadSchedules(string json)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement root = RequireObject(doc.RootElement, SchedulesFile);
+        int innCapacity = RequireInt(root, "innCapacity", SchedulesFile, 1, MaxInnCapacity);
+
+        JsonElement schedulesEl = RequireObject(RequireProperty(root, "schedules", SchedulesFile), $"{SchedulesFile}.schedules");
+        Dictionary<string, PeopleScheduleProfile> profiles = new(StringComparer.Ordinal);
+        foreach (JsonProperty entry in schedulesEl.EnumerateObject())
+        {
+            string id = ValidateId(entry.Name, $"{SchedulesFile}.schedules");
+            string ctx = $"{SchedulesFile}.schedules.{id}";
+            JsonElement obj = RequireObject(entry.Value, ctx);
+            string name = RequireText(obj, "name", ctx);
+            string summary = RequireText(obj, "summary", ctx);
+            int jitter = RequireInt(obj, "jitterMinutes", ctx, 0, MaxJitterMinutes);
+            double rainThreshold = RequireNumber(obj, "shelterRainThreshold", ctx, 0, 1);
+            double coldThreshold = RequireNumber(obj, "shelterColdThreshold", ctx, 0, 1);
+            int delayMin = RequireInt(obj, "shelterDelayMinMinutes", ctx, 0, MaxShelterDelayMinutes);
+            int delayMax = RequireInt(obj, "shelterDelayMaxMinutes", ctx, delayMin, MaxShelterDelayMinutes);
+            double eveningSocial = RequireNumber(obj, "eveningSocialShare", ctx, 0, 1);
+            double devotional = RequireNumber(obj, "devotionalShare", ctx, 0, 1);
+
+            JsonElement blocksEl = RequireArray(obj, "blocks", ctx);
+            List<ScheduleBlockSpec> blocks = [];
+            foreach (JsonElement item in blocksEl.EnumerateArray())
+            {
+                string bCtx = $"{ctx}.blocks[{blocks.Count}]";
+                JsonElement bObj = RequireObject(item, bCtx);
+                string activity = ValidateId(RequireText(bObj, "activity", bCtx), $"{bCtx}.activity");
+                int start = RequireInt(bObj, "startMinute", bCtx, 0, MinutesPerDay);
+                int end = RequireInt(bObj, "endMinute", bCtx, 0, MinutesPerDay);
+                if (start == end)
+                    throw new InvalidDataException($"{bCtx} cannot have equal startMinute and endMinute ({start}).");
+                ScheduleTargetKind target = ParseScheduleTarget(RequireText(bObj, "target", bCtx), $"{bCtx}.target");
+                bool indoors = RequireBool(bObj, "indoors", bCtx);
+                bool shelters = RequireBool(bObj, "sheltersInWeather", bCtx);
+                blocks.Add(new ScheduleBlockSpec(activity, start, end, target, indoors, shelters));
+            }
+
+            if (blocks.Count == 0)
+                throw new InvalidDataException($"{ctx}.blocks must define at least one daily block.");
+
+            profiles[id] = new PeopleScheduleProfile(
+                id,
+                name,
+                summary,
+                jitter,
+                rainThreshold,
+                coldThreshold,
+                delayMin,
+                delayMax,
+                eveningSocial,
+                devotional,
+                [.. blocks]);
+        }
+
+        if (profiles.Count == 0)
+            throw new InvalidDataException($"{SchedulesFile}.schedules must define at least one schedule profile.");
+
+        return new PeopleSchedulesConfig(innCapacity, new ReadOnlyDictionary<string, PeopleScheduleProfile>(profiles));
+    }
+
+    private static IReadOnlyDictionary<string, PersonRoleSpec> ReadRoles(string json, IReadOnlyDictionary<string, PeopleScheduleProfile> schedules)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
         JsonElement root = RequireObject(doc.RootElement, RolesFile);
@@ -194,6 +310,8 @@ internal sealed class PeopleCatalog
             string name = RequireText(obj, "name", ctx);
             string summary = RequireText(obj, "summary", ctx);
             string schedule = ValidateId(RequireText(obj, "schedule", ctx), $"{ctx}.schedule");
+            if (!schedules.ContainsKey(schedule))
+                throw new InvalidDataException($"{ctx}.schedule references unknown schedule '{schedule}' not in {SchedulesFile}.");
             bool placed = !obj.TryGetProperty("placed", out JsonElement placedEl) || placedEl.ValueKind switch
             {
                 JsonValueKind.True => true,
@@ -706,6 +824,28 @@ internal sealed class PeopleCatalog
         "female" => PersonGender.Female,
         "male" => PersonGender.Male,
         _ => throw new InvalidDataException($"{ctx}: unknown gender '{text}'."),
+    };
+
+    private static bool RequireBool(JsonElement parent, string property, string ctx) =>
+        RequireProperty(parent, property, ctx).ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new InvalidDataException($"{ctx}.{property} must be a boolean."),
+        };
+
+    private static ScheduleTargetKind ParseScheduleTarget(string text, string ctx) => text switch
+    {
+        "home-indoors" => ScheduleTargetKind.HomeIndoors,
+        "home-door" => ScheduleTargetKind.HomeDoor,
+        "work-post" => ScheduleTargetKind.WorkPost,
+        "market" => ScheduleTargetKind.Market,
+        "inn" => ScheduleTargetKind.Inn,
+        "quay" => ScheduleTargetKind.Quay,
+        "garden" => ScheduleTargetKind.Garden,
+        "street-stroll" => ScheduleTargetKind.StreetStroll,
+        "shrine" => ScheduleTargetKind.Shrine,
+        _ => throw new InvalidDataException($"{ctx}: unknown schedule target '{text}'."),
     };
 
     private static Wealth ParseWealth(string text, string ctx) =>
