@@ -1,0 +1,22 @@
+{
+  "schema": "asset-studio/imggen-workflow/1",
+  "id": "wy-livingworlds-character-front",
+  "name": "Living Worlds Character Front (MOSS-Base)",
+  "description": "Full-body standing front character concept in 1820-1865 Wandering Years Living Worlds style (MOSS-Base + wy-livingworlds-v2-moss @ 1.0, 896x1152), bareheaded and uncluttered on mid-grey backdrop for Parahuman extraction.",
+  "category": "character-concept",
+  "engine": "comfyui",
+  "tags": [
+    "living-worlds",
+    "moss",
+    "character",
+    "parahuman",
+    "1820-1865",
+    "canonical"
+  ],
+  "status": "active",
+  "activeVersion": 1,
+  "recommendedVersion": 1,
+  "latestVersion": 1,
+  "createdAt": "2026-12-11T14:15:28Z",
+  "updatedAt": "2026-12-11T14:15:28Z"
+}

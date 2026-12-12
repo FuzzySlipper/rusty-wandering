@@ -1,0 +1,149 @@
+{
+  "schema": "asset-studio/imggen-workflow-version/1",
+  "workflowId": "wy-livingworlds-character-front",
+  "version": 1,
+  "label": "v1 MOSS-Base Portrait 896x1152",
+  "changelog": "Initial Wandering Years 1820-1865 standing character front workflow for Parahuman extraction",
+  "status": "active",
+  "createdAt": "2026-12-11T14:15:28Z",
+  "contentHash": "sha256:0c9b32d5e1fd401f",
+  "structureHash": "sha256:54b80a00b9945de2",
+  "promptTemplate": {
+    "joiner": " ",
+    "sections": [
+      {
+        "id": "trigger",
+        "label": "Living Worlds house style trigger",
+        "role": "generic",
+        "text": "wy_livingworlds,"
+      },
+      {
+        "id": "subject",
+        "label": "Character \u0026 1820-1865 Outfit Brief",
+        "role": "variable",
+        "text": "Full-body standing character study of {{role}}, {{head_and_hair}}, {{silhouette}}, wearing {{outfit}}."
+      },
+      {
+        "id": "pipeline_rules",
+        "label": "Parahuman Extraction Framing",
+        "role": "generic",
+        "text": "Standing straight facing forward, centered head to toe, arms relaxed slightly away from the hips with hands open and empty, bareheaded with no hat or helmet, plain simple belt with no pouches, bags, or held props, even soft natural daylight on a clean solid mid-grey backdrop, grounded naturalistic proportions, no black ink outlines, no text."
+      }
+    ],
+    "variables": [
+      {
+        "name": "role",
+        "type": "string",
+        "required": true,
+        "example": "a weathered 1840s North American frontier river wharfhand in his mid-thirties"
+      },
+      {
+        "name": "head_and_hair",
+        "type": "string",
+        "required": true,
+        "example": "sun-tanned lined face, short tousled dark-brown hair, neat working beard, calm dark hazel eyes"
+      },
+      {
+        "name": "silhouette",
+        "type": "string",
+        "required": true,
+        "example": "broad-shouldered sturdy working build with realistic everyday proportions"
+      },
+      {
+        "name": "outfit",
+        "type": "string",
+        "required": true,
+        "example": "a coarse unbleached oatmeal-linen pullover workshirt with laced placket and rolled forearm sleeves, a plain worn dark-brown leather belt with dull brass buckle, rugged charcoal-indigo duck-cloth trousers tucked into worn laced dark-brown leather work boots"
+      }
+    ],
+    "targets": [
+      {
+        "nodeId": "text",
+        "input": "text"
+      },
+      {
+        "nodeId": "negative",
+        "input": "text",
+        "isNegative": true
+      }
+    ]
+  },
+  "graph": {
+    "apiFile": "versions/v1.api.json",
+    "parameterBindings": {
+      "cfg": [
+        {
+          "nodeId": "sample",
+          "input": "cfg"
+        }
+      ],
+      "denoise": [
+        {
+          "nodeId": "sample",
+          "input": "denoise"
+        }
+      ],
+      "height": [
+        {
+          "nodeId": "latent",
+          "input": "height"
+        }
+      ],
+      "seed": [
+        {
+          "nodeId": "sample",
+          "input": "seed"
+        }
+      ],
+      "steps": [
+        {
+          "nodeId": "sample",
+          "input": "steps"
+        }
+      ],
+      "width": [
+        {
+          "nodeId": "latent",
+          "input": "width"
+        }
+      ]
+    }
+  },
+  "summary": {
+    "provider": "comfyui",
+    "stages": [
+      {
+        "name": "Stage 1",
+        "nodeId": "sample",
+        "unet": "moss_image_base_bf16.safetensors",
+        "steps": 25,
+        "cfg": 2.5,
+        "sampler": "er_sde",
+        "scheduler": "simple",
+        "denoise": 1
+      }
+    ],
+    "resolution": {
+      "width": 896,
+      "height": 1152
+    },
+    "models": [
+      "flux2-vae.safetensors",
+      "moss_image_base_bf16.safetensors",
+      "qwen3.5_9b_bf16.safetensors"
+    ],
+    "loras": [
+      {
+        "name": "wy-livingworlds-v2-moss.safetensors",
+        "strengthModel": 1,
+        "nodeId": "lora0"
+      }
+    ],
+    "customNodes": [
+      "EmptyFlux2LatentImage",
+      "SkipLayerGuidanceDiTSimple"
+    ],
+    "nodeCount": 11
+  },
+  "notes": "Run on den-nimo or den-m5 (~2 min/img). Produces bareheaded, uncluttered standing-front 896x1152 studies with arms slightly clear of hips for clean Parahuman face/garment/wig extraction."
+}
