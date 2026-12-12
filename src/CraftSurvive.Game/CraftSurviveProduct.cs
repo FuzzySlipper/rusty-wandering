@@ -170,10 +170,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // How its towns have changed (#11407), taken up before any town is stood.
         townDevelopment = new TownDevelopmentStore(context.Engine, store, terrain.SaveIdentity, townContent);
         townDevelopment.Start();
-        peopleLedger = new Modules.People.PeopleLedgerStore(context.Engine, store, terrain.SaveIdentity);
-        peopleLedger.Start();
         // A continent's expedition starts at its sea port (#9895); a world without one at the spawn column.
         LocateTowns();
+        worldNotables = null;
+        peopleLedger = new Modules.People.PeopleLedgerStore(context.Engine, store, terrain.SaveIdentity);
+        peopleLedger.Start(CreateLoadedLedgerResolver());
         System.Numerics.Vector2 start = StartColumn();
         player = new PlayerController(context.Engine, terrain, frame, store, ui, cues, start);
         pieces = new BuildPieceModule(context.Engine, context.Content, store, terrain, frame, cues);

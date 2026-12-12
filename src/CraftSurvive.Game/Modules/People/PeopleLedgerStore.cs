@@ -20,19 +20,77 @@ internal sealed class PeopleLedgerStore
 
     internal PeopleLedger Ledger => ledger;
 
-    /// <summary>Restores any saved sparse human resident diffs before towns are populated.</summary>
-    internal void Start()
+    /// <summary>
+    /// Restores any saved sparse human resident diffs before towns are populated. When <paramref name="resolves"/> is supplied,
+    /// deterministic entries whose target no longer resolves in the current world (stale slots, renamed settlements, retired
+    /// notables) are pruned immediately on load while preserving valid and <see cref="PersonOriginKind.Minted"/> entries, and
+    /// any removal is persisted so pruned entries never resurrect on a later load.
+    /// </summary>
+    internal int Start(Func<PersonOrigin, PersonId, bool>? resolves = null)
     {
         SaveRestoreDecision<IReadOnlyList<PersonLedgerEntry>> decision = slot.Restore();
         if (decision is { Outcome: SaveRestoreOutcome.Restored, State: IReadOnlyList<PersonLedgerEntry> saved })
         {
             ledger.Restore(saved);
             storedOnDisk = true;
+            return resolves is not null ? Reconcile(resolves) : 0;
         }
-        else
+
+        ledger.Clear();
+        storedOnDisk = false;
+        return 0;
+    }
+
+    /// <summary>
+    /// Prunes any <see cref="PersonOriginKind.TownSlot"/> or <see cref="PersonOriginKind.Notable"/> entries whose deterministic
+    /// target no longer resolves in the current world, preserving <see cref="PersonOriginKind.Minted"/> entries and persisting
+    /// removal immediately when any stale entry is dropped.
+    /// </summary>
+    internal int Reconcile(Func<PersonOrigin, PersonId, bool> resolves)
+    {
+        ArgumentNullException.ThrowIfNull(resolves);
+        int pruned = ledger.PruneUnresolvable(resolves);
+        if (pruned > 0) Save();
+        return pruned;
+    }
+
+    /// <summary>
+    /// Builds a lazy current-world target resolver for <see cref="Start"/> / <see cref="Reconcile"/> (#11638).
+    /// Only settlements referenced by saved <see cref="PersonOriginKind.TownSlot"/> entries are resolved on demand
+    /// (zero cost for untouched worlds or untouched towns); <see cref="PersonOriginKind.Notable"/> entries resolve
+    /// against <paramref name="resolveNotableIds"/>; <see cref="PersonOriginKind.Minted"/> entries are always preserved.
+    /// </summary>
+    internal static Func<PersonOrigin, PersonId, bool> CreateTargetResolver(
+        Func<string, bool> hasSettlement,
+        Func<string, IReadOnlySet<PersonId>?> resolveTownResidentIds,
+        Func<IReadOnlySet<PersonId>> resolveNotableIds)
+    {
+        ArgumentNullException.ThrowIfNull(hasSettlement);
+        ArgumentNullException.ThrowIfNull(resolveTownResidentIds);
+        ArgumentNullException.ThrowIfNull(resolveNotableIds);
+
+        Dictionary<string, IReadOnlySet<PersonId>?> townCache = new(StringComparer.Ordinal);
+        IReadOnlySet<PersonId>? notableCache = null;
+
+        return (origin, id) => origin.Kind switch
         {
-            ledger.Clear();
-            storedOnDisk = false;
+            PersonOriginKind.TownSlot when origin.SettlementKey is string key => ResolveTownSlot(key, id),
+            PersonOriginKind.Notable when origin.NotableId is string notableId =>
+                TownPopulation.NotablePersonId(notableId) == id
+                && (notableCache ??= resolveNotableIds()).Contains(id),
+            _ => true,
+        };
+
+        bool ResolveTownSlot(string settlementKey, PersonId id)
+        {
+            if (!hasSettlement(settlementKey)) return false;
+            if (!townCache.TryGetValue(settlementKey, out IReadOnlySet<PersonId>? ids))
+            {
+                ids = resolveTownResidentIds(settlementKey);
+                townCache[settlementKey] = ids;
+            }
+
+            return ids is not null && ids.Contains(id);
         }
     }
 

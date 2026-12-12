@@ -507,6 +507,177 @@ Check.Section("PeopleLedgerStore persists zero bytes while untouched and round-t
     }
 });
 
+Check.Section("PeopleLedger enforces the 64-tag memory boundary at mutation, codec, and store reload (#11638)", () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "craft-people-tags-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        SaveIdentity id = new(GeneratorVersion: 108, Seed: TestWorldSeed);
+        PeopleLedgerCodec codec = new(id);
+        string homeTown = "town:Port Lee";
+        string slotKey = TownPopulation.AdultSlotKey(0, 1, "house-north", 0);
+        PersonId residentId = TownPopulation.TownSlotId(homeTown, slotKey);
+        PersonOrigin residentOrigin = PersonOrigin.TownSlot(homeTown, slotKey);
+        PersonId siblingId = TownPopulation.TownSlotId(homeTown, TownPopulation.AdultSlotKey(0, 1, "house-north", 1));
+        PersonOrigin siblingOrigin = PersonOrigin.TownSlot(homeTown, TownPopulation.AdultSlotKey(0, 1, "house-north", 1));
+
+        string[] sixtyFour = [.. Enumerable.Range(0, PersonMemoryDiff.MaximumTags).Select(i => $"t{i:D2}")];
+        string[] sixtyFive = [.. Enumerable.Range(0, PersonMemoryDiff.MaximumTags + 1).Select(i => $"t{i:D2}")];
+
+        // 65 tags must be rejected before encoding (model validation + codec guard).
+        Check.Throws<InvalidOperationException>(() =>
+            new PersonMemoryDiff(true, 1, sixtyFive).Validate(),
+            "PersonMemoryDiff.Validate rejects 65 tags");
+        Check.Throws<InvalidOperationException>(() =>
+            codec.Encode([new PersonLedgerEntry(residentId, residentOrigin, Memory: new PersonMemoryDiff(true, 1, sixtyFive))]),
+            "PeopleLedgerCodec.Encode rejects 65 tags before writing");
+
+        using EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root });
+        host.Call(engine =>
+        {
+            using ProductStore store = new(engine);
+            PeopleLedgerStore writer = new(engine, store, id);
+            writer.Start();
+
+            Check.That(writer.ApplyAndSave(l =>
+            {
+                l.MarkInjured(siblingId, siblingOrigin, day: 4);
+                foreach (string tag in sixtyFour)
+                    l.RecordMemory(residentId, residentOrigin, met: true, standingDelta: 2, addTag: tag);
+            }), "64 distinct memory tags save cleanly");
+
+            // Re-adding an existing tag or swapping one tag out for a new tag at capacity 64 succeeds.
+            Check.That(writer.Ledger.RecordMemory(residentId, residentOrigin, addTag: "t00"),
+                "re-adding duplicate tag at 64-tag limit stays valid");
+            Check.That(writer.Ledger.RecordMemory(residentId, residentOrigin, addTag: "t64", removeTag: "t00"),
+                "swapping one tag at 64-tag limit succeeds");
+            Check.That(writer.Ledger.RecordMemory(residentId, residentOrigin, addTag: "t00", removeTag: "t64"),
+                "swapping tag back at 64-tag limit succeeds");
+
+            // Adding a 65th distinct tag throws and leaves the existing 64-tag entry intact.
+            Check.Throws<InvalidOperationException>(() =>
+                writer.Ledger.RecordMemory(residentId, residentOrigin, addTag: "t64"),
+                "RecordMemory rejects a 65th distinct tag at mutation time");
+            Check.That(writer.Ledger.TryGet(residentId, out PersonLedgerEntry? kept)
+                && kept?.Memory?.Tags?.SequenceEqual(sixtyFour, StringComparer.Ordinal) == true,
+                "rejected 65th tag leaves existing 64-tag entry intact");
+            Check.That(writer.Save(), "saving 64-tag ledger succeeds");
+
+            // Reloading into a fresh store restores both the 64-tag resident and sibling entry without discarding the ledger.
+            PeopleLedgerStore reloaded = new(engine, store, id);
+            reloaded.Start();
+            Check.Equal(2, reloaded.Ledger.Count, "reload keeps both the 64-tag entry and sibling entry");
+            Check.That(reloaded.Ledger.TryGet(residentId, out PersonLedgerEntry? restored)
+                && restored?.Memory?.Tags?.SequenceEqual(sixtyFour, StringComparer.Ordinal) == true,
+                "64-tag memory entry round-trips intact through ProductStore");
+            Check.That(reloaded.Ledger.TryGet(siblingId, out PersonLedgerEntry? restoredSibling)
+                && restoredSibling?.Vitals?.Kind == PersonVitalKind.Injured,
+                "sibling entry survives 64-tag boundary reload");
+        });
+    }
+    finally
+    {
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+    }
+});
+
+Check.Section("PeopleLedgerStore prunes stale slots, renamed settlements, and retired notables on load and persists removal (#11638)", () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "craft-people-prune-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        SaveIdentity id = new(GeneratorVersion: 108, Seed: TestWorldSeed);
+        Settlement alder = Seated("Alder Reach", SettlementKind.Town, -50_000, 35_000, farmed: true);
+        Settlement untouched = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+        TownSite alderSite = TownSite.For(alder, towns, Flat)!;
+        TownRoster alderRoster = TownPopulation.Resolve(TestWorldSeed, alderSite, towns, "valley:alder", culture, people);
+        IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, [alder, untouched], people);
+
+        PersonRecord validResident = alderRoster.People[0];
+        WorldNotable validNotable = notables[0].Notable;
+        PersonId staleSlotId = TownPopulation.TownSlotId(alder.Key, "9,9/removed-house/0");
+        PersonId renamedTownId = TownPopulation.TownSlotId("town:Old Renamed Town", "0,0/house-north/0");
+        PersonId retiredNotableId = TownPopulation.NotablePersonId("retired-notable-old");
+        PersonId mintedId = new(0x8000_0000_0000_0042UL);
+
+        using EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root });
+        host.Call(engine =>
+        {
+            using ProductStore store = new(engine);
+
+            // Seed a saved ledger containing valid, minted, stale-slot, renamed-town, and retired-notable entries.
+            PeopleLedgerStore writer = new(engine, store, id);
+            writer.Start();
+            Check.That(writer.ApplyAndSave(l =>
+            {
+                l.MarkInjured(validResident.Id, PersonOrigin.TownSlot(validResident.SettlementKey, validResident.SlotKey), day: 3);
+                l.SetOffStage(validNotable.Id, PersonOrigin.Notable(validNotable.NotableId));
+                l.Upsert(new PersonLedgerEntry(mintedId, PersonOrigin.Minted(42UL, "traveller", "french"),
+                    Location: PersonLocationDiff.Travelling("trail:north")));
+                l.MarkDead(staleSlotId, PersonOrigin.TownSlot(alder.Key, "9,9/removed-house/0"), day: 2);
+                l.MarkDead(renamedTownId, PersonOrigin.TownSlot("town:Old Renamed Town", "0,0/house-north/0"), day: 2);
+                l.SetOffStage(retiredNotableId, PersonOrigin.Notable("retired-notable-old"));
+            }), "initial mixed ledger saves cleanly");
+            Check.Equal(6, writer.Ledger.Count, "initial saved ledger holds 6 entries before load-time prune");
+
+            // Load into a fresh store wired with the production CreateTargetResolver helper.
+            int townResolveCalls = 0;
+            HashSet<string> knownSettlements = new([alder.Key, untouched.Key], StringComparer.Ordinal);
+            Func<PersonOrigin, PersonId, bool> resolver = PeopleLedgerStore.CreateTargetResolver(
+                hasSettlement: knownSettlements.Contains,
+                resolveTownResidentIds: key =>
+                {
+                    townResolveCalls++;
+                    return key == alder.Key ? new HashSet<PersonId>(alderRoster.People.Select(p => p.Id)) : null;
+                },
+                resolveNotableIds: () => new HashSet<PersonId>(notables.Select(n => n.Notable.Id)));
+
+            PeopleLedgerStore loaded = new(engine, store, id);
+            int pruned = loaded.Start(resolver);
+            Check.Equal(3, pruned, "load-time reconciliation prunes stale slot, renamed town, and retired notable");
+            Check.Equal(1, townResolveCalls, "lazy resolver resolves Alder Reach once and never touches untouched settlements");
+            Check.Equal(3, loaded.Ledger.Count, "valid TownSlot, valid Notable, and Minted entries survive load-time prune");
+            Check.That(loaded.Ledger.TryGet(validResident.Id, out _)
+                && loaded.Ledger.TryGet(validNotable.Id, out _)
+                && loaded.Ledger.TryGet(mintedId, out _),
+                "preserved entries remain intact in memory");
+            Check.That(!loaded.Ledger.TryGet(staleSlotId, out _)
+                && !loaded.Ledger.TryGet(renamedTownId, out _)
+                && !loaded.Ledger.TryGet(retiredNotableId, out _),
+                "pruned entries are absent from memory");
+
+            // Reload a second time WITHOUT a resolver to verify the pruned state was persisted to disk.
+            PeopleLedgerStore persisted = new(engine, store, id);
+            persisted.Start();
+            Check.Equal(3, persisted.Ledger.Count, "persisted removal prevents pruned entries from resurrecting on next load");
+            Check.That(persisted.Ledger.TryGet(validResident.Id, out _)
+                && persisted.Ledger.TryGet(validNotable.Id, out _)
+                && persisted.Ledger.TryGet(mintedId, out _),
+                "second reload retains only valid and minted entries");
+
+            // Also verify when ALL saved entries become unresolvable on load, the empty ledger persists cleanly.
+            Check.That(persisted.ApplyAndSave(l =>
+            {
+                l.Clear();
+                l.MarkDead(renamedTownId, PersonOrigin.TownSlot("town:Old Renamed Town", "0,0/house-north/0"), day: 2);
+                l.SetOffStage(retiredNotableId, PersonOrigin.Notable("retired-notable-old"));
+            }), "all-stale ledger saves cleanly");
+
+            PeopleLedgerStore prunedAll = new(engine, store, id);
+            Check.Equal(2, prunedAll.Start(resolver), "all-stale load prunes every unresolvable entry");
+            Check.Equal(0, prunedAll.Ledger.Count, "all-stale load leaves ledger empty");
+
+            PeopleLedgerStore afterAllPruned = new(engine, store, id);
+            afterAllPruned.Start();
+            Check.Equal(0, afterAllPruned.Ledger.Count, "subsequent reload after all-stale prune stays empty");
+        });
+    }
+    finally
+    {
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+    }
+});
+
 static bool IsFiniteAnchor(TownAnchor anchor) =>
     double.IsFinite(anchor.WorldPos.X) && double.IsFinite(anchor.WorldPos.Y) && double.IsFinite(anchor.WorldPos.Z)
     && float.IsFinite(anchor.YawRadians);

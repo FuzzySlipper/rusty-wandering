@@ -201,6 +201,9 @@ internal sealed record PersonMemoryDiff(
 {
     internal const int MinimumStandingDelta = -1000, MaximumStandingDelta = 1000;
 
+    /// <summary>Maximum number of distinct memory tags carried by one person entry (shared with <see cref="PeopleLedgerCodec"/>).</summary>
+    internal const int MaximumTags = 64;
+
     internal bool IsEmpty => !Met && StandingDelta == 0 && (Tags is null || Tags.Length == 0);
 
     internal PersonMemoryDiff? Normalize()
@@ -220,6 +223,8 @@ internal sealed record PersonMemoryDiff(
             throw new InvalidOperationException($"PersonMemoryDiff standingDelta {StandingDelta} is out of range.");
         if (Tags is not null)
         {
+            if (Tags.Length > MaximumTags)
+                throw new InvalidOperationException($"PersonMemoryDiff supports at most {MaximumTags} tags, not {Tags.Length}.");
             for (int i = 0; i < Tags.Length; i++)
             {
                 if (string.IsNullOrWhiteSpace(Tags[i]))
@@ -468,8 +473,8 @@ internal sealed class PeopleLedger
         {
             PersonMemoryDiff prior = existing.Memory ?? new PersonMemoryDiff();
             List<string> tags = [.. (prior.Tags ?? [])];
-            if (!string.IsNullOrWhiteSpace(addTag)) tags.Add(addTag.Trim());
             if (!string.IsNullOrWhiteSpace(removeTag)) tags.RemoveAll(t => string.Equals(t, removeTag.Trim(), StringComparison.Ordinal));
+            if (!string.IsNullOrWhiteSpace(addTag)) tags.Add(addTag.Trim());
             PersonMemoryDiff? next = new PersonMemoryDiff(
                 met ?? prior.Met,
                 standingDelta ?? prior.StandingDelta,

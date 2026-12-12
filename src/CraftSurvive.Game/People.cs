@@ -60,6 +60,35 @@ public sealed partial class CraftSurviveProduct
         return roster;
     }
 
+    /// <summary>
+    /// Builds the current-world target resolver passed to <see cref="PeopleLedgerStore.Start"/> (#11638) so stale slots,
+    /// renamed settlements, and retired notables are pruned immediately on load without eagerly standing untouched towns.
+    /// </summary>
+    private Func<PersonOrigin, PersonId, bool> CreateLoadedLedgerResolver()
+    {
+        Dictionary<string, WalkedPlace>? placesByKey = null;
+        Dictionary<string, WalkedPlace> Places()
+        {
+            if (placesByKey is not null) return placesByKey;
+            placesByKey = new Dictionary<string, WalkedPlace>(StringComparer.Ordinal);
+            foreach (WalkedPlace place in walkedPlaces.All)
+                placesByKey.TryAdd(place.Site.Key, place);
+            return placesByKey;
+        }
+
+        return PeopleLedgerStore.CreateTargetResolver(
+            hasSettlement: settlementKey => Places().ContainsKey(settlementKey),
+            resolveTownResidentIds: settlementKey =>
+            {
+                if (!Places().TryGetValue(settlementKey, out WalkedPlace? place)) return null;
+                if (StandTown(place) is not TownSite site) return null;
+                ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
+                TownRoster roster = TownPopulation.Resolve(worldSeed, site, townContent, ValleyOf(site.Settlement), townCulture, peopleCatalog);
+                return new HashSet<PersonId>(roster.People.Select(p => p.Id));
+            },
+            resolveNotableIds: () => new HashSet<PersonId>(ResolveWorldNotables().Select(n => n.Notable.Id)));
+    }
+
     /// <summary>Creates the active-town Engine-backed people simulation bound to the walking spatial session (#11640).</summary>
     private void CreateTownPeople()
     {

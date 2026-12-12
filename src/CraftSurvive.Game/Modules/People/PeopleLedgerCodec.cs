@@ -24,7 +24,7 @@ internal sealed class PeopleLedgerCodec(SaveIdentity identity) : IProductStateCo
     internal const int MaximumEntries = 65_536;
 
     /// <summary>Upper bound on memory tags carried by one person entry.</summary>
-    internal const int MaximumMemoryTags = 64;
+    internal const int MaximumMemoryTags = PersonMemoryDiff.MaximumTags;
 
     private const int MaximumTextBytes = 512;
 
@@ -166,6 +166,8 @@ internal sealed class PeopleLedgerCodec(SaveIdentity identity) : IProductStateCo
                 WriteByte(buffer, memory.Met ? (byte)1 : (byte)0);
                 WriteInt32(buffer, memory.StandingDelta);
                 string[] tags = memory.Tags ?? [];
+                if (tags.Length > MaximumMemoryTags)
+                    throw new InvalidOperationException($"{Key.Key} holds at most {MaximumMemoryTags} memory tags, not {tags.Length}.");
                 WriteInt32(buffer, tags.Length);
                 foreach (string tag in tags) WriteText(buffer, tag);
             }
