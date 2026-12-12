@@ -224,6 +224,32 @@ internal static class TownPlanner
             _ => Lay(settlement, content));
 
     /// <summary>
+    /// Reconstructs a <see cref="TownPlan"/> from already-laid cells (e.g. a golden-seed town export, #11637) without rerunning
+    /// the grid search, preserving measured choices such as river mills and cut hand-laid plans while drawing identical fills,
+    /// interiors, upkeeps, wealth, and fortune through <see cref="Finish"/>. Returns null if the cells are malformed or reference
+    /// a block variant no longer in <paramref name="content"/>.
+    /// </summary>
+    internal static TownPlan? FromCells(Settlement settlement, TownContent content, string source, int columns, int rows,
+        PlanCell[] cells, BlockSide arrival)
+    {
+        if (settlement.Kind == SettlementKind.Hold || columns <= 0 || rows <= 0 || cells.Length != columns * rows)
+            return null;
+        if (cells.Any(cell => !content.Variants.ContainsKey(cell.Variant)))
+            return null;
+
+        ulong identity = Hash(settlement.Key);
+        TownPlan shape = new(source, columns, rows, cells, arrival, 0, new Dictionary<(int, int, string), string>())
+        {
+            Kind = settlement.Kind,
+            Inland = settlement.Ground.Inland,
+            WheelWater = settlement.Ground.WheelWater,
+            Wealth = TownWealth.Of(settlement, identity),
+            Fortune = TownWealth.FortuneOf(settlement, identity),
+        };
+        return Finish(shape, content, identity);
+    }
+
+    /// <summary>
     /// What each town's plan lays on its ground tiles (#11403), for the terrain recipe: a street paved, a yard or a garden trodden
     /// earth, grass the country's topsoil, and natural ground or water left as the country has it. None where no plan is laid.
     /// </summary>

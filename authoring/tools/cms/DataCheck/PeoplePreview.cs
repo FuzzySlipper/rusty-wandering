@@ -28,7 +28,7 @@ internal static class PeoplePreview
         double[] catchment = [.. reaches.Select(reach => reach.GetProperty("catchmentKm2").GetDouble())];
         string[] reachKeys = [.. reaches.Select(reach => reach.GetProperty("key").GetString() ?? "")];
 
-        // Load exported stood town dimensions when golden-seed towns/ exists so grid sizes and inland flags match the game exactly.
+        // Load exported stood town plans and grids when golden-seed towns/ exists so measured choices (mills, cut grids, inland) match the game exactly.
         Dictionary<string, TownExportMeta> townMeta = ReadExportedTownMeta(golden);
 
         using JsonDocument places = JsonDocument.Parse(File.ReadAllText(Path.Combine(golden, "places.json")));
@@ -54,16 +54,20 @@ internal static class PeoplePreview
             bool farmed = place.TryGetProperty("farmed", out JsonElement frm) && frm.ValueKind == JsonValueKind.True;
             string valley = TownCulture.Valley(reach, k => downstream[k], k => catchment[k], k => reachKeys[k], reaches.Length, x, z);
 
-            TownGround ground = BuildGround(kind, key, x, z, townMeta.GetValueOrDefault(key));
+            TownExportMeta? meta = townMeta.GetValueOrDefault(key);
+            TownGround ground = BuildGround(kind, key, x, z, meta);
             Settlement settlement = new(name, kind, x, z, reach, reason, 0)
             {
                 Capital = capital,
                 Farmed = farmed,
                 Ground = ground,
-                Walked = townMeta.ContainsKey(key),
+                Walked = meta is not null,
             };
 
-            TownPlan? plan = TownPlanner.For(settlement, townContent);
+            TownPlan? plan = meta?.Cells is not null
+                ? TownPlanner.FromCells(settlement, townContent, meta.PlanSource, meta.Columns, meta.Rows, meta.Cells, meta.Arrival)
+                    ?? TownPlanner.For(settlement, townContent)
+                : TownPlanner.For(settlement, townContent);
             if (plan is null)
             {
                 // Hold or settlements without a laid block library yet still appear with zero resolved residents.
@@ -225,11 +229,18 @@ internal static class PeoplePreview
 
     private static TownGround BuildGround(SettlementKind kind, string key, double x, double z, TownExportMeta? meta)
     {
-        TownGround baseGround = TownGround.Stood(kind, key, x, z, 1, 0, GenerationConstants.WaterLevel + TownGround.QuayMetres);
-        if (meta is null) return baseGround;
-        return baseGround with
+        double defaultHeight = GenerationConstants.WaterLevel + TownGround.QuayMetres;
+        if (meta is null)
+            return TownGround.Stood(kind, key, x, z, 1, 0, defaultHeight);
+
+        double height = meta.Height ?? defaultHeight;
+        TownGrid grid = meta.Levels is not null
+            ? new TownGrid(meta.Columns, meta.Rows, meta.AcrossMin, meta.Levels, meta.Fit)
+            : TownGround.Unlevelled(meta.Columns, meta.Rows, height);
+
+        return new TownGround(meta.X ?? x, meta.Z ?? z, meta.FacingX, meta.FacingZ, height)
         {
-            Grid = TownGround.Unlevelled(meta.Columns, meta.Rows, baseGround.Height),
+            Grid = grid,
             Inland = meta.Inland,
         };
     }
@@ -247,21 +258,140 @@ internal static class PeoplePreview
             int columns = entry.GetProperty("columns").GetInt32();
             int rows = entry.GetProperty("rows").GetInt32();
             bool inland = false;
+            double? x = null, z = null, height = null;
+            double facingX = 1, facingZ = 0;
+            double acrossMin = -rows * TownGround.BlockMetres / 2;
+            TownFit fit = entry.TryGetProperty("fit", out JsonElement idxFit) && idxFit.ValueKind == JsonValueKind.String
+                && Enum.TryParse(idxFit.GetString(), ignoreCase: true, out TownFit parsedIdxFit)
+                    ? parsedIdxFit
+                    : TownFit.Unlevelled;
+            string planSource = "rules";
+            BlockSide arrival = BlockSide.North;
+            PlanCell[]? cells = null;
+            double[]? levels = null;
+
             if (entry.TryGetProperty("slug", out JsonElement slugEl) && slugEl.ValueKind == JsonValueKind.String)
             {
                 string detailPath = Path.Combine(golden, "towns", slugEl.GetString() + ".json");
                 if (File.Exists(detailPath))
                 {
                     using JsonDocument detail = JsonDocument.Parse(File.ReadAllText(detailPath));
-                    inland = detail.RootElement.TryGetProperty("inland", out JsonElement inEl) && inEl.ValueKind == JsonValueKind.True;
+                    JsonElement root = detail.RootElement;
+                    inland = root.TryGetProperty("inland", out JsonElement inEl) && inEl.ValueKind == JsonValueKind.True;
+                    if (root.TryGetProperty("x", out JsonElement xEl) && xEl.ValueKind == JsonValueKind.Number) x = xEl.GetDouble();
+                    if (root.TryGetProperty("z", out JsonElement zEl) && zEl.ValueKind == JsonValueKind.Number) z = zEl.GetDouble();
+                    if (root.TryGetProperty("height", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.Number) height = hEl.GetDouble();
+                    if (root.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.Array && fEl.GetArrayLength() >= 2)
+                    {
+                        facingX = fEl[0].GetDouble();
+                        facingZ = fEl[1].GetDouble();
+                    }
+
+                    if (root.TryGetProperty("grid", out JsonElement gridEl) && gridEl.ValueKind == JsonValueKind.Object)
+                    {
+                        if (gridEl.TryGetProperty("columns", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.Number) columns = cEl.GetInt32();
+                        if (gridEl.TryGetProperty("rows", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number) rows = rEl.GetInt32();
+                        acrossMin = gridEl.TryGetProperty("acrossMin", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Number
+                            ? aEl.GetDouble()
+                            : -rows * TownGround.BlockMetres / 2;
+                        if (gridEl.TryGetProperty("fit", out JsonElement fitEl) && fitEl.ValueKind == JsonValueKind.String
+                            && Enum.TryParse(fitEl.GetString(), ignoreCase: true, out TownFit parsedFit))
+                        {
+                            fit = parsedFit;
+                        }
+                    }
+
+                    if (root.TryGetProperty("plan", out JsonElement planEl) && planEl.ValueKind == JsonValueKind.Object
+                        && planEl.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.String)
+                    {
+                        planSource = srcEl.GetString()!;
+                    }
+
+                    if (root.TryGetProperty("arrival", out JsonElement arrEl) && arrEl.ValueKind == JsonValueKind.Object
+                        && arrEl.TryGetProperty("side", out JsonElement sideEl) && sideEl.ValueKind == JsonValueKind.String
+                        && Enum.TryParse(sideEl.GetString(), ignoreCase: true, out BlockSide parsedSide))
+                    {
+                        arrival = parsedSide;
+                    }
+
+                    if (columns > 0 && rows > 0 && root.TryGetProperty("cells", out JsonElement cellsEl) && cellsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        PlanCell[] parsedCells = new PlanCell[columns * rows];
+                        double[] parsedLevels = new double[columns * rows];
+                        bool[] seen = new bool[columns * rows];
+                        double fallbackLevel = height ?? (GenerationConstants.WaterLevel + TownGround.QuayMetres);
+                        bool valid = true;
+
+                        foreach (JsonElement cellEl in cellsEl.EnumerateArray())
+                        {
+                            if (!cellEl.TryGetProperty("column", out JsonElement colEl) || colEl.ValueKind != JsonValueKind.Number
+                                || !cellEl.TryGetProperty("row", out JsonElement rowEl) || rowEl.ValueKind != JsonValueKind.Number)
+                            {
+                                valid = false;
+                                break;
+                            }
+
+                            int col = colEl.GetInt32(), row = rowEl.GetInt32();
+                            if (col < 0 || col >= columns || row < 0 || row >= rows)
+                            {
+                                valid = false;
+                                break;
+                            }
+
+                            PlanCell parsedCell;
+                            if (cellEl.TryGetProperty("block", out JsonElement blockEl) && blockEl.ValueKind == JsonValueKind.String
+                                && cellEl.TryGetProperty("turn", out JsonElement turnEl) && turnEl.ValueKind == JsonValueKind.Number
+                                && cellEl.TryGetProperty("flip", out JsonElement flipEl)
+                                && flipEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                            {
+                                parsedCell = new PlanCell(blockEl.GetString()!, turnEl.GetInt32(), flipEl.GetBoolean());
+                            }
+                            else if (cellEl.TryGetProperty("variant", out JsonElement varEl) && varEl.ValueKind == JsonValueKind.String)
+                            {
+                                parsedCell = PlanCell.Parse(varEl.GetString()!);
+                            }
+                            else
+                            {
+                                valid = false;
+                                break;
+                            }
+
+                            int cellIndex = (col * rows) + row;
+                            parsedCells[cellIndex] = parsedCell;
+                            parsedLevels[cellIndex] = cellEl.TryGetProperty("level", out JsonElement lvlEl) && lvlEl.ValueKind == JsonValueKind.Number
+                                ? lvlEl.GetDouble()
+                                : fallbackLevel;
+                            seen[cellIndex] = true;
+                        }
+
+                        if (valid && seen.All(static present => present))
+                        {
+                            cells = parsedCells;
+                            levels = parsedLevels;
+                        }
+                    }
                 }
             }
 
-            result[key] = new TownExportMeta(columns, rows, inland);
+            result[key] = new TownExportMeta(columns, rows, inland, x, z, height, facingX, facingZ, acrossMin, fit, planSource, arrival, cells, levels);
         }
 
         return result;
     }
 
-    private sealed record TownExportMeta(int Columns, int Rows, bool Inland);
+    private sealed record TownExportMeta(
+        int Columns,
+        int Rows,
+        bool Inland,
+        double? X,
+        double? Z,
+        double? Height,
+        double FacingX,
+        double FacingZ,
+        double AcrossMin,
+        TownFit Fit,
+        string PlanSource,
+        BlockSide Arrival,
+        PlanCell[]? Cells,
+        double[]? Levels);
 }

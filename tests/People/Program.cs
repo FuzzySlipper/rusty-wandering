@@ -146,6 +146,63 @@ Check.Section("lazy town resolution is deterministic and covers every walkable s
         "TradingPost without house slots must populate live-in trader/provisioner");
 });
 
+Check.Section("exported plan reconstruction preserves river-town mills and matches game roster identically (#11637)", () =>
+{
+    Settlement riverTown = new("Alder Reach", SettlementKind.Town, -109_078, 138_607, 0, SettlementReason.Confluence, 1)
+    {
+        Farmed = true,
+        Walked = true,
+        Ground = TownGround.Stood(SettlementKind.Town, "town:Alder Reach", -109_078, 138_607, -0.4423, -0.8969, 8) with
+        {
+            Inland = false,
+            WheelWater = ulong.MaxValue,
+        },
+    };
+    TownSite gameSite = TownSite.For(riverTown, towns, Flat)
+        ?? throw new InvalidOperationException("Expected laid plan for river town Alder Reach.");
+    Check.That(gameSite.Plan.All().Any(c => TownPlanner.Mill(towns.Variants[c.Cell.Variant])),
+        "river town with measured WheelWater must lay a mill block");
+
+    const string Valley = "reach:-109000:138000";
+    TownRoster gameRoster = TownPopulation.Resolve(TestWorldSeed, gameSite, towns, Valley, culture, people);
+    Check.That(gameRoster.WorkPosts.Any(w => w.RoleId == "millwright"),
+        "river town game roster must include a millwright workpost");
+
+    // Simulate golden-seed preview where WheelWater is not persisted (0): replanning drops the mill,
+    // while FromCells over the exported cells preserves the exact plan and resolves the exact same roster.
+    Settlement unmeasured = riverTown with { Ground = riverTown.Ground with { WheelWater = 0 } };
+    TownPlan replanned = TownPlanner.For(unmeasured, towns)
+        ?? throw new InvalidOperationException("Expected fallback plan without WheelWater.");
+    Check.That(!replanned.All().Any(c => TownPlanner.Mill(towns.Variants[c.Cell.Variant])),
+        "replanning without WheelWater drops the mill");
+
+    TownPlan exported = TownPlanner.FromCells(unmeasured, towns, gameSite.Plan.Source, gameSite.Plan.Columns, gameSite.Plan.Rows,
+        gameSite.Plan.Cells, gameSite.Plan.Arrival)
+        ?? throw new InvalidOperationException("FromCells must reconstruct exported river-town plan.");
+    Check.Equal(gameSite.Plan.Describe, exported.Describe, "reconstructed plan description must match game plan");
+    Check.Equal(gameSite.Plan.ArrivalColumn, exported.ArrivalColumn, "reconstructed arrival column must match game plan");
+    Check.Equal(gameSite.Plan.Fills.Count, exported.Fills.Count, "reconstructed fill count must match game plan");
+    foreach (KeyValuePair<(int Column, int Row, string Slot), string> fill in gameSite.Plan.Fills)
+        Check.Equal(fill.Value, exported.Fills[fill.Key], $"reconstructed fill at {fill.Key} must match game plan");
+
+    TownRoster previewRoster = TownPopulation.Resolve(TestWorldSeed, unmeasured, exported, towns, Valley, culture, people);
+    Check.Equal(gameRoster.People.Count, previewRoster.People.Count, "preview and game people count must match");
+    Check.Equal(gameRoster.Households.Count, previewRoster.Households.Count, "preview and game household count must match");
+    Check.Equal(gameRoster.WorkPosts.Count, previewRoster.WorkPosts.Count, "preview and game workpost count must match");
+    Check.That(previewRoster.WorkPosts.Any(w => w.RoleId == "millwright"),
+        "preview roster must preserve the millwright workpost");
+
+    for (int i = 0; i < gameRoster.People.Count; i++)
+    {
+        PersonRecord a = gameRoster.People[i], b = previewRoster.People[i];
+        Check.That(a.Id == b.Id && a.SlotKey == b.SlotKey && a.FullName == b.FullName && a.RoleId == b.RoleId
+            && a.ScheduleId == b.ScheduleId && a.Home.Key == b.Home.Key && a.Work?.Key == b.Work?.Key
+            && a.Look.ProfileId == b.Look.ProfileId && a.Look.PaletteId == b.Look.PaletteId
+            && a.Look.AccentColour == b.Look.AccentColour && a.RecipeSeed == b.RecipeSeed,
+            $"preview resident #{i} ({b.FullName}) must match game resident ({a.FullName}) identically");
+    }
+});
+
 Check.Section("cross-bucket composition produces distinct valley/shading variety and respects fortune density", () =>
 {
     // Pick two valleys whose regional traditions have different shadings (e.g., spanish salt-saints vs french foul-lamps).

@@ -672,15 +672,52 @@ class DataCheckTests(unittest.TestCase):
             (golden / "places.json").write_text(json.dumps({
                 "settlements": [
                     {"key": "town:Port Lee", "name": "Port Lee", "kind": "Port", "reason": "Mouth", "x": 100, "z": 200, "reach": 0, "capital": True, "farmed": False},
+                    {"key": "town:Alder Reach", "name": "Alder Reach", "kind": "Town", "reason": "Confluence", "x": -109078, "z": 138606.9, "reach": 0, "capital": False, "farmed": True},
                     {"key": "tradingpost:Cairn Post", "name": "Cairn Post", "kind": "TradingPost", "reason": "PassFoot", "x": 9000, "z": -3000, "reach": -1, "capital": False, "farmed": False},
                 ],
             }))
+            towns_dir = golden / "towns"
+            towns_dir.mkdir()
+            (towns_dir / "index.json").write_text(json.dumps({
+                "towns": [
+                    {"key": "town:Alder Reach", "slug": "alder-reach", "name": "Alder Reach", "kind": "Town", "columns": 3, "rows": 3, "fit": "Level"},
+                ],
+            }))
+            (towns_dir / "alder-reach.json").write_text(json.dumps({
+                "key": "town:Alder Reach",
+                "slug": "alder-reach",
+                "name": "Alder Reach",
+                "kind": "Town",
+                "inland": False,
+                "x": -109078,
+                "z": 138606.9,
+                "height": 8,
+                "facing": [-0.4423, -0.8969],
+                "arrival": {"side": "south", "column": 0, "row": 2},
+                "grid": {"columns": 3, "rows": 3, "acrossMin": -48, "fit": "Level"},
+                "plan": {"source": "rules"},
+                "cells": [
+                    {"column": 0, "row": 0, "block": "houses-close", "turn": 270, "flip": True, "level": 9},
+                    {"column": 0, "row": 1, "block": "inn-yard", "turn": 90, "flip": False, "level": 10},
+                    {"column": 0, "row": 2, "block": "market-square", "turn": 270, "flip": False, "level": 9},
+                    {"column": 1, "row": 0, "block": "houses-corner", "turn": 0, "flip": False, "level": 8},
+                    {"column": 1, "row": 1, "block": "houses-tee", "turn": 180, "flip": True, "level": 9},
+                    {"column": 1, "row": 2, "block": "provisioner-cross", "turn": 90, "flip": False, "level": 9},
+                    {"column": 2, "row": 0, "block": "landing-quay", "turn": 0, "flip": False, "level": 8},
+                    {"column": 2, "row": 1, "block": "mill-quay", "turn": 0, "flip": True, "level": 8},
+                    {"column": 2, "row": 2, "block": "quay-crane", "turn": 0, "flip": True, "level": 8},
+                ],
+            }))
             preview = DataCheck(Library(golden_dir=golden)).people_preview()
-            self.assertEqual(preview["totals"]["settlements"], 2)
+            self.assertEqual(preview["totals"]["settlements"], 3)
             self.assertGreater(preview["totals"]["people"], 0)
             self.assertGreater(preview["totals"]["households"], 0)
             port = next(s for s in preview["settlements"] if s["key"] == "town:Port Lee")
             self.assertGreater(port["peopleCount"], 0)
+            alder = next(s for s in preview["settlements"] if s["key"] == "town:Alder Reach")
+            self.assertGreater(alder["peopleCount"], 0)
+            self.assertGreaterEqual(alder["roles"].get("millwright", 0), 1, "exported river town with mill-quay must preserve millwright")
+            self.assertGreaterEqual(preview["roles"].get("millwright", 0), 1)
             post = next(s for s in preview["settlements"] if s["key"] == "tradingpost:Cairn Post")
             self.assertGreater(post["peopleCount"], 0)
 
