@@ -1,0 +1,67 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "round-spectacles",
+  "slot": "eyewear",
+  "label": "1840s Antique Brass Round Spectacles",
+  "tags": [
+    "1840s",
+    "frontier",
+    "eyewear",
+    "spectacles",
+    "glasses",
+    "brass",
+    "scholar",
+    "wandering-years"
+  ],
+  "file": "eyewear/round-spectacles.glb",
+  "mirror": false,
+  "source": "procedural-wire-brass",
+  "prompt": "",
+  "rawTris": 1088,
+  "tris": 1088,
+  "verts": 568,
+  "uvIslands": 5,
+  "glbBytes": 39232,
+  "boundsMin": [
+    -0.5,
+    -0.1848,
+    -0.4541
+  ],
+  "boundsMax": [
+    0.5,
+    0.1848,
+    0.4541
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      0.96,
+      0.96,
+      0.96
+    ],
+    "offsetM": [
+      0.0,
+      0.011,
+      0.002
+    ]
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.072,
+      0.015,
+      0.01
+    ],
+    "boxMaxM": [
+      0.072,
+      0.075,
+      0.132
+    ]
+  },
+  "updatedAt": "2026-12-12T15:49:04Z"
+}

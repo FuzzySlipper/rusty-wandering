@@ -1,0 +1,307 @@
+{
+  "schema": "parahuman-archetype/1",
+  "id": "wy-woodsman",
+  "label": "Wandering Years Winter Trapper & Woodsman (1840s)",
+  "description": "1840s northern frontier winter trapper, guide, and woodsman archetype wearing heavy calf-length blanket greatcoats, beaver fur caps or slouch hats, waxed canvas rucksacks, frontier kerchiefs, and tall laced work boots.",
+  "tags": [
+    "wandering-years",
+    "1840s",
+    "male",
+    "winter",
+    "trapper",
+    "woodsman",
+    "archetype"
+  ],
+  "base": {
+    "schema": "parahuman/1",
+    "preset": "mpfb-wayfarer",
+    "gender": "male",
+    "quality": "medium",
+    "clothQuality": "high",
+    "surface": "styled",
+    "pose": "portrait",
+    "mittenHands": false,
+    "params": {
+      "body.archetype": "neutral",
+      "body.gender": 1,
+      "body.proportions": 0.8,
+      "outfit.top": "shirt",
+      "outfit.neckline": "folded",
+      "outfit.hemLength": 0.16,
+      "outfit.sleeveLength": 1.12,
+      "outfit.bottom": "trousers",
+      "outfit.cloak": "coat",
+      "outfit.armor": "none",
+      "outfit.belt": "cinched",
+      "outfit.shoes": "boots",
+      "outfit.fit": 0.52,
+      "outfit.fullness": 0.52
+    }
+  },
+  "bodyRanges": {
+    "frame.height": [
+      1.74,
+      1.88
+    ],
+    "body.age": [
+      0.32,
+      0.74
+    ],
+    "body.muscle": [
+      0.48,
+      0.74
+    ],
+    "body.fat": [
+      0.2,
+      0.42
+    ],
+    "body.shoulderWidth": [
+      1.0,
+      1.12
+    ],
+    "body.waistWidth": [
+      0.94,
+      1.06
+    ]
+  },
+  "palettes": {
+    "style.skinTone": [
+      "#be8764",
+      "#b27c5a",
+      "#cb9573",
+      "#a46f4e"
+    ],
+    "style.hairColor": [
+      "#26201c",
+      "#3b2b20",
+      "#523a28",
+      "#6b6966"
+    ],
+    "style.eyeColor": [
+      "#46392c",
+      "#4c5a4c",
+      "#5a6063",
+      "#4c5e6e"
+    ]
+  },
+  "colorways": [
+    {
+      "id": "spruce-blanket",
+      "label": "Spruce Blanket & Espresso",
+      "weight": 1.2,
+      "slots": {
+        "cloak": "#414b4a",
+        "top": "#cfc6b2",
+        "bottom": "#4a3b2e",
+        "hat": "#3b352c",
+        "neck": "#7a3b34"
+      }
+    },
+    {
+      "id": "hudson-oat",
+      "label": "Blanket Oat & Umber",
+      "weight": 1.1,
+      "slots": {
+        "cloak": "#b8ae96",
+        "top": "#d8d1be",
+        "bottom": "#43382e",
+        "hat": "#483a2d",
+        "neck": "#3d5066"
+      }
+    },
+    {
+      "id": "cedar-bark",
+      "label": "Cedar Bark & Charcoal",
+      "weight": 1.0,
+      "slots": {
+        "cloak": "#573f2d",
+        "top": "#cbc3ae",
+        "bottom": "#363a40",
+        "hat": "#3f3329",
+        "neck": "#4a5a44"
+      }
+    },
+    {
+      "id": "deep-indigo",
+      "label": "Winter Navy & Duck",
+      "weight": 0.9,
+      "slots": {
+        "cloak": "#2d3947",
+        "top": "#d2cab6",
+        "bottom": "#695d4a",
+        "hat": "#2c3238",
+        "neck": "#854a30"
+      }
+    }
+  ],
+  "outfitPools": {
+    "top": [
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.12,
+        "hemLength": 0.16,
+        "texture": "wy-folded-shirt-tintable",
+        "weight": 0.65
+      },
+      {
+        "style": "tunic",
+        "neckline": "slit",
+        "sleeveLength": 1.08,
+        "hemLength": 0.16,
+        "texture": "wy-frontier-smock-tintable",
+        "weight": 0.35
+      }
+    ],
+    "bottom": [
+      {
+        "style": "trousers",
+        "texture": "wy-corduroy-trousers-tintable",
+        "weight": 0.65
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-trousers-tintable",
+        "weight": 0.35
+      }
+    ],
+    "cloak": [
+      {
+        "style": "coat",
+        "hemLength": 0.16,
+        "texture": "wy-heavy-greatcoat-tintable",
+        "weight": 0.75
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.04,
+        "texture": "wy-frock-coat-tintable",
+        "weight": 0.25
+      }
+    ]
+  },
+  "wardrobePools": {
+    "hat": [
+      {
+        "id": "fur-cap",
+        "weight": 0.6
+      },
+      {
+        "id": "slouch-felt",
+        "weight": 0.3
+      },
+      {
+        "id": null,
+        "weight": 0.1
+      }
+    ],
+    "neck": [
+      {
+        "id": "frontier-kerchief",
+        "weight": 0.5
+      },
+      {
+        "id": null,
+        "weight": 0.5
+      }
+    ],
+    "pack": [
+      {
+        "id": "canvas-rucksack",
+        "weight": 0.7
+      },
+      {
+        "id": null,
+        "weight": 0.3
+      }
+    ],
+    "hair": [
+      {
+        "id": "tousled-medium-tintable",
+        "weight": 1.0
+      },
+      {
+        "id": "swept-short-tintable",
+        "weight": 0.6
+      },
+      {
+        "id": "swept-parted-tintable",
+        "weight": 0.5
+      }
+    ],
+    "beard": [
+      {
+        "id": "trimmed-full-amiga",
+        "weight": 0.65
+      },
+      {
+        "id": null,
+        "weight": 0.25
+      },
+      {
+        "id": "goatee-pointed-amiga",
+        "weight": 0.1
+      }
+    ],
+    "boots": [
+      {
+        "id": "wy-work-boots",
+        "weight": 0.6
+      },
+      {
+        "id": "wy-riding-boots",
+        "weight": 0.4
+      }
+    ],
+    "belt": [
+      {
+        "id": "wy-leather-belt",
+        "weight": 1.0
+      }
+    ]
+  },
+  "faceSets": [
+    {
+      "id": "wy-trapper",
+      "weight": 1.2,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-trapper",
+      "brows": "wy-trapper",
+      "lips": "wy-trapper",
+      "nose": "wy-trapper",
+      "complexion": "wy-trapper",
+      "irises": "amiga-crisp",
+      "browColor": "#28201b",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-elder-m",
+      "weight": 0.9,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-elder-m",
+      "brows": "wy-elder-m",
+      "lips": "wy-elder-m",
+      "nose": "wy-elder-m",
+      "complexion": "wy-elder-m",
+      "irises": "amiga-crisp",
+      "browColor": "#636260",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-wharfhand",
+      "weight": 0.8,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-wharfhand",
+      "brows": "wy-wharfhand",
+      "lips": "wy-wharfhand",
+      "nose": "wy-wharfhand",
+      "complexion": "wy-wharfhand",
+      "irises": "amiga-crisp",
+      "browColor": "#2b2018",
+      "nearest": true,
+      "irisPx": 9
+    }
+  ]
+}

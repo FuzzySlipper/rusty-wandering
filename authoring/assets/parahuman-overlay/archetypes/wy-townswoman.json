@@ -147,18 +147,26 @@
       {
         "style": "shirt",
         "neckline": "crew",
-        "sleeveLength": 1.08,
+        "sleeveLength": 1.04,
         "hemLength": -0.14,
         "texture": "wy-bodice-blouse-tintable",
-        "weight": 0.7
+        "weight": 0.45
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 0.94,
+        "hemLength": -0.14,
+        "texture": "wy-calico-blouse",
+        "weight": 0.3
       },
       {
         "style": "shirt",
         "neckline": "folded",
-        "sleeveLength": 1.08,
+        "sleeveLength": 1.04,
         "hemLength": -0.14,
         "texture": "wy-folded-shirt-tintable",
-        "weight": 0.3
+        "weight": 0.25
       }
     ],
     "bottom": [
@@ -177,22 +185,28 @@
       {
         "style": "apron",
         "texture": "wy-apron-tintable",
-        "weight": 0.32
+        "weight": 0.28
       },
       {
         "style": "coat",
         "hemLength": -0.04,
         "texture": "wy-pelisse-coat-tintable",
-        "weight": 0.28
+        "weight": 0.22
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.2,
+        "texture": "wy-spencer-jacket-tintable",
+        "weight": 0.2
       },
       {
         "style": "short",
         "texture": "wy-wool-shawl-tintable",
-        "weight": 0.22
+        "weight": 0.16
       },
       {
         "style": "none",
-        "weight": 0.18
+        "weight": 0.14
       }
     ]
   },
@@ -200,15 +214,19 @@
     "hat": [
       {
         "id": "sun-bonnet",
-        "weight": 0.28
-      },
-      {
-        "id": "straw-sunhat",
         "weight": 0.22
       },
       {
+        "id": "mob-cap",
+        "weight": 0.2
+      },
+      {
+        "id": "straw-sunhat",
+        "weight": 0.16
+      },
+      {
         "id": null,
-        "weight": 0.5
+        "weight": 0.42
       }
     ],
     "hair": [
@@ -239,6 +257,16 @@
       {
         "id": "wy-narrow-belt",
         "weight": 1.0
+      }
+    ],
+    "eyewear": [
+      {
+        "id": "round-spectacles",
+        "weight": 0.14
+      },
+      {
+        "id": null,
+        "weight": 0.86
       }
     ]
   },
@@ -282,6 +310,20 @@
       "complexion": "wy-elder-f",
       "irises": "amiga-crisp",
       "browColor": "#757370",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-scholar-f",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-scholar-f",
+      "brows": "wy-scholar-f",
+      "lips": "wy-scholar-f",
+      "nose": "wy-scholar-f",
+      "complexion": "wy-scholar-f",
+      "irises": "amiga-crisp",
+      "browColor": "#4c3222",
       "nearest": true,
       "irisPx": 9
     }

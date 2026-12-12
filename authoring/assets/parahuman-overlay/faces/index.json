@@ -87,6 +87,32 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-scholar-f",
+      "slot": "brows",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "brows/wy-scholar-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#59352b",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "brows",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "brows/wy-trapper.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#4b3024",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-wharfhand",
       "slot": "brows",
       "label": "Wandering Years Wharfhand Face (1840s)",
@@ -179,6 +205,32 @@
       "slot": "complexion",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
       "file": "complexion/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scholar-f",
+      "slot": "complexion",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "complexion/wy-scholar-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "complexion",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "complexion/wy-trapper.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -289,6 +341,32 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-scholar-f",
+      "slot": "eyes",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "eyes/wy-scholar-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "eyes",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "eyes/wy-trapper.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-wharfhand",
       "slot": "eyes",
       "label": "Wandering Years Wharfhand Face (1840s)",
@@ -390,6 +468,32 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-scholar-f",
+      "slot": "lips",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "lips/wy-scholar-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#5c342f",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "lips",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "lips/wy-trapper.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#73362a",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-wharfhand",
       "slot": "lips",
       "label": "Wandering Years Wharfhand Face (1840s)",
@@ -482,6 +586,32 @@
       "slot": "nose",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
       "file": "nose/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scholar-f",
+      "slot": "nose",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "nose/wy-scholar-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "nose",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "nose/wy-trapper.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [

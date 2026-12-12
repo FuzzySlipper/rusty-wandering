@@ -1,0 +1,70 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "fur-cap",
+  "slot": "hat",
+  "label": "1840s Frontier Beaver Fur Trapper Cap",
+  "tags": [
+    "1840s",
+    "frontier",
+    "hat",
+    "fur",
+    "winter",
+    "trapper",
+    "wandering-years"
+  ],
+  "file": "hat/fur-cap.glb",
+  "mirror": false,
+  "source": "pixal3d-mv",
+  "prompt": "",
+  "rawTris": 119996,
+  "tris": 2957,
+  "verts": 952,
+  "uvIslands": 1059,
+  "glbBytes": 256280,
+  "boundsMin": [
+    -0.4385,
+    -0.485,
+    -0.4229
+  ],
+  "boundsMax": [
+    0.5005,
+    0.4692,
+    0.4101
+  ],
+  "fit": {
+    "rotDeg": [
+      -2.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.08,
+      1.08,
+      1.08
+    ],
+    "offsetM": [
+      0.0,
+      -0.002,
+      0.0
+    ],
+    "hairPolicy": "tuck-crown"
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.68
+  },
+  "updatedAt": "2026-12-12T16:00:22Z"
+}

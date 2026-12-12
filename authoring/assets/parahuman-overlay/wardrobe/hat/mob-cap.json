@@ -1,0 +1,74 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "mob-cap",
+  "slot": "hat",
+  "label": "1840s Pleated Linen Day Mobcap",
+  "tags": [
+    "1840s",
+    "frontier",
+    "hat",
+    "mobcap",
+    "linen",
+    "female",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/mob-cap.glb",
+  "mirror": false,
+  "source": "pixal3d-mv",
+  "prompt": "",
+  "rawTris": 119994,
+  "tris": 2600,
+  "verts": 1016,
+  "uvIslands": 925,
+  "glbBytes": 183552,
+  "boundsMin": [
+    -0.4831,
+    -0.4876,
+    -0.4578
+  ],
+  "boundsMax": [
+    0.4906,
+    0.4932,
+    0.455
+  ],
+  "fit": {
+    "rotDeg": [
+      -6.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.1,
+      1.1,
+      1.1
+    ],
+    "offsetM": [
+      0.0,
+      -0.002,
+      0.006
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.68
+  },
+  "updatedAt": "2026-12-12T16:00:22Z",
+  "tintable": true,
+  "defaultTint": "#dad3c2"
+}

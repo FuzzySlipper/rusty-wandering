@@ -108,6 +108,29 @@
       "updatedAt": "2026-12-12T14:15:17Z"
     },
     {
+      "id": "round-spectacles",
+      "slot": "eyewear",
+      "label": "1840s Antique Brass Round Spectacles",
+      "tags": [
+        "1840s",
+        "frontier",
+        "eyewear",
+        "spectacles",
+        "glasses",
+        "brass",
+        "scholar",
+        "wandering-years"
+      ],
+      "file": "eyewear/round-spectacles.glb",
+      "meta": "eyewear/round-spectacles.json",
+      "mirror": false,
+      "tris": 1088,
+      "uvIslands": 5,
+      "glbBytes": 39232,
+      "source": "procedural-wire-brass",
+      "updatedAt": "2026-12-12T15:49:04Z"
+    },
+    {
       "id": "flat-cap",
       "slot": "hat",
       "label": "1840s Wool Tweed Flat Cap",
@@ -130,6 +153,78 @@
       "updatedAt": "2026-12-12T14:54:43Z",
       "tintable": true,
       "defaultTint": "#464a4f"
+    },
+    {
+      "id": "fur-cap",
+      "slot": "hat",
+      "label": "1840s Frontier Beaver Fur Trapper Cap",
+      "tags": [
+        "1840s",
+        "frontier",
+        "hat",
+        "fur",
+        "winter",
+        "trapper",
+        "wandering-years"
+      ],
+      "file": "hat/fur-cap.glb",
+      "meta": "hat/fur-cap.json",
+      "mirror": false,
+      "tris": 2957,
+      "uvIslands": 1059,
+      "glbBytes": 256280,
+      "source": "pixal3d-mv",
+      "updatedAt": "2026-12-12T16:00:22Z"
+    },
+    {
+      "id": "mariner-cap",
+      "slot": "hat",
+      "label": "1840s Riverboat Mariner Peaked Cap",
+      "tags": [
+        "1840s",
+        "frontier",
+        "hat",
+        "mariner",
+        "riverboat",
+        "cap",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "hat/mariner-cap.glb",
+      "meta": "hat/mariner-cap.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 262,
+      "glbBytes": 124256,
+      "source": "pixal3d-mv",
+      "updatedAt": "2026-12-12T16:00:22Z",
+      "tintable": true,
+      "defaultTint": "#343c46"
+    },
+    {
+      "id": "mob-cap",
+      "slot": "hat",
+      "label": "1840s Pleated Linen Day Mobcap",
+      "tags": [
+        "1840s",
+        "frontier",
+        "hat",
+        "mobcap",
+        "linen",
+        "female",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "hat/mob-cap.glb",
+      "meta": "hat/mob-cap.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 925,
+      "glbBytes": 183552,
+      "source": "pixal3d-mv",
+      "updatedAt": "2026-12-12T16:00:22Z",
+      "tintable": true,
+      "defaultTint": "#dad3c2"
     },
     {
       "id": "round-crown-hat",

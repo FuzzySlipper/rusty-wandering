@@ -207,23 +207,27 @@
     "hat": [
       {
         "id": "slouch-felt",
-        "weight": 0.28
+        "weight": 0.24
       },
       {
         "id": "flat-cap",
-        "weight": 0.26
-      },
-      {
-        "id": "round-crown-hat",
         "weight": 0.22
       },
       {
+        "id": "round-crown-hat",
+        "weight": 0.2
+      },
+      {
+        "id": "mariner-cap",
+        "weight": 0.14
+      },
+      {
         "id": "straw-sunhat",
-        "weight": 0.08
+        "weight": 0.06
       },
       {
         "id": null,
-        "weight": 0.16
+        "weight": 0.14
       }
     ],
     "hair": [
@@ -297,6 +301,16 @@
         "id": null,
         "weight": 0.75
       }
+    ],
+    "eyewear": [
+      {
+        "id": "round-spectacles",
+        "weight": 0.14
+      },
+      {
+        "id": null,
+        "weight": 0.86
+      }
     ]
   },
   "faceSets": [
@@ -353,6 +367,20 @@
       "complexion": "wy-elder-m",
       "irises": "amiga-crisp",
       "browColor": "#636260",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-trapper",
+      "weight": 0.8,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-trapper",
+      "brows": "wy-trapper",
+      "lips": "wy-trapper",
+      "nose": "wy-trapper",
+      "complexion": "wy-trapper",
+      "irises": "amiga-crisp",
+      "browColor": "#28201b",
       "nearest": true,
       "irisPx": 9
     }

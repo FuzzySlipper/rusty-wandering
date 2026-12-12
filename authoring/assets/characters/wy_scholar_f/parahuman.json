@@ -1,0 +1,62 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "female",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-walking-shoes",
+    "belt": "wy-narrow-belt",
+    "hair": "low-ponytail-tintable",
+    "eyewear": "round-spectacles"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 0,
+    "body.age": 0.32,
+    "body.muscle": 0.28,
+    "body.fat": 0.24,
+    "body.proportions": 0.8,
+    "body.hourglass": 0.44,
+    "body.chestShape": 0.4,
+    "body.hipWidth": 0.98,
+    "frame.height": 1.66,
+    "outfit.top": "shirt",
+    "outfit.neckline": "crew",
+    "outfit.hemLength": -0.2,
+    "outfit.sleeveLength": 0.92,
+    "outfit.bottom": "long-skirt",
+    "outfit.cloak": "coat",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.66,
+    "outfit.fullness": 0.48,
+    "style.skinTone": "#dfb396",
+    "style.eyeColor": "#4c6273",
+    "style.hairColor": "#5c3926"
+  },
+  "garmentTextures": {
+    "top": "wy-calico-blouse",
+    "bottom": "wy-long-skirt-tintable",
+    "cloak": "wy-sage-spencer-jacket"
+  },
+  "garmentTints": {
+    "bottom": "#3b3d42"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-scholar-f",
+    "brows": "wy-scholar-f",
+    "lips": "wy-scholar-f",
+    "nose": "wy-scholar-f",
+    "complexion": "wy-scholar-f",
+    "irises": "amiga-crisp",
+    "browColor": "#4c3222",
+    "eyeColor": "#4c6273",
+    "nearest": true,
+    "irisPx": 9
+  }
+}

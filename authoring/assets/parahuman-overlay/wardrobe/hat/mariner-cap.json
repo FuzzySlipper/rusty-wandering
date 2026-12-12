@@ -1,0 +1,74 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "mariner-cap",
+  "slot": "hat",
+  "label": "1840s Riverboat Mariner Peaked Cap",
+  "tags": [
+    "1840s",
+    "frontier",
+    "hat",
+    "mariner",
+    "riverboat",
+    "cap",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/mariner-cap.glb",
+  "mirror": false,
+  "source": "pixal3d-mv",
+  "prompt": "",
+  "rawTris": 119988,
+  "tris": 2600,
+  "verts": 1296,
+  "uvIslands": 262,
+  "glbBytes": 124256,
+  "boundsMin": [
+    -0.4608,
+    -0.4937,
+    -0.2813
+  ],
+  "boundsMax": [
+    0.4924,
+    0.4937,
+    0.2613
+  ],
+  "fit": {
+    "rotDeg": [
+      -3.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.06,
+      1.06,
+      1.06
+    ],
+    "offsetM": [
+      0.0,
+      0.014,
+      0.006
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.68
+  },
+  "updatedAt": "2026-12-12T16:00:22Z",
+  "tintable": true,
+  "defaultTint": "#343c46"
+}

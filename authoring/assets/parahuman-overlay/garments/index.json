@@ -302,6 +302,31 @@
       ]
     },
     {
+      "id": "wy-charcoal-greatcoat",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Charcoal-Spruce Blanket Greatcoat (1840s)",
+      "file": "coat/wy-charcoal-greatcoat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.942
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "greatcoat",
+        "winter",
+        "wool",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-frock-coat-tintable",
       "garment": "coat",
       "slot": "cloak",
@@ -327,6 +352,34 @@
         "vMax": 0.964
       },
       "sleeve": "long"
+    },
+    {
+      "id": "wy-heavy-greatcoat-tintable",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Heavy Blanket-Wool Greatcoat (Tintable, 1840s)",
+      "file": "coat/wy-heavy-greatcoat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#434c4d",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.942
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "greatcoat",
+        "winter",
+        "wool",
+        "tintable",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-olive-frock-coat",
@@ -381,6 +434,31 @@
       ]
     },
     {
+      "id": "wy-sage-spencer-jacket",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Sage-Spruce Tailored Spencer Jacket (1840s)",
+      "file": "coat/wy-sage-spencer-jacket.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.05,
+        "vMax": 0.968
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "spencer",
+        "jacket",
+        "female",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-slate-pelisse-coat",
       "garment": "coat",
       "slot": "cloak",
@@ -402,6 +480,34 @@
         "pelisse",
         "slate-teal",
         "female",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-spencer-jacket-tintable",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Tailored Short Spencer Jacket (Tintable, 1840s)",
+      "file": "coat/wy-spencer-jacket-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#5f6e59",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.05,
+        "vMax": 0.968
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "spencer",
+        "jacket",
+        "female",
+        "tintable",
         "pixel-256"
       ]
     },
@@ -481,6 +587,32 @@
         "vMax": 0.98
       },
       "sleeve": "long"
+    },
+    {
+      "id": "wy-calico-blouse",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Cream Floral Calico-Sprig Bodice Blouse (1840s)",
+      "file": "shirt/wy-calico-blouse.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.214,
+        "vMax": 0.973
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "calico",
+        "floral",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-folded-shirt-tintable",
