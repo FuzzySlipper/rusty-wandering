@@ -136,9 +136,11 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Stands this world's towns: the presence that draws the nearest, and their sanctuary.</summary>
     private void CreateTowns()
     {
-        townPresence = new TownPresence(engine, townContent, frame, TownGroundAt);
+        townPresence = new TownPresence(engine, townContent, frame, TownGroundAt) { SuppressLegacyFigures = true };
         town.Blocked = TownBlocked;
         town.ConditionsNow = TownConditionsNow;
+        town.KeeperName = (site, service) => ResolveServiceKeeper(site, service)?.FullName;
+        town.ExternalPortrait = true;
         creatures.Sanctuary = (x, z) => townSites.Any(site =>
             ((site.Frame.X - x) * (site.Frame.X - x)) + ((site.Frame.Z - z) * (site.Frame.Z - z)) < SanctuaryMetres * SanctuaryMetres);
         // Herds neither make their home nor graze there (#10567).
@@ -208,6 +210,7 @@ public sealed partial class CraftSurviveProduct
     private bool OpenedTownTalk()
     {
         player.ClearInput();
+        SyncPeoplePortrait();
         PublishAppearanceSnapshot();
         return true;
     }

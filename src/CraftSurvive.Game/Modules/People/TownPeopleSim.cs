@@ -92,7 +92,9 @@ internal sealed class TownPeopleSim
 
     private TownSite? activeSite;
     private TownRoster? activeRoster;
+    private TownRoster? baseRoster;
     private TownAnchorSet? activeAnchors;
+    private long activeNotableDay = long.MinValue;
     private long lastObservedMinute = long.MinValue;
     private bool lastRainFlag;
     private bool lastSevereFlag;
@@ -158,7 +160,9 @@ internal sealed class TownPeopleSim
         people.Clear();
         activeSite = null;
         activeRoster = null;
+        baseRoster = null;
         activeAnchors = null;
+        activeNotableDay = long.MinValue;
         lastObservedMinute = long.MinValue;
         reconciled = false;
         shelterClock.Reset();
@@ -178,7 +182,8 @@ internal sealed class TownPeopleSim
         Vector3 playerWorldPos,
         object collisionRevision,
         double deltaSeconds,
-        bool enforceRange = true)
+        bool enforceRange = true,
+        IReadOnlyList<ResolvedNotable>? notables = null)
     {
         ArgumentNullException.ThrowIfNull(resolveRoster);
 
@@ -188,9 +193,11 @@ internal sealed class TownPeopleSim
             return;
         }
 
-        // Activate or re-activate when entering a town or after a TownDevelopment block swap (new TownSite instance).
+        // Activate or re-activate when entering a town, after a TownDevelopment block swap, or when the day rolls over with notables.
         if (!ReferenceEquals(site, activeSite))
-            Activate(site, resolveRoster(site));
+            Activate(site, resolveRoster(site), notables, time.Day, ledger);
+        else if (notables is { Count: > 0 } && time.Day != activeNotableDay)
+            Activate(site, baseRoster!, notables, time.Day, ledger);
 
         double dt = Math.Clamp(deltaSeconds, 0.0, MaxStepSeconds);
         Vector3 navFocus = enforceRange
@@ -268,14 +275,23 @@ internal sealed class TownPeopleSim
         return sb.ToString().TrimEnd();
     }
 
-    private void Activate(TownSite site, TownRoster roster)
+    private void Activate(TownSite site, TownRoster roster, IReadOnlyList<ResolvedNotable>? notables, long day, PeopleLedger? ledger)
     {
         Release();
         activeSite = site;
-        activeRoster = roster;
+        baseRoster = roster;
         double drawn = TownStanding.Drawn(site.Settlement.Ground, groundAt);
         activeAnchors = TownAnchors.Build(site, townContent, drawn);
-        foreach (PersonRecord person in roster.People)
+        activeNotableDay = day;
+
+        IReadOnlyList<PersonRecord> visitors = notables is { Count: > 0 }
+            ? WorldNotables.VisitorsAt(site, activeAnchors, notables, roster.WorldSeed, day, peopleCatalog, ledger)
+            : [];
+        activeRoster = visitors.Count == 0
+            ? roster
+            : roster with { People = [.. roster.People, .. visitors] };
+
+        foreach (PersonRecord person in activeRoster.People)
         {
             TownAnchor homeDoor = activeAnchors.HomeDoorFor(person.Home);
             LivePerson live = new(person, homeDoor)

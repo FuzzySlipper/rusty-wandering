@@ -99,6 +99,9 @@ internal sealed class TownPresence : IDisposable
         frame.Rebased += _ => Relight();
     }
 
+    /// <summary>Suppresses legacy 2D PartsRig door figures when runtime rusty-parahuman PeoplePresence is active (#11642).</summary>
+    internal bool SuppressLegacyFigures { get; set; }
+
     /// <summary>The town standing in the world, if any.</summary>
     internal TownSite? Site => placed?.Site;
 
@@ -233,7 +236,7 @@ internal sealed class TownPresence : IDisposable
                     stood.At(entrance), box.Min, box.Max, piece.Keeper is Vector3 standing ? stood.At(standing) : null));
                 if (piece.Keeper is Vector3 body)
                     town.Solids.Add(new(TownCollision.Box, stood.At(body + new Vector3(0, KeeperBody.Y / 2, 0)), turn, KeeperBody));
-                if (piece.Keeper is Vector3 spot && site.Keepers[service].Figure is TownFigure figure)
+                if (!SuppressLegacyFigures && piece.Keeper is Vector3 spot && site.Keepers[service].Figure is TownFigure figure)
                     town.Figures.Add(new(ProductIds.TownAppearanceBase + FigureOffset + (ulong)town.Figures.Count, FigureLook(figure),
                         figure.Clip, stood.At(spot)));
             }

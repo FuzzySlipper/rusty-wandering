@@ -153,10 +153,27 @@ internal sealed record PeopleSchedulesConfig(
     int InnCapacity,
     IReadOnlyDictionary<string, PeopleScheduleProfile> Profiles);
 
+/// <summary>One world-scope notable or wandering fellow explorer read from <c>content/game/people/notables.json</c> (#11642).</summary>
+internal sealed record WorldNotableSpec(
+    string Id,
+    string GivenName,
+    string Surname,
+    PersonGender Gender,
+    PersonAgeBand AgeBand,
+    string RoleId,
+    string Shading,
+    string TraditionId,
+    SettlementKind HomeKind,
+    bool PreferCapital,
+    bool Itinerant,
+    int StayDays,
+    int TransitDays,
+    string Summary);
+
 /// <summary>
-/// All five composable people config catalogs (<c>content/game/people/*.json</c>) validated together (#11637, #11639).
+/// All six composable people config catalogs (<c>content/game/people/*.json</c>) validated together (#11637, #11639, #11642).
 /// Both the game and Studio's CMS validator (<c>authoring/tools/cms/DataCheck</c>) read through <see cref="Read"/> so any
-/// broken cross-file role, schedule, shading, palette or tradition reference is caught before save.
+/// broken cross-file role, schedule, shading, palette, notable or tradition reference is caught before save.
 /// </summary>
 internal sealed class PeopleCatalog
 {
@@ -166,6 +183,7 @@ internal sealed class PeopleCatalog
     internal const string CulturesFile = Root + "cultures.json";
     internal const string LooksFile = Root + "looks.json";
     internal const string SchedulesFile = Root + "schedules.json";
+    internal const string NotablesFile = Root + "notables.json";
 
     private const string IdCharacters = "abcdefghijklmnopqrstuvwxyz0123456789-.";
     private const double MinFortuneDensity = 0.1, MaxFortuneDensity = 4.0;
@@ -183,13 +201,15 @@ internal sealed class PeopleCatalog
         IReadOnlyDictionary<string, PersonRoleSpec> roles,
         PeopleCulturesConfig cultures,
         PeopleLooksConfig looks,
-        PeopleSchedulesConfig schedules)
+        PeopleSchedulesConfig schedules,
+        IReadOnlyList<WorldNotableSpec> notables)
     {
         Settlements = settlements;
         Roles = roles;
         Cultures = cultures;
         Looks = looks;
         Schedules = schedules;
+        Notables = notables;
     }
 
     internal PeopleSettlementsConfig Settlements { get; }
@@ -197,8 +217,9 @@ internal sealed class PeopleCatalog
     internal PeopleCulturesConfig Cultures { get; }
     internal PeopleLooksConfig Looks { get; }
     internal PeopleSchedulesConfig Schedules { get; }
+    internal IReadOnlyList<WorldNotableSpec> Notables { get; }
 
-    /// <summary>Reads and cross-validates all five people config files from staged product content.</summary>
+    /// <summary>Reads and cross-validates all six people config files from staged product content.</summary>
     internal static PeopleCatalog Read(ProductContent content, TownCulture? culture = null) =>
         Read(
             content.ReadText(SettlementsFile),
@@ -206,23 +227,78 @@ internal sealed class PeopleCatalog
             content.ReadText(CulturesFile),
             content.ReadText(LooksFile),
             content.ReadText(SchedulesFile),
-            culture);
+            culture,
+            content.ReadText(NotablesFile));
 
-    /// <summary>Reads and cross-validates all five people config files from raw JSON text.</summary>
+    /// <summary>Reads and cross-validates all people config files from raw JSON text.</summary>
     internal static PeopleCatalog Read(
         string settlementsJson,
         string rolesJson,
         string culturesJson,
         string looksJson,
         string schedulesJson,
-        TownCulture? culture = null)
+        TownCulture? culture = null,
+        string? notablesJson = null)
     {
         PeopleSchedulesConfig schedules = ReadSchedules(schedulesJson);
         IReadOnlyDictionary<string, PersonRoleSpec> roles = ReadRoles(rolesJson, schedules.Profiles);
         PeopleSettlementsConfig settlements = ReadSettlements(settlementsJson, roles);
         PeopleLooksConfig looks = ReadLooks(looksJson);
         PeopleCulturesConfig cultures = ReadCultures(culturesJson, looks.Palettes, culture);
-        return new PeopleCatalog(settlements, roles, cultures, looks, schedules);
+        IReadOnlyList<WorldNotableSpec> notables = notablesJson is null
+            ? []
+            : ReadNotables(notablesJson, roles, cultures, culture);
+        return new PeopleCatalog(settlements, roles, cultures, looks, schedules, notables);
+    }
+
+    private static IReadOnlyList<WorldNotableSpec> ReadNotables(
+        string json,
+        IReadOnlyDictionary<string, PersonRoleSpec> roles,
+        PeopleCulturesConfig cultures,
+        TownCulture? townCulture)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement root = RequireObject(doc.RootElement, NotablesFile);
+        JsonElement list = RequireArray(root, "notables", NotablesFile);
+        HashSet<string>? knownTraditions = townCulture?.All.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        List<WorldNotableSpec> result = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        int idx = 0;
+        foreach (JsonElement item in list.EnumerateArray())
+        {
+            string ctx = $"{NotablesFile}.notables[{idx++}]";
+            JsonElement obj = RequireObject(item, ctx);
+            string id = ValidateId(RequireText(obj, "id", ctx), $"{ctx}.id");
+            if (!seen.Add(id)) throw new InvalidDataException($"{ctx}: duplicate notable id '{id}'.");
+            string given = RequireText(obj, "givenName", ctx);
+            string surname = RequireText(obj, "surname", ctx);
+            PersonGender gender = ParseGender(RequireText(obj, "gender", ctx), $"{ctx}.gender");
+            PersonAgeBand age = ParseAgeBand(RequireText(obj, "ageBand", ctx), $"{ctx}.ageBand");
+            if (age == PersonAgeBand.Child)
+                throw new InvalidDataException($"{ctx}.ageBand: notables must be adults.");
+            string roleId = RequireText(obj, "role", ctx);
+            if (!roles.ContainsKey(roleId))
+                throw new InvalidDataException($"{ctx}.role: references unknown role '{roleId}'.");
+            string shading = RequireText(obj, "shading", ctx);
+            if (!cultures.Shadings.ContainsKey(shading))
+                throw new InvalidDataException($"{ctx}.shading: references unknown shading '{shading}'.");
+            string tradition = RequireText(obj, "tradition", ctx);
+            if (knownTraditions is not null && !knownTraditions.Contains(tradition))
+                throw new InvalidDataException($"{ctx}.tradition: references unknown TownCulture tradition '{tradition}'.");
+            string kindRaw = RequireText(obj, "homeKind", ctx);
+            if (!Enum.TryParse(kindRaw, ignoreCase: false, out SettlementKind homeKind))
+                throw new InvalidDataException($"{ctx}.homeKind: unknown settlement kind '{kindRaw}'.");
+            bool preferCapital = RequireBool(obj, "preferCapital", ctx);
+            bool itinerant = RequireBool(obj, "itinerant", ctx);
+            int stayDays = RequireInt(obj, "stayDays", ctx, itinerant ? 1 : 0, 30);
+            int transitDays = RequireInt(obj, "transitDays", ctx, itinerant ? 1 : 0, 14);
+            string summary = RequireText(obj, "summary", ctx);
+
+            result.Add(new WorldNotableSpec(id, given, surname, gender, age, roleId, shading, tradition,
+                homeKind, preferCapital, itinerant, stayDays, transitDays, summary));
+        }
+
+        return new ReadOnlyCollection<WorldNotableSpec>(result);
     }
 
     private static PeopleSchedulesConfig ReadSchedules(string json)

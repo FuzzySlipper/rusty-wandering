@@ -366,6 +366,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
         townPresence?.AfterAppearanceSnapshot();
         peoplePresence?.AfterAppearanceSnapshot(drawn: false);
+        peoplePortrait?.AfterAppearanceSnapshot(peoplePresence);
         creatureStyle.Dispose();
         placeStudy.Dispose();
         foreach (IProductModule module in gameplay.Reverse())
@@ -395,7 +396,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
-        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout)));
+        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(productDebug));
@@ -492,6 +493,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             ProductStep talk = ProductStep.From(update.Facts);
             player.ClearInput();
             town.Advance(update.Facts.HostElapsedSeconds);
+            SyncPeoplePortrait();
             townPresence?.Advance(update.Facts.HostElapsedSeconds);
             creatureStyle.Advance(update.Facts.HostElapsedSeconds);
             terrain.AdvanceSea(talk.ElapsedSeconds, weather.Hours, sky.Look.Wind, sky.Look.Flow, player.WorldPosition);
@@ -835,6 +837,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         chemistry.AfterAppearanceSnapshot();
         townPresence?.AfterAppearanceSnapshot();
         peoplePresence?.AfterAppearanceSnapshot(drawn: watched && (town.Open || !mapOpen || mapView is null));
+        peoplePortrait?.AfterAppearanceSnapshot(peoplePresence);
         town.AfterAppearanceSnapshot();
         creatureStyle.AfterAppearanceSnapshot();
         if (mapOpen) mapView?.AfterAppearanceSnapshot();

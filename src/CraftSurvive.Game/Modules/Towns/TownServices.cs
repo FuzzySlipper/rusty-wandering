@@ -39,7 +39,7 @@ internal readonly record struct TownServiceOutcome(bool Done, string Text);
 /// rest, supplies) is applied by the product through the existing survival and inventory owners and
 /// is then spent for the visit. Talking and browsing do nothing to the expedition.
 /// </summary>
-internal sealed class TownServices(TownContent content, TownSite site)
+internal sealed class TownServices(TownContent content, TownSite site, Func<string, string?>? keeperName = null)
 {
     internal const string Talk = "talk";
     private readonly HashSet<(string Service, string Choice)> spent = [];
@@ -75,7 +75,7 @@ internal sealed class TownServices(TownContent content, TownSite site)
     internal TownServiceUiFacts Describe(string service, TownConditions conditions, Func<ServiceChoice, string?> blocked)
     {
         ServiceDefinition definition = content.Services[service];
-        TownPerson keeper = site.Keepers[service];
+        string speaker = NameOf(service);
         StringBuilder choices = new();
         foreach (ServiceChoice choice in definition.Choices.Where(choice => conditions.Hold(choice.When)))
         {
@@ -87,16 +87,18 @@ internal sealed class TownServices(TownContent content, TownSite site)
         }
 
         string speech = reply.Length > 0 ? reply : Fill(Pick(definition.Welcome, conditions), service, null);
-        return new(keeper.Name, definition.Role, speech, "", choices.ToString(), outcome, content.Hint);
+        return new(speaker, definition.Role, speech, "", choices.ToString(), outcome, content.Hint);
     }
 
     /// <summary>The first line whose conditions hold; the last line is the fallback.</summary>
     internal static string Pick(IReadOnlyList<TownLine> lines, TownConditions conditions) =>
         (lines.FirstOrDefault(line => conditions.Hold(line.When)) ?? lines[^1]).Text;
 
+    private string NameOf(string service) => keeperName?.Invoke(service) ?? site.Keepers[service].Name;
+
     private string Fill(string text, string service, ServiceChoice? choice) => text
         .Replace("{town}", site.Name, StringComparison.Ordinal)
-        .Replace("{host}", site.Keepers[service].Name, StringComparison.Ordinal)
+        .Replace("{host}", NameOf(service), StringComparison.Ordinal)
         .Replace("{service}", site.ServiceNames[service], StringComparison.Ordinal)
         .Replace("{allotment}", choice?.Allotment.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", StringComparison.Ordinal);
 

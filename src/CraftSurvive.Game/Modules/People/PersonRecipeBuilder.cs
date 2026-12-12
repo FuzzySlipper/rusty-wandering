@@ -87,6 +87,7 @@ internal static class PersonRecipeBuilder
         string? bootsWardrobe = null;
         string? beltWardrobe = null;
         string? hatWardrobe = null;
+        string? satchelWardrobe = null;
 
         string topColour = Pick(NeutralShirtColours, u4);
         string bottomColour = Pick(WorkingBottomColours, u5);
@@ -170,6 +171,9 @@ internal static class PersonRecipeBuilder
                     _ => isMale ? "slouch-felt" : "sun-bonnet",
                 };
             }
+
+            if (look.GarmentSlots.TryGetValue("satchel", out string? satchelSlot) && satchelSlot == "surveyor-satchel")
+                satchelWardrobe = "surveyor-satchel";
         }
 
         using MemoryStream ms = new(1024);
@@ -186,13 +190,14 @@ internal static class PersonRecipeBuilder
             w.WriteBoolean("mittenHands", false);
             w.WriteNumber("seed", recipeSeed);
 
-            // Wardrobe 3D pieces (hair, optional beard, boots, belt, optional hat)
+            // Wardrobe 3D pieces (hair, optional beard, boots, belt, optional hat, optional satchel)
             w.WriteStartObject("wardrobe");
             w.WriteString("hair", hairId);
             if (beardId is not null) w.WriteString("beard", beardId);
             if (bootsWardrobe is not null) w.WriteString("boots", bootsWardrobe);
             if (beltWardrobe is not null) w.WriteString("belt", beltWardrobe);
             if (hatWardrobe is not null) w.WriteString("hat", hatWardrobe);
+            if (satchelWardrobe is not null) w.WriteString("satchel", satchelWardrobe);
             w.WriteEndObject();
 
             // Sliders & colours

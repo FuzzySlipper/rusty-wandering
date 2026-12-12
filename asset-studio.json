@@ -362,6 +362,26 @@
       "writable": true,
       "wiki": ["wandering-years/towns-and-explorers"],
       "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "people-notables",
+      "label": "People notables",
+      "description": "World-scope notable figures (Port Lee Reckoning House) and wandering fellow explorers circulating between settlements.",
+      "icon": "🧭",
+      "group": "People",
+      "sidebar": true,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/people/notables.json",
+        "collectionPath": "notables",
+        "settingsKeys": ["about", "wiki"]
+      },
+      "idField": "id",
+      "titleField": "surname",
+      "listColumns": ["givenName", "role", "shading", "itinerant"],
+      "writable": true,
+      "wiki": ["wandering-years/towns-and-explorers"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
     }
   ],
   "plugins": [

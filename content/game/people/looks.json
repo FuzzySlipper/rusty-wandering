@@ -127,6 +127,77 @@
         "hat": "slouch-felt",
         "shoes": "boots"
       }
+    },
+    "townsman-scholar": {
+      "label": "Reckoner or clerk (1840s)",
+      "archetype": "wy-townsman",
+      "genders": ["male"],
+      "matchTags": ["dark-coat", "waistcoat", "satchel", "spectacles", "boots"],
+      "wealths": ["Comfortable", "Rich"],
+      "heightRange": [1.70, 1.83],
+      "muscleRange": [0.24, 0.44],
+      "fatRange": [0.16, 0.36],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "trousers",
+        "cloak": "coat",
+        "hat": "round-crown-hat",
+        "satchel": "surveyor-satchel",
+        "shoes": "boots"
+      }
+    },
+    "townswoman-scholar": {
+      "label": "Reckoner or archivist (1840s)",
+      "archetype": "wy-townswoman",
+      "genders": ["female"],
+      "matchTags": ["dark-coat", "waistcoat", "satchel", "spectacles", "boots"],
+      "wealths": ["Comfortable", "Rich"],
+      "heightRange": [1.58, 1.72],
+      "muscleRange": [0.20, 0.38],
+      "fatRange": [0.16, 0.34],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "skirt:long",
+        "cloak": "coat",
+        "satchel": "surveyor-satchel",
+        "shoes": "boots"
+      }
+    },
+    "explorer-male": {
+      "label": "Fellow explorer (male, 1840s)",
+      "archetype": "wy-townsman",
+      "genders": ["male"],
+      "matchTags": ["coat", "hat", "satchel", "boots", "pack", "oilskin"],
+      "wealths": ["Modest", "Comfortable", "Rich"],
+      "heightRange": [1.72, 1.86],
+      "muscleRange": [0.40, 0.64],
+      "fatRange": [0.12, 0.28],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "trousers",
+        "cloak": "coat",
+        "hat": "slouch-felt",
+        "satchel": "surveyor-satchel",
+        "shoes": "boots"
+      }
+    },
+    "explorer-female": {
+      "label": "Fellow explorer (female, 1840s)",
+      "archetype": "wy-townswoman",
+      "genders": ["female"],
+      "matchTags": ["coat", "hat", "satchel", "boots", "pack", "oilskin"],
+      "wealths": ["Modest", "Comfortable", "Rich"],
+      "heightRange": [1.60, 1.74],
+      "muscleRange": [0.32, 0.54],
+      "fatRange": [0.14, 0.30],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "skirt:long",
+        "cloak": "coat",
+        "hat": "sun-bonnet",
+        "satchel": "surveyor-satchel",
+        "shoes": "boots"
+      }
     }
   }
 }

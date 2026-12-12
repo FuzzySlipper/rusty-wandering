@@ -24,6 +24,10 @@ public sealed partial class CraftSurviveProduct
     private PeopleLedgerStore peopleLedger = null!;
     private TownPeopleSim? townPeople;
     private PeoplePresence? peoplePresence;
+    private PeoplePortraitView? peoplePortrait;
+    private IReadOnlyList<ResolvedNotable>? worldNotables;
+    private TownSite? cachedKeeperSite;
+    private TownRoster? cachedKeeperRoster;
 
     private static TownCulture ReadTownCulture(ProductContent content) =>
         TownCulture.Read(content.ReadText(CultureCatalogPath));
@@ -72,9 +76,48 @@ public sealed partial class CraftSurviveProduct
             });
         townPeople = new TownPeopleSim(townContent, peopleCatalog, nav, TownGroundAt);
         peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world));
+        peoplePortrait = new PeoplePortraitView(engine);
+        worldNotables = null;
+        cachedKeeperSite = null;
+        cachedKeeperRoster = null;
     }
 
-    /// <summary>Steps active-town human walking and schedule transitions on the walking update (#11640, #11641).</summary>
+    private IReadOnlyList<ResolvedNotable> ResolveWorldNotables()
+    {
+        if (worldNotables is not null) return worldNotables;
+        ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
+        Modules.WorldGen.Settlement[] walked = [.. walkedPlaces.All.Select(place => place.Site)];
+        worldNotables = WorldNotables.ResolveAll(worldSeed, walked, peopleCatalog);
+        return worldNotables;
+    }
+
+    /// <summary>Resolves the real <see cref="PersonRecord"/> keeping a named service in <paramref name="site"/> (#11642).</summary>
+    private PersonRecord? ResolveServiceKeeper(TownSite site, string service)
+    {
+        if (!ReferenceEquals(cachedKeeperSite, site) || cachedKeeperRoster is null)
+        {
+            cachedKeeperSite = site;
+            cachedKeeperRoster = ResolvePeople(site);
+        }
+
+        return WorldNotables.ResolveServiceKeeper(cachedKeeperRoster, service);
+    }
+
+    /// <summary>Synchronizes the 3D <see cref="CharacterLod.Medium"/> parahuman portrait with the open town conversation (#11642).</summary>
+    private void SyncPeoplePortrait()
+    {
+        if (peoplePortrait is null) return;
+        if (!town.Open || town.Selected is not PlacedService selected || town.Site is not TownSite site || player.InSeparateSpace)
+        {
+            peoplePortrait.Hide(player.ViewCamera);
+            return;
+        }
+
+        PersonRecord? keeper = ResolveServiceKeeper(site, selected.Service);
+        peoplePortrait.Show(peoplePresence, keeper, town.IsTalking, player.ViewCamera);
+    }
+
+    /// <summary>Steps active-town human walking and schedule transitions on the walking update (#11640, #11641, #11642).</summary>
     private void UpdateTownPeople(double deltaSeconds)
     {
         if (townPeople is null) return;
@@ -88,25 +131,40 @@ public sealed partial class CraftSurviveProduct
             weather.Here.Channels,
             player.WorldFeetPosition,
             collisionRevision,
-            deltaSeconds);
+            deltaSeconds,
+            notables: ResolveWorldNotables());
         peoplePresence?.Sync(townPeople.ActiveSite?.Key, townPeople.VisiblePeople(), player.WorldFeetPosition);
+        SyncPeoplePortrait();
     }
 
-    private AppearanceFact[] PeopleFacts() =>
-        player.InSeparateSpace || peoplePresence is null ? [] : peoplePresence.Facts(visible: true);
+    private AppearanceFact[] PeopleFacts()
+    {
+        if (player.InSeparateSpace || peoplePresence is null) return [];
+        AppearanceFact[] crowd = peoplePresence.Facts(visible: true);
+        AppearanceFact[] portraitFacts = peoplePortrait?.Facts() ?? [];
+        return portraitFacts.Length == 0 ? crowd : [.. crowd, .. portraitFacts];
+    }
 
     private void ReleaseTownPeople()
     {
+        peoplePortrait?.Hide(player.ViewCamera);
         townPeople?.Release();
         peoplePresence?.ReleaseTown();
+        cachedKeeperSite = null;
+        cachedKeeperRoster = null;
     }
 
     private void DisposeTownPeople()
     {
+        peoplePortrait?.Dispose();
+        peoplePortrait = null;
         townPeople?.Release();
         townPeople = null;
         peoplePresence?.Dispose();
         peoplePresence = null;
+        worldNotables = null;
+        cachedKeeperSite = null;
+        cachedKeeperRoster = null;
     }
 
     /// <summary>Live readout for <c>craft.people.live</c> (#11640): active-town walkers, anchored/indoors counts, and nav stats.</summary>
@@ -115,7 +173,34 @@ public sealed partial class CraftSurviveProduct
 
     /// <summary>Live readout for <c>craft.people.presence</c> (#11641): runtime parahuman bundle, overlay, and animating crowd counts.</summary>
     private string PeoplePresenceReadout() =>
-        !worldBuilt || peoplePresence is null ? "no world" : peoplePresence.Readout();
+        !worldBuilt || peoplePresence is null ? "no world" : $"{peoplePresence.Readout()} portrait={peoplePortrait?.Readout ?? "none"}";
+
+    /// <summary>Live readout for <c>craft.people.notables</c> (#11642): world-scope notables and trail travellers on the current day.</summary>
+    private string PeopleNotablesReadout()
+    {
+        if (!worldBuilt) return "no world";
+        ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
+        long day = conditions.Time.Day;
+        IReadOnlyList<ResolvedNotable> list = ResolveWorldNotables();
+        StringBuilder sb = new();
+        sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"notables={list.Count} day={day}"));
+        foreach (ResolvedNotable entry in list)
+        {
+            NotableWhereabouts where = WorldNotables.Locate(entry, worldSeed, day, peopleLedger.Ledger);
+            string loc = where.Kind switch
+            {
+                NotableLocationKind.AtSettlement => $"at={where.SettlementKey}",
+                NotableLocationKind.OnTrail => $"trail={where.TrailLabel}",
+                _ => "suppressed",
+            };
+            WorldNotable n = entry.Notable;
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                $"  {n.Id.ShortHex[..8]} {n.FullName} ({n.NotableId}) role={n.RoleId} shading={n.Shading} trad={n.TraditionId} " +
+                $"look={n.Look.ProfileId} {(entry.Spec.Itinerant ? "itinerant" : "anchored")} {loc}"));
+        }
+
+        return sb.ToString().TrimEnd();
+    }
 
     /// <summary>Live readout for <c>craft.people.ledger</c>: sparse entry counts and any diverged people.</summary>
     private string PeopleLedgerReadout()

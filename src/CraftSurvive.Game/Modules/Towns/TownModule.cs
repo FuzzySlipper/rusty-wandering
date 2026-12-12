@@ -60,6 +60,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
 
     /// <summary>Whether a conversation is open: walking waits while the traveller talks.</summary>
     internal bool Open => Selected is not null;
+    internal bool IsTalking => talking > 0;
     internal TownSite? Site => site;
     internal PlacedService? Selected { get; private set; }
     internal TownConditions Conditions => conditions;
@@ -79,6 +80,12 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     /// <summary>The conditions a conversation opens under: the weather, the hour and the kind of place.</summary>
     internal Func<TownSite, TownConditions> ConditionsNow { get; set; } = town => new(false, false, town.Port);
 
+    /// <summary>Optional keeper name bridge onto <c>Modules/People/</c> residents, superseding legacy placeholder names (#11642).</summary>
+    internal Func<TownSite, string, string?>? KeeperName { get; set; }
+
+    /// <summary>When true, an external 3D parahuman portrait view renders into <c>town-portrait</c> instead of legacy 2D PartsRig busts (#11642).</summary>
+    internal bool ExternalPortrait { get; set; }
+
     /// <summary>The keeper the traveller faces now, by service, or none.</summary>
     internal string Focused => presence?.Services.FirstOrDefault(s => s.Id == hover)?.Service ?? "";
 
@@ -94,7 +101,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         if (ReferenceEquals(placed.Site, site)) return;
         Back();
         site = placed.Site;
-        services = site is null ? null : new(content, site);
+        services = site is null ? null : new(content, site, service => KeeperName?.Invoke(site, service));
         standing++;
         hover = 0;
         Interactions.Focus.Clear();
@@ -223,7 +230,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     }
 
     /// <summary>"Mara at The Gull's Rest": the keeper by name where they keep.</summary>
-    private string Talker(PlacedService place) => $"{site!.Keepers[place.Service].Name} at {place.Name}";
+    private string Talker(PlacedService place) => $"{KeeperName?.Invoke(site!, place.Service) ?? site!.Keepers[place.Service].Name} at {place.Name}";
 
     /// <summary>Where a service is talked to, in the session's frame: its keeper at head height, or its door.</summary>
     private Vector3 TalkPoint(PlacedService place) => place.Keeper is (double x, double y, double z)
@@ -249,6 +256,12 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         {
             spoken = said.Text;
             talking = TalkSeconds(said.Text);
+        }
+
+        if (ExternalPortrait)
+        {
+            portrait.Show(null, false);
+            return said with { Portrait = TownPortraitView.Anchor };
         }
 
         portrait.Show(keeper, talking > 0);

@@ -1015,4 +1015,138 @@ Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, 
     });
 });
 
+Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circulating fellow explorers cleanly (#11642)", () =>
+{
+    Check.That(people.Notables.Count >= 6, "notables.json should define initial Port Lee notables and trail explorers");
+    string notablesJson = content.ReadText(PeopleCatalog.NotablesFile);
+    Check.Throws<InvalidDataException>(() => PeopleCatalog.Read(
+        content.ReadText(PeopleCatalog.SettlementsFile),
+        content.ReadText(PeopleCatalog.RolesFile),
+        content.ReadText(PeopleCatalog.CulturesFile),
+        content.ReadText(PeopleCatalog.LooksFile),
+        content.ReadText(PeopleCatalog.SchedulesFile),
+        culture,
+        notablesJson.Replace("\"reckoner\"", "\"no-such-role\"")),
+        "notables referencing unknown role must fail");
+
+    Settlement[] worldSettlements =
+    [
+        Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false),
+        Seated("Stonebridge", SettlementKind.Town, -122_780, 110_810, farmed: true),
+        Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true),
+        Seated("Cairn Post", SettlementKind.TradingPost, 45_000, -15_000, farmed: false, inland: true),
+    ];
+
+    IReadOnlyList<ResolvedNotable> resolved = WorldNotables.ResolveAll(TestWorldSeed, worldSettlements, people);
+    Check.Equal(people.Notables.Count, resolved.Count, "every notable spec resolves deterministically");
+
+    ResolvedNotable chiefReckoner = resolved.First(n => n.Spec.Id == "port-lee-chief-reckoner");
+    Check.Equal("town:Port Lee", chiefReckoner.Notable.HomeSettlementKey, "Chief Reckoner anchors to Capital Port Lee");
+    Check.Equal("townsman-scholar", chiefReckoner.Notable.Look.ProfileId, "Chief Reckoner picks scholar look profile");
+    Check.That(chiefReckoner.Notable.Look.GarmentSlots.ContainsKey("satchel"), "scholar/explorer profiles carry surveyor satchel");
+
+    // Verify itinerant explorer circulates across multiple settlements and trail transit legs across days.
+    ResolvedNotable explorer = resolved.First(n => n.Spec.Itinerant);
+    Check.That(explorer.CircuitSettlementKeys.Length >= 3, "itinerant explorer must circulate across at least 3 settlements");
+    HashSet<string> visitedTowns = new(StringComparer.Ordinal);
+    int trailDays = 0;
+    for (long day = 0; day < 20; day++)
+    {
+        NotableWhereabouts where = WorldNotables.Locate(explorer, TestWorldSeed, day, null);
+        if (where.Kind == NotableLocationKind.AtSettlement && where.SettlementKey is not null) visitedTowns.Add(where.SettlementKey);
+        if (where.Kind == NotableLocationKind.OnTrail) trailDays++;
+    }
+
+    Check.That(visitedTowns.Count >= 2 && trailDays > 0,
+        $"explorer circuit must alternate between multiple settlements ({visitedTowns.Count}) and trail legs ({trailDays} days)");
+
+    // Ledger overrides analytical notable location cleanly.
+    PeopleLedger ledger = new();
+    ledger.Relocate(chiefReckoner.Notable.Id, PersonOrigin.Notable(chiefReckoner.Spec.Id), "town:Stonebridge");
+    NotableWhereabouts relocated = WorldNotables.Locate(chiefReckoner, TestWorldSeed, day: 1, ledger);
+    Check.That(relocated.Kind == NotableLocationKind.AtSettlement && relocated.SettlementKey == "town:Stonebridge",
+        "PeopleLedger relocation overrides anchored notable home");
+    ledger.MarkDead(chiefReckoner.Notable.Id, PersonOrigin.Notable(chiefReckoner.Spec.Id), day: 2, (0, 10, 0));
+    Check.Equal(NotableLocationKind.Suppressed, WorldNotables.Locate(chiefReckoner, TestWorldSeed, day: 3, ledger).Kind,
+        "PeopleLedger death suppresses notable everywhere");
+});
+
+Check.Section("Service keeper bridge and 3D PeoplePortraitView supersede legacy 2D keepers cleanly (#11642)", () =>
+{
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite portSite = TownSite.For(port, towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+
+    // Service keepers bridge directly to deterministic People residents.
+    PersonRecord? innKeeper = WorldNotables.ResolveServiceKeeper(portRoster, "inn");
+    PersonRecord? provKeeper = WorldNotables.ResolveServiceKeeper(portRoster, "provisioner");
+    Check.That(innKeeper is not null && provKeeper is not null, "Port Lee must resolve real People residents for inn and provisioner");
+    Check.That(innKeeper!.Id != provKeeper!.Id, "distinct services resolve distinct residents when staffed");
+
+    TownServices bridgedServices = new(towns, portSite, svc => WorldNotables.ResolveServiceKeeper(portRoster, svc)?.FullName);
+    TownServiceUiFacts described = bridgedServices.Describe("inn", new TownConditions(false, false, true), _ => null);
+    Check.Equal(innKeeper.FullName, described.Speaker, "TownServices speaker comes from Modules/People/ resident");
+    Check.That(!described.Text.Contains("{host}", StringComparison.Ordinal), "bridged dialogue substitutes {host} cleanly");
+
+    // Full EngineTestHost check: visiting notables join TownPeopleSim + PeoplePresence, and PeoplePortraitView
+    // composes a real 3D CharacterLod.Medium parahuman portrait camera anchored to "town-portrait".
+    Vector3 origin = new((float)portSite.Frame.X, 0f, (float)portSite.Frame.Z);
+    Vector3 arrival = new((float)portSite.Arrival.X, (float)PadHeight, (float)portSite.Arrival.Z);
+    IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, portSite, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat);
+        WorldTime midday = new(Day: 1, DayFraction: 10.0 / 24.0);
+        sim.Update(portSite, _ => portRoster, null, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false, notables: notables);
+
+        Check.That(sim.TotalCount > portRoster.People.Count,
+            $"Port Lee live sim should include anchored notables (total={sim.TotalCount} > base={portRoster.People.Count})");
+        Check.That(sim.AllPeople().Any(p => p.Person.Id == TownPopulation.NotablePersonId("port-lee-chief-reckoner")),
+            "Chief Reckoner Gideon Caldwell must be present in Port Lee");
+
+        // Verify TownPresence with SuppressLegacyFigures emits 0 legacy 2D figures.
+        WorldFrame frame = new();
+        using TownPresence townPresence = new(engine, towns, frame, Flat) { SuppressLegacyFigures = true };
+        townPresence.Follow([portSite], arrival.X, arrival.Z);
+        Check.That(townPresence.Readout.Contains("figures=0", StringComparison.Ordinal),
+            "SuppressLegacyFigures must suppress legacy 2D PartsRig door figures");
+
+        // Verify 3D PeoplePortraitView builds, composes camera over mainCamera, talks, and tears down cleanly.
+        CameraQueries.TryLookAtPose(new Vector3(0, 2, 5), Vector3.Zero, 0f, out CameraPose mainPose);
+        using Camera mainCamera = engine.CameraView.CreateCamera(new CameraDescriptor(
+            mainPose, CameraBasisMode.Derived, default,
+            new CameraProjection(CameraProjectionKind.Perspective, 70d, 0d, 0.05d, 100d),
+            CameraViewports.Full));
+        engine.CameraView.SetActiveCamera(mainCamera);
+
+        using PeoplePresence presence = new(engine, w => w - origin, deferredBodies: false, includeGarments: true);
+        using PeoplePortraitView portraitView = new(engine);
+        portraitView.Show(presence, innKeeper, isTalking: true, mainCamera);
+        Check.That(portraitView.Active && portraitView.ShownPersonId == innKeeper.Id && portraitView.Readout == "parahuman:talk",
+            "PeoplePortraitView should activate Medium 3D portrait for service keeper");
+        AppearanceFact[] portraitFacts = portraitView.Facts();
+        Check.Equal(1, portraitFacts.Length, "active portrait emits one AppearanceFact");
+        engine.Graphics.PublishSnapshot(portraitFacts);
+        portraitView.AfterAppearanceSnapshot(presence);
+
+        // Switch to resting and then hide cleanly.
+        portraitView.Show(presence, innKeeper, isTalking: false, mainCamera);
+        Check.Equal("parahuman:rest", portraitView.Readout, "portrait transitions cleanly to resting speechLevel=0");
+        portraitView.Hide(mainCamera);
+        engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+        portraitView.AfterAppearanceSnapshot(presence);
+        Check.That(!portraitView.Active && portraitView.Readout == "none", "Hide clears active 3D portrait cleanly");
+
+        townPresence.Release();
+        engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+        townPresence.AfterAppearanceSnapshot();
+    });
+});
+
 return Check.Finish("People");
