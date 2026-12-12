@@ -543,6 +543,81 @@ class DataCheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, self.assertRaises(NotFoundError):
             DataCheck(Library(golden_dir=Path(temp))).culture_preview()
 
+    def test_wildlife_kinds_and_birds_answer_to_the_product(self):
+        path = "content/game/wildlife/kinds.json"
+        kinds = json.loads(self.file(path))
+        sloth = next(k for k in kinds["kinds"] if k["id"] == "ground-sloth")
+        bad_sloth = sloth | {"habitat": {"NoSuchBiome": 1.0}}
+        result = self.check.validate({"path": path, "recordId": "ground-sloth", "record": bad_sloth, "content": json.dumps(bad_sloth)})
+        self.assertFalse(result["ok"])
+        self.assertIn("NoSuchBiome", result["errors"][0]["message"])
+
+        birds_path = "content/game/birds/birds.json"
+        birds = json.loads(self.file(birds_path))
+        birds["kinds"][0]["habitat"] = {"NoSuchBiome": 1.0}
+        result = self.check.validate({"path": birds_path, "content": json.dumps(birds)})
+        self.assertFalse(result["ok"])
+        self.assertIn("NoSuchBiome", result["errors"][0]["message"])
+
+    def test_the_wildlife_preview_and_viewport_herds_seed_from_golden_export(self):
+        with tempfile.TemporaryDirectory() as temp:
+            golden = Path(temp)
+            pixels = 8
+            size = 16384.0
+            radius = size / 2.0
+            mpp = size / pixels
+            # Half Grassland (6), half Desert (8), all land (water=0) except row 0 which is Sea (biome 0, water 1).
+            biome = bytearray(pixels * pixels)
+            water = bytearray(pixels * pixels)
+            for y in range(pixels):
+                for x in range(pixels):
+                    i = y * pixels + x
+                    if y == 0:
+                        biome[i], water[i] = 0, 1
+                    elif x < pixels // 2:
+                        biome[i], water[i] = 6, 0  # Grassland
+                    else:
+                        biome[i], water[i] = 8, 0  # Desert
+            (golden / "continent").mkdir()
+            (golden / "continent/biome.u8").write_bytes(bytes(biome))
+            (golden / "continent/water.u8").write_bytes(bytes(water))
+            (golden / "manifest.json").write_text(json.dumps({
+                "world": {
+                    "seed": 19, "size": size, "radius": radius, "generatorVersion": 108,
+                    "biomes": ["Sea", "IceField", "Tundra", "BorealForest", "ColdSteppe", "TemperateForest", "Grassland", "Shrubland", "Desert", "Rainforest", "Alpine"],
+                    "biomeColours": ["#2c5560"] * 11,
+                },
+                "continent": {"pixels": pixels, "metresPerPixel": mpp},
+            }))
+            (golden / "places.json").write_text(json.dumps({"towns": []}))
+            (golden / "drainage.json").write_text(json.dumps({"reaches": [
+                {"id": 0, "width": 8.0, "points": [-4000, 0, -4000, 4000, -4000, 8000]},
+            ]}))
+
+            checker = DataCheck(Library(golden_dir=golden))
+            preview = checker.wildlife_preview()
+            self.assertEqual(preview["world"]["seed"], 19)
+            self.assertGreater(preview["summary"]["totalNeutralHerds"], 0)
+            self.assertGreater(preview["summary"]["overlapKm2"], 0)
+            desert = next(b for b in preview["biomes"] if b["name"] == "Desert")
+            self.assertEqual(desert["status"], "overlap")
+            grassland = next(b for b in preview["biomes"] if b["name"] == "Grassland")
+            self.assertEqual(grassland["status"], "neutral")
+            self.assertTrue(any(b["id"] == "line-shag" and b["countryKm2"] > 0 for b in preview["birds"]))
+
+            herds = checker.wildlife_herds(-6000, 0, 6000, 6000)
+            self.assertFalse(herds["truncated"])
+            self.assertGreater(len(herds["herds"]), 0)
+            for herd in herds["herds"]:
+                self.assertGreaterEqual(herd["x"], -6000)
+                self.assertLessEqual(herd["x"], 6000)
+                self.assertGreaterEqual(herd["z"], 0)
+                self.assertLessEqual(herd["z"], 6000)
+            with self.assertRaises(BadRequestError):
+                checker.wildlife_herds("not-a-number", 0, 100, 100)
+        with tempfile.TemporaryDirectory() as temp, self.assertRaises(NotFoundError):
+            DataCheck(Library(golden_dir=Path(temp))).wildlife_preview()
+
     def test_every_checked_collection_names_the_check(self):
         manifest = json.loads((StudioManifestTests.ROOT / "asset-studio.json").read_text())
         checked = {c["source"]["path"]: c for c in manifest["dataCollections"] if c.get("validate")}

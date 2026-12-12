@@ -10,9 +10,18 @@
 //
 // The culture preview (#11565): the golden seed's settlements, each in its valley (from the exported drainage), with the
 // traditions the product's rules (TownCulture) draw for a typical spread of its buildings. See CulturePreview.cs.
+//
+//   dotnet DataCheck.dll wildlife <content/game> <golden-seed dir>
+//   dotnet DataCheck.dll wildlife-herds <content/game> <golden-seed dir> <minX> <minZ> <maxX> <maxZ>
+//
+// The wildlife preview (#10616): the golden seed's continent seeded by WildlifeSeeding over wildlife/kinds.json and
+// birds/birds.json, with per-kind counts, per-biome breakdown, hostile homes and zoomed-in herd queries. See WildlifePreview.cs.
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Birds;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
 
@@ -21,6 +30,8 @@ string[] unread = [".glb", ".ogg", ".wav", ".mp3"];
 string[] townFiles = ["towns/people.json", "towns/services.json"];
 const string NamesFile = "settlements/names.json";
 const string CultureFile = "culture/catalog.json";
+const string WildlifeFile = "wildlife/kinds.json";
+const string BirdsFile = "birds/birds.json";
 
 if (args.Length == 3 && args[0] == "culture")
 {
@@ -30,6 +41,43 @@ if (args.Length == 3 && args[0] == "culture")
         return 0;
     }
     catch (Exception error) when (error is InvalidDataException or JsonException or KeyNotFoundException or IOException)
+    {
+        Console.Error.WriteLine(error.Message);
+        return 2;
+    }
+}
+
+if (args.Length == 3 && args[0] == "wildlife")
+{
+    try
+    {
+        WildlifeCatalog wildlife = WildlifeKinds.Parse(File.ReadAllText(Path.Combine(args[1], WildlifeFile)));
+        string birdsText = File.ReadAllText(Path.Combine(args[1], BirdsFile));
+        BirdCatalog birds = BirdCatalog.Parse(birdsText);
+        PartyCatalog parties = PartyCatalog.Parse(birdsText);
+        Console.WriteLine(WildlifePreview.Run(wildlife, birds, parties, args[2]));
+        return 0;
+    }
+    catch (Exception error) when (error is InvalidDataException or JsonException or KeyNotFoundException or IOException)
+    {
+        Console.Error.WriteLine(error.Message);
+        return 2;
+    }
+}
+
+if (args.Length == 7 && args[0] == "wildlife-herds")
+{
+    try
+    {
+        WildlifeCatalog wildlife = WildlifeKinds.Parse(File.ReadAllText(Path.Combine(args[1], WildlifeFile)));
+        double minX = double.Parse(args[3], CultureInfo.InvariantCulture);
+        double minZ = double.Parse(args[4], CultureInfo.InvariantCulture);
+        double maxX = double.Parse(args[5], CultureInfo.InvariantCulture);
+        double maxZ = double.Parse(args[6], CultureInfo.InvariantCulture);
+        Console.WriteLine(WildlifePreview.HerdsInBox(wildlife, args[2], minX, minZ, maxX, maxZ));
+        return 0;
+    }
+    catch (Exception error) when (error is InvalidDataException or JsonException or KeyNotFoundException or IOException or FormatException)
     {
         Console.Error.WriteLine(error.Message);
         return 2;
@@ -66,6 +114,15 @@ try
     else if (file == CultureFile)
     {
         TownCulture.Read(candidate);
+    }
+    else if (file == WildlifeFile)
+    {
+        WildlifeKinds.Parse(candidate);
+    }
+    else if (file == BirdsFile)
+    {
+        BirdCatalog.Parse(candidate);
+        PartyCatalog.Parse(candidate);
     }
     else
     {

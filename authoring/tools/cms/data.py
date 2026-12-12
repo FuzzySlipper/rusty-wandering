@@ -29,6 +29,8 @@ CHECK_TIMEOUT_S = 60
 CONTENT = "content/game/"
 GLOBE_DESIGN = "authoring/tools/WorldSketch/designs/wandering-globe.json"
 CULTURE_CATALOG = "content/game/culture/catalog.json"
+WILDLIFE_KINDS = "content/game/wildlife/kinds.json"
+BIRDS_KINDS = "content/game/birds/birds.json"
 # A tradition's linked art: each field, and whether it links an image (else a mesh).
 CULTURE_ART = {"emblemArt": True, "muralArt": True, "altarArt": False, "displayArt": False, "waysideArt": False}
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
@@ -36,6 +38,9 @@ MESH_SUFFIXES = (".glb", ".gltf", ".prop-mesh.json")
 MANIFEST = "asset-studio.json"
 # What the culture preview reads from the golden-seed export.
 CULTURE_EXPORT = ("places.json", "drainage.json", "manifest.json")
+# What the wildlife preview reads from the golden-seed export.
+WILDLIFE_EXPORT = ("manifest.json", "continent/biome.u8", "continent/water.u8")
+WILDLIFE_OPTIONAL_EXPORT = ("places.json", "drainage.json")
 
 
 class Checker:
@@ -47,7 +52,7 @@ class Checker:
 
 PRODUCT = Checker("The data check", "authoring/tools/cms/DataCheck", "authoring/tools/cms/DataCheck/bin/Release/net10.0/DataCheck.dll",
                   ("authoring/tools/cms/DataCheck", "src/CraftSurvive.Game/Modules/Towns", "src/CraftSurvive.Game/Modules/WorldGen",
-                   "Directory.Build.props"),
+                   "src/CraftSurvive.Game/Modules/Wildlife", "src/CraftSurvive.Game/Modules/Birds", "Directory.Build.props"),
                   lambda repo, path, candidate: [str(repo / CONTENT), path.removeprefix(CONTENT), str(candidate)])
 GLOBE = Checker("The globe names check", "authoring/tools/WorldSketch", "authoring/tools/WorldSketch/bin/Release/net10.0/WorldSketch.dll",
                 ("authoring/tools/WorldSketch",),
@@ -59,6 +64,8 @@ COLLECTIONS = {
     "content/game/towns/services.json": ("services", PRODUCT),
     "content/game/settlements/names.json": ("kinds", PRODUCT),
     "content/game/culture/catalog.json": ("traditions", PRODUCT),
+    "content/game/wildlife/kinds.json": ("kinds", PRODUCT),
+    "content/game/birds/birds.json": ("kinds", PRODUCT),
     "authoring/tools/WorldSketch/designs/wandering-globe.names.json": ("labels", GLOBE),
 }
 
@@ -71,6 +78,8 @@ class DataCheck:
         self.build_lock = threading.Lock()
         self.preview_lock = threading.Lock()
         self.preview = (None, None)
+        self.wildlife_lock = threading.Lock()
+        self.wildlife = (None, None)
 
     def _file(self, path):
         relative = str(path or "").replace("\\", "/")
@@ -94,8 +103,16 @@ class DataCheck:
         if isinstance(collection, dict):
             collection[str(record_id)] = record if record is not None else sent
         elif isinstance(collection, list):
-            index = int(record_id)
-            collection[index:index + 1] = [record if record is not None else sent]
+            replacement = record if record is not None else sent
+            match = next((i for i, item in enumerate(collection)
+                          if isinstance(item, dict) and str(item.get("id", "")) == str(record_id)), None)
+            if match is not None:
+                collection[match] = replacement
+            elif str(record_id).isdigit():
+                index = int(record_id)
+                collection[index:index + 1] = [replacement]
+            else:
+                collection.append(replacement)
         else:
             raise ConflictError(f"{relative} has no {key!r} collection.")
         return json.dumps(current, ensure_ascii=False)
@@ -181,8 +198,56 @@ class DataCheck:
             self.preview = (stamp, preview)
             return preview
 
+    def wildlife_preview(self):
+        """The wildlife chart preview (#10616), cached until kinds.json, birds.json, the export or DataCheck moves."""
+        golden = self.library.golden
+        missing = [name for name in WILDLIFE_EXPORT if not (golden / name).is_file()]
+        if missing:
+            raise NotFoundError(f"The golden-seed export has no {', '.join(missing)}: run the golden-seed export first.")
+        dll = ensure_built(self.code, PRODUCT.project, PRODUCT.dll, PRODUCT.sources, self.build_lock, PRODUCT.what)
+        watched = [self.library.repo / WILDLIFE_KINDS, self.library.repo / BIRDS_KINDS, dll, *(golden / name for name in WILDLIFE_EXPORT)]
+        watched.extend(golden / name for name in WILDLIFE_OPTIONAL_EXPORT if (golden / name).is_file())
+        stamp = tuple((str(path), path.stat().st_mtime_ns) for path in watched)
+        with self.wildlife_lock:
+            if self.wildlife[0] == stamp:
+                return self.wildlife[1]
+            try:
+                process = subprocess.run(["dotnet", str(dll), "wildlife", str(self.library.content), str(golden)],
+                                         cwd=self.code, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S)
+            except (OSError, subprocess.SubprocessError) as error:
+                raise ConflictError(f"The wildlife preview did not run: {error}")
+            if process.returncode:
+                raise ConflictError(f"The wildlife preview failed: {(process.stderr or process.stdout).strip()[-300:]}")
+            preview = json.loads(process.stdout)
+            self.wildlife = (stamp, preview)
+            return preview
+
+    def wildlife_herds(self, min_x, min_z, max_x, max_z):
+        """Exact seeded wildlife herds (neutral and hostile) inside a world-metre viewport rectangle (#10616)."""
+        try:
+            bounds = [float(value) for value in (min_x, min_z, max_x, max_z)]
+        except (TypeError, ValueError) as error:
+            raise BadRequestError("Pass numeric minX, minZ, maxX and maxZ query parameters.") from error
+        golden = self.library.golden
+        missing = [name for name in WILDLIFE_EXPORT if not (golden / name).is_file()]
+        if missing:
+            raise NotFoundError(f"The golden-seed export has no {', '.join(missing)}: run the golden-seed export first.")
+        dll = ensure_built(self.code, PRODUCT.project, PRODUCT.dll, PRODUCT.sources, self.build_lock, PRODUCT.what)
+        try:
+            process = subprocess.run(
+                ["dotnet", str(dll), "wildlife-herds", str(self.library.content), str(golden), *(str(b) for b in bounds)],
+                cwd=self.code, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ConflictError(f"The wildlife herds query did not run: {error}")
+        if process.returncode:
+            raise ConflictError(f"The wildlife herds query failed: {(process.stderr or process.stdout).strip()[-300:]}")
+        return json.loads(process.stdout)
+
 
 def register_routes(router, workspace):
     check = DataCheck(workspace.library)
     router.post("/api/data/validate", lambda req: check.validate(req.json()))
     router.get("/api/culture/preview", lambda _req: check.culture_preview())
+    router.get("/api/wildlife/preview", lambda _req: check.wildlife_preview())
+    router.get("/api/wildlife/herds", lambda req: check.wildlife_herds(req.arg("minX"), req.arg("minZ"), req.arg("maxX"), req.arg("maxZ")))

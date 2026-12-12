@@ -21,7 +21,8 @@ export type Route =
   | { page: 'town-blocks'; key?: string }
   | { page: 'golden-towns'; slug?: string }
   | { page: 'globe'; folder?: string }
-  | { page: 'culture'; tradition?: string };
+  | { page: 'culture'; tradition?: string }
+  | { page: 'wildlife'; kind?: string };
 
 /** The project's plugins (asset-studio.json). */
 export const PLUGINS = { world: 'world', towns: 'towns', globe: 'globe', culture: 'culture-map', inspector: 'wandering-inspector' } as const;
@@ -63,6 +64,8 @@ export const influencesUrl = (): string => world('/influences');
 export const globeUrl = (folder?: string): string => link(PLUGINS.globe, folder ? `/globe/${encode(folder)}` : '/globe');
 /** The culture catalog on the golden seed (#11565), with one tradition picked. */
 export const cultureUrl = (tradition?: string): string => link(PLUGINS.culture, tradition ? `/culture/${encode(tradition)}` : '/culture');
+/** The wildlife chart on the golden seed (#10616), optionally focused on one kind. */
+export const wildlifeUrl = (kind?: string): string => world(kind ? `/wildlife/${encode(kind)}` : '/wildlife');
 /** The relief view (#11263), looking at x, z (world metres) from km away. */
 export const reliefUrl = (view?: { x: number; z: number; km: number }): string =>
   world(view ? `/relief/${Math.round(view.x)},${Math.round(view.z)},${Math.round(view.km)}` : '/relief');
@@ -101,6 +104,8 @@ export function parseView(view: string): Route | null {
       return { page: 'globe', folder: tail || undefined };
     case 'culture':
       return { page: 'culture', tradition: tail || undefined };
+    case 'wildlife':
+      return { page: 'wildlife', kind: tail || undefined };
     case 'system': {
       const level = decodeURIComponent(rest[0] ?? 'fine');
       const id = decodeURIComponent(rest.slice(1).join('/'));

@@ -40,6 +40,12 @@ catalog, provenance and reviews; this folder holds the project's own pages, as S
   A tradition links its made pieces with Studio's asset fields (`assetRef`: emblemArt and muralArt images, altarArt,
   displayArt and waysideArt meshes), which show an image's thumbnail and open any asset's preview; `data.py` holds each
   link to a catalog asset of its kind, and a draft leaves them out.
+- Wildlife (#10616) adds the **Wildlife** tab to the World plugin (`pages/WildlifePage.tsx`, `wildlife/paint.ts`) and
+  checked Studio data collections for `content/game/wildlife/kinds.json` (`wildlife`, read by `WildlifeKinds.Parse`) and
+  `content/game/birds/birds.json` (`birds`, read by `BirdCatalog.Parse` and `PartyCatalog.Parse`). DataCheck's `wildlife`
+  and `wildlife-herds` modes (`/api/wildlife/preview`, `/api/wildlife/herds`) run the product's `WildlifeSeeding.Seed`
+  over the golden seed's continent rasters, town sanctuaries and walked drainage so the map shows species/group ranges,
+  neutral vs hostile overlap, canyons, rivers, towns, hostile homes and zoomed-in seeded herds with roam circles.
 - `inspect_asset.py` answers the inspector (`/api/inspect?path=`): the game data that names a file (wildlife kind,
   species, flora species, kit piece, block) and the provenance entries that name it.
 - `cache.py` caches parsed files by mtime and size.

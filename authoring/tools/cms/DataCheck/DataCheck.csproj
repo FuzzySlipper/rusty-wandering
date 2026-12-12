@@ -17,7 +17,13 @@
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
-    <Compile Include="$(ProductModules)WorldGen/Settlement.cs;$(ProductModules)WorldGen/TownGround.cs;$(ProductModules)WorldGen/GenerationConstants.cs;$(ProductModules)WorldGen/SettlementNames.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)WorldGen/Settlement.cs;$(ProductModules)WorldGen/TownGround.cs;$(ProductModules)WorldGen/GenerationConstants.cs;$(ProductModules)WorldGen/SettlementNames.cs;$(ProductModules)WorldGen/MapBiome.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)Wildlife/WildlifeKinds.cs;$(ProductModules)Wildlife/SwimChain.cs;$(ProductModules)Wildlife/RuinSites.cs;$(ProductModules)Wildlife/RuinLife.cs;$(ProductModules)Wildlife/WildlifeBreath.cs;$(ProductModules)Wildlife/WildlifeHerd.cs;$(ProductModules)Wildlife/WildlifeRules.cs;$(ProductModules)Wildlife/WildlifeRegions.cs;$(ProductModules)Wildlife/HerdLoss.cs" LinkBase="Product/Wildlife" />
+    <Compile Include="$(ProductModules)Creatures/CreatureGround.cs" LinkBase="Product/Creatures" />
+    <Compile Include="$(ProductModules)Birds/BirdKinds.cs;$(ProductModules)Birds/PartyKinds.cs" LinkBase="Product/Birds" />
+    <Compile Include="$(ProductModules)Water/Seasons.cs" LinkBase="Product/Water" />
+    <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
+    <Compile Include="$(ProductModules)Rpg/CharacterRules.cs;$(ProductModules)Rpg/CombatRules.cs;$(ProductModules)Rpg/EncounterRules.cs;$(ProductModules)Rpg/EncounterResolution.cs;$(ProductModules)Rpg/KeyedDraws.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/SaveEnvelope.cs;$(ProductModules)World/SaveManifest.cs;$(ProductModules)World/ProductSaveSlot.cs;$(ProductModules)World/ProductStore.cs;$(ProductModules)World/SaveRestore.cs;$(ProductModules)World/EngineClock.cs" LinkBase="Product/World" />

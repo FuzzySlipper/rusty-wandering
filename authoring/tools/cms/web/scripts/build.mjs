@@ -23,7 +23,7 @@ const root = path.resolve(process.env.ASSET_STUDIO_ROOT || path.join(os.homedir(
 const packages = path.join(root, 'packages');
 const link = path.join(web, 'node_modules', '.asset-studio');
 const PLUGINS = ['world', 'towns', 'globe', 'culture', 'inspector'];
-const TESTS = ['relief', 'townBlocks', 'townBlockDrafts', 'towns', 'reviews'];
+const TESTS = ['relief', 'townBlocks', 'townBlockDrafts', 'towns', 'reviews', 'wildlife'];
 
 if (!fs.existsSync(path.join(packages, 'plugin-kit', 'src', 'index.ts'))) {
   console.error(`No asset-studio checkout at ${root} (packages/plugin-kit is missing): set ASSET_STUDIO_ROOT.`);

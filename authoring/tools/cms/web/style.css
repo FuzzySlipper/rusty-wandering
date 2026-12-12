@@ -196,4 +196,22 @@ tr.selected td { background: rgba(228, 178, 130, .12); }
 .globe-error { color: #ffb5ac; white-space: pre-wrap; font-size: .86rem; margin: 0; }
 .globe-log { font-size: .74rem; max-height: 10rem; overflow: auto; margin: 0; white-space: pre-wrap; }
 .globe-controls input:not([type="checkbox"]), .globe-controls select { width: 100%; min-width: 0; }
+.wildlife-kpis { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.wildlife-kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 11px; display: grid; gap: 1px; min-width: 140px; }
+.wildlife-kpi span { font-size: .76rem; color: var(--muted); }
+.wildlife-kpi strong { font-size: 1.05rem; }
+.wildlife-kpi small { font-size: .75rem; color: var(--muted); }
+.wildlife-kpi-warn { border-color: #9e48a6; background: #2c1e2e; }
+.wildlife-kpi-warn strong { color: #f2a4fa; }
+.chip.wildlife-overlap { color: #f7c6fc; background: #4f2254; }
+.wildlife-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.wildlife-presets button { min-height: 26px; padding: 2px 7px; font-size: .78rem; }
+.wildlife-group { border-top: 1px solid var(--line); padding-top: 6px; }
+.wildlife-group > summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; list-style: none; color: var(--text); }
+.wildlife-group > summary::-webkit-details-marker { display: none; }
+.wildlife-species-list { display: grid; gap: 3px; margin-top: 6px; padding-left: 4px; }
+.wildlife-species-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 5px; font-size: .82rem; }
+.wildlife-species-row .toggle { min-width: 0; overflow: hidden; }
+.wildlife-species-row .toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wildlife-mini { min-height: 20px; padding: 0 6px; font-size: .72rem; color: var(--muted); }
 }

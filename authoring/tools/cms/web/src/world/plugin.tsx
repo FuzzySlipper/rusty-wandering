@@ -10,6 +10,7 @@ import { ReliefPage } from '../pages/ReliefPage';
 import { TowerPage, TowersPage } from '../pages/TowersPage';
 import { TraversalPage, TraversalSpotPage } from '../pages/TraversalPage';
 import { SystemPage, UndergroundPage } from '../pages/UndergroundPage';
+import { WildlifePage } from '../pages/WildlifePage';
 import {
   PLUGINS,
   SIBLINGS,
@@ -22,6 +23,7 @@ import {
   towersUrl,
   traversalUrl,
   undergroundUrl,
+  wildlifeUrl,
   type Route,
 } from '../router';
 import { usePluginRoute } from '../views';
@@ -37,6 +39,7 @@ const NAV = (): NavEntry[] => [
   { section: 'towers', label: 'Buried ancient towers', href: towersUrl() },
   { section: 'canyon-structures', label: "Ruin canyons' structures", href: canyonStructuresUrl() },
   { section: 'traversal', label: 'Traversal spots', href: traversalUrl() },
+  { section: 'wildlife', label: 'Wildlife', href: wildlifeUrl() },
 ];
 
 function renderPage(route: Route) {
@@ -65,6 +68,8 @@ function renderPage(route: Route) {
       return <TraversalPage />;
     case 'spot':
       return <TraversalSpotPage name={route.name} />;
+    case 'wildlife':
+      return <WildlifePage initialKind={route.kind} />;
     case 'atlas':
     default:
       return <AtlasPage initialRef={route.page === 'atlas' ? route.ref : undefined} />;

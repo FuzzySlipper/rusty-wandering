@@ -227,6 +227,46 @@
         {"path": "grouping", "label": "Grouping (0 to 1)", "help": "How often a town block keeps to one tradition: neighbourhoods."},
         {"path": "austere", "label": "Austere", "help": "Lee-wide only: what institutional buildings (a signal house, a Reckoning House office) show."}
       ]
+    },
+    {
+      "id": "wildlife",
+      "label": "Wildlife kinds",
+      "description": "Every neutral, hostile, cave, fog and ruin wildlife species: habitats, population densities, ranges, senses, combat and meshes.",
+      "icon": "🦣",
+      "group": "Wildlife",
+      "sidebar": true,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/wildlife/kinds.json",
+        "collectionPath": "kinds",
+        "settingsKeys": ["placement", "waking", "behaviour", "variety", "animation", "sizeClasses", "schedules", "caveAmbient", "ruinLife"]
+      },
+      "idField": "id",
+      "titleField": "name",
+      "listColumns": ["pressed", "schedule"],
+      "writable": true,
+      "wiki": ["wandering-years/wildlife", "wandering-years/hostile-wildlife", "wandering-years/cave-wildlife", "wandering-years/ruins-wildlife", "wandering-years/fog-wildlife"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "birds",
+      "label": "Bird kinds",
+      "description": "Sky flights and ground bird parties: biome habitats, seasons, hours and coastal range.",
+      "icon": "🦅",
+      "group": "Wildlife",
+      "sidebar": true,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/birds/birds.json",
+        "collectionPath": "kinds",
+        "settingsKeys": ["mostFlights", "mostBirds", "everySeconds", "reachMetres", "fadeMetres", "missMetres", "groundEveryMetres", "seaRingsMetres", "seaBearings", "parties"]
+      },
+      "idField": "id",
+      "titleField": "id",
+      "listColumns": ["seasons"],
+      "writable": true,
+      "wiki": ["wandering-years/birds"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
     }
   ],
   "plugins": [
