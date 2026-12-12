@@ -3,16 +3,70 @@ using CraftSurvive.Game.Modules.Weather;
 
 namespace CraftSurvive.Game.Modules.People;
 
+/// <summary>One monotonic onset point on a continuous weather channel: <see cref="Value"/> has held continuously since <see cref="SinceMinute"/> (#11639).</summary>
+internal readonly record struct ChannelOnsetPoint(double Value, long SinceMinute);
+
 /// <summary>Elapsed in-game minutes since the onset of light rain and severe rain/cold conditions (#11639).</summary>
-internal readonly record struct PeopleShelterElapsed(int RainElapsedMinutes, int SevereElapsedMinutes)
+internal readonly record struct PeopleShelterElapsed(
+    int RainElapsedMinutes,
+    int SevereElapsedMinutes,
+    long CurrentMinute = 0,
+    ChannelOnsetPoint[]? PrecipitationOnsets = null,
+    ChannelOnsetPoint[]? ColdOnsets = null,
+    ChannelOnsetPoint[]? WindOnsets = null)
 {
     /// <summary>Initial load, arrival, or post-time-jump state: weather sheltering settles immediately.</summary>
     internal static PeopleShelterElapsed Settled { get; } = new(int.MaxValue, int.MaxValue);
+
+    /// <summary>
+    /// Continuous elapsed minutes for the specific weather condition(s) that actually make this resident shelter-eligible
+    /// at <paramref name="weather"/>. Earlier light rain below this resident's threshold (or while covered) never satisfies
+    /// the onset delay of a newly starting severe rain, cold, or wind event.
+    /// </summary>
+    internal int ElapsedMinutesFor(
+        EnvironmentChannels weather,
+        double rainThreshold,
+        double coldThreshold,
+        bool anchorCovered)
+    {
+        bool rainEligible = !anchorCovered && weather.Precipitation >= rainThreshold;
+        bool severeRainEligible = weather.Precipitation >= PeopleWeatherShelterClock.SevereRainThreshold;
+        bool coldEligible = weather.Cold >= coldThreshold;
+        bool windEligible = weather.Wind >= PeopleWeatherShelterClock.SevereWindThreshold;
+
+        if (!rainEligible && !severeRainEligible && !coldEligible && !windEligible)
+            return 0;
+
+        if (PrecipitationOnsets is not null || ColdOnsets is not null || WindOnsets is not null)
+        {
+            int elapsed = 0;
+            if (rainEligible)
+                elapsed = Math.Max(elapsed, PeopleWeatherShelterClock.ElapsedAtLeast(PrecipitationOnsets, rainThreshold, CurrentMinute));
+            if (severeRainEligible)
+                elapsed = Math.Max(elapsed, PeopleWeatherShelterClock.ElapsedAtLeast(PrecipitationOnsets, PeopleWeatherShelterClock.SevereRainThreshold, CurrentMinute));
+            if (coldEligible)
+                elapsed = Math.Max(elapsed, PeopleWeatherShelterClock.ElapsedAtLeast(ColdOnsets, coldThreshold, CurrentMinute));
+            if (windEligible)
+                elapsed = Math.Max(elapsed, PeopleWeatherShelterClock.ElapsedAtLeast(WindOnsets, PeopleWeatherShelterClock.SevereWindThreshold, CurrentMinute));
+            return elapsed;
+        }
+
+        // Direct value construction (e.g. Settled or synthetic (rain, severe)): only credit RainElapsedMinutes when
+        // light rain itself makes this resident eligible.
+        int fallback = 0;
+        if (rainEligible && rainThreshold < PeopleWeatherShelterClock.SevereRainThreshold)
+            fallback = Math.Max(fallback, RainElapsedMinutes);
+        if (severeRainEligible || coldEligible || windEligible)
+            fallback = Math.Max(fallback, SevereElapsedMinutes);
+        return fallback;
+    }
 }
 
 /// <summary>
 /// Tracks live onset of rain and severe rain/cold directly from <see cref="EnvironmentChannels"/> (never a weather enum),
 /// porting the staggered shelter clock pattern from <c>rusty-dagger</c>'s <c>DaggerfallWeatherShelterClock</c> (#11639).
+/// Maintains monotonic per-channel onset stacks so any profile threshold measures exact continuous duration since crossing
+/// without cross-polluting light rain into a later severe rain, cold, or wind onset.
 /// </summary>
 internal sealed class PeopleWeatherShelterClock
 {
@@ -23,10 +77,9 @@ internal sealed class PeopleWeatherShelterClock
 
     private const long SettledSentinel = long.MinValue;
     private bool initialized;
-    private bool prevRain;
-    private bool prevSevere;
-    private long? rainStartedMinute;
-    private long? severeStartedMinute;
+    private readonly List<ChannelOnsetPoint> precipitation = [];
+    private readonly List<ChannelOnsetPoint> cold = [];
+    private readonly List<ChannelOnsetPoint> wind = [];
 
     internal static bool IsRaining(EnvironmentChannels channels) => channels.Precipitation >= LightRainThreshold;
 
@@ -38,48 +91,76 @@ internal sealed class PeopleWeatherShelterClock
     internal void Reset()
     {
         initialized = false;
-        prevRain = false;
-        prevSevere = false;
-        rainStartedMinute = null;
-        severeStartedMinute = null;
+        precipitation.Clear();
+        cold.Clear();
+        wind.Clear();
     }
 
     internal PeopleShelterElapsed Observe(EnvironmentChannels channels, WorldTime time)
     {
         long currentMinute = TotalMinutes(time);
-        bool rain = IsRaining(channels);
-        bool severe = IsSevere(channels);
-
         if (!initialized)
         {
             initialized = true;
-            prevRain = rain;
-            prevSevere = severe;
-            rainStartedMinute = rain ? SettledSentinel : null;
-            severeStartedMinute = severe ? SettledSentinel : null;
-            return new(rain ? int.MaxValue : 0, severe ? int.MaxValue : 0);
+            precipitation.Clear();
+            cold.Clear();
+            wind.Clear();
+            precipitation.Add(new(channels.Precipitation, SettledSentinel));
+            cold.Add(new(channels.Cold, SettledSentinel));
+            wind.Add(new(channels.Wind, SettledSentinel));
+        }
+        else
+        {
+            UpdateStack(precipitation, channels.Precipitation, currentMinute);
+            UpdateStack(cold, channels.Cold, currentMinute);
+            UpdateStack(wind, channels.Wind, currentMinute);
         }
 
-        if (!rain) rainStartedMinute = null;
-        else if (!prevRain) rainStartedMinute = currentMinute;
+        ChannelOnsetPoint[] precipSnapshot = [.. precipitation];
+        ChannelOnsetPoint[] coldSnapshot = [.. cold];
+        ChannelOnsetPoint[] windSnapshot = [.. wind];
 
-        if (!severe) severeStartedMinute = null;
-        else if (!prevSevere) severeStartedMinute = currentMinute;
+        int rainElapsed = ElapsedAtLeast(precipSnapshot, LightRainThreshold, currentMinute);
+        int severeElapsed = Math.Max(
+            ElapsedAtLeast(precipSnapshot, SevereRainThreshold, currentMinute),
+            Math.Max(
+                ElapsedAtLeast(coldSnapshot, SevereColdThreshold, currentMinute),
+                ElapsedAtLeast(windSnapshot, SevereWindThreshold, currentMinute)));
 
-        prevRain = rain;
-        prevSevere = severe;
-        return new(Elapsed(rainStartedMinute, currentMinute), Elapsed(severeStartedMinute, currentMinute));
+        return new(rainElapsed, severeElapsed, currentMinute, precipSnapshot, coldSnapshot, windSnapshot);
+    }
+
+    internal static int ElapsedAtLeast(ChannelOnsetPoint[]? stack, double threshold, long currentMinute)
+    {
+        if (stack is null) return 0;
+        for (int i = 0; i < stack.Length; i++)
+        {
+            if (stack[i].Value >= threshold)
+                return Elapsed(stack[i].SinceMinute, currentMinute);
+        }
+
+        return 0;
+    }
+
+    private static void UpdateStack(List<ChannelOnsetPoint> stack, double value, long currentMinute)
+    {
+        long since = currentMinute;
+        while (stack.Count > 0 && stack[^1].Value > value)
+        {
+            since = stack[^1].SinceMinute;
+            stack.RemoveAt(stack.Count - 1);
+        }
+
+        if (stack.Count == 0 || stack[^1].Value < value)
+            stack.Add(new(value, since));
     }
 
     internal static long TotalMinutes(WorldTime time) =>
         checked((time.Day * PeopleSchedulePolicy.MinutesPerDay) + PeopleSchedulePolicy.MinuteOfDay(time));
 
-    private static int Elapsed(long? started, long currentMinute) => started switch
-    {
-        null => 0,
-        SettledSentinel => int.MaxValue,
-        long s => (int)Math.Clamp(currentMinute - s, 0L, int.MaxValue),
-    };
+    private static int Elapsed(long since, long currentMinute) => since == SettledSentinel
+        ? int.MaxValue
+        : (int)Math.Clamp(currentMinute - since, 0L, int.MaxValue);
 }
 
 /// <summary>Where a resident stands analytically at one moment (#11639).</summary>
@@ -116,6 +197,21 @@ internal static class PeopleSchedulePolicy
 {
     internal const int MinutesPerDay = 24 * 60;
     private const int StrollSlotMinutes = 90;
+    private const double MinOutdoorSpacingMetres = 0.85;
+    private const double MinOutdoorSpacingSq = MinOutdoorSpacingMetres * MinOutdoorSpacingMetres;
+    private const double OutdoorSlotStepMetres = 1.15;
+
+    private static readonly (double Right, double Forward)[] OutdoorSlotOffsets =
+    [
+        (1.0, 0.0), (-1.0, 0.0),
+        (0.0, 1.0), (1.0, 1.0), (-1.0, 1.0),
+        (2.0, 0.0), (-2.0, 0.0),
+        (2.0, 1.0), (-2.0, 1.0),
+        (0.0, 2.0), (1.0, 2.0), (-1.0, 2.0),
+        (2.0, 2.0), (-2.0, 2.0),
+        (3.0, 0.0), (-3.0, 0.0),
+        (3.0, 1.0), (-3.0, 1.0),
+    ];
 
     internal static int MinuteOfDay(WorldTime time)
     {
@@ -143,34 +239,164 @@ internal static class PeopleSchedulePolicy
         // Enforce per-inn capacity cap (deterministic priority by keyed hash; overflow returns to home indoors).
         int innCount = anchors.ByKind(TownAnchorKind.InnDoor).Count;
         int capacity = innCount * catalog.Schedules.InnCapacity;
-        if (innCount == 0 || capacity <= 0) return raw;
-
-        List<(int Index, ulong Priority)> innVisitors = [];
-        for (int i = 0; i < raw.Length; i++)
+        if (innCount > 0 && capacity > 0)
         {
-            if (raw[i].Presence != PersonPresenceMode.Suppressed && raw[i].Anchor.Kind == TownAnchorKind.InnDoor)
-                innVisitors.Add((i, TownPopulation.Hash($"inn-priority|{roster.WorldSeed}|{time.Day}|{raw[i].PersonId.Value}")));
+            List<(int Index, ulong Priority)> innVisitors = [];
+            for (int i = 0; i < raw.Length; i++)
+            {
+                if (raw[i].Presence != PersonPresenceMode.Suppressed && raw[i].Anchor.Kind == TownAnchorKind.InnDoor)
+                    innVisitors.Add((i, TownPopulation.Hash($"inn-priority|{roster.WorldSeed}|{time.Day}|{raw[i].PersonId.Value}")));
+            }
+
+            if (innVisitors.Count > capacity)
+            {
+                HashSet<int> admitted = [.. innVisitors.OrderByDescending(v => v.Priority).Take(capacity).Select(v => v.Index)];
+                for (int i = 0; i < raw.Length; i++)
+                {
+                    if (raw[i].Presence != PersonPresenceMode.Suppressed && raw[i].Anchor.Kind == TownAnchorKind.InnDoor && !admitted.Contains(i))
+                    {
+                        TownAnchor homeDoor = anchors.HomeDoorFor(roster.People[i].Home);
+                        raw[i] = raw[i] with
+                        {
+                            Presence = PersonPresenceMode.IndoorsOffStage,
+                            Anchor = homeDoor,
+                            DoorAnchor = homeDoor,
+                            Reason = raw[i].Reason + "-inn-overflow-home",
+                        };
+                    }
+                }
+            }
         }
 
-        if (innVisitors.Count <= capacity) return raw;
+        // Arbitrate outdoor anchor occupancy so no two Outdoors residents ever resolve onto the same standing spot (#11639).
+        ArbitrateOutdoorOccupancy(roster.WorldSeed, raw, anchors);
+        return raw;
+    }
 
-        HashSet<int> admitted = [.. innVisitors.OrderByDescending(v => v.Priority).Take(capacity).Select(v => v.Index)];
-        for (int i = 0; i < raw.Length; i++)
+    private static void ArbitrateOutdoorOccupancy(ulong worldSeed, ScheduledActivity[] activities, TownAnchorSet anchors)
+    {
+        List<(double X, double Z)> claimed = [];
+        int[] order = [.. Enumerable.Range(0, activities.Length)
+            .Where(i => activities[i].Presence == PersonPresenceMode.Outdoors)
+            .OrderBy(i => OutdoorPriority(activities[i].Anchor))
+            .ThenBy(i => activities[i].PersonId)];
+
+        foreach (int index in order)
         {
-            if (raw[i].Presence != PersonPresenceMode.Suppressed && raw[i].Anchor.Kind == TownAnchorKind.InnDoor && !admitted.Contains(i))
+            ScheduledActivity current = activities[index];
+            TownAnchor anchor = current.Anchor;
+            if (!IsOccupied(claimed, anchor.WorldPos.X, anchor.WorldPos.Z))
             {
-                TownAnchor homeDoor = anchors.HomeDoorFor(roster.People[i].Home);
-                raw[i] = raw[i] with
+                claimed.Add((anchor.WorldPos.X, anchor.WorldPos.Z));
+                continue;
+            }
+
+            // 1. For pooled outdoor anchor kinds, prefer another unoccupied anchor of the same kind (same cell first).
+            TownAnchor? freePool = FindUnoccupiedPoolAnchor(worldSeed, current.PersonId, anchor, anchors, claimed);
+            if (freePool is not null)
+            {
+                activities[index] = current with { Anchor = freePool };
+                claimed.Add((freePool.WorldPos.X, freePool.WorldPos.Z));
+                continue;
+            }
+
+            // 2. Otherwise assign a deterministic grounded standing slot around the anchor.
+            TownAnchor slotted = FindGroundedStandingSlot(anchor, claimed);
+            activities[index] = current with { Anchor = slotted };
+            claimed.Add((slotted.WorldPos.X, slotted.WorldPos.Z));
+        }
+    }
+
+    private static int OutdoorPriority(TownAnchor anchor) => anchor.Kind switch
+    {
+        TownAnchorKind.Counter when !anchor.Id.Contains('/', StringComparison.Ordinal) => 0,
+        TownAnchorKind.WorkPost when !anchor.Id.Contains('/', StringComparison.Ordinal) => 1,
+        TownAnchorKind.Counter or TownAnchorKind.WorkPost => 2,
+        _ => 3,
+    };
+
+    private static bool IsOccupied(List<(double X, double Z)> claimed, double x, double z)
+    {
+        for (int i = 0; i < claimed.Count; i++)
+        {
+            double dx = claimed[i].X - x, dz = claimed[i].Z - z;
+            if ((dx * dx) + (dz * dz) < MinOutdoorSpacingSq)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static TownAnchor? FindUnoccupiedPoolAnchor(
+        ulong worldSeed,
+        PersonId personId,
+        TownAnchor anchor,
+        TownAnchorSet anchors,
+        List<(double X, double Z)> claimed)
+    {
+        if (anchor.Kind is not (TownAnchorKind.MarketSpot or TownAnchorKind.Quay or TownAnchorKind.GardenSpot or TownAnchorKind.StreetStroll))
+            return null;
+
+        IReadOnlyList<TownAnchor> pool = anchors.ByKind(anchor.Kind);
+        if (pool.Count <= 1) return null;
+
+        int start = (int)(TownPopulation.Hash($"pool-arb|{worldSeed}|{personId.Value}|{anchor.Kind}") % (ulong)pool.Count);
+        // Same-cell preference first (keeps dockhands/gardeners in their assigned block when space permits).
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int step = 0; step < pool.Count; step++)
+            {
+                TownAnchor candidate = pool[(start + step) % pool.Count];
+                if (pass == 0 && (candidate.Column != anchor.Column || candidate.Row != anchor.Row))
+                    continue;
+                if (!IsOccupied(claimed, candidate.WorldPos.X, candidate.WorldPos.Z))
+                    return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static TownAnchor FindGroundedStandingSlot(TownAnchor anchor, List<(double X, double Z)> claimed)
+    {
+        // Local +Z is forward along anchor yaw; +X is right. Keep Y identical to the grounded anchor floor.
+        double cos = Math.Cos(anchor.YawRadians);
+        double sin = Math.Sin(anchor.YawRadians);
+        for (int slot = 0; slot < OutdoorSlotOffsets.Length; slot++)
+        {
+            (double right, double forward) = OutdoorSlotOffsets[slot];
+            double lx = right * OutdoorSlotStepMetres;
+            double lz = forward * OutdoorSlotStepMetres;
+            double wx = anchor.WorldPos.X + (lx * cos) + (lz * sin);
+            double wz = anchor.WorldPos.Z - (lx * sin) + (lz * cos);
+            if (!IsOccupied(claimed, wx, wz))
+            {
+                return anchor with
                 {
-                    Presence = PersonPresenceMode.IndoorsOffStage,
-                    Anchor = homeDoor,
-                    DoorAnchor = homeDoor,
-                    Reason = raw[i].Reason + "-inn-overflow-home",
+                    Id = $"{anchor.Id}#s{slot + 1}",
+                    WorldPos = (wx, anchor.WorldPos.Y, wz),
                 };
             }
         }
 
-        return raw;
+        // Deterministic expanding ring fallback if more than 18 residents crowd one spot.
+        for (int ring = 4; ring <= 16; ring++)
+        {
+            double angle = (ring * 2.399963229728653) + anchor.YawRadians;
+            double radius = ring * OutdoorSlotStepMetres;
+            double wx = anchor.WorldPos.X + (Math.Cos(angle) * radius);
+            double wz = anchor.WorldPos.Z + (Math.Sin(angle) * radius);
+            if (!IsOccupied(claimed, wx, wz))
+            {
+                return anchor with
+                {
+                    Id = $"{anchor.Id}#r{ring}",
+                    WorldPos = (wx, anchor.WorldPos.Y, wz),
+                };
+            }
+        }
+
+        return anchor;
     }
 
     /// <summary>Evaluates one resident's analytical placement at <paramref name="time"/> and <paramref name="weather"/>.</summary>
@@ -229,9 +455,11 @@ internal static class PeopleSchedulePolicy
 
             if (rainExceeded || severeExceeded)
             {
-                int elapsed = severeExceeded
-                    ? Math.Max(shelterElapsed.SevereElapsedMinutes, shelterElapsed.RainElapsedMinutes)
-                    : shelterElapsed.RainElapsedMinutes;
+                int elapsed = shelterElapsed.ElapsedMinutesFor(
+                    weather,
+                    profile.ShelterRainThreshold,
+                    profile.ShelterColdThreshold,
+                    anchor.Covered);
                 if (elapsed >= shelterDelay)
                 {
                     // Residents with a strong evening-social affinity may shelter at an inn if one stands in town; else home.

@@ -895,6 +895,215 @@ Check.Section("PeopleSchedulePolicy enforces inn capacity overflow and PeopleLed
         "overflowing inn visitors must fall back cleanly to IndoorsOffStage behind their HomeDoor");
 });
 
+Check.Section("TownAnchors grounds doorway positions on building floor including rotated buildings (#11639)", () =>
+{
+    const double DrawnOffset = 0.5;
+    Settlement alder = new("Alder Reach", SettlementKind.Town, -109_078, 138_607, 0, SettlementReason.Confluence, 1)
+    {
+        Farmed = true,
+        Walked = true,
+        Ground = TownGround.Stood(SettlementKind.Town, "town:Alder Reach", -109_078, 138_607, -0.4423, -0.8969, 8) with
+        {
+            Inland = false,
+            WheelWater = ulong.MaxValue,
+        },
+    };
+    TownSite alderSite = TownSite.For(alder, towns, Flat)!;
+    TownAnchorSet anchors = TownAnchors.Build(alderSite, towns, drawnGroundOffset: DrawnOffset);
+    IReadOnlyList<StoodPiece> stoodPieces = TownStanding.Pieces(alderSite, towns.Kit, DrawnOffset);
+
+    int rotatedBuildingsChecked = 0;
+    foreach ((int column, int row, PlanCell cell) in alderSite.Plan.All())
+    {
+        TownBlock block = towns.Variants[cell.Variant];
+        double expectedFloorY = alderSite.Settlement.Ground.Grid.Level(column, row) + DrawnOffset;
+        foreach (BlockBuilding building in block.Buildings)
+        {
+            if (building.Type == TownBlock.LotType) continue;
+            if (!alderSite.Plan.Fills.TryGetValue((column, row, building.Slot), out string? fill) || !towns.Kit.TryGetValue(fill, out KitPiece? kit) || kit.Lot)
+                continue;
+            if (kit.Entrance is not Vector3 entrance) continue;
+
+            if (building.Type is "house" or "service" or "shop")
+            {
+                PersonAnchorRef homeRef = new(column, row, building.Slot, "house.cottage", building.Type, fill, building.Service);
+                TownAnchor door = anchors.HomeDoorFor(homeRef);
+                Check.That(Math.Abs(door.WorldPos.Y - expectedFloorY) < 1e-4,
+                    $"HomeDoor {door.Id} Y={door.WorldPos.Y:F3} must sit on building floor {expectedFloorY:F3} (not elevated +{entrance.Y:F1}m)");
+
+                // Match TownStanding's exact rotated doorway ground projection piece.At(entrance with { Y = 0 }).
+                StoodPiece? stood = stoodPieces.FirstOrDefault(p =>
+                    p.Kit.Key == fill
+                    && Math.Abs(p.Origin.X - alderSite.Frame.World(new(TownPlanner.InFrame(alderSite.Settlement.Ground, column, row, building.At).X, 0, TownPlanner.InFrame(alderSite.Settlement.Ground, column, row, building.At).Y)).X) < 1e-3
+                    && Math.Abs(p.Origin.Z - alderSite.Frame.World(new(TownPlanner.InFrame(alderSite.Settlement.Ground, column, row, building.At).X, 0, TownPlanner.InFrame(alderSite.Settlement.Ground, column, row, building.At).Y)).Z) < 1e-3);
+                Check.That(stood is not null, $"expected matching StoodPiece for {fill} at {column},{row}/{building.Slot}");
+                if (stood is not null)
+                {
+                    (double ex, double ey, double ez) = stood.At(entrance with { Y = 0f });
+                    Check.That(Math.Abs(door.WorldPos.X - ex) < 1e-3 && Math.Abs(door.WorldPos.Y - ey) < 1e-3 && Math.Abs(door.WorldPos.Z - ez) < 1e-3,
+                        $"HomeDoor {door.Id} must match StoodPiece.At(entrance with Y=0) even when rotated (yaw={building.Yaw})");
+                    if (Math.Abs(building.Yaw % 360f) > 0.1f) rotatedBuildingsChecked++;
+                }
+            }
+        }
+    }
+
+    Check.That(rotatedBuildingsChecked > 0, "regression must cover at least one rotated building with non-zero yaw");
+    foreach (TownAnchor anchor in anchors.ByKind(TownAnchorKind.InnDoor))
+    {
+        double expectedY = alderSite.Settlement.Ground.Grid.Level(anchor.Column, anchor.Row) + DrawnOffset;
+        Check.That(Math.Abs(anchor.WorldPos.Y - expectedY) < 1e-4,
+            $"InnDoor {anchor.Id} Y={anchor.WorldPos.Y:F3} must sit on building floor {expectedY:F3}");
+    }
+});
+
+Check.Section("Multi-post buildings and EvaluateTown enforce zero duplicate outdoor occupancy (#11639)", () =>
+{
+    Settlement alder = new("Alder Reach", SettlementKind.Town, -109_078, 138_607, 0, SettlementReason.Confluence, 1)
+    {
+        Farmed = true,
+        Walked = true,
+        Ground = TownGround.Stood(SettlementKind.Town, "town:Alder Reach", -109_078, 138_607, -0.4423, -0.8969, 8) with
+        {
+            Inland = false,
+            WheelWater = ulong.MaxValue,
+        },
+    };
+    TownSite alderSite = TownSite.For(alder, towns, Flat)!;
+    TownRoster alderRoster = TownPopulation.Resolve(TestWorldSeed, alderSite, towns, "reach:-109000:138000", culture, people);
+    TownAnchorSet alderAnchors = TownAnchors.Build(alderSite, towns);
+
+    // Verify multi-post buildings exist in Alder Reach (innkeeper + tavern-hands, or two millwrights) and resolve distinct work anchors.
+    var multiPostGroups = alderRoster.People
+        .Where(p => p.Work is not null && !p.Work.ContainerKey.StartsWith("block.", StringComparison.Ordinal))
+        .GroupBy(p => TownAnchorSet.BaseBuildingKey(p.Work!), StringComparer.Ordinal)
+        .Where(g => g.Count() >= 2)
+        .ToList();
+    Check.That(multiPostGroups.Count > 0, "Alder Reach must contain at least one multi-post building (inn or mill)");
+
+    foreach (var group in multiPostGroups)
+    {
+        List<TownAnchor> workPositions = [.. group.Select(p => alderAnchors.WorkAnchorFor(p.Work, p.Id.Value)!)];
+        for (int i = 0; i < workPositions.Count; i++)
+            for (int j = i + 1; j < workPositions.Count; j++)
+            {
+                double dx = workPositions[i].WorldPos.X - workPositions[j].WorldPos.X;
+                double dz = workPositions[i].WorldPos.Z - workPositions[j].WorldPos.Z;
+                double dist = Math.Sqrt((dx * dx) + (dz * dz));
+                Check.That(dist >= 0.85,
+                    $"multi-post building {group.Key} posts {workPositions[i].Id} and {workPositions[j].Id} must be >= 0.85m apart (got {dist:F2}m)");
+            }
+    }
+
+    // Across Alder Reach and Port Lee at clear 07:00, 10:00, 14:00, and 17:00, no two Outdoors residents may overlap.
+    TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    TownAnchorSet portAnchors = TownAnchors.Build(portSite, towns);
+
+    foreach ((string label, TownRoster r, TownAnchorSet a) in new[] { ("Alder Reach", alderRoster, alderAnchors), ("Port Lee", portRoster, portAnchors) })
+    {
+        foreach (double hour in new[] { 7.0, 10.0, 14.0, 17.0 })
+        {
+            WorldTime t = new(Day: 3, DayFraction: hour / 24.0);
+            IReadOnlyList<ScheduledActivity> acts = PeopleSchedulePolicy.EvaluateTown(
+                r, a, people, null, t, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+            ScheduledActivity[] outdoors = [.. acts.Where(x => x.Presence == PersonPresenceMode.Outdoors)];
+            Check.That(outdoors.Length > 0, $"{label} at {hour:F0}:00 must have outdoor residents");
+
+            for (int i = 0; i < outdoors.Length; i++)
+                for (int j = i + 1; j < outdoors.Length; j++)
+                {
+                    double dx = outdoors[i].Anchor.WorldPos.X - outdoors[j].Anchor.WorldPos.X;
+                    double dz = outdoors[i].Anchor.WorldPos.Z - outdoors[j].Anchor.WorldPos.Z;
+                    double dist = Math.Sqrt((dx * dx) + (dz * dz));
+                    Check.That(dist >= 0.85 - 1e-6,
+                        $"{label} at {hour:F0}:00 outdoor residents {outdoors[i].PersonId.ShortHex} and {outdoors[j].PersonId.ShortHex} overlap ({dist:F2}m at {outdoors[i].Anchor.Id})");
+                }
+        }
+    }
+});
+
+Check.Section("Light-rain elapsed time does not eliminate staggered onset when severe rain or bitter cold starts (#11639)", () =>
+{
+    TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    TownAnchorSet anchors = TownAnchors.Build(portSite, towns);
+
+    EnvironmentChannels clear = EnvironmentChannels.Clear;
+    EnvironmentChannels lightRain = new(Precipitation: 0.30, Cloud: 0.65, Wind: 0.20, Cold: 0.25, Murk: 0.10, Arcane: 0);
+    EnvironmentChannels heavyRain = new(Precipitation: 0.75, Cloud: 0.90, Wind: 0.45, Cold: 0.35, Murk: 0.25, Arcane: 0);
+    EnvironmentChannels bitterColdWithLightRain = new(Precipitation: 0.30, Cloud: 0.65, Wind: 0.20, Cold: 0.85, Murk: 0.10, Arcane: 0);
+
+    WorldTime AtMinute(int m) => new(Day: 4, DayFraction: m / 1440.0);
+
+    // 1. Light rain (0.30) for 20 minutes -> severe rain (0.75) starts at minute 620.
+    PeopleWeatherShelterClock rainToSevere = new();
+    rainToSevere.Observe(clear, AtMinute(599));
+    rainToSevere.Observe(lightRain, AtMinute(600));
+    PeopleShelterElapsed afterLight = rainToSevere.Observe(lightRain, AtMinute(620));
+    Check.Equal(20, afterLight.RainElapsedMinutes, "20 minutes of 0.30 light rain accumulates RainElapsedMinutes=20");
+    Check.Equal(0, afterLight.SevereElapsedMinutes, "0.30 light rain must keep SevereElapsedMinutes=0");
+
+    IReadOnlyList<ScheduledActivity> beforeSevere = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, AtMinute(620), lightRain, afterLight);
+    HashSet<PersonId> unshelteredInLight = [.. beforeSevere
+        .Where(a => a.Presence == PersonPresenceMode.Outdoors && a.ScheduleId is "shopkeeper" or "day-labour")
+        .Select(a => a.PersonId)];
+    HashSet<PersonId> shelteredInLight = [.. beforeSevere
+        .Where(a => a.Activity == "shelter")
+        .Select(a => a.PersonId)];
+    Check.That(unshelteredInLight.Count >= 3, "expected shopkeeper/day-labour residents still outdoors during 0.30 light rain");
+    Check.That(shelteredInLight.Count > 0, "expected sensitive residents already sheltered during 0.30 light rain");
+
+    // Onset of 0.75 severe rain at minute 620: previously unsheltered shopkeeper/day-labour must linger, not instantly shelter.
+    PeopleShelterElapsed atSevereStart = rainToSevere.Observe(heavyRain, AtMinute(620));
+    Check.Equal(0, atSevereStart.SevereElapsedMinutes, "severe rain onset starts SevereElapsedMinutes at 0");
+    IReadOnlyList<ScheduledActivity> evalSevereStart = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, AtMinute(620), heavyRain, atSevereStart);
+    Dictionary<PersonId, ScheduledActivity> byIdStart = evalSevereStart.ToDictionary(a => a.PersonId);
+    Check.That(unshelteredInLight.All(id => byIdStart[id].Presence == PersonPresenceMode.Outdoors && byIdStart[id].Reason.EndsWith("-weather-linger", StringComparison.Ordinal)),
+        "previously unsheltered shopkeeper/day-labour must linger at severe rain onset despite 20m prior light rain");
+    Check.That(shelteredInLight.All(id => byIdStart[id].Activity == "shelter"),
+        "residents already sheltered in light rain must stay sheltered when severe rain starts");
+
+    // Mid-window (5 minutes into severe rain): staggered transition (some newly sheltered, some still lingering).
+    PeopleShelterElapsed atSevereMid = rainToSevere.Observe(heavyRain, AtMinute(625));
+    IReadOnlyList<ScheduledActivity> evalSevereMid = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, AtMinute(625), heavyRain, atSevereMid);
+    Dictionary<PersonId, ScheduledActivity> byIdMid = evalSevereMid.ToDictionary(a => a.PersonId);
+    int newlyShelteredMid = unshelteredInLight.Count(id => byIdMid[id].Activity == "shelter");
+    int stillLingeringMid = unshelteredInLight.Count(id => byIdMid[id].Presence == PersonPresenceMode.Outdoors);
+    Check.That(newlyShelteredMid > 0 && stillLingeringMid > 0,
+        $"5m into severe rain should show staggered sheltering (sheltered={newlyShelteredMid}, lingering={stillLingeringMid})");
+
+    // Past max delay (15 minutes into severe rain): all previously unsheltered shopkeeper/day-labour have sheltered.
+    PeopleShelterElapsed atSevereSettled = rainToSevere.Observe(heavyRain, AtMinute(635));
+    IReadOnlyList<ScheduledActivity> evalSevereSettled = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, AtMinute(635), heavyRain, atSevereSettled);
+    Dictionary<PersonId, ScheduledActivity> byIdSettled = evalSevereSettled.ToDictionary(a => a.PersonId);
+    Check.That(unshelteredInLight.All(id => byIdSettled[id].Activity == "shelter"),
+        "15m into severe rain all eligible shopkeeper/day-labour residents should have staggered indoors");
+
+    // 2. Light rain (0.30) for 20 minutes -> bitter cold (0.85) starts at minute 620: stale rain timer must not bypass cold onset.
+    PeopleWeatherShelterClock rainToCold = new();
+    rainToCold.Observe(clear, AtMinute(599));
+    rainToCold.Observe(lightRain, AtMinute(600));
+    rainToCold.Observe(lightRain, AtMinute(620));
+    PeopleShelterElapsed atColdStart = rainToCold.Observe(bitterColdWithLightRain, AtMinute(620));
+    IReadOnlyList<ScheduledActivity> evalColdStart = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, AtMinute(620), bitterColdWithLightRain, atColdStart);
+    Dictionary<PersonId, ScheduledActivity> byIdColdStart = evalColdStart.ToDictionary(a => a.PersonId);
+    Check.That(unshelteredInLight.All(id => byIdColdStart[id].Presence == PersonPresenceMode.Outdoors && byIdColdStart[id].Reason.EndsWith("-weather-linger", StringComparison.Ordinal)),
+        "prior light rain must not bypass staggered onset when bitter cold starts");
+
+    PeopleShelterElapsed atColdSettled = rainToCold.Observe(bitterColdWithLightRain, AtMinute(635));
+    IReadOnlyList<ScheduledActivity> evalColdSettled = PeopleSchedulePolicy.EvaluateTown(
+        roster, anchors, people, null, AtMinute(635), bitterColdWithLightRain, atColdSettled);
+    Dictionary<PersonId, ScheduledActivity> byIdColdSettled = evalColdSettled.ToDictionary(a => a.PersonId);
+    Check.That(unshelteredInLight.All(id => byIdColdSettled[id].Activity == "shelter"),
+        "15m into bitter cold all eligible residents should have sheltered");
+});
+
 static void UploadTownCollision(IEngineContext engine, SpatialSession session, TownSite site, TownContent townContent, ProductContent productContent, Vector3 originOffset)
 {
     TownCollision townCollision = new(productContent);

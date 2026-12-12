@@ -43,21 +43,25 @@ internal sealed record TownAnchor(
 internal sealed class TownAnchorSet
 {
     private readonly Dictionary<string, TownAnchor> homeDoors = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TownAnchor> workAnchors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BuildingWorkBase> workAnchors = new(StringComparer.Ordinal);
     private readonly Dictionary<TownAnchorKind, TownAnchor[]> byKind;
+
+    private const float SecondaryWorkLateralStepMetres = 1.35f;
+    private const float SecondaryWorkForwardStepMetres = 0.35f;
+    private const float CounterAssistantDoorStepMetres = 0.55f;
 
     internal TownAnchorSet(
         string settlementKey,
         TownAnchor fallbackArrival,
         IReadOnlyList<TownAnchor> all,
         IReadOnlyDictionary<string, TownAnchor> homeDoorMap,
-        IReadOnlyDictionary<string, TownAnchor> workAnchorMap)
+        IReadOnlyDictionary<string, BuildingWorkBase> workAnchorMap)
     {
         SettlementKey = settlementKey;
         FallbackArrival = fallbackArrival;
         All = all;
         foreach ((string key, TownAnchor anchor) in homeDoorMap) homeDoors[key] = anchor;
-        foreach ((string key, TownAnchor anchor) in workAnchorMap) workAnchors[key] = anchor;
+        foreach ((string key, BuildingWorkBase work) in workAnchorMap) workAnchors[key] = work;
         byKind = Enum.GetValues<TownAnchorKind>()
             .ToDictionary(kind => kind, kind => all.Where(a => a.Kind == kind).OrderBy(a => a.Id, StringComparer.Ordinal).ToArray());
     }
@@ -72,12 +76,16 @@ internal sealed class TownAnchorSet
     internal TownAnchor HomeDoorFor(PersonAnchorRef home) =>
         homeDoors.TryGetValue(BaseBuildingKey(home), out TownAnchor? door) ? door : FallbackArrival;
 
-    /// <summary>The workplace anchor for a resident's work assignment (counter, work post, quay, or garden spot).</summary>
+    /// <summary>
+    /// The workplace anchor for a resident's work assignment (counter, work post, quay, or garden spot).
+    /// Distinct <see cref="PersonAnchorRef.PostId"/>s on the same building resolve to distinct grounded standing slots
+    /// so multi-post buildings (e.g. inn keeper + tavern hands, two millwrights) never overlap (#11639).
+    /// </summary>
     internal TownAnchor? WorkAnchorFor(PersonAnchorRef? work, ulong seedKey)
     {
         if (work is null) return null;
-        if (workAnchors.TryGetValue(BaseBuildingKey(work), out TownAnchor? exact))
-            return exact;
+        if (workAnchors.TryGetValue(BaseBuildingKey(work), out BuildingWorkBase? exact))
+            return ResolveBuildingWorkSlot(exact, work);
 
         TownAnchorKind? blockKind = work.ContainerKey switch
         {
@@ -87,16 +95,73 @@ internal sealed class TownAnchorSet
         };
         if (blockKind is TownAnchorKind kind)
         {
+            int postSlot = WorkPostSlotIndex(work.PostId, work.ContainerKey);
             TownAnchor[] inCell = [.. byKind[kind].Where(a => a.Column == work.Column && a.Row == work.Row)];
-            if (inCell.Length > 0) return inCell[(int)(seedKey % (ulong)inCell.Length)];
-            if (byKind[kind].Length > 0) return byKind[kind][(int)(seedKey % (ulong)byKind[kind].Length)];
+            if (inCell.Length > 0) return inCell[(int)((seedKey + (ulong)postSlot) % (ulong)inCell.Length)];
+            if (byKind[kind].Length > 0) return byKind[kind][(int)((seedKey + (ulong)postSlot) % (ulong)byKind[kind].Length)];
         }
 
         return null;
     }
 
+    private static TownAnchor ResolveBuildingWorkSlot(BuildingWorkBase workBase, PersonAnchorRef work)
+    {
+        int slotIndex = WorkPostSlotIndex(work.PostId, work.ContainerKey);
+        if (slotIndex == 0)
+            return workBase.Primary;
+
+        // Place secondary posts at grounded lateral positions along the building's frontage (outside counter for counter shops).
+        int ring = (slotIndex + 1) / 2;
+        float side = (slotIndex % 2) == 1 ? 1f : -1f;
+        Vector3 anchorLocal = workBase.Counter
+            ? workBase.DoorLocal + new Vector3(0f, 0f, CounterAssistantDoorStepMetres)
+            : workBase.WorkLocal;
+        Vector3 offsetLocal = new(
+            anchorLocal.X + (side * ring * SecondaryWorkLateralStepMetres),
+            0f,
+            anchorLocal.Z + (SecondaryWorkForwardStepMetres * ((ring - 1) * 0.5f + 0.25f)));
+        (double X, double Y, double Z) slotWorld = TownAnchors.TransformPoint(workBase.Origin, workBase.Turn, offsetLocal);
+        string postSuffix = string.IsNullOrWhiteSpace(work.PostId)
+            ? string.Create(CultureInfo.InvariantCulture, $"post-{slotIndex}")
+            : work.PostId;
+        return workBase.Primary with
+        {
+            Id = $"{workBase.Primary.Id}/{postSuffix}",
+            WorldPos = slotWorld,
+            Covered = workBase.Counter ? false : workBase.Primary.Covered,
+        };
+    }
+
+    internal static int WorkPostSlotIndex(string? postId, string containerKey)
+    {
+        if (string.IsNullOrWhiteSpace(postId) || string.Equals(postId, "keeper", StringComparison.Ordinal))
+            return 0;
+
+        bool hasPrimaryKeeperPost = string.Equals(containerKey, "service.inn", StringComparison.Ordinal)
+            || string.Equals(containerKey, "shop.trading-house", StringComparison.Ordinal)
+            || containerKey.StartsWith("shop.", StringComparison.Ordinal)
+            || containerKey.StartsWith("stall.", StringComparison.Ordinal);
+
+        if (string.Equals(postId, "assistant", StringComparison.Ordinal))
+            return 1;
+
+        int dash = postId.LastIndexOf('-');
+        if (dash >= 0 && int.TryParse(postId[(dash + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int suffix) && suffix >= 0)
+            return hasPrimaryKeeperPost ? suffix + 1 : suffix;
+
+        return hasPrimaryKeeperPost ? 1 : 0;
+    }
+
     internal static string BaseBuildingKey(PersonAnchorRef anchor) =>
         string.Create(CultureInfo.InvariantCulture, $"{anchor.Column},{anchor.Row}/{anchor.Slot}");
+
+    internal sealed record BuildingWorkBase(
+        TownAnchor Primary,
+        (double X, double Y, double Z) Origin,
+        Quaternion Turn,
+        Vector3 DoorLocal,
+        Vector3 WorkLocal,
+        bool Counter);
 }
 
 /// <summary>Extracts <see cref="TownAnchorSet"/> from a stood <see cref="TownSite"/> and <see cref="TownContent"/> (#11639).</summary>
@@ -122,7 +187,7 @@ internal static class TownAnchors
 
         List<TownAnchor> all = [];
         Dictionary<string, TownAnchor> homeDoors = new(StringComparer.Ordinal);
-        Dictionary<string, TownAnchor> workAnchors = new(StringComparer.Ordinal);
+        Dictionary<string, TownAnchorSet.BuildingWorkBase> workAnchors = new(StringComparer.Ordinal);
 
         foreach ((int column, int row, PlanCell cell) in site.Plan.All().OrderBy(item => item.Column).ThenBy(item => item.Row))
         {
@@ -143,7 +208,10 @@ internal static class TownAnchors
                 float worldYaw = NormalizeRadians((float)(frameYaw + (building.Yaw * Math.PI / 180.0)));
                 string buildingKey = string.Create(CultureInfo.InvariantCulture, $"{column},{row}/{building.Slot}");
 
-                Vector3 doorLocal = kit.Entrance ?? Vector3.UnitZ * DoorStepOutMetres;
+                // Project kit.Entrance onto the building floor (Y = 0), matching TownStanding's doorway ground convention (#11639).
+                Vector3 doorLocal = kit.Entrance is Vector3 entrance
+                    ? entrance with { Y = 0f }
+                    : Vector3.UnitZ * DoorStepOutMetres;
                 (double X, double Y, double Z) doorWorld = TransformPoint(origin, turn, doorLocal);
 
                 // Every non-lot building with an entrance yields a doorway anchor; inn doors also register as InnDoor.
@@ -161,17 +229,17 @@ internal static class TownAnchors
                         column, row, building.Slot, building.Service, Covered: true));
                 }
 
-                // Counter and workplace posts use kit.Keeper when present, else entrance.
+                // Counter and workplace posts use kit.Keeper (grounded at Y = 0) when present, else grounded doorway.
                 if (building.Service is not null || building.Type is "mill" or "barn" or "shop" or "stall")
                 {
-                    Vector3 workLocal = kit.Keeper ?? doorLocal;
+                    Vector3 workLocal = kit.Keeper is Vector3 keeper ? keeper with { Y = 0f } : doorLocal;
                     (double X, double Y, double Z) workWorld = TransformPoint(origin, turn, workLocal);
                     TownAnchorKind workKind = kit.Counter ? TownAnchorKind.Counter : TownAnchorKind.WorkPost;
                     bool covered = kit.Counter || string.Equals(building.Service, "inn", StringComparison.Ordinal) || building.Type is "shop" or "mill";
                     TownAnchor workAnchor = new($"work:{buildingKey}", workKind, workWorld, worldYaw,
                         column, row, building.Slot, building.Service, Covered: covered);
                     all.Add(workAnchor);
-                    workAnchors[buildingKey] = workAnchor;
+                    workAnchors[buildingKey] = new TownAnchorSet.BuildingWorkBase(workAnchor, origin, turn, doorLocal, workLocal, kit.Counter);
 
                     if (building.Type == "stall" || string.Equals(block.Role, TownPlanner.Market, StringComparison.Ordinal))
                     {
@@ -274,7 +342,7 @@ internal static class TownAnchors
         return false;
     }
 
-    private static (double X, double Y, double Z) TransformPoint((double X, double Y, double Z) origin, Quaternion turn, Vector3 local)
+    internal static (double X, double Y, double Z) TransformPoint((double X, double Y, double Z) origin, Quaternion turn, Vector3 local)
     {
         Vector3 rotated = Vector3.Transform(local, turn);
         return (origin.X + rotated.X, origin.Y + rotated.Y, origin.Z + rotated.Z);
