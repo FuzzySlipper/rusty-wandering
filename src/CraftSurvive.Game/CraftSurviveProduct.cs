@@ -394,7 +394,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
-        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout, PeopleScheduleReadout)));
+        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout, PeopleScheduleReadout, PeopleLiveReadout)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(productDebug));
@@ -555,6 +555,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         walkingUpdates.Mark("modules");
         terrain.Update(step);
+        UpdateTownPeople(step.ElapsedSeconds);
         walkingUpdates.Mark("terrain");
         creatureStyle.Advance(update.Facts.HostElapsedSeconds);
         PublishSled();

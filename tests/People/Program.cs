@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Sky;
@@ -664,6 +665,244 @@ Check.Section("PeopleSchedulePolicy enforces inn capacity overflow and PeopleLed
     Check.That(tightInnCount <= tightCap, "tight innCapacity=1 must be strictly enforced");
     Check.That(tightEvening.Any(a => a.Reason.EndsWith("-inn-overflow-home", StringComparison.Ordinal) && a.Presence == PersonPresenceMode.IndoorsOffStage && a.Anchor.Kind == TownAnchorKind.HomeDoor),
         "overflowing inn visitors must fall back cleanly to IndoorsOffStage behind their HomeDoor");
+});
+
+static void UploadTownCollision(IEngineContext engine, SpatialSession session, TownSite site, TownContent townContent, ProductContent productContent, Vector3 originOffset)
+{
+    TownCollision townCollision = new(productContent);
+    List<StaticMeshAsset> assets = [];
+    List<Vector3> vertices = [];
+    List<Triangle> triangles = [];
+    List<StaticMeshInstance> instances = [];
+
+    // Ground slab covering the entire town pad + margin, top face at PadHeight.
+    const float PadThickness = 2f;
+    float padHalf = (float)(site.Settlement.Ground.ReachMetres + 32.0);
+    List<TownSolid> solids =
+    [
+        new TownSolid(TownCollision.Box, (site.Frame.X, PadHeight - (PadThickness * 0.5), site.Frame.Z), Quaternion.Identity,
+            new Vector3(padHalf * 2f, PadThickness, padHalf * 2f)),
+    ];
+
+    foreach (StoodPiece piece in TownStanding.Pieces(site, townContent.Kit, 0))
+        solids.Add(new TownSolid(piece.Kit.Mesh, piece.Origin, piece.Turn));
+    foreach (StoodPiece edge in TownStanding.Edges(site, townContent.Kit, 0))
+        solids.Add(new TownSolid(edge.Kit.Mesh, edge.Origin, edge.Turn));
+
+    townCollision.Add(solids, assets, vertices, triangles, instances);
+    for (int i = 0; i < instances.Count; i++)
+    {
+        StaticMeshInstance inst = instances[i];
+        instances[i] = inst with { Transform = inst.Transform with { Translation = inst.Transform.Translation - originOffset } };
+    }
+
+    engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(session, assets.ToArray(), vertices.ToArray(), triangles.ToArray(), instances.ToArray()));
+}
+
+Check.Section("TownPeopleNavigation publishes on dedicated GridId over real town kit GLBs without disturbing creature grids (#11640)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    TownAnchorSet anchors = TownAnchors.Build(site, towns);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        // Publish an independent creature grid (GridId = 1) first to prove town navigation (GridId = 2000) coexists cleanly.
+        CollisionNavigationConfig creatureCfg = engine.Spatial.DefaultCollisionNavigationConfig() with { GridId = 1UL, CellSize = 1.0, ChunkSize = 16, MaximumCells = 65_536 };
+        CollisionNavigationReplaceReceipt creatureReceipt = engine.Spatial.ReplaceCollisionNavigation(
+            new CollisionNavigationReplaceRequest(session, new Vector3(-32, 4, -32), new Vector3(32, 20, 32), creatureCfg));
+        Check.That(creatureReceipt.WalkableCellCount > 0, "creature grid should publish walkable cells on shared session");
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+        Check.That(nav.EnsurePublished(anchors, arrival, collisionRevision: 1), "first EnsurePublished runs publication");
+        Check.That(!nav.EnsurePublished(anchors, arrival, collisionRevision: 1), "second EnsurePublished with same revision is a no-op");
+        Check.That(nav.Published && nav.LastWalkableCells > 100, $"town nav should publish walkable cells (got {nav.LastWalkableCells})");
+
+        // Every resident's home door and workpost resolves to a walkable support, and routes between HomeDoor -> WorkPost/Market succeed.
+        int checkedRoutes = 0;
+        foreach (PersonRecord person in roster.People)
+        {
+            Vector3 doorPos = nav.ResolveWalkableAnchor(anchors.HomeDoorFor(person.Home));
+            Check.That(nav.CoversWorld(doorPos), $"resolved HomeDoor for {person.FullName} lies inside published town box");
+            TownAnchor? workAnchor = anchors.WorkAnchorFor(person.Work, person.Id.Value) ?? anchors.ByKind(TownAnchorKind.StreetStroll).FirstOrDefault();
+            if (workAnchor is not null)
+            {
+                Vector3 workPos = nav.ResolveWalkableAnchor(workAnchor);
+                TownNavRoute route = nav.PlanRoute(doorPos, workPos);
+                Check.Equal(NavigationPathOutcome.Reached, route.Outcome,
+                    $"Engine route for {person.FullName} from {anchors.HomeDoorFor(person.Home).Id} to {workAnchor.Id} must succeed");
+                Check.That(route.Waypoints.Length > 0, "successful Engine route must contain waypoints");
+                checkedRoutes++;
+            }
+        }
+
+        Check.That(checkedRoutes > 0, "expected at least one verified HomeDoor -> WorkPost/Street Engine route");
+
+        // Clearing town nav must not disturb the independent creature grid (GridId = 1).
+        nav.Clear();
+        Check.That(!nav.Published, "Clear resets Published flag");
+        NavigationStepResult creatureQuery = engine.Spatial.EvaluateNavigationStep(
+            new NavigationStepRequest(session, new Vector3(0, (float)PadHeight, 0), new Vector3(4, (float)PadHeight, 4), 64f, 4096, 1UL));
+        Check.That(creatureQuery.Outcome is NavigationPathOutcome.Reached or NavigationPathOutcome.StartNotWalkable or NavigationPathOutcome.GoalNotWalkable,
+            "creature grid remains intact after town nav Clear()");
+    });
+});
+
+Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & rain transitions via Engine nav, and writes 0 ledger bytes (#11640)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+    PeopleLedger ledger = new();
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat);
+
+        // 1. Arrive at night (02:00 clear): everyone reconciles to IndoorsOffStage (0 visible).
+        WorldTime night = new(Day: 1, DayFraction: 2.0 / 24.0);
+        sim.Update(site, _ => roster, ledger, night, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Check.Equal(1, sim.Reconciliations, "initial arrival triggers analytical reconciliation");
+        Check.Equal(roster.People.Count, sim.IndoorsCount, "at 02:00 all residents reconcile to IndoorsOffStage");
+        Check.Equal(0, sim.VisiblePeople().Count, "sleeping residents stay unmaterialized off-stage");
+
+        // 2. Time-jump to early morning (05:00 clear) then advance live minute-by-minute across dawn (05:00 -> 08:30)
+        //    so residents emerge from HomeDoors and walk via Engine navigation to their daytime anchors.
+        WorldTime preDawn = new(Day: 1, DayFraction: 5.0 / 24.0);
+        sim.Update(site, _ => roster, ledger, preDawn, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Check.Equal(2, sim.Reconciliations, "time jump > 5m triggers instant reconciliation");
+
+        int peakWalkers = 0;
+        for (int minuteOffset = 1; minuteOffset <= 210; minuteOffset++)
+        {
+            WorldTime t = new(Day: 1, DayFraction: (300.0 + minuteOffset) / 1440.0);
+            // Step 4 seconds of walking per in-game minute (matches 20m real = 24h game -> ~0.83s/min, faster here so routes finish cleanly).
+            for (int tick = 0; tick < 16; tick++)
+            {
+                sim.Update(site, _ => roster, ledger, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+                if (sim.WalkingCount > peakWalkers) peakWalkers = sim.WalkingCount;
+            }
+        }
+
+        Check.That(sim.RoutesDispatched > 0, $"dawn transitions must dispatch live Engine walking routes (got {sim.RoutesDispatched})");
+        Check.That(peakWalkers > 0, "residents must spend time actively walking between anchors during dawn");
+        Check.That(sim.RoutesCompleted > 0, $"walkers must complete their Engine-backed routes (completed={sim.RoutesCompleted}/{sim.RoutesDispatched})");
+        Check.Equal(0, sim.StuckRecoveries, $"expected zero stuck walkers on Village kit geometry (readout: {sim.LiveReadout("all")})");
+        Check.That(sim.OutdoorsCount >= roster.People.Count / 2, "by 08:30 clear weather, most residents should be outdoors");
+
+        // Verify every visible resident stands grounded at PadHeight with finite coordinates.
+        foreach (ActiveTownPersonSnapshot snap in sim.VisiblePeople())
+        {
+            Check.That(float.IsFinite(snap.WorldPos.X) && float.IsFinite(snap.WorldPos.Y) && float.IsFinite(snap.WorldPos.Z),
+                $"visible resident {snap.Person.FullName} must have finite coordinates");
+            Check.That(Math.Abs(snap.WorldPos.Y - PadHeight) < 0.05,
+                $"visible resident {snap.Person.FullName} must stay grounded at PadHeight");
+        }
+
+        // 3. Live heavy rain onset at 08:30 -> residents stagger shelter routes to doorways and transition cleanly to IndoorsOffStage.
+        int outdoorsBeforeRain = sim.OutdoorsCount;
+        EnvironmentChannels storm = new(Precipitation: 0.80, Cloud: 0.95, Wind: 0.55, Cold: 0.40, Murk: 0.25, Arcane: 0);
+        for (int minuteOffset = 1; minuteOffset <= 25; minuteOffset++)
+        {
+            WorldTime t = new(Day: 1, DayFraction: (510.0 + minuteOffset) / 1440.0);
+            for (int tick = 0; tick < 20; tick++)
+            {
+                sim.Update(site, _ => roster, ledger, t, storm, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+            }
+        }
+
+        Check.That(sim.OutdoorsCount < outdoorsBeforeRain && sim.IndoorsCount > 0,
+            $"heavy rain onset must walk residents to doorways and transition them IndoorsOffStage (outdoors {outdoorsBeforeRain} -> {sim.OutdoorsCount}, indoors={sim.IndoorsCount})");
+        Check.Equal(0, sim.StuckRecoveries, $"rain shelter walks must complete with zero stuck recoveries (failedQueries={nav.FailedQueries}, last={nav.LastFailure})");
+        Check.That(sim.LiveReadout().Contains($"active={roster.SettlementKey}", StringComparison.Ordinal), "craft.people.live readout reports active town");
+
+        // 4. Leaving active range releases sim and clears Engine navigation, writing 0 ledger bytes.
+        Vector3 farAway = arrival + new Vector3(5_000f, 0f, 5_000f);
+        sim.Update(site, _ => roster, ledger, new WorldTime(1, 0.5), EnvironmentChannels.Clear, farAway, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: true);
+        Check.That(sim.ActiveSite is null && sim.TotalCount == 0 && !nav.Published,
+            "leaving active town range must release live residents and clear Engine navigation");
+        Check.Equal(0, ledger.Count, "active-town live walking and release must write zero bytes to PeopleLedger");
+    });
+});
+
+Check.Section("TownPeopleSim handles Port Lee scale and TownDevelopment block swaps cleanly (#11640)", () =>
+{
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite portSite = TownSite.For(port, towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    Vector3 origin = new((float)portSite.Frame.X, 0f, (float)portSite.Frame.Z);
+    Vector3 arrival = new((float)portSite.Arrival.X, (float)PadHeight, (float)portSite.Arrival.Z);
+    PeopleLedger ledger = new();
+
+    // Also build a block-swapped Port Lee site (#11407) to verify clean re-activation on TownSite replacement.
+    (int Column, int Row, string SwapTo)? swap = null;
+    foreach ((int col, int row, PlanCell cell) in portSite.Plan.All())
+    {
+        if (towns.SwapGroups.TryGetValue(cell.Variant, out string[]? alts) && alts is { Length: > 0 })
+        {
+            string? alt = alts.FirstOrDefault(v => !string.Equals(v, cell.Variant, StringComparison.Ordinal));
+            if (alt is not null)
+            {
+                swap = (col, row, alt);
+                break;
+            }
+        }
+    }
+
+    Check.That(swap is not null, "expected at least one swappable block in Port Lee");
+    TownSite swappedSite = TownSite.For(port, towns, Flat, swaps: [new TownSwap(swap!.Value.Column, swap.Value.Row, swap.Value.SwapTo, 10)])!;
+    TownRoster swappedRoster = TownPopulation.Resolve(TestWorldSeed, swappedSite, towns, "valley:Port Lee", culture, people);
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, portSite, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat);
+
+        // Arrive at midday clear (10:00), then step across evening transition (18:00 -> 19:00) so workers walk to inns/homes.
+        WorldTime midday = new(Day: 2, DayFraction: 10.0 / 24.0);
+        sim.Update(portSite, _ => portRoster, ledger, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Check.That(sim.OutdoorsCount > 0 && nav.LastWalkableCells > 500,
+            $"Port Lee midday should have active outdoor residents and rich Engine nav mesh (outdoors={sim.OutdoorsCount}, walkable={nav.LastWalkableCells})");
+
+        WorldTime duskStart = new(Day: 2, DayFraction: 17.75 / 24.0);
+        sim.Update(portSite, _ => portRoster, ledger, duskStart, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        for (int minuteOffset = 1; minuteOffset <= 60; minuteOffset++)
+        {
+            WorldTime t = new(Day: 2, DayFraction: (1065.0 + minuteOffset) / 1440.0);
+            for (int tick = 0; tick < 16; tick++)
+                sim.Update(portSite, _ => portRoster, ledger, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+        }
+
+        Check.That(sim.RoutesDispatched > 0 && sim.RoutesCompleted > 0,
+            $"Port Lee dusk must dispatch and complete Engine routes ({sim.RoutesCompleted}/{sim.RoutesDispatched})");
+        Check.Equal(0, sim.StuckRecoveries,
+            $"Port Lee dusk walks must finish with zero stuck recoveries (failedQueries={nav.FailedQueries}, last={nav.LastFailure})");
+
+        // Block swap replaces TownSite and bumps collision revision: sim cleanly re-activates with updated roster and zero ledger writes.
+        UploadTownCollision(engine, session, swappedSite, towns, content, origin);
+        sim.Update(swappedSite, _ => swappedRoster, ledger, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 2, deltaSeconds: 0.1, enforceRange: false);
+        Check.That(ReferenceEquals(sim.ActiveSite, swappedSite) && sim.TotalCount == swappedRoster.People.Count,
+            "TownDevelopment block swap must cleanly re-activate TownPeopleSim for the new TownSite");
+        Check.Equal(0, ledger.Count, "Port Lee live sim and block swap must write zero bytes to PeopleLedger");
+    });
 });
 
 return Check.Finish("People");

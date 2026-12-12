@@ -2,12 +2,13 @@ using Rusty.Engine.Debugging;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>Live inspection of Wandering Years' deterministic human residents, sparse ledger and analytical schedules (#11637, #11638, #11639).</summary>
+/// <summary>Live inspection of Wandering Years' deterministic human residents, sparse ledger, analytical schedules and active-town life (#11637-#11640).</summary>
 public sealed class PeopleDebugModule(
     Func<string, string> census,
     Func<string, string, string> inspect,
     Func<string> ledger,
-    Func<string, string, string, string> schedule) : IDebugCommandModule
+    Func<string, string, string, string> schedule,
+    Func<string, string> live) : IDebugCommandModule
 {
     [DebugCommand("craft.people.census", Description = "Deterministic human resident census for a settlement (#11637): households, roles, shadings, traditions and workposts; \"near\" or empty for the nearest/standing town.")]
     public string Census(string town = "near") => census(town);
@@ -20,4 +21,7 @@ public sealed class PeopleDebugModule(
 
     [DebugCommand("craft.people.schedule", Description = "Pure analytical schedule readout for a settlement (#11639): optional town (default \"near\"), hour (0-24, default current clock) and rain channel (0-1, default current weather).")]
     public string Schedule(string town = "near", string hour = "", string rain = "") => schedule(town, hour, rain);
+
+    [DebugCommand("craft.people.live", Description = "Active-town live simulation readout (#11640): walking/anchored/indoors counts, Engine navigation stats, and any stuck recoveries; optional filter: outdoors (default), walking, anchored, indoors, all, nav.")]
+    public string Live(string filter = "") => live(filter);
 }

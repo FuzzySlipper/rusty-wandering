@@ -143,11 +143,13 @@ public sealed partial class CraftSurviveProduct
             ((site.Frame.X - x) * (site.Frame.X - x)) + ((site.Frame.Z - z) * (site.Frame.Z - z)) < SanctuaryMetres * SanctuaryMetres);
         // Herds neither make their home nor graze there (#10567).
         wildlife.Sanctuary = creatures.Sanctuary;
+        CreateTownPeople();
     }
 
     /// <summary>Withdraws this world's towns; the caller publishes the empty snapshot and then disposes.</summary>
     private void ReleaseTowns()
     {
+        ReleaseTownPeople();
         town.Back();
         townPresence?.Release();
         if (townPresence is not null) town.Stand(townPresence, frame);
@@ -157,6 +159,7 @@ public sealed partial class CraftSurviveProduct
 
     private void DisposeTowns()
     {
+        DisposeTownPeople();
         townPresence?.Dispose();
         townPresence = null;
         townSites = [];

@@ -22,6 +22,7 @@ public sealed partial class CraftSurviveProduct
     private readonly TownCulture townCulture;
     private readonly PeopleCatalog peopleCatalog;
     private PeopleLedgerStore peopleLedger = null!;
+    private TownPeopleSim? townPeople;
 
     private static TownCulture ReadTownCulture(ProductContent content) =>
         TownCulture.Read(content.ReadText(CultureCatalogPath));
@@ -53,6 +54,52 @@ public sealed partial class CraftSurviveProduct
         peopleLedger.ReconcileTown(roster);
         return roster;
     }
+
+    /// <summary>Creates the active-town Engine-backed people simulation bound to the walking spatial session (#11640).</summary>
+    private void CreateTownPeople()
+    {
+        TownPeopleNavigation nav = new(
+            engine,
+            terrain.Session,
+            world => frame.ToLocal(world),
+            local => frame.ToWorld(local),
+            TownGroundAt,
+            (wx, wz) =>
+            {
+                Modules.Water.WaterSample sample = terrain.Water.Sample(wx, wz);
+                return sample.Wet ? (sample.Top, sample.Depth, sample.Ice) : null;
+            });
+        townPeople = new TownPeopleSim(townContent, peopleCatalog, nav, TownGroundAt);
+    }
+
+    /// <summary>Steps active-town human walking and schedule transitions on the walking update (#11640).</summary>
+    private void UpdateTownPeople(double deltaSeconds)
+    {
+        if (townPeople is null) return;
+        TownSite? active = player.InSeparateSpace ? null : townPresence?.Site;
+        object collisionRevision = (terrain.EditRevision, terrain.StaticCollisionRevision, frame.Origin, terrain.WaterRevision);
+        townPeople.Update(
+            active,
+            ResolvePeople,
+            peopleLedger.Ledger,
+            conditions.Time,
+            weather.Here.Channels,
+            player.WorldFeetPosition,
+            collisionRevision,
+            deltaSeconds);
+    }
+
+    private void ReleaseTownPeople() => townPeople?.Release();
+
+    private void DisposeTownPeople()
+    {
+        townPeople?.Release();
+        townPeople = null;
+    }
+
+    /// <summary>Live readout for <c>craft.people.live</c> (#11640): active-town walkers, anchored/indoors counts, and nav stats.</summary>
+    private string PeopleLiveReadout(string filter) =>
+        !worldBuilt || townPeople is null ? "no world" : townPeople.LiveReadout(filter);
 
     /// <summary>Live readout for <c>craft.people.ledger</c>: sparse entry counts and any diverged people.</summary>
     private string PeopleLedgerReadout()
