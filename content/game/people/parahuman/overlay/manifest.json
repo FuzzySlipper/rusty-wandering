@@ -1,0 +1,433 @@
+{
+  "schema": "parahuman-overlay/1",
+  "exportedAt": "2026-12-12T14:58:39Z",
+  "boneMap": "",
+  "packsDir": "",
+  "facesIndex": "faces/index.json",
+  "garmentsIndex": "garments/index.json",
+  "wardrobeIndex": "wardrobe/index.json",
+  "totalBytes": 9005416,
+  "fileCount": 70,
+  "files": [
+    {
+      "path": "archetypes/wy-townsman.json",
+      "bytes": 6644,
+      "sha256": "2da25f6c605186f73cefb7b7984edd374a3925de1f440a34339844841b13d37a",
+      "kind": "asset"
+    },
+    {
+      "path": "archetypes/wy-townswoman.json",
+      "bytes": 5399,
+      "sha256": "376bfe375c48b7936104918f0ff6044024471fdc67a37c1d35ac7c01c325063a",
+      "kind": "asset"
+    },
+    {
+      "path": "faces/brows/wy-botanist.png",
+      "bytes": 11008,
+      "sha256": "ae4818bfc75721a3342146b253b533eed66e452b0e9bd11f04456eb4b386a542",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-drover.png",
+      "bytes": 10458,
+      "sha256": "363b1c8a64fe85008ab8a20c63ddc005e876a3fe15a2a06270a1dba8f98757d5",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-factor.png",
+      "bytes": 11408,
+      "sha256": "ba8f029a9e7a55569ebcf95315e7ac041528b51b0193ae208007eac8850cace9",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-provisioner.png",
+      "bytes": 11086,
+      "sha256": "3b93cff9d6c8207aac6067586bec3d060a300719c0bf71f879a5375b41806874",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-wharfhand.png",
+      "bytes": 11101,
+      "sha256": "aac7a268566810721cea02ee3db80399a15d8739ff250ff73f5e88794097bc00",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-botanist.png",
+      "bytes": 259608,
+      "sha256": "6e9f0813458cb8efeeebaa3dc0a03ea4e069d3015dd0a9f911cf096eaae2a815",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-drover.png",
+      "bytes": 286711,
+      "sha256": "29c7023170bd95d19db871d5a4df7564b240d732613bced5ed20ba18d0c8aa1c",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-factor.png",
+      "bytes": 309530,
+      "sha256": "e12c60a5f078ad6b5bef24bd4b2251441d7305b898c8871014cc156168c2c758",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-provisioner.png",
+      "bytes": 284001,
+      "sha256": "d1ae0531f2389985370e38ec18de48b0bcec0f6f26b34e98b818f9d4c2ed89b7",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-wharfhand.png",
+      "bytes": 278676,
+      "sha256": "6d2784c7928f25fab0477466d328e93f9c038b11d71249ddabc9bd7f323e6a6a",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-botanist.png",
+      "bytes": 225820,
+      "sha256": "7dacd6bd90fe624a0578aa80c9a3bf40eca1657b202bded5b4299e8c62e19be7",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-drover.png",
+      "bytes": 257244,
+      "sha256": "2cad7c56fea86198586194977c77ba51834e4a64ab2ec6bc4f6607af0e0ab879",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-factor.png",
+      "bytes": 282288,
+      "sha256": "19e61c3fa78b3448c6eaef6bd85a544cb0c529f9744a6286f34e21e85894c6e6",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-provisioner.png",
+      "bytes": 251531,
+      "sha256": "e77a728a18b63cd19c1b846bd99a95303e85bec75fb104ad8a6a312aa3bd0f73",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-wharfhand.png",
+      "bytes": 250543,
+      "sha256": "a6d0870fe5de8392f6eb5947223db839915fd55455d3d9134e451841d82d7ad0",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/index.json",
+      "bytes": 9370,
+      "sha256": "0877bf1f92ef301906d231264d6fc1ebbfe1ccc3e3c2b444b82645a87be0624e",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-botanist.png",
+      "bytes": 250988,
+      "sha256": "c14e847d5ce2c19a18a8cb15b48d7b1447896be49d4c9ce4bd0b7ffc7608ea36",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-drover.png",
+      "bytes": 276781,
+      "sha256": "49b798f7e270d67ac7799554bb8e7b1a3434aac42df12304bab1fa26591d386d",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-factor.png",
+      "bytes": 306200,
+      "sha256": "1f2d32e878e9f452a698927c1a5cbc113d5ab3743ad212c04b47ad46f39fcd0c",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-provisioner.png",
+      "bytes": 281411,
+      "sha256": "f638ee669144334bac75c3cb0deacd2c36a5087ef40a197e9c3d9a8fba3e6a4b",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-wharfhand.png",
+      "bytes": 269670,
+      "sha256": "855d74edfec1ee92c4e8cec281d1edd1c543608410f58d2ac4a83d7f9ad3c7aa",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-botanist.png",
+      "bytes": 221508,
+      "sha256": "c6a0c08e00070f3d8a89f5b3fb3dc42fd7ea1ffaa19a275ddf89b628786a3164",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-drover.png",
+      "bytes": 253217,
+      "sha256": "c38a188716b2038c69a71152070bd4eecb75536896ebd81527e75f485deec872",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-factor.png",
+      "bytes": 279130,
+      "sha256": "e0fa89e58c0550b8165766a2c8a5dea5dd50c185500e3e5c9258b24d47e78245",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-provisioner.png",
+      "bytes": 248239,
+      "sha256": "8b19272d61dd9913d554dbb9c3925c4a424d2d4fe4170cde4d8e318ce5cd8746",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-wharfhand.png",
+      "bytes": 247486,
+      "sha256": "cc4364c4d0fe173e6bdcfaf21269ec7556a2f6ada8cd19ff86f071d5560d7dd3",
+      "kind": "face-layer"
+    },
+    {
+      "path": "garments/apron/wy-apron-tintable.png",
+      "bytes": 23201,
+      "sha256": "d16d7d397753ae651fd74e5c245d524812a2924cd696462a0869fd9815ba4a3d",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/coat/wy-frock-coat-tintable.png",
+      "bytes": 67095,
+      "sha256": "4e544c44d9036cde0a281618b7710214106f163b74e84646d30c5620784994db",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/coat/wy-olive-frock-coat.png",
+      "bytes": 87954,
+      "sha256": "8042b588e8b54eebf850775d1d11b870f1be9b376502c9873bd28f83c8087299",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/coat/wy-pelisse-coat-tintable.png",
+      "bytes": 65834,
+      "sha256": "2ddeb7ed8d51214b5840a48eb8d5d3392620e939bec05092b12e4c7195a425df",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/coat/wy-slate-pelisse-coat.png",
+      "bytes": 87262,
+      "sha256": "580beac5f9c50f4313936c607f4f334c565b46235957c786df8dc5cfdadfe7a1",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/index.json",
+      "bytes": 12558,
+      "sha256": "b21996d01245190051e858d1558249ef6874810f18a61e4457a5a16e105f2c29",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/shirt/wy-bodice-blouse-tintable.png",
+      "bytes": 44008,
+      "sha256": "0244aafbec84cba1a037e7df18afcd40f18058022a9b7fadbcd3223024c316b7",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/shirt/wy-folded-shirt-tintable.png",
+      "bytes": 48967,
+      "sha256": "0d7e7a4151f64f580612984571b4b42ccead3d3b2deb1b23ae097e6968a0bc3c",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/shirt/wy-oatmeal-folded-shirt.png",
+      "bytes": 70190,
+      "sha256": "5d70e82c0cefd539909b064c537f84843bdeb782dce042246280eee6f65561be",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/shirt/wy-oatmeal-slit-workshirt.png",
+      "bytes": 70303,
+      "sha256": "5bc6ba58a931efbbe04622f7225044e62efb79a649cd74cf88fa788b2d6594ea",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/shirt/wy-sage-bodice-blouse.png",
+      "bytes": 61080,
+      "sha256": "20d18ea34475c70fed0de86ce90110297e41951cf777999c7194da9270cfe7c2",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/shirt/wy-slit-workshirt-tintable.png",
+      "bytes": 46301,
+      "sha256": "a05423bc97afb0b8b31a970a33f2e54e329326457f1530bd80bb756c5f8b9d5f",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/skirt/wy-long-skirt-tintable.png",
+      "bytes": 33862,
+      "sha256": "baa663a1d4773e0aefe5253f1083af8c3d4169315467e274ad1027077bdf1929",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/skirt/wy-russet-wool-long-skirt.png",
+      "bytes": 45491,
+      "sha256": "e884249d89018c9cac9ab34c9368a3cf71f090bf15ab7db31f36a981a60dc192",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/trousers/wy-charcoal-duck-trousers.png",
+      "bytes": 76973,
+      "sha256": "4ccae12e10c280314c68d7023d390bbc97136e54d08fbd3bbc74a8eda0e5b12b",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/trousers/wy-corduroy-trousers-tintable.png",
+      "bytes": 58324,
+      "sha256": "42ef427d2dae35013b8326fd8664dbf37548fa970ecf17793ff960c6065937b9",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/trousers/wy-espresso-corduroy-trousers.png",
+      "bytes": 80774,
+      "sha256": "ac14bda064801ee85b3d25e7f7f6f93ba5dfa3322fee6a13324e63ac6d8cc4e1",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/trousers/wy-ochre-canvas-trousers.png",
+      "bytes": 75551,
+      "sha256": "935fb09b5551ccdb689335d25cb649e771fe7d24d42ca5f5a6a8cf4af7afb1bd",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/trousers/wy-trousers-tintable.png",
+      "bytes": 55640,
+      "sha256": "7b0170b0ab2ac6afd62e0b2655d0a5dad56b43b355c9e27e7cb96271e4f5f0ba",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/waistcoat/wy-plaid-waistcoat.png",
+      "bytes": 34949,
+      "sha256": "8b0d2e08a2f731e3397059d7aa071546971226f84af820ef3cdd19d2bddfb5d6",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/waistcoat/wy-waistcoat-tintable.png",
+      "bytes": 34039,
+      "sha256": "c36d14b07bda40df158c6be9d0f7ab5d0da8c07ee9683c3c152c7b8f9ee01e87",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "wardrobe/belt/wy-leather-belt.glb",
+      "bytes": 106208,
+      "sha256": "2dee636f0b1f595779d33c998849cadc05cfc15069c04f345027d56dacaacb4e",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/belt/wy-leather-belt.json",
+      "bytes": 833,
+      "sha256": "4061ef30a40b69c1de7c519427015d061057d0759d2d755c0ee2bfdf0275dc3b",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/belt/wy-narrow-belt.glb",
+      "bytes": 105892,
+      "sha256": "b1309514a7a4bd0f1f5ca6e2ef6f1411f87829592af41e1b1cf09b8ad416e5cf",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/belt/wy-narrow-belt.json",
+      "bytes": 831,
+      "sha256": "624176e4c5c88b15b461bcf0891ace916dfc290f129c8381c1ab7104d8c69d23",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/boots/wy-riding-boots.glb",
+      "bytes": 111904,
+      "sha256": "0a64144ad91a7308cad3cf66a9d1941a0d4f2c3f2cb45dca5e4f92107c540f46",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/boots/wy-riding-boots.json",
+      "bytes": 1085,
+      "sha256": "323c6a344a765f505aef8490637461b43983f4525147b616325ec790b5540891",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/boots/wy-walking-shoes.glb",
+      "bytes": 111528,
+      "sha256": "2992ad23de39e405ea8f8049e51dc91b03bfa21f20ec521c0ba46ba15e8ecbff",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/boots/wy-walking-shoes.json",
+      "bytes": 1162,
+      "sha256": "a0953c9e5a3c041bd5ed734a0195f168cb03b9e876055412b3ae05b28510585a",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/boots/wy-work-boots.glb",
+      "bytes": 117604,
+      "sha256": "4605f319e33e38ca009d741e8370ed829c20fe048574a4d575ac95879444274c",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/boots/wy-work-boots.json",
+      "bytes": 1069,
+      "sha256": "7012b126aff790c2432f6d4d9aedb9fc779063620db6bb5ca1ef5c38f8953fee",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/flat-cap.glb",
+      "bytes": 277692,
+      "sha256": "0ff09827d7185a24aa3d5bb076c598b20f2afb7e629bde828770d4db81c01c20",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/flat-cap.json",
+      "bytes": 1252,
+      "sha256": "554e05e8ff9ec81d316fa4a8000e73e04bb04b7211095960be256eb9fc538f44",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/round-crown-hat.glb",
+      "bytes": 95876,
+      "sha256": "4c54f2da16eab3a30c3e7dd05ffb5e6c989d545e5e49fb4d64c060f52fb4effa",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/round-crown-hat.json",
+      "bytes": 1293,
+      "sha256": "a2077480ed37e30cdedb21b777ca14a1f3b7e0a8dcd5e32c6626f28dfbfda203",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/slouch-felt.glb",
+      "bytes": 1170820,
+      "sha256": "a5195457b6462d8acdb56ca7988c25fbda817bcd7b18bb8de7bbc586e8805d3e",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/slouch-felt.json",
+      "bytes": 1453,
+      "sha256": "373bfc0df4534dc4398bd000a5adce9f9c14fe59f60e2fc0d524596e056efc18",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/sun-bonnet.glb",
+      "bytes": 128768,
+      "sha256": "4832c8991fd96671728ff30d1798a400fd1f0923d638e93e69efa6fa5cef617d",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/sun-bonnet.json",
+      "bytes": 1314,
+      "sha256": "c7ad1d06058870bda7221a256212ad1096067abc7423a3c9728de701a69e59a1",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/index.json",
+      "bytes": 5689,
+      "sha256": "db16fb8c9ac0c8e63e12fb8e850bd173c1e4f16c36eb19b3002cdcdbf77aebe9",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/satchel/surveyor-satchel.glb",
+      "bytes": 184612,
+      "sha256": "3b78d4b62a230e432342ab97c36b48f604fb6b7934ffc4cb3157145bc31c0a10",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/satchel/surveyor-satchel.json",
+      "bytes": 1119,
+      "sha256": "429bb28cf14183b94ebb6a11447c09373cb34b031d3a4954f05d98f0b8a9b1cb",
+      "kind": "wardrobe"
+    }
+  ]
+}

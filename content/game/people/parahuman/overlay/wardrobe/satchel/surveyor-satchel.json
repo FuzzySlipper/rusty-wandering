@@ -1,0 +1,65 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "surveyor-satchel",
+  "slot": "satchel",
+  "label": "1840s Weathered Leather Surveyor Satchel",
+  "tags": [
+    "1840s",
+    "frontier",
+    "satchel",
+    "bag",
+    "leather",
+    "wandering-years"
+  ],
+  "file": "satchel/surveyor-satchel.glb",
+  "mirror": false,
+  "source": "blip3d-image",
+  "prompt": "1840s weathered espresso leather hip satchel pouch matching <Picture 1>, folded flap, two antique brass buckles, top brass D-rings",
+  "rawTris": 189585,
+  "tris": 2200,
+  "verts": 1040,
+  "uvIslands": 305,
+  "glbBytes": 184612,
+  "boundsMin": [
+    -0.5007,
+    -0.2236,
+    -0.4595
+  ],
+  "boundsMax": [
+    0.5015,
+    0.1972,
+    0.4581
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      90.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "offsetM": [
+      0.015,
+      -0.105,
+      -0.01
+    ]
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "hips",
+    "boxMinM": [
+      0.11,
+      -0.18,
+      -0.11
+    ],
+    "boxMaxM": [
+      0.27,
+      0.04,
+      0.11
+    ]
+  },
+  "updatedAt": "2026-12-12T14:54:43Z"
+}

@@ -23,6 +23,7 @@ public sealed partial class CraftSurviveProduct
     private readonly PeopleCatalog peopleCatalog;
     private PeopleLedgerStore peopleLedger = null!;
     private TownPeopleSim? townPeople;
+    private PeoplePresence? peoplePresence;
 
     private static TownCulture ReadTownCulture(ProductContent content) =>
         TownCulture.Read(content.ReadText(CultureCatalogPath));
@@ -70,9 +71,10 @@ public sealed partial class CraftSurviveProduct
                 return sample.Wet ? (sample.Top, sample.Depth, sample.Ice) : null;
             });
         townPeople = new TownPeopleSim(townContent, peopleCatalog, nav, TownGroundAt);
+        peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world));
     }
 
-    /// <summary>Steps active-town human walking and schedule transitions on the walking update (#11640).</summary>
+    /// <summary>Steps active-town human walking and schedule transitions on the walking update (#11640, #11641).</summary>
     private void UpdateTownPeople(double deltaSeconds)
     {
         if (townPeople is null) return;
@@ -87,19 +89,33 @@ public sealed partial class CraftSurviveProduct
             player.WorldFeetPosition,
             collisionRevision,
             deltaSeconds);
+        peoplePresence?.Sync(townPeople.ActiveSite?.Key, townPeople.VisiblePeople(), player.WorldFeetPosition);
     }
 
-    private void ReleaseTownPeople() => townPeople?.Release();
+    private AppearanceFact[] PeopleFacts() =>
+        player.InSeparateSpace || peoplePresence is null ? [] : peoplePresence.Facts(visible: true);
+
+    private void ReleaseTownPeople()
+    {
+        townPeople?.Release();
+        peoplePresence?.ReleaseTown();
+    }
 
     private void DisposeTownPeople()
     {
         townPeople?.Release();
         townPeople = null;
+        peoplePresence?.Dispose();
+        peoplePresence = null;
     }
 
     /// <summary>Live readout for <c>craft.people.live</c> (#11640): active-town walkers, anchored/indoors counts, and nav stats.</summary>
     private string PeopleLiveReadout(string filter) =>
         !worldBuilt || townPeople is null ? "no world" : townPeople.LiveReadout(filter);
+
+    /// <summary>Live readout for <c>craft.people.presence</c> (#11641): runtime parahuman bundle, overlay, and animating crowd counts.</summary>
+    private string PeoplePresenceReadout() =>
+        !worldBuilt || peoplePresence is null ? "no world" : peoplePresence.Readout();
 
     /// <summary>Live readout for <c>craft.people.ledger</c>: sparse entry counts and any diverged people.</summary>
     private string PeopleLedgerReadout()

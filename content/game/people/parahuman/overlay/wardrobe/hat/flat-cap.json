@@ -1,0 +1,73 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "flat-cap",
+  "slot": "hat",
+  "label": "1840s Wool Tweed Flat Cap",
+  "tags": [
+    "1840s",
+    "frontier",
+    "hat",
+    "cap",
+    "wool",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/flat-cap.glb",
+  "mirror": false,
+  "source": "blip3d-image",
+  "prompt": "1840s wool tweed flat cap matching <Picture 1>, paneled crown, short curved visor, hollow underside",
+  "rawTris": 198425,
+  "tris": 4548,
+  "verts": 1527,
+  "uvIslands": 1443,
+  "glbBytes": 277692,
+  "boundsMin": [
+    -0.4427,
+    -0.5317,
+    -0.2912
+  ],
+  "boundsMax": [
+    0.4212,
+    0.501,
+    0.3589
+  ],
+  "fit": {
+    "rotDeg": [
+      -4.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.08,
+      1.08,
+      1.08
+    ],
+    "offsetM": [
+      0.0,
+      0.012,
+      0.008
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.078,
+    "tuckCrownScale": 0.62
+  },
+  "updatedAt": "2026-12-12T14:54:43Z",
+  "tintable": true,
+  "defaultTint": "#464a4f"
+}

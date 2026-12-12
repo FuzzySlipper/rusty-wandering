@@ -1,0 +1,52 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "wy-work-boots",
+  "slot": "boots",
+  "label": "Wandering Years Weathered Laced Work Boots (1840s)",
+  "tags": [
+    "wandering-years",
+    "1840s",
+    "boots",
+    "leather",
+    "weathered",
+    "pixel-256"
+  ],
+  "file": "boots/wy-work-boots.glb",
+  "mirror": true,
+  "source": "overlay-retex:boots/ranger-laced-amiga",
+  "prompt": "a single medieval brown leather cuffed riding boot with folded knee cuff, stitched seams, low stacked heel, stylized fantasy RPG game asset",
+  "rawTris": 194975,
+  "tris": 2400,
+  "verts": 1188,
+  "uvIslands": 82,
+  "glbBytes": 117604,
+  "boundsMin": [
+    -0.1716,
+    -0.3602,
+    -0.5015
+  ],
+  "boundsMax": [
+    0.1717,
+    0.3654,
+    0.5003
+  ],
+  "fit": {
+    "sourceSide": "R",
+    "rotDeg": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "targetHeightM": 0.375,
+    "targetWidthM": 0.178,
+    "targetLengthM": 0.316,
+    "offsetM": [
+      0.0,
+      0.0005,
+      0.008
+    ],
+    "cuffFlare": 0.28,
+    "tuckMaxRadM": 0.042
+  },
+  "updatedAt": "2026-12-12T14:15:17Z"
+}

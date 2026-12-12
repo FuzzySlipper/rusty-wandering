@@ -193,6 +193,13 @@ internal static class ProductIds
     /// <summary>The keeper's bust in the town dialogue (#10027), placed in the portrait frame's window.</summary>
     internal const ulong TownPortraitId = 0x9_3000UL;
 
+    /// <summary>Active-town runtime parahuman residents (#11641): one object per visible resident.</summary>
+    internal const ulong PeopleAppearanceBase = 0x9_4000UL;
+    internal const int PeopleAppearanceLimit = 0x400;
+
+    /// <summary>Reserved 3D parahuman portrait object (#11641), placed in the portrait frame's window.</summary>
+    internal const ulong PeoplePortraitId = 0x9_4800UL;
+
     internal const ulong TownServiceBase = 0x9_1000UL;
     internal const ulong TownBlockerBase = 0x9_2000UL;
     internal const ulong TownLightBase = 0x500UL;

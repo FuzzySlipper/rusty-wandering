@@ -1,0 +1,72 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "slouch-felt",
+  "slot": "hat",
+  "label": "1840s Weathered Wool Felt Slouch Hat",
+  "tags": [
+    "1840s",
+    "frontier",
+    "hat",
+    "felt",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/slouch-felt.glb",
+  "mirror": false,
+  "source": "blip3d-text",
+  "prompt": "a single 1840s North American frontier weathered dark olive-brown wool felt wide-brim slouch hat with a pinched creased crown, slightly drooping curved brim, and a plain dark leather hatband, matte hand-painted naturalistic game asset, isolated on transparent background, no head, no mannequin",
+  "rawTris": 195811,
+  "tris": 2600,
+  "verts": 1294,
+  "uvIslands": 107,
+  "glbBytes": 1170820,
+  "boundsMin": [
+    -0.4441,
+    -0.4992,
+    -0.2434
+  ],
+  "boundsMax": [
+    0.4432,
+    0.4997,
+    0.2407
+  ],
+  "fit": {
+    "rotDeg": [
+      -3.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.04,
+      1.04,
+      1.04
+    ],
+    "offsetM": [
+      0.0,
+      0.014,
+      -0.004
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.78
+  },
+  "updatedAt": "2026-12-12T12:59:58Z",
+  "tintable": true,
+  "defaultTint": "#4b4336"
+}

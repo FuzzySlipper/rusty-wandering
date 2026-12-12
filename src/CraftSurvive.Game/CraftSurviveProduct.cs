@@ -365,6 +365,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         creatureStyle.Clear();
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
         townPresence?.AfterAppearanceSnapshot();
+        peoplePresence?.AfterAppearanceSnapshot(drawn: false);
         creatureStyle.Dispose();
         placeStudy.Dispose();
         foreach (IProductModule module in gameplay.Reverse())
@@ -394,7 +395,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
-        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout, PeopleScheduleReadout, PeopleLiveReadout)));
+        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(productDebug));
@@ -808,6 +809,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             AddOverworldFacts(snapshotFacts);
             Gather("horizon", () => horizon.Facts);
             Gather("town", TownFacts);
+            Gather("people", PeopleFacts);
             Gather("style", StyleFacts);
             facts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(snapshotFacts);
         }
@@ -832,6 +834,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         terrain.AfterAppearanceSnapshot();
         chemistry.AfterAppearanceSnapshot();
         townPresence?.AfterAppearanceSnapshot();
+        peoplePresence?.AfterAppearanceSnapshot(drawn: watched && (town.Open || !mapOpen || mapView is null));
         town.AfterAppearanceSnapshot();
         creatureStyle.AfterAppearanceSnapshot();
         if (mapOpen) mapView?.AfterAppearanceSnapshot();

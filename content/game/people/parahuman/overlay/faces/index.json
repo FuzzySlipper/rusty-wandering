@@ -1,0 +1,380 @@
+{
+  "schema": "parahuman-faces-index/1",
+  "layers": [
+    {
+      "id": "wy-botanist",
+      "slot": "brows",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "brows/wy-botanist.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#543828",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-drover",
+      "slot": "brows",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "brows/wy-drover.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#845942",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "brows",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "brows/wy-factor.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#693b2c",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "brows",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "brows/wy-provisioner.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#714b39",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "brows",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "brows/wy-wharfhand.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#482d1f",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-botanist",
+      "slot": "complexion",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "complexion/wy-botanist.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-drover",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "complexion/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "complexion/wy-factor.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "complexion/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "complexion",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "complexion/wy-wharfhand.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-botanist",
+      "slot": "eyes",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "eyes/wy-botanist.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-drover",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "eyes/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "eyes/wy-factor.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "eyes/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "eyes",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "eyes/wy-wharfhand.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-botanist",
+      "slot": "lips",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "lips/wy-botanist.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#763f31",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-drover",
+      "slot": "lips",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "lips/wy-drover.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#482219",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "lips",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "lips/wy-factor.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#7a3e2c",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "lips",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "lips/wy-provisioner.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#7a4c3e",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "lips",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "lips/wy-wharfhand.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#8b4937",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-botanist",
+      "slot": "nose",
+      "label": "Wandering Years Botanist Face (1840s)",
+      "file": "nose/wy-botanist.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "female",
+        "naturalistic",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-drover",
+      "slot": "nose",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "nose/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-factor",
+      "slot": "nose",
+      "label": "Wandering Years Frontier Factor Face (1840s)",
+      "file": "nose/wy-factor.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "sideburns",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "nose",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "nose/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-wharfhand",
+      "slot": "nose",
+      "label": "Wandering Years Wharfhand Face (1840s)",
+      "file": "nose/wy-wharfhand.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "male",
+        "weathered",
+        "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    }
+  ]
+}

@@ -905,4 +905,114 @@ Check.Section("TownPeopleSim handles Port Lee scale and TownDevelopment block sw
     });
 });
 
+Check.Section("PersonRecipeBuilder emits deterministic ~1 KB parahuman/1 JSON recipes without role branching (#11641)", () =>
+{
+    TownSite site = TownSite.For(Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true), towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+
+    PersonRecord? male = roster.People.FirstOrDefault(p => p.Gender == PersonGender.Male);
+    PersonRecord? female = roster.People.FirstOrDefault(p => p.Gender == PersonGender.Female);
+    Check.That(male is not null && female is not null, "expected both male and female residents in Cedar Run");
+
+    byte[] clothedA = PersonRecipeBuilder.BuildUtf8(male!, includeGarments: true);
+    byte[] clothedB = PersonRecipeBuilder.BuildUtf8(male!, includeGarments: true);
+    byte[] minimal = PersonRecipeBuilder.BuildUtf8(female!, includeGarments: false);
+
+    Check.That(clothedA.SequenceEqual(clothedB), "recipe builder must be byte-for-byte deterministic");
+    Check.That(clothedA.Length is > 400 and < 2048, $"parahuman/1 recipe should be ~1 KB (got {clothedA.Length} bytes)");
+
+    string clothedText = Encoding.UTF8.GetString(clothedA);
+    string minimalText = Encoding.UTF8.GetString(minimal);
+    Check.That(clothedText.Contains("\"schema\":\"parahuman/1\"", StringComparison.Ordinal)
+        && clothedText.Contains("\"amiga-pixel\"", StringComparison.Ordinal)
+        && clothedText.Contains("\"nearest\":true", StringComparison.Ordinal)
+        && clothedText.Contains("\"irisPx\":9", StringComparison.Ordinal),
+        "clothed recipe must carry parahuman/1 schema and amiga-pixel nearest/irisPx=9 defaults");
+    Check.That(!minimalText.Contains("\"garmentTextures\"", StringComparison.Ordinal),
+        "minimal/unclothed baseline recipe omits garmentTextures cleanly");
+});
+
+Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, animates visible Low crowds, and builds Medium 3D portraits (#11641)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat);
+        WorldTime midday = new(Day: 1, DayFraction: 10.0 / 24.0);
+        sim.Update(site, _ => roster, null, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+
+        IReadOnlyList<ActiveTownPersonSnapshot> visible = sim.VisiblePeople();
+        Check.That(visible.Count > 0, "expected outdoors residents at 10:00 in Cedar Run");
+
+        // Cap test sample to 4 visible residents (male + female mix) so EngineTestHost stays fast in CI while testing real crowd flow.
+        List<ActiveTownPersonSnapshot> sample = [.. visible.Take(4)];
+        Vector3 nearPlayer = sample[0].WorldPos + new Vector3(2f, 0f, 2f);
+
+        using PeoplePresence presence = new(engine, w => w - origin, deferredBodies: false, includeGarments: true);
+        presence.Sync(site.Key, sample, nearPlayer);
+
+        Check.That(presence.ResourcesReady, $"PeoplePresence should open base bundle & clip pack cleanly (err={presence.InitError})");
+        Check.That(presence.OverlayLoaded, "PeoplePresence should layer Wandering Years 1840s overlay via ExtendBundle");
+        Check.Equal(sample.Count, presence.ReadyBodyCount, "all sampled CharacterLod.Low bodies must build cleanly");
+        Check.Equal(0, presence.FailedBodyCount, "no resident body build should fail");
+
+        AppearanceFact[] facts = presence.Facts(visible: true);
+        Check.Equal(sample.Count, facts.Length, "Facts emits one AppearanceFact per ready visible resident");
+        Check.That(facts.All(f => f.ObjectId >= ProductIds.PeopleAppearanceBase
+            && f.ObjectId < ProductIds.PeopleAppearanceBase + (ulong)ProductIds.PeopleAppearanceLimit),
+            "people appearance IDs must stay inside ProductIds.PeopleAppearanceBase range");
+
+        // Publish snapshot and drive direct clip playback while visible/watched.
+        engine.Graphics.PublishSnapshot(facts);
+        presence.AfterAppearanceSnapshot(drawn: true);
+        Check.Equal(sample.Count, presence.AnimatingCount, "all nearby visible residents should play direct lowercase clips");
+
+        // Visibility gating (#10569/#10014): when not drawn (e.g. map open / unwatched), animation pauses immediately.
+        presence.AfterAppearanceSnapshot(drawn: false);
+        Check.Equal(0, presence.AnimatingCount, "animation must pause when scene is not drawn");
+
+        // Distance gating: moving player > 75 m away pauses distant crowd animation even while drawn.
+        presence.Sync(site.Key, sample, nearPlayer + new Vector3(150f, 0f, 0f));
+        presence.AfterAppearanceSnapshot(drawn: true);
+        Check.Equal(0, presence.AnimatingCount, "animation must pause beyond AnimateDistanceMetres");
+
+        // Reserved 3D Portrait Seam (#11641): Medium body carries 8 facial morph targets and accepts SetPortrait + SetGaze.
+        CharacterBody? portraitBody = presence.CreatePortraitBody(sample[0].Person, withGarments: true);
+        Check.That(portraitBody is { Ready: true } && portraitBody.Value.Height > 1.0f,
+            "Medium 3D portrait body must build ready with realistic human height");
+        string[] morphTargets = [.. engine.Animation.ReadMorphTargets(portraitBody!.Value.Mesh).ToArray().Select(t => t.Name)];
+        Check.That(morphTargets.Length == 8
+            && morphTargets.Contains("blink_L")
+            && morphTargets.Contains("mouth_open")
+            && morphTargets.Contains("brow_furrow"),
+            $"Medium portrait body must expose 8 facial morph targets (got [{string.Join(", ", morphTargets)}])");
+
+        Appearance portraitAppearance = engine.Animation.CreateAnimatedMeshAppearance(new(portraitBody.Value.Mesh));
+        engine.Graphics.PublishSnapshot([new AppearanceFact(ProductIds.PeoplePortraitId, false, 0,
+            new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), portraitAppearance, true, RenderLayer.Scene)]);
+        AnimationInstance portraitInstance = engine.Animation.CreateInstance(new(portraitAppearance, ProductIds.PeoplePortraitId));
+        presence.ApplyPortrait(portraitInstance, CharacterMood.Happy, speechLevel: 0.65f, autoBlink: true, gazeYawDegrees: 12f, gazePitchDegrees: -4f);
+        engine.Characters.ClearPortrait(portraitInstance);
+
+        // Clean teardown: publish empty snapshot before disposing instances/appearances/meshes.
+        presence.ReleaseTown();
+        engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+        presence.AfterAppearanceSnapshot(drawn: false);
+        portraitInstance.Dispose();
+        portraitAppearance.Dispose();
+        portraitBody.Value.Mesh.Dispose();
+        Check.Equal(0, presence.ActiveBodyCount, "ReleaseTown must cleanly retire all active resident bodies");
+    });
+});
+
 return Check.Finish("People");

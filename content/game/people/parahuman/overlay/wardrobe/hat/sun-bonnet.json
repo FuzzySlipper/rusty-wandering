@@ -1,0 +1,74 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "sun-bonnet",
+  "slot": "hat",
+  "label": "1840s Frontier Cloth Sunbonnet",
+  "tags": [
+    "1840s",
+    "frontier",
+    "hat",
+    "bonnet",
+    "cloth",
+    "female",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/sun-bonnet.glb",
+  "mirror": false,
+  "source": "blip3d-image",
+  "prompt": "1840s frontier cloth sunbonnet matching <Picture 1>, hollow structured curved shade brim, gathered crown, short ruffled neck curtain",
+  "rawTris": 192966,
+  "tris": 2600,
+  "verts": 1298,
+  "uvIslands": 289,
+  "glbBytes": 128768,
+  "boundsMin": [
+    -0.4457,
+    -0.4992,
+    -0.4862
+  ],
+  "boundsMax": [
+    0.4434,
+    0.5031,
+    0.4893
+  ],
+  "fit": {
+    "rotDeg": [
+      -6.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.14,
+      1.14,
+      1.14
+    ],
+    "offsetM": [
+      0.0,
+      -0.014,
+      -0.008
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.075,
+    "tuckCrownScale": 0.64
+  },
+  "updatedAt": "2026-12-12T14:54:43Z",
+  "tintable": true,
+  "defaultTint": "#c8bfa8"
+}
