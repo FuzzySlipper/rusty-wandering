@@ -172,19 +172,29 @@
       {
         "style": "apron",
         "texture": "wy-apron-tintable",
-        "weight": 0.55
+        "weight": 0.4
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.04,
+        "texture": "wy-pelisse-coat-tintable",
+        "weight": 0.35
       },
       {
         "style": "none",
-        "weight": 0.45
+        "weight": 0.25
       }
     ]
   },
   "wardrobePools": {
     "hat": [
       {
+        "id": "sun-bonnet",
+        "weight": 0.42
+      },
+      {
         "id": null,
-        "weight": 0.55
+        "weight": 0.58
       }
     ],
     "hair": [
@@ -230,6 +240,20 @@
       "complexion": "wy-botanist",
       "irises": "amiga-crisp",
       "browColor": "#4b3222",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-provisioner",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-provisioner",
+      "brows": "wy-provisioner",
+      "lips": "wy-provisioner",
+      "nose": "wy-provisioner",
+      "complexion": "wy-provisioner",
+      "irises": "amiga-crisp",
+      "browColor": "#3c312a",
       "nearest": true,
       "irisPx": 9
     }

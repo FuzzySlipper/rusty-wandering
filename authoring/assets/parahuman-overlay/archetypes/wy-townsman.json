@@ -166,24 +166,35 @@
         "style": "coat",
         "hemLength": -0.06,
         "texture": "wy-frock-coat-tintable",
-        "weight": 0.45
+        "weight": 0.4
       },
       {
         "style": "waistcoat",
         "hemLength": 0.0,
         "texture": "wy-waistcoat-tintable",
-        "weight": 0.4
+        "weight": 0.28
+      },
+      {
+        "style": "waistcoat",
+        "hemLength": 0.0,
+        "texture": "wy-plaid-waistcoat",
+        "weight": 0.18
       },
       {
         "style": "none",
-        "weight": 0.15
+        "weight": 0.14
       }
     ],
     "bottom": [
       {
         "style": "trousers",
         "texture": "wy-trousers-tintable",
-        "weight": 1.0
+        "weight": 0.55
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-corduroy-trousers-tintable",
+        "weight": 0.45
       }
     ]
   },
@@ -191,11 +202,19 @@
     "hat": [
       {
         "id": "slouch-felt",
-        "weight": 0.42
+        "weight": 0.3
+      },
+      {
+        "id": "flat-cap",
+        "weight": 0.28
+      },
+      {
+        "id": "round-crown-hat",
+        "weight": 0.22
       },
       {
         "id": null,
-        "weight": 0.23
+        "weight": 0.2
       }
     ],
     "hair": [
@@ -249,6 +268,16 @@
         "id": "wy-leather-belt",
         "weight": 1.0
       }
+    ],
+    "satchel": [
+      {
+        "id": "surveyor-satchel",
+        "weight": 0.3
+      },
+      {
+        "id": null,
+        "weight": 0.7
+      }
     ]
   },
   "faceSets": [
@@ -277,6 +306,20 @@
       "complexion": "wy-wharfhand",
       "irises": "amiga-crisp",
       "browColor": "#2b2018",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-drover",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-drover",
+      "brows": "wy-drover",
+      "lips": "wy-drover",
+      "nose": "wy-drover",
+      "complexion": "wy-drover",
+      "irises": "amiga-crisp",
+      "browColor": "#4c3524",
       "nearest": true,
       "irisPx": 9
     }

@@ -77,6 +77,54 @@
       }
     },
     {
+      "id": "wy-corduroy-trousers-tintable",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Heavy Ribbed Corduroy Trousers (Tintable, 1840s)",
+      "file": "trousers/wy-corduroy-trousers-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#43382e",
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.969
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "corduroy",
+        "tintable",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-espresso-corduroy-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Espresso Ribbed Corduroy Trousers (1840s)",
+      "file": "trousers/wy-espresso-corduroy-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.969
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "corduroy",
+        "brown",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-ochre-canvas-trousers",
       "garment": "trousers",
       "slot": "bottom",
@@ -202,6 +250,82 @@
         "vMax": 0.964
       },
       "sleeve": "long"
+    },
+    {
+      "id": "wy-pelisse-coat-tintable",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Wool Pelisse Walking Coat (Tintable, 1840s)",
+      "file": "coat/wy-pelisse-coat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#2f4752",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.039,
+        "vMax": 0.959
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "pelisse",
+        "female",
+        "tintable",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-slate-pelisse-coat",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Slate-Teal Wool Pelisse Coat (1840s)",
+      "file": "coat/wy-slate-pelisse-coat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.039,
+        "vMax": 0.959
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "pelisse",
+        "slate-teal",
+        "female",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-plaid-waistcoat",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Rust & Olive Woven Plaid Waistcoat (1840s)",
+      "file": "waistcoat/wy-plaid-waistcoat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.542,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "waistcoat",
+        "plaid",
+        "wool",
+        "bespoke",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-waistcoat-tintable",

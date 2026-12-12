@@ -18,6 +18,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-drover",
+      "slot": "brows",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "brows/wy-drover.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#845942",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-factor",
       "slot": "brows",
       "label": "Wandering Years Frontier Factor Face (1840s)",
@@ -31,6 +44,19 @@
         "weathered",
         "sideburns",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "brows",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "brows/wy-provisioner.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#714b39",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },
@@ -67,6 +93,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-drover",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "complexion/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-factor",
       "slot": "complexion",
       "label": "Wandering Years Frontier Factor Face (1840s)",
@@ -80,6 +119,19 @@
         "weathered",
         "sideburns",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "complexion/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },
@@ -116,6 +168,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-drover",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "eyes/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-factor",
       "slot": "eyes",
       "label": "Wandering Years Frontier Factor Face (1840s)",
@@ -129,6 +194,19 @@
         "weathered",
         "sideburns",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "eyes/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },
@@ -165,6 +243,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-drover",
+      "slot": "lips",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "lips/wy-drover.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#482219",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-factor",
       "slot": "lips",
       "label": "Wandering Years Frontier Factor Face (1840s)",
@@ -178,6 +269,19 @@
         "weathered",
         "sideburns",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "lips",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "lips/wy-provisioner.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#7a4c3e",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },
@@ -214,6 +318,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-drover",
+      "slot": "nose",
+      "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
+      "file": "nose/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-factor",
       "slot": "nose",
       "label": "Wandering Years Frontier Factor Face (1840s)",
@@ -227,6 +344,19 @@
         "weathered",
         "sideburns",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-provisioner",
+      "slot": "nose",
+      "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
+      "file": "nose/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },

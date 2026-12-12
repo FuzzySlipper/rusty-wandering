@@ -1,0 +1,73 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "round-crown-hat",
+  "slot": "hat",
+  "label": "1840s Townsman Round-Crown Felt Hat",
+  "tags": [
+    "1840s",
+    "frontier",
+    "hat",
+    "felt",
+    "stovepipe",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/round-crown-hat.glb",
+  "mirror": false,
+  "source": "blip3d-image",
+  "prompt": "1840s low-crowned wool felt townsman round hat matching <Picture 1>, modest rolled brim and dark ribbon hatband",
+  "rawTris": 187451,
+  "tris": 2600,
+  "verts": 1300,
+  "uvIslands": 77,
+  "glbBytes": 95876,
+  "boundsMin": [
+    -0.4075,
+    -0.5009,
+    -0.2537
+  ],
+  "boundsMax": [
+    0.4075,
+    0.5002,
+    0.2551
+  ],
+  "fit": {
+    "rotDeg": [
+      -3.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.08,
+      1.08,
+      1.08
+    ],
+    "offsetM": [
+      0.0,
+      0.016,
+      -0.002
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.72
+  },
+  "updatedAt": "2026-12-12T14:54:43Z",
+  "tintable": true,
+  "defaultTint": "#3a3936"
+}

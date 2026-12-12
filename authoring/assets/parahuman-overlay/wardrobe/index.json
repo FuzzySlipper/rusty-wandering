@@ -108,6 +108,54 @@
       "updatedAt": "2026-12-12T14:15:17Z"
     },
     {
+      "id": "flat-cap",
+      "slot": "hat",
+      "label": "1840s Wool Tweed Flat Cap",
+      "tags": [
+        "1840s",
+        "frontier",
+        "hat",
+        "cap",
+        "wool",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "hat/flat-cap.glb",
+      "meta": "hat/flat-cap.json",
+      "mirror": false,
+      "tris": 4548,
+      "uvIslands": 1443,
+      "glbBytes": 277692,
+      "source": "blip3d-image",
+      "updatedAt": "2026-12-12T14:54:43Z",
+      "tintable": true,
+      "defaultTint": "#464a4f"
+    },
+    {
+      "id": "round-crown-hat",
+      "slot": "hat",
+      "label": "1840s Townsman Round-Crown Felt Hat",
+      "tags": [
+        "1840s",
+        "frontier",
+        "hat",
+        "felt",
+        "stovepipe",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "hat/round-crown-hat.glb",
+      "meta": "hat/round-crown-hat.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 77,
+      "glbBytes": 95876,
+      "source": "blip3d-image",
+      "updatedAt": "2026-12-12T14:54:43Z",
+      "tintable": true,
+      "defaultTint": "#3a3936"
+    },
+    {
       "id": "slouch-felt",
       "slot": "hat",
       "label": "1840s Weathered Wool Felt Slouch Hat",
@@ -129,6 +177,52 @@
       "glbBytes": 1170820,
       "source": "blip3d-text",
       "updatedAt": "2026-12-12T12:59:58Z"
+    },
+    {
+      "id": "sun-bonnet",
+      "slot": "hat",
+      "label": "1840s Frontier Cloth Sunbonnet",
+      "tags": [
+        "1840s",
+        "frontier",
+        "hat",
+        "bonnet",
+        "cloth",
+        "female",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "hat/sun-bonnet.glb",
+      "meta": "hat/sun-bonnet.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 289,
+      "glbBytes": 128768,
+      "source": "blip3d-image",
+      "updatedAt": "2026-12-12T14:54:43Z",
+      "tintable": true,
+      "defaultTint": "#c8bfa8"
+    },
+    {
+      "id": "surveyor-satchel",
+      "slot": "satchel",
+      "label": "1840s Weathered Leather Surveyor Satchel",
+      "tags": [
+        "1840s",
+        "frontier",
+        "satchel",
+        "bag",
+        "leather",
+        "wandering-years"
+      ],
+      "file": "satchel/surveyor-satchel.glb",
+      "meta": "satchel/surveyor-satchel.json",
+      "mirror": false,
+      "tris": 2200,
+      "uvIslands": 305,
+      "glbBytes": 184612,
+      "source": "blip3d-image",
+      "updatedAt": "2026-12-12T14:54:43Z"
     }
   ]
 }

@@ -1,0 +1,70 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "male",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-work-boots",
+    "belt": "wy-leather-belt",
+    "hair": "tousled-medium-tintable"
+  },
+  "garmentTextures": {
+    "top": "wy-folded-shirt-tintable",
+    "bottom": "wy-espresso-corduroy-trousers",
+    "cloak": "wy-plaid-waistcoat"
+  },
+  "garmentTints": {
+    "top": "#d4ccb8"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-drover",
+    "brows": "wy-drover",
+    "lips": "wy-drover",
+    "nose": "wy-drover",
+    "complexion": "wy-drover",
+    "irises": "amiga-crisp",
+    "browColor": "#4c3524",
+    "eyeColor": "#534632",
+    "nearest": true,
+    "irisPx": 9
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 1,
+    "body.age": 0.34,
+    "body.muscle": 0.54,
+    "body.fat": 0.18,
+    "body.proportions": 0.8,
+    "body.shoulderWidth": 1.04,
+    "body.waistWidth": 0.9,
+    "frame.height": 1.79,
+    "outfit.top": "shirt",
+    "outfit.neckline": "folded",
+    "outfit.neckDepth": 0.012,
+    "outfit.neckWidth": 0.004,
+    "outfit.hemLength": -0.05,
+    "outfit.sleeveLength": 0.92,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "waistcoat",
+    "outfit.armor": "none",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.topColor": "#d4ccb8",
+    "outfit.bottomColor": "#3e352d",
+    "outfit.cloakColor": "#6b3e30",
+    "outfit.shoeColor": "#32241b",
+    "outfit.accentColor": "#3a291e",
+    "outfit.fit": 0.56,
+    "outfit.fullness": 0.4,
+    "style.skinTone": "#c5906e",
+    "style.eyeColor": "#534632",
+    "style.hairStyle": "crop",
+    "style.hairColor": "#5a3f2b",
+    "style.facialHair": "none"
+  }
+}

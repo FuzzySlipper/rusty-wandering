@@ -1,0 +1,72 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "female",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-walking-shoes",
+    "belt": "wy-narrow-belt",
+    "hair": "low-ponytail-tintable"
+  },
+  "garmentTextures": {
+    "top": "wy-bodice-blouse-tintable",
+    "bottom": "wy-long-skirt-tintable",
+    "cloak": "wy-slate-pelisse-coat"
+  },
+  "garmentTints": {
+    "top": "#cfc6b2",
+    "bottom": "#874b1e"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-provisioner",
+    "brows": "wy-provisioner",
+    "lips": "wy-provisioner",
+    "nose": "wy-provisioner",
+    "complexion": "wy-provisioner",
+    "irises": "amiga-crisp",
+    "browColor": "#3c312a",
+    "eyeColor": "#463428",
+    "nearest": true,
+    "irisPx": 9
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 0,
+    "body.age": 0.58,
+    "body.muscle": 0.34,
+    "body.fat": 0.44,
+    "body.proportions": 0.8,
+    "body.hourglass": 0.4,
+    "body.chestShape": 0.48,
+    "body.hipWidth": 1.02,
+    "frame.height": 1.65,
+    "outfit.top": "shirt",
+    "outfit.neckline": "crew",
+    "outfit.neckDepth": -0.012,
+    "outfit.neckWidth": -0.008,
+    "outfit.hemLength": -0.14,
+    "outfit.sleeveLength": 1.08,
+    "outfit.bottom": "long-skirt",
+    "outfit.cloak": "coat",
+    "outfit.armor": "none",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.topColor": "#cfc6b2",
+    "outfit.bottomColor": "#874b1e",
+    "outfit.cloakColor": "#2f4752",
+    "outfit.shoeColor": "#332419",
+    "outfit.accentColor": "#36271d",
+    "outfit.fit": 0.6,
+    "outfit.fullness": 0.56,
+    "style.skinTone": "#cfa286",
+    "style.eyeColor": "#463428",
+    "style.hairStyle": "bun",
+    "style.hairColor": "#463c35",
+    "style.facialHair": "none"
+  }
+}
