@@ -20,7 +20,7 @@
   "tris": 2200,
   "verts": 1102,
   "uvIslands": 108,
-  "glbBytes": 1388012,
+  "glbBytes": 111528,
   "boundsMin": [
     -0.5016,
     -0.1927,
@@ -33,7 +33,7 @@
   ],
   "fit": {
     "footwearMode": "low-shoe",
-    "sourceSide": "L",
+    "sourceSide": "R",
     "rotDeg": [
       0.0,
       -90.0,
@@ -50,5 +50,5 @@
     "cuffFlare": 0.06,
     "tuckMaxRadM": 0.044
   },
-  "updatedAt": "2026-12-12T12:08:12Z"
+  "updatedAt": "2026-12-12T14:15:17Z"
 }
