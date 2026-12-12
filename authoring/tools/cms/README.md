@@ -44,8 +44,10 @@ catalog, provenance and reviews; this folder holds the project's own pages, as S
   checked Studio data collections for `content/game/wildlife/kinds.json` (`wildlife`, read by `WildlifeKinds.Parse`) and
   `content/game/birds/birds.json` (`birds`, read by `BirdCatalog.Parse` and `PartyCatalog.Parse`). DataCheck's `wildlife`
   and `wildlife-herds` modes (`/api/wildlife/preview`, `/api/wildlife/herds`) run the product's `WildlifeSeeding.Seed`
-  over the golden seed's continent rasters, town sanctuaries and walked drainage so the map shows species/group ranges,
-  neutral vs hostile overlap, canyons, rivers, towns, hostile homes and zoomed-in seeded herds with roam circles.
+  over the golden seed's continent rasters, town sanctuaries and shaped wet river banks (`drainage-shape.bin`, written by
+  the golden-seed export or `golden-seed drainage-shape`, falling back to `drainage.json` with its dry intervals) so the
+  map shows species/group ranges, neutral vs hostile overlap, canyons, rivers, towns, hostile homes and zoomed-in seeded
+  herds with roam circles.
 - `inspect_asset.py` answers the inspector (`/api/inspect?path=`): the game data that names a file (wildlife kind,
   species, flora species, kit piece, block) and the provenance entries that name it.
 - `cache.py` caches parsed files by mtime and size.

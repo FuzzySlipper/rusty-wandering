@@ -40,7 +40,7 @@ MANIFEST = "asset-studio.json"
 CULTURE_EXPORT = ("places.json", "drainage.json", "manifest.json")
 # What the wildlife preview reads from the golden-seed export.
 WILDLIFE_EXPORT = ("manifest.json", "continent/biome.u8", "continent/water.u8")
-WILDLIFE_OPTIONAL_EXPORT = ("places.json", "drainage.json")
+WILDLIFE_OPTIONAL_EXPORT = ("places.json", "drainage.json", "drainage-shape.bin")
 
 
 class Checker:

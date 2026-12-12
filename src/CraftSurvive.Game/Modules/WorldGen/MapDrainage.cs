@@ -19,10 +19,10 @@ internal sealed class MapDrainage
     internal const double Spacing = 250;
     private const int ErosionSteps = 8;
     /// <summary>Spatial index cell for finding the reaches near a tile.</summary>
-    private const double IndexCell = 2048;
+    private const double IndexCell = RiverShaping.IndexCell;
     /// <summary>How far a shaped reach may stray from its node path: meander, wander and quiet banks.</summary>
-    private const double ShapeMargin = 256;
-    private const ulong ReachSalt = 0x2545F4914F6CDD1DUL;
+    private const double ShapeMargin = RiverShaping.ShapeMargin;
+    private const ulong ReachSalt = RiverShaping.ReachSalt;
     /// <summary>A region tile begins to take up the network's filled floor at this much fill, and takes it fully at the second (m).</summary>
     private const double AggradationStart = 0.5, AggradationFull = 3;
 
@@ -556,8 +556,21 @@ internal sealed class MapDrainage
         return new RiverChannelPoint(points[at].X, points[at].Z, points[at].Surface, points[at].HalfWidth, dx / length, dz / length, reach);
     }
 
+    internal ulong ShapeSeed => seed;
+
+    /// <summary>One reach's unshaped lattice points, with exact per-node surface, half-width and wetness.</summary>
+    internal RiverPoint[] LatticePoints(int reach) => MapRivers.LatticePoints(Grid, paths[reach], elevation, discharge, dry);
+
     /// <summary>One reach's centreline, shaped as region sampling draws it, in world metres.</summary>
-    internal RiverPoint[] Shaped(int reach) => MapRivers.Shape(Grid, paths[reach], elevation, discharge, seed, reach, dry);
+    internal RiverPoint[] Shaped(int reach) => RiverShaping.Shape(Grid.Spacing, LatticePoints(reach), seed, reach);
+
+    /// <summary>Writes every reach's exact lattice inputs to <c>drainage-shape.bin</c> so tools shape reaches identically to gameplay.</summary>
+    internal void WriteShape(string path)
+    {
+        (int Id, RiverPoint[] Lattice)[] reaches = new (int, RiverPoint[])[paths.Count];
+        for (int r = 0; r < paths.Count; r++) reaches[r] = (r, LatticePoints(r));
+        DrainageShape.Write(path, Grid.Spacing, seed, reaches);
+    }
 
     private static long Cell(double v) => (long)Math.Floor(v / IndexCell);
     private static long Key(long x, long z) => unchecked((x << 32) ^ (z & 0xFFFF_FFFFL));

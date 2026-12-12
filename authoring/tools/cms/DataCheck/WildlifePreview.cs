@@ -39,7 +39,8 @@ internal static class WildlifePreview
         internal required byte[] Biome { get; init; }
         internal required byte[] Water { get; init; }
         internal required (double X, double Z)[] Towns { get; init; }
-        internal required Dictionary<(int X, int Z), List<RiverBank>> Rivers { get; init; }
+        internal DrainageShape? Drainage { get; init; }
+        internal Dictionary<int, RiverBank[]> RiverBankCache { get; } = [];
 
         internal MapBiome BiomeAt(double x, double z)
         {
@@ -61,16 +62,21 @@ internal static class WildlifePreview
             return false;
         }
 
-        internal IReadOnlyList<RiverBank> RiversIn(double minX, double minZ, double maxX, double maxZ, double regionMetres)
+        /// <summary>
+        /// Gameplay-equivalent shaped, wet river banks in ascending reach order (#10616), matching <see cref="WildlifeModule"/>.
+        /// </summary>
+        internal IReadOnlyList<RiverBank> RiversIn(double minX, double minZ, double maxX, double maxZ)
         {
-            int rx = (int)Math.Floor(minX / regionMetres);
-            int rz = (int)Math.Floor(minZ / regionMetres);
-            if (!Rivers.TryGetValue((rx, rz), out List<RiverBank>? banks)) return [];
-            return banks;
+            if (Drainage is null) return [];
+            return WildlifeRivers.RiversIn(Drainage.ReachesWithin(minX, minZ, maxX, maxZ), Drainage.Shaped, RiverBankCache, minX, minZ, maxX, maxZ);
         }
     }
 
-    private static GoldenWorldData LoadGolden(string golden, double regionMetres, bool needRivers, (double MinX, double MinZ, double MaxX, double MaxZ)? riverBounds = null)
+    /// <summary>Matches <c>TerrainGeneratorContract.GeographyNoiseSeed ^ RiverShaping.ReachSalt</c> for drainage.json fallback.</summary>
+    private static ulong FallbackShapeSeed(ulong worldSeed) =>
+        (worldSeed ^ unchecked(17UL * 0x9e3779b97f4a7c15UL)) ^ RiverShaping.ReachSalt;
+
+    private static GoldenWorldData LoadGolden(string golden, bool needRivers)
     {
         using JsonDocument manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(golden, "manifest.json")));
         JsonElement world = manifest.RootElement.GetProperty("world");
@@ -79,6 +85,7 @@ internal static class WildlifePreview
         double size = world.GetProperty("size").GetDouble();
         double radius = world.GetProperty("radius").GetDouble();
         int generatorVersion = world.TryGetProperty("generatorVersion", out JsonElement gv) && gv.ValueKind == JsonValueKind.Number ? gv.GetInt32() : 0;
+        double drainageSpacing = world.TryGetProperty("drainageSpacing", out JsonElement ds) && ds.ValueKind == JsonValueKind.Number ? ds.GetDouble() : 250.0;
         int pixels = continent.GetProperty("pixels").GetInt32();
         double metresPerPixel = continent.GetProperty("metresPerPixel").GetDouble();
         string[] biomes = world.TryGetProperty("biomes", out JsonElement bEl)
@@ -107,38 +114,18 @@ internal static class WildlifePreview
             }
         }
 
-        Dictionary<(int X, int Z), List<RiverBank>> rivers = [];
-        string drainagePath = Path.Combine(golden, "drainage.json");
-        if (needRivers && File.Exists(drainagePath))
+        DrainageShape? drainage = null;
+        if (needRivers)
         {
-            using JsonDocument drainage = JsonDocument.Parse(File.ReadAllText(drainagePath));
-            if (drainage.RootElement.TryGetProperty("reaches", out JsonElement reachesEl))
+            string shapePath = Path.Combine(golden, "drainage-shape.bin");
+            string drainagePath = Path.Combine(golden, "drainage.json");
+            if (File.Exists(shapePath))
             {
-                foreach (JsonElement reach in reachesEl.EnumerateArray())
-                {
-                    if (!reach.TryGetProperty("points", out JsonElement ptsEl)) continue;
-                    double halfWidth = reach.TryGetProperty("width", out JsonElement wEl) && wEl.ValueKind == JsonValueKind.Number
-                        ? wEl.GetDouble() / 2.0
-                        : 2.0;
-                    double[] pts = [.. ptsEl.EnumerateArray().Select(p => p.GetDouble())];
-                    for (int i = 0; i + 3 < pts.Length; i += 2)
-                    {
-                        double x0 = pts[i], z0 = pts[i + 1], x1 = pts[i + 2], z1 = pts[i + 3];
-                        if (riverBounds is var (bMinX, bMinZ, bMaxX, bMaxZ)
-                            && (x0 < bMinX || x0 > bMaxX || z0 < bMinZ || z0 > bMaxZ))
-                        {
-                            continue;
-                        }
-
-                        double len = Math.Max(double.Epsilon, double.Hypot(x1 - x0, z1 - z0));
-                        double acrossX = -(z1 - z0) / len;
-                        double acrossZ = (x1 - x0) / len;
-                        int rx = (int)Math.Floor(x0 / regionMetres);
-                        int rz = (int)Math.Floor(z0 / regionMetres);
-                        if (!rivers.TryGetValue((rx, rz), out List<RiverBank>? bucket)) rivers[(rx, rz)] = bucket = [];
-                        bucket.Add(new RiverBank(x0, z0, halfWidth, acrossX, acrossZ));
-                    }
-                }
+                drainage = DrainageShape.Read(shapePath);
+            }
+            else if (File.Exists(drainagePath))
+            {
+                drainage = LoadDrainageFromJson(drainagePath, drainageSpacing, FallbackShapeSeed(seed));
             }
         }
 
@@ -155,8 +142,56 @@ internal static class WildlifePreview
             Biome = biome,
             Water = water,
             Towns = [.. towns],
-            Rivers = rivers,
+            Drainage = drainage,
         };
+    }
+
+    /// <summary>
+    /// Fallback when an export or scratch fixture has <c>drainage.json</c> without <c>drainage-shape.bin</c>: parses lattice
+    /// nodes and dry intervals (<c>dry: [from, to, ...]</c>) so reaches still go through <see cref="RiverShaping.Shape"/> and
+    /// <see cref="WildlifeRivers.Banks"/> with dry stretches excluded.
+    /// </summary>
+    private static DrainageShape LoadDrainageFromJson(string drainagePath, double spacing, ulong shapeSeed)
+    {
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(drainagePath));
+        List<(int Id, RiverPoint[] Lattice)> reaches = [];
+        if (doc.RootElement.TryGetProperty("reaches", out JsonElement reachesEl))
+        {
+            int fallbackId = 0;
+            foreach (JsonElement reach in reachesEl.EnumerateArray())
+            {
+                int id = reach.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt32() : fallbackId;
+                fallbackId++;
+                if (!reach.TryGetProperty("points", out JsonElement ptsEl)) continue;
+                double halfWidth = reach.TryGetProperty("width", out JsonElement wEl) && wEl.ValueKind == JsonValueKind.Number
+                    ? wEl.GetDouble() / 2.0
+                    : 2.0;
+                double[] pts = [.. ptsEl.EnumerateArray().Select(p => p.GetDouble())];
+                int nodeCount = pts.Length / 2;
+                if (nodeCount < 2) continue;
+                bool[] dry = new bool[nodeCount];
+                if (reach.TryGetProperty("dry", out JsonElement dryEl) && dryEl.ValueKind == JsonValueKind.Array)
+                {
+                    int[] spans = [.. dryEl.EnumerateArray().Select(e => e.GetInt32())];
+                    for (int s = 0; s + 1 < spans.Length; s += 2)
+                    {
+                        int from = Math.Clamp(spans[s], 0, nodeCount);
+                        int to = Math.Clamp(spans[s + 1], 0, nodeCount);
+                        for (int k = from; k < to; k++) dry[k] = true;
+                    }
+                }
+
+                RiverPoint[] nodes = new RiverPoint[nodeCount];
+                for (int k = 0; k < nodeCount; k++)
+                {
+                    nodes[k] = new RiverPoint(pts[k * 2], pts[(k * 2) + 1], GenerationConstants.WaterLevel, halfWidth, 0, dry[k] ? 0 : 1);
+                }
+
+                reaches.Add((id, nodes));
+            }
+        }
+
+        return DrainageShape.FromLattice(spacing, shapeSeed, reaches);
     }
 
     /// <summary>Computes approximate distance to sea (in metres) for every pixel via 4-connected BFS.</summary>
@@ -215,7 +250,7 @@ internal static class WildlifePreview
     internal static string Run(WildlifeCatalog wildlife, BirdCatalog birds, PartyCatalog parties, string golden)
     {
         double regionMetres = wildlife.Placement.RegionMetres;
-        GoldenWorldData world = LoadGolden(golden, regionMetres, needRivers: true);
+        GoldenWorldData world = LoadGolden(golden, needRivers: true);
         int pixels = world.Pixels;
         double pixelKm2 = (world.MetresPerPixel / 1000.0) * (world.MetresPerPixel / 1000.0);
 
@@ -297,7 +332,7 @@ internal static class WildlifePreview
 
         Func<double, double, MapBiome> biomeAt = world.BiomeAt;
         Func<double, double, bool> excluded = world.Excluded;
-        Func<double, double, double, double, IReadOnlyList<RiverBank>> riversIn = (x0, z0, x1, z1) => world.RiversIn(x0, z0, x1, z1, regionMetres);
+        Func<double, double, double, double, IReadOnlyList<RiverBank>>? riversIn = world.Drainage is null ? null : world.RiversIn;
 
         int totalNeutralHerds = 0, totalNeutralAnimals = 0, totalHostileHerds = 0, totalHostileAnimals = 0;
 
@@ -532,7 +567,7 @@ internal static class WildlifePreview
                 ["regionMetres"] = wildlife.Placement.RegionMetres,
                 ["biomeSamplesPerSide"] = wildlife.Placement.BiomeSamplesPerSide,
                 ["sanctuaryMetres"] = SanctuaryMetres,
-                ["riverRegions"] = world.Rivers.Count,
+                ["riverRegions"] = world.Drainage?.ReachCount ?? 0,
             },
             ["summary"] = new JsonObject
             {
@@ -561,7 +596,7 @@ internal static class WildlifePreview
         double regionMetres = wildlife.Placement.RegionMetres;
         if (maxX < minX) (minX, maxX) = (maxX, minX);
         if (maxZ < minZ) (minZ, maxZ) = (maxZ, minZ);
-        GoldenWorldData world = LoadGolden(golden, regionMetres, needRivers: true, (minX - regionMetres, minZ - regionMetres, maxX + regionMetres, maxZ + regionMetres));
+        GoldenWorldData world = LoadGolden(golden, needRivers: true);
 
         int rMinX = Math.Max((int)Math.Floor(-world.Radius / regionMetres), (int)Math.Floor(minX / regionMetres));
         int rMaxX = Math.Min((int)Math.Floor((world.Radius - 1) / regionMetres), (int)Math.Floor(maxX / regionMetres));
@@ -588,7 +623,7 @@ internal static class WildlifePreview
         Dictionary<string, WildlifeKind> kindById = wildlife.Kinds.ToDictionary(k => k.Id);
         Func<double, double, MapBiome> biomeAt = world.BiomeAt;
         Func<double, double, bool> excluded = world.Excluded;
-        Func<double, double, double, double, IReadOnlyList<RiverBank>> riversIn = (x0, z0, x1, z1) => world.RiversIn(x0, z0, x1, z1, regionMetres);
+        Func<double, double, double, double, IReadOnlyList<RiverBank>>? riversIn = world.Drainage is null ? null : world.RiversIn;
 
         JsonArray herds = [];
         int regions = 0;

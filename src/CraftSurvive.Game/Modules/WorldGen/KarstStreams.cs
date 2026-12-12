@@ -27,7 +27,7 @@ internal static class KarstStreams
     /// A shaped river's wetness (<see cref="RiverPoint.Wet"/>) at which its water gives out, and at which it runs full. Between
     /// them the stream dwindles into its bed, over the hundred metres or so the shaping spreads a sink across.
     /// </summary>
-    internal const double WetStart = 0.5, WetFull = 0.9;
+    internal const double WetStart = RiverShaping.WetStart, WetFull = RiverShaping.WetFull;
 
     /// <summary>The share of a channel's depth its water fills at a wetness: none below the start, all from the full.</summary>
     internal static double WaterShare(double wet) =>

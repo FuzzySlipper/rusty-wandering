@@ -1,12 +1,5 @@
 namespace CraftSurvive.Game.Modules.WorldGen;
 
-/// <summary>
-/// One vertex of a river centreline; the water surface never rises downstream. Wet is how much of its water runs on the surface
-/// there (#11330): 1 for a river, 0 along a stretch whose stream has sunk into limestone (<see cref="KarstStreams"/>), and
-/// between the two where it dwindles toward a sink or gathers below a rising.
-/// </summary>
-internal readonly record struct RiverPoint(double X, double Z, double Surface, double HalfWidth, double Depth, double Wet = 1);
-
 /// <summary>The river nearest a point, resolved for local terrain; Reach is its id in the drainage's water network (#9878), or -1.</summary>
 /// <summary>
 /// The nearest river to a point: how far its centre line is, its surface, half width, depth and bank there,
@@ -42,25 +35,7 @@ internal sealed class MapRivers
     private const double MinimumBank = 5;
     private const double BankPerHalfWidth = 2;
     private const double QuietBanks = 2.5;
-    private const int SmoothingPasses = 3;
-    private const double ResampleSpacing = 6;
-    private const double MeanderPerHalfWidth = 2.2;
-    private const double MeanderSpacingFraction = 0.33;
-    private const double MeanderWavelengthPerHalfWidth = 18;
-    private const double MinimumMeanderWavelength = 60;
-    private const double MeanderFlatSlope = 0.004;
-    private const double MeanderSteepSlope = 0.04;
-    /// <summary>Even a steep mountain stream keeps part of its meander, so no reach is ruler-straight.</summary>
-    private const double SteepMeander = 0.4;
-    /// <summary>A slower lateral wander across the valley floor, on top of the channel-scale meander.</summary>
-    private const double WanderWavelength = 300;
-    private const double WanderSpacingFraction = 0.45;
-    /// <summary>Distance over which both meanders fade to zero at a reach's ends, keeping junctions joined.</summary>
-    private const double JoinTaper = 90;
-    private const double SteepWander = 0.6;
-    private const double NoiseSwing = 2.2;
     private const double BucketSize = 32;
-    private const ulong MeanderSalt = 0x8CB92BA72F3D8DD7UL;
 
     private readonly RiverPoint[][] reaches;
     private readonly int[] ids;
@@ -154,81 +129,23 @@ internal sealed class MapRivers
     }
 
     /// <param name="dry">The lattice nodes whose stream has sunk into limestone (#11330), or null where none has.</param>
-    internal static RiverPoint[] Shape(MapGrid grid, IReadOnlyList<int> path, float[] elevation, float[] discharge, ulong seed, int index, bool[]? dry = null)
+    internal static RiverPoint[] LatticePoints(MapGrid grid, IReadOnlyList<int> path, float[] elevation, float[] discharge, bool[]? dry = null)
     {
-        List<RiverPoint> points = path.Select(i =>
+        RiverPoint[] points = new RiverPoint[path.Count];
+        for (int k = 0; k < path.Count; k++)
         {
+            int i = path[k];
             double flow = WaterBudget.Flow(CatchmentSquareKilometres(grid, discharge[i]));
-            return new RiverPoint(grid.X(i), grid.Z(i), Math.Max(GenerationConstants.WaterLevel, elevation[i]),
+            points[k] = new RiverPoint(grid.X(i), grid.Z(i), Math.Max(GenerationConstants.WaterLevel, elevation[i]),
                 RiverGeometry.HalfWidth(flow), RiverGeometry.Depth(flow), dry is not null && dry[i] ? 0 : 1);
-        }).ToList();
-        // A sea node closes the reach at the coast; its surface is the sea's.
-        for (int pass = 0; pass < SmoothingPasses; pass++) points = Chaikin(points);
-        List<RiverPoint> even = Resample(points);
-        double length = 0;
-        double[] along = new double[even.Count];
-        for (int k = 1; k < even.Count; k++) along[k] = length += Math.Sqrt(Square(even[k].X - even[k - 1].X) + Square(even[k].Z - even[k - 1].Z));
-        double drop = even[0].Surface - even[^1].Surface;
-        double slope = length > 0 ? drop / length : 0;
-        double calm = 1 - (1 - SteepMeander) * WorldMap.Smooth(Math.Clamp((slope - MeanderFlatSlope) / (MeanderSteepSlope - MeanderFlatSlope), 0, 1));
-        RiverPoint[] shaped = new RiverPoint[even.Count];
-        ulong reachSeed = seed ^ MeanderSalt ^ (ulong)index * GenerationConstants.CoordinateXMultiplier;
-        for (int k = 0; k < even.Count; k++)
-        {
-            RiverPoint p = even[k];
-            int a = Math.Max(0, k - 1), b = Math.Min(even.Count - 1, k + 1);
-            double tx = even[b].X - even[a].X, tz = even[b].Z - even[a].Z, tl = Math.Sqrt(tx * tx + tz * tz);
-            if (tl == 0) { shaped[k] = p; continue; }
-            double wavelength = Math.Max(MinimumMeanderWavelength, MeanderWavelengthPerHalfWidth * p.HalfWidth);
-            double amplitude = Math.Min(MeanderPerHalfWidth * p.HalfWidth, MeanderSpacingFraction * grid.Spacing) * calm;
-            double taper = WorldMap.Smooth(Math.Clamp(Math.Min(along[k], length - along[k]) / Math.Min(JoinTaper, length / 4), 0, 1));
-            double wander = WanderSpacingFraction * grid.Spacing * Math.Max(calm, SteepWander);
-            double offset = taper * (amplitude * Swing(MapNoise.Gradient(reachSeed, along[k] / wavelength, 0.5))
-                + wander * Swing(MapNoise.Gradient(reachSeed, along[k] / WanderWavelength, 3.5)));
-            shaped[k] = p with { X = p.X - tz / tl * offset, Z = p.Z + tx / tl * offset };
         }
-        return shaped;
+
+        return points;
     }
 
-    /// <summary>Gradient noise rarely nears its extremes; this spreads typical values across the full swing.</summary>
-    private static double Swing(double noise) => Math.Clamp(noise * NoiseSwing, -1, 1);
-
-    private static List<RiverPoint> Chaikin(List<RiverPoint> points)
-    {
-        if (points.Count < 3) return points;
-        List<RiverPoint> result = [points[0]];
-        for (int k = 0; k + 1 < points.Count; k++)
-        {
-            result.Add(Mix(points[k], points[k + 1], 0.25));
-            result.Add(Mix(points[k], points[k + 1], 0.75));
-        }
-        result.Add(points[^1]);
-        return result;
-    }
-
-    private static List<RiverPoint> Resample(List<RiverPoint> points)
-    {
-        List<RiverPoint> result = [points[0]];
-        double carried = 0;
-        for (int k = 0; k + 1 < points.Count; k++)
-        {
-            RiverPoint a = points[k], b = points[k + 1];
-            double length = Math.Sqrt(Square(b.X - a.X) + Square(b.Z - a.Z));
-            double position = ResampleSpacing - carried;
-            while (position < length)
-            {
-                result.Add(Mix(a, b, position / length));
-                position += ResampleSpacing;
-            }
-            carried = length - (position - ResampleSpacing);
-        }
-        if (result[^1] != points[^1]) result.Add(points[^1]);
-        return result;
-    }
-
-    private static RiverPoint Mix(RiverPoint a, RiverPoint b, double t) => new(
-        a.X + (b.X - a.X) * t, a.Z + (b.Z - a.Z) * t, a.Surface + (b.Surface - a.Surface) * t,
-        a.HalfWidth + (b.HalfWidth - a.HalfWidth) * t, a.Depth + (b.Depth - a.Depth) * t, a.Wet + (b.Wet - a.Wet) * t);
+    /// <param name="dry">The lattice nodes whose stream has sunk into limestone (#11330), or null where none has.</param>
+    internal static RiverPoint[] Shape(MapGrid grid, IReadOnlyList<int> path, float[] elevation, float[] discharge, ulong seed, int index, bool[]? dry = null) =>
+        RiverShaping.Shape(grid.Spacing, LatticePoints(grid, path, elevation, discharge, dry), seed, index);
 
     /// <summary>The river whose banks reach this point most closely, if any reaches it at all.</summary>
     internal RiverInfluence? Nearest(double x, double z)

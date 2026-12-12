@@ -2739,6 +2739,110 @@ Check.Section("debug holds", () =>
         "and the next period goes back to its schedule");
 });
 
+Check.Section("shaped wet river banks parity for giant-beaver seeding (R10616-1)", () =>
+{
+    const double Spacing = 250.0;
+    const ulong ShapeSeed = 0x1234_5678_9ABC_DEF0UL;
+
+    // 1. Curved multi-node reach with varying per-node half-width and elevation drop, plus a second reach for ordering.
+    RiverPoint[] curved =
+    [
+        new(100, 100, 82, 4.0, 1.2, 1),
+        new(350, 120, 76, 5.5, 1.4, 1),
+        new(600, 340, 70, 7.2, 1.7, 1),
+        new(820, 620, 64, 9.0, 2.0, 1),
+        new(950, 920, 58, 11.5, 2.3, 1),
+    ];
+    // 2. Partially sunk karst reach: wet upstream, sunk through the middle, rising wet downstream.
+    RiverPoint[] partlyDry =
+    [
+        new(1100, 100, 60, 2.4, 0.8, 1),
+        new(1350, 140, 58, 2.6, 0.8, 1),
+        new(1600, 320, 55, 2.8, 0.9, 0),
+        new(1820, 540, 52, 3.0, 0.9, 0),
+        new(1950, 780, 49, 3.2, 1.0, 0),
+        new(2020, 980, 46, 3.5, 1.0, 1),
+    ];
+    // 3. Entirely sunk/dry reach: must emit zero banks and seed zero giant-beaver herds.
+    RiverPoint[] allDry =
+    [
+        new(3100, 120, 40, 2.5, 0.8, 0),
+        new(3350, 360, 38, 2.7, 0.8, 0),
+        new(3620, 610, 36, 2.9, 0.9, 0),
+        new(3880, 860, 34, 3.1, 0.9, 0),
+    ];
+
+    (int Id, RiverPoint[] Lattice)[] sourceReaches = [(10, curved), (20, partlyDry), (30, allDry)];
+
+    // Round-trip through DrainageShape's binary format (as golden-seed writes and DataCheck reads).
+    using MemoryStream buffer = new();
+    DrainageShape.Write(buffer, Spacing, ShapeSeed, sourceReaches);
+    buffer.Position = 0;
+    DrainageShape exported = DrainageShape.Read(buffer);
+
+    // Gameplay path: RiverShaping.Shape directly on the source lattice + WildlifeRivers.RiversIn.
+    Dictionary<int, RiverBank[]> gameplayCache = [], previewCache = [];
+    Dictionary<int, RiverPoint[]> sourceById = sourceReaches.ToDictionary(r => r.Id, r => r.Lattice);
+    Func<double, double, double, double, IReadOnlyList<RiverBank>> gameplayRivers = (x0, z0, x1, z1) =>
+        WildlifeRivers.RiversIn([10, 20, 30], id => RiverShaping.Shape(Spacing, sourceById[id], ShapeSeed, id), gameplayCache, x0, z0, x1, z1);
+    Func<double, double, double, double, IReadOnlyList<RiverBank>> previewRivers = (x0, z0, x1, z1) =>
+        WildlifeRivers.RiversIn(exported.ReachesWithin(x0, z0, x1, z1), exported.Shaped, previewCache, x0, z0, x1, z1);
+
+    // Curved reach: shaped banks differ from raw lattice segments and match gameplay bank-for-bank.
+    IReadOnlyList<RiverBank> curvedGameplay = gameplayRivers(0, 0, 1024, 1024);
+    IReadOnlyList<RiverBank> curvedPreview = previewRivers(0, 0, 1024, 1024);
+    Check.That(curvedGameplay.Count > curved.Length * 10, "shaping resamples a curved reach into many dense banks");
+    Check.Equal(curvedGameplay.Count, curvedPreview.Count, "curved reach produces identical bank count across gameplay and DrainageShape");
+    for (int i = 0; i < curvedGameplay.Count; i++)
+        Check.Equal(curvedGameplay[i], curvedPreview[i], $"curved reach bank {i} matches gameplay exactly");
+
+    // Sunk/dry stretches: zero banks on an all-dry reach; partially-dry reach excludes sunk points (Wet < WetFull) identically.
+    IReadOnlyList<RiverBank> allDryBanks = previewRivers(3072, 0, 4096, 1024);
+    Check.Equal(0, allDryBanks.Count, "an all-dry sunk reach supplies zero river banks");
+
+    IReadOnlyList<RiverBank> partlyGameplay = gameplayRivers(1024, 0, 2048, 1024);
+    IReadOnlyList<RiverBank> partlyPreview = previewRivers(1024, 0, 2048, 1024);
+    RiverPoint[] partlyShaped = exported.Shaped(20);
+    int totalSegmentsInBox = partlyShaped.SkipLast(1).Count(p => p.X >= 1024 && p.X < 2048 && p.Z >= 0 && p.Z < 1024);
+    Check.That(partlyPreview.Count > 0 && partlyPreview.Count < totalSegmentsInBox, "a partially dry reach keeps wet banks and omits its sunk stretch");
+    Check.Equal(partlyGameplay.Count, partlyPreview.Count, "partially dry reach bank count matches gameplay");
+    for (int i = 0; i < partlyGameplay.Count; i++)
+        Check.Equal(partlyGameplay[i], partlyPreview[i], $"partially dry bank {i} matches gameplay exactly");
+
+    // End-to-end WildlifeSeeding.Seed parity for giant-beaver across multiple seeds on curved, partly-dry, and all-dry regions.
+    int seededCurved = 0, seededPartly = 0;
+    for (ulong testSeed = 1; testSeed <= 40; testSeed++)
+    {
+        RegionPopulation gpCurved = WildlifeSeeding.Seed(new WildlifeRegion(0, 0), testSeed, catalog, (_, _) => MapBiome.BorealForest, riversIn: gameplayRivers);
+        RegionPopulation pvCurved = WildlifeSeeding.Seed(new WildlifeRegion(0, 0), testSeed, catalog, (_, _) => MapBiome.BorealForest, riversIn: previewRivers);
+        HerdRecord[] gpBeavers = [.. gpCurved.Herds.Where(h => h.KindId == "giant-beaver")];
+        HerdRecord[] pvBeavers = [.. pvCurved.Herds.Where(h => h.KindId == "giant-beaver")];
+        Check.Equal(gpBeavers.Length, pvBeavers.Length, $"curved region seed {testSeed} giant-beaver count matches");
+        for (int k = 0; k < gpBeavers.Length; k++)
+        {
+            Check.Equal(gpBeavers[k].Key, pvBeavers[k].Key, $"curved beaver key matches on seed {testSeed}");
+            Check.Equal(gpBeavers[k].Home, pvBeavers[k].Home, $"curved beaver home matches gameplay on seed {testSeed}");
+            Check.Equal(gpBeavers[k].Founding, pvBeavers[k].Founding, $"curved beaver founding matches on seed {testSeed}");
+        }
+
+        seededCurved += gpBeavers.Length;
+
+        RegionPopulation gpPartly = WildlifeSeeding.Seed(new WildlifeRegion(1, 0), testSeed, catalog, (_, _) => MapBiome.BorealForest, riversIn: gameplayRivers);
+        RegionPopulation pvPartly = WildlifeSeeding.Seed(new WildlifeRegion(1, 0), testSeed, catalog, (_, _) => MapBiome.BorealForest, riversIn: previewRivers);
+        HerdRecord[] gpPartlyBeavers = [.. gpPartly.Herds.Where(h => h.KindId == "giant-beaver")];
+        HerdRecord[] pvPartlyBeavers = [.. pvPartly.Herds.Where(h => h.KindId == "giant-beaver")];
+        Check.Equal(gpPartlyBeavers.Length, pvPartlyBeavers.Length, $"partly-dry region seed {testSeed} giant-beaver count matches");
+        for (int k = 0; k < gpPartlyBeavers.Length; k++)
+            Check.Equal(gpPartlyBeavers[k].Home, pvPartlyBeavers[k].Home, $"partly-dry beaver home matches gameplay on seed {testSeed}");
+        seededPartly += gpPartlyBeavers.Length;
+
+        RegionPopulation pvDry = WildlifeSeeding.Seed(new WildlifeRegion(3, 0), testSeed, catalog, (_, _) => MapBiome.BorealForest, riversIn: previewRivers);
+        Check.Equal(0, pvDry.Herds.Count(h => h.KindId == "giant-beaver"), $"all-dry region seed {testSeed} seeds zero giant-beaver herds");
+    }
+
+    Check.That(seededCurved > 0 && seededPartly > 0, "the parity sweep exercised seeded giant-beaver herds on both curved and partly-dry reaches");
+});
+
 return Check.Finish("wildlife");
 
 static string ReadKinds() => ReadResource("Wildlife.kinds.json");

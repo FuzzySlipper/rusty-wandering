@@ -294,29 +294,7 @@ internal sealed partial class WildlifeModule : IProductModule
     private IReadOnlyList<RiverBank> RiversIn(double minX, double minZ, double maxX, double maxZ)
     {
         MapDrainage drainage = terrain.Recipe.Regions!.Drainage;
-        List<RiverBank> found = [];
-        foreach (int reach in drainage.ReachesWithin(minX, minZ, maxX, maxZ))
-        {
-            if (!riverBanks.TryGetValue(reach, out RiverBank[]? banks)) riverBanks[reach] = banks = Banks(drainage.Shaped(reach));
-            found.AddRange(banks.Where(bank => bank.X >= minX && bank.X < maxX && bank.Z >= minZ && bank.Z < maxZ));
-        }
-
-        return found;
-    }
-
-    private static RiverBank[] Banks(RiverPoint[] points)
-    {
-        // A bank is where the river runs: a stretch whose stream has sunk into limestone has none (#11330).
-        List<RiverBank> banks = new(Math.Max(0, points.Length - 1));
-        for (int i = 0; i + 1 < points.Length; i++)
-        {
-            RiverPoint here = points[i], next = points[i + 1];
-            if (here.Wet < KarstStreams.WetFull) continue;
-            double length = Math.Max(double.Epsilon, Math.Sqrt(Math.Pow(next.X - here.X, 2) + Math.Pow(next.Z - here.Z, 2)));
-            banks.Add(new RiverBank(here.X, here.Z, here.HalfWidth, -(next.Z - here.Z) / length, (next.X - here.X) / length));
-        }
-
-        return [.. banks];
+        return WildlifeRivers.RiversIn(drainage.ReachesWithin(minX, minZ, maxX, maxZ), drainage.Shaped, riverBanks, minX, minZ, maxX, maxZ);
     }
 
     /// <summary>Ground no animal stands on or crosses: the towns' sanctuary.</summary>

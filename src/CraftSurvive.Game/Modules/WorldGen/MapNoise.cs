@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
@@ -63,12 +65,30 @@ internal static class MapNoise
         return sum / total;
     }
 
-    internal static double Unit(ulong seed, long a, long b) =>
-        TerrainRecipe.HashUnit(TerrainRecipe.CoordinateHash(seed, a, b));
+    internal static double Smooth(double v) => v * v * (3 - 2 * v);
+
+    internal static double HashUnit(ulong value) => (value >> GenerationConstants.HashFractionShift)
+        / (double)GenerationConstants.HashFractionMaximum;
+
+    internal static ulong CoordinateHash(ulong seed, long x, long z)
+    {
+        unchecked
+        {
+            ulong value = seed ^ ((ulong)x * GenerationConstants.CoordinateXMultiplier);
+            value ^= BitOperations.RotateLeft((ulong)z, GenerationConstants.CoordinateRotation)
+                * GenerationConstants.CoordinateZMultiplier;
+            value ^= value >> GenerationConstants.FirstHashShift;
+            value *= GenerationConstants.CoordinateZMultiplier;
+            value ^= value >> GenerationConstants.SecondHashShift;
+            return (value * GenerationConstants.CoordinateHashMultiplier) ^ (value >> GenerationConstants.FinalHashShift);
+        }
+    }
+
+    internal static double Unit(ulong seed, long a, long b) => HashUnit(CoordinateHash(seed, a, b));
 
     private static double Dot(ulong seed, long cx, long cz, double dx, double dz)
     {
-        int g = (int)(TerrainRecipe.CoordinateHash(seed, cx, cz) % GradientCount);
+        int g = (int)(CoordinateHash(seed, cx, cz) % GradientCount);
         return GradientX[g] * dx + GradientZ[g] * dz;
     }
 

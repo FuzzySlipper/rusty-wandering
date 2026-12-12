@@ -1287,22 +1287,9 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
     private static double Lerp(double left, double right, double amount) => left + ((right - left) * amount);
 
-    internal static double HashUnit(ulong value) => (value >> GenerationConstants.HashFractionShift)
-        / (double)GenerationConstants.HashFractionMaximum;
+    internal static double HashUnit(ulong value) => MapNoise.HashUnit(value);
 
-    internal static ulong CoordinateHash(ulong seed, long x, long z)
-    {
-        unchecked
-        {
-            ulong value = seed ^ ((ulong)x * GenerationConstants.CoordinateXMultiplier);
-            value ^= BitOperations.RotateLeft((ulong)z, GenerationConstants.CoordinateRotation)
-                * GenerationConstants.CoordinateZMultiplier;
-            value ^= value >> GenerationConstants.FirstHashShift;
-            value *= GenerationConstants.CoordinateZMultiplier;
-            value ^= value >> GenerationConstants.SecondHashShift;
-            return (value * GenerationConstants.CoordinateHashMultiplier) ^ (value >> GenerationConstants.FinalHashShift);
-        }
-    }
+    internal static ulong CoordinateHash(ulong seed, long x, long z) => MapNoise.CoordinateHash(seed, x, z);
 
     /// <summary>
     /// The surface feature covering one air voxel, or empty. A tree's voxels are its trunk core,

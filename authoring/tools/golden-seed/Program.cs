@@ -279,6 +279,23 @@ if (command == "towns")
     return TownCensus.Run(townsMap, townsConfiguration.CreateRecipe(EngineTerrainDraws.Shared, townsMap), TownContent.Read(TownContentFiles(repo)), output, Console.WriteLine);
 }
 
+if (command == "drainage-shape")
+{
+    // Exact reach lattice inputs for shaped wet river banks (#10616): writes drainage-shape.bin into an export folder without a full export.
+    JsonObject shapeConfig = JsonNode.Parse(File.ReadAllText(options.GetValueOrDefault("config", Path.Combine(repo, "authoring/tools/golden-seed/golden-seed.json"))))!.AsObject();
+    TerrainConfiguration shapeConfiguration = new(
+        options.TryGetValue("seed", out string? shapeSeed) ? ulong.Parse(shapeSeed, CultureInfo.InvariantCulture) : shapeConfig["seed"]!.GetValue<ulong>(),
+        options.TryGetValue("size", out string? shapeSize) ? int.Parse(shapeSize, CultureInfo.InvariantCulture) : shapeConfig["size"]!.GetValue<int>());
+    Stopwatch shapeClock = Stopwatch.StartNew();
+    WorldMap shapeMap = WorldMapGenerator.Generate(shapeConfiguration);
+    MapDrainage shapeDrainage = MapRegions.For(shapeMap).Drainage;
+    Directory.CreateDirectory(output);
+    string shapePath = Path.Combine(output, "drainage-shape.bin");
+    shapeDrainage.WriteShape(shapePath);
+    Console.WriteLine($"drainage-shape: {shapeDrainage.Network.Reaches.Count} reaches written to {shapePath} ({new FileInfo(shapePath).Length / 1024.0 / 1024.0:F1} MiB, {shapeClock.Elapsed.TotalSeconds:F1} s)");
+    return 0;
+}
+
 if (command == "canyon-census")
 {
     // Crossings and settlements against the canyons (#11247): floor, wall, rim or apron, for the census and the CMS.
@@ -718,6 +735,7 @@ string pair = EnginePair(repo);
     File.WriteAllText(Path.Combine(work, "map-rivers.json"), Paged(export.MapRivers));
     File.WriteAllText(Path.Combine(work, "canyons.json"), Paged(export.Canyons));
     File.WriteAllText(Path.Combine(work, "drainage.json"), Paged(export.Drainage));
+    if (map.Scale.Continental) MapRegions.For(map).Drainage.WriteShape(Path.Combine(work, "drainage-shape.bin"));
     Lap("rivers");
 
     // Every region tile over the world, row by row; a tile with no ground above the sea has no places.

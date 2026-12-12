@@ -43,7 +43,7 @@
     <Compile Include="$(ProductModules)Creatures/CreatureGround.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Rpg/CreatureBehavior.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Rpg/CreatureKinds.cs" LinkBase="Product/Rpg" />
-    <Compile Include="$(ProductModules)WorldGen/MapBiome.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)WorldGen/MapBiome.cs;$(ProductModules)WorldGen/GenerationConstants.cs;$(ProductModules)WorldGen/MapNoise.cs;$(ProductModules)WorldGen/RiverShaping.cs" LinkBase="Product/WorldGen" />
     <Compile Include="$(ProductModules)Rpg/CharacterRules.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Rpg/CombatRules.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Rpg/EncounterRules.cs" LinkBase="Product/Rpg" />

@@ -615,6 +615,25 @@ class DataCheckTests(unittest.TestCase):
                 self.assertLessEqual(herd["z"], 6000)
             with self.assertRaises(BadRequestError):
                 checker.wildlife_herds("not-a-number", 0, 100, 100)
+
+            # R10616-1: a reach whose stream has sunk dry (dry: [0, N]) supplies zero banks and seeds zero giant-beaver herds,
+            # while the same curved reach wet seeds giant-beaver herds via RiverShaping.Shape.
+            (golden / "continent/biome.u8").write_bytes(bytes([3] * (pixels * pixels)))  # all BorealForest (beaver habitat 0.6)
+            (golden / "continent/water.u8").write_bytes(bytes([0] * (pixels * pixels)))
+            curved_pts = [-6000, -6000, -4500, -4200, -2800, -2000, -1000, 500, 1200, 3000, 3800, 5600]
+            (golden / "drainage.json").write_text(json.dumps({"reaches": [
+                {"id": 0, "width": 10.0, "points": curved_pts, "dry": [0, len(curved_pts) // 2]},
+            ]}))
+            dry_preview = DataCheck(Library(golden_dir=golden)).wildlife_preview()
+            dry_beaver = next(k for k in dry_preview["kinds"] if k["id"] == "giant-beaver")
+            self.assertEqual(dry_beaver["seededHerds"], 0)
+
+            (golden / "drainage.json").write_text(json.dumps({"reaches": [
+                {"id": 0, "width": 10.0, "points": curved_pts},
+            ]}))
+            wet_preview = DataCheck(Library(golden_dir=golden)).wildlife_preview()
+            wet_beaver = next(k for k in wet_preview["kinds"] if k["id"] == "giant-beaver")
+            self.assertGreater(wet_beaver["seededHerds"], 0)
         with tempfile.TemporaryDirectory() as temp, self.assertRaises(NotFoundError):
             DataCheck(Library(golden_dir=Path(temp))).wildlife_preview()
 

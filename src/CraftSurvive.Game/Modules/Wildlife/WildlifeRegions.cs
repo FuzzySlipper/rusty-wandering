@@ -112,6 +112,47 @@ internal sealed record RegionPopulation(WildlifeRegion Region, IReadOnlyDictiona
 /// <summary>A point on a river: its centre, how far its water reaches either side, and which way is straight across.</summary>
 internal readonly record struct RiverBank(double X, double Z, double HalfWidth, double AcrossX, double AcrossZ);
 
+/// <summary>
+/// Turns shaped river reaches into wet river banks for wildlife seeding (#10567, #10616): shared between
+/// <see cref="WildlifeModule"/> and the golden-seed wildlife chart so river-bound kinds draw from identical banks.
+/// </summary>
+internal static class WildlifeRivers
+{
+    /// <summary>
+    /// The banks of one shaped reach: skips stretches whose stream has sunk into limestone (<see cref="RiverShaping.WetFull"/>).
+    /// </summary>
+    internal static RiverBank[] Banks(RiverPoint[] points)
+    {
+        List<RiverBank> banks = new(Math.Max(0, points.Length - 1));
+        for (int i = 0; i + 1 < points.Length; i++)
+        {
+            RiverPoint here = points[i], next = points[i + 1];
+            if (here.Wet < RiverShaping.WetFull) continue;
+            double length = Math.Max(double.Epsilon, Math.Sqrt(Math.Pow(next.X - here.X, 2) + Math.Pow(next.Z - here.Z, 2)));
+            banks.Add(new RiverBank(here.X, here.Z, here.HalfWidth, -(next.Z - here.Z) / length, (next.X - here.X) / length));
+        }
+
+        return [.. banks];
+    }
+
+    /// <summary>
+    /// All wet river banks inside a rectangle, preserving the reach order of <paramref name="reaches"/> and caching each
+    /// reach's shaped banks in <paramref name="cache"/>.
+    /// </summary>
+    internal static IReadOnlyList<RiverBank> RiversIn(IEnumerable<int> reaches, Func<int, RiverPoint[]> shaped,
+        Dictionary<int, RiverBank[]> cache, double minX, double minZ, double maxX, double maxZ)
+    {
+        List<RiverBank> found = [];
+        foreach (int reach in reaches)
+        {
+            if (!cache.TryGetValue(reach, out RiverBank[]? banks)) cache[reach] = banks = Banks(shaped(reach));
+            found.AddRange(banks.Where(bank => bank.X >= minX && bank.X < maxX && bank.Z >= minZ && bank.Z < maxZ));
+        }
+
+        return found;
+    }
+}
+
 internal static class WildlifeSeeding
 {
     private const double SquareMetresPerSquareKilometre = 1_000_000;

@@ -330,7 +330,7 @@ internal sealed class WorldMap
     internal static string Region(MapSample sample) => MapBiomes.Name(Biome(sample));
     internal static bool Frozen(MapSample sample) => MapBiomes.Frozen(Biome(sample));
     internal static bool Arid(MapSample sample) => MapBiomes.Arid(Biome(sample));
-    internal static double Smooth(double v) => v * v * (3 - 2 * v);
+    internal static double Smooth(double v) => MapNoise.Smooth(v);
     private static double Ease(double start, double end, double value) => Smooth(Math.Clamp((value - start) / (end - start), 0, 1));
     private static bool Unit(float v) => float.IsFinite(v) && v >= 0 && v <= 1;
 
