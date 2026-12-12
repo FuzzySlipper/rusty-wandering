@@ -1,0 +1,152 @@
+{
+  "about": "Wandering Years' cultural and regional people modifiers (#11637): strictly additive over content/game/culture/catalog.json (TownCulture). Holds data-only 1820-1865 personal name pools per Leeward March shading (following rusty-wandering.lore and wiki/wandering-years/naming-and-culture), appearance tone distributions, palette/wardrobe nudges, and optional per-tradition overrides.",
+  "wiki": [
+    "wandering-years/naming-and-culture",
+    "wandering-years/religion-and-customs"
+  ],
+  "mixedWeights": {
+    "english": 0.62,
+    "french": 0.22,
+    "spanish": 0.16
+  },
+  "shadings": {
+    "english": {
+      "name": "Colonial English / Scots-Irish",
+      "summary": "Dominant Leeward March settler voice: plain wool, slate-blue and linen accents, grounded 19th-century Anglo-Scots naming.",
+      "femaleNames": [
+        "Mara", "Martha", "Clara", "Agnes", "Hannah", "Nora", "Ruth", "Maude",
+        "Ivy", "Abigail", "Esther", "Sarah", "Lydia", "Eleanor", "Mercy", "Phoebe",
+        "Hattie", "Beatrice", "Cora", "Mabel", "Eliza", "Jane", "Fanny", "Grace"
+      ],
+      "maleNames": [
+        "Hollis", "Bram", "Caleb", "Gideon", "Hugh", "Callum", "Silas", "Ezra",
+        "Nathan", "Arthur", "Samuel", "Amos", "Josiah", "Malcolm", "Owen", "Thomas",
+        "Elias", "Abel", "Isaac", "Walter", "Duncan", "Martin", "Levi", "Jasper"
+      ],
+      "surnames": [
+        "Alder", "Barrow", "Caldwell", "Dunn", "Fletcher", "Garrett", "Harlow", "Keene",
+        "Langley", "Mercer", "Nolan", "Parrish", "Quinlan", "Redfern", "Sawyer", "Tanner",
+        "Vance", "Whitaker", "Boyd", "Cunningham", "Farley", "Hollis", "Kerr", "MacLeod"
+      ],
+      "skinTones": ["#e6c4aa", "#ddb496", "#cfa181", "#eacbb3", "#c49473"],
+      "hairColours": {
+        "#3b2a1e": 4.0,
+        "#5b412c": 3.5,
+        "#7d5634": 2.0,
+        "#231c18": 2.0,
+        "#8f4e2a": 1.2,
+        "#9d8c78": 1.2
+      },
+      "eyeColours": {
+        "#4d6a7a": 3.5,
+        "#5d6b4d": 2.5,
+        "#684c35": 3.0,
+        "#5a5d60": 2.0
+      },
+      "paletteBias": ["slate-blue", "linen", "walnut", "moss"],
+      "wardrobeTags": ["wool", "coat", "apron"],
+      "scheduleNudges": {
+        "eveningSocial": 0.0,
+        "devotional": 0.05
+      }
+    },
+    "french": {
+      "name": "French / Acadian shading",
+      "summary": "River-portage and parish pockets: slate, ochre and indigo dye work, Acadian/colonial French names, caps and kerchiefs.",
+      "femaleNames": [
+        "Claire", "Colette", "Sabine", "Margot", "Odette", "Celeste", "Jeanne", "Adele",
+        "Delphine", "Lucie", "Simone", "Helene", "Madeleine", "Renee", "Solange", "Yvonne"
+      ],
+      "maleNames": [
+        "Perrin", "Luc", "Henri", "Remi", "Bastien", "Etienne", "Gaspard", "Julien",
+        "Laurent", "Marcel", "Thibault", "Claude", "Denis", "Benoit", "Anselm", "Roch"
+      ],
+      "surnames": [
+        "Bouchard", "Caron", "Delacroix", "Fontaine", "Gauthier", "Lavoie", "Marchand", "Moreau",
+        "Pelletier", "Roche", "Savard", "Thibodeau", "Vasseur", "Beauchamp", "Dufour", "Mercier"
+      ],
+      "skinTones": ["#e4c0a4", "#d7ae8f", "#c89a7a", "#e8c8b0", "#be8e6d"],
+      "hairColours": {
+        "#2a201b": 4.5,
+        "#453124": 3.5,
+        "#694c34": 2.0,
+        "#1b1715": 2.0,
+        "#7d5a3b": 0.8
+      },
+      "eyeColours": {
+        "#5c422f": 4.0,
+        "#566858": 2.5,
+        "#4c6473": 2.0,
+        "#3b2d23": 2.0
+      },
+      "paletteBias": ["ochre", "slate", "indigo", "linen"],
+      "wardrobeTags": ["cap", "kerchief", "waistcoat"],
+      "scheduleNudges": {
+        "eveningSocial": 0.08,
+        "devotional": 0.05
+      }
+    },
+    "spanish": {
+      "name": "Spanish / Iberian-colonial shading",
+      "summary": "Stucco, salt-valley and sunny upland pockets: bold terracotta, indigo and warm cream trim, Iberian-colonial naming.",
+      "femaleNames": [
+        "Ines", "Lucia", "Elena", "Carmen", "Rosa", "Paloma", "Beatriz", "Clara",
+        "Dolores", "Isabel", "Leonor", "Marisol", "Pilar", "Soledad", "Teresa", "Valeria"
+      ],
+      "maleNames": [
+        "Mateo", "Diego", "Rafael", "Tomas", "Alonso", "Esteban", "Andres", "Cristobal",
+        "Domingo", "Felipe", "Gaspar", "Ignacio", "Joaquin", "Lorenzo", "Nicolas", "Vicente"
+      ],
+      "surnames": [
+        "Alvarez", "Castillo", "Delgado", "Escobar", "Fuentes", "Guerrero", "Herrera", "Mendoza",
+        "Morales", "Navarro", "Ortega", "Paredes", "Quintero", "Reyes", "Salazar", "Vargas"
+      ],
+      "skinTones": ["#d7a987", "#c99672", "#b8825e", "#e0b798", "#a87250"],
+      "hairColours": {
+        "#1a1614": 5.0,
+        "#2b2019": 4.0,
+        "#463325": 2.0,
+        "#5c4636": 0.8
+      },
+      "eyeColours": {
+        "#3a291e": 5.0,
+        "#5b402c": 3.5,
+        "#576348": 1.2,
+        "#4b5f69": 0.8
+      },
+      "paletteBias": ["terracotta", "indigo", "rust", "linen"],
+      "wardrobeTags": ["wide-brim", "shawl", "sash"],
+      "scheduleNudges": {
+        "eveningSocial": 0.10,
+        "devotional": 0.08
+      }
+    }
+  },
+  "traditions": {
+    "providence-chapels": {
+      "paletteBias": ["slate-blue", "linen"],
+      "wardrobeTags": ["blue-thread"],
+      "scheduleNudges": { "eveningSocial": 0.0, "devotional": 0.08 }
+    },
+    "lodges-of-the-current": {
+      "paletteBias": ["navy", "brass"],
+      "wardrobeTags": ["brass-pin", "waistcoat"],
+      "scheduleNudges": { "eveningSocial": 0.12, "devotional": 0.08 }
+    },
+    "steady-glass": {
+      "paletteBias": ["charcoal", "slate"],
+      "wardrobeTags": ["dark-coat", "austere-trim"],
+      "scheduleNudges": { "eveningSocial": -0.15, "devotional": 0.05 }
+    },
+    "salt-saints": {
+      "paletteBias": ["indigo", "terracotta"],
+      "wardrobeTags": ["blue-cord", "wide-brim"],
+      "scheduleNudges": { "eveningSocial": 0.05, "devotional": 0.12 }
+    },
+    "foul-lamps": {
+      "paletteBias": ["ochre", "slate"],
+      "wardrobeTags": ["lantern-charm", "cap"],
+      "scheduleNudges": { "eveningSocial": 0.0, "devotional": 0.10 }
+    }
+  }
+}

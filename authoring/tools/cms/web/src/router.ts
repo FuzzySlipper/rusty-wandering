@@ -22,10 +22,11 @@ export type Route =
   | { page: 'golden-towns'; slug?: string }
   | { page: 'globe'; folder?: string }
   | { page: 'culture'; tradition?: string }
+  | { page: 'people'; settlement?: string }
   | { page: 'wildlife'; kind?: string };
 
 /** The project's plugins (asset-studio.json). */
-export const PLUGINS = { world: 'world', towns: 'towns', globe: 'globe', culture: 'culture-map', inspector: 'wandering-inspector' } as const;
+export const PLUGINS = { world: 'world', towns: 'towns', globe: 'globe', culture: 'culture-map', people: 'people-census', inspector: 'wandering-inspector' } as const;
 export type PluginId = (typeof PLUGINS)[keyof typeof PLUGINS];
 export const SIBLINGS: readonly string[] = Object.values(PLUGINS);
 
@@ -39,6 +40,8 @@ export function pluginOf(page: Route['page']): PluginId {
       return PLUGINS.globe;
     case 'culture':
       return PLUGINS.culture;
+    case 'people':
+      return PLUGINS.people;
     default:
       return PLUGINS.world;
   }
@@ -64,6 +67,8 @@ export const influencesUrl = (): string => world('/influences');
 export const globeUrl = (folder?: string): string => link(PLUGINS.globe, folder ? `/globe/${encode(folder)}` : '/globe');
 /** The culture catalog on the golden seed (#11565), with one tradition picked. */
 export const cultureUrl = (tradition?: string): string => link(PLUGINS.culture, tradition ? `/culture/${encode(tradition)}` : '/culture');
+/** The deterministic people census on the golden seed (#11637), optionally focused on one settlement key. */
+export const peopleUrl = (settlement?: string): string => link(PLUGINS.people, settlement ? `/people/${encode(settlement)}` : '/people');
 /** The wildlife chart on the golden seed (#10616), optionally focused on one kind. */
 export const wildlifeUrl = (kind?: string): string => world(kind ? `/wildlife/${encode(kind)}` : '/wildlife');
 /** The relief view (#11263), looking at x, z (world metres) from km away. */
@@ -104,6 +109,8 @@ export function parseView(view: string): Route | null {
       return { page: 'globe', folder: tail || undefined };
     case 'culture':
       return { page: 'culture', tradition: tail || undefined };
+    case 'people':
+      return { page: 'people', settlement: tail || undefined };
     case 'wildlife':
       return { page: 'wildlife', kind: tail || undefined };
     case 'system': {

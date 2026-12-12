@@ -29,6 +29,12 @@ CHECK_TIMEOUT_S = 60
 CONTENT = "content/game/"
 GLOBE_DESIGN = "authoring/tools/WorldSketch/designs/wandering-globe.json"
 CULTURE_CATALOG = "content/game/culture/catalog.json"
+PEOPLE_FILES = (
+    "content/game/people/settlements.json",
+    "content/game/people/roles.json",
+    "content/game/people/cultures.json",
+    "content/game/people/looks.json",
+)
 WILDLIFE_KINDS = "content/game/wildlife/kinds.json"
 BIRDS_KINDS = "content/game/birds/birds.json"
 # A tradition's linked art: each field, and whether it links an image (else a mesh).
@@ -51,8 +57,9 @@ class Checker:
 
 
 PRODUCT = Checker("The data check", "authoring/tools/cms/DataCheck", "authoring/tools/cms/DataCheck/bin/Release/net10.0/DataCheck.dll",
-                  ("authoring/tools/cms/DataCheck", "src/CraftSurvive.Game/Modules/Towns", "src/CraftSurvive.Game/Modules/WorldGen",
-                   "src/CraftSurvive.Game/Modules/Wildlife", "src/CraftSurvive.Game/Modules/Birds", "Directory.Build.props"),
+                  ("authoring/tools/cms/DataCheck", "src/CraftSurvive.Game/Modules/Towns", "src/CraftSurvive.Game/Modules/People",
+                   "src/CraftSurvive.Game/Modules/WorldGen", "src/CraftSurvive.Game/Modules/Wildlife",
+                   "src/CraftSurvive.Game/Modules/Birds", "Directory.Build.props"),
                   lambda repo, path, candidate: [str(repo / CONTENT), path.removeprefix(CONTENT), str(candidate)])
 GLOBE = Checker("The globe names check", "authoring/tools/WorldSketch", "authoring/tools/WorldSketch/bin/Release/net10.0/WorldSketch.dll",
                 ("authoring/tools/WorldSketch",),
@@ -64,6 +71,10 @@ COLLECTIONS = {
     "content/game/towns/services.json": ("services", PRODUCT),
     "content/game/settlements/names.json": ("kinds", PRODUCT),
     "content/game/culture/catalog.json": ("traditions", PRODUCT),
+    "content/game/people/settlements.json": ("settlements", PRODUCT),
+    "content/game/people/roles.json": ("roles", PRODUCT),
+    "content/game/people/cultures.json": ("shadings", PRODUCT),
+    "content/game/people/looks.json": ("profiles", PRODUCT),
     "content/game/wildlife/kinds.json": ("kinds", PRODUCT),
     "content/game/birds/birds.json": ("kinds", PRODUCT),
     "authoring/tools/WorldSketch/designs/wandering-globe.names.json": ("labels", GLOBE),
@@ -78,6 +89,8 @@ class DataCheck:
         self.build_lock = threading.Lock()
         self.preview_lock = threading.Lock()
         self.preview = (None, None)
+        self.people_lock = threading.Lock()
+        self.people = (None, None)
         self.wildlife_lock = threading.Lock()
         self.wildlife = (None, None)
 
@@ -198,6 +211,37 @@ class DataCheck:
             self.preview = (stamp, preview)
             return preview
 
+    def people_preview(self):
+        """The golden-seed people census preview (#11637), cached until people/culture configs, the export or DataCheck move."""
+        golden = self.library.golden
+        missing = [name for name in CULTURE_EXPORT if not (golden / name).is_file()]
+        if missing:
+            raise NotFoundError(f"The golden-seed export has no {', '.join(missing)}: run the golden-seed export first.")
+        dll = ensure_built(self.code, PRODUCT.project, PRODUCT.dll, PRODUCT.sources, self.build_lock, PRODUCT.what)
+        watched = [
+            *(self.library.repo / rel for rel in PEOPLE_FILES),
+            self.library.repo / CULTURE_CATALOG,
+            dll,
+            *(golden / name for name in CULTURE_EXPORT),
+        ]
+        towns_index = golden / "towns" / "index.json"
+        if towns_index.is_file():
+            watched.append(towns_index)
+        stamp = tuple((str(path), path.stat().st_mtime_ns) for path in watched)
+        with self.people_lock:
+            if self.people[0] == stamp:
+                return self.people[1]
+            try:
+                process = subprocess.run(["dotnet", str(dll), "people", str(self.library.content), str(golden)],
+                                         cwd=self.code, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S)
+            except (OSError, subprocess.SubprocessError) as error:
+                raise ConflictError(f"The people preview did not run: {error}")
+            if process.returncode:
+                raise ConflictError(f"The people preview failed: {(process.stderr or process.stdout).strip()[-300:]}")
+            preview = json.loads(process.stdout)
+            self.people = (stamp, preview)
+            return preview
+
     def wildlife_preview(self):
         """The wildlife chart preview (#10616), cached until kinds.json, birds.json, the export or DataCheck moves."""
         golden = self.library.golden
@@ -249,5 +293,6 @@ def register_routes(router, workspace):
     check = DataCheck(workspace.library)
     router.post("/api/data/validate", lambda req: check.validate(req.json()))
     router.get("/api/culture/preview", lambda _req: check.culture_preview())
+    router.get("/api/people/preview", lambda _req: check.people_preview())
     router.get("/api/wildlife/preview", lambda _req: check.wildlife_preview())
     router.get("/api/wildlife/herds", lambda req: check.wildlife_herds(req.arg("minX"), req.arg("minZ"), req.arg("maxX"), req.arg("maxZ")))

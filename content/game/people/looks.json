@@ -1,0 +1,132 @@
+{
+  "about": "Wandering Years' decoupled visual and rusty-parahuman recipe mapping (#11637): translates a resolved person's gender, age band, role tags, cultural modifiers and wealth tier into a PersonLookSpec (and runtime parahuman/1 recipe inputs in #11641). Missing garment/wardrobe slots are cleanly omitted until overlay assets land.",
+  "wiki": [
+    "wandering-years/visual-direction",
+    "wandering-years/towns-and-explorers"
+  ],
+  "skinMode": "amiga-pixel",
+  "irisPx": 9,
+  "ageRanges": {
+    "child": [0.05, 0.14],
+    "youngAdult": [0.18, 0.28],
+    "adult": [0.28, 0.48],
+    "middleAged": [0.48, 0.68],
+    "elder": [0.68, 0.88]
+  },
+  "palettes": {
+    "slate-blue": "#4c6278",
+    "slate": "#5b646d",
+    "linen": "#d6ccb8",
+    "walnut": "#6b4c35",
+    "moss": "#556b4d",
+    "ochre": "#b88940",
+    "indigo": "#394b6b",
+    "terracotta": "#a85a3d",
+    "rust": "#8f4632",
+    "navy": "#2f3d52",
+    "charcoal": "#35393e",
+    "brass": "#a6853c"
+  },
+  "profiles": {
+    "townsman-working": {
+      "label": "Working townsman (1840s)",
+      "archetype": "wy-townsman",
+      "genders": ["male"],
+      "matchTags": ["work-shirt", "apron", "cap", "boots"],
+      "wealths": ["Modest", "Comfortable"],
+      "heightRange": [1.69, 1.84],
+      "muscleRange": [0.36, 0.62],
+      "fatRange": [0.14, 0.36],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "trousers",
+        "cloak": "waistcoat",
+        "hat": "flat-cap",
+        "shoes": "boots"
+      }
+    },
+    "townsman-merchant": {
+      "label": "Merchant or townsman (1840s)",
+      "archetype": "wy-townsman",
+      "genders": ["male"],
+      "matchTags": ["coat", "waistcoat", "hat", "dark-coat"],
+      "wealths": ["Comfortable", "Rich"],
+      "heightRange": [1.70, 1.84],
+      "muscleRange": [0.30, 0.54],
+      "fatRange": [0.18, 0.42],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "trousers",
+        "cloak": "coat",
+        "hat": "slouch-felt",
+        "shoes": "boots"
+      }
+    },
+    "townsman-dockside": {
+      "label": "Dockside or frontier hand (1840s)",
+      "archetype": "wy-townsman",
+      "genders": ["male"],
+      "matchTags": ["oilskin", "satchel", "wide-brim", "work-shirt"],
+      "wealths": ["Modest", "Comfortable"],
+      "heightRange": [1.71, 1.86],
+      "muscleRange": [0.42, 0.68],
+      "fatRange": [0.12, 0.32],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "trousers",
+        "cloak": "coat",
+        "hat": "slouch-felt",
+        "shoes": "boots"
+      }
+    },
+    "townswoman-working": {
+      "label": "Working townswoman (1840s)",
+      "archetype": "wy-townswoman",
+      "genders": ["female"],
+      "matchTags": ["apron", "work-shirt", "kerchief", "boots"],
+      "wealths": ["Modest", "Comfortable"],
+      "heightRange": [1.56, 1.71],
+      "muscleRange": [0.26, 0.48],
+      "fatRange": [0.16, 0.38],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "skirt:long",
+        "cloak": "apron",
+        "shoes": "boots"
+      }
+    },
+    "townswoman-merchant": {
+      "label": "Merchant or townswoman (1840s)",
+      "archetype": "wy-townswoman",
+      "genders": ["female"],
+      "matchTags": ["coat", "waistcoat", "shawl", "hat", "dark-coat"],
+      "wealths": ["Comfortable", "Rich"],
+      "heightRange": [1.57, 1.72],
+      "muscleRange": [0.22, 0.44],
+      "fatRange": [0.18, 0.40],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "skirt:long",
+        "cloak": "coat",
+        "shoes": "boots"
+      }
+    },
+    "townswoman-frontier": {
+      "label": "Frontier or farm woman (1840s)",
+      "archetype": "wy-townswoman",
+      "genders": ["female"],
+      "matchTags": ["satchel", "wide-brim", "oilskin", "hat"],
+      "wealths": ["Modest", "Comfortable"],
+      "heightRange": [1.58, 1.73],
+      "muscleRange": [0.30, 0.54],
+      "fatRange": [0.14, 0.34],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "skirt:long",
+        "cloak": "coat",
+        "hat": "slouch-felt",
+        "shoes": "boots"
+      }
+    }
+  }
+}

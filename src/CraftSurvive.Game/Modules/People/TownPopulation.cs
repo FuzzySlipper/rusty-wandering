@@ -1,0 +1,574 @@
+using System.Globalization;
+using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.WorldGen;
+
+namespace CraftSurvive.Game.Modules.People;
+
+/// <summary>
+/// Pure deterministic lazy town population resolver (#11637): composes a settlement's <see cref="TownPlan"/> building
+/// containers with <see cref="TownCulture"/>, <see cref="TownWealth"/>, and <see cref="PeopleCatalog"/> on demand, with
+/// zero world-creation resident baking and zero save bytes for untouched towns.
+/// <list type="bullet">
+/// <item>Every draw uses keyed hashing (<see cref="Hash"/> / <see cref="Unit"/>), so residents in one building never consume
+/// another building's RNG stream and <c>#11407</c> block swaps preserve existing residents' <see cref="PersonId"/>s.</item>
+/// <item>Adult residents draw on <c>{col},{row}/{slot}/{adultIdx}</c>. Future children are reserved on a separate keyed
+/// <c>{col},{row}/{slot}/child/{childIdx}</c> stream so turning children on later never shifts adult counts or IDs.</item>
+/// </list>
+/// </summary>
+internal static class TownPopulation
+{
+    private const ulong FnvOffsetBasis = 14695981039346656037UL;
+    private const ulong FnvPrime = 1099511628211UL;
+    private const ulong MixFirst = 0xBF58476D1CE4E5B9UL;
+    private const ulong MixSecond = 0x94D049BB133111EBUL;
+
+    private const double MinParam = 0.0, MaxParam = 1.0;
+    private const double MinHeightMetres = 1.40, MaxHeightMetres = 2.05;
+    private const int MaximumTraitsPerPerson = 2;
+
+    /// <summary>Canonical durable <see cref="PersonId"/> for one deterministic town slot.</summary>
+    internal static PersonId TownSlotId(string settlementKey, string slotKey) =>
+        new(NonZeroHash($"person|town|{settlementKey}|{slotKey}"));
+
+    /// <summary>Canonical durable <see cref="PersonId"/> for one world-scope notable individual.</summary>
+    internal static PersonId NotablePersonId(string notableId) =>
+        new(NonZeroHash($"person|notable|{notableId}"));
+
+    /// <summary>Canonical slot key for an adult resident at index <paramref name="adultIndex"/> in a building container.</summary>
+    internal static string AdultSlotKey(int column, int row, string buildingSlot, int adultIndex) =>
+        string.Create(CultureInfo.InvariantCulture, $"{column},{row}/{buildingSlot}/{adultIndex}");
+
+    /// <summary>Reserved canonical slot key for a future child resident (separate keyed stream; never shifts adult IDs).</summary>
+    internal static string ChildSlotKey(int column, int row, string buildingSlot, int childIndex) =>
+        string.Create(CultureInfo.InvariantCulture, $"{column},{row}/{buildingSlot}/child/{childIndex}");
+
+    /// <summary>Resolves the deterministic human population of a stood <see cref="TownSite"/>.</summary>
+    internal static TownRoster Resolve(
+        ulong worldSeed,
+        TownSite site,
+        TownContent townContent,
+        string valley,
+        TownCulture culture,
+        PeopleCatalog catalog) =>
+        Resolve(worldSeed, site.Settlement, site.Plan, townContent, valley, culture, catalog);
+
+    /// <summary>
+    /// Resolves the deterministic human population of a settlement from its <see cref="TownPlan"/>,
+    /// usable both live in-game and offline in Studio's golden-seed People census preview.
+    /// </summary>
+    internal static TownRoster Resolve(
+        ulong worldSeed,
+        Settlement settlement,
+        TownPlan plan,
+        TownContent townContent,
+        string valley,
+        TownCulture culture,
+        PeopleCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(settlement);
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(townContent);
+        ArgumentNullException.ThrowIfNull(culture);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        SettlementPopulationSpec settlementSpec = catalog.Settlements.Settlements[settlement.Kind];
+        double fortuneScale = catalog.Settlements.FortuneDensity[plan.Fortune];
+        double wealthScale = settlementSpec.WealthMultipliers[plan.Wealth];
+
+        List<PendingHousehold> households = [];
+        List<PendingResident> residents = [];
+        List<PendingWorkPost> workPosts = [];
+
+        // 1. Walk every cell and building/work-anchor container in deterministic (column, row, slot) order.
+        foreach ((int column, int row, PlanCell cell) in plan.All().OrderBy(item => item.Column).ThenBy(item => item.Row))
+        {
+            TownBlock block = townContent.Variants[cell.Variant];
+            Wealth blockWealth = TownWealth.At(plan.Wealth, block);
+            string blockKey = string.Create(CultureInfo.InvariantCulture, $"{settlement.Key}|block:{column},{row}");
+
+            foreach (BlockBuilding building in block.Buildings.OrderBy(b => b.Slot, StringComparer.Ordinal))
+            {
+                string fill = plan.Fills.TryGetValue((column, row, building.Slot), out string? chosen) ? chosen : "";
+                string containerKey = ResolveBuildingContainerKey(building, fill, catalog.Settlements.Containers);
+                if (!catalog.Settlements.Containers.TryGetValue(containerKey, out BuildingContainerSpec? container))
+                    continue;
+
+                PersonAnchorRef anchor = new(column, row, building.Slot, containerKey, building.Type, fill.Length > 0 ? fill : null, building.Service);
+                string buildingKey = string.Create(CultureInfo.InvariantCulture, $"{settlement.Key}|{column},{row}/{building.Slot}");
+
+                // Housing container: draws culture tradition/shading and adult members on their own keyed stream.
+                if (container.Housing.Kind != HouseholdKind.None && container.Housing.MaxHousehold > 0)
+                {
+                    CultureBuilding cultureBuilding = building.Service is not null ? CultureBuilding.Shop : CultureBuilding.Home;
+                    CultureTradition tradition = culture.Draw(settlement.Kind, valley, blockKey, buildingKey, cultureBuilding);
+                    string shading = ResolveConcreteShading(worldSeed, buildingKey, tradition.Shading, catalog.Cultures);
+                    CulturalShadingSpec shadingSpec = catalog.Cultures.Shadings[shading];
+
+                    int count = DrawHouseholdSize(worldSeed, buildingKey, container.Housing, fortuneScale * wealthScale);
+                    if (count > 0)
+                    {
+                        HouseholdKind householdKind = container.Housing.Kind == HouseholdKind.Family
+                            && count > 1
+                            && Unit($"{worldSeed}|{buildingKey}|boarding") < container.Housing.BoardingChance
+                                ? HouseholdKind.Boarding
+                                : container.Housing.Kind;
+
+                        string sharedSurname = Pick(shadingSpec.Surnames, Unit($"{worldSeed}|{buildingKey}|surname"));
+                        string householdId = string.Create(CultureInfo.InvariantCulture, $"{settlement.Key}|{column},{row}/{building.Slot}");
+                        List<PersonId> memberIds = new(count);
+
+                        for (int adultIndex = 0; adultIndex < count; adultIndex++)
+                        {
+                            string slotKey = AdultSlotKey(column, row, building.Slot, adultIndex);
+                            PersonId id = TownSlotId(settlement.Key, slotKey);
+                            memberIds.Add(id);
+
+                            string memberKey = $"{worldSeed}|{settlement.Key}|{slotKey}";
+                            string memberShading = householdKind == HouseholdKind.Family
+                                ? shading
+                                : ResolveConcreteShading(worldSeed, memberKey, tradition.Shading, catalog.Cultures);
+                            CulturalShadingSpec memberShadingSpec = catalog.Cultures.Shadings[memberShading];
+                            string surname = householdKind == HouseholdKind.Family
+                                ? sharedSurname
+                                : Pick(memberShadingSpec.Surnames, Unit($"{memberKey}|surname"));
+
+                            residents.Add(new PendingResident(
+                                id,
+                                slotKey,
+                                memberKey,
+                                householdId,
+                                householdKind,
+                                surname,
+                                memberShading,
+                                tradition.Id,
+                                blockWealth,
+                                anchor));
+                        }
+
+                        households.Add(new PendingHousehold(
+                            householdId,
+                            anchor,
+                            householdKind,
+                            sharedSurname,
+                            tradition.Id,
+                            shading,
+                            [.. memberIds]));
+                    }
+                }
+
+                // Building workplace posts (innkeeper, provisioner, butcher, dry-goods-keeper, millwright, crofter, etc.).
+                AddWorkPosts(worldSeed, settlement.Key, anchor, container.WorkPosts, fortuneScale, workPosts);
+            }
+
+            // Open work-anchor blocks without building slots (quay, garden).
+            string blockContainerKey = $"block.{block.Role}";
+            if (catalog.Settlements.Containers.TryGetValue(blockContainerKey, out BuildingContainerSpec? blockContainer)
+                && blockContainer.WorkPosts.Length > 0)
+            {
+                PersonAnchorRef blockAnchor = new(column, row, block.Role, blockContainerKey, block.Role, null, null);
+                AddWorkPosts(worldSeed, settlement.Key, blockAnchor, blockContainer.WorkPosts, fortuneScale, workPosts);
+            }
+        }
+
+        // 2. Assign workplace posts to residents (preferring live-in residents of that container first, then unassigned residents).
+        HashSet<PersonId> claimed = [];
+        List<WorkPostRecord> resolvedPosts = new(workPosts.Count);
+        foreach (PendingWorkPost post in workPosts)
+        {
+            PendingResident? assignee = null;
+            if (post.PrefersLiveIn)
+            {
+                assignee = residents.FirstOrDefault(r =>
+                    !claimed.Contains(r.Id)
+                    && r.Home.Column == post.Anchor.Column
+                    && r.Home.Row == post.Anchor.Row
+                    && string.Equals(r.Home.Slot, post.Anchor.Slot, StringComparison.Ordinal));
+            }
+
+            assignee ??= PickBestUnassignedResident(worldSeed, post, residents, claimed);
+            if (assignee is not null)
+            {
+                claimed.Add(assignee.Id);
+                assignee.AssignedRoleId = post.RoleId;
+                assignee.AssignedWork = post.Anchor;
+            }
+
+            resolvedPosts.Add(new WorkPostRecord(post.Id, post.Anchor, post.RoleId, post.PrefersLiveIn, assignee?.Id));
+        }
+
+        // 3. Fill any remaining unassigned adults from the settlement kind's role budget (+ Capital / Farmed bonuses).
+        Dictionary<string, double> fallbackRoles = BuildFallbackRoleWeights(settlement, settlementSpec);
+        Dictionary<string, HashSet<string>> householdGivenNames = new(StringComparer.Ordinal);
+        List<PersonRecord> resolvedPeople = new(residents.Count);
+        foreach (PendingResident r in residents)
+        {
+            string roleId = r.AssignedRoleId ?? WeightedPick(fallbackRoles, Unit($"{r.MemberKey}|fallback-role"));
+            PersonRoleSpec role = catalog.Roles[roleId];
+            if (!householdGivenNames.TryGetValue(r.HouseholdId, out HashSet<string>? usedNames))
+                householdGivenNames[r.HouseholdId] = usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            resolvedPeople.Add(ComposePerson(worldSeed, settlement.Key, r, role, catalog, usedNames));
+        }
+
+        HouseholdRecord[] resolvedHouseholds = [.. households.Select(h =>
+            new HouseholdRecord(h.Id, settlement.Key, h.Home, h.Kind, h.Surname, h.TraditionId, h.Shading, h.Members))];
+
+        return new TownRoster(
+            worldSeed,
+            settlement.Key,
+            settlement.Name,
+            settlement.Kind,
+            valley,
+            plan.Wealth,
+            plan.Fortune,
+            resolvedHouseholds,
+            resolvedPeople,
+            resolvedPosts);
+    }
+
+    private static PersonRecord ComposePerson(
+        ulong worldSeed,
+        string settlementKey,
+        PendingResident r,
+        PersonRoleSpec role,
+        PeopleCatalog catalog,
+        HashSet<string> usedHouseholdGivenNames)
+    {
+        CulturalShadingSpec shading = catalog.Cultures.Shadings[r.Shading];
+        catalog.Cultures.Traditions.TryGetValue(r.TraditionId, out TraditionPeopleModifier? traditionMod);
+
+        double genderRoll = Unit($"{r.MemberKey}|gender");
+        double femaleShare = role.FemaleWeight / (role.FemaleWeight + role.MaleWeight);
+        PersonGender gender = genderRoll < femaleShare ? PersonGender.Female : PersonGender.Male;
+
+        // Adults-only draw in Phase 1 (Child band is explicitly excluded from adult stream; future children use /child/{idx}).
+        IReadOnlyDictionary<PersonAgeBand, double> adultWeights = role.AgeWeights
+            .Where(pair => pair.Key != PersonAgeBand.Child && pair.Value > 0)
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        PersonAgeBand ageBand = WeightedPick(adultWeights, Unit($"{r.MemberKey}|age-band"));
+
+        string[] givenPool = gender == PersonGender.Female ? shading.FemaleNames : shading.MaleNames;
+        string givenName = PickDistinct(givenPool, Unit($"{r.MemberKey}|given-name"), usedHouseholdGivenNames);
+
+        // Combine role, shading, and optional tradition wardrobe tags & schedule nudges.
+        HashSet<string> mergedTags = new(StringComparer.Ordinal);
+        foreach (string tag in role.WardrobeTags) mergedTags.Add(tag);
+        foreach (string tag in shading.WardrobeTags) mergedTags.Add(tag);
+        if (traditionMod is not null)
+            foreach (string tag in traditionMod.WardrobeTags) mergedTags.Add(tag);
+        string[] wardrobeTags = [.. mergedTags.Order(StringComparer.Ordinal)];
+
+        string[] traitTags = PickTraits(role.TraitTags, r.MemberKey);
+
+        double eveningSocial = shading.ScheduleNudges.EveningSocial + (traditionMod?.ScheduleNudges.EveningSocial ?? 0d);
+        double devotional = shading.ScheduleNudges.Devotional + (traditionMod?.ScheduleNudges.Devotional ?? 0d);
+
+        PersonLookSpec look = ResolveLook(r.MemberKey, gender, ageBand, r.Wealth, role, shading, traditionMod, wardrobeTags, catalog.Looks);
+        ulong recipeSeed = NonZeroHash($"parahuman|{worldSeed}|{settlementKey}|{r.SlotKey}");
+
+        return new PersonRecord(
+            r.Id,
+            PersonOriginKind.TownSlot,
+            settlementKey,
+            r.SlotKey,
+            givenName,
+            r.Surname,
+            r.HouseholdId,
+            r.HouseholdKind,
+            gender,
+            ageBand,
+            role.Id,
+            role.ScheduleId,
+            r.Shading,
+            r.TraditionId,
+            r.Wealth,
+            r.Home,
+            r.AssignedWork,
+            traitTags,
+            eveningSocial,
+            devotional,
+            look,
+            recipeSeed);
+    }
+
+    private static PersonLookSpec ResolveLook(
+        string memberKey,
+        PersonGender gender,
+        PersonAgeBand ageBand,
+        Wealth wealth,
+        PersonRoleSpec role,
+        CulturalShadingSpec shading,
+        TraditionPeopleModifier? traditionMod,
+        string[] wardrobeTags,
+        PeopleLooksConfig looks)
+    {
+        LookProfileSpec[] candidates = [.. looks.Profiles.Values
+            .Where(profile => profile.Genders.Contains(gender))
+            .OrderBy(profile => profile.Id, StringComparer.Ordinal)];
+
+        Dictionary<LookProfileSpec, double> scored = [];
+        foreach (LookProfileSpec profile in candidates)
+        {
+            double score = 1.0;
+            foreach (string tag in profile.MatchTags)
+                if (wardrobeTags.Contains(tag, StringComparer.Ordinal)) score += 1.5;
+            if (profile.Wealths.Length == 0 || profile.Wealths.Contains(wealth))
+                score += 1.25;
+            scored[profile] = score;
+        }
+
+        LookProfileSpec chosen = WeightedPick(scored, Unit($"{memberKey}|look-profile"));
+
+        double height = Math.Clamp(
+            chosen.HeightRange.Sample(Unit($"{memberKey}|height")) + role.BodyBias.Height.Sample(Unit($"{memberKey}|height-bias")),
+            MinHeightMetres, MaxHeightMetres);
+        double age = Math.Clamp(looks.AgeRanges[ageBand].Sample(Unit($"{memberKey}|age")), MinParam, MaxParam);
+        double muscle = Math.Clamp(
+            chosen.MuscleRange.Sample(Unit($"{memberKey}|muscle")) + role.BodyBias.Muscle.Sample(Unit($"{memberKey}|muscle-bias")),
+            MinParam, MaxParam);
+        double fat = Math.Clamp(
+            chosen.FatRange.Sample(Unit($"{memberKey}|fat")) + role.BodyBias.Fat.Sample(Unit($"{memberKey}|fat-bias")),
+            MinParam, MaxParam);
+
+        string skinTone = Pick(shading.SkinTones, Unit($"{memberKey}|skin"));
+        string hairColour = WeightedPick(shading.HairColours, Unit($"{memberKey}|hair"));
+        string eyeColour = WeightedPick(shading.EyeColours, Unit($"{memberKey}|eyes"));
+
+        // Prefer tradition palette bias when present, mixed with shading palette bias.
+        string[] palettePool = traditionMod is { PaletteBias.Length: > 0 }
+            ? [.. traditionMod.PaletteBias, .. shading.PaletteBias]
+            : shading.PaletteBias;
+        string paletteId = Pick(palettePool, Unit($"{memberKey}|palette"));
+        string accentColour = looks.Palettes[paletteId];
+
+        return new PersonLookSpec(
+            chosen.Id,
+            chosen.ArchetypeId,
+            looks.SkinMode,
+            looks.IrisPx,
+            Math.Round(height, 3),
+            Math.Round(age, 3),
+            Math.Round(muscle, 3),
+            Math.Round(fat, 3),
+            skinTone,
+            hairColour,
+            eyeColour,
+            paletteId,
+            accentColour,
+            chosen.GarmentSlots,
+            wardrobeTags);
+    }
+
+    private static string ResolveBuildingContainerKey(
+        BlockBuilding building,
+        string fill,
+        IReadOnlyDictionary<string, BuildingContainerSpec> containers)
+    {
+        if (building.Type == TownBlock.LotType) return TownBlock.LotType;
+        if (building.Type == "house")
+        {
+            if (fill.StartsWith("town-house-", StringComparison.Ordinal) && containers.ContainsKey("house.town-house"))
+                return "house.town-house";
+            return "house.cottage";
+        }
+
+        if (building.Type == "shop" && fill.StartsWith("trading-house-", StringComparison.Ordinal)
+            && containers.ContainsKey("shop.trading-house"))
+            return "shop.trading-house";
+
+        if (building.Service is { Length: > 0 } service)
+        {
+            string qualified = $"{building.Type}.{service}";
+            if (containers.ContainsKey(qualified)) return qualified;
+        }
+
+        return building.Type;
+    }
+
+    private static string ResolveConcreteShading(ulong worldSeed, string key, string rawShading, PeopleCulturesConfig cultures)
+    {
+        if (cultures.Shadings.ContainsKey(rawShading)) return rawShading;
+        return WeightedPick(cultures.MixedWeights, Unit($"{worldSeed}|{key}|mixed-shading"));
+    }
+
+    private static int DrawHouseholdSize(ulong worldSeed, string key, ContainerHousingSpec housing, double densityMultiplier)
+    {
+        if (housing.MaxHousehold <= 0) return 0;
+        double unit = Unit($"{worldSeed}|{key}|household-size");
+        double raw = housing.MinHousehold + (unit * (housing.MaxHousehold - housing.MinHousehold + 1));
+        int baseCount = Math.Clamp((int)Math.Floor(raw), housing.MinHousehold, housing.MaxHousehold);
+        int scaled = (int)Math.Round(baseCount * densityMultiplier, MidpointRounding.AwayFromZero);
+        int floor = housing.MinHousehold > 0 ? 1 : 0;
+        return Math.Clamp(scaled, floor, housing.MaxHousehold);
+    }
+
+    private static void AddWorkPosts(
+        ulong worldSeed,
+        string settlementKey,
+        PersonAnchorRef anchor,
+        ContainerWorkPostSpec[] specs,
+        double fortuneScale,
+        List<PendingWorkPost> target)
+    {
+        foreach (ContainerWorkPostSpec spec in specs)
+        {
+            string baseKey = $"{worldSeed}|{settlementKey}|{anchor.Key}|{spec.PostId}";
+            int count = spec.Min == spec.Max
+                ? spec.Min
+                : Math.Clamp(
+                    (int)Math.Round((spec.Min + Math.Floor(Unit($"{baseKey}|count") * (spec.Max - spec.Min + 1))) * fortuneScale, MidpointRounding.AwayFromZero),
+                    spec.Min,
+                    spec.Max);
+
+            for (int index = 0; index < count; index++)
+            {
+                string postId = count == 1 ? spec.PostId : string.Create(CultureInfo.InvariantCulture, $"{spec.PostId}-{index}");
+                string roleId = Pick(spec.Roles, Unit($"{baseKey}|role|{index}"));
+                PersonAnchorRef postAnchor = anchor with { PostId = postId };
+                target.Add(new PendingWorkPost($"{settlementKey}|{postAnchor.Key}", postAnchor, roleId, spec.PrefersLiveIn));
+            }
+        }
+    }
+
+    private static PendingResident? PickBestUnassignedResident(
+        ulong worldSeed,
+        PendingWorkPost post,
+        List<PendingResident> residents,
+        HashSet<PersonId> claimed)
+    {
+        PendingResident? best = null;
+        ulong bestScore = 0;
+        foreach (PendingResident resident in residents)
+        {
+            if (claimed.Contains(resident.Id)) continue;
+            ulong score = Hash($"{worldSeed}|{post.Id}|{resident.Id.Value}");
+            if (best is null || score > bestScore)
+            {
+                best = resident;
+                bestScore = score;
+            }
+        }
+
+        return best;
+    }
+
+    private static Dictionary<string, double> BuildFallbackRoleWeights(Settlement settlement, SettlementPopulationSpec spec)
+    {
+        Dictionary<string, double> weights = new(spec.UnassignedRoles, StringComparer.Ordinal);
+        if (settlement.Capital)
+            foreach ((string role, double bonus) in spec.CapitalBonusRoles)
+                weights[role] = weights.GetValueOrDefault(role) + bonus;
+        if (settlement.Farmed)
+            foreach ((string role, double bonus) in spec.FarmedBonusRoles)
+                weights[role] = weights.GetValueOrDefault(role) + bonus;
+        return weights;
+    }
+
+    private static string[] PickTraits(string[] pool, string memberKey)
+    {
+        if (pool.Length <= MaximumTraitsPerPerson) return [.. pool];
+        List<string> left = [.. pool];
+        List<string> picked = new(MaximumTraitsPerPerson);
+        for (int k = 0; k < MaximumTraitsPerPerson && left.Count > 0; k++)
+        {
+            string trait = Pick(left, Unit($"{memberKey}|trait|{k}"));
+            picked.Add(trait);
+            left.Remove(trait);
+        }
+
+        return [.. picked];
+    }
+
+    private static T Pick<T>(IReadOnlyList<T> items, double unit) =>
+        items[Math.Clamp((int)(unit * items.Count), 0, items.Count - 1)];
+
+    private static string PickDistinct(IReadOnlyList<string> items, double unit, HashSet<string> used)
+    {
+        int start = Math.Clamp((int)(unit * items.Count), 0, items.Count - 1);
+        for (int offset = 0; offset < items.Count; offset++)
+        {
+            string candidate = items[(start + offset) % items.Count];
+            if (used.Add(candidate)) return candidate;
+        }
+
+        return items[start];
+    }
+
+    private static T WeightedPick<T>(IReadOnlyDictionary<T, double> weights, double unit) where T : notnull
+    {
+        double total = 0;
+        foreach (double weight in weights.Values)
+            if (weight > 0) total += weight;
+
+        double target = unit * total;
+        T last = default!;
+        foreach ((T key, double weight) in weights)
+        {
+            if (weight <= 0) continue;
+            last = key;
+            target -= weight;
+            if (target < 0) return key;
+        }
+
+        return last;
+    }
+
+    /// <summary>Keyed 64-bit hash (FNV-1a + SplitMix64 finish), matching <see cref="TownCulture.Unit"/>.</summary>
+    internal static ulong Hash(string key)
+    {
+        ulong hash = FnvOffsetBasis;
+        foreach (char c in key) hash = (hash ^ c) * FnvPrime;
+        hash = (hash ^ (hash >> 30)) * MixFirst;
+        hash = (hash ^ (hash >> 27)) * MixSecond;
+        return hash ^ (hash >> 31);
+    }
+
+    internal static ulong NonZeroHash(string key) => Hash(key) is 0UL ? 1UL : Hash(key);
+
+    internal static double Unit(string key) => (Hash(key) >> 11) * (1.0 / (1UL << 53));
+
+    private sealed class PendingHousehold(
+        string id,
+        PersonAnchorRef home,
+        HouseholdKind kind,
+        string surname,
+        string traditionId,
+        string shading,
+        PersonId[] members)
+    {
+        internal string Id { get; } = id;
+        internal PersonAnchorRef Home { get; } = home;
+        internal HouseholdKind Kind { get; } = kind;
+        internal string Surname { get; } = surname;
+        internal string TraditionId { get; } = traditionId;
+        internal string Shading { get; } = shading;
+        internal PersonId[] Members { get; } = members;
+    }
+
+    private sealed class PendingResident(
+        PersonId id,
+        string slotKey,
+        string memberKey,
+        string householdId,
+        HouseholdKind householdKind,
+        string surname,
+        string shading,
+        string traditionId,
+        Wealth wealth,
+        PersonAnchorRef home)
+    {
+        internal PersonId Id { get; } = id;
+        internal string SlotKey { get; } = slotKey;
+        internal string MemberKey { get; } = memberKey;
+        internal string HouseholdId { get; } = householdId;
+        internal HouseholdKind HouseholdKind { get; } = householdKind;
+        internal string Surname { get; } = surname;
+        internal string Shading { get; } = shading;
+        internal string TraditionId { get; } = traditionId;
+        internal Wealth Wealth { get; } = wealth;
+        internal PersonAnchorRef Home { get; } = home;
+        internal string? AssignedRoleId { get; set; }
+        internal PersonAnchorRef? AssignedWork { get; set; }
+    }
+
+    private sealed record PendingWorkPost(string Id, PersonAnchorRef Anchor, string RoleId, bool PrefersLiveIn);
+}

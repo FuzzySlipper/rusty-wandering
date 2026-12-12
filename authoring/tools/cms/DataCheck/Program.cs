@@ -20,6 +20,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Birds;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.WorldGen;
@@ -32,6 +33,25 @@ const string NamesFile = "settlements/names.json";
 const string CultureFile = "culture/catalog.json";
 const string WildlifeFile = "wildlife/kinds.json";
 const string BirdsFile = "birds/birds.json";
+string[] peopleFiles = [PeopleCatalog.SettlementsFile, PeopleCatalog.RolesFile, PeopleCatalog.CulturesFile, PeopleCatalog.LooksFile];
+
+if (args.Length == 3 && args[0] == "people")
+{
+    try
+    {
+        string rootDir = Path.GetFullPath(args[1]);
+        TownContent townContent = ReadTownContent(rootDir, unread);
+        TownCulture culture = TownCulture.Read(File.ReadAllText(Path.Combine(rootDir, CultureFile)));
+        PeopleCatalog people = ReadPeopleCatalog(rootDir, culture);
+        Console.WriteLine(PeoplePreview.Run(townContent, culture, people, args[2]));
+        return 0;
+    }
+    catch (Exception error) when (error is InvalidDataException or JsonException or KeyNotFoundException or IOException)
+    {
+        Console.Error.WriteLine(error.Message);
+        return 2;
+    }
+}
 
 if (args.Length == 3 && args[0] == "culture")
 {
@@ -113,7 +133,16 @@ try
     }
     else if (file == CultureFile)
     {
-        TownCulture.Read(candidate);
+        TownCulture culture = TownCulture.Read(candidate);
+        if (peopleFiles.All(f => File.Exists(Path.Combine(root, f))))
+            ReadPeopleCatalog(root, culture);
+    }
+    else if (peopleFiles.Contains(file))
+    {
+        TownCulture? culture = File.Exists(Path.Combine(root, CultureFile))
+            ? TownCulture.Read(File.ReadAllText(Path.Combine(root, CultureFile)))
+            : null;
+        ReadPeopleCatalog(root, culture, file, candidate);
     }
     else if (file == WildlifeFile)
     {
@@ -139,3 +168,28 @@ catch (Exception error) when (error is InvalidDataException or JsonException or 
 Console.WriteLine(JsonSerializer.Serialize(new { problems },
     new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
 return 0;
+
+static TownContent ReadTownContent(string contentRoot, string[] ignoredExtensions)
+{
+    string towns = Path.Combine(contentRoot, "towns");
+    ProductContentFile[] files = Directory.GetFiles(towns, "*", SearchOption.AllDirectories)
+        .Where(path => !ignoredExtensions.Contains(Path.GetExtension(path)))
+        .Select(path => new ProductContentFile(
+            Encoding.UTF8.GetBytes(Path.GetRelativePath(contentRoot, path).Replace('\\', '/')),
+            File.ReadAllBytes(path)))
+        .ToArray();
+    return TownContent.Read(new ProductContent(files));
+}
+
+static PeopleCatalog ReadPeopleCatalog(string contentRoot, TownCulture? culture, string? overrideFile = null, string? overrideJson = null)
+{
+    string Text(string relative) => string.Equals(relative, overrideFile, StringComparison.Ordinal)
+        ? overrideJson!
+        : File.ReadAllText(Path.Combine(contentRoot, relative));
+    return PeopleCatalog.Read(
+        Text(PeopleCatalog.SettlementsFile),
+        Text(PeopleCatalog.RolesFile),
+        Text(PeopleCatalog.CulturesFile),
+        Text(PeopleCatalog.LooksFile),
+        culture);
+}

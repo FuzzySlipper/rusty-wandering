@@ -267,6 +267,82 @@
       "writable": true,
       "wiki": ["wandering-years/birds"],
       "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "people-settlements",
+      "label": "People settlements",
+      "description": "Settlement population recipes, fortune density scaling, and building-container housing/workpost rules.",
+      "icon": "🏘️",
+      "group": "People",
+      "sidebar": true,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/people/settlements.json",
+        "collectionPath": "settlements",
+        "settingsKeys": ["about", "wiki", "fortuneDensity", "containers"]
+      },
+      "titleField": "label",
+      "listColumns": ["summary"],
+      "writable": true,
+      "wiki": ["wandering-years/towns-and-explorers", "wandering-years/naming-and-culture"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "people-roles",
+      "label": "People roles",
+      "description": "Human person-type buckets: schedules, demographic weights, body biases, wardrobe tags and trait tags.",
+      "icon": "🧑",
+      "group": "People",
+      "sidebar": true,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/people/roles.json",
+        "collectionPath": "roles",
+        "settingsKeys": ["about", "wiki", "ageBands"]
+      },
+      "titleField": "name",
+      "listColumns": ["schedule", "placed"],
+      "writable": true,
+      "wiki": ["wandering-years/towns-and-explorers"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "people-cultures",
+      "label": "People cultures",
+      "description": "Additive cultural shading modifiers over TownCulture: personal name pools, appearance tones, palettes and custom nudges.",
+      "icon": "🧵",
+      "group": "People",
+      "sidebar": true,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/people/cultures.json",
+        "collectionPath": "shadings",
+        "settingsKeys": ["about", "wiki", "mixedWeights", "traditions"]
+      },
+      "titleField": "name",
+      "listColumns": ["summary"],
+      "writable": true,
+      "wiki": ["wandering-years/naming-and-culture", "wandering-years/religion-and-customs"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "people-looks",
+      "label": "People looks",
+      "description": "Decoupled visual and rusty-parahuman recipe mapping profiles, age ranges and Living Worlds palettes.",
+      "icon": "🎭",
+      "group": "People",
+      "sidebar": true,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/people/looks.json",
+        "collectionPath": "profiles",
+        "settingsKeys": ["about", "wiki", "skinMode", "irisPx", "ageRanges", "palettes"]
+      },
+      "titleField": "label",
+      "listColumns": ["archetype"],
+      "writable": true,
+      "wiki": ["wandering-years/visual-direction", "wandering-years/towns-and-explorers"],
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
     }
   ],
   "plugins": [
@@ -294,6 +370,15 @@
       "tabLabel": "Culture map",
       "group": "Culture",
       "uiModule": "plugin/culture.mjs",
+      "slots": ["tab"],
+      "apiProxy": {"service": "wandering-api"}
+    },
+    {
+      "id": "people-census",
+      "label": "People census",
+      "tabLabel": "People census",
+      "group": "People",
+      "uiModule": "plugin/people.mjs",
       "slots": ["tab"],
       "apiProxy": {"service": "wandering-api"}
     },

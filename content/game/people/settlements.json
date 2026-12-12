@@ -1,0 +1,386 @@
+{
+  "about": "Wandering Years' settlement population recipes and building containers (#11637): maps TownBlock building slots and work-anchor blocks to households and workplace posts, and sets fallback adult role budgets per SettlementKind. Read by CraftSurvive.Game.Modules.People.PeopleCatalog.",
+  "wiki": [
+    "wandering-years/towns-and-explorers",
+    "wandering-years/naming-and-culture"
+  ],
+  "fortuneDensity": {
+    "Declining": 0.75,
+    "Steady": 1.0,
+    "Thriving": 1.15
+  },
+  "containers": {
+    "house.town-house": {
+      "housing": {
+        "kind": "family",
+        "minHousehold": 2,
+        "maxHousehold": 5,
+        "boardingChance": 0.25
+      },
+      "workposts": []
+    },
+    "house.cottage": {
+      "housing": {
+        "kind": "family",
+        "minHousehold": 1,
+        "maxHousehold": 4,
+        "boardingChance": 0.05
+      },
+      "workposts": []
+    },
+    "service.inn": {
+      "housing": {
+        "kind": "live-in",
+        "minHousehold": 1,
+        "maxHousehold": 2,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "keeper",
+          "roles": ["innkeeper"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": true
+        },
+        {
+          "postId": "hand",
+          "roles": ["tavern-hand"],
+          "min": 0,
+          "max": 2,
+          "prefersLiveIn": false
+        }
+      ]
+    },
+    "shop.trading-house": {
+      "housing": {
+        "kind": "live-in",
+        "minHousehold": 1,
+        "maxHousehold": 3,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "keeper",
+          "roles": ["trader", "provisioner"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": true
+        },
+        {
+          "postId": "assistant",
+          "roles": ["keeper", "labourer"],
+          "min": 0,
+          "max": 1,
+          "prefersLiveIn": true
+        }
+      ]
+    },
+    "shop.provisioner": {
+      "housing": {
+        "kind": "live-in",
+        "minHousehold": 1,
+        "maxHousehold": 2,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "keeper",
+          "roles": ["provisioner"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": true
+        }
+      ]
+    },
+    "shop.butcher": {
+      "housing": {
+        "kind": "live-in",
+        "minHousehold": 0,
+        "maxHousehold": 2,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "keeper",
+          "roles": ["butcher"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": true
+        }
+      ]
+    },
+    "shop.goods": {
+      "housing": {
+        "kind": "live-in",
+        "minHousehold": 0,
+        "maxHousehold": 2,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "keeper",
+          "roles": ["dry-goods-keeper"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": true
+        }
+      ]
+    },
+    "stall.butcher": {
+      "housing": {
+        "kind": "none",
+        "minHousehold": 0,
+        "maxHousehold": 0,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "keeper",
+          "roles": ["butcher", "keeper"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": false
+        }
+      ]
+    },
+    "stall.goods": {
+      "housing": {
+        "kind": "none",
+        "minHousehold": 0,
+        "maxHousehold": 0,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "keeper",
+          "roles": ["dry-goods-keeper", "keeper"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": false
+        }
+      ]
+    },
+    "mill": {
+      "housing": {
+        "kind": "none",
+        "minHousehold": 0,
+        "maxHousehold": 0,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "miller",
+          "roles": ["millwright"],
+          "min": 1,
+          "max": 2,
+          "prefersLiveIn": false
+        }
+      ]
+    },
+    "barn": {
+      "housing": {
+        "kind": "none",
+        "minHousehold": 0,
+        "maxHousehold": 0,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "hand",
+          "roles": ["crofter"],
+          "min": 1,
+          "max": 2,
+          "prefersLiveIn": false
+        }
+      ]
+    },
+    "block.quay": {
+      "housing": {
+        "kind": "none",
+        "minHousehold": 0,
+        "maxHousehold": 0,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "dock",
+          "roles": ["dockhand"],
+          "min": 1,
+          "max": 3,
+          "prefersLiveIn": false
+        }
+      ]
+    },
+    "block.garden": {
+      "housing": {
+        "kind": "none",
+        "minHousehold": 0,
+        "maxHousehold": 0,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "plot",
+          "roles": ["gardener"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": false
+        }
+      ]
+    },
+    "lot": {
+      "housing": {
+        "kind": "none",
+        "minHousehold": 0,
+        "maxHousehold": 0,
+        "boardingChance": 0.0
+      },
+      "workposts": []
+    }
+  },
+  "settlements": {
+    "Port": {
+      "label": "Port",
+      "summary": "Chartered maritime port: busy quays, boarding houses, tradesfolk, and river-freight hands.",
+      "unassignedRoles": {
+        "dockhand": 3.5,
+        "labourer": 2.5,
+        "carpenter": 2.0,
+        "homemaker": 2.5,
+        "townsfolk": 2.5,
+        "keeper": 1.0
+      },
+      "capitalBonusRoles": {
+        "townsfolk": 2.0,
+        "carpenter": 1.0
+      },
+      "farmedBonusRoles": {
+        "gardener": 1.0,
+        "crofter": 0.8
+      },
+      "wealthMultipliers": {
+        "Modest": 0.9,
+        "Comfortable": 1.0,
+        "Rich": 1.15
+      }
+    },
+    "Town": {
+      "label": "River town",
+      "summary": "Market and mill river town: boatmen, mill hands, shopkeepers, carpenters, and town households.",
+      "unassignedRoles": {
+        "labourer": 2.5,
+        "carpenter": 2.0,
+        "dockhand": 1.5,
+        "homemaker": 2.5,
+        "townsfolk": 2.0,
+        "keeper": 1.0,
+        "crofter": 1.0
+      },
+      "capitalBonusRoles": {},
+      "farmedBonusRoles": {
+        "crofter": 1.5,
+        "gardener": 1.0
+      },
+      "wealthMultipliers": {
+        "Modest": 0.9,
+        "Comfortable": 1.0,
+        "Rich": 1.1
+      }
+    },
+    "Hold": {
+      "label": "Mountain hold",
+      "summary": "High-pass frontier hold: labourers, carpenters, provisioners, and hardy folk keeping the neck.",
+      "unassignedRoles": {
+        "labourer": 3.0,
+        "carpenter": 2.0,
+        "trader": 1.5,
+        "homemaker": 1.5,
+        "townsfolk": 1.0
+      },
+      "capitalBonusRoles": {},
+      "farmedBonusRoles": {},
+      "wealthMultipliers": {
+        "Modest": 0.9,
+        "Comfortable": 1.0,
+        "Rich": 1.05
+      }
+    },
+    "Village": {
+      "label": "Village",
+      "summary": "Settled creek or crossroads village: crofters, mill hands, local storekeepers, and farm households.",
+      "unassignedRoles": {
+        "crofter": 3.5,
+        "homemaker": 2.5,
+        "labourer": 2.0,
+        "carpenter": 1.2,
+        "gardener": 1.0,
+        "townsfolk": 0.8
+      },
+      "capitalBonusRoles": {},
+      "farmedBonusRoles": {
+        "crofter": 1.5,
+        "gardener": 0.8
+      },
+      "wealthMultipliers": {
+        "Modest": 0.95,
+        "Comfortable": 1.0,
+        "Rich": 1.05
+      }
+    },
+    "Hamlet": {
+      "label": "Hamlet",
+      "summary": "Small farming cluster of cottages and barns: crofters, homemakers, and occasional woodworkers.",
+      "unassignedRoles": {
+        "crofter": 4.5,
+        "homemaker": 3.0,
+        "labourer": 1.5,
+        "gardener": 1.0,
+        "carpenter": 0.5
+      },
+      "capitalBonusRoles": {},
+      "farmedBonusRoles": {
+        "crofter": 1.0
+      },
+      "wealthMultipliers": {
+        "Modest": 0.95,
+        "Comfortable": 1.0,
+        "Rich": 1.0
+      }
+    },
+    "Farmstead": {
+      "label": "Farmstead",
+      "summary": "Single working family homestead on an outfield lane.",
+      "unassignedRoles": {
+        "crofter": 5.0,
+        "homemaker": 3.5,
+        "gardener": 1.0,
+        "labourer": 1.0
+      },
+      "capitalBonusRoles": {},
+      "farmedBonusRoles": {},
+      "wealthMultipliers": {
+        "Modest": 1.0,
+        "Comfortable": 1.0,
+        "Rich": 1.0
+      }
+    },
+    "TradingPost": {
+      "label": "Trading post",
+      "summary": "Wild-edge outpost living out of its trading house: factors, relic traders, and tough frontier hands.",
+      "unassignedRoles": {
+        "trader": 4.0,
+        "labourer": 2.5,
+        "keeper": 1.5,
+        "carpenter": 0.8
+      },
+      "capitalBonusRoles": {},
+      "farmedBonusRoles": {},
+      "wealthMultipliers": {
+        "Modest": 1.0,
+        "Comfortable": 1.0,
+        "Rich": 1.0
+      }
+    }
+  }
+}

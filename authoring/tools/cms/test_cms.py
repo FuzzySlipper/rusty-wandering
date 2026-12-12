@@ -637,6 +637,48 @@ class DataCheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, self.assertRaises(NotFoundError):
             DataCheck(Library(golden_dir=Path(temp))).wildlife_preview()
 
+    def test_people_validate_and_preview(self):
+        checker = DataCheck(Library())
+        for rel in (
+            "content/game/people/settlements.json",
+            "content/game/people/roles.json",
+            "content/game/people/cultures.json",
+            "content/game/people/looks.json",
+        ):
+            result = checker.validate({"path": rel, "content": (StudioManifestTests.ROOT / rel).read_text(encoding="utf-8")})
+            self.assertTrue(result["ok"], f"{rel} failed validation: {result['errors']}")
+
+        # A broken cross-file palette reference in cultures.json must be rejected.
+        bad_cultures = (StudioManifestTests.ROOT / "content/game/people/cultures.json").read_text(encoding="utf-8").replace("slate-blue", "no-such-palette")
+        rejected = checker.validate({"path": "content/game/people/cultures.json", "content": bad_cultures})
+        self.assertFalse(rejected["ok"])
+
+        with tempfile.TemporaryDirectory() as temp:
+            golden = Path(temp)
+            (golden / "manifest.json").write_text(json.dumps({"world": {"seed": 19, "generatorVersion": 108, "radius": 275000}}))
+            (golden / "drainage.json").write_text(json.dumps({
+                "reaches": [
+                    {"id": 0, "key": "reach:100:200", "downstream": -1, "catchmentKm2": 5000.0, "points": [0, 0, 1000, 1000]},
+                ],
+            }))
+            (golden / "places.json").write_text(json.dumps({
+                "settlements": [
+                    {"key": "town:Port Lee", "name": "Port Lee", "kind": "Port", "reason": "Mouth", "x": 100, "z": 200, "reach": 0, "capital": True, "farmed": False},
+                    {"key": "tradingpost:Cairn Post", "name": "Cairn Post", "kind": "TradingPost", "reason": "PassFoot", "x": 9000, "z": -3000, "reach": -1, "capital": False, "farmed": False},
+                ],
+            }))
+            preview = DataCheck(Library(golden_dir=golden)).people_preview()
+            self.assertEqual(preview["totals"]["settlements"], 2)
+            self.assertGreater(preview["totals"]["people"], 0)
+            self.assertGreater(preview["totals"]["households"], 0)
+            port = next(s for s in preview["settlements"] if s["key"] == "town:Port Lee")
+            self.assertGreater(port["peopleCount"], 0)
+            post = next(s for s in preview["settlements"] if s["key"] == "tradingpost:Cairn Post")
+            self.assertGreater(post["peopleCount"], 0)
+
+        with tempfile.TemporaryDirectory() as temp, self.assertRaises(NotFoundError):
+            DataCheck(Library(golden_dir=Path(temp))).people_preview()
+
     def test_every_checked_collection_names_the_check(self):
         manifest = json.loads((StudioManifestTests.ROOT / "asset-studio.json").read_text())
         checked = {c["source"]["path"]: c for c in manifest["dataCollections"] if c.get("validate")}
