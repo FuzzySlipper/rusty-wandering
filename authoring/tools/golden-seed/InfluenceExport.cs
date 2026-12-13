@@ -23,8 +23,8 @@ namespace GoldenSeed;
 internal static class InfluenceExport
 {
     internal const int DefaultPixels = 512;
-    /// <summary>Continents generated at once when switching rules off; each generation is itself parallel.</summary>
-    private const int ParallelRuns = 3;
+    /// <summary>Upper bound on continents generated concurrently when switching rules off.</summary>
+    private const int MostParallelRuns = 8;
     /// <summary>A rule's footprint counts where its weight is at least this.</summary>
     private const double FootprintWeight = 0.05;
     /// <summary>Ground counts as changed by a rule where switching it off moves it at least this many metres.</summary>
@@ -142,7 +142,8 @@ internal static class InfluenceExport
 
         // Each switchable rule: the continent again without it, and what changed.
         ConcurrentDictionary<string, JsonObject> offs = [];
-        Parallel.ForEach(rules.Where(rule => rule.Without is not null && !quick), new ParallelOptions { MaxDegreeOfParallelism = ParallelRuns }, rule =>
+        int parallelRuns = Math.Clamp(workers / 2, 1, MostParallelRuns);
+        Parallel.ForEach(rules.Where(rule => rule.Without is not null && !quick), new ParallelOptions { MaxDegreeOfParallelism = parallelRuns }, rule =>
         {
             Stopwatch one = Stopwatch.StartNew();
             JsonObject off = [];

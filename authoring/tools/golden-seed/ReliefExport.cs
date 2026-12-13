@@ -23,9 +23,8 @@ internal static class ReliefExport
     internal const short OffMap = short.MinValue;
     /// <summary>The manifest's format: bump when a tile's encoding changes, so the CMS refuses what it cannot read.</summary>
     private const int Format = 1;
-    /// <summary>Region tiles built in parallel ahead of a row: each fills cores of its own and holds about 30 MB.</summary>
-    private const int MostRegionWorkers = 4;
-    private const int RegionWorkerShare = 4;
+    /// <summary>Region tiles built in parallel ahead of a row: each holds about 30 MB and is mostly single-threaded.</summary>
+    private const int MostRegionWorkers = 12;
 
     internal static int Run(WorldMap map, TerrainRecipe recipe, int step, string output, int workers, Func<int, int, bool> allSea,
         JsonObject source, Action<string> log)
@@ -46,7 +45,7 @@ internal static class ReliefExport
         double regionSeconds = 0, sampleSeconds = 0;
         long bytes = 0;
         JsonArray written = [];
-        int regionWorkers = Math.Clamp(workers / RegionWorkerShare, 1, MostRegionWorkers);
+        int regionWorkers = Math.Clamp(workers, 1, MostRegionWorkers);
         for (int tz = lowZ; tz <= highZ; tz++)
         {
             List<int> row = [.. Enumerable.Range(lowX, highX - lowX + 1).Where(tx => !allSea(tx, tz))];
@@ -126,7 +125,7 @@ internal static class ReliefExport
         {
             long x = minX + ((long)column * step), z = minZ + ((long)row * step);
             heights[(row * side) + column] = map.Contains(x, z)
-                ? (short)Math.Clamp(recipe.ColumnAt(x, z).Surface, short.MinValue + 1, short.MaxValue)
+                ? (short)Math.Clamp(recipe.SurfaceAt(x, z), short.MinValue + 1, short.MaxValue)
                 : OffMap;
         }
 
