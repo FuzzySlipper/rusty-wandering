@@ -572,4 +572,132 @@ Check.Section("MenuDebugModule and DebugStart launch apply destination, camera, 
     });
 });
 
+Check.Section("SimulationTickDriver preserves monotonic 60 Hz fixed-tick Step units across pause, 30x fast-forward, explicit step, and return to 1x (#11666 R11666-3)", () =>
+{
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        const double FixedDt = 1d / 60d;
+        using ProductStore store = new(engine);
+        SimulationTimeControl control = new();
+        TickTimerProbeModule probe = new(FixedDt);
+        double peopleElapsed = 0d;
+        SimulationTickDriver driver = new(control, store, [probe], dt => peopleElapsed += dt);
+
+        // 1. Initial 1x frame at host step 1.
+        driver.AdvanceFrame(new ProductStep(1, 1U, FixedDt));
+        Check.Equal(1L, probe.LastStep, "initial untouched 1x frame starts at host step 1");
+        Check.Equal(1L, driver.CurrentSimulationStep, "driver tracks current step 1");
+        probe.ArmTimer(durationTicks: 600); // 10 seconds at 60 ticks/s -> fires at step 601.
+
+        // 2. Pause for 120 host frames (host step 2..121): zero simulation updates, timer stays unarmed/unfired.
+        Check.That(control.TrySetScale(0d), "scale=0 pauses driver");
+        for (long hostStep = 2; hostStep <= 121; hostStep++)
+        {
+            (int slices, double applied) = driver.AdvanceFrame(new ProductStep(hostStep, 1U, FixedDt));
+            Check.That(slices == 0 && applied == 0d, "paused frame emits zero slices");
+        }
+
+        Check.Equal(1L, probe.LastStep, "pause freezes ProductStep.Step at 1");
+        Check.That(!probe.TimerFired, "10-second timer does not fire while paused");
+
+        // 3. Resume 1x on host step 122: Step advances to 2, NOT jumping forward to host step 122.
+        Check.That(control.TrySetScale(1d), "scale=1 resumes from pause");
+        driver.AdvanceFrame(new ProductStep(122, 1U, FixedDt));
+        Check.Equal(2L, probe.LastStep, "resuming 1x after pause advances Step by +1 (2), without jumping to host step 122");
+        Check.That(!probe.TimerFired, "timer still waiting after 2 ticks");
+
+        // 4. 30x fast-forward for 60 frames (host steps 123..182 -> 30.0 s simulated = 1,800 fixed ticks).
+        Check.That(control.TrySetScale(30d), "scale=30 enters fast-forward");
+        double elapsedBeforeFf = probe.TotalElapsedSeconds;
+        for (long hostStep = 123; hostStep <= 182; hostStep++)
+            driver.AdvanceFrame(new ProductStep(hostStep, 1U, FixedDt));
+
+        Check.Equal(1_802L, probe.LastStep, "60 frames at 30x/60Hz advance Step by exact 1,800 fixed ticks (2 -> 1802)");
+        Check.That(Math.Abs((probe.TotalElapsedSeconds - elapsedBeforeFf) - 30d) < 1e-9,
+            "60 frames at 30x/60Hz deliver exact 30.0 s of ElapsedSeconds matching 1,800 ticks");
+        Check.That(probe.TimerFired && probe.TimerFiredAtStep >= 601L && probe.TimerFiredAtStep <= 616L,
+            $"10-second (600-tick) timer fired at expected simulation step ({probe.TimerFiredAtStep})");
+
+        // 5. Return to 1x on host step 183: Step MUST continue monotonically to 1,803 (never jump backwards to 183!).
+        Check.That(control.TrySetScale(1d), "scale=1 resumes from 30x fast-forward");
+        driver.AdvanceFrame(new ProductStep(183, 1U, FixedDt));
+        Check.Equal(1_803L, probe.LastStep, "resuming 1x after fast-forward advances Step monotonically to 1803 (not backwards to 183)");
+
+        // 6. Explicit debug.time.step 30: advances exact 1,800 fixed ticks (120 x 15-tick 0.25 s slices) and fires 30 s timer.
+        probe.ArmTimer(durationTicks: 1_800); // fires at 1803 + 1800 = 3603.
+        double elapsedBeforeExplicit = probe.TotalElapsedSeconds;
+        (int explicitSlices, double explicitApplied) = driver.StepExplicit(30d);
+        Check.Equal(120, explicitSlices, "StepExplicit(30) splits into 120 slices of 15 fixed ticks (0.25 s)");
+        Check.That(Math.Abs(explicitApplied - 30d) < 1e-9, "StepExplicit(30) applies exact 30.0 s");
+        Check.Equal(3_603L, probe.LastStep, "StepExplicit(30) advances Step by exact 1,800 fixed ticks (1803 -> 3603)");
+        Check.That(Math.Abs((probe.TotalElapsedSeconds - elapsedBeforeExplicit) - 30d) < 1e-9,
+            "StepExplicit(30) elapsed seconds match tick delta");
+        Check.That(probe.TimerFired && probe.TimerFiredAtStep == 3_603L,
+            $"30-second (1,800-tick) timer fired on exact target step ({probe.TimerFiredAtStep})");
+
+        // 7. Subsequent 1x frame continues monotonically from 3,603 -> 3,604.
+        driver.AdvanceFrame(new ProductStep(184, 1U, FixedDt));
+        Check.Equal(3_604L, probe.LastStep, "1x frame after StepExplicit continues monotonically to 3604");
+
+        // 8. Fractional 0.5x over 60 frames advances exact 30 fixed ticks (0.50 s) with zero drift.
+        Check.That(control.TrySetScale(0.5d), "scale=0.5 enters slow-motion");
+        long stepBeforeSlow = probe.LastStep;
+        double elapsedBeforeSlow = probe.TotalElapsedSeconds;
+        for (long hostStep = 185; hostStep <= 244; hostStep++)
+            driver.AdvanceFrame(new ProductStep(hostStep, 1U, FixedDt));
+        Check.Equal(stepBeforeSlow + 30L, probe.LastStep, "60 frames at 0.5x advance exact 30 fixed ticks");
+        Check.That(Math.Abs((probe.TotalElapsedSeconds - elapsedBeforeSlow) - 0.5d) < 1e-9,
+            "60 frames at 0.5x advance exact 0.50 s elapsed");
+
+        // Global timeline invariants checked across every single slice delivered.
+        Check.That(probe.StrictlyMonotonic, "every ProductStep.Step was strictly monotonic (never jumped backwards)");
+        Check.That(probe.AllFixedDeltaMatched, "every ProductStep.FixedDeltaSeconds stayed locked to 1/60 s");
+        Check.That(probe.AllSlicesBounded, "every slice stayed <= MaxSubStepSeconds (0.25 s)");
+        Check.That(Math.Abs(probe.TotalElapsedSeconds - (probe.LastStep * FixedDt)) < 1e-9,
+            "cumulative ElapsedSeconds matches Step * FixedDeltaSeconds across the entire session");
+        Check.That(Math.Abs(peopleElapsed - probe.TotalElapsedSeconds) < 1e-9,
+            "TownPeopleSim received identical elapsed seconds as simulation modules");
+    });
+});
+
 return Check.Finish("Observation");
+
+/// <summary>Tick-based timer &amp; elapsed-time probe verifying fixed-tick ProductStep invariants (#11666 R11666-3).</summary>
+sealed class TickTimerProbeModule(double expectedFixedDt) : IProductModule
+{
+    public long LastStep { get; private set; }
+    public double TotalElapsedSeconds { get; private set; }
+    public bool StrictlyMonotonic { get; private set; } = true;
+    public bool AllFixedDeltaMatched { get; private set; } = true;
+    public bool AllSlicesBounded { get; private set; } = true;
+    public bool TimerFired { get; private set; }
+    public long TimerFiredAtStep { get; private set; } = -1;
+
+    private long timerTargetStep = long.MaxValue;
+
+    public void ArmTimer(long durationTicks)
+    {
+        TimerFired = false;
+        TimerFiredAtStep = -1;
+        timerTargetStep = LastStep + durationTicks;
+    }
+
+    public void Start() { }
+    public void Restart() { }
+    public void Dispose() { }
+
+    public void Update(ProductStep step)
+    {
+        if (step.Step <= LastStep) StrictlyMonotonic = false;
+        if (Math.Abs(step.FixedDeltaSeconds - expectedFixedDt) > 1e-12) AllFixedDeltaMatched = false;
+        if (step.ElapsedSeconds > SimulationTimeControl.MaxSubStepSeconds + 1e-9) AllSlicesBounded = false;
+        LastStep = step.Step;
+        TotalElapsedSeconds += step.ElapsedSeconds;
+        if (!TimerFired && step.Step >= timerTargetStep)
+        {
+            TimerFired = true;
+            TimerFiredAtStep = step.Step;
+        }
+    }
+}

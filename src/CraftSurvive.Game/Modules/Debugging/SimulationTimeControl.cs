@@ -188,17 +188,31 @@ internal sealed class SimulationTimeControl
 /// <summary>
 /// Shared bounded simulation-tick dispatcher used by both <see cref="CraftSurviveProduct.Update"/> and
 /// <c>debug.time.step</c> (#11666). Routes active world simulation modules and <c>TownPeopleSim</c> through
-/// one consistent pause / 1x / bounded sub-stepped fast-forward / explicit-step path while enforcing
-/// <see cref="ProductStore.DiagnosticSavesSuppressed"/> whenever diagnostic time or weather control is active.
+/// one consistent pause / 1x / bounded sub-stepped fast-forward / explicit-step path while:
+/// <list type="bullet">
+/// <item>preserving a single strictly monotonic <see cref="ProductStep.Step"/> timeline in fixed-tick units
+/// (<c>1 / FixedDeltaSeconds</c>, e.g. 60 ticks/s) across pause, fast-forward, explicit steps, and return to 1x, so
+/// tick-based timers (<c>HunterRules</c>, <c>CreatureSimulation</c>, autosave intervals) stay locked to
+/// <see cref="ProductStep.ElapsedSeconds"/>;</item>
+/// <item>bounding each slice to at most <see cref="SimulationTimeControl.MaxSubStepSeconds"/> (0.25 s) so
+/// <c>TownPeopleSim</c> stays on live Engine navigation;</item>
+/// <item>enforcing <see cref="ProductStore.DiagnosticSavesSuppressed"/> whenever diagnostic time or weather control is active.</item>
+/// </list>
 /// </summary>
 internal sealed class SimulationTickDriver
 {
+    internal const double DefaultFixedDeltaSeconds = 1d / 60d;
+
     private readonly SimulationTimeControl control;
     private readonly ProductStore store;
     private readonly IReadOnlyList<IProductModule> simulationModules;
     private readonly Action<double> stepTownPeople;
     private readonly Action<IProductModule, double>? onModuleTimed;
-    private long lastSimulationStep;
+
+    private long simulationStep;
+    private double fixedDeltaSeconds = DefaultFixedDeltaSeconds;
+    private double fractionalTicks;
+    private bool timelineDiverged;
 
     internal SimulationTickDriver(
         SimulationTimeControl control,
@@ -214,52 +228,125 @@ internal sealed class SimulationTickDriver
         this.onModuleTimed = onModuleTimed;
     }
 
+    /// <summary>Current canonical simulation step on the unified fixed-tick timeline.</summary>
+    internal long CurrentSimulationStep => simulationStep;
+
     /// <summary>Synchronizes <see cref="ProductStore.DiagnosticSavesSuppressed"/> with <see cref="SimulationTimeControl"/>.</summary>
     internal void SyncSavePolicy() => store.DiagnosticSavesSuppressed = control.ShouldSuppressSaves;
 
     /// <summary>
     /// Advances one rendered frame of world simulation according to <see cref="SimulationTimeControl.Scale"/>:
-    /// zero simulation ticks when paused, one real Engine step at 1x, or bounded &lt;= 0.25 s sub-steps when scaled.
+    /// zero simulation ticks when paused, one continuous fixed-tick step at 1x, or bounded &lt;= 0.25 s fixed-tick
+    /// slices when scaled.
     /// </summary>
     internal (int Steps, double AppliedSeconds) AdvanceFrame(ProductStep engineStep)
     {
         SyncSavePolicy();
-        if (engineStep.Step > lastSimulationStep)
-            lastSimulationStep = engineStep.Step;
+        if (double.IsFinite(engineStep.FixedDeltaSeconds) && engineStep.FixedDeltaSeconds > 0d)
+            fixedDeltaSeconds = engineStep.FixedDeltaSeconds;
 
         if (control.Paused)
+        {
+            timelineDiverged = true;
             return (0, 0d);
+        }
 
         if (control.Scale == SimulationTimeControl.DefaultScale)
         {
-            RunSingleStep(engineStep);
-            return (1, engineStep.ElapsedSeconds);
+            if (engineStep.AdmittedSteps == 0)
+                return (0, 0d);
+
+            if (!timelineDiverged)
+            {
+                simulationStep = engineStep.Step;
+                RunSingleStep(engineStep);
+                return (1, engineStep.ElapsedSeconds);
+            }
+
+            // Once paused, fast-forwarded, or stepped, keep advancing monotonically from simulationStep
+            // in exact fixed-tick units rather than jumping back/forward to raw host step indices (#11666 R11666-3).
+            simulationStep += engineStep.AdmittedSteps;
+            ProductStep continuous = new(simulationStep, engineStep.AdmittedSteps, fixedDeltaSeconds);
+            RunSingleStep(continuous);
+            return (1, continuous.ElapsedSeconds);
         }
 
-        double scaledSeconds = engineStep.ElapsedSeconds * control.Scale;
-        return SimulationTimeControl.AdvanceSubSteps(
-            scaledSeconds,
-            slice => RunSingleStep(NextSyntheticStep(slice)),
-            SimulationTimeControl.MaxSubStepsPerFrame);
+        timelineDiverged = true;
+        if (engineStep.AdmittedSteps == 0)
+            return (0, 0d);
+
+        double totalTicks = fractionalTicks + (engineStep.AdmittedSteps * control.Scale);
+        long wholeTicks = (long)Math.Floor(totalTicks + 1e-9);
+        if (wholeTicks <= 0)
+        {
+            fractionalTicks = totalTicks;
+            return (0, 0d);
+        }
+
+        uint maxTicksPerSlice = MaxTicksPerSubStep(fixedDeltaSeconds);
+        long maxFrameTicks = (long)maxTicksPerSlice * SimulationTimeControl.MaxSubStepsPerFrame;
+        if (wholeTicks > maxFrameTicks)
+        {
+            wholeTicks = maxFrameTicks;
+            fractionalTicks = 0d;
+        }
+        else
+        {
+            fractionalTicks = Math.Max(0d, totalTicks - wholeTicks);
+        }
+
+        return DispatchTickSlices(wholeTicks, maxTicksPerSlice);
     }
 
     /// <summary>
-    /// Advances active world simulation explicitly by <paramref name="simSeconds"/> in bounded &lt;= 0.25 s sub-steps
-    /// for <c>debug.time.step</c>, suppressing diagnostic persistence writes.
+    /// Advances active world simulation explicitly by <paramref name="simSeconds"/> in bounded &lt;= 0.25 s fixed-tick
+    /// slices for <c>debug.time.step</c>, keeping <see cref="ProductStep.Step"/> in exact fixed-tick units and
+    /// suppressing diagnostic persistence writes.
     /// </summary>
     internal (int Steps, double AppliedSeconds) StepExplicit(double simSeconds)
     {
+        if (!double.IsFinite(simSeconds) || simSeconds <= 0d)
+            return (0, 0d);
+
         control.MarkDiagnosticStep();
         SyncSavePolicy();
-        return SimulationTimeControl.AdvanceSubSteps(
-            simSeconds,
-            slice => RunSingleStep(NextSyntheticStep(slice)));
+        timelineDiverged = true;
+
+        double exactTicks = fractionalTicks + (simSeconds / fixedDeltaSeconds);
+        long wholeTicks = (long)Math.Floor(exactTicks + 1e-9);
+        if (wholeTicks <= 0)
+        {
+            wholeTicks = 1;
+            fractionalTicks = 0d;
+        }
+        else
+        {
+            fractionalTicks = Math.Max(0d, exactTicks - wholeTicks);
+        }
+
+        return DispatchTickSlices(wholeTicks, MaxTicksPerSubStep(fixedDeltaSeconds));
     }
 
-    private ProductStep NextSyntheticStep(double sliceSeconds)
+    private static uint MaxTicksPerSubStep(double tickSeconds) =>
+        (uint)Math.Max(1L, (long)Math.Floor((SimulationTimeControl.MaxSubStepSeconds / tickSeconds) + 1e-9));
+
+    private (int Steps, double AppliedSeconds) DispatchTickSlices(long totalTicks, uint maxTicksPerSlice)
     {
-        lastSimulationStep++;
-        return new ProductStep(lastSimulationStep, 1U, sliceSeconds);
+        long remaining = totalTicks;
+        int slices = 0;
+        double applied = 0d;
+        while (remaining > 0)
+        {
+            uint sliceTicks = (uint)Math.Min(remaining, maxTicksPerSlice);
+            simulationStep += sliceTicks;
+            ProductStep sliceStep = new(simulationStep, sliceTicks, fixedDeltaSeconds);
+            RunSingleStep(sliceStep);
+            applied += sliceStep.ElapsedSeconds;
+            remaining -= sliceTicks;
+            slices++;
+        }
+
+        return (slices, applied);
     }
 
     private void RunSingleStep(ProductStep step)
