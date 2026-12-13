@@ -38,6 +38,14 @@ internal readonly record struct ActiveWalkRouteSnapshot(
     string Activity,
     bool EnteringIndoors);
 
+/// <summary>Read-only live simulation and doorway state for one active resident in debug inspection (#11668).</summary>
+internal readonly record struct ActivePersonDebugSnapshot(
+    ActiveTownPersonSnapshot Snapshot,
+    TownAnchor? OccupiedDoorAnchor,
+    bool EnteringIndoors,
+    int WaypointIndex,
+    int WaypointCount);
+
 /// <summary>
 /// Live active-town human simulation for the single stood town (#11640).
 /// Evaluates <see cref="PeopleSchedulePolicy"/> over <see cref="WorldTime"/> and continuous <see cref="EnvironmentChannels"/>,
@@ -154,6 +162,27 @@ internal sealed class TownPeopleSim
     /// <summary>Snapshot of every resident in the active town (including indoors off-stage and suppressed).</summary>
     internal IReadOnlyList<ActiveTownPersonSnapshot> AllPeople() =>
         people.Count == 0 ? [] : [.. people.Select(ToSnapshot)];
+
+    /// <summary>Looks up one resident's live simulation, doorway, and route state in the active town (#11668).</summary>
+    internal bool TryGetDebugSnapshot(PersonId personId, out ActivePersonDebugSnapshot debug)
+    {
+        foreach (LivePerson p in people)
+        {
+            if (p.Person.Id == personId)
+            {
+                debug = new ActivePersonDebugSnapshot(
+                    ToSnapshot(p),
+                    p.OccupiedDoorAnchor,
+                    p.EnteringIndoors,
+                    p.WaypointIndex,
+                    p.Waypoints.Length);
+                return true;
+            }
+        }
+
+        debug = default;
+        return false;
+    }
 
     /// <summary>Active walking routes with remaining Engine nav waypoints for debug observation (#11668).</summary>
     internal IReadOnlyList<ActiveWalkRouteSnapshot> ActiveWalkRoutes()

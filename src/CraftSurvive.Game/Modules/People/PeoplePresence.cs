@@ -5,6 +5,26 @@ using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.People;
 
+/// <summary>Read-only runtime parahuman body and clip playback state for one resident (#11668).</summary>
+internal readonly record struct PersonPresenceDebugState(
+    bool Ready,
+    bool Failed,
+    bool Playing,
+    string? Clip,
+    float Speed)
+{
+    internal string DescribeClip()
+    {
+        if (Failed) return "failed";
+        if (!Ready) return "preparing";
+        if (Playing && !string.IsNullOrEmpty(Clip))
+            return string.Create(CultureInfo.InvariantCulture, $"{Clip}@{Speed:F1}x");
+        if (!string.IsNullOrEmpty(Clip))
+            return $"paused({Clip})";
+        return "ready(no-clip)";
+    }
+}
+
 /// <summary>
 /// Decoupled runtime <c>rusty-parahuman</c> presentation for the single active stood town (#11641).
 /// Consumes <see cref="TownPeopleSim"/>'s live <see cref="ActiveTownPersonSnapshot"/> poses and
@@ -157,6 +177,19 @@ internal sealed class PeoplePresence : IDisposable
     internal int PreparingBodyCount => residents.Values.Count(r => !r.Ready && !r.Failed);
     internal int AnimatingCount => residents.Values.Count(r => r.Playing);
     internal int FailedBodyCount => residents.Values.Count(r => r.Failed);
+
+    /// <summary>Looks up one resident's live runtime parahuman body and clip playback state for debug inspection (#11668).</summary>
+    internal bool TryGetDebugState(PersonId personId, out PersonPresenceDebugState state)
+    {
+        if (!disposed && residents.TryGetValue(personId, out ResidentBody? entry))
+        {
+            state = new PersonPresenceDebugState(entry.Ready, entry.Failed, entry.Playing, entry.PlayingClip, entry.PlayingSpeed);
+            return true;
+        }
+
+        state = default;
+        return false;
+    }
 
     /// <summary>
     /// Synchronizes live parahuman bodies with <see cref="TownPeopleSim"/>'s visible snapshots for one frame.

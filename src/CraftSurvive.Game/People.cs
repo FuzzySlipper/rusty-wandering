@@ -451,12 +451,14 @@ public sealed partial class CraftSurviveProduct
         return sb.ToString().TrimEnd();
     }
 
-    /// <summary>Live readout for <c>craft.people.inspect</c>: full breakdown of one resolved resident.</summary>
+    /// <summary>Live readout for <c>craft.people.inspect</c>: full breakdown of one resolved resident plus live sim/doorway/clip state.</summary>
     private string InspectPersonReadout(string query, string townName)
     {
         if (!worldBuilt) return "no world";
         if (ResolveTownForPeople(townName) is not TownSite site) return $"No town '{townName}'.";
-        TownRoster roster = ResolvePeople(site);
+        TownRoster roster = townPeople?.ActiveSite == site && townPeople.ActiveRoster is TownRoster activeRoster
+            ? activeRoster
+            : ResolvePeople(site);
         if (roster.FindByQuery(query) is not PersonRecord person)
             return $"No resident matching '{query}' in {roster.SettlementKey} ({roster.People.Count} residents).";
 
@@ -469,6 +471,17 @@ public sealed partial class CraftSurviveProduct
               $"suppressed={peopleLedger.Ledger.IsHomeSlotSuppressed(person.Id, roster.SettlementKey)}"
             : "baseline (0 save bytes)";
 
+        ActivePersonDebugSnapshot? liveState = townPeople is not null
+            && townPeople.ActiveSite == site
+            && townPeople.TryGetDebugSnapshot(person.Id, out ActivePersonDebugSnapshot active)
+            ? active
+            : null;
+        PersonPresenceDebugState? presenceState = peoplePresence is not null
+            && peoplePresence.TryGetDebugState(person.Id, out PersonPresenceDebugState body)
+            ? body
+            : null;
+        string liveLines = PeopleDebugOverlays.FormatLiveInspectLines(liveState, presenceState);
+
         return string.Create(CultureInfo.InvariantCulture,
             $"id={person.Id.ShortHex} origin={person.Origin} town={person.SettlementKey} slot={person.SlotKey}\n" +
             $"name={person.FullName} household={person.HouseholdId} ({person.HouseholdKind}) gender={person.Gender} age={PeopleCatalog.AgeBandName(person.AgeBand)}\n" +
@@ -479,6 +492,7 @@ public sealed partial class CraftSurviveProduct
             $"height={person.Look.HeightMetres:F3}m ageParam={person.Look.AgeParam:F3} muscle={person.Look.MuscleParam:F3} fat={person.Look.FatParam:F3}\n" +
             $"colours=(skin={person.Look.SkinTone}, hair={person.Look.HairColour}, eyes={person.Look.EyeColour}, palette={person.Look.PaletteId}:{person.Look.AccentColour})\n" +
             $"garments=[{garments}] tags=[{string.Join(", ", person.Look.WardrobeTags)}] recipeSeed={person.RecipeSeed:x16}\n" +
-            $"ledger={ledgerStatus}");
+            $"ledger={ledgerStatus}\n" +
+            $"{liveLines}");
     }
 }

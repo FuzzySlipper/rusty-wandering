@@ -1106,7 +1106,14 @@ Check.Section("Light-rain elapsed time does not eliminate staggered onset when s
         "15m into bitter cold all eligible residents should have sheltered");
 });
 
-static void UploadTownCollision(IEngineContext engine, SpatialSession session, TownSite site, TownContent townContent, ProductContent productContent, Vector3 originOffset)
+static void UploadTownCollision(
+    IEngineContext engine,
+    SpatialSession session,
+    TownSite site,
+    TownContent townContent,
+    ProductContent productContent,
+    Vector3 originOffset,
+    IReadOnlyList<TownSolid>? extraSolids = null)
 {
     TownCollision townCollision = new(productContent);
     List<StaticMeshAsset> assets = [];
@@ -1127,6 +1134,8 @@ static void UploadTownCollision(IEngineContext engine, SpatialSession session, T
         solids.Add(new TownSolid(piece.Kit.Mesh, piece.Origin, piece.Turn));
     foreach (StoodPiece edge in TownStanding.Edges(site, townContent.Kit, 0))
         solids.Add(new TownSolid(edge.Kit.Mesh, edge.Origin, edge.Turn));
+    if (extraSolids is not null)
+        solids.AddRange(extraSolids);
 
     townCollision.Add(solids, assets, vertices, triangles, instances);
     for (int i = 0; i < instances.Count; i++)
@@ -2152,37 +2161,57 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
     host.Call(engine =>
     {
         SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
-        UploadTownCollision(engine, session, site, towns, content, origin);
+        // Place a thin 0.16 m x 2.0 m fence right along a cell boundary near town arrival so the two
+        // flanking cells remain supported on the pad while the navigation link between them is blocked (#11668 R11668-3).
+        double fenceX = origin.X + Math.Floor(arrival.X - origin.X) + 2.0;
+        double fenceZ = origin.Z + Math.Floor(arrival.Z - origin.Z) + 0.5;
+        TownSolid[] barrier =
+        [
+            new TownSolid(TownCollision.Box, (fenceX, PadHeight + 1.0, fenceZ), Quaternion.Identity, new Vector3(0.16f, 2.0f, 6.0f)),
+        ];
+        UploadTownCollision(engine, session, site, towns, content, origin, barrier);
 
         TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
         TownPeopleSim sim = new(towns, people, nav, Flat);
 
-        // Start at 06:30 clear so we have a mix of IndoorsOffStage, Anchored, and live Walking residents (via dawn steps).
+        // Suppress one resident via a temporary ledger so Suppressed state beacons are exercised without touching gameplay presence (#11668 R11668-2).
+        PersonRecord suppressedResident = roster.People[0];
+        PeopleLedger overlayLedger = new();
+        overlayLedger.Upsert(new PersonLedgerEntry(
+            suppressedResident.Id,
+            PersonOrigin.TownSlot(roster.SettlementKey, suppressedResident.SlotKey),
+            Vitals: PersonVitalDiff.Dead(2)));
+
+        // Start at 06:00 clear so we have a mix of Suppressed, IndoorsOffStage, Anchored, and live Walking residents (via dawn steps).
         WorldTime clock = new(Day: 2, DayFraction: 6.0 / 24.0);
-        sim.Update(site, _ => roster, null, clock, EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        sim.Update(site, _ => roster, overlayLedger, clock, EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
         for (int step = 0; step < 90; step++)
         {
             clock = WorldClock.Advance(clock, 0.25);
-            sim.Update(site, _ => roster, null, clock, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+            sim.Update(site, _ => roster, overlayLedger, clock, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
             if (sim.WalkingCount > 0 && sim.AnchoredCount > 0 && sim.IndoorsCount > 0) break;
         }
 
-        // If dawn hasn't hit all 3 states simultaneously yet, step a rain transition so walkers and indoors coexist.
+        // If dawn hasn't hit all 3 active states simultaneously yet, step a rain transition so walkers and indoors coexist.
         if (sim.WalkingCount == 0 || sim.IndoorsCount == 0)
         {
             EnvironmentChannels rain = SimulationTimeControl.HeavyRainChannels;
             for (int step = 0; step < 80 && (sim.WalkingCount == 0 || sim.IndoorsCount == 0); step++)
             {
                 clock = WorldClock.Advance(clock, 0.25);
-                sim.Update(site, _ => roster, null, clock, rain, arrival, 1, 0.25, enforceRange: false);
+                sim.Update(site, _ => roster, overlayLedger, clock, rain, arrival, 1, 0.25, enforceRange: false);
             }
         }
+
+        Check.Equal(1, sim.SuppressedCount, "ledger-suppressed resident enters TownPersonState.Suppressed");
+        Check.That(sim.VisiblePeople().All(v => v.Person.Id != suppressedResident.Id),
+            "suppressed resident remains excluded from VisiblePeople gameplay presence");
 
         List<OverlaySetRequest> captured = [];
         DebugOverlayHost overlayHost = new(captured.Add);
         WorldTime overlayTime = trailTime!.Value;
         foreach (IDebugOverlayLayer layer in PeopleDebugOverlays.CreateLayers(
-            () => sim, () => trails, () => notables, () => TestWorldSeed, () => overlayTime, () => null, Flat, people))
+            () => sim, () => trails, () => notables, () => TestWorldSeed, () => overlayTime, () => overlayLedger, Flat, people))
         {
             overlayHost.Register(layer);
         }
@@ -2202,16 +2231,50 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
         OverlaySetRequest anchorsReq = captured.Single(r => r.Name == PeopleDebugOverlays.AnchorsLayerName);
         OverlaySetRequest navReq = captured.Single(r => r.Name == PeopleDebugOverlays.NavLayerName);
 
-        Check.That(actorsReq.Items.Length > 0 && actorsReq.Items.ToArray().All(IsFiniteOverlay),
-            $"people.actors emits finite beacons/routes/door badges (count={actorsReq.Items.Length})");
-        Check.That(actorsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.Segment) && actorsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.Label),
+        OverlayItem[] actorItems = actorsReq.Items.ToArray();
+        Check.That(actorItems.Length > 0 && actorItems.All(IsFiniteOverlay),
+            $"people.actors emits finite beacons/routes/door badges (count={actorItems.Length})");
+        Check.That(actorItems.Any(i => i.Shape == OverlayShape.Segment) && actorItems.Any(i => i.Shape == OverlayShape.Label),
             "people.actors emits segments (beacons/routes) and labels");
+        Check.That(actorItems.Any(i => i.Shape == OverlayShape.Label
+            && i.Text.Contains(suppressedResident.FullName, StringComparison.Ordinal)
+            && i.Text.Contains("suppressed", StringComparison.Ordinal)),
+            "people.actors renders a distinct suppressed-state beacon and label for Suppressed residents (R11668-2)");
+
         Check.That(anchorsReq.Items.Length >= sim.ActiveAnchors!.All.Count && anchorsReq.Items.ToArray().All(IsFiniteOverlay),
             $"people.anchors emits finite geometry for all town anchors (items={anchorsReq.Items.Length})");
         Check.That(anchorsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.WireBox),
             "people.anchors distinguishes covered anchors with WireBox primitives");
-        Check.That(navReq.Items.Length > 10 && navReq.Items.ToArray().All(IsFiniteOverlay),
-            $"people.nav emits finite walkable/blocked cells from GridId 2000 (items={navReq.Items.Length})");
+
+        OverlayItem[] navItems = navReq.Items.ToArray();
+        TownNavOverlaySnapshot navSnap = nav.SampleNavOverlay(arrival, 16);
+        Check.That(navItems.Length > 10 && navItems.All(IsFiniteOverlay),
+            $"people.nav emits finite walkable/blocked cells from GridId 2000 (items={navItems.Length})");
+        Check.That(navSnap.BlockedLinks.Count > 0 && navItems.Any(i => i.Shape == OverlayShape.Segment),
+            $"people.nav exposes blocked navigation links between supported cells on GridId 2000 (blockedLinks={navSnap.BlockedLinks.Count}, R11668-3)");
+        Check.That(navItems.Any(i => i.Shape == OverlayShape.Label && i.Text.Contains("blocked links", StringComparison.Ordinal)),
+            "people.nav summary label reports blocked navigation link count");
+
+        // Verify live resident schedule/doorway/clip inspect readout across outdoors and indoors states (#11668 R11668-1).
+        ActiveTownPersonSnapshot outdoorsSnap = sim.VisiblePeople()[0];
+        Check.That(sim.TryGetDebugSnapshot(outdoorsSnap.Person.Id, out ActivePersonDebugSnapshot outdoorsDebug),
+            "TownPeopleSim.TryGetDebugSnapshot finds active outdoors resident");
+        string outdoorsReadout = PeopleDebugOverlays.FormatLiveInspectLines(
+            outdoorsDebug,
+            new PersonPresenceDebugState(Ready: true, Failed: false, Playing: true, Clip: PeoplePresence.ClipWalk, Speed: 1.0f));
+        Check.That(outdoorsReadout.Contains($"schedule={outdoorsSnap.Person.ScheduleId}", StringComparison.Ordinal)
+            && outdoorsReadout.Contains("doorway=", StringComparison.Ordinal)
+            && outdoorsReadout.Contains("clip=walk@1.0x", StringComparison.Ordinal),
+            $"live inspect readout exposes outdoors schedule, doorway, and playing clip ({outdoorsReadout})");
+
+        ActiveTownPersonSnapshot indoorsSnap = sim.AllPeople().First(p => p.State == TownPersonState.IndoorsOffStage);
+        Check.That(sim.TryGetDebugSnapshot(indoorsSnap.Person.Id, out ActivePersonDebugSnapshot indoorsDebug),
+            "TownPeopleSim.TryGetDebugSnapshot finds IndoorsOffStage resident");
+        string indoorsReadout = PeopleDebugOverlays.FormatLiveInspectLines(indoorsDebug, null);
+        Check.That(indoorsReadout.Contains("state=IndoorsOffStage", StringComparison.Ordinal)
+            && indoorsReadout.Contains("occupied", StringComparison.Ordinal)
+            && indoorsReadout.Contains("clip=off-stage(indoors)", StringComparison.Ordinal),
+            $"live inspect readout exposes occupied doorway and off-stage clip when indoors ({indoorsReadout})");
 
         // Enable trails centred on the OnTrail explorer's interpolated world position.
         captured.Clear();

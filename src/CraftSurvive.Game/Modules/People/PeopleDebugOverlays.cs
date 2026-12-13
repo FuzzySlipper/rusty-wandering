@@ -37,6 +37,7 @@ internal static class PeopleDebugOverlays
     private static readonly Color ShelterRouteColor = new(1.00f, 0.58f, 0.18f, 1f);
     private static readonly Color NavWalkableColor = new(0.22f, 0.85f, 0.40f, 1f);
     private static readonly Color NavBlockedColor = new(0.92f, 0.28f, 0.28f, 1f);
+    private static readonly Color NavBlockedLinkColor = new(1.00f, 0.22f, 0.78f, 1f);
     private static readonly Color NavSummaryColor = new(0.95f, 0.95f, 0.95f, 1f);
     private static readonly Color TrailPathColor = new(0.94f, 0.76f, 0.36f, 1f);
     private static readonly Color TrailTravellerColor = new(1.00f, 0.38f, 0.88f, 1f);
@@ -53,6 +54,7 @@ internal static class PeopleDebugOverlays
     private const int NavOverlayRadiusCells = 16;
     private const int NavRecacheMoveCells = 2;
     private const float NavMarkerLiftMetres = 0.12f;
+    private const float NavBlockedLinkLiftMetres = 0.28f;
     private const double TrailOverlayRadiusMetres = 600d;
     private const float TrailLiftMetres = 0.35f;
 
@@ -97,6 +99,34 @@ internal static class PeopleDebugOverlays
         ];
     }
 
+    /// <summary>Formats the live simulation, doorway, target anchor, and playing clip readout lines for <c>craft.people.inspect</c> (#11668).</summary>
+    internal static string FormatLiveInspectLines(ActivePersonDebugSnapshot? live, PersonPresenceDebugState? presence)
+    {
+        if (live is not ActivePersonDebugSnapshot active)
+            return "live=inactive\ndoorway=none target=none clip=none";
+
+        ActiveTownPersonSnapshot snap = active.Snapshot;
+        string route = snap.State == TownPersonState.Walking
+            ? string.Create(CultureInfo.InvariantCulture, $"{active.WaypointIndex}/{active.WaypointCount}{(active.EnteringIndoors ? "(entering)" : "")}")
+            : "none";
+        string doorway = active.OccupiedDoorAnchor is { } occ
+            ? $"{occ.Id}({occ.Kind},occupied)"
+            : $"{snap.DoorAnchor.Id}({snap.DoorAnchor.Kind})";
+        string target = $"{snap.TargetAnchor.Id}({snap.TargetAnchor.Kind})";
+        string clip = presence is { } body
+            ? body.DescribeClip()
+            : snap.State switch
+            {
+                TownPersonState.IndoorsOffStage => "off-stage(indoors)",
+                TownPersonState.Suppressed => "off-stage(suppressed)",
+                _ => "none",
+            };
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"live=state={snap.State} activity={snap.Activity}/{snap.Reason} schedule={snap.Person.ScheduleId} route={route}\n" +
+            $"doorway={doorway} target={target} clip={clip}");
+    }
+
     internal static void CollectActors(TownPeopleSim? sim, DebugOverlayContext context, List<OverlayItem> items)
     {
         if (sim is null || sim.ActiveSite is null) return;
@@ -113,7 +143,23 @@ internal static class PeopleDebugOverlays
                 continue;
             }
 
-            if (snap.State == TownPersonState.Suppressed) continue;
+            if (snap.State == TownPersonState.Suppressed)
+            {
+                Vector3 suppressedWorld = float.IsFinite(snap.WorldPos.X) && float.IsFinite(snap.WorldPos.Y) && float.IsFinite(snap.WorldPos.Z)
+                    ? snap.WorldPos
+                    : new Vector3((float)snap.DoorAnchor.WorldPos.X, (float)snap.DoorAnchor.WorldPos.Y, (float)snap.DoorAnchor.WorldPos.Z);
+                Vector3 supFeet = context.WorldToLocal(suppressedWorld);
+                Vector3 supTop = supFeet + new Vector3(0f, ActorBeaconHeightMetres * 0.85f, 0f);
+                items.Add(OverlayItem.Marker(WorldPlace, supFeet + new Vector3(0f, 0.20f, 0f), 0.32f, SuppressedColor, onTop: true));
+                items.Add(OverlayItem.Segment(WorldPlace, supFeet, supTop, SuppressedColor, onTop: true));
+                items.Add(OverlayItem.Label(
+                    WorldPlace,
+                    supFeet + new Vector3(0f, ActorLabelHeightMetres, 0f),
+                    $"{snap.Person.FullName} · suppressed ({snap.Reason})",
+                    SuppressedColor,
+                    onTop: true));
+                continue;
+            }
 
             Color color = snap.Activity == "shelter"
                 ? ShelterColor
@@ -281,7 +327,8 @@ internal static class PeopleDebugOverlays
     /// </summary>
     private sealed class PeopleNavOverlayLayer(Func<TownPeopleSim?> getSim) : IDebugOverlayLayer
     {
-        private readonly List<(Vector3 WorldPos, bool Walkable)> cachedCells = [];
+        private readonly List<TownNavCellSample> cachedCells = [];
+        private readonly List<TownNavBlockedLink> cachedBlockedLinks = [];
         private long cachedRevision = -1;
         private long cachedCellX = long.MinValue;
         private long cachedCellZ = long.MinValue;
@@ -291,7 +338,7 @@ internal static class PeopleDebugOverlays
 
         public string Name => NavLayerName;
         public string Group => GroupName;
-        public string Description => "Active town Engine navigation grid (GridId 2000) walkable support and blocked cells around focus";
+        public string Description => "Active town Engine navigation grid (GridId 2000) walkable support cells, blocked columns, and blocked navigation links around focus";
 
         public void Collect(DebugOverlayContext context, List<OverlayItem> items)
         {
@@ -299,6 +346,7 @@ internal static class PeopleDebugOverlays
             if (sim is null || sim.ActiveSite is null || !sim.Navigation.Published)
             {
                 cachedCells.Clear();
+                cachedBlockedLinks.Clear();
                 cachedRevision = -1;
                 return;
             }
@@ -316,26 +364,35 @@ internal static class PeopleDebugOverlays
             if (stale)
             {
                 cachedCells.Clear();
-                IReadOnlyList<(Vector3 WorldPos, bool Walkable)> sampled = sim.Navigation.SampleNavCells(context.FocusWorldPos, NavOverlayRadiusCells);
+                cachedBlockedLinks.Clear();
+                TownNavOverlaySnapshot sampled = sim.Navigation.SampleNavOverlay(context.FocusWorldPos, NavOverlayRadiusCells);
                 cachedWalkable = 0;
                 cachedBlocked = 0;
-                foreach ((Vector3 pos, bool walkable) in sampled)
+                foreach (TownNavCellSample cell in sampled.Cells)
                 {
-                    cachedCells.Add((pos, walkable));
-                    if (walkable) cachedWalkable++;
+                    cachedCells.Add(cell);
+                    if (cell.Walkable) cachedWalkable++;
                     else cachedBlocked++;
                 }
 
+                cachedBlockedLinks.AddRange(sampled.BlockedLinks);
                 cachedRevision = rev;
                 cachedCellX = fx;
                 cachedCellZ = fz;
                 cachedTownKey = townKey;
             }
 
-            foreach ((Vector3 pos, bool walkable) in cachedCells)
+            foreach (TownNavCellSample cell in cachedCells)
             {
-                Vector3 local = context.WorldToLocal(pos) + new Vector3(0f, NavMarkerLiftMetres, 0f);
-                items.Add(OverlayItem.Marker(WorldPlace, local, walkable ? 0.14f : 0.18f, walkable ? NavWalkableColor : NavBlockedColor, onTop: !walkable));
+                Vector3 local = context.WorldToLocal(cell.WorldPos) + new Vector3(0f, NavMarkerLiftMetres, 0f);
+                items.Add(OverlayItem.Marker(WorldPlace, local, cell.Walkable ? 0.14f : 0.18f, cell.Walkable ? NavWalkableColor : NavBlockedColor, onTop: !cell.Walkable));
+            }
+
+            foreach (TownNavBlockedLink link in cachedBlockedLinks)
+            {
+                Vector3 a = context.WorldToLocal(link.FromWorld) + new Vector3(0f, NavBlockedLinkLiftMetres, 0f);
+                Vector3 b = context.WorldToLocal(link.ToWorld) + new Vector3(0f, NavBlockedLinkLiftMetres, 0f);
+                items.Add(OverlayItem.Segment(WorldPlace, a, b, NavBlockedLinkColor, onTop: true));
             }
 
             Vector3 labelPos = context.WorldToLocal(context.FocusWorldPos) + new Vector3(0f, 3.2f, 0f);
@@ -343,7 +400,7 @@ internal static class PeopleDebugOverlays
                 WorldPlace,
                 labelPos,
                 string.Create(CultureInfo.InvariantCulture,
-                    $"people.nav grid {TownPeopleNavigation.TownPeopleGridId} · {cachedWalkable} walkable · {cachedBlocked} blocked"),
+                    $"people.nav grid {TownPeopleNavigation.TownPeopleGridId} · {cachedWalkable} walkable · {cachedBlocked} blocked · {cachedBlockedLinks.Count} blocked links"),
                 NavSummaryColor,
                 onTop: true));
         }

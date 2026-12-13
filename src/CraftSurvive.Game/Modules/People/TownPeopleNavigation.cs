@@ -8,6 +8,20 @@ namespace CraftSurvive.Game.Modules.People;
 /// <summary>Result of asking Engine <see cref="ISpatialService"/> navigation for a town walking route (#11640).</summary>
 internal readonly record struct TownNavRoute(NavigationPathOutcome Outcome, Vector3[] Waypoints);
 
+/// <summary>One sampled cell on <see cref="TownPeopleNavigation.TownPeopleGridId"/> for the <c>people.nav</c> overlay (#11668).</summary>
+internal readonly record struct TownNavCellSample(Vector3 WorldPos, bool Walkable);
+
+/// <summary>One blocked navigation transition between two supported adjacent cells on <see cref="TownPeopleNavigation.TownPeopleGridId"/> (#11668).</summary>
+internal readonly record struct TownNavBlockedLink(Vector3 FromWorld, Vector3 ToWorld, CollisionNavigationEdgeOutcome Outcome);
+
+/// <summary>Cached cell and blocked-link snapshot from Engine collision navigation on <see cref="TownPeopleNavigation.TownPeopleGridId"/> (#11668).</summary>
+internal readonly record struct TownNavOverlaySnapshot(
+    IReadOnlyList<TownNavCellSample> Cells,
+    IReadOnlyList<TownNavBlockedLink> BlockedLinks)
+{
+    internal static readonly TownNavOverlaySnapshot Empty = new([], []);
+}
+
 /// <summary>
 /// Engine-backed collision navigation for the single active stood town (#11640).
 /// Delegates 100% of walkability projection and pathfinding to Rusty Engine's <see cref="ISpatialService"/>
@@ -450,24 +464,28 @@ internal sealed class TownPeopleNavigation
         $"publishMs={LastPublishMilliseconds:F1} queries={Queries} failed={FailedQueries} waterClosed={ClosedWaterCells}");
 
     /// <summary>
-    /// Samples walkable support cells and blocked columns on this town's dedicated <see cref="TownPeopleGridId"/>
-    /// around <paramref name="focusWorld"/> for the <c>people.nav</c> debug overlay (#11668).
+    /// Samples walkable support cells, blocked columns, and blocked links between supported adjacent cells on this
+    /// town's dedicated <see cref="TownPeopleGridId"/> (<c>2000</c>) around <paramref name="focusWorld"/> for the
+    /// <c>people.nav</c> debug overlay (#11668). Uses <see cref="ISpatialService.ExplainCollisionNavigationColumn"/>
+    /// and <see cref="ISpatialService.ExplainCollisionNavigationEdge"/> because <see cref="SpatialMapRequest"/> does
+    /// not accept a <c>GridId</c>.
     /// </summary>
-    internal IReadOnlyList<(Vector3 WorldPos, bool Walkable)> SampleNavCells(Vector3 focusWorld, int radiusCells)
+    internal TownNavOverlaySnapshot SampleNavOverlay(Vector3 focusWorld, int radiusCells)
     {
-        if (!published || radiusCells < 0) return [];
+        if (!published || radiusCells < 0) return TownNavOverlaySnapshot.Empty;
 
         Vector3 focusLocal = toLocal(focusWorld);
         long centerX = (long)MathF.Floor(focusLocal.X / (float)CellSizeMetres);
         long centerZ = (long)MathF.Floor(focusLocal.Z / (float)CellSizeMetres);
         int side = (radiusCells * 2) + 1;
-        List<(Vector3 WorldPos, bool Walkable)> cells = new(side * side);
+        List<TownNavCellSample> cells = new(side * side);
+        (PlanarNavCell Cell, Vector3 World)?[,] supported = new (PlanarNavCell, Vector3)?[side, side];
 
-        for (long dz = -radiusCells; dz <= radiusCells; dz++)
-        for (long dx = -radiusCells; dx <= radiusCells; dx++)
+        for (int iz = 0; iz < side; iz++)
+        for (int ix = 0; ix < side; ix++)
         {
-            long cx = centerX + dx;
-            long cz = centerZ + dz;
+            long cx = centerX + ix - radiusCells;
+            long cz = centerZ + iz - radiusCells;
             Vector3 worldMid = toWorld(new Vector3((float)((cx + 0.5) * CellSizeMetres), focusLocal.Y, (float)((cz + 0.5) * CellSizeMetres)));
             if (!CoversWorld(worldMid)) continue;
 
@@ -477,6 +495,7 @@ internal sealed class TownPeopleNavigation
             bool foundSupport = false;
             float bestY = float.NaN;
             float bestDist = float.PositiveInfinity;
+            PlanarNavCell bestCell = default;
             foreach (CollisionNavigationSample s in column.Samples.Span)
             {
                 if (s.Outcome != CollisionNavigationSampleOutcome.Support) continue;
@@ -486,6 +505,7 @@ internal sealed class TownPeopleNavigation
                 {
                     bestDist = dist;
                     bestY = standingY;
+                    bestCell = s.Cell;
                     foundSupport = true;
                 }
             }
@@ -493,16 +513,51 @@ internal sealed class TownPeopleNavigation
             if (foundSupport)
             {
                 Vector3 supportWorld = toWorld(new Vector3((float)((cx + 0.5) * CellSizeMetres), bestY, (float)((cz + 0.5) * CellSizeMetres)));
-                cells.Add((supportWorld, true));
+                supported[ix, iz] = (bestCell, supportWorld);
+                cells.Add(new TownNavCellSample(supportWorld, Walkable: true));
             }
             else
             {
                 double gy = groundAt(worldMid.X, worldMid.Z);
-                cells.Add((new Vector3(worldMid.X, (float)gy, worldMid.Z), false));
+                cells.Add(new TownNavCellSample(new Vector3(worldMid.X, (float)gy, worldMid.Z), Walkable: false));
             }
         }
 
-        return cells;
+        List<TownNavBlockedLink> blockedLinks = [];
+        for (int iz = 0; iz < side; iz++)
+        for (int ix = 0; ix < side; ix++)
+        {
+            if (supported[ix, iz] is not (PlanarNavCell cellA, Vector3 worldA)) continue;
+
+            if (ix + 1 < side && supported[ix + 1, iz] is (PlanarNavCell cellRight, Vector3 worldRight))
+                CheckEdgeLink(cellA, worldA, cellRight, worldRight, blockedLinks);
+
+            if (iz + 1 < side && supported[ix, iz + 1] is (PlanarNavCell cellForward, Vector3 worldForward))
+                CheckEdgeLink(cellA, worldA, cellForward, worldForward, blockedLinks);
+        }
+
+        return new TownNavOverlaySnapshot(cells, blockedLinks);
+    }
+
+    private void CheckEdgeLink(
+        PlanarNavCell cellA,
+        Vector3 worldA,
+        PlanarNavCell cellB,
+        Vector3 worldB,
+        List<TownNavBlockedLink> blockedLinks)
+    {
+        CollisionNavigationEdgeReadout ab = engine.Spatial.ExplainCollisionNavigationEdge(
+            new CollisionNavigationEdgeRequest(Session, cellA, cellB, gridId));
+        if (!ab.Admitted)
+        {
+            blockedLinks.Add(new TownNavBlockedLink(worldA, worldB, ab.Outcome));
+            return;
+        }
+
+        CollisionNavigationEdgeReadout ba = engine.Spatial.ExplainCollisionNavigationEdge(
+            new CollisionNavigationEdgeRequest(Session, cellB, cellA, gridId));
+        if (!ba.Admitted)
+            blockedLinks.Add(new TownNavBlockedLink(worldB, worldA, ba.Outcome));
     }
 
     private NavigationStepResult QueryStep(Vector3 startWorld, Vector3 goalWorld)

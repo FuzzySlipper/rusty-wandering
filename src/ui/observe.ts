@@ -63,6 +63,7 @@ export function mountObservePanel(host: HTMLElement, transport: LiveDebugTranspo
 
   const status = element('pre', PRE_CSS, 'Connecting to live-debug…');
   const summary = element('pre', PRE_CSS, 'active=none');
+  const selectedReadout = element('pre', PRE_CSS, 'selected=none');
 
   const run = async (...commands: readonly string[]): Promise<string | null> => {
     let last: string | null = null;
@@ -124,16 +125,29 @@ export function mountObservePanel(host: HTMLElement, transport: LiveDebugTranspo
   const followRow = element('div', ROW_CSS);
   const residentPicker = element('select', 'flex:1;min-width:9rem;font:inherit;background:#190c20;color:#f0e2f4;border:1px solid #8a4b99;border-radius:.2rem;padding:.15rem;');
   residentPicker.setAttribute('aria-label', 'Active town resident');
+  residentPicker.addEventListener('change', () => {
+    void refreshSelectedResident(residentPicker.value);
+  });
   followRow.append(residentPicker);
   makeButton(followRow, 'Follow', () => {
     if (residentPicker.value === '') return;
-    void run(`debug.observe.follow ${residentPicker.value}`).then((msg) => { if (msg !== null && !disposed) status.textContent = msg; });
+    void run(`debug.observe.follow ${residentPicker.value}`).then((msg) => {
+      if (msg !== null && !disposed) {
+        status.textContent = msg;
+        void refreshSelectedResident(residentPicker.value);
+      }
+    });
   });
   makeButton(followRow, 'Inspect', () => {
     if (residentPicker.value === '') return;
-    void run(`craft.people.inspect ${residentPicker.value}`).then((msg) => { if (msg !== null && !disposed) status.textContent = msg; });
+    void run(`craft.people.inspect ${residentPicker.value}`).then((msg) => {
+      if (msg !== null && !disposed) {
+        status.textContent = msg;
+        applySelectedInspect(msg);
+      }
+    });
   });
-  viewSection.append(followRow);
+  viewSection.append(followRow, selectedReadout);
 
   // --- Clock & Weather ---
   const clockSection = makeSection('Time & Weather');
@@ -257,6 +271,24 @@ export function mountObservePanel(host: HTMLElement, transport: LiveDebugTranspo
     return options;
   };
 
+  const applySelectedInspect = (inspectOutput: string): void => {
+    const keep = inspectOutput
+      .split('\n')
+      .filter((line) => line.startsWith('name=') || line.startsWith('role=') || line.startsWith('live=') || line.startsWith('doorway='));
+    selectedReadout.textContent = keep.length > 0 ? keep.join('\n') : inspectOutput;
+  };
+
+  const refreshSelectedResident = async (hex: string): Promise<void> => {
+    if (hex === '') {
+      if (!disposed) selectedReadout.textContent = 'selected=none';
+      return;
+    }
+    const inspect = await run(`craft.people.inspect ${hex}`);
+    if (inspect !== null && !disposed) {
+      applySelectedInspect(inspect);
+    }
+  };
+
   const refreshReadouts = async (): Promise<void> => {
     const [live, time, obs] = await Promise.all([
       run('craft.people.live all'),
@@ -291,6 +323,7 @@ export function mountObservePanel(host: HTMLElement, transport: LiveDebugTranspo
       }
     }
     summary.textContent = lines.join('\n');
+    await refreshSelectedResident(residentPicker.value);
   };
 
   void refreshOverlays();
