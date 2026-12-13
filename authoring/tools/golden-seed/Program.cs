@@ -74,10 +74,13 @@ using Rusty.Engine;
 // check. Rebuilds climbing means the arrival's tiles outnumber the region cache (MapRegions.CacheLimit).
 
 const int RasterRows = 256;
-// Region tiles kept built while exporting (#11126; about 30 MB each): the tiles are made a row at a time, each reaching into its
-// neighbours, so three rows of the continent's 25 stay built and none is built twice.
-const int RegionTilesKept = 96;
-const double SeaMarginMetres = 10;
+// Region tiles kept built while exporting (#11126; about 30 MB each): the 551 km continent is 35 tiles wide,
+// and each row reaches into its neighbours above and below (plus underground network neighbours one row further),
+// so ~4.5 rows (160) stay warm without evicting active rows.
+const int RegionTilesKept = 160;
+// RegionRelief adds zero amplitude at or below WaterLevel (2 m), so 1 m below water level skips pure ocean tiles
+// (~30% of the map) without ever skipping coastal land or shoals.
+const double SeaMarginMetres = 1.0;
 const double SeaProbeMetres = 250;
 // --carry-from: a tile whose ground, a kilometre round, stands this far above the water on the continent map is copied from
 // an earlier identity's cache of the same generator version rather than made again (a version bump redraws every place);
@@ -692,7 +695,7 @@ string pair = EnginePair(repo);
         .Select(settlement => TownSite.For(settlement, townContent, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace,
             (x, z) => recipe.WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)) - recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z))))
         .OfType<TownSite>().Select(site => WorldExportDebugModule.Exported(site, (_, service) => townContent.Services[service].Role))];
-    WorldExport export = new(map, () => towns, draws);
+    WorldExport export = new(map, () => towns, draws, recipe);
 
     string work = output + ".partial";
     if (Directory.Exists(work)) Directory.Delete(work, true);
@@ -792,10 +795,46 @@ string pair = EnginePair(repo);
             if (needed.Count > 0)
             {
                 Stopwatch warmClock = Stopwatch.StartNew();
-                int regionWorkers = Math.Clamp(workers / 4, 1, 4);
+                int regionWorkers = Math.Clamp(workers, 1, 12);
                 PrefetchRegionTiles(needed, key => _ = regions.Tile(key), regionWorkers);
                 stageSeconds["regions"] = stageSeconds.GetValueOrDefault("regions") + warmClock.Elapsed.TotalSeconds;
             }
+        }
+
+        // Build all uncached non-sea tiles in this row in parallel so per-tile serial phases (UndergroundPlanner.Network,
+        // JSON serialization, gzip) scale across all workers instead of stalling 17 cores on one tile at a time.
+        List<int> toBuild = [];
+        for (int tx = lowX; tx <= highX && built + toBuild.Count < limit; tx++)
+        {
+            if (AllSea(map, tx, tz, radius)) continue;
+            string tileName = $"{tx}_{tz}";
+            if (File.Exists(Path.Combine(tileCache, tileName + ".json.gz"))) continue;
+            if (carryFrom is not null && File.Exists(Path.Combine(cacheRoot, carryFrom, "tiles", tileName + ".json.gz")) && Dry(map, tx, tz)) continue;
+            toBuild.Add(tx);
+        }
+
+        System.Collections.Concurrent.ConcurrentDictionary<int, (string? Json, string? Error, double Elapsed)> builtRow = new();
+        if (toBuild.Count > 0)
+        {
+            Stopwatch rowClock = Stopwatch.StartNew();
+            int rowConcurrency = Math.Min(workers, toBuild.Count);
+            int tileWorkers = Math.Max(1, workers / rowConcurrency);
+            Parallel.ForEach(toBuild, new ParallelOptions { MaxDegreeOfParallelism = rowConcurrency }, tx =>
+            {
+                Stopwatch oneBuild = Stopwatch.StartNew();
+                string cachedPath = Path.Combine(tileCache, $"{tx}_{tz}.json.gz");
+                try
+                {
+                    string tileJson = export.Tile(tx, tz, tileWorkers);
+                    WriteGzip(cachedPath, tileJson);
+                    builtRow[tx] = (tileJson, null, oneBuild.Elapsed.TotalSeconds);
+                }
+                catch (Exception failure) when (failure is not OutOfMemoryException)
+                {
+                    builtRow[tx] = (null, failure.Message, oneBuild.Elapsed.TotalSeconds);
+                }
+            });
+            stageSeconds["build"] = stageSeconds.GetValueOrDefault("build") + rowClock.Elapsed.TotalSeconds;
         }
 
         for (int tx = lowX; tx <= highX; tx++)
@@ -810,11 +849,27 @@ string pair = EnginePair(repo);
 
             string cached = Path.Combine(tileCache, name + ".json.gz");
             Stopwatch one = Stopwatch.StartNew();
+            double tileSeconds = 0;
             string json;
             string? earlier = carryFrom is null ? null : Path.Combine(cacheRoot, carryFrom, "tiles", name + ".json.gz");
             // Where this tile's page is copied from into the export: the cache, or for a carried tile the earlier cache.
             string source = cached;
-            if (File.Exists(cached))
+            if (builtRow.TryGetValue(tx, out (string? Json, string? Error, double Elapsed) fresh))
+            {
+                if (fresh.Error is not null)
+                {
+                    // A tile the generator cannot make is a finding, not the end of the export: the atlas marks it.
+                    failed++;
+                    index.Add(new JsonObject { ["tile"] = new JsonArray(tx, tz), ["failed"] = fresh.Error });
+                    Log($"tile {name} FAILED: {fresh.Error}");
+                    continue;
+                }
+
+                json = fresh.Json!;
+                tileSeconds = fresh.Elapsed;
+                built++;
+            }
+            else if (File.Exists(cached))
             {
                 json = ReadGzip(cached);
                 reused++;
@@ -831,22 +886,7 @@ string pair = EnginePair(repo);
             }
             else
             {
-                if (built >= limit) continue;
-                try
-                {
-                    json = export.Tile(tx, tz, workers, (name, seconds) => stageSeconds[name] = stageSeconds.GetValueOrDefault(name) + seconds);
-                }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    // A tile the generator cannot make is a finding, not the end of the export: the atlas marks it.
-                    failed++;
-                    index.Add(new JsonObject { ["tile"] = new JsonArray(tx, tz), ["failed"] = failure.Message });
-                    Log($"tile {name} FAILED: {failure.Message}");
-                    continue;
-                }
-
-                WriteGzip(cached, json);
-                built++;
+                continue;
             }
 
             File.Copy(source, Path.Combine(work, "tiles", name + ".json.gz"));
@@ -873,7 +913,7 @@ string pair = EnginePair(repo);
             {
                 ["tile"] = new JsonArray(tx, tz), ["places"] = kinds, ["caves"] = tile["caves"]!.AsArray().Count, ["crossings"] = tile["crossings"]!.AsArray().Count,
             });
-            Log(FormattableString.Invariant($"tile {name}: {tile["places"]!.AsArray().Count} places, {tile["caves"]!.AsArray().Count} caves, {tile["crossings"]!.AsArray().Count} crossings in {one.Elapsed.TotalSeconds:F1} s ({built} built, {reused} cached, {carried} carried, {tiling.Elapsed.TotalMinutes:F1} min)"));
+            Log(FormattableString.Invariant($"tile {name}: {tile["places"]!.AsArray().Count} places, {tile["caves"]!.AsArray().Count} caves, {tile["crossings"]!.AsArray().Count} crossings in {(tileSeconds > 0 ? tileSeconds : one.Elapsed.TotalSeconds):F1} s ({built} built, {reused} cached, {carried} carried, {tiling.Elapsed.TotalMinutes:F1} min)"));
         }
     }
 
@@ -969,7 +1009,19 @@ string pair = EnginePair(repo);
     if (Directory.Exists(previous)) Directory.Delete(previous, true);
     if (Directory.Exists(output)) Directory.Move(output, previous);
     Directory.Move(work, output);
-    if (Directory.Exists(previous)) Directory.Delete(previous, true);
+    if (Directory.Exists(previous))
+    {
+        // Preserve companion sub-exports written by other golden-seed commands (towns, towers, influences, relief, underground, censuses).
+        foreach (string entry in Directory.EnumerateFileSystemEntries(previous))
+        {
+            string target = Path.Combine(output, Path.GetFileName(entry));
+            if (File.Exists(target) || Directory.Exists(target)) continue;
+            if (Directory.Exists(entry)) Directory.Move(entry, target);
+            else File.Move(entry, target);
+        }
+
+        Directory.Delete(previous, true);
+    }
     Log(FormattableString.Invariant($"exported seed {seed} at {size} m to {output} in {total.Elapsed.TotalMinutes:F1} min: {built} tiles built, {reused} cached, {carried} carried ({verified} verified), {sea} sea, {failed} failed, {caves.Count} caves"));
 }
 return 0;
@@ -1125,7 +1177,7 @@ static string ReadGzip(string path)
 static void WriteGzip(string path, string text)
 {
     string partial = path + ".partial";
-    using (GZipStream stream = new(File.Create(partial), CompressionLevel.SmallestSize))
+    using (GZipStream stream = new(File.Create(partial), CompressionLevel.Optimal))
         stream.Write(Encoding.UTF8.GetBytes(text));
     File.Move(partial, path, true);
 }

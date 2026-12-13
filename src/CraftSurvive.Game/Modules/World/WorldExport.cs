@@ -43,13 +43,14 @@ internal sealed class WorldExport
 
     /// <param name="draws">The game's own draw port (the Engine's keyed draws, <see cref="EngineTerrainDraws"/>): the places
     /// are then the walking world's, since placement is a pure function of the contract and its draws.</param>
-    internal WorldExport(WorldMap map, Func<IReadOnlyList<ExportedTown>> towns, ITerrainDraws draws)
+    /// <param name="sharedRecipe">Optional already-built recipe to reuse instead of constructing another.</param>
+    internal WorldExport(WorldMap map, Func<IReadOnlyList<ExportedTown>> towns, ITerrainDraws draws, TerrainRecipe? sharedRecipe = null)
     {
         this.map = map ?? throw new ArgumentNullException(nameof(map));
         this.towns = towns ?? throw new ArgumentNullException(nameof(towns));
         ArgumentNullException.ThrowIfNull(draws);
-        // A recipe of its own, so the export does not churn the walking recipe's caches.
-        recipe = new(() => map.Configuration.CreateRecipe(draws, map));
+        // A recipe of its own unless the caller shares one, so live exports do not churn the walking recipe's caches.
+        recipe = sharedRecipe is not null ? new(() => sharedRecipe) : new(() => map.Configuration.CreateRecipe(draws, map));
     }
 
     internal WorldMap Map => map;
@@ -106,19 +107,23 @@ internal sealed class WorldExport
         float[] elevation = new float[count], temperature = new float[count], moisture = new float[count], rock = new float[count];
         byte[] biome = new byte[count], water = new byte[count];
         double cell = map.Radius * 2 / pixels;
-        for (int row = 0; row < rows; row++)
-        for (int column = 0; column < pixels; column++)
+        Parallel.For(0, rows, row =>
         {
-            int at = (row * pixels) + column;
-            double x = -map.Radius + ((column + 0.5) * cell), z = -map.Radius + ((firstRow + row + 0.5) * cell);
-            MapSample sample = map.Sample(x, z);
-            elevation[at] = (float)sample.Elevation;
-            temperature[at] = (float)sample.Temperature;
-            moisture[at] = (float)sample.Moisture;
-            rock[at] = (float)sample.Rock;
-            biome[at] = (byte)WorldMap.Biome(sample);
-            water[at] = sample.InLake ? LakeWater : sample.InRiver ? RiverWater : sample.Elevation < GenerationConstants.WaterLevel ? Sea : Land;
-        }
+            double z = -map.Radius + ((firstRow + row + 0.5) * cell);
+            int rowBase = row * pixels;
+            for (int column = 0; column < pixels; column++)
+            {
+                int at = rowBase + column;
+                double x = -map.Radius + ((column + 0.5) * cell);
+                MapSample sample = map.Sample(x, z);
+                elevation[at] = (float)sample.Elevation;
+                temperature[at] = (float)sample.Temperature;
+                moisture[at] = (float)sample.Moisture;
+                rock[at] = (float)sample.Rock;
+                biome[at] = (byte)WorldMap.Biome(sample);
+                water[at] = sample.InLake ? LakeWater : sample.InRiver ? RiverWater : sample.Elevation < GenerationConstants.WaterLevel ? Sea : Land;
+            }
+        });
 
         return Json(writer =>
         {
@@ -455,21 +460,25 @@ internal sealed class WorldExport
 
         short[] height = new short[side * side];
         byte[] biome = new byte[side * side];
-        for (long row = 0; row < side; row++)
-        for (long column = 0; column < side; column++)
+        Parallel.For(0, side, row =>
         {
-            long x = minX + (column * step), z = minZ + (row * step);
-            long at = (row * side) + column;
-            if (!map.Contains(x, z))
+            long z = minZ + (row * step);
+            long rowBase = row * side;
+            for (long column = 0; column < side; column++)
             {
-                height[at] = short.MinValue;
-                continue;
-            }
+                long x = minX + (column * step);
+                long at = rowBase + column;
+                if (!map.Contains(x, z))
+                {
+                    height[at] = short.MinValue;
+                    continue;
+                }
 
-            TerrainColumn ground = terrain.ColumnAt(x, z);
-            height[at] = (short)Math.Clamp(ground.Surface, short.MinValue + 1, short.MaxValue);
-            biome[at] = (byte)WorldMap.Biome(ground.Geography);
-        }
+                TerrainColumn ground = terrain.ColumnAt(x, z);
+                height[at] = (short)Math.Clamp(ground.Surface, short.MinValue + 1, short.MaxValue);
+                biome[at] = (byte)WorldMap.Biome(ground.Geography);
+            }
+        });
 
         long cell = PoiConstants.CellSize;
         long firstCellX = GridMath.FloorDivide(minX, cell), lastCellX = GridMath.FloorDivide(maxX, cell);
@@ -619,6 +628,14 @@ internal sealed class WorldExport
             cells.Add((x, z));
 
         ParallelOptions parallel = new() { MaxDegreeOfParallelism = workers };
+        // Pre-gate this tile's own underground sites in parallel before the cell scan: otherwise the first cell
+        // hitting MouthsIn/SpringsIn serializes every site in the tile inside UndergroundPlanner.Network's Lazy lock.
+        if (workers > 1 && map.Scale.Continental)
+        {
+            UndergroundPlanner planner = terrain.Underground.Planner;
+            Parallel.ForEach(planner.Skeleton(tileX, tileZ).Sites, parallel, site => planner.Gate(site));
+        }
+
         // Each cell's sites: its own, and any further plan mouth's (#11220 R11220-1).
         PoiSite[][] foundSites = new PoiSite[cells.Count][];
         Parallel.For(0, cells.Count, parallel, k =>
