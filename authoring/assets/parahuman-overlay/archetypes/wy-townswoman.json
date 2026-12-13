@@ -66,10 +66,12 @@
   },
   "palettes": {
     "style.skinTone": [
-      "#dfb395",
-      "#cfa286",
-      "#bc8b6c",
-      "#e4bda2"
+      "#dfb597",
+      "#cfa07c",
+      "#b8825e",
+      "#a8704e",
+      "#7b4f39",
+      "#6b4430"
     ],
     "style.hairColor": [
       "#4a3121",
@@ -392,6 +394,34 @@
       "complexion": "wy-matron-f",
       "irises": "amiga-crisp",
       "browColor": "#33261f",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-herbalist-f",
+      "weight": 0.95,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-herbalist-f",
+      "brows": "wy-herbalist-f",
+      "lips": "wy-herbalist-f",
+      "nose": "wy-herbalist-f",
+      "complexion": "wy-herbalist-f",
+      "irises": "amiga-crisp",
+      "browColor": "#211915",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-weaver-f",
+      "weight": 0.9,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-weaver-f",
+      "brows": "wy-weaver-f",
+      "lips": "wy-weaver-f",
+      "nose": "wy-weaver-f",
+      "complexion": "wy-weaver-f",
+      "irises": "amiga-crisp",
+      "browColor": "#28211e",
       "nearest": true,
       "irisPx": 9
     }
