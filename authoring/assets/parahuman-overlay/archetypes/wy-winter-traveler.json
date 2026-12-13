@@ -290,6 +290,23 @@
         "fullness": 0.82,
         "texture": "wy-poncho-oilskin-cape",
         "weight": 0.22
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-quilted-winter-waistcoat",
+        "weight": 0.55
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.16,
+        "texture": "wy-blanket-capote-coat",
+        "weight": 0.75
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.14,
+        "texture": "wy-waxed-barn-coat",
+        "weight": 0.45
       }
     ]
   },

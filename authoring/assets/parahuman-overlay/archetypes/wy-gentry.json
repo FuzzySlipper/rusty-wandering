@@ -227,6 +227,33 @@
         "hemLength": 0.0,
         "texture": "wy-waistcoat-tintable",
         "weight": 0.2
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-double-breasted-waistcoat",
+        "weight": 0.65
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-db-waistcoat-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-striped-silk-waistcoat",
+        "weight": 0.6
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-black-frock-coat",
+        "weight": 0.7
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.12,
+        "texture": "wy-tweed-sack-coat",
+        "weight": 0.45
       }
     ]
   },

@@ -228,6 +228,39 @@
         "hemLength": -0.06,
         "texture": "wy-butcher-striped-apron",
         "weight": 0.25
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-herringbone-wool-waistcoat",
+        "weight": 0.65
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-double-breasted-waistcoat",
+        "weight": 0.45
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-db-waistcoat-tintable",
+        "weight": 0.45
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.14,
+        "texture": "wy-tweed-sack-coat",
+        "weight": 0.65
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.14,
+        "texture": "wy-sack-coat-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.12,
+        "texture": "wy-black-frock-coat",
+        "weight": 0.35
       }
     ],
     "bottom": [

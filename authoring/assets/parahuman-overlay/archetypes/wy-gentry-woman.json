@@ -271,6 +271,12 @@
         "hemLength": -0.1,
         "texture": "wy-spencer-jacket-tintable",
         "weight": 0.1
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.18,
+        "texture": "wy-riding-habit-jacket",
+        "weight": 0.7
       }
     ]
   },

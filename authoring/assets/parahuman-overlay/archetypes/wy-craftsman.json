@@ -289,6 +289,27 @@
         "hemLength": -0.06,
         "texture": "wy-butcher-striped-apron",
         "weight": 0.45
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-herringbone-wool-waistcoat",
+        "weight": 0.4
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-suede-frontier-vest",
+        "weight": 0.4
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-quilted-winter-waistcoat",
+        "weight": 0.35
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.14,
+        "texture": "wy-waxed-barn-coat",
+        "weight": 0.45
       }
     ]
   },
