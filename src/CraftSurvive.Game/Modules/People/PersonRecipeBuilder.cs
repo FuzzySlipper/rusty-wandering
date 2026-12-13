@@ -36,10 +36,15 @@ internal static class PersonRecipeBuilder
     ];
 
     private static readonly string[] MaleBeards = ["trimmed-full-amiga", "goatee-pointed-amiga"];
-    private static readonly string[] NeutralShirtColours = ["#d6ccb8", "#cfc6b2", "#dad3c2", "#c8bfa8", "#dcd4c2"];
+    private static readonly string[] NeutralShirtColours = ["#d6ccb8", "#cfc6b2", "#dad3c2", "#c8bfa8", "#dcd4c2", "#c4ccb8"];
     private static readonly string[] WorkingBottomColours = ["#5a4d3c", "#3b3e46", "#6e5238", "#43382e", "#2f4156", "#4d563e"];
+    private static readonly string[] MaleTrouserTextures =
+    [
+        "wy-charcoal-duck-trousers",
+        "wy-espresso-corduroy-trousers",
+        "wy-ochre-canvas-trousers",
+    ];
     private static readonly string[] ApronColours = ["#6b4730", "#c2b69e", "#57483c", "#7a5b3e", "#b8b09c"];
-    private static readonly string[] HatColours = ["#35383c", "#4e4336", "#3b3e42", "#454a42", "#3a2e25"];
     private static readonly string[] LeatherColours = ["#32241b", "#3d2b1f", "#2b221d"];
 
     /// <summary>Builds a deterministic UTF-8 <c>parahuman/1</c> JSON recipe for one resident.</summary>
@@ -95,9 +100,11 @@ internal static class PersonRecipeBuilder
         string bottomColour = Pick(WorkingBottomColours, u5);
         string accentColour = look.AccentColour;
         string cloakColour = accentColour;
-        string hatColour = Pick(HatColours, Unit(recipeSeed, "hat-colour"));
         string shoeColour = Pick(LeatherColours, u8);
 
+        // Mix pre-coloured 1840s overlay pixel textures with palette-dyed styled cloth (omitting greyscale -tintable
+        // overrides until Engine CharacterRecipe supports runtime garmentTints multiplication).
+        double uTex = Unit(recipeSeed, "garment-tex");
         if (includeGarments)
         {
             if (look.GarmentSlots.TryGetValue("top", out string? topSlot) && topSlot != "none")
@@ -108,47 +115,54 @@ internal static class PersonRecipeBuilder
                     bool slit = look.WardrobeTags.Contains("work-shirt", StringComparer.OrdinalIgnoreCase) && u4 < 0.55;
                     outfitNeckline = slit ? "slit" : "folded";
                     sleeveLength = slit ? 0.92 : 1.12;
-                    topTexture = slit ? "wy-slit-workshirt-tintable" : "wy-folded-shirt-tintable";
+                    if (uTex < 0.65)
+                        topTexture = slit ? "wy-oatmeal-slit-workshirt" : "wy-oatmeal-folded-shirt";
                 }
                 else
                 {
                     bool folded = u4 < 0.30;
                     outfitNeckline = folded ? "folded" : "crew";
-                    topTexture = folded ? "wy-folded-shirt-tintable" : "wy-bodice-blouse-tintable";
                     topColour = u4 < 0.55 ? topColour : accentColour;
+                    if (uTex < 0.55)
+                        topTexture = folded ? "wy-oatmeal-folded-shirt" : "wy-sage-bodice-blouse";
                 }
             }
 
             if (look.GarmentSlots.TryGetValue("bottom", out string? bottomSlot) && bottomSlot != "none")
             {
+                double uBottomTex = Unit(recipeSeed, "bottom-tex");
                 if (bottomSlot.StartsWith("skirt", StringComparison.OrdinalIgnoreCase))
                 {
                     outfitBottom = "long-skirt";
-                    bottomTexture = "wy-long-skirt-tintable";
-                    bottomColour = u5 < 0.5 ? accentColour : bottomColour;
+                    bottomColour = u5 < 0.55 ? accentColour : bottomColour;
+                    if (uBottomTex < 0.45)
+                        bottomTexture = "wy-russet-wool-long-skirt";
                 }
                 else
                 {
                     outfitBottom = "trousers";
-                    bottomTexture = u5 < 0.45 ? "wy-corduroy-trousers-tintable" : "wy-trousers-tintable";
+                    if (uBottomTex < 0.70)
+                        bottomTexture = Pick(MaleTrouserTextures, Unit(recipeSeed, "trouser-kind"));
                 }
             }
 
             if (look.GarmentSlots.TryGetValue("cloak", out string? cloakSlot) && cloakSlot != "none")
             {
+                double uCloakTex = Unit(recipeSeed, "cloak-tex");
                 switch (cloakSlot)
                 {
                     case "coat":
                         outfitCloak = "coat";
-                        cloakTexture = isMale ? "wy-frock-coat-tintable" : "wy-pelisse-coat-tintable";
+                        if (uCloakTex < 0.45)
+                            cloakTexture = isMale ? "wy-olive-frock-coat" : "wy-slate-pelisse-coat";
                         break;
                     case "waistcoat":
                         outfitCloak = "waistcoat";
-                        cloakTexture = "wy-waistcoat-tintable";
+                        if (uCloakTex < 0.50)
+                            cloakTexture = "wy-plaid-waistcoat";
                         break;
                     case "apron":
                         outfitCloak = "apron";
-                        cloakTexture = "wy-apron-tintable";
                         cloakColour = Pick(ApronColours, Unit(recipeSeed, "apron-colour"));
                         break;
                 }
@@ -245,26 +259,13 @@ internal static class PersonRecipeBuilder
             w.WriteString("style.facialHair", "none");
             w.WriteEndObject();
 
-            // Garment textures & explicit tints (overlay tintable garments read garmentTints)
+            // Pre-coloured 1840s overlay garment textures (untextured slots dye via outfit.*Color params above)
             if (topTexture is not null || bottomTexture is not null || cloakTexture is not null)
             {
                 w.WriteStartObject("garmentTextures");
                 if (topTexture is not null) w.WriteString("top", topTexture);
                 if (bottomTexture is not null) w.WriteString("bottom", bottomTexture);
                 if (cloakTexture is not null) w.WriteString("cloak", cloakTexture);
-                w.WriteEndObject();
-
-                w.WriteStartObject("garmentTints");
-                if (topTexture is not null) w.WriteString("top", topColour);
-                if (bottomTexture is not null) w.WriteString("bottom", bottomColour);
-                if (cloakTexture is not null) w.WriteString("cloak", cloakColour);
-                w.WriteEndObject();
-            }
-
-            if (hatWardrobe is not null)
-            {
-                w.WriteStartObject("wardrobeTints");
-                w.WriteString("hat", hatColour);
                 w.WriteEndObject();
             }
 
