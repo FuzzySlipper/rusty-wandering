@@ -577,6 +577,62 @@
       "browColor": "#28211e",
       "nearest": true,
       "irisPx": 9
+    },
+    {
+      "id": "wy-grandmother-f",
+      "weight": 0.85,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-grandmother-f",
+      "brows": "wy-grandmother-f",
+      "lips": "wy-grandmother-f",
+      "nose": "wy-grandmother-f",
+      "complexion": "wy-grandmother-f",
+      "irises": "amiga-crisp",
+      "browColor": "#7d7c7a",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-pioneer-f",
+      "weight": 1.05,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-pioneer-f",
+      "brows": "wy-pioneer-f",
+      "lips": "wy-pioneer-f",
+      "nose": "wy-pioneer-f",
+      "complexion": "wy-pioneer-f",
+      "irises": "amiga-crisp",
+      "browColor": "#5a3b28",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-indigenous-f",
+      "weight": 0.85,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-indigenous-f",
+      "brows": "wy-indigenous-f",
+      "lips": "wy-indigenous-f",
+      "nose": "wy-indigenous-f",
+      "complexion": "wy-indigenous-f",
+      "irises": "amiga-crisp",
+      "browColor": "#211b18",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "weight": 0.8,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-lady-gentry-f",
+      "brows": "wy-lady-gentry-f",
+      "lips": "wy-lady-gentry-f",
+      "nose": "wy-lady-gentry-f",
+      "complexion": "wy-lady-gentry-f",
+      "irises": "amiga-crisp",
+      "browColor": "#2b211c",
+      "nearest": true,
+      "irisPx": 9
     }
   ]
 }

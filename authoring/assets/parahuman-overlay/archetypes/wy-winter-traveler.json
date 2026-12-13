@@ -499,6 +499,48 @@
       "browColor": "#636260",
       "nearest": true,
       "irisPx": 9
+    },
+    {
+      "id": "wy-scout-m",
+      "weight": 1.1,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-scout-m",
+      "brows": "wy-scout-m",
+      "lips": "wy-scout-m",
+      "nose": "wy-scout-m",
+      "complexion": "wy-scout-m",
+      "irises": "amiga-crisp",
+      "browColor": "#35271e",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-judge-m",
+      "weight": 0.8,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-judge-m",
+      "brows": "wy-judge-m",
+      "lips": "wy-judge-m",
+      "nose": "wy-judge-m",
+      "complexion": "wy-judge-m",
+      "irises": "amiga-crisp",
+      "browColor": "#70706e",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-smith-m",
+      "weight": 0.75,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-smith-m",
+      "brows": "wy-smith-m",
+      "lips": "wy-smith-m",
+      "nose": "wy-smith-m",
+      "complexion": "wy-smith-m",
+      "irises": "amiga-crisp",
+      "browColor": "#1d1714",
+      "nearest": true,
+      "irisPx": 9
     }
   ]
 }
