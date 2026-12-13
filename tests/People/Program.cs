@@ -1372,10 +1372,36 @@ Check.Section("PersonRecipeBuilder emits deterministic ~1 KB parahuman/1 JSON re
         && clothedText.Contains("\"outfit.cloakColor\":\"#", StringComparison.Ordinal)
         && clothedText.Contains("\"garmentTextures\":{", StringComparison.Ordinal),
         "clothed recipe must carry parahuman/1 schema, surfaceMode=styled, grounded body.height/body.weight/frame.headSize/proportions, garmentTextures, outfit.cloakColor, and amiga-pixel nearest/irisPx=9 defaults");
-    Check.That(!clothedText[clothedText.IndexOf("\"garmentTextures\"", StringComparison.Ordinal)..].Contains("-tintable\"", StringComparison.Ordinal),
-        "clothed recipe must not emit greyscale -tintable garmentTextures while Engine CharacterRecipe lacks garmentTints");
-    Check.That(!minimalText.Contains("\"garmentTextures\"", StringComparison.Ordinal),
-        "minimal/unclothed baseline recipe omits garmentTextures cleanly");
+    Check.That(!minimalText.Contains("\"garmentTextures\"", StringComparison.Ordinal)
+        && !minimalText.Contains("\"garmentTints\"", StringComparison.Ordinal),
+        "minimal/unclothed baseline recipe omits garmentTextures and garmentTints cleanly");
+
+    // Every -tintable garment texture must always be paired with a matching hex entry in garmentTints (#11654).
+    int tintableGarmentCount = 0;
+    int tintedWardrobeCount = 0;
+    foreach (PersonRecord p in roster.People)
+    {
+        using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(PersonRecipeBuilder.BuildUtf8(p, includeGarments: true));
+        System.Text.Json.JsonElement root = doc.RootElement;
+        if (root.TryGetProperty("garmentTextures", out System.Text.Json.JsonElement gt))
+        {
+            bool hasTints = root.TryGetProperty("garmentTints", out System.Text.Json.JsonElement tints);
+            foreach (System.Text.Json.JsonProperty slot in gt.EnumerateObject())
+            {
+                if (slot.Value.GetString()?.EndsWith("-tintable", StringComparison.Ordinal) == true)
+                {
+                    tintableGarmentCount++;
+                    Check.That(hasTints && tints.TryGetProperty(slot.Name, out System.Text.Json.JsonElement dye)
+                        && dye.GetString()?.StartsWith('#') == true,
+                        $"tintable garment {slot.Name}={slot.Value.GetString()} must have a hex garmentTints entry");
+                }
+            }
+        }
+        if (root.TryGetProperty("wardrobeTints", out _))
+            tintedWardrobeCount++;
+    }
+    Check.That(tintableGarmentCount > 0, "roster should exercise runtime dye-tinted -tintable 1840s garments (#11654)");
+    Check.That(tintedWardrobeCount > 0, "roster should exercise runtime dye-tinted hats/neckwear via wardrobeTints (#11654)");
 });
 
 Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, animates visible Low crowds, and builds Medium 3D portraits (#11641)", () =>
