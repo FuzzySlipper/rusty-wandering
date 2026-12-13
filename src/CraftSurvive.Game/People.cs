@@ -94,7 +94,7 @@ public sealed partial class CraftSurviveProduct
     {
         TownPeopleNavigation nav = new(
             engine,
-            terrain.Session,
+            () => terrain.Session,
             world => frame.ToLocal(world),
             local => frame.ToWorld(local),
             TownGroundAt,

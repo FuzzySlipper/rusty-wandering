@@ -25,7 +25,7 @@ internal sealed class TownPeopleNavigation
     private const uint ChunkSizeCells = 16U;
     private const uint MinimumMaximumCells = 65_536U;
     private const uint AbsoluteMaximumCells = 262_144U;
-    private const float MaxBoxHalfExtentMetres = 96f;
+    private const float MaxBoxHalfExtentMetres = 128f;
     private const float BoxHorizontalMarginMetres = 8f;
     private const float BoxBelowMetres = 6f;
     private const float BoxAboveMetres = 10f;
@@ -51,7 +51,7 @@ internal sealed class TownPeopleNavigation
     private const double WaterUnderBedMetres = 1.0;
 
     private readonly IEngineContext engine;
-    private readonly SpatialSession session;
+    private readonly Func<SpatialSession> getSession;
     private readonly Func<Vector3, Vector3> toLocal;
     private readonly Func<Vector3, Vector3> toWorld;
     private readonly Func<double, double, double> groundAt;
@@ -77,9 +77,22 @@ internal sealed class TownPeopleNavigation
         Func<double, double, double> groundAt,
         Func<long, long, (double Top, double Depth, bool Ice)?>? waterAt = null,
         ulong gridId = TownPeopleGridId)
+        : this(engine, () => session ?? throw new ArgumentNullException(nameof(session)), toLocal, toWorld, groundAt, waterAt, gridId)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+    }
+
+    internal TownPeopleNavigation(
+        IEngineContext engine,
+        Func<SpatialSession> getSession,
+        Func<Vector3, Vector3> toLocal,
+        Func<Vector3, Vector3> toWorld,
+        Func<double, double, double> groundAt,
+        Func<long, long, (double Top, double Depth, bool Ice)?>? waterAt = null,
+        ulong gridId = TownPeopleGridId)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
-        this.session = session ?? throw new ArgumentNullException(nameof(session));
+        this.getSession = getSession ?? throw new ArgumentNullException(nameof(getSession));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
         this.toWorld = toWorld ?? throw new ArgumentNullException(nameof(toWorld));
         this.groundAt = groundAt ?? throw new ArgumentNullException(nameof(groundAt));
@@ -87,6 +100,8 @@ internal sealed class TownPeopleNavigation
         this.gridId = gridId;
         baseConfig = BuildConfig(engine.Spatial, gridId);
     }
+
+    private SpatialSession Session => getSession();
 
     internal bool Published => published;
     internal long PublishRevision { get; private set; }
@@ -140,10 +155,33 @@ internal sealed class TownPeopleNavigation
             minZ = maxZ = focusWorld.Z;
         }
 
-        minX = MathF.Floor(MathF.Max(minX - BoxHorizontalMarginMetres, focusWorld.X - MaxBoxHalfExtentMetres));
-        maxX = MathF.Ceiling(MathF.Min(maxX + BoxHorizontalMarginMetres, focusWorld.X + MaxBoxHalfExtentMetres));
-        minZ = MathF.Floor(MathF.Max(minZ - BoxHorizontalMarginMetres, focusWorld.Z - MaxBoxHalfExtentMetres));
-        maxZ = MathF.Ceiling(MathF.Min(maxZ + BoxHorizontalMarginMetres, focusWorld.Z + MaxBoxHalfExtentMetres));
+        // Center on the whole town when it fits within 2*MaxBoxHalfExtentMetres (every Port/Town/Village does),
+        // so arrival at one edge of town never clips the far streets out of the nav box; otherwise clamp around focusWorld.
+        float townMinX = minX - BoxHorizontalMarginMetres, townMaxX = maxX + BoxHorizontalMarginMetres;
+        float townMinZ = minZ - BoxHorizontalMarginMetres, townMaxZ = maxZ + BoxHorizontalMarginMetres;
+        float maxSpan = MaxBoxHalfExtentMetres * 2f;
+        if (townMaxX - townMinX <= maxSpan)
+        {
+            minX = MathF.Floor(townMinX);
+            maxX = MathF.Ceiling(townMaxX);
+        }
+        else
+        {
+            minX = MathF.Floor(MathF.Max(townMinX, focusWorld.X - MaxBoxHalfExtentMetres));
+            maxX = MathF.Ceiling(MathF.Min(townMaxX, focusWorld.X + MaxBoxHalfExtentMetres));
+        }
+
+        if (townMaxZ - townMinZ <= maxSpan)
+        {
+            minZ = MathF.Floor(townMinZ);
+            maxZ = MathF.Ceiling(townMaxZ);
+        }
+        else
+        {
+            minZ = MathF.Floor(MathF.Max(townMinZ, focusWorld.Z - MaxBoxHalfExtentMetres));
+            maxZ = MathF.Ceiling(MathF.Min(townMaxZ, focusWorld.Z + MaxBoxHalfExtentMetres));
+        }
+
         if (maxX <= minX) (minX, maxX) = (MathF.Floor(focusWorld.X - 32f), MathF.Ceiling(focusWorld.X + 32f));
         if (maxZ <= minZ) (minZ, maxZ) = (MathF.Floor(focusWorld.Z - 32f), MathF.Ceiling(focusWorld.Z + 32f));
 
@@ -161,7 +199,7 @@ internal sealed class TownPeopleNavigation
 
         CollisionNavigationConfig config = baseConfig with { MaximumCells = maxCells };
         long started = Stopwatch.GetTimestamp();
-        lastReceipt = engine.Spatial.ReplaceCollisionNavigation(new CollisionNavigationReplaceRequest(session, boxMin, boxMax, config));
+        lastReceipt = engine.Spatial.ReplaceCollisionNavigation(new CollisionNavigationReplaceRequest(Session, boxMin, boxMax, config));
         ApplyWaterOverlay(boxMin, boxMax);
         LastPublishMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
@@ -182,7 +220,7 @@ internal sealed class TownPeopleNavigation
     {
         if (published)
         {
-            engine.Spatial.ClearNavigation(new NavigationClearRequest(session, gridId));
+            engine.Spatial.ClearNavigation(new NavigationClearRequest(Session, gridId));
         }
 
         published = false;
@@ -214,9 +252,27 @@ internal sealed class TownPeopleNavigation
             return cached;
 
         Vector3 raw = new((float)anchor.WorldPos.X, (float)groundAt(anchor.WorldPos.X, anchor.WorldPos.Z), (float)anchor.WorldPos.Z);
-        Vector3 resolved = NearestConnectedSupport(raw, AnchorSearchRingCells) ?? streetHubWorld ?? raw;
+        Vector3 resolved;
+        if (anchor.Kind == TownAnchorKind.Counter || !CoversWorld(raw))
+        {
+            // Counter keepers stand behind their authored counter box (intentionally separated from street walkability).
+            resolved = raw;
+        }
+        else
+        {
+            resolved = NearestConnectedSupport(raw, AnchorSearchRingCells)
+                ?? FirstSupport(raw, AnchorSearchRingCells)
+                ?? raw;
+        }
+
         anchorCache[anchor.Id] = resolved;
         return resolved;
+    }
+
+    private Vector3? FirstSupport(Vector3 worldPos, int ringCells)
+    {
+        List<Vector3> supports = CollectSupports(worldPos, ringCells);
+        return supports.Count > 0 ? supports[0] : null;
     }
 
     /// <summary>
@@ -240,10 +296,10 @@ internal sealed class TownPeopleNavigation
             // Require bidirectional reachability with the open street hub so one-way drops (porches/crates/ledges)
             // are never chosen as destinations residents cannot climb back up to.
             NavigationStepResult toHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-                session, toLocal(candidate), toLocal(hub), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+                Session, toLocal(candidate), toLocal(hub), QueryStepMetres, AnchorConnectMaxVisited, gridId));
             if (toHub.Outcome != NavigationPathOutcome.Reached) continue;
             NavigationStepResult fromHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-                session, toLocal(hub), toLocal(candidate), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+                Session, toLocal(hub), toLocal(candidate), QueryStepMetres, AnchorConnectMaxVisited, gridId));
             if (fromHub.Outcome == NavigationPathOutcome.Reached)
                 return candidate;
         }
@@ -253,19 +309,58 @@ internal sealed class TownPeopleNavigation
 
     private Vector3? PickStreetHub(TownAnchorSet anchors)
     {
-        // Try StreetStroll anchors first, then FallbackArrival, choosing a walkable support on open ground.
-        foreach (TownAnchor stroll in anchors.ByKind(TownAnchorKind.StreetStroll))
+        // Collect spread-out street candidates (arrival + evenly sampled StreetStroll anchors) and choose the one
+        // with the largest bidirectionally-connected peer set so an isolated corner cell is never picked as the hub.
+        List<Vector3> candidates = [];
+        void AddCandidate(TownAnchor anchor, int ring)
         {
-            Vector3 raw = new((float)stroll.WorldPos.X, (float)groundAt(stroll.WorldPos.X, stroll.WorldPos.Z), (float)stroll.WorldPos.Z);
-            List<Vector3> supports = CollectSupports(raw, ringCells: 1);
-            if (supports.Count > 0) return supports[0];
+            Vector3 raw = new((float)anchor.WorldPos.X, (float)groundAt(anchor.WorldPos.X, anchor.WorldPos.Z), (float)anchor.WorldPos.Z);
+            List<Vector3> supports = CollectSupports(raw, ring);
+            if (supports.Count == 0) return;
+            Vector3 support = supports[0];
+            if (candidates.All(existing => Vector2.Distance(new(existing.X, existing.Z), new(support.X, support.Z)) > 2.0f))
+                candidates.Add(support);
         }
 
-        Vector3 arrival = new((float)anchors.FallbackArrival.WorldPos.X,
-            (float)groundAt(anchors.FallbackArrival.WorldPos.X, anchors.FallbackArrival.WorldPos.Z),
-            (float)anchors.FallbackArrival.WorldPos.Z);
-        List<Vector3> arrivalSupports = CollectSupports(arrival, ringCells: 3);
-        return arrivalSupports.Count > 0 ? arrivalSupports[0] : null;
+        AddCandidate(anchors.FallbackArrival, ring: 3);
+        IReadOnlyList<TownAnchor> strolls = anchors.ByKind(TownAnchorKind.StreetStroll);
+        if (strolls.Count > 0)
+        {
+            const int MaxHubSamples = 8;
+            int step = Math.Max(1, strolls.Count / MaxHubSamples);
+            for (int i = 0; i < strolls.Count && candidates.Count < MaxHubSamples + 1; i += step)
+                AddCandidate(strolls[i], ring: 1);
+        }
+
+        if (candidates.Count <= 1)
+            return candidates.Count == 1 ? candidates[0] : null;
+
+        Vector3 best = candidates[0];
+        int bestReach = -1;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            Vector3 hub = candidates[i];
+            int reach = 0;
+            for (int j = 0; j < candidates.Count; j++)
+            {
+                if (i == j) continue;
+                Vector3 other = candidates[j];
+                NavigationStepResult to = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+                    Session, toLocal(hub), toLocal(other), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+                if (to.Outcome != NavigationPathOutcome.Reached) continue;
+                NavigationStepResult back = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+                    Session, toLocal(other), toLocal(hub), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+                if (back.Outcome == NavigationPathOutcome.Reached) reach++;
+            }
+
+            if (reach > bestReach)
+            {
+                bestReach = reach;
+                best = hub;
+            }
+        }
+
+        return best;
     }
 
     private List<Vector3> CollectSupports(Vector3 worldPos, int ringCells)
@@ -280,7 +375,7 @@ internal sealed class TownPeopleNavigation
         for (long dx = -ringCells; dx <= ringCells; dx++)
         {
             CollisionNavigationColumnResult column = engine.Spatial.ExplainCollisionNavigationColumn(
-                new CollisionNavigationColumnRequest(session, cx + dx, cz + dz, gridId));
+                new CollisionNavigationColumnRequest(Session, cx + dx, cz + dz, gridId));
             foreach (CollisionNavigationSample sample in column.Samples.Span)
             {
                 if (sample.Outcome != CollisionNavigationSampleOutcome.Support) continue;
@@ -358,7 +453,7 @@ internal sealed class TownPeopleNavigation
     {
         Queries++;
         return engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-            session,
+            Session,
             toLocal(startWorld),
             toLocal(goalWorld),
             QueryStepMetres,
@@ -386,7 +481,7 @@ internal sealed class TownPeopleNavigation
 
             float localWaterTop = toLocal(new Vector3(world.X, (float)top, world.Z)).Y;
             CollisionNavigationColumnResult column = engine.Spatial.ExplainCollisionNavigationColumn(
-                new CollisionNavigationColumnRequest(session, cx, cz, gridId));
+                new CollisionNavigationColumnRequest(Session, cx, cz, gridId));
             HashSet<PlanarNavCell> seen = [];
             foreach (CollisionNavigationSample sample in column.Samples.Span)
             {
@@ -400,9 +495,9 @@ internal sealed class TownPeopleNavigation
         try
         {
             if (closed.Count == 0)
-                engine.Spatial.ClearNavigationTraversal(new NavigationTraversalClearRequest(session, gridId));
+                engine.Spatial.ClearNavigationTraversal(new NavigationTraversalClearRequest(Session, gridId));
             else
-                engine.Spatial.ReplaceNavigationTraversal(new NavigationTraversalReplaceRequest(session, closed.ToArray(), gridId));
+                engine.Spatial.ReplaceNavigationTraversal(new NavigationTraversalReplaceRequest(Session, closed.ToArray(), gridId));
             ClosedWaterCells = closed.Count;
         }
         catch (EngineCallException)
