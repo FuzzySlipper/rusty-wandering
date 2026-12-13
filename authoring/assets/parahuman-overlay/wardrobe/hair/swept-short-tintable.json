@@ -19,41 +19,40 @@
   ],
   "file": "hair/swept-short-tintable.glb",
   "mirror": false,
-  "source": "vagrant-drawn-4view-nb3+neutral-silver",
+  "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
   "prompt": "",
   "rawTris": 699666,
-  "tris": 3599,
-  "verts": 1540,
+  "tris": 6000,
+  "verts": 6657,
   "uvIslands": 817,
-  "glbBytes": 266700,
+  "glbBytes": 315488,
   "boundsMin": [
-    -0.9589,
-    -0.9852,
-    -0.9531
+    -0.2991,
+    -0.3355,
+    -0.3474
   ],
   "boundsMax": [
-    0.9644,
-    0.977,
-    0.99
+    0.2985,
+    0.3392,
+    0.3283
   ],
   "fit": {
-    "rotDeg": [
-      0.0,
-      0.0,
-      0.0
-    ],
-    "scaleMult": [
-      1.06,
-      1.02,
-      1.06
-    ],
     "offsetM": [
       0.0,
-      0.002,
-      -0.006
+      0.008,
+      -0.004
     ],
-    "tintable": true
+    "rotDeg": [
+      0,
+      0,
+      0
+    ],
+    "scaleMult": [
+      1.08,
+      1.08,
+      1.06
+    ]
   },
-  "updatedAt": "2026-12-13T03:30:39Z",
+  "updatedAt": "2026-12-13T14:10:32Z",
   "tintable": true
 }

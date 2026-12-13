@@ -245,6 +245,29 @@
       ]
     },
     {
+      "id": "wy-claret-winter-pelisse",
+      "garment": "coat",
+      "label": "1840s Claret Braided-Frogging Carriage Pelisse Overcoat",
+      "file": "coat/wy-claret-winter-pelisse.png",
+      "tags": [
+        "1840s",
+        "coat",
+        "pelisse",
+        "claret",
+        "frogging",
+        "winter",
+        "outerwear",
+        "female",
+        "gentry",
+        "carriage",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T14:05:41Z"
+    },
+    {
       "id": "wy-cropped-reefer-jacket",
       "garment": "coat",
       "label": "1840s Cropped Wool Reefer / Sailor Monkey-Jacket (Slate-Moss)",
@@ -291,6 +314,52 @@
         "vMax": 0.964
       },
       "sleeve": "long"
+    },
+    {
+      "id": "wy-fur-pelisse-tintable",
+      "garment": "coat",
+      "label": "1840s Fur-Trimmed Winter Pelisse (Tintable)",
+      "file": "coat/wy-fur-pelisse-tintable.png",
+      "tags": [
+        "1840s",
+        "coat",
+        "pelisse",
+        "fur-trimmed",
+        "winter",
+        "outerwear",
+        "female",
+        "gentry",
+        "townswoman",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver"
+      ],
+      "tintable": true,
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T14:05:41Z"
+    },
+    {
+      "id": "wy-fur-trimmed-pelisse",
+      "garment": "coat",
+      "label": "1840s Fur-Trimmed Spruce Winter Pelisse Overcoat",
+      "file": "coat/wy-fur-trimmed-pelisse.png",
+      "tags": [
+        "1840s",
+        "coat",
+        "pelisse",
+        "fur-trimmed",
+        "winter",
+        "outerwear",
+        "female",
+        "gentry",
+        "townswoman",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T14:05:41Z"
     },
     {
       "id": "wy-heavy-greatcoat-tintable",
@@ -651,6 +720,52 @@
       "updatedAt": "2026-12-13T13:20:01Z"
     },
     {
+      "id": "wy-calico-day-dress",
+      "garment": "robe",
+      "label": "1840s Sprigged Calico Frontier Day-Dress (Ochre-Cream)",
+      "file": "robe/wy-calico-day-dress.png",
+      "tags": [
+        "1840s",
+        "robe",
+        "dress",
+        "day-dress",
+        "calico",
+        "floral",
+        "female",
+        "frontier",
+        "townswoman",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T14:05:41Z"
+    },
+    {
+      "id": "wy-day-dress-tintable",
+      "garment": "robe",
+      "label": "1840s Frontier Gathered Day-Dress (Tintable)",
+      "file": "robe/wy-day-dress-tintable.png",
+      "tags": [
+        "1840s",
+        "robe",
+        "dress",
+        "day-dress",
+        "calico",
+        "floral",
+        "female",
+        "frontier",
+        "townswoman",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver"
+      ],
+      "tintable": true,
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T14:05:41Z"
+    },
+    {
       "id": "wy-duster-coat-tintable",
       "garment": "robe",
       "label": "1840s Long Belted Frontier Duster Coat (Tintable)",
@@ -673,6 +788,28 @@
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
+      "id": "wy-homespun-day-dress",
+      "garment": "robe",
+      "label": "1840s Homespun Chambray Frontier Work Dress (Dusty Slate-Blue)",
+      "file": "robe/wy-homespun-day-dress.png",
+      "tags": [
+        "1840s",
+        "robe",
+        "dress",
+        "homespun",
+        "chambray",
+        "work-dress",
+        "female",
+        "frontier",
+        "townswoman",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T14:05:41Z"
     },
     {
       "id": "wy-oilskin-duster-coat",

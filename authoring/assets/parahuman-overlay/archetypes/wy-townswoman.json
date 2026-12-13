@@ -185,6 +185,30 @@
         "hemLength": -0.14,
         "texture": "wy-folded-shirt-tintable",
         "weight": 0.1
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.08,
+        "texture": "wy-calico-day-dress",
+        "weight": 0.24
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.08,
+        "texture": "wy-day-dress-tintable",
+        "weight": 0.16
+      },
+      {
+        "style": "robe",
+        "neckline": "folded",
+        "sleeveLength": 1.18,
+        "hemLength": 0.04,
+        "texture": "wy-homespun-day-dress",
+        "weight": 0.22
       }
     ],
     "bottom": [
@@ -265,6 +289,18 @@
         "fullness": 0.28,
         "texture": "wy-poncho-shawl-tintable",
         "weight": 0.22
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-fur-trimmed-pelisse",
+        "weight": 0.2
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-claret-winter-pelisse",
+        "weight": 0.16
       }
     ]
   },

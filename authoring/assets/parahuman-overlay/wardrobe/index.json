@@ -564,11 +564,11 @@
       "meta": "hair/swept-short-tintable.json",
       "mirror": false,
       "tintable": true,
-      "tris": 3599,
+      "tris": 6000,
       "uvIslands": 817,
-      "glbBytes": 266700,
-      "source": "vagrant-drawn-4view-nb3+neutral-silver",
-      "updatedAt": "2026-12-13T03:30:39Z"
+      "glbBytes": 315488,
+      "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
+      "updatedAt": "2026-12-13T14:10:32Z"
     },
     {
       "id": "tousled-medium-tintable",

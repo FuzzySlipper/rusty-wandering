@@ -1,0 +1,60 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "female",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-walking-shoes",
+    "hair": "braid-crown-tintable",
+    "hat": "sun-bonnet",
+    "satchel": "market-basket"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 0,
+    "body.age": 0.34,
+    "body.muscle": 0.24,
+    "body.fat": 0.24,
+    "body.proportions": 0.8,
+    "body.hourglass": 0.38,
+    "body.chestShape": 0.34,
+    "body.shoulderWidth": 0.94,
+    "body.waistWidth": 0.86,
+    "frame.height": 1.65,
+    "outfit.top": "robe",
+    "outfit.neckline": "square",
+    "outfit.hemLength": 0.08,
+    "outfit.sleeveLength": 1.26,
+    "outfit.bottom": "none",
+    "outfit.cloak": "none",
+    "outfit.belt": "sash",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.62,
+    "outfit.fullness": 0.72,
+    "style.skinTone": "#dfb597",
+    "style.eyeColor": "#525e50",
+    "style.hairColor": "#7a3e24"
+  },
+  "wardrobeTints": {},
+  "garmentTextures": {
+    "top": "wy-calico-day-dress"
+  },
+  "garmentTints": {},
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-herbalist-f",
+    "brows": "wy-herbalist-f",
+    "lips": "wy-herbalist-f",
+    "nose": "wy-herbalist-f",
+    "complexion": "wy-herbalist-f",
+    "irises": "amiga-crisp",
+    "browColor": "#5c3926",
+    "eyeColor": "#525e50",
+    "nearest": true,
+    "irisPx": 9
+  }
+}
