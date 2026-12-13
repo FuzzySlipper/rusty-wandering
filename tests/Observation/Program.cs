@@ -328,7 +328,7 @@ Check.Section("Entering ObserverCamera clears published player input facts so sp
         observer.EnterOverheadTown(new Vector3(50f, 10f, 50f), 40f);
         Check.That(observer.Active, "observer camera activates cleanly");
 
-        Vector3 startFocus = observer.FocusWorldPos;
+        Vector3 prevFocus = observer.FocusWorldPos;
         for (int frame = 0; frame < 5; frame++)
         {
             playerInput.Reset();
@@ -343,18 +343,34 @@ Check.Section("Entering ObserverCamera clears published player input facts so sp
                 $"anchored frame {frame}: edit/build requests stay cleared");
             Check.Equal(bumpedBrush, anchored.BrushRadius, $"anchored frame {frame}: brush radius is preserved");
 
-            // Observer camera still accepts its own live navigation input while player input stays neutral.
+            // Observer camera keeps moving on BOTH Pressed (frame 0) and subsequent Held frames (frames 1..4) (#11667 R11667-2).
             InputEdge edge = frame == 0 ? InputEdge.Pressed : InputEdge.Held;
             ProductInputEvent[] obsEvents =
             [
                 KeyEvent(KeyboardControl.KeyW, edge),
+                KeyEvent(KeyboardControl.KeyQ, edge),
                 KeyEvent(KeyboardControl.ShiftLeft, edge),
             ];
+            float prevYaw = observer.YawRadians;
             observer.Update(obsEvents, 0.1d, _ => null);
+            Check.That(Vector3.Distance(prevFocus, observer.FocusWorldPos) > 1f,
+                $"observer frame {frame} ({edge}): continuous pan advances focus on held input (R11667-2)");
+            Check.That(MathF.Abs(observer.YawRadians - prevYaw) > 0.05f,
+                $"observer frame {frame} ({edge}): continuous keyboard orbit advances yaw on held input (R11667-2)");
+            prevFocus = observer.FocusWorldPos;
         }
 
-        Check.That(Vector3.Distance(startFocus, observer.FocusWorldPos) > 1f,
-            "observer camera navigates smoothly while anchored player input facts remain neutral");
+        // Releasing keys stops observer pan and orbit cleanly on subsequent frames (#11667 R11667-2).
+        Vector3 focusAtRelease = observer.FocusWorldPos;
+        float yawAtRelease = observer.YawRadians;
+        observer.Update(
+            [KeyEvent(KeyboardControl.KeyW, InputEdge.Released), KeyEvent(KeyboardControl.KeyQ, InputEdge.Released), KeyEvent(KeyboardControl.ShiftLeft, InputEdge.Released)],
+            0.1d,
+            _ => null);
+        Check.Equal(focusAtRelease, observer.FocusWorldPos, "releasing W stops observer pan immediately");
+        Check.Equal(yawAtRelease, observer.YawRadians, "releasing Q stops observer orbit immediately");
+        observer.Update([], 0.1d, _ => null);
+        Check.Equal(focusAtRelease, observer.FocusWorldPos, "observer stays stationary after release");
     });
 });
 

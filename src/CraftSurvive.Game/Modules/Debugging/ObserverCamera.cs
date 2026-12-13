@@ -62,12 +62,8 @@ internal sealed class ObserverCamera : IDisposable
 
     private Camera? camera;
     private ulong samples;
-    private float heldForward;
-    private float heldRight;
-    private float heldUp;
-    private float heldYaw;
-    private float heldPitch;
-    private float heldZoom;
+    private bool keyForward, keyBackward, keyRight, keyLeft, keyUp, keyDown;
+    private bool keyYawLeft, keyYawRight, keyPitchUp, keyPitchDown, keyZoomIn, keyZoomOut;
     private bool orbiting;
     private Vector2? orbitCursor;
     private bool disposed;
@@ -170,12 +166,8 @@ internal sealed class ObserverCamera : IDisposable
     /// <summary>Clears held keyboard and pointer-drag state (e.g. when focus shifts to a menu or shell).</summary>
     internal void ClearInput()
     {
-        heldForward = 0f;
-        heldRight = 0f;
-        heldUp = 0f;
-        heldYaw = 0f;
-        heldPitch = 0f;
-        heldZoom = 0f;
+        keyForward = keyBackward = keyRight = keyLeft = keyUp = keyDown = false;
+        keyYawLeft = keyYawRight = keyPitchUp = keyPitchDown = keyZoomIn = keyZoomOut = false;
         orbiting = false;
         orbitCursor = null;
     }
@@ -197,6 +189,13 @@ internal sealed class ObserverCamera : IDisposable
         float dt = (float)Math.Clamp(hostDeltaSeconds, 0d, MaxInputStepSeconds);
         if (dt > 0f)
         {
+            float heldForward = Axis(keyForward, keyBackward);
+            float heldRight = Axis(keyRight, keyLeft);
+            float heldUp = Axis(keyUp, keyDown);
+            float heldYaw = Axis(keyYawLeft, keyYawRight);
+            float heldPitch = Axis(keyPitchUp, keyPitchDown);
+            float heldZoom = Axis(keyZoomOut, keyZoomIn);
+
             if (heldYaw != 0f || heldPitch != 0f)
                 Turn(heldYaw * KeyOrbitRadiansPerSecond * dt, heldPitch * KeyOrbitRadiansPerSecond * dt);
 
@@ -275,31 +274,35 @@ internal sealed class ObserverCamera : IDisposable
                 ClearInput();
                 break;
             case InputEventKind.Key when input.Edge != InputEdge.None:
-                float held = input.Edge == InputEdge.Pressed ? 1f : 0f;
+                bool held = input.Edge is InputEdge.Pressed or InputEdge.Held;
                 switch (input.Keyboard)
                 {
-                    case KeyboardControl.KeyW: heldForward = held; break;
-                    case KeyboardControl.KeyS: heldForward = -held; break;
-                    case KeyboardControl.KeyD: heldRight = held; break;
-                    case KeyboardControl.KeyA: heldRight = -held; break;
-                    case KeyboardControl.Space: heldUp = held; break;
+                    case KeyboardControl.KeyW: keyForward = held; break;
+                    case KeyboardControl.KeyS: keyBackward = held; break;
+                    case KeyboardControl.KeyD: keyRight = held; break;
+                    case KeyboardControl.KeyA: keyLeft = held; break;
+                    case KeyboardControl.Space: keyUp = held; break;
                     case KeyboardControl.ShiftLeft:
-                    case KeyboardControl.ShiftRight: heldUp = -held; break;
-                    case KeyboardControl.KeyQ: heldYaw = held; break;
-                    case KeyboardControl.KeyE: heldYaw = -held; break;
-                    case KeyboardControl.KeyR: heldPitch = -held; break;
-                    case KeyboardControl.KeyF: heldPitch = held; break;
-                    case KeyboardControl.KeyZ: heldZoom = -held; break;
-                    case KeyboardControl.KeyX: heldZoom = held; break;
+                    case KeyboardControl.ShiftRight: keyDown = held; break;
+                    case KeyboardControl.KeyQ: keyYawLeft = held; break;
+                    case KeyboardControl.KeyE: keyYawRight = held; break;
+                    case KeyboardControl.KeyR: keyPitchDown = held; break;
+                    case KeyboardControl.KeyF: keyPitchUp = held; break;
+                    case KeyboardControl.KeyZ: keyZoomIn = held; break;
+                    case KeyboardControl.KeyX: keyZoomOut = held; break;
                 }
 
                 break;
             case InputEventKind.Wheel:
                 DistanceMetres = Math.Clamp(DistanceMetres * MathF.Exp(input.Y * ZoomPerWheelUnit), MinDistanceMetres, MaxDistanceMetres);
                 break;
-            case InputEventKind.PointerButton when input.PointerButton == PointerButton.Secondary:
-                orbiting = input.Edge == InputEdge.Pressed;
-                orbitCursor = orbiting && input.HasPosition ? new Vector2(input.X, input.Y) : null;
+            case InputEventKind.PointerButton when input.PointerButton == PointerButton.Secondary && input.Edge != InputEdge.None:
+                bool nowOrbiting = input.Edge is InputEdge.Pressed or InputEdge.Held;
+                if (nowOrbiting && !orbiting)
+                    orbitCursor = input.HasPosition ? new Vector2(input.X, input.Y) : null;
+                else if (!nowOrbiting)
+                    orbitCursor = null;
+                orbiting = nowOrbiting;
                 break;
             case InputEventKind.PointerPosition when orbiting:
                 Vector2 cursor = new(input.X, input.Y);
@@ -365,6 +368,7 @@ internal sealed class ObserverCamera : IDisposable
         if (disposed) throw new ObjectDisposedException(nameof(ObserverCamera));
     }
 
+    private static float Axis(bool positive, bool negative) => positive == negative ? 0f : positive ? 1f : -1f;
     private static float DegreesToRadians(float degrees) => degrees * (MathF.PI / 180f);
     private static float RadiansToDegrees(float radians) => radians * (180f / MathF.PI);
 
