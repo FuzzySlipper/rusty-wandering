@@ -23,22 +23,22 @@
   ],
   "file": "hair/curly-short-tintable.glb",
   "mirror": false,
-  "source": "vagrant-drawn-4view-nb3+neutral-silver",
+  "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
   "prompt": "thick curly tousled chestnut-brown male villager hairpiece with golden-auburn highlights and rich espresso shadow crevices",
   "rawTris": 1578790,
   "tris": 7596,
-  "verts": 3764,
+  "verts": 5465,
   "uvIslands": 120,
-  "glbBytes": 455760,
+  "glbBytes": 331148,
   "boundsMin": [
-    -0.9557,
-    -0.9803,
-    -0.9985
+    -0.7663,
+    -0.5657,
+    -0.8982
   ],
   "boundsMax": [
-    0.9655,
-    0.9944,
-    0.9959
+    0.8189,
+    0.8908,
+    0.6844
   ],
   "fit": {
     "rotDeg": [
@@ -47,17 +47,17 @@
       0.0
     ],
     "scaleMult": [
-      1.26,
-      1.2,
-      1.26
+      1.06,
+      0.96,
+      1.14
     ],
     "offsetM": [
       0.0,
-      0.015,
-      -0.014
+      0.0193,
+      0.008
     ],
     "tintable": true
   },
-  "updatedAt": "2026-12-13T03:33:19Z",
+  "updatedAt": "2026-12-13T04:08:01Z",
   "tintable": true
 }

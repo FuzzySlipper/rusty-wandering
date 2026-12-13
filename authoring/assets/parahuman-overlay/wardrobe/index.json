@@ -278,9 +278,9 @@
       "tintable": true,
       "tris": 7596,
       "uvIslands": 120,
-      "glbBytes": 455760,
-      "source": "vagrant-drawn-4view-nb3+neutral-silver",
-      "updatedAt": "2026-12-13T03:33:19Z"
+      "glbBytes": 331148,
+      "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
+      "updatedAt": "2026-12-13T04:08:01Z"
     },
     {
       "id": "low-ponytail-tintable",
@@ -397,11 +397,11 @@
       "meta": "hair/tousled-medium-tintable.json",
       "mirror": false,
       "tintable": true,
-      "tris": 7596,
+      "tris": 4310,
       "uvIslands": 120,
-      "glbBytes": 457364,
-      "source": "vagrant-drawn-4view-nb3+neutral-silver",
-      "updatedAt": "2026-12-13T03:29:06Z"
+      "glbBytes": 373888,
+      "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
+      "updatedAt": "2026-12-13T04:08:01Z"
     },
     {
       "id": "wavy-shoulder-tintable",
