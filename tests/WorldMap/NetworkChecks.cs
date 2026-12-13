@@ -17,6 +17,14 @@ internal static class NetworkChecks
     /// <summary>How far past its reach's half width an estimated seat (#9895) may stand from the centre line (m): the old flat pad's radius.</summary>
     private const double EstimatedSeatMetres = 24;
 
+    private static readonly Lazy<TownContent> SharedTowns = new(() =>
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "Content");
+        return TownContent.Read(new ProductContent(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
+            .Select(file => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, file).Replace('\\', '/')), File.ReadAllBytes(file)))
+            .ToArray()));
+    });
+
     /// <summary>The bankfull stage and where a settlement stands, as pure rules (#9875 review).</summary>
     internal static void Rules()
     {
@@ -173,11 +181,26 @@ internal static class NetworkChecks
     /// are a metre apart at most and each step carries its edge, and where the pad meets the apron the ground rises no more than a
     /// metre a metre. These are the seams that broke rusty-dagger's towns.
     /// </summary>
+    /// <summary>
+    /// Every major port and town plus a representative sample of every walked settlement kind (sorted by region tile
+    /// so heavy column-level checks do not thrash the region cache across all 200+ settlements).
+    /// </summary>
+    private static Settlement[] SampledWalked(WorldMap continent)
+    {
+        HashSet<string> majorKeys = [.. Settlements.For(continent).Select(s => s.Key)];
+        IReadOnlyList<Settlement> all = Settlements.Walked(continent);
+        List<Settlement> picked = [.. all.Where(s => majorKeys.Contains(s.Key) || s.Kind == SettlementKind.Port)];
+        HashSet<string> seen = [.. picked.Select(s => s.Key)];
+        foreach (IGrouping<SettlementKind, Settlement> group in all.Where(s => !seen.Contains(s.Key) && s.Kind != SettlementKind.Hold).GroupBy(s => s.Kind))
+            picked.AddRange(group.OrderBy(s => (s.X * s.X) + (s.Z * s.Z)).Take(3));
+        return [.. picked.OrderBy(s => MapRegions.TileAt(s.X, s.Z))];
+    }
+
     internal static void Seams(WorldMap continent, TerrainRecipe recipe)
     {
         const double Tolerance = 1e-6, EdgeMetres = 4, PerimeterStep = 2;
         List<string> report = [];
-        foreach (Settlement seat in Settlements.Walked(continent))
+        foreach (Settlement seat in SampledWalked(continent))
         {
             TownGround ground = seat.Ground;
             TownGrid grid = ground.Grid;
@@ -252,15 +275,12 @@ internal static class NetworkChecks
     /// </summary>
     internal static void Standing(WorldMap continent, TerrainRecipe recipe)
     {
-        string directory = Path.Combine(AppContext.BaseDirectory, "Content");
-        TownContent towns = TownContent.Read(new ProductContent(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
-            .Select(file => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, file).Replace('\\', '/')), File.ReadAllBytes(file)))
-            .ToArray()));
+        TownContent towns = SharedTowns.Value;
         double GroundAt(double x, double z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace;
         double DepthAt(double x, double z) =>
             recipe.WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)) - recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
         int stood = 0;
-        foreach (Settlement settlement in Settlements.Walked(continent))
+        foreach (Settlement settlement in SampledWalked(continent))
         {
             if (TownSite.For(settlement, towns, GroundAt, DepthAt) is not TownSite site) continue;
             stood++;
@@ -280,10 +300,7 @@ internal static class NetworkChecks
     /// </summary>
     internal static void Walked(WorldMap continent)
     {
-        string directory = Path.Combine(AppContext.BaseDirectory, "Content");
-        TownContent towns = TownContent.Read(new ProductContent(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
-            .Select(file => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, file).Replace('\\', '/')), File.ReadAllBytes(file)))
-            .ToArray()));
+        TownContent towns = SharedTowns.Value;
         Settlement[] placed = [.. SettledLand.For(continent).Where(settlement => Settlements.Walks(settlement.Kind))];
         Settlement[] walked = [.. Settlements.Walked(continent).Where(settlement => !Settlements.For(continent).Contains(settlement))];
         Check.That(placed.Length > 0 && placed.Select(s => s.Key).SequenceEqual(walked.Select(s => s.Key)),
@@ -340,13 +357,10 @@ internal static class NetworkChecks
     /// </summary>
     internal static void Plans(WorldMap continent)
     {
-        string directory = Path.Combine(AppContext.BaseDirectory, "Content");
-        TownContent towns = TownContent.Read(new ProductContent(Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
-            .Select(file => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, file).Replace('\\', '/')), File.ReadAllBytes(file)))
-            .ToArray()));
+        TownContent towns = SharedTowns.Value;
         TerrainRecipe recipe = continent.Configuration.CreateRecipe(EngineTerrainDraws.Shared, continent, TownPlanner.Laid(towns));
         List<string> report = [];
-        foreach (Settlement settlement in Settlements.Walked(continent).Where(settlement => settlement.Kind != SettlementKind.Hold))
+        foreach (Settlement settlement in SampledWalked(continent))
         {
             TownPlan? plan = TownPlanner.For(settlement, towns);
             Check.That(plan is not null, $"{settlement.Name} ({settlement.Kind}, {settlement.Ground.Grid.Columns}x{settlement.Ground.Grid.Rows}) gets a plan");

@@ -29,10 +29,8 @@ internal static class TowerChecks
         Check.That(Enum.GetNames<TowerLife>().SequenceEqual(Enum.GetNames<RuinSize>()), "a tier's ruin life uses the ruin life roster's sizes");
     }
 
-    internal static void Continent()
+    internal static void Continent(WorldMap map)
     {
-        TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
-        WorldMap map = WorldMapGenerator.Generate(configuration);
         UndergroundPlanner underground = new(map, UndergroundPlan.Preset(PlannedUnderground.Level));
         IReadOnlyList<TowerInterior> towers = TowerInteriors.Plan(map, null);
         Check.That(towers.Count == AncientTowers.Crowns(map).Count && towers.Count > 0, $"every crown has its interior ({towers.Count})");
@@ -85,10 +83,8 @@ internal static class TowerChecks
     /// the two tiers stacked; each shaft open, or plugged, across the seam as the plan links it; each drop open down; the
     /// mountain left wherever the tower is not; the ground floor's vault and sealed gate; the crown's breach to the summit.
     /// </summary>
-    internal static void Tiers()
+    internal static void Tiers(WorldMap map)
     {
-        TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
-        WorldMap map = WorldMapGenerator.Generate(configuration);
         IReadOnlyList<TowerInterior> towers = TowerInteriors.Plan(map, null);
         TowerInterior tower = towers.OrderByDescending(t => t.Tiers.Select(x => x.State).Distinct().Count()).ThenByDescending(t => t.Links.Count(l => l.Kind == TowerLinkKind.Drop)).First();
         int size = CavePlacement.SizeY, middle = TowerLayout.Cell / 2;

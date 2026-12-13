@@ -14,11 +14,11 @@ internal static class SinkChecks
     private const ulong GoldenSeed = 19;
     private const int GoldenSize = MapScale.DefaultContinentalSize;
 
-    internal static bool Check(Action<string> log)
+    internal static bool Check(Action<string> log, TerrainRecipe? sharedRecipe = null)
     {
         bool seats = CheckSeats(log);
         bool streams = CheckSeatableStreams(log);
-        bool golden = CheckGoldenPairs(log);
+        bool golden = CheckGoldenPairs(log, sharedRecipe);
         return seats && streams && golden;
     }
 
@@ -59,10 +59,9 @@ internal static class SinkChecks
     }
 
     /// <summary>The golden seed's closest pair of sinks, and a pair in one lattice cell if it has one: each ends in a built system's swallet mouth.</summary>
-    private static bool CheckGoldenPairs(Action<string> log)
+    private static bool CheckGoldenPairs(Action<string> log, TerrainRecipe? sharedRecipe = null)
     {
-        TerrainConfiguration configuration = new(GoldenSeed, GoldenSize);
-        TerrainRecipe recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(configuration));
+        TerrainRecipe recipe = sharedRecipe ?? new TerrainConfiguration(GoldenSeed, GoldenSize).CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(new TerrainConfiguration(GoldenSeed, GoldenSize)));
         UndergroundPlanner planner = recipe.Underground.Planner;
         IReadOnlyList<RiverChannelPoint> sinks = planner.Sinks;
         double spacing = planner.Coarseness.SiteSpacingMetres;

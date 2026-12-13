@@ -8,12 +8,10 @@ on:
 permissions:
   contents: read
 
-# Pull requests share a group per ref, so a new push cancels the old run. Each
-# commit on main has its own group: runs share no state and deploy nothing, so
-# none waits for another, and no pending run is replaced before it starts.
+# Share a group per ref (PR or branch) so a newer push cancels superseded queued or running checks.
 concurrency:
-  group: verify-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   # The bootstrap script is taken from a fixed Engine commit; it installs the
@@ -27,8 +25,8 @@ jobs:
     # served and walked on llvmpipe. den-k8's self-hosted runner: Ubuntu 26.04 and Mesa's llvmpipe like
     # ubuntu-latest, with the den NAS mounted at /mnt/den-nas-backup. Its jobs queue while den-k8 is down.
     runs-on: [self-hosted, den-llvmpipe]
-    # The check takes about 30 minutes; the rest is room to wait for den-k8's lanes lock (below).
-    timeout-minutes: 105
+    # The check takes a few minutes; the rest is room to wait for den-k8's lanes lock (below).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4

@@ -96,26 +96,25 @@ pin() {
 # every lane and build, names each that failed, and fails if any did.
 managed_checks() {
     local check failed=()
+    run_lane() {
+        local label=$1; shift
+        local started=$SECONDS
+        echo "-- $label"
+        if "$@"; then
+            echo "   lane ok: $label ($((SECONDS - started)) s)"
+        else
+            echo "   lane FAILED: $label ($((SECONDS - started)) s)"
+            failed+=("$label")
+        fi
+    }
     for check in tests/*/*.csproj; do
-        echo "-- $check"
-        dotnet run --project "$check" -c Release || failed+=("$check")
+        run_lane "$check" dotnet run --project "$check" -c Release
     done
-    echo "-- MapLab"
-    dotnet build authoring/tools/MapLab -c Release || failed+=(MapLab)
-    echo "-- golden-seed"
+    run_lane "MapLab" dotnet build authoring/tools/MapLab -c Release
     # The check is the cave view's reach on synthetic throats either side of a crawl (#11125).
-    if dotnet build authoring/tools/golden-seed -c Release; then
-        dotnet authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll check || failed+=("golden-seed check")
-    else
-        failed+=("golden-seed build")
-    fi
-    echo "-- town block check"
+    run_lane "golden-seed" bash -c 'dotnet build authoring/tools/golden-seed -c Release && dotnet authoring/tools/golden-seed/bin/Release/net10.0/GoldenSeed.dll check'
     # The CMS's block editor saves through it (#11517): it builds, and finds every authored block sound.
-    if dotnet build authoring/tools/towns/BlockCheck -c Release; then
-        dotnet authoring/tools/towns/BlockCheck/bin/Release/net10.0/BlockCheck.dll content/game | grep -q '"problems":\[\]' || failed+=("town block check")
-    else
-        failed+=("town block check build")
-    fi
+    run_lane "town block check" bash -c 'dotnet build authoring/tools/towns/BlockCheck -c Release && dotnet authoring/tools/towns/BlockCheck/bin/Release/net10.0/BlockCheck.dll content/game | grep -q "\"problems\":\[\]"'
     if ((${#failed[@]})); then
         printf 'FAILED managed check: %s\n' "${failed[@]}"
         return 1
@@ -158,6 +157,7 @@ step audit-textures pnpm run audit:textures
 step check-ui pnpm run check:ui
 if [[ $managed == true ]]; then
     step managed-checks managed_checks
+    grep -E '^   lane (ok|FAILED): ' "$logs/managed-checks.log" || true
 fi
 
 port=$(free_port)

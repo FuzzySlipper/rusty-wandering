@@ -502,14 +502,18 @@ if (command == "check")
     // The cave view's reach on synthetic caves (#11125 R11125-2): two round chambers joined by a throat, which a body passes
     // only when the throat is wider than a crawl. Run by scripts/check-product.sh --managed.
     // And the golden seed's caves each generator fault left mostly out of reach (#11170), plus region prefetch failure recovery (#11184 R11184-1).
+    TerrainConfiguration checkConfig = new(19, MapScale.DefaultContinentalSize);
+    WorldMap checkMap = WorldMapGenerator.Generate(checkConfig);
+    MapRegions.For(checkMap).Capacity = 64;
+    TerrainRecipe checkRecipe = checkConfig.CreateRecipe(EngineTerrainDraws.Shared, checkMap);
     bool throats = CaveView.CheckThroats(Console.WriteLine);
     bool prefetch = CheckPrefetchRecovery(Console.WriteLine);
-    bool underground = UndergroundExport.CheckPlan(Console.WriteLine);
+    bool underground = UndergroundExport.CheckPlan(Console.WriteLine, checkMap);
     bool seams = SystemView.CheckSeamMetrics(Console.WriteLine);
-    bool sharedMouths = UndergroundExport.CheckSharedMouthCell(Console.WriteLine);
+    bool sharedMouths = UndergroundExport.CheckSharedMouthCell(Console.WriteLine, checkRecipe);
     bool relief = ReliefExport.CheckEncoding(Console.WriteLine);
     // Every sink the drainage keeps leads into a cave (#11330 R11330-1).
-    bool sinks = SinkChecks.Check(Console.WriteLine);
+    bool sinks = SinkChecks.Check(Console.WriteLine, checkRecipe);
     // The caves' drawn beds are the world's strata (#11332 R11332-1).
     bool beds = CoverCensus.CheckBeds(repo, Console.WriteLine);
     // The karst's pits and the caves' shafts share one wall, and dolines are closed (#11331).

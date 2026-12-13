@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Numerics;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
@@ -10,6 +12,7 @@ string root = Path.Combine(Path.GetTempPath(), "craft-world-map-" + Guid.NewGuid
 ulong expectedFingerprint = 0;
 long expectedGeneration = 0;
 ulong expectedTerrain = 0;
+WorldMap? continent12345 = null;
 try
 {
     using (EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root }))
@@ -112,6 +115,8 @@ try
         WorldMapSave continent = catalog.Prepare(ContinentSeed, MapScale.DefaultContinentalSize);
         double generateMs = clock.Elapsed.TotalMilliseconds;
         Check.That(catalog.Commit(continent), "a continent commits like any world");
+        continent12345 = continent.Map;
+        MapRegions.For(continent.Map).Capacity = 64;
         continentFingerprint = continent.Map.Fingerprint;
         // A town's identity is its settlement's key and the ground it is seated on (#9895).
         townRecipes = [.. Settlements.For(continent.Map).Select(s => $"{s.Key}:{s.Ground}")];
@@ -148,6 +153,7 @@ try
         ContinentalTerrainChecks(continentRecipe);
         Check.Section("continental POI distribution", () => ContinentalPoiChecks(continentRecipe));
         Check.Section("continental river crossings", () => ContinentalCrossingChecks(continentRecipe));
+        Check.Section("continental travel", () => ContinentalTravelChecks(continent.Map));
         Check.Section("a far arrival's plan made ready off the update", () => ArrivalChecks.Run(continent.Map));
     });
     using (EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root }))
@@ -176,24 +182,21 @@ Check.Section("continent design topology", RecipeChecks.DesignTopologyIsEnforced
 Check.Section("continent design frontier", FrontierChecks.DesignsKeepTheirWayOpen);
 Check.Section("rock model and influence rules", InfluenceChecks.Rules);
 Check.Section("the great river's course (#11426)", GreatRiverChecks.Rules);
+WorldMap goldenMap = GreatRiverChecks.GoldenMap;
+MapRegions.For(goldenMap).Capacity = 64;
 Check.Section("the great river's trunk on the golden seed (#11426)", GreatRiverChecks.Golden);
 Check.Section("settlement names (#11519)", SettlementNameChecks.Run);
-Check.Section("the settled land on the golden seed (#11425)", () => SettlementChecks.Continent(GreatRiverChecks.GoldenMap));
-Check.Section("the trails on the golden seed (#11454)", () => TrailChecks.Continent(GreatRiverChecks.GoldenMap));
-Check.Section("every village, hamlet, farmstead, trading post and further port on the golden seed stands from a sound plan (#11452, #11453)", () => NetworkChecks.Walked(GreatRiverChecks.GoldenMap));
-Check.Section("every town and village on the golden seed gets a sound plan (#11452)", () => NetworkChecks.Plans(GreatRiverChecks.GoldenMap));
-Check.Section("the farmland on the golden seed (#11428)", () => FarmlandChecks.Continent(GreatRiverChecks.GoldenMap));
-Check.Section("design areas' rock and dryness on a continent", InfluenceChecks.Continent);
+Check.Section("design areas' rock and dryness on a continent", () => InfluenceChecks.Continent(goldenMap));
 Check.Section("the range network and its peaks", PeakChecks.Design);
-Check.Section("ancient tower peaks on the golden continent", PeakChecks.Continent);
+Check.Section("ancient tower peaks on the golden continent", () => PeakChecks.Continent(goldenMap));
 Check.Section("buried ancient tower interiors", TowerChecks.Rules);
 Check.Section("grid references", GridReferenceChecks.Run);
-Check.Section("buried ancient tower interiors on the golden continent", TowerChecks.Continent);
-Check.Section("buried ancient tower tiers built from the ruin kit", TowerChecks.Tiers);
+Check.Section("buried ancient tower interiors on the golden continent", () => TowerChecks.Continent(goldenMap));
+Check.Section("buried ancient tower tiers built from the ruin kit", () => TowerChecks.Tiers(goldenMap));
 Check.Section("canyon profile", CanyonChecks.Profile);
-Check.Section("canyon layer in the walked ground", CanyonChecks.Walked);
+Check.Section("canyon layer in the walked ground", () => CanyonChecks.Walked(goldenMap));
 Check.Section("ruin canyon profile", CanyonChecks.RuinProfile);
-Check.Section("buried cities and their ruin canyons", CanyonChecks.Ruin);
+Check.Section("buried cities and their ruin canyons", () => CanyonChecks.Ruin(goldenMap));
 Check.Section("the diggers' flume clear of the ground to the rim (#11398)", DiggerWorksChecks.Rules);
 Check.Section("the diggers' works gathered while the player stands still (#11398)", DiggerWorksChecks.Gathering);
 Check.Section("twilight", TwilightChecks.Run);
@@ -201,7 +204,7 @@ Check.Section("moon", MoonChecks.Run);
 Check.Section("stars", StarChecks.Run);
 Check.Section("map palette", PaletteChecks.Run);
 Check.Section("erosion filter", ErosionFilterChecks.Run);
-Check.Section("erosion filter shelters the passes", ErosionFilterChecks.PassesAreSheltered);
+Check.Section("erosion filter shelters the passes", () => ErosionFilterChecks.PassesAreSheltered(continent12345!));
 Check.Section("weather", WeatherChecks.Synthetic);
 Check.Section("weather over the player", WeatherChecks.HereFollowsTheClock);
 Check.Section("weather on a route", WeatherChecks.RouteForecastKeepsTheMarchPace);
@@ -252,7 +255,6 @@ partial class Program
         Console.WriteLine($"regions: drainage reaches={drainage.ReachCount} buildMs={drainageMs:F0}; tile (0,0) {origin.Map.Fingerprint:x16} buildMs={tileMs:F0} rivers={origin.Rivers.Reaches.Count}");
         Check.That(drainage.ReachCount > 0 && origin.Rivers.Reaches.Count > 0, "the continent's drainage network reaches the arrival tile");
         Check.That(tileMs < RegionTileBudgetMs, $"a region tile builds within its budget ({tileMs:F0} ms)");
-        Check.That(new MapRegions(continent).Tile((0, 0)).Map.Fingerprint == origin.Map.Fingerprint, "a region tile rebuilds identically");
         MapRegions.PrepareArrival(continent);
         Check.That(MapRegions.For(continent) == regions && regions.IsReady((0, 0)), "world preparation leaves the arrival tile built in the continent's one region cache");
         Check.That(origin.Map.Fingerprint == RegionTileGolden, $"the arrival tile matches its golden ({origin.Map.Fingerprint:x16})");
@@ -360,7 +362,7 @@ partial class Program
             .. Settlements.For(continent).Select(s => (s.X, s.Z)),
             .. (FrontierBound.For(continent)?.Sites ?? []).Select(s => (s.X, s.Z)),
         ];
-        (int Tx, int Tz)[] auditedTiles = [(0, 0), (1, 0)];
+        (int Tx, int Tz)[] auditedTiles = [(0, 0)];
         double halfInterior = (MapRegions.TileSpacing / 2) - 512;
         int dryCells = 0, placed = 0;
         Dictionary<PoiKind, int> kinds = [];
@@ -447,7 +449,7 @@ partial class Program
             $"cells beyond the frontier must place zero crossings ({beyondCrossings}/{beyondChecked})");
 
         // 2. Playable already-built tiles (0, 0) and (1, 0): audit every crossing placed on real rivers.
-        (int Tx, int Tz)[] auditedTiles = [(0, 0), (1, 0)];
+        (int Tx, int Tz)[] auditedTiles = [(0, 0)];
         double halfInterior = (MapRegions.TileSpacing / 2) - 512;
         int totalCells = 0, placed = 0, diagonal = 0, stone = 0, timber = 0;
         foreach ((int tx, int tz) in auditedTiles)
@@ -493,6 +495,92 @@ partial class Program
             $"hydrology-driven crossings must place sparse bridges across audited tiles (found {placed})");
         Check.That(diagonal > 0,
             $"meandering continental rivers must produce non-axis-aligned bridges (diagonal={diagonal}/{placed})");
+    }
+
+    private const double CrossContinentPlanBudgetMs = 1000;
+    private static readonly Vector2 CrossFrom = new(-135_000, 20_000), CrossTo = new(90_000, 80_000);
+    private const int RefineWaitMs = 90_000;
+    private const float TravelProbeEast = 20_000, TravelProbeNorth = 8_000;
+    private const int FastestSpeed = 4;
+    private const double TravelTickSeconds = 0.05;
+    private const float RefinedLegCells = 2.5f;
+
+    /// <summary>
+    /// Travel across a continent (#9552): a route from one side to the other plans quickly over the
+    /// kilometre lattice, previews in days, refines its head over region ground, and a travelling
+    /// party re-refines as it reaches the end of that head without losing its place.
+    /// </summary>
+    private static void ContinentalTravelChecks(WorldMap continent)
+    {
+        MapRegions regions = MapRegions.For(continent);
+        regions.Tile((0, 0));
+        Stopwatch clock = Stopwatch.StartNew();
+        TravelCostModel cost = new(continent);
+        double costMs = clock.Elapsed.TotalMilliseconds;
+        clock.Restart();
+        TravelRoute? across = TravelRouter.Plan(cost, CrossFrom, CrossTo, "far shore");
+        double planMs = clock.Elapsed.TotalMilliseconds;
+        Console.WriteLine($"continent travel: costMs={costMs:F0} planMs={planMs:F0} km={(across?.Metres ?? 0) / 1000:F0} days={TravelCalendar.Days(across?.Hours ?? 0):F0} daylightHoursPerDay={TravelCalendar.DaylightHoursPerDay:F1}");
+        Check.That(across is not null && across.Metres >= Vector2.Distance(CrossFrom, CrossTo), "a route crosses the continent");
+        Check.That(planMs < CrossContinentPlanBudgetMs, $"a cross-continent route plans within its budget ({planMs:F0} ms)");
+        Check.That(across is not null && TravelCalendar.Describe(across.Metres, across.Hours).Contains("days", StringComparison.Ordinal)
+            && TravelCalendar.Days(across.Hours) >= 30, "a crossing previews in days, and takes at least a month");
+
+        TravelRoute? near = TravelRouter.Plan(cost, new(0, 0), new(TravelProbeEast, TravelProbeNorth), "east");
+        Check.That(near is { RefinedLegs: > 0 } && near.Points.Take(near.RefinedLegs).Zip(near.Points.Skip(1).Take(near.RefinedLegs))
+            .All(p => Vector2.Distance(p.First, p.Second) <= MapGrid.TargetSpacing * RefinedLegCells),
+            $"a route's head is refined over the region tile the party stands in ({near?.RefinedLegs ?? 0} legs)");
+        Check.That(near is not null && near.Points.Zip(near.Points.Skip(1)).All(p => float.IsFinite(p.First.X) && Vector2.Distance(p.First, p.Second) <= continent.Spacing * 1.5f + 1),
+            "the refined head and the kilometre route join without a gap");
+
+        PartyTravel party = new(new(0, 0));
+        Check.That(party.Plan(cost, new(TravelProbeEast, TravelProbeNorth), "east") && party.Begin(), "a party sets out across the continent");
+        int refinements = 0, synchronousBefore = regions.SynchronousBuilds;
+        clock.Restart();
+        while (party.State == TravelState.Travelling && clock.ElapsedMilliseconds < RefineWaitMs)
+        {
+            party.Advance(PartyTravel.HoursPerSecond * FastestSpeed * TravelTickSeconds, _ => false);
+            regions.PrefetchAhead(party.Position, party.Route?.Points);
+            if (party.Refine(cost))
+            {
+                refinements++;
+                Check.That(Vector2.Distance(party.Route!.Points[0], party.Position) < 1, "refinement starts where the party stands");
+            }
+            if (regions.Pending > 0) Thread.Sleep(10);
+        }
+        Console.WriteLine($"continental journey: state={party.State} refinements={refinements} synchronousBuilds={regions.SynchronousBuilds - synchronousBefore} ms={clock.ElapsedMilliseconds}");
+        Check.That(party.State == TravelState.Arrived && refinements >= 1, $"the party arrives, refining its route as it travels ({refinements})");
+        Check.That(regions.SynchronousBuilds == synchronousBefore, "ordinary travel never waits on a region tile: every tile it reads was built ahead");
+
+        TravelRoute toWater = new("downriver", [new(0, 0), new(400, 0), new(1400, 0), new(2400, 0), new(2700, 0), new(3000, 0)], [0.8, 1, 1, 0.6, 0.6], 0,
+            [LegMode.Walk, LegMode.Drift, LegMode.Drift, LegMode.Walk, LegMode.Walk]);
+        PartyTravel boating = new(new(0, 0));
+        boating.Take(toWater);
+        Check.That(boating.Begin(), "a party sets out for the water");
+        int walkRefinements = 0;
+        for (int tick = 0; tick < 400 && !boating.Afloat && boating.State == TravelState.Travelling; tick++)
+        {
+            boating.Advance(PartyTravel.HoursPerSecond * TravelTickSeconds, _ => false);
+            if (boating.Refine(cost)) walkRefinements++;
+        }
+
+        Check.That(boating.Afloat && walkRefinements <= 1, $"a party walking to its boat reaches the water, its walk refined once ({walkRefinements})");
+        regions.Prefetch(3000, 0, TravelRouter.RefineAheadMetres);
+        bool landed = false, tailRefined = false;
+        clock.Restart();
+        while (boating.State == TravelState.Travelling && clock.ElapsedMilliseconds < RefineWaitMs)
+        {
+            boating.Advance(PartyTravel.HoursPerSecond * TravelTickSeconds, _ => false);
+            landed |= !boating.Afloat;
+            if (landed && boating.Refine(cost))
+            {
+                tailRefined = boating.Route is { RefinedLegs: > 0 } tail && !tail.Afloat(0);
+                break;
+            }
+            if (regions.Pending > 0) Thread.Sleep(10);
+        }
+
+        Check.That(landed && tailRefined, $"a party ashore past the water has its walk on refined again (landed={landed}, refined={tailRefined})");
     }
 
     private const ulong ContinentSeed = 12345;

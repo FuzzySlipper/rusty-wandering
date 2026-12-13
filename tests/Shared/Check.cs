@@ -9,6 +9,7 @@ namespace CraftSurvive.Game.Tests;
 internal static class Check
 {
     private static readonly List<string> Failures = [];
+    private static readonly bool LogTiming = string.Equals(Environment.GetEnvironmentVariable("CHECK_TIMING"), "1", StringComparison.Ordinal);
     private static int passed;
     private static string section = "lane";
 
@@ -51,6 +52,7 @@ internal static class Check
         ArgumentNullException.ThrowIfNull(body);
         string previous = section;
         section = name;
+        long started = LogTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         try
         {
             body();
@@ -61,6 +63,8 @@ internal static class Check
         }
         finally
         {
+            if (LogTiming)
+                Console.WriteLine($"[timing {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:F2}s] {name}");
             section = previous;
         }
     }

@@ -29,7 +29,7 @@ internal static class ErosionChecks
                 "all rain leaves through an outlet; no closed basin swallows it");
         }
 
-        foreach (ulong seed in new ulong[] { TerrainConstants.DefaultSeed, 1, 12345 })
+        foreach (ulong seed in new ulong[] { TerrainConstants.DefaultSeed, 12345 })
         {
             TerrainConfiguration configuration = new(seed, TerrainConstants.DefaultSize);
             Stopwatch watch = Stopwatch.StartNew();

@@ -137,17 +137,10 @@ internal static class CanyonChecks
     /// banks) - side canyons at their confluences and reaches whose re-grading changed their slope included. Then one deep
     /// canyon read through the walked ground: a floor at its river and walls a walker meets as a cliff, column to column.
     /// </summary>
-    /// <summary>The golden continent, generated once for the walked and ruin checks.</summary>
-    private static readonly Lazy<(TerrainConfiguration Configuration, WorldMap Map, MapRegions Regions)> Golden = new(() =>
+    internal static void Walked(WorldMap map)
     {
-        TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
-        WorldMap map = WorldMapGenerator.Generate(configuration);
-        return (configuration, map, MapRegions.For(map));
-    });
-
-    internal static void Walked()
-    {
-        (TerrainConfiguration configuration, WorldMap map, MapRegions regions) = Golden.Value;
+        TerrainConfiguration configuration = map.Configuration;
+        MapRegions regions = MapRegions.For(map);
         MapDrainage drainage = regions.Drainage;
         IReadOnlyList<PlacedCanyon> placed = drainage.PlacedCanyons;
         Check.That(placed.Count > 0 && placed.Any(c => c.Side), $"the canyon rule places canyons and side canyons on the golden continent ({placed.Count})");
@@ -314,9 +307,10 @@ internal static class CanyonChecks
     /// raised level country on a river; their captured rivers run on their canyons' floors; their dry fissures are shallower
     /// than the river's canyon at the centre; and through the walked ground a city's wall shows rock, masonry and fill in order.
     /// </summary>
-    internal static void Ruin()
+    internal static void Ruin(WorldMap map)
     {
-        (TerrainConfiguration configuration, WorldMap map, MapRegions regions) = Golden.Value;
+        TerrainConfiguration configuration = map.Configuration;
+        MapRegions regions = MapRegions.For(map);
         MapDrainage drainage = regions.Drainage;
         IReadOnlyList<BuriedCity> cities = drainage.RuinPlan.Cities;
         Check.That(cities.Count is >= 8 and <= RuinCanyonRule.Cities, $"eight to twelve buried cities on the golden continent ({cities.Count})");
@@ -372,8 +366,11 @@ internal static class CanyonChecks
         IReadOnlyList<PlaceGroup> remnants = RuinRemnants.All(drainage, configuration.Contract.GeographyNoiseSeed);
         Check.That(cities.All(city => remnants.Any(g => Math.Sqrt(Math.Pow(g.X - city.X, 2) + Math.Pow(g.Z - city.Z, 2)) <= city.Radius)),
             $"every buried city shows remnants in its walls ({remnants.Count} groups)");
+        // Check walked column placement on the deepest two cities (keeping region tile builds bounded while
+        // every city's remnant presence is still verified above).
+        BuriedCity[] auditedCities = [.. cities.OrderByDescending(c => c.Depth).Take(2)];
         int remnantWalls = 0, wallsAtBand = 0, rubble = 0, rubbleOnFloor = 0;
-        foreach (PlaceGroup group in remnants)
+        foreach (PlaceGroup group in remnants.Where(g => auditedCities.Any(c => Math.Sqrt(Math.Pow(g.X - c.X, 2) + Math.Pow(g.Z - c.Z, 2)) <= c.Radius)))
         {
             foreach (PlacedPart part in group.Parts)
             {

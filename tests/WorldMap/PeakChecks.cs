@@ -45,10 +45,9 @@ internal static class PeakChecks
         Check.That(refused, "a peak of an unknown kind is refused");
     }
 
-    internal static void Continent()
+    internal static void Continent(WorldMap map)
     {
-        TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
-        WorldMap map = WorldMapGenerator.Generate(configuration);
+        TerrainConfiguration configuration = map.Configuration;
         ContinentDesign design = ContinentDesign.For(configuration.Size)!;
         IReadOnlyList<AncientTowerCrown> crowns = AncientTowers.Crowns(map);
         DesignPeak[] towers = [.. design.AncientTowers];

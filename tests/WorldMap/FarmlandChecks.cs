@@ -22,7 +22,7 @@ internal static class FarmlandChecks
     private const int LeastTownNodes = 8;
 
     /// <summary>The walked fields are read about one town on a lattice this many metres apart, this far each way from its seat.</summary>
-    private const double WalkedStepMetres = 9, WalkedHalfMetres = 1800;
+    private const double WalkedStepMetres = 18, WalkedHalfMetres = 1800;
 
     /// <summary>How finely a hinterland's lanes are read when an earlier place is passed over (m).</summary>
     private const double PassedOverStepMetres = 6;

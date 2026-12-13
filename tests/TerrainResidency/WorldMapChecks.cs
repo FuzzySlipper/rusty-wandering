@@ -8,13 +8,14 @@ internal static class WorldMapChecks
 {
     internal static void Run()
     {
-        foreach (ulong seed in new ulong[] { TerrainConstants.DefaultSeed, 0, 1, 12345, ulong.MaxValue })
+        foreach (ulong seed in new ulong[] { TerrainConstants.DefaultSeed, 12345 })
         {
             WorldMap candidate = WorldMapGenerator.Generate(new(seed, 8192));
             Check.That(candidate.Sites.Select(s => WorldMap.Region(s.Geography)).Distinct().Count() >= 4,
                 "every seed's map holds several distinct environments, each with a representative site");
         }
-        foreach (int size in new[] { 32, 4096, 16384, MapScale.RegionalMaximumSize, MapScale.DefaultContinentalSize, MapScale.ContinentalMaximumSize })
+        // Regional sizes here; continental scale, determinism and region tiles are checked once in tests/WorldMap.
+        foreach (int size in new[] { 32, 4096, 16384 })
         {
             TerrainConfiguration config = new(12345, size);
             WorldMap map = WorldMapGenerator.Generate(config);

@@ -38,12 +38,11 @@ internal static class InfluenceChecks
         Check.That(refused, "a design area naming an unknown rock is refused");
     }
 
-    internal static void Continent()
+    internal static void Continent(WorldMap before)
     {
-        TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
+        TerrainConfiguration configuration = before.Configuration;
         ContinentDesign game = ContinentDesign.For(configuration.Size)!;
         ContinentDesign proposal = Proposal(rock: nameof(RockKind.Sandstone));
-        WorldMap before = WorldMapGenerator.Generate(configuration);
         WorldMap after = new(configuration, MapSimulation.Run(configuration, MapRecipe.Default, proposal));
 
         int core = 0, sandstone = 0;

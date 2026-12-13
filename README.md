@@ -184,12 +184,11 @@ Focused normal-lane checks:
 pnpm run check:ui
 pnpm run audit:textures
 dotnet build src/CraftSurvive.Game/CraftSurvive.Game.csproj --configuration Release
-dotnet run --project tests/<lane> -c Release   # TerrainResidency, TerrainSurface, RpgCore, PlayerBody, DiscoveryCore, SaveCore, DungeonBank, SubstrateProof
+dotnet run --project tests/<lane> -c Release   # DiscoveryCore, DungeonBank, People, PlayerBody, SaveCore, TerrainResidency, TerrainSurface, Towns, Wildlife, WorldMap
 ```
 
-Each lane reports every failed check, not just the first. `tests/SubstrateProof` is an Engine
-canary: it links no product code. `tests/PlayerBody`, `tests/TerrainSurface`, and
-`tests/DungeonBank` run product code against
+Each lane reports every failed check, not just the first. `tests/PlayerBody`, `tests/TerrainSurface`,
+`tests/DungeonBank`, `tests/Towns`, and `tests/WorldMap` run product code against
 the Engine's own services headless, through `EngineTestHost`. Against a running host, `scripts/live.mjs` walks the player,
 checks discovery and runs debug commands; see [`scripts/README.md`](scripts/README.md).
 

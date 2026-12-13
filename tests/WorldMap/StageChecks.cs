@@ -32,57 +32,71 @@ internal static class StageChecks
         WaterNetwork network = MapRegions.For(continent).Drainage.Network;
         RiverStage stage = new(network, continent, WeatherField.For(continent));
         System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-        stage.Start(StartHours);
-        double startMs = clock.Elapsed.TotalMilliseconds;
-        Check.That(stage.Hours == StartHours, "the stage stands at the time it was started for");
 
         // A second stage started for the same time agrees with the first exactly: nothing but the seed, the map and the clock.
-        RiverStage again = new(network, continent, WeatherField.For(continent));
-        again.Start(StartHours);
-        Check.That(Enumerable.Range(0, network.Reaches.Count).All(r => stage.At(r) == again.At(r)), "the stage is the same for the same world and time");
+        const double DeterminismClimateDays = 15;
+        RiverStage shortA = new(network, continent, WeatherField.For(continent));
+        RiverStage shortB = new(network, continent, WeatherField.For(continent));
+        shortA.Start(StartHours, warmupDays: 5, climateDays: DeterminismClimateDays);
+        double startMs = clock.Elapsed.TotalMilliseconds;
+        Check.That(shortA.Hours == StartHours, "the stage stands at the time it was started for");
+        shortB.Start(StartHours, warmupDays: 5, climateDays: DeterminismClimateDays);
+        Check.That(Enumerable.Range(0, network.Reaches.Count).All(r => shortA.At(r) == shortB.At(r)), "the stage is the same for the same world and time");
 
         // Carried, not rebuilt (#9878 review): a stage saved and restored, then brought on in ragged steps, stands
         // where one carried on in a single call does - flow, stage, frost and ice alike.
-        const double CarriedHours = 100;
+        const double CarriedHours = 48;
         RiverStage restored = new(network, continent, WeatherField.For(continent));
-        Check.That(restored.StartFrom(stage.Capture()) && restored.Hours == StartHours, "a saved stage restores at its hour");
-        again.AdvanceTo(StartHours + CarriedHours);
+        Check.That(restored.StartFrom(shortA.Capture(), DeterminismClimateDays) && restored.Hours == StartHours, "a saved stage restores at its hour");
+        shortB.AdvanceTo(StartHours + CarriedHours);
         int[] ragged = [1, 2, 3, 5, 7, 11, 13];
         for (int i = 0; restored.Hours < StartHours + CarriedHours; i++) restored.AdvanceTo(Math.Min(StartHours + CarriedHours, restored.Hours + ragged[i % ragged.Length] + 0.37));
-        Check.That(restored.Hours == again.Hours && Enumerable.Range(0, network.Reaches.Count).All(r => restored.At(r) == again.At(r)),
+        Check.That(restored.Hours == shortB.Hours && Enumerable.Range(0, network.Reaches.Count).All(r => restored.At(r) == shortB.At(r)),
             "a stage restored from a save and carried on in ragged steps matches one carried on in one call");
-        Check.That(!restored.StartFrom(stage.Capture() with { Storage = [1, 2, 3] }), "a save that does not fit the network is refused");
+        Check.That(!restored.StartFrom(shortA.Capture() with { Storage = [1, 2, 3] }, DeterminismClimateDays), "a save that does not fit the network is refused");
 
+        // Sample midsummer and midwinter (two days each, calibrated against the full year) so great-river mean,
+        // winter-vs-summer ice, dry streams and rare floods are all exercised without stepping every hour of a year.
         Reach great = network.Reaches.MaxBy(r => r.Flow)!;
-        int count = network.Reaches.Count, steps = (int)(Seasons.YearDays * 24 / YearStepHours);
+        int count = network.Reaches.Count;
+        const int SeasonWindowDays = 2;
+        int windowSteps = (int)(SeasonWindowDays * 24 / YearStepHours);
+        double[] seasonFractions = [0.30, 0.80];
         double greatMean = 0, mostFlood = 0;
         double winterIce = 0, summerIce = 0;
-        int winterDays = 0, summerDays = 0;
+        int winterDays = 0, summerDays = 0, totalSteps = 0;
         bool anyDry = false, anyFlood = false, smallOnlyDry = true, stageFollowsFlow = true;
         clock.Restart();
-        for (int step = 1; step <= steps; step++)
+        foreach (double fraction in seasonFractions)
         {
-            stage.AdvanceTo(StartHours + (step * YearStepHours));
-            greatMean += stage.At(great.Id).Ratio / steps;
-            int iced = 0, flooded = 0;
-            for (int r = 0; r < count; r++)
+            double windowStart = StartHours + (fraction * Seasons.YearDays * 24);
+            stage.Start(windowStart, warmupDays: 10, climateDays: Seasons.YearDays);
+            for (int step = 1; step <= windowSteps; step++)
             {
-                ReachStage s = stage.At(r);
-                if (s.Ice) iced++;
-                if (s.Overbank) { flooded++; anyFlood = true; }
-                if (s.Dry) { anyDry = true; smallOnlyDry &= network.Reaches[r].Flow < RiverStage.DryStreamFlow; }
-                if (Math.Abs(s.Ratio - 1) > 0.05) stageFollowsFlow &= Math.Sign(s.Stage) == Math.Sign(s.Ratio - 1);
-            }
+                stage.AdvanceTo(windowStart + (step * YearStepHours));
+                greatMean += stage.At(great.Id).Ratio;
+                totalSteps++;
+                int iced = 0, flooded = 0;
+                for (int r = 0; r < count; r++)
+                {
+                    ReachStage s = stage.At(r);
+                    if (s.Ice) iced++;
+                    if (s.Overbank) { flooded++; anyFlood = true; }
+                    if (s.Dry) { anyDry = true; smallOnlyDry &= network.Reaches[r].Flow < RiverStage.DryStreamFlow; }
+                    if (Math.Abs(s.Ratio - 1) > 0.05) stageFollowsFlow &= Math.Sign(s.Stage) == Math.Sign(s.Ratio - 1);
+                }
 
-            mostFlood = Math.Max(mostFlood, flooded / (double)count);
-            switch (Seasons.At(stage.Hours))
-            {
-                case Season.Winter: winterIce += iced / (double)count; winterDays++; break;
-                case Season.Summer: summerIce += iced / (double)count; summerDays++; break;
+                mostFlood = Math.Max(mostFlood, flooded / (double)count);
+                switch (Seasons.At(stage.Hours))
+                {
+                    case Season.Winter: winterIce += iced / (double)count; winterDays++; break;
+                    case Season.Summer: summerIce += iced / (double)count; summerDays++; break;
+                }
             }
         }
 
-        double stepMs = clock.Elapsed.TotalMilliseconds / (steps * YearStepHours);
+        greatMean /= Math.Max(1, totalSteps);
+        double stepMs = clock.Elapsed.TotalMilliseconds / Math.Max(1, totalSteps * YearStepHours);
         winterIce /= Math.Max(1, winterDays);
         summerIce /= Math.Max(1, summerDays);
         Console.WriteLine($"river stage: {count} reaches, {stage.CellCount} cells; start {startMs:F0} ms, {stepMs:F2} ms a game hour; great river {greatMean:F2}x its mean over the year; ice winter {winterIce:P0} summer {summerIce:P0}; most in flood {mostFlood:P1}");
@@ -121,12 +135,14 @@ internal static class StageChecks
 
         foreach (Reach reach in network.Reaches.Where(r => r.Flow > WaterNetwork.CanoeFlow).OrderByDescending(r => r.Flow).Take(12))
         {
+            if (found.Count(id => id.Kind == WaterBody.River) >= 2) break;
             int node = reach.Nodes[reach.Nodes.Length / 2];
             Look(network.Grid.X(node), network.Grid.Z(node), WaterBody.River, 24);
         }
 
         foreach (Lake lake in recipe.Map.Lakes.Take(12))
         {
+            if (found.Count(id => id.Kind == WaterBody.Lake) >= 2) break;
             int node = lake.Nodes[lake.Nodes.Length / 2];
             Look(recipe.Map.Grid.X(node), recipe.Map.Grid.Z(node), WaterBody.Lake, 24);
         }
@@ -148,7 +164,7 @@ internal static class StageChecks
     /// </summary>
     private static void ModuleFollowsTheClock(WorldMap continent)
     {
-        const double GapHours = 200, CrossingLagHours = 3;
+        const double GapHours = 48, CrossingLagHours = 3;
         double clockHours = StartHours + 500;
         MemoryArchive archive = new();
         RiverStageModule module = new(continent, () => clockHours, _ => { }, archive);

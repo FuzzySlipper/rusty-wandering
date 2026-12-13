@@ -72,13 +72,14 @@ internal static class LakeChecks
                 }
         Check.That(sampled > 0 && disowned == 0, $"every point under a lake's level belongs to that lake ({disowned} of {sampled} not)");
 
-        TerrainConfiguration configuration = new(Seed, MapScale.DefaultContinentalSize);
+        TerrainConfiguration regionalOff = new(Seed, 4096);
         MapRecipe off = MapRecipe.Default with { Lakes = MapRecipe.Default.Lakes with { Enabled = false } };
-        Check.That(new WorldMap(configuration, MapSimulation.Run(configuration, off, ContinentDesign.For(configuration.Size))).Lakes.Count == 0,
+        Check.That(new WorldMap(regionalOff, MapSimulation.Run(regionalOff, off, null)).Lakes.Count == 0,
             "with the recipe's lakes off, erosion leaves no basin deep enough to hold one");
-        MapRecipe recipe = MapRecipe.Default;
-        MapFields fields = MapSimulation.Run(configuration, recipe, ContinentDesign.For(configuration.Size));
-        WorldMap map = new(configuration, fields);
+
+        WorldMap map = defaultContinent;
+        TerrainConfiguration configuration = map.Configuration;
+        MapFields fields = map.Fields;
         IReadOnlyList<Lake> lakes = map.Lakes;
         Check.That(lakes.Any(l => l.Closed) && lakes.Any(l => !l.Closed), $"a continent with lakes holds open and closed ones ({lakes.Count})");
         Check.That(new WorldMap(configuration, fields).Lakes.Select(l => (l.Kind, l.Level, l.Closed)).SequenceEqual(lakes.Select(l => (l.Kind, l.Level, l.Closed))),
@@ -122,7 +123,7 @@ internal static class LakeChecks
                 .SequenceEqual(lakes.Select(l => (l.Kind, l.Level, l.InflowFlow, l.AreaSquareKilometres))),
             "a map restored from its save finds every lake at the same level on the same inflow");
 
-        MapDrainage drainage = new(map);
+        MapDrainage drainage = MapRegions.For(map).Drainage;
         WaterNetwork network = drainage.Network;
         Check.That(network.Lakes.Count == lakes.Count && network.Lakes.All(n => n.Nodes.Length > 0),
             "every lake is a storage node of the water network, on the drainage lattice");
@@ -145,7 +146,7 @@ internal static class LakeChecks
             }
 
         Check.That(crossed > 0 && joined, $"a river entering a lake runs through the reaches under it to the one flowing on ({crossed} crossings)");
-        Console.WriteLine($"lakes (seed {Seed}): " + string.Join("; ", lakes.Select(l =>
+        Console.WriteLine($"lakes (seed {configuration.Seed}): " + string.Join("; ", lakes.Select(l =>
             $"{l.Kind} {l.AreaSquareKilometres:F0} km2 {l.MaximumDepth:F0} m{(l.Closed ? " closed" : "")}")));
     }
 }

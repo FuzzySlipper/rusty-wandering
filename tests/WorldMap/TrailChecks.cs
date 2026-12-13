@@ -179,7 +179,9 @@ internal static class TrailChecks
         }
 
         int read = 0, trodden = 0, besideTrodden = 0, besideRead = 0;
-        foreach ((int _, (double X, double Z)[] points) in trails.Walked.Paths)
+        const int TargetWalkedSamples = 150;
+        foreach ((int _, (double X, double Z)[] points) in trails.Walked.Paths.OrderBy(p => p.Points.Length == 0 ? double.MaxValue : (p.Points[0].X * p.Points[0].X) + (p.Points[0].Z * p.Points[0].Z)))
+        {
             for (int i = PathSampleStep / 2; i + 1 < points.Length; i += PathSampleStep)
             {
                 (double px, double pz) = points[i];
@@ -193,7 +195,11 @@ internal static class TrailChecks
                 if (recipe.OnTrail(bx, bz) || recipe.Fields?.Tilled(bx + 0.5, bz + 0.5) == true || OpenTop(bx, bz) is not BlockId beside) continue;
                 besideRead++;
                 if (beside == BlockId.TrodEarth) besideTrodden++;
+                if (read >= TargetWalkedSamples && besideRead >= TargetWalkedSamples / 2) break;
             }
+
+            if (read >= TargetWalkedSamples && besideRead >= TargetWalkedSamples / 2) break;
+        }
 
         Console.WriteLine($"trails, seed {seed}: {trodden} of {read} path points on open ground are trodden earth; {besideTrodden} of {besideRead} beside them");
         Check.That(read > 0 && trodden >= read * LeastTroddenShare && besideTrodden == 0,

@@ -62,10 +62,9 @@ internal static class ErosionFilterChecks
     /// R9822-2: on the frontier peninsula the filter leaves every pass's notch exactly as generated (gullies
     /// and crest relief alike), while the Wall's flanks around it still take detail.
     /// </summary>
-    internal static void PassesAreSheltered()
+    internal static void PassesAreSheltered(WorldMap map)
     {
-        TerrainConfiguration configuration = new(12345, MapScale.DefaultContinentalSize);
-        WorldMap map = WorldMapGenerator.Generate(configuration);
+        TerrainConfiguration configuration = map.Configuration;
         ContinentDesign design = ContinentDesign.For(configuration.Size)!;
         ErodedHeights eroded = new(map, new ErosionFilter(configuration.Contract.GeographyNoiseSeed, ErosionFilterSettings.Continent), design);
         int corridor = 0, moved = 0, flanks = 0, detailed = 0;

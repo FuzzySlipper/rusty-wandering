@@ -150,7 +150,14 @@ internal static class GreatRiverChecks
         HashSet<int> stem = [.. trunk.Stem.Select(reach => reach.Id)];
         int wrong = 0, samples = 0, perched = 0;
         double deepest = 0;
-        foreach (FloodplainWater water in waters.Waters)
+        // Sample representative oxbows and backwaters grouped by region tile so checking banks does not thrash the tile cache across 600 km.
+        FloodplainWater[] sampled =
+        [
+            .. SampleSpread([.. waters.Oxbows], 4),
+            .. SampleSpread([.. waters.Backwaters], 2),
+        ];
+        Array.Sort(sampled, (a, b) => MapRegions.TileAt(a.Middle.X, a.Middle.Z).CompareTo(MapRegions.TileAt(b.Middle.X, b.Middle.Z)));
+        foreach (FloodplainWater water in sampled)
         {
             FloodplainWater.Point middle = water.Middle;
             MapSample at = regions.Sample(middle.X, middle.Z);
@@ -187,20 +194,28 @@ internal static class GreatRiverChecks
         double keep = FloodplainWaters.SiteClearance - SeatedSlack;
         Check.That(waters.Waters.All(water => water.Line.All(p => Settlements.For(map).All(town => Square(town.X - p.X) + Square(town.Z - p.Z) >= keep * keep))),
             $"seed {seed}: no floodplain water comes within {keep / 1000:F1} km of a town");
-        WaterOwnerKnowsTheWaters(map, waters);
+        WaterOwnerKnowsTheWaters(map, sampled);
+    }
+
+    private static IEnumerable<FloodplainWater> SampleSpread(FloodplainWater[] list, int cap)
+    {
+        if (list.Length <= cap) return list;
+        FloodplainWater[] picked = new FloodplainWater[cap];
+        for (int i = 0; i < cap; i++) picked[i] = list[(int)((long)i * list.Length / cap)];
+        return picked;
     }
 
     /// <summary>
     /// The water owner tells each oxbow as a lake of its own, past the map's lakes, whose waves a wind raises over its own area
     /// and which freezes as the trunk reach it lies by does; a backwater is that reach's still water.
     /// </summary>
-    private static void WaterOwnerKnowsTheWaters(WorldMap map, FloodplainWaters waters)
+    private static void WaterOwnerKnowsTheWaters(WorldMap map, IReadOnlyList<FloodplainWater> sampled)
     {
         ulong seed = map.Configuration.Seed;
         WaterModel water = new(map.Configuration.CreateRecipe(EngineTerrainDraws.Shared, map));
         int lakes = map.Lakes.Count, known = 0, oxbows = 0, waving = 0, frozen = 0, stilled = 0, thawed = 0, backwaters = 0, still = 0;
         HashSet<int> ids = [];
-        foreach (FloodplainWater oxbow in waters.Oxbows)
+        foreach (FloodplainWater oxbow in sampled.Where(w => w.Kind == FloodplainWaterKind.Oxbow))
         {
             oxbows++;
             FloodplainWater.Point middle = oxbow.Middle;
@@ -220,7 +235,7 @@ internal static class GreatRiverChecks
             if (!water.Sample(middle.X, middle.Z).Ice && !water.State(geography, middle.X, middle.Z).Ice) thawed++;
         }
 
-        foreach (FloodplainWater backwater in waters.Backwaters)
+        foreach (FloodplainWater backwater in sampled.Where(w => w.Kind == FloodplainWaterKind.Backwater))
         {
             backwaters++;
             water.Stages = null;

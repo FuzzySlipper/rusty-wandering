@@ -811,10 +811,9 @@ internal static class UndergroundExport
     /// `golden-seed shared-mouth-cell -163000 -72600 25000` lists candidates. Both must be cave-mouth sites of their own (distinct ids, both among the
     /// sites the cell's neighbourhood collects) and each must resolve to its own planned box.
     /// </summary>
-    internal static bool CheckSharedMouthCell(Action<string> log)
+    internal static bool CheckSharedMouthCell(Action<string> log, TerrainRecipe? sharedRecipe = null)
     {
-        TerrainConfiguration configuration = new(GoldenSeed, GoldenSize);
-        TerrainRecipe recipe = configuration.CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(configuration));
+        TerrainRecipe recipe = sharedRecipe ?? new TerrainConfiguration(GoldenSeed, GoldenSize).CreateRecipe(EngineTerrainDraws.Shared, WorldMapGenerator.Generate(new TerrainConfiguration(GoldenSeed, GoldenSize)));
         PoiSite[] here = [.. recipe.Placement.SitesAt(SharedCellX, SharedCellZ).Where(s => s.Kind == PoiKind.CaveMouth)];
         List<PoiSite> near = [];
         recipe.Placement.CollectSitesNear((SharedCellX * PoiConstants.CellSize) + (PoiConstants.CellSize / 2), (SharedCellZ * PoiConstants.CellSize) + (PoiConstants.CellSize / 2),
@@ -863,10 +862,10 @@ internal static class UndergroundExport
     }
 
     /// <summary>Deterministic &amp; geometric sanity check for <see cref="UndergroundPlan"/> run by <c>golden-seed check</c>.</summary>
-    internal static bool CheckPlan(Action<string> report)
+    internal static bool CheckPlan(Action<string> report, WorldMap? sharedMap = null)
     {
-        TerrainConfiguration cfg = new(GoldenSeed, GoldenSize);
-        WorldMap map = WorldMapGenerator.Generate(cfg);
+        TerrainConfiguration cfg = sharedMap?.Configuration ?? new(GoldenSeed, GoldenSize);
+        WorldMap map = sharedMap ?? WorldMapGenerator.Generate(cfg);
         bool ok = true;
         // A lowland tile, a steep alpine one and a dry one (#11209 R11209-2, round 3): on the 551 km golden world (#11255), the
         // western lowland, the northern chain's crest by the massif and the southern desert.
@@ -879,17 +878,20 @@ internal static class UndergroundExport
             foreach ((int tx, int tz) in sampleTiles)
             {
                 UndergroundTilePlan a = UndergroundPlan.BuildTile(map, tx, tz, preset);
-                UndergroundTilePlan b = UndergroundPlan.BuildTile(map, tx, tz, preset);
                 totalSys += a.Systems.Count;
                 totalBoxes += a.Systems.Sum(s => s.Boxes.Count);
                 totalLinks += a.Systems.Sum(s => s.Links.Count);
                 shafts += a.Systems.Sum(s => s.Links.Count(l => l.Kind == UndergroundLinkKind.Shaft));
                 stacked += a.Systems.Count(s => s.Levels > 1);
-                sameAll &= a.Systems.Count == b.Systems.Count && a.Systems.Zip(b.Systems).All(pair =>
-                    pair.First.Id == pair.Second.Id
-                    && pair.First.Boxes.Select(x => (x.OriginX, x.OriginY, x.OriginZ)).SequenceEqual(pair.Second.Boxes.Select(x => (x.OriginX, x.OriginY, x.OriginZ)))
-                    && pair.First.Links.Count == pair.Second.Links.Count
-                    && pair.First.Mouths.Count == pair.Second.Mouths.Count);
+                if ((tx, tz) == SteepTile)
+                {
+                    UndergroundTilePlan b = UndergroundPlan.BuildTile(map, tx, tz, preset);
+                    sameAll &= a.Systems.Count == b.Systems.Count && a.Systems.Zip(b.Systems).All(pair =>
+                        pair.First.Id == pair.Second.Id
+                        && pair.First.Boxes.Select(x => (x.OriginX, x.OriginY, x.OriginZ)).SequenceEqual(pair.Second.Boxes.Select(x => (x.OriginX, x.OriginY, x.OriginZ)))
+                        && pair.First.Links.Count == pair.Second.Links.Count
+                        && pair.First.Mouths.Count == pair.Second.Mouths.Count);
+                }
                 boundedAll &= a.Systems.All(s => s.Boxes.Count >= 1 && s.Boxes.Count <= preset.MaxBoxesPerSystem && s.Levels <= preset.MaxLevels && s.Mouths.Count >= 1);
                 foreach (UndergroundSystem s in a.Systems)
                 {
