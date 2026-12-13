@@ -70,6 +70,7 @@ internal sealed class TownPeopleSim
         internal string Reason { get; set; } = "init";
         internal TownAnchor TargetAnchor { get; set; } = door;
         internal TownAnchor DoorAnchor { get; set; } = door;
+        internal TownAnchor? OccupiedDoorAnchor { get; set; } = door;
         internal Vector3 GoalWorldPos { get; set; }
         internal bool EnteringIndoors { get; set; }
         internal Vector3[] Waypoints { get; set; } = [];
@@ -327,6 +328,7 @@ internal sealed class TownPeopleSim
             if (act.Presence == PersonPresenceMode.Suppressed)
             {
                 live.State = TownPersonState.Suppressed;
+                live.OccupiedDoorAnchor = null;
                 live.WorldPos = Grounded((float)act.DoorAnchor.WorldPos.X, (float)act.DoorAnchor.WorldPos.Z);
                 live.YawRadians = act.DoorAnchor.YawRadians;
                 continue;
@@ -335,6 +337,7 @@ internal sealed class TownPeopleSim
             if (act.Presence == PersonPresenceMode.IndoorsOffStage)
             {
                 live.State = TownPersonState.IndoorsOffStage;
+                live.OccupiedDoorAnchor = act.DoorAnchor;
                 live.WorldPos = Grounded((float)act.DoorAnchor.WorldPos.X, (float)act.DoorAnchor.WorldPos.Z);
                 live.YawRadians = act.DoorAnchor.YawRadians;
                 continue;
@@ -342,6 +345,7 @@ internal sealed class TownPeopleSim
 
             Vector3 anchorPos = ResolvePersonalAnchorPosition(live.Person, act.Anchor);
             live.State = TownPersonState.Anchored;
+            live.OccupiedDoorAnchor = null;
             live.WorldPos = anchorPos;
             live.GoalWorldPos = anchorPos;
             live.YawRadians = act.Anchor.YawRadians;
@@ -364,6 +368,7 @@ internal sealed class TownPeopleSim
             if (next.Presence == PersonPresenceMode.Suppressed)
             {
                 live.State = TownPersonState.Suppressed;
+                live.OccupiedDoorAnchor = null;
                 live.Activity = next.Activity;
                 live.Reason = next.Reason;
                 live.TargetAnchor = next.Anchor;
@@ -383,12 +388,14 @@ internal sealed class TownPeopleSim
                 if (next.Presence == PersonPresenceMode.IndoorsOffStage)
                 {
                     live.State = TownPersonState.IndoorsOffStage;
+                    live.OccupiedDoorAnchor = next.DoorAnchor;
                     live.WorldPos = Grounded((float)next.DoorAnchor.WorldPos.X, (float)next.DoorAnchor.WorldPos.Z);
                 }
                 else
                 {
                     Vector3 spot = ResolvePersonalAnchorPosition(live.Person, next.Anchor);
                     live.State = TownPersonState.Anchored;
+                    live.OccupiedDoorAnchor = null;
                     live.WorldPos = spot;
                     live.GoalWorldPos = spot;
                     live.YawRadians = next.Anchor.YawRadians;
@@ -401,16 +408,33 @@ internal sealed class TownPeopleSim
             {
                 live.Activity = next.Activity;
                 live.Reason = next.Reason;
-                live.DoorAnchor = next.DoorAnchor;
 
                 if (live.State == TownPersonState.IndoorsOffStage)
                 {
-                    // Already indoors off-stage (e.g. switching from sleep to shelter): stay off-stage.
+                    // Stay off-stage only when already inside the SAME building doorway; when transitioning between
+                    // distinct indoor doorways (e.g. sheltering/socializing at an inn -> sleeping at home), emerge from
+                    // the occupied doorway and walk to the destination doorway (#11640 review R11640-1).
+                    TownAnchor occupied = live.OccupiedDoorAnchor ?? live.DoorAnchor;
+                    if (string.Equals(occupied.Id, next.DoorAnchor.Id, StringComparison.Ordinal))
+                    {
+                        live.OccupiedDoorAnchor = occupied;
+                        live.DoorAnchor = occupied;
+                        live.TargetAnchor = occupied;
+                        continue;
+                    }
+
+                    Vector3 emergePos = navigation.ResolveWalkableAnchor(occupied);
+                    live.WorldPos = emergePos;
+                    live.YawRadians = occupied.YawRadians;
+                    live.OccupiedDoorAnchor = null;
+                    live.DoorAnchor = next.DoorAnchor;
                     live.TargetAnchor = next.DoorAnchor;
+                    DispatchRoute(live, navigation.ResolveWalkableAnchor(next.DoorAnchor), enteringIndoors: true);
                     continue;
                 }
 
                 // Walk to the target doorway and enter indoors upon arrival.
+                live.DoorAnchor = next.DoorAnchor;
                 bool alreadyHeadingToDoor = live.State == TownPersonState.Walking
                     && live.EnteringIndoors
                     && string.Equals(live.TargetAnchor.Id, next.DoorAnchor.Id, StringComparison.Ordinal);
@@ -426,19 +450,23 @@ internal sealed class TownPeopleSim
             // Target is Outdoors.
             live.Activity = next.Activity;
             live.Reason = next.Reason;
-            live.DoorAnchor = next.DoorAnchor;
 
             if (live.State == TownPersonState.IndoorsOffStage)
             {
-                // Emerge from current doorway and walk to outdoor anchor.
-                Vector3 emergePos = navigation.ResolveWalkableAnchor(live.DoorAnchor);
+                // Emerge from the doorway the resident actually occupied (e.g. InnDoor after rain shelter), NOT
+                // next.DoorAnchor (which is always HomeDoor for outdoor activities) (#11640 review R11640-1).
+                TownAnchor occupied = live.OccupiedDoorAnchor ?? live.DoorAnchor;
+                Vector3 emergePos = navigation.ResolveWalkableAnchor(occupied);
                 live.WorldPos = emergePos;
-                live.YawRadians = live.DoorAnchor.YawRadians;
+                live.YawRadians = occupied.YawRadians;
+                live.OccupiedDoorAnchor = null;
+                live.DoorAnchor = next.DoorAnchor;
                 live.TargetAnchor = next.Anchor;
                 DispatchRoute(live, ResolvePersonalAnchorPosition(live.Person, next.Anchor), enteringIndoors: false);
                 continue;
             }
 
+            live.DoorAnchor = next.DoorAnchor;
             bool targetChanged = live.EnteringIndoors
                 || !string.Equals(live.TargetAnchor.Id, next.Anchor.Id, StringComparison.Ordinal);
             if (targetChanged)
@@ -619,12 +647,15 @@ internal sealed class TownPeopleSim
         {
             live.State = TownPersonState.IndoorsOffStage;
             live.EnteringIndoors = false;
-            live.WorldPos = Grounded((float)live.DoorAnchor.WorldPos.X, (float)live.DoorAnchor.WorldPos.Z);
-            live.YawRadians = live.DoorAnchor.YawRadians;
+            live.OccupiedDoorAnchor = live.TargetAnchor;
+            live.DoorAnchor = live.TargetAnchor;
+            live.WorldPos = Grounded((float)live.TargetAnchor.WorldPos.X, (float)live.TargetAnchor.WorldPos.Z);
+            live.YawRadians = live.TargetAnchor.YawRadians;
         }
         else
         {
             live.State = TownPersonState.Anchored;
+            live.OccupiedDoorAnchor = null;
             live.WorldPos = Grounded(live.GoalWorldPos.X, live.GoalWorldPos.Z);
             live.YawRadians = live.TargetAnchor.YawRadians;
             live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
@@ -707,7 +738,7 @@ internal sealed class TownPeopleSim
     private Vector3 Grounded(float x, float z) => new(x, (float)groundAt(x, z), z);
 
     private static ActiveTownPersonSnapshot ToSnapshot(LivePerson p) => new(
-        p.Person, p.State, p.WorldPos, p.YawRadians, p.Stride, p.Activity, p.Reason, p.TargetAnchor, p.DoorAnchor);
+        p.Person, p.State, p.WorldPos, p.YawRadians, p.Stride, p.Activity, p.Reason, p.TargetAnchor, p.OccupiedDoorAnchor ?? p.DoorAnchor);
 
     private static double NextIdlePauseSeconds(PersonId id, int phase) =>
         4.0 + (TownPopulation.Unit($"idle-pause|{id.Value}|{phase}") * 5.0);

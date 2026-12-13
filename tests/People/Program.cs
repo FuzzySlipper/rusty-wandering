@@ -1342,6 +1342,153 @@ Check.Section("TownPeopleSim handles Port Lee scale and TownDevelopment block sw
     });
 });
 
+Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelter-to-clear and inn-to-home bedtime transitions (#11640)", () =>
+{
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite portSite = TownSite.For(port, towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    TownAnchorSet portAnchors = TownAnchors.Build(portSite, towns);
+    Vector3 origin = new((float)portSite.Frame.X, 0f, (float)portSite.Frame.Z);
+    Vector3 arrival = new((float)portSite.Arrival.X, (float)PadHeight, (float)portSite.Arrival.Z);
+    EnvironmentChannels heavyRain = new(Precipitation: 0.80, Cloud: 0.95, Wind: 0.45, Cold: 0.35, Murk: 0.25, Arcane: 0);
+
+    static double HorzDist((double X, double Y, double Z) a, Vector3 b) =>
+        double.Hypot(a.X - b.X, a.Z - b.Z);
+
+    static double HorzDistAnchor(TownAnchor a, TownAnchor b) =>
+        double.Hypot(a.WorldPos.X - b.WorldPos.X, a.WorldPos.Z - b.WorldPos.Z);
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, portSite, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+
+        // 1. Inn shelter -> rain clears (live transitions, zero analytical re-reconciliation):
+        //    Resident enters InnDoor during heavy rain, then when rain clears must emerge from InnDoor (NOT HomeDoor).
+        TownPeopleSim shelterSim = new(towns, people, nav, Flat);
+        int startMin = 10 * 60;
+        shelterSim.Update(portSite, _ => portRoster, null, new WorldTime(3, startMin / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        Check.Equal(1, shelterSim.Reconciliations, "initial midday arrival performs one analytical reconciliation");
+
+        int minute = startMin;
+        for (int step = 1; step <= 25; step++)
+        {
+            minute = startMin + step;
+            WorldTime t = new(3, minute / 1440.0);
+            for (int tick = 0; tick < 28; tick++)
+                shelterSim.Update(portSite, _ => portRoster, null, t, heavyRain, arrival, 1, 0.25, enforceRange: false);
+        }
+
+        Check.Equal(1, shelterSim.Reconciliations, "minute-by-minute rain sheltering must not trigger analytical reconciliation");
+
+        ActiveTownPersonSnapshot? innSheltered = shelterSim.AllPeople()
+            .Where(p => p.State == TownPersonState.IndoorsOffStage
+                && p.DoorAnchor.Kind == TownAnchorKind.InnDoor
+                && HorzDistAnchor(p.DoorAnchor, portAnchors.HomeDoorFor(p.Person.Home)) > 10.0)
+            .Cast<ActiveTownPersonSnapshot?>()
+            .FirstOrDefault();
+        Check.That(innSheltered is not null, "expected at least one Port Lee resident sheltering indoors at an InnDoor >10m from their HomeDoor");
+
+        if (innSheltered is ActiveTownPersonSnapshot sheltered)
+        {
+            TownAnchor innDoor = sheltered.DoorAnchor;
+            TownAnchor homeDoor = portAnchors.HomeDoorFor(sheltered.Person.Home);
+            Vector3 innWalkable = nav.ResolveWalkableAnchor(innDoor);
+
+            // Clear the rain on the very next minute with dt=0 so we inspect the exact emergence position before walking steps.
+            minute++;
+            shelterSim.Update(portSite, _ => portRoster, null, new WorldTime(3, minute / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.0, enforceRange: false);
+            Check.Equal(1, shelterSim.Reconciliations, "clearing rain one minute later must stay on live transition path");
+
+            ActiveTownPersonSnapshot emerged = shelterSim.AllPeople().Single(p => p.Person.Id == sheltered.Person.Id);
+            Check.Equal(TownPersonState.Walking, emerged.State,
+                $"inn-sheltered resident {sheltered.Person.FullName} must emerge walking when rain clears");
+            double distFromInn = double.Hypot(emerged.WorldPos.X - innWalkable.X, emerged.WorldPos.Z - innWalkable.Z);
+            double distFromHome = HorzDist(homeDoor.WorldPos, emerged.WorldPos);
+            Check.That(distFromInn < 0.75 && distFromHome > 8.0,
+                $"resident {sheltered.Person.FullName} must emerge from InnDoor ({distFromInn:F2}m from inn, {distFromHome:F2}m from home) rather than teleporting home");
+
+            // Step walking until arrival and confirm clean completion with zero stuck recoveries.
+            for (int tick = 0; tick < 240; tick++)
+                shelterSim.Update(portSite, _ => portRoster, null, new WorldTime(3, minute / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+            ActiveTownPersonSnapshot arrived = shelterSim.AllPeople().Single(p => p.Person.Id == sheltered.Person.Id);
+            Check.Equal(TownPersonState.Anchored, arrived.State, "resident emerging from inn reaches outdoor anchor cleanly");
+            Check.Equal(0, shelterSim.StuckRecoveries, "inn-to-outdoors walk finishes with zero stuck recoveries");
+        }
+
+        // 2. Inn occupant -> bedtime sleep at home (live transitions, zero analytical re-reconciliation):
+        //    Resident currently IndoorsOffStage at InnDoor (direct evening-social -> sleep schedule) must emerge from
+        //    InnDoor, walk to HomeDoor, and enter HomeDoor on arrival instead of staying off-stage.
+        TownPeopleSim bedtimeSim = new(towns, people, nav, Flat);
+        int eveningMin = 19 * 60 + 30;
+        bedtimeSim.Update(portSite, _ => portRoster, null, new WorldTime(4, eveningMin / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        Check.Equal(1, bedtimeSim.Reconciliations, "initial evening arrival performs one analytical reconciliation");
+
+        ActiveTownPersonSnapshot? innPatron = bedtimeSim.AllPeople()
+            .Where(p => p.State == TownPersonState.IndoorsOffStage
+                && p.DoorAnchor.Kind == TownAnchorKind.InnDoor
+                && p.Person.ScheduleId is "day-labour" or "town-stroll" or "homemaker" or "scholar"
+                && HorzDistAnchor(p.DoorAnchor, portAnchors.HomeDoorFor(p.Person.Home)) > 10.0)
+            .Cast<ActiveTownPersonSnapshot?>()
+            .FirstOrDefault();
+        Check.That(innPatron is not null, "expected at least one evening inn occupant with direct inn->sleep transition >10m from HomeDoor");
+
+        if (innPatron is ActiveTownPersonSnapshot patron)
+        {
+            TownAnchor innDoor = patron.DoorAnchor;
+            TownAnchor homeDoor = portAnchors.HomeDoorFor(patron.Person.Home);
+            Vector3 innWalkable = nav.ResolveWalkableAnchor(innDoor);
+            bool sawWalkHome = false;
+            bool enteredHome = false;
+            TownPersonState prevState = patron.State;
+            string prevDoorId = patron.DoorAnchor.Id;
+
+            for (int m = eveningMin + 1; m <= 23 * 60 + 30; m++)
+            {
+                WorldTime t = new(4, m / 1440.0);
+                // First tick with dt=0 catches the exact transition frame.
+                bedtimeSim.Update(portSite, _ => portRoster, null, t, EnvironmentChannels.Clear, arrival, 1, 0.0, enforceRange: false);
+                ActiveTownPersonSnapshot now = bedtimeSim.AllPeople().Single(p => p.Person.Id == patron.Person.Id);
+
+                if (!sawWalkHome && now.Activity == "sleep")
+                {
+                    Check.Equal(TownPersonState.IndoorsOffStage, prevState, "patron must still be IndoorsOffStage at InnDoor immediately before bedtime");
+                    Check.Equal(innDoor.Id, prevDoorId, "patron's occupied door immediately before bedtime must still be InnDoor");
+                    Check.Equal(TownPersonState.Walking, now.State,
+                        $"bedtime transition from InnDoor to HomeDoor for {patron.Person.FullName} must walk instead of staying IndoorsOffStage");
+                    Check.Equal(homeDoor.Id, now.TargetAnchor.Id,
+                        "bedtime walker from inn must target their HomeDoor");
+                    double distFromInn = double.Hypot(now.WorldPos.X - innWalkable.X, now.WorldPos.Z - innWalkable.Z);
+                    double distFromHome = HorzDist(homeDoor.WorldPos, now.WorldPos);
+                    Check.That(distFromInn < 0.75 && distFromHome > 8.0,
+                        $"bedtime transition must emerge at InnDoor ({distFromInn:F2}m from inn, {distFromHome:F2}m from home)");
+                    sawWalkHome = true;
+                }
+
+                for (int tick = 0; tick < 8; tick++)
+                    bedtimeSim.Update(portSite, _ => portRoster, null, t, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+
+                ActiveTownPersonSnapshot afterWalk = bedtimeSim.AllPeople().Single(p => p.Person.Id == patron.Person.Id);
+                prevState = afterWalk.State;
+                prevDoorId = afterWalk.DoorAnchor.Id;
+                if (sawWalkHome && afterWalk.State == TownPersonState.IndoorsOffStage && afterWalk.DoorAnchor.Id == homeDoor.Id)
+                {
+                    enteredHome = true;
+                    break;
+                }
+            }
+
+            Check.Equal(1, bedtimeSim.Reconciliations, "minute-by-minute evening-to-bedtime steps must not trigger analytical reconciliation");
+            Check.That(sawWalkHome, $"inn patron {patron.Person.FullName} must emerge and walk home at bedtime");
+            Check.That(enteredHome, $"inn patron {patron.Person.FullName} must arrive at and enter HomeDoor after walking from inn");
+            Check.Equal(0, bedtimeSim.StuckRecoveries, "inn-to-home bedtime walk must complete with zero stuck recoveries");
+        }
+    });
+});
+
 Check.Section("PersonRecipeBuilder emits deterministic ~1 KB parahuman/1 JSON recipes without role branching (#11641)", () =>
 {
     TownSite site = TownSite.For(Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true), towns, Flat)!;
