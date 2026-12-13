@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Wildlife;
 using Rusty.Engine;
@@ -450,38 +451,51 @@ internal sealed partial class CreatureModule
 
     /// <summary>Whether creatures carry labels on the Engine's inspection overlay: off, the selected one, or all awake.</summary>
     private string labels = "off";
+    private CreatureSpace? lastLabelSpace;
+    private Action<string, bool>? overlayToggle;
 
-    private const string LabelSet = "craft.creatures";
+    internal const string LabelsOverlayName = "creatures.labels";
+
+    /// <summary>Binds <see cref="Labels"/> to <see cref="DebugOverlayHost"/> so legacy <c>craft.creatures.labels</c> stays synced (#11665).</summary>
+    internal void BindOverlayToggle(Action<string, bool> toggle) => overlayToggle = toggle;
+
+    /// <summary>Modular debug overlay layer drawing awake creature and wildlife labels (#11665).</summary>
+    internal IDebugOverlayLayer LabelsOverlay => new DelegateDebugOverlayLayer(
+        LabelsOverlayName,
+        "Creatures",
+        "Awake creature and wildlife id, state, clip, and route outcome labels",
+        CollectLabels);
+
+    /// <summary>A test aid (#10956): the look shell-wearing creatures made from now on wear.</summary>
+    internal string Look(string look) => Wildlife is null ? "no wildlife" : Wildlife.ForceWornLook(look);
+
+    internal string Fade(string share) => Wildlife is null ? "no wildlife" : Wildlife.ForceFade(share);
 
     /// <summary>
     /// Test aid (#10926): labels over creatures on the Engine's inspection overlay (shown while <c>engine.inspect.overlay
     /// show</c> is on, in headless snapshots too): <c>off</c>, <c>selected</c> or <c>all</c>. Each says its id, state, clip
     /// and route outcome.
     /// </summary>
-    /// <summary>A test aid (#10956): the look shell-wearing creatures made from now on wear.</summary>
-    internal string Look(string look) => Wildlife is null ? "no wildlife" : Wildlife.ForceWornLook(look);
-
-    internal string Fade(string share) => Wildlife is null ? "no wildlife" : Wildlife.ForceFade(share);
-
     internal string Labels(string mode)
     {
         if (mode is not ("off" or "selected" or "all")) return "labels off|selected|all";
         labels = mode;
-        if (mode == "off") engine.Graphics.PublishOverlaySet(new OverlaySetRequest(LabelSet, [], []));
+        overlayToggle?.Invoke(LabelsOverlayName, mode != "off");
         return $"creature labels {mode}; the Engine draws them while engine.inspect.overlay show is on";
     }
 
     private static readonly Color LabelColour = new(1f, 0.9f, 0.3f, 1f);
     private static readonly Color SelectedColour = new(0.3f, 1f, 0.5f, 1f);
 
-    /// <summary>The labels for this update, in the player's space.</summary>
-    private void PublishLabels(CreatureSpace? here)
+    /// <summary>Collects creature and wildlife labels for the player's current space into <paramref name="items"/> (#11665).</summary>
+    private void CollectLabels(DebugOverlayContext context, List<OverlayItem> items)
     {
-        if (labels == "off" || here is null) return;
+        CreatureSpace? here = lastLabelSpace ?? (player.InSeparateSpace ? null : walking);
+        if (here is null) return;
+        bool selectedOnly = labels == "selected";
         object? chosenAnimal = selected?.Animal;
         int? chosen = selected is (int id, _, false, _) && Selected().Creature is not null ? id : null;
-        List<OverlayItem> items = [];
-        foreach (Creature creature in roster.All.Where(c => c.Awake && SpaceOf(c) == here && (labels == "all" || c.Id == chosen)))
+        foreach (Creature creature in roster.All.Where(c => c.Awake && SpaceOf(c) == here && (!selectedOnly || c.Id == chosen)))
         {
             hunters.TryGetValue(creature.Id, out Hunter? hunter);
             float above = hunter is null ? LabelAboveMetres : (float)hunter.Kind.Body.HeightMetres + LabelGapMetres + hunter.Member.Lift;
@@ -494,13 +508,11 @@ internal sealed partial class CreatureModule
         // Herd animals live in the walking session (#10926).
         if (Wildlife is not null && here == walking)
         {
-            foreach ((object animal, Vector3 at, string text) in Wildlife.MemberLabels(animal => labels == "all" || ReferenceEquals(animal, chosenAnimal), LabelGapMetres))
+            foreach ((object animal, Vector3 at, string text) in Wildlife.MemberLabels(animal => !selectedOnly || ReferenceEquals(animal, chosenAnimal), LabelGapMetres))
             {
                 items.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), here.ToLocal(at.X, at.Y, at.Z), text, ReferenceEquals(animal, chosenAnimal) ? SelectedColour : LabelColour, true));
             }
         }
-
-        engine.Graphics.PublishOverlaySet(new OverlaySetRequest(LabelSet, [.. items], []));
     }
 
     private const float LabelAboveMetres = 2f, LabelGapMetres = 0.4f;

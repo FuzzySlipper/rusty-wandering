@@ -89,6 +89,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>Going into dungeons and coming out: each its own finite space, loaded whole.</summary>
     private DungeonModule dungeons = null!;
     private readonly EntityStoreDebugModule entityDebug = new();
+    private readonly DebugOverlayHost debugOverlays;
     private readonly CraftDebugModule productDebug;
     private CreatureModule creatures = null!;
     private Modules.Wildlife.WildlifeModule wildlife = null!;
@@ -134,6 +135,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ArgumentNullException.ThrowIfNull(context);
         this.context = context;
         engine = context.Engine;
+        debugOverlays = new DebugOverlayHost(engine);
         store = new ProductStore(context.Engine);
         ui = new ProductUiPublisher(context.Engine);
         townContent = TownContent.Read(context.Content);
@@ -302,6 +304,21 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // Registering again replaces the earlier store (rusty-engine #9868): last write wins.
         entityDebug.RegisterStore("craft", player.EntityStore);
         entityDebug.RegisterStore("creatures", creatures.EntityStore);
+        RegisterWorldDebugOverlays();
+    }
+
+    private DebugOverlayContext CurrentOverlayContext() =>
+        new(player.WorldFeetPosition, world => frame.ToLocal(world));
+
+    private void RegisterWorldDebugOverlays()
+    {
+        debugOverlays.UnregisterAll();
+        creatures.BindOverlayToggle((name, on) =>
+        {
+            debugOverlays.TrySetEnabled(name, on);
+            if (on && worldBuilt) debugOverlays.PublishLayer(name, CurrentOverlayContext());
+        });
+        debugOverlays.Register(creatures.LabelsOverlay);
     }
 
     /// <summary>
@@ -362,6 +379,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         if (!worldBuilt) return;
         worldBuilt = false;
+        debugOverlays.UnregisterAll();
         ReleaseTowns();
         creatureStyle.Clear();
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
@@ -401,6 +419,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
+        RequireRegistration(registrar.Register(new DebugOverlayDebugModule(debugOverlays, () => worldBuilt ? CurrentOverlayContext() : null)));
         RequireRegistration(registrar.Register(productDebug));
         RequireRegistration(registrar.Register(creatureDebug));
         RequireRegistration(registrar.Register(new Modules.Birds.BirdDebugModule(() => Owner(birds), () => Owner(parties))));
@@ -565,6 +584,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         creatureStyle.Advance(update.Facts.HostElapsedSeconds);
         PublishSled();
         PublishAppearanceSnapshot();
+        debugOverlays.Publish(CurrentOverlayContext());
         walkingUpdates.Mark("snapshot");
         walkingUpdates.End(step.Step);
         UpdateBudget.End();
@@ -659,6 +679,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         // The snapshot lets go of the map's appearances before they are disposed.
         town.Back();
+        debugOverlays.UnregisterAll();
         townPresence?.Release();
         if (worldBuilt)
         {

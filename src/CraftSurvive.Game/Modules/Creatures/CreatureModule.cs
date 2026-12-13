@@ -462,9 +462,9 @@ internal sealed partial class CreatureModule : IProductModule
 
         routing.RecordBodies(System.Diagnostics.Stopwatch.GetElapsedTime(bodiesStarted).TotalMilliseconds, bodiesStepped, bodiesRefused);
         Tend(time.ElapsedSeconds, playerFeet, here);
-        // The test aids that watch and label creatures (#10926): nothing while none is asked for.
+        // The test aids that watch and label creatures (#10926, #11665): nothing while none is asked for.
         if (watchUntil > step) WatchUpdate();
-        PublishLabels(here);
+        lastLabelSpace = here;
         CheckCaveHomes(here);
 
         // A creature in another space than the player's is kept while its space sleeps: it is not away from the encounter.
