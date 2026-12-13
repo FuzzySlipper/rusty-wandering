@@ -1365,9 +1365,13 @@ Check.Section("PersonRecipeBuilder emits deterministic ~1 KB parahuman/1 JSON re
         && clothedText.Contains("\"amiga-pixel\"", StringComparison.Ordinal)
         && clothedText.Contains("\"nearest\":true", StringComparison.Ordinal)
         && clothedText.Contains("\"irisPx\":9", StringComparison.Ordinal)
+        && clothedText.Contains("\"body.height\":", StringComparison.Ordinal)
+        && clothedText.Contains("\"body.weight\":", StringComparison.Ordinal)
+        && clothedText.Contains("\"frame.headSize\":", StringComparison.Ordinal)
+        && !clothedText.Contains("\"body.proportions\":0.8", StringComparison.Ordinal)
         && clothedText.Contains("\"outfit.cloakColor\":\"#", StringComparison.Ordinal)
         && clothedText.Contains("\"garmentTextures\":{", StringComparison.Ordinal),
-        "clothed recipe must carry parahuman/1 schema, surfaceMode=styled, garmentTextures, outfit.cloakColor, and amiga-pixel nearest/irisPx=9 defaults");
+        "clothed recipe must carry parahuman/1 schema, surfaceMode=styled, grounded body.height/body.weight/frame.headSize/proportions, garmentTextures, outfit.cloakColor, and amiga-pixel nearest/irisPx=9 defaults");
     Check.That(!clothedText[clothedText.IndexOf("\"garmentTextures\"", StringComparison.Ordinal)..].Contains("-tintable\"", StringComparison.Ordinal),
         "clothed recipe must not emit greyscale -tintable garmentTextures while Engine CharacterRecipe lacks garmentTints");
     Check.That(!minimalText.Contains("\"garmentTextures\"", StringComparison.Ordinal),

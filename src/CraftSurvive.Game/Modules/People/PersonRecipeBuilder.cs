@@ -15,6 +15,22 @@ internal static class PersonRecipeBuilder
     private const string Preset = "mpfb-wayfarer";
     private const string DefaultIrisId = "amiga-crisp";
 
+    // Grounded MPFB2 morph ranges consumed by parahuman-core (`morph.rs`): keeps proportions near neutral (~7.0-7.4
+    // heads tall) instead of activating `idealproportions` at 0.80, and maps LookSpec.FatParam into Townsfolk weight.
+    private const double ProportionsMin = 0.38;
+    private const double ProportionsSpan = 0.20;
+    private const double HeadSizeMin = 1.04;
+    private const double HeadSizeSpan = 0.05;
+    private const double WeightBase = 0.28;
+    private const double WeightFatScale = 0.90;
+    private const double WeightMin = 0.24;
+    private const double WeightMax = 0.78;
+    private const double MaleChestMin = 0.06;
+    private const double MaleChestSpan = 0.08;
+    private const double FemaleChestMin = 0.34;
+    private const double FemaleChestSpan = 0.20;
+    private const double FacialMorphHalfRange = 0.22;
+
     private static readonly string[] MaleAdultFaces =
     [
         "wy-factor",
@@ -102,10 +118,17 @@ internal static class PersonRecipeBuilder
         string hairId = isMale ? Pick(MaleHair, u2) : Pick(FemaleHair, u2);
         string? beardId = isMale && look.AgeParam >= 0.24 && u3 < 0.42 ? Pick(MaleBeards, Unit(recipeSeed, "beard-kind")) : null;
 
-        // Subtle deterministic body proportion variation around the look spec's resolved measurements.
-        double shoulderWidth = isMale ? 0.96 + (u7 * 0.10) : 0.90 + (u7 * 0.08);
-        double waistWidth = isMale ? 0.89 + (Unit(recipeSeed, "waist") * 0.14) : 0.84 + (Unit(recipeSeed, "waist") * 0.14);
-        double hipWidth = isMale ? 0.92 + (Unit(recipeSeed, "hip") * 0.08) : 0.94 + (Unit(recipeSeed, "hip") * 0.12);
+        // Deterministic MPFB2 body & facial morphs actually read by parahuman-core (`morph.rs`).
+        double bodyWeight = Math.Clamp(WeightBase + (look.FatParam * WeightFatScale), WeightMin, WeightMax);
+        double proportions = ProportionsMin + (u7 * ProportionsSpan);
+        double headSize = HeadSizeMin + (Unit(recipeSeed, "head-size") * HeadSizeSpan);
+        double chestShape = isMale
+            ? MaleChestMin + (Unit(recipeSeed, "chest") * MaleChestSpan)
+            : FemaleChestMin + (Unit(recipeSeed, "chest") * FemaleChestSpan);
+        double jawWidth = (Unit(recipeSeed, "jaw") * 2.0 - 1.0) * FacialMorphHalfRange;
+        double cheekbones = (Unit(recipeSeed, "cheek") * 2.0 - 1.0) * FacialMorphHalfRange;
+        double noseLength = (Unit(recipeSeed, "nose-len") * 2.0 - 1.0) * FacialMorphHalfRange;
+        double noseWidth = (Unit(recipeSeed, "nose-w") * 2.0 - 1.0) * FacialMorphHalfRange;
 
         // Resolve garment slots cleanly from look.GarmentSlots (supporting minimal/unclothed mode when includeGarments == false).
         string outfitTop = "none";
@@ -279,13 +302,15 @@ internal static class PersonRecipeBuilder
             w.WriteNumber("body.gender", isMale ? 1 : 0);
             w.WriteNumber("body.age", Round3(look.AgeParam));
             w.WriteNumber("body.muscle", Round3(look.MuscleParam));
-            w.WriteNumber("body.fat", Round3(look.FatParam));
-            w.WriteNumber("body.proportions", 0.8);
-            w.WriteNumber("body.shoulderWidth", Round3(shoulderWidth));
-            w.WriteNumber("body.waistWidth", Round3(waistWidth));
-            w.WriteNumber("body.hipWidth", Round3(hipWidth));
-            if (!isMale) w.WriteNumber("body.hourglass", Round3(0.28 + (Unit(recipeSeed, "hg") * 0.26)));
-            w.WriteNumber("frame.height", Round3(look.HeightMetres));
+            w.WriteNumber("body.weight", Round3(bodyWeight));
+            w.WriteNumber("body.height", Round3(look.HeightMetres));
+            w.WriteNumber("body.proportions", Round3(proportions));
+            w.WriteNumber("body.chestShape", Round3(chestShape));
+            w.WriteNumber("frame.headSize", Round3(headSize));
+            w.WriteNumber("head.jawWidth", Round3(jawWidth));
+            w.WriteNumber("head.cheekbones", Round3(cheekbones));
+            w.WriteNumber("head.noseLength", Round3(noseLength));
+            w.WriteNumber("head.noseWidth", Round3(noseWidth));
 
             w.WriteString("outfit.top", outfitTop);
             w.WriteString("outfit.neckline", outfitNeckline);
