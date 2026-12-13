@@ -462,13 +462,14 @@ Check.Section("StartupMenu boots on Title, resolves DebugStartPresets, and publi
         "ProductUiProjection publishes registered OverlayLayersJson");
 });
 
-Check.Section("MenuDebugModule and DebugStart launch apply destination, camera, overlays, time, and weather cleanly (#11669)", () =>
+Check.Section("Production DebugStartLauncher applies destination, camera, overlays, time, weather, and separate-space cleanup cleanly (#11669 R11669-1, R11669-2)", () =>
 {
     using EngineTestHost host = EngineTestHost.Create();
     host.Call(engine =>
     {
         StartupMenu menu = new();
         SimulationTimeControl time = new();
+        using ProductStore store = new(engine);
         using ObserverCamera observer = new(engine, w => w);
         List<OverlaySetRequest> publishedOverlays = [];
         DebugOverlayHost overlays = new(publishedOverlays.Add);
@@ -477,53 +478,56 @@ Check.Section("MenuDebugModule and DebugStart launch apply destination, camera, 
         overlays.Register(new DelegateDebugOverlayLayer("people.anchors", "People", "Town anchors",
             (ctx, items) => items.Add(OverlayItem.Marker(new OverlayPlace(OverlaySpace.World, 0, 0), ctx.WorldToLocal(ctx.FocusWorldPos), 0.3f, new Color(0.9f, 0.8f, 0.2f, 1f), true))));
 
-        string activeDestination = "spawn";
-        double activeHour = 10.0;
+        bool inDungeon = false;
+        bool inLandscapeStudy = false;
+        bool allowLandscape = true;
+        int leaveSeparateSpaceCalls = 0;
+        int closeTransientCalls = 0;
+        int clearPlayerInputCalls = 0;
         int playerCamRestores = 0;
+        int onLaunchedCalls = 0;
+        string? lastVisitedLandscape = null;
+        string? lastGotoTown = null;
+        double? lastSetHour = null;
+        CraftSurvive.Game.Modules.Weather.EnvironmentChannels? appliedWeather = null;
+        bool schematicClutterHidden = false;
 
-        DebugCommandResult Launch(string preset, string hour, string weather, string scale, string schematic, string ov)
-        {
-            try
-            {
-                double? h = string.IsNullOrWhiteSpace(hour) ? null : double.Parse(hour, System.Globalization.CultureInfo.InvariantCulture);
-                double? s = string.IsNullOrWhiteSpace(scale) ? null : double.Parse(scale, System.Globalization.CultureInfo.InvariantCulture);
-                bool? sch = string.IsNullOrWhiteSpace(schematic) ? null : schematic.Equals("on", StringComparison.OrdinalIgnoreCase);
-                IReadOnlyList<string>? ovList = string.IsNullOrWhiteSpace(ov)
-                    ? null
-                    : ov.Equals("none", StringComparison.OrdinalIgnoreCase)
-                        ? []
-                        : ov.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-                DebugStartPlan plan = menu.ResolveLaunch(preset, new DebugStartLaunchOptions(h, string.IsNullOrWhiteSpace(weather) ? null : weather, s, sch, ovList));
-                menu.EnterPlay();
-                activeDestination = plan.Preset.DestinationKind == DebugStartDestinationKind.LandscapeStudy
-                    ? $"study:{plan.Preset.DestinationTarget}"
-                    : $"town:{plan.Preset.DestinationTarget}";
-                if (plan.StartHour is double targetHour)
+        // Wire the REAL production DebugStartLauncher; fake only host side effects and assert every call.
+        DebugStartLauncher launcher = new(
+            menu,
+            time,
+            observer,
+            overlays,
+            new DebugStartHostHooks(
+                CloseTransientSurfaces: () => closeTransientCalls++,
+                IsInSeparateSpace: () => inDungeon || inLandscapeStudy,
+                LeaveSeparateSpace: () =>
                 {
-                    time.MarkDiagnosticStep();
-                    activeHour = targetHour;
-                }
-
-                time.TrySetWeatherPreset(plan.WeatherPreset);
-                time.TrySetScale(plan.TimeScale);
-                overlays.ClearEnabled();
-                foreach (string name in plan.Overlays) overlays.TrySetEnabled(name, true);
-                if (plan.Preset.Camera == DebugStartCameraKind.OverheadTown)
-                    observer.EnterOverheadTown(new Vector3(120f, 10f, 240f), 64f);
-                else
-                    observer.Reset(() => playerCamRestores++);
-                observer.Schematic = plan.Schematic;
-
-                overlays.Publish(new DebugOverlayContext(observer.FocusWorldPos, w => w));
-                menu.NoteLaunched(plan, activeDestination);
-                return DebugCommandResult.Success(menu.LastLaunchSummary);
-            }
-            catch (FormatException ex)
-            {
-                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, ex.Message);
-            }
-        }
+                    leaveSeparateSpaceCalls++;
+                    inDungeon = false;
+                    inLandscapeStudy = false;
+                },
+                VisitLandscape: target =>
+                {
+                    // Mirror PlayerController.VisitLandscape's real precondition: refuses if still inside a dungeon!
+                    if (!allowLandscape || inDungeon) return false;
+                    inLandscapeStudy = true;
+                    lastVisitedLandscape = target;
+                    return true;
+                },
+                GotoTown: target =>
+                {
+                    lastGotoTown = target;
+                    return new DebugStartTownArrival($"town:{target}", new Vector3(120f, 10f, 240f), 64f);
+                },
+                SetHour: hour => lastSetHour = hour,
+                ApplyWeatherOverride: ch => appliedWeather = ch,
+                SyncSavePolicy: () => store.DiagnosticSavesSuppressed = time.ShouldSuppressSaves,
+                SetSchematicClutterHidden: hidden => schematicClutterHidden = hidden,
+                ClearPlayerInput: () => clearPlayerInputCalls++,
+                RestorePlayerCamera: () => playerCamRestores++,
+                CurrentOverlayContext: () => new DebugOverlayContext(observer.FocusWorldPos, w => w),
+                OnLaunched: _ => onLaunchedCalls++));
 
         MenuDebugModule debug = new(
             pause: _ => "paused=False",
@@ -534,7 +538,26 @@ Check.Section("MenuDebugModule and DebugStart launch apply destination, camera, 
                 _ => menu.Readout(),
             },
             listDebugStarts: menu.DescribePresetsJson,
-            launchDebugStart: Launch);
+            launchDebugStart: (preset, hour, weather, scale, schematic, ov) =>
+            {
+                try
+                {
+                    double? h = string.IsNullOrWhiteSpace(hour) ? null : double.Parse(hour, System.Globalization.CultureInfo.InvariantCulture);
+                    double? s = string.IsNullOrWhiteSpace(scale) ? null : double.Parse(scale, System.Globalization.CultureInfo.InvariantCulture);
+                    bool? sch = string.IsNullOrWhiteSpace(schematic) ? null : schematic.Equals("on", StringComparison.OrdinalIgnoreCase);
+                    IReadOnlyList<string>? ovList = string.IsNullOrWhiteSpace(ov)
+                        ? null
+                        : ov.Equals("none", StringComparison.OrdinalIgnoreCase)
+                            ? []
+                            : ov.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    DebugStartPlan plan = menu.ResolveLaunch(preset, new DebugStartLaunchOptions(h, string.IsNullOrWhiteSpace(weather) ? null : weather, s, sch, ovList));
+                    return DebugCommandResult.Success(launcher.Execute(plan));
+                }
+                catch (FormatException ex)
+                {
+                    return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, ex.Message);
+                }
+            });
 
         Check.That(debug.Title("read").Contains("phase=Title", StringComparison.Ordinal), "craft.menu.title read starts on Title");
         Check.That(debug.Title("off").Contains("phase=Playing", StringComparison.Ordinal) && !menu.OnTitle, "craft.menu.title off dismisses Title for CI/live play");
@@ -542,33 +565,62 @@ Check.Section("MenuDebugModule and DebugStart launch apply destination, camera, 
         Check.That(debug.ListDebugStarts().Succeeded && debug.ListDebugStarts().Message.Contains(StartupMenu.PortLeeObserverId, StringComparison.Ordinal),
             "debug.start.list returns JSON catalog");
 
-        // Launch Port Lee Observer with heavy-rain + 30x + schematic override.
+        // 1. Launch Port Lee Observer with heavy-rain + 30x + schematic override through production DebugStartLauncher.
         publishedOverlays.Clear();
         DebugCommandResult launchObs = debug.LaunchDebugStart(StartupMenu.PortLeeObserverId, "", "heavy-rain", "30", "on", "");
-        Check.That(launchObs.Succeeded, $"debug.start.launch port-lee-observer succeeds ({launchObs.Message})");
-        Check.That(!menu.OnTitle, "launching a Debug Start exits Title into Playing");
-        Check.Equal("town:Port Lee", activeDestination, "destination resolves to Port Lee");
-        Check.Equal(6.0, activeHour, "preset default dawn hour applied");
+        Check.That(launchObs.Succeeded, $"production DebugStartLauncher launches port-lee-observer ({launchObs.Message})");
+        Check.That(!menu.OnTitle && onLaunchedCalls == 1, "launching a Debug Start exits Title into Playing and notifies host");
+        Check.Equal("Port Lee", lastGotoTown, "GotoTown invoked with Port Lee");
+        Check.Equal(6.0, lastSetHour, "preset default dawn hour applied via SetHour");
         Check.Equal(ObserverCameraMode.OverheadTown, observer.Mode, "OverheadTown camera activated");
-        Check.That(observer.Schematic, "schematic override applied");
+        Check.That(observer.Schematic && schematicClutterHidden, "schematic override applied to both observer and terrain clutter");
         Check.Equal(30d, time.Scale, "30x fast-forward scale applied");
         Check.Equal(WeatherOverridePreset.HeavyRain, time.WeatherPreset, "heavy-rain override applied");
-        Check.That(time.ShouldSuppressSaves, "diagnostic save suppression latched on Debug Start launch");
+        Check.That(appliedWeather is { Precipitation: >= 0.75 }, "ApplyWeatherOverride received continuous heavy-rain channels");
+        Check.That(time.ShouldSuppressSaves && store.DiagnosticSavesSuppressed, "diagnostic save suppression synced to ProductStore");
         Check.That(overlays.IsEnabled("people.actors") && overlays.IsEnabled("people.anchors"), "preset default overlays enabled");
         Check.Equal(2, publishedOverlays.Count, "enabled overlays published immediately");
+        Check.That(clearPlayerInputCalls >= 1 && closeTransientCalls >= 1, "transient surfaces closed and anchored player input cleared");
 
-        // Launch Landscape Study preset: restores first-person camera and clears overlays cleanly.
-        DebugCommandResult launchStudy = debug.LaunchDebugStart(StartupMenu.StudyCanyonId, "", "", "", "", "");
-        Check.That(launchStudy.Succeeded, "debug.start.launch study-canyon succeeds");
-        Check.Equal("study:canyon", activeDestination, "destination switches to canyon study");
+        // 2. Regression for R11669-1: enter a cave/dungeon, Return to title, then launch a Landscape Study!
+        inDungeon = true;
+        menu.ReturnToTitle();
+        Check.That(menu.OnTitle, "returned to Title while inside a cave/dungeon");
+        int leavesBefore = leaveSeparateSpaceCalls;
+        DebugCommandResult launchFromCave = debug.LaunchDebugStart(StartupMenu.StudyCanyonId, "", "", "", "", "");
+        Check.That(launchFromCave.Succeeded, $"Landscape Study launches cleanly from a cave/dungeon after Return to title ({launchFromCave.Message})");
+        Check.Equal(leavesBefore + 1, leaveSeparateSpaceCalls, "production launcher exited the cave/dungeon separate space before VisitLandscape (R11669-1)");
+        Check.That(!inDungeon && inLandscapeStudy && lastVisitedLandscape == "canyon", "cave closed and canyon study entered");
+        Check.That(!menu.OnTitle, "phase committed to Playing after successful cave -> study launch");
         Check.Equal(ObserverCameraMode.Off, observer.Mode, "first-person preset disables observer camera");
         Check.Equal(1, playerCamRestores, "player camera restored on first-person preset");
+        Check.That(!observer.Schematic && !schematicClutterHidden, "schematic clutter restored to false");
         Check.Equal(0, overlays.EnabledCount, "first-person study clears previous overlays");
         Check.Equal(1d, time.Scale, "time scale restored to 1x preset default");
 
-        // Invalid preset returns InvalidArguments cleanly.
+        // 3. Ordinary overworld study launch (not in a dungeon or study): does not call LeaveSeparateSpace redundantly.
+        inLandscapeStudy = false;
+        inDungeon = false;
+        menu.ReturnToTitle();
+        int leavesOverworld = leaveSeparateSpaceCalls;
+        DebugCommandResult launchOverworld = debug.LaunchDebugStart(StartupMenu.StudyUplandsId, "", "", "", "", "");
+        Check.That(launchOverworld.Succeeded && lastVisitedLandscape == "uplands", "overworld Landscape Study launch succeeds");
+        Check.Equal(leavesOverworld, leaveSeparateSpaceCalls, "overworld launch does not call LeaveSeparateSpace unnecessarily");
+
+        // 4. Coherent failure check (R11669-1): if VisitLandscape refuses, StartupMenu remains cleanly on Title!
+        menu.ReturnToTitle();
+        allowLandscape = false;
+        int launchedBeforeFail = onLaunchedCalls;
+        DebugCommandResult failedStudy = debug.LaunchDebugStart(StartupMenu.StudyTundraId, "", "", "", "", "");
+        Check.Equal(DebugCommandStatus.InvalidArguments, failedStudy.Status, "refused VisitLandscape returns failure cleanly");
+        Check.That(menu.OnTitle && menu.Phase == StartupPhase.Title, "failed launch keeps StartupMenu coherently on Title (never stranded in Playing)");
+        Check.Equal(launchedBeforeFail, onLaunchedCalls, "failed launch does not invoke OnLaunched");
+
+        // 5. Invalid preset returns InvalidArguments cleanly while keeping Title intact.
+        allowLandscape = true;
         Check.Equal(DebugCommandStatus.InvalidArguments, debug.LaunchDebugStart("nonexistent", "", "", "", "", "").Status,
             "debug.start.launch rejects unknown preset with InvalidArguments");
+        Check.That(menu.OnTitle, "unknown preset leaves StartupMenu on Title");
     });
 });
 

@@ -210,95 +210,62 @@ public sealed partial class CraftSurviveProduct
     }
 
     /// <summary>
-    /// Applies a resolved <see cref="DebugStartPlan"/> against the active world: destination (town or landscape study),
-    /// diagnostic time/weather/save policy, overlay layers, schematic clutter toggle, and camera posture (#11669).
+    /// Applies a resolved <see cref="DebugStartPlan"/> against the active world through the production
+    /// <see cref="DebugStartLauncher"/> (#11669).
     /// </summary>
     private string ExecuteDebugStart(DebugStartPlan plan)
     {
-        town.Back();
-        if (mapOpen) CloseMap();
-        startupMenu.EnterPlay();
-        paused = false;
+        DebugStartLauncher launcher = new(
+            startupMenu,
+            simulationTime,
+            observerCamera,
+            debugOverlays,
+            new DebugStartHostHooks(
+                CloseTransientSurfaces: () =>
+                {
+                    town.Back();
+                    if (mapOpen) CloseMap();
+                },
+                IsInSeparateSpace: () => dungeons.State != Modules.Dungeons.DungeonState.Outside || player.InSeparateSpace,
+                LeaveSeparateSpace: () =>
+                {
+                    dungeons.ExitToOverworld("debug start");
+                    if (player.InSeparateSpace)
+                        player.ReturnFromSeparateSpace();
+                },
+                VisitLandscape: target => player.VisitLandscape(target),
+                GotoTown: target =>
+                {
+                    TownSite? site = TownNamed(target)
+                        ?? townSites.FirstOrDefault(s => s.Port)
+                        ?? townSites.FirstOrDefault();
+                    if (site is null) return null;
+                    GotoTown(site.Key);
+                    FollowTowns(0);
+                    Vector3 centre = new((float)site.Frame.X, (float)TownGroundAt(site.Frame.X, site.Frame.Z), (float)site.Frame.Z);
+                    return new DebugStartTownArrival(site.Key, centre, (float)site.Settlement.Ground.ReachMetres);
+                },
+                SetHour: hour => conditions.SetHour(hour),
+                ApplyWeatherOverride: channels => weather.SetDiagnosticOverride(channels),
+                SyncSavePolicy: () =>
+                {
+                    store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
+                    simulationDriver?.SyncSavePolicy();
+                },
+                SetSchematicClutterHidden: hidden => terrain.SetSchematicClutterHidden(hidden),
+                ClearPlayerInput: () => player.ClearInput(),
+                RestorePlayerCamera: () => player.ActivateCamera(),
+                CurrentOverlayContext: CurrentOverlayContext,
+                OnLaunched: label =>
+                {
+                    paused = false;
+                    worldMessage = $"Launched {label}";
+                    PublishAppearanceSnapshot();
+                    PublishMenu();
+                    PublishWorld();
+                }));
 
-        // 1. Apply destination (Town or authored Landscape Study).
-        TownSite? targetTown = null;
-        string destinationSummary;
-        if (plan.Preset.DestinationKind == DebugStartDestinationKind.LandscapeStudy)
-        {
-            if (!player.VisitLandscape(plan.Preset.DestinationTarget))
-                throw new FormatException($"Unknown landscape study '{plan.Preset.DestinationTarget}'.");
-            destinationSummary = $"study:{plan.Preset.DestinationTarget}";
-        }
-        else
-        {
-            if (player.InSeparateSpace)
-                player.ReturnFromSeparateSpace();
-
-            targetTown = TownNamed(plan.Preset.DestinationTarget)
-                ?? townSites.FirstOrDefault(s => s.Port)
-                ?? townSites.FirstOrDefault();
-
-            if (targetTown is not null)
-            {
-                GotoTown(targetTown.Key);
-                FollowTowns(0);
-                destinationSummary = targetTown.Key;
-            }
-            else
-            {
-                destinationSummary = "spawn";
-            }
-        }
-
-        // 2. Apply non-destructive diagnostic time, weather, and scale settings (never clobbering saves).
-        bool diagnosticTimeChange = plan.StartHour is not null
-            || plan.TimeScale != SimulationTimeControl.DefaultScale
-            || !string.Equals(plan.WeatherPreset, "auto", StringComparison.OrdinalIgnoreCase);
-        if (diagnosticTimeChange)
-        {
-            simulationTime.MarkDiagnosticStep();
-            store.DiagnosticSavesSuppressed = true;
-        }
-
-        if (plan.StartHour is double hour)
-            conditions.SetHour(hour);
-
-        simulationTime.TrySetWeatherPreset(plan.WeatherPreset);
-        weather.SetDiagnosticOverride(simulationTime.WeatherOverrideChannels);
-        simulationTime.TrySetScale(plan.TimeScale);
-        simulationDriver?.SyncSavePolicy();
-
-        // 3. Apply initial overlay layers from DebugOverlayHost.
-        debugOverlays.ClearEnabled();
-        foreach (string layerName in plan.Overlays)
-            debugOverlays.TrySetEnabled(layerName, true);
-
-        // 4. Apply initial camera posture (OverheadTown or FirstPerson), schematic clutter toggle, and neutral player input.
-        if (plan.Preset.Camera == DebugStartCameraKind.OverheadTown && plan.Preset.DestinationKind == DebugStartDestinationKind.Town)
-        {
-            Vector3 centre = targetTown is not null
-                ? new Vector3((float)targetTown.Frame.X, (float)TownGroundAt(targetTown.Frame.X, targetTown.Frame.Z), (float)targetTown.Frame.Z)
-                : player.WorldFeetPosition;
-            float reach = targetTown is not null ? (float)targetTown.Settlement.Ground.ReachMetres : 64f;
-            observerCamera.EnterOverheadTown(centre, reach);
-            player.ClearInput();
-        }
-        else
-        {
-            observerCamera.Reset(() => player.ActivateCamera());
-            player.ClearInput();
-        }
-
-        observerCamera.Schematic = plan.Schematic;
-        terrain.SetSchematicClutterHidden(plan.Schematic);
-
-        startupMenu.NoteLaunched(plan, destinationSummary);
-        worldMessage = $"Launched {plan.Preset.Label}";
-        PublishAppearanceSnapshot();
-        debugOverlays.Publish(CurrentOverlayContext());
-        PublishMenu();
-        PublishWorld();
-        return startupMenu.LastLaunchSummary;
+        return launcher.Execute(plan);
     }
 
     /// <summary>Whether the controller's menu button was pressed this update.</summary>

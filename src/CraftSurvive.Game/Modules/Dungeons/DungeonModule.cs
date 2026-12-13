@@ -2079,6 +2079,14 @@ internal sealed partial class DungeonModule : IProductModule
         return Vector3.Max(q, Vector3.Zero).Length() + MathF.Min(MathF.Max(q.X, MathF.Max(q.Y, q.Z)), 0f) - ChamberRoundingMetres;
     }
 
+    /// <summary>Closes any active or loading dungeon/cave visit and returns the player to the overworld (#11669).</summary>
+    internal void ExitToOverworld(string reason)
+    {
+        if (state == DungeonState.Outside) return;
+        player.ReturnFromSeparateSpace();
+        Close(reason);
+    }
+
     /// <summary>Leaves the dungeon from its way out, back to the entrance.</summary>
     internal string Leave()
     {

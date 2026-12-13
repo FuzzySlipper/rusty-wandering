@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Weather;
 
 namespace CraftSurvive.Game.Modules.World;
 
@@ -60,6 +62,127 @@ internal sealed record DebugStartPlan(
     double TimeScale,
     bool Schematic,
     IReadOnlyList<string> Overlays);
+
+/// <summary>Town arrival coordinates reported back to <see cref="DebugStartLauncher"/> after teleporting to a town (#11669).</summary>
+internal readonly record struct DebugStartTownArrival(string Key, Vector3 CentreWorld, float ReachMetres);
+
+/// <summary>Host-effect callbacks supplied by <see cref="CraftSurviveProduct"/> (or focused tests) to <see cref="DebugStartLauncher"/> (#11669).</summary>
+internal sealed record DebugStartHostHooks(
+    Action CloseTransientSurfaces,
+    Func<bool> IsInSeparateSpace,
+    Action LeaveSeparateSpace,
+    Func<string, bool> VisitLandscape,
+    Func<string, DebugStartTownArrival?> GotoTown,
+    Action<double> SetHour,
+    Action<EnvironmentChannels?> ApplyWeatherOverride,
+    Action SyncSavePolicy,
+    Action<bool> SetSchematicClutterHidden,
+    Action ClearPlayerInput,
+    Action RestorePlayerCamera,
+    Func<DebugOverlayContext> CurrentOverlayContext,
+    Action<string> OnLaunched);
+
+/// <summary>
+/// Production Debug Start launch orchestrator shared by <see cref="CraftSurviveProduct"/> and managed tests (#11669).
+/// Normalizes any active cave/dungeon/study separate space before applying the target destination, commits
+/// <see cref="StartupPhase.Playing"/> only after the destination succeeds (keeping <see cref="StartupPhase.Title"/>
+/// coherent on failure), applies diagnostic time/weather/save policy, overlay layers, schematic mode, and camera posture.
+/// </summary>
+internal sealed class DebugStartLauncher
+{
+    private readonly StartupMenu startupMenu;
+    private readonly SimulationTimeControl simulationTime;
+    private readonly ObserverCamera observerCamera;
+    private readonly DebugOverlayHost debugOverlays;
+    private readonly DebugStartHostHooks host;
+
+    internal DebugStartLauncher(
+        StartupMenu startupMenu,
+        SimulationTimeControl simulationTime,
+        ObserverCamera observerCamera,
+        DebugOverlayHost debugOverlays,
+        DebugStartHostHooks host)
+    {
+        this.startupMenu = startupMenu ?? throw new ArgumentNullException(nameof(startupMenu));
+        this.simulationTime = simulationTime ?? throw new ArgumentNullException(nameof(simulationTime));
+        this.observerCamera = observerCamera ?? throw new ArgumentNullException(nameof(observerCamera));
+        this.debugOverlays = debugOverlays ?? throw new ArgumentNullException(nameof(debugOverlays));
+        this.host = host ?? throw new ArgumentNullException(nameof(host));
+    }
+
+    internal string Execute(DebugStartPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+
+        // 1. Close transient surfaces and leave any active cave/dungeon/study separate space BEFORE
+        // resolving the destination, and commit Playing only if the destination succeeds (#11669 R11669-1).
+        host.CloseTransientSurfaces();
+        if (host.IsInSeparateSpace())
+            host.LeaveSeparateSpace();
+
+        DebugStartTownArrival? targetTown = null;
+        string destinationSummary;
+        if (plan.Preset.DestinationKind == DebugStartDestinationKind.LandscapeStudy)
+        {
+            if (!host.VisitLandscape(plan.Preset.DestinationTarget))
+                throw new FormatException($"Unknown landscape study '{plan.Preset.DestinationTarget}'.");
+            destinationSummary = $"study:{plan.Preset.DestinationTarget}";
+        }
+        else
+        {
+            targetTown = host.GotoTown(plan.Preset.DestinationTarget);
+            destinationSummary = targetTown?.Key ?? "spawn";
+        }
+
+        // 2. Destination succeeded: commit Playing phase.
+        startupMenu.EnterPlay();
+
+        // 3. Apply non-destructive diagnostic time, weather, and scale settings (never clobbering saves).
+        bool diagnosticTimeChange = plan.StartHour is not null
+            || plan.TimeScale != SimulationTimeControl.DefaultScale
+            || !string.Equals(plan.WeatherPreset, "auto", StringComparison.OrdinalIgnoreCase);
+        if (diagnosticTimeChange)
+        {
+            simulationTime.MarkDiagnosticStep();
+            host.SyncSavePolicy();
+        }
+
+        if (plan.StartHour is double hour)
+            host.SetHour(hour);
+
+        simulationTime.TrySetWeatherPreset(plan.WeatherPreset);
+        host.ApplyWeatherOverride(simulationTime.WeatherOverrideChannels);
+        simulationTime.TrySetScale(plan.TimeScale);
+        host.SyncSavePolicy();
+
+        // 4. Apply initial overlay layers from DebugOverlayHost.
+        debugOverlays.ClearEnabled();
+        foreach (string layerName in plan.Overlays)
+            debugOverlays.TrySetEnabled(layerName, true);
+
+        // 5. Apply initial camera posture (OverheadTown or FirstPerson), schematic clutter toggle, and neutral player input.
+        if (plan.Preset.Camera == DebugStartCameraKind.OverheadTown && plan.Preset.DestinationKind == DebugStartDestinationKind.Town)
+        {
+            Vector3 centre = targetTown?.CentreWorld ?? host.CurrentOverlayContext().FocusWorldPos;
+            float reach = targetTown?.ReachMetres ?? 64f;
+            observerCamera.EnterOverheadTown(centre, reach);
+            host.ClearPlayerInput();
+        }
+        else
+        {
+            observerCamera.Reset(host.RestorePlayerCamera);
+            host.ClearPlayerInput();
+        }
+
+        observerCamera.Schematic = plan.Schematic;
+        host.SetSchematicClutterHidden(plan.Schematic);
+
+        startupMenu.NoteLaunched(plan, destinationSummary);
+        debugOverlays.Publish(host.CurrentOverlayContext());
+        host.OnLaunched(plan.Preset.Label);
+        return startupMenu.LastLaunchSummary;
+    }
+}
 
 /// <summary>
 /// Product-owned startup phase (<see cref="StartupPhase.Title"/> vs <see cref="StartupPhase.Playing"/>) and
