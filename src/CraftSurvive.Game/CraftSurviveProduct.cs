@@ -392,7 +392,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             place => worldBuilt ? PlanToPlaceReadout(place) : "no world")));
         RequireRegistration(registrar.Register(new WorldMapDebugModule(() => worlds, () => Owner(terrain), () => mapView, style => requestedMapStyle = MapSurfaceStyle.Named(style),
             view => worldBuilt ? MapViewReadout(view) : "no world")));
-        RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, EveryTown)));
+        RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, EveryTown,
+            (site, service) => ResolveServiceKeeper(site, service)?.FullName ?? townContent.Services[service].Role)));
         RequireRegistration(registrar.Register(new MenuDebugModule(PauseReadout)));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
@@ -839,7 +840,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         townPresence?.AfterAppearanceSnapshot();
         peoplePresence?.AfterAppearanceSnapshot(drawn: watched && (town.Open || !mapOpen || mapView is null));
         peoplePortrait?.AfterAppearanceSnapshot(peoplePresence);
-        town.AfterAppearanceSnapshot();
         creatureStyle.AfterAppearanceSnapshot();
         if (mapOpen) mapView?.AfterAppearanceSnapshot();
         EngineClock.Add(System.Diagnostics.Stopwatch.GetTimestamp() - publishing);

@@ -28,15 +28,9 @@ internal sealed class TownPresence : IDisposable
     private const float LampIntensity = 7, LampRange = 7, LampDecay = 2;
     private const float SignAmplitude = .055f, SignRadiansPerSecond = 1.35f;
     private const string SmokeSprite = "textures/fire-smoke.png";
-    // A town's pieces take ids from its base up (gardens, #11423, bring a port to some hundreds), its signs from SignOffset, its
-    // mill's wheel (#11487) from WheelOffset and its keepers' figures from FigureOffset, within the town's 0x1000 ids.
-    private const ulong SignOffset = 0x800, WheelOffset = 0xE00, FigureOffset = 0xF00;
-    // Keepers at their doors (#10027) are parts rigs posed by the Engine: pixel art, upright and turned to the eye. They
-    // are lit by the scene on a flat normal: a synthetic dome spans each piece's own frame, so every part would shade apart.
-    /// <summary>A figure's pieces are solid where their alpha passes one half; a block of its screen-pixel grid draws where
-    /// the figure covers one half of it, a hard pixel-art edge.</summary>
-    private const float FigureAlphaCutoff = .5f, FigureNormalStrength = 0, FigureBlockCoverage = .5f;
-    private const int FigureRenderOrder = 0;
+    // A town's pieces take ids from its base up (gardens, #11423, bring a port to some hundreds), its signs from SignOffset, and its
+    // mill's wheel (#11487) from WheelOffset, within the town's 0x1000 ids.
+    private const ulong SignOffset = 0x800, WheelOffset = 0xE00;
     // A building's doorway is a recess into its shell, which is not walked until it has an inside (#11406): a box closes it
     // behind the porch, this wide and high, from this far in front of the shell's back to this far behind the entrance.
     private const float DoorPlugWidth = 1.6f, DoorPlugHeight = 2.5f, DoorPlugBack = .3f, DoorPlugFront = .5f;
@@ -45,7 +39,6 @@ internal sealed class TownPresence : IDisposable
     private const float SmokeRate = 2, SmokeLifeMin = 3.5f, SmokeLifeMax = 5.5f, SmokeSoftness = .5f;
     private const uint SmokeParticles = 24;
     private static readonly Vector3 LampColour = new(1, .63f, .27f);
-    private static readonly Color White = new(1, 1, 1, 1);
     private static readonly Vector3 SmokeVelocityMin = new(.10f, .5f, -.09f), SmokeVelocityMax = new(.26f, .8f, .08f);
     private static readonly Vector3 SmokeAcceleration = new(.04f, .035f, 0);
     private static readonly PresentationParticleScalarKey[] SmokeSize = [new(0, .32f), new(.5f, .85f), new(1, 1.7f)];
@@ -56,8 +49,6 @@ internal sealed class TownPresence : IDisposable
 
     private sealed record Sign(ulong Id, Appearance Look, (double X, double Y, double Z) Pivot, Vector3 Axis, Quaternion Turn);
 
-    private sealed record Figure(ulong Id, Appearance Look, string Clip, (double X, double Y, double Z) At);
-
     /// <summary>A mill's wheel (#11487): turning about its axle at its spin, or standing still where it finds no water.</summary>
     private sealed record Wheel(ulong Id, Appearance Look, (double X, double Y, double Z) Axle, Vector3 Axis, Quaternion Turn, float Spin);
 
@@ -67,7 +58,6 @@ internal sealed class TownPresence : IDisposable
         internal List<Placement> Pieces { get; } = [];
         internal List<Sign> Signs { get; } = [];
         internal List<Wheel> Wheels { get; } = [];
-        internal List<Figure> Figures { get; } = [];
         internal List<(double X, double Y, double Z)> Lamps { get; } = [];
         internal List<(double X, double Y, double Z)> Chimneys { get; } = [];
         internal List<PlacedService> Services { get; } = [];
@@ -83,9 +73,6 @@ internal sealed class TownPresence : IDisposable
     private readonly Func<double, double, double> groundAt;
     private readonly Dictionary<string, RenderResource> sources = [];
     private readonly Dictionary<(string Mesh, string Palette), Appearance> looks = [];
-    private readonly Dictionary<string, PartsRig> rigs = [];
-    private readonly Dictionary<TownFigure, Appearance> figureLooks = [];
-    private Figure[] drawnFigures = [], playingFigures = [];
     private RenderResource? smokeSprite;
     private Placed? placed;
     private double swingSeconds;
@@ -98,9 +85,6 @@ internal sealed class TownPresence : IDisposable
         this.groundAt = groundAt;
         frame.Rebased += _ => Relight();
     }
-
-    /// <summary>Suppresses legacy 2D PartsRig door figures when runtime rusty-parahuman PeoplePresence is active (#11642).</summary>
-    internal bool SuppressLegacyFigures { get; set; }
 
     /// <summary>The town standing in the world, if any.</summary>
     internal TownSite? Site => placed?.Site;
@@ -121,7 +105,7 @@ internal sealed class TownPresence : IDisposable
     internal IReadOnlyList<((double X, double Y, double Z) Min, (double X, double Y, double Z) Max)> Blockers =>
         placed?.Blockers ?? [];
 
-    internal string Readout => $"placed={placed?.Site.Key ?? "none"};pieces={Pieces};figures={placed?.Figures.Count ?? 0};lights={Lights};emitters={Emitters}";
+    internal string Readout => $"placed={placed?.Site.Key ?? "none"};pieces={Pieces};lights={Lights};emitters={Emitters}";
 
     internal int Lights => placed?.Lights.Count ?? 0;
     internal int Emitters => placed?.Smoke.Count ?? 0;
@@ -155,7 +139,7 @@ internal sealed class TownPresence : IDisposable
         {
             if (placed is null) return [];
             float swing = MathF.Sin((float)swingSeconds * SignRadiansPerSecond) * SignAmplitude;
-            List<AppearanceFact> facts = new(placed.Pieces.Count + placed.Signs.Count + placed.Wheels.Count + placed.Figures.Count);
+            List<AppearanceFact> facts = new(placed.Pieces.Count + placed.Signs.Count + placed.Wheels.Count);
             foreach (Placement piece in placed.Pieces)
                 facts.Add(new(piece.Id, false, 0, new(Local(piece.At), piece.Turn, new Vector3(piece.Scale)), piece.Look, true, RenderLayer.Scene));
             foreach (Sign sign in placed.Signs)
@@ -164,9 +148,6 @@ internal sealed class TownPresence : IDisposable
             foreach (Wheel wheel in placed.Wheels)
                 facts.Add(new(wheel.Id, false, 0, new(Local(wheel.Axle), Quaternion.CreateFromAxisAngle(wheel.Axis, (float)(swingSeconds * wheel.Spin % (2 * Math.PI))) * wheel.Turn,
                     Vector3.One), wheel.Look, true, RenderLayer.Scene));
-            foreach (Figure figure in placed.Figures)
-                facts.Add(new(figure.Id, false, 0, new(Local(figure.At), Quaternion.Identity, Vector3.One), figure.Look, true, RenderLayer.Scene));
-            drawnFigures = [.. placed.Figures];
             return [.. facts];
         }
     }
@@ -236,9 +217,6 @@ internal sealed class TownPresence : IDisposable
                     stood.At(entrance), box.Min, box.Max, piece.Keeper is Vector3 standing ? stood.At(standing) : null));
                 if (piece.Keeper is Vector3 body)
                     town.Solids.Add(new(TownCollision.Box, stood.At(body + new Vector3(0, KeeperBody.Y / 2, 0)), turn, KeeperBody));
-                if (!SuppressLegacyFigures && piece.Keeper is Vector3 spot && site.Keepers[service].Figure is TownFigure figure)
-                    town.Figures.Add(new(ProductIds.TownAppearanceBase + FigureOffset + (ulong)town.Figures.Count, FigureLook(figure),
-                        figure.Clip, stood.At(spot)));
             }
         }
     }
@@ -277,30 +255,6 @@ internal sealed class TownPresence : IDisposable
             .Select(entry => MeshMaterialFactors.Tint((uint)entry.slot, tints[entry.material]))];
         if (factors.Length > 0) engine.Animation.UpdateAnimatedMeshMaterialFactors(new(look, factors));
         looks[(mesh, palette)] = look;
-        return look;
-    }
-
-    /// <summary>
-    /// A keeper's door figure: their rig, loaded once, drawn upright, smooth and lit by the scene, then cut by the Engine
-    /// into blocks of whole screen pixels on one grid anchored at the rig's origin (rusty-engine #10716), so every part
-    /// shares one pixel grid whatever its bone does, at any distance; its clip posed at the figure's pose rate.
-    /// </summary>
-    private Appearance FigureLook(TownFigure figure)
-    {
-        if (figureLooks.TryGetValue(figure, out Appearance? look)) return look;
-        if (!rigs.TryGetValue(figure.Rig, out PartsRig? rig))
-        {
-            rig = engine.PartsRigs.Load(new PartsRigLoadRequest(figure.Rig, TextureFilter.Linear)).Rig;
-            rigs[figure.Rig] = rig;
-        }
-
-        SpriteMaterialDescriptor lit = new(SpriteLightingMode.Synthetic, default, default, FigureNormalStrength, 0,
-            SpriteAlphaMode.Mask, FigureAlphaCutoff, SpriteShadowPolicy.None);
-        look = engine.PartsRigs.CreateAppearance(new PartsRigAppearanceRequest(new PartsRigView[] { new(rig, 0, false) },
-            figure.MetresPerUnit, SpriteSizeMode.World, BillboardMode.Cylindrical, FigureRenderOrder, SpriteDepthPolicy.Default,
-            White, lit, TexelSnap: 0, FigureDome: false, PixelGrid: figure.PixelGrid, PixelCoverage: FigureBlockCoverage,
-            Palette: figure.Palette, PoseRate: figure.PoseRate));
-        figureLooks[figure] = look;
         return look;
     }
 
@@ -362,28 +316,15 @@ internal sealed class TownPresence : IDisposable
         Revision++;
     }
 
-    /// <summary>Starts the clips of the figures a snapshot first published.</summary>
-    internal void AfterAppearanceSnapshot()
-    {
-        // A figure starts its clip once it is published; one withdrawn (the map, a released town) or shown anew under its
-        // id (another town's keeper) starts again.
-        foreach (Figure figure in drawnFigures.Except(playingFigures))
-            engine.PartsRigs.Play(new PartsRigPlayRequest(figure.Id, figure.Clip));
-        playingFigures = drawnFigures;
-        drawnFigures = [];
-    }
+    /// <summary>Post-snapshot hook kept for snapshot lifecycle symmetry; town keeper presentation lives in <c>Modules/People/</c> (#11642).</summary>
+    internal void AfterAppearanceSnapshot() { }
 
     /// <summary>Releases everything; the caller has already published a snapshot without the town.</summary>
     public void Dispose()
     {
         Release();
-        AfterAppearanceSnapshot();
         foreach (Appearance look in looks.Values) look.Dispose();
         looks.Clear();
-        foreach (Appearance look in figureLooks.Values) look.Dispose();
-        figureLooks.Clear();
-        foreach (PartsRig rig in rigs.Values) rig.Dispose();
-        rigs.Clear();
         foreach (RenderResource source in sources.Values) source.Dispose();
         sources.Clear();
         smokeSprite?.Dispose();

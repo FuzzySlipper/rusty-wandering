@@ -28,10 +28,12 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     // A keeper's bust talks for about the time the line takes to say, then rests (#10027).
     private const double SpokenCharactersPerSecond = 15, ShortestTalkSeconds = 1.2, LongestTalkSeconds = 6;
 
+    /// <summary>The UI anchor name the live 3D parahuman portrait renders into when a conversation is open (#11642).</summary>
+    internal const string PortraitAnchor = "town-portrait";
+
     private readonly IEngineContext engine;
     private readonly TownContent content;
     private readonly Action<TownUiFacts> publish;
-    private readonly TownPortraitView portrait;
     private TownPresence? presence;
     private TownServices? services;
     private TownAudio? audio;
@@ -52,7 +54,6 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         this.engine = engine;
         this.content = content;
         this.publish = publish;
-        portrait = new(engine);
         Interactions = new(this);
     }
 
@@ -68,23 +69,17 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     internal float OutdoorGain => 1 - (audio?.Presence ?? 0);
     internal int AudioVoices => audio?.Voices ?? 0;
 
-    /// <summary>The speaking keeper's bust, drawn in the dialogue's portrait frame; none outside a conversation.</summary>
-    internal AppearanceFact[] PortraitFacts => portrait.Facts;
-
-    /// <summary>Starts or withdraws the bust's clip once a snapshot has published it, or not.</summary>
-    internal void AfterAppearanceSnapshot() => portrait.AfterAppearanceSnapshot();
-
     /// <summary>The product's live reasons a service choice cannot be taken (a full pack), for the menu.</summary>
     internal Func<ServiceChoice, string?> Blocked { get; set; } = _ => null;
 
     /// <summary>The conditions a conversation opens under: the weather, the hour and the kind of place.</summary>
     internal Func<TownSite, TownConditions> ConditionsNow { get; set; } = town => new(false, false, town.Port);
 
-    /// <summary>Optional keeper name bridge onto <c>Modules/People/</c> residents, superseding legacy placeholder names (#11642).</summary>
+    /// <summary>Resolves the speaking keeper's name from <c>Modules/People/</c> residents (#11642); falls back to the service role if unset.</summary>
     internal Func<TownSite, string, string?>? KeeperName { get; set; }
 
-    /// <summary>When true, an external 3D parahuman portrait view renders into <c>town-portrait</c> instead of legacy 2D PartsRig busts (#11642).</summary>
-    internal bool ExternalPortrait { get; set; }
+    /// <summary>Whether a live 3D portrait view is attached to <see cref="PortraitAnchor"/> during conversations (#11642).</summary>
+    internal bool HasPortrait { get; set; }
 
     /// <summary>The keeper the traveller faces now, by service, or none.</summary>
     internal string Focused => presence?.Services.FirstOrDefault(s => s.Id == hover)?.Service ?? "";
@@ -229,8 +224,8 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         return new(true, $"Talking to {Talker(place)}");
     }
 
-    /// <summary>"Mara at The Gull's Rest": the keeper by name where they keep.</summary>
-    private string Talker(PlacedService place) => $"{KeeperName?.Invoke(site!, place.Service) ?? site!.Keepers[place.Service].Name} at {place.Name}";
+    /// <summary>"Margot Thibodeau at The Tidewater": the keeper by name (or role fallback) where they keep.</summary>
+    private string Talker(PlacedService place) => $"{KeeperName?.Invoke(site!, place.Service) ?? content.Services[place.Service].Role} at {place.Name}";
 
     /// <summary>Where a service is talked to, in the session's frame: its keeper at head height, or its door.</summary>
     private Vector3 TalkPoint(PlacedService place) => place.Keeper is (double x, double y, double z)
@@ -247,10 +242,10 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         Math.Clamp(line.Length / SpokenCharactersPerSecond, ShortestTalkSeconds, LongestTalkSeconds);
 
     /// <summary>
-    /// The conversation with the keeper's bust: it talks while a new line is being said, else rests. The UI is told the
-    /// anchor to give the frame's window, or none when the keeper has no portrait.
+    /// Updates talking duration for the live 3D portrait whenever the spoken line changes, and publishes
+    /// <see cref="PortraitAnchor"/> when a portrait view is active (#11642).
     /// </summary>
-    private TownServiceUiFacts Converse(TownServiceUiFacts said, TownPortrait? keeper)
+    private TownServiceUiFacts Converse(TownServiceUiFacts said)
     {
         if (said.Text != spoken)
         {
@@ -258,26 +253,18 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
             talking = TalkSeconds(said.Text);
         }
 
-        if (ExternalPortrait)
-        {
-            portrait.Show(null, false);
-            return said with { Portrait = TownPortraitView.Anchor };
-        }
-
-        portrait.Show(keeper, talking > 0);
-        return said with { Portrait = keeper is null ? "" : TownPortraitView.Anchor };
+        return said with { Portrait = HasPortrait ? PortraitAnchor : "" };
     }
 
     private void Publish()
     {
         TownServiceUiFacts? service = null;
         if (Selected is PlacedService selected && services is not null && site is not null)
-            service = Converse(services.Describe(selected.Service, conditions, Blocked), site.Keepers[selected.Service].Portrait);
+            service = Converse(services.Describe(selected.Service, conditions, Blocked));
         if (service is null)
         {
             spoken = "";
             talking = 0;
-            portrait.Show(null, false);
         }
 
         PlacedService? faced = Open ? null : presence?.Services.FirstOrDefault(s => s.Id == hover);
@@ -295,7 +282,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
         $"open={Open};visit={visit};town={site?.Key ?? "none"};recipe={site?.Recipe ?? "none"};means={site?.Means ?? "none"};selected={Selected?.Service ?? "none"};" +
-        $"focused={(Focused.Length > 0 ? Focused : "none")};portrait={(lastFacts?.Service is null ? "none" : talking > 0 ? "talk" : "rest")};bust={portrait.Readout};" +
+        $"focused={(Focused.Length > 0 ? Focused : "none")};portrait={(lastFacts?.Service is null ? "none" : talking > 0 ? "talk" : "rest")};" +
         $"wet={conditions.Wet};night={conditions.Night};prompt={(lastFacts?.Prompt is { Length: > 0 } prompt ? prompt : "none")};" +
         $"{audio?.Readout ?? "voices=0;presence=0"}");
 
@@ -306,6 +293,5 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         session = null;
         audio?.Dispose();
         audio = null;
-        portrait.Dispose();
     }
 }

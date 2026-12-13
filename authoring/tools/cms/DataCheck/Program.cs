@@ -2,7 +2,7 @@
 //
 //   dotnet DataCheck.dll <content/game> <file> <candidate.json>
 //
-// <file> is the file's path under content/game: towns/people.json or towns/services.json (the town content, read whole with
+// <file> is the file's path under content/game: towns/services.json (the town content, read whole with
 // every block held to the services it names), settlements/names.json, or culture/catalog.json. Prints {"problems": [...]}
 // and exits 0, whether or not there are problems; 2 when it cannot run.
 //
@@ -28,7 +28,7 @@ using Rusty.Engine;
 
 // Meshes and sounds are never read by the readers: leaving them out keeps the check to a moment.
 string[] unread = [".glb", ".ogg", ".wav", ".mp3"];
-string[] townFiles = ["towns/people.json", "towns/services.json"];
+string[] townFiles = ["towns/services.json"];
 const string NamesFile = "settlements/names.json";
 const string CultureFile = "culture/catalog.json";
 const string WildlifeFile = "wildlife/kinds.json";

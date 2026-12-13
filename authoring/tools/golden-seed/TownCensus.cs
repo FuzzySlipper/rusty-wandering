@@ -195,7 +195,7 @@ internal static class TownCensus
                 },
                 ["plan"] = new JsonObject { ["source"] = plan.Source, ["describe"] = plan.Describe },
                 ["services"] = new JsonObject(site.ServiceNames.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value))),
-                ["keepers"] = new JsonObject(site.Keepers.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value.Name))),
+                ["keepers"] = new JsonObject(site.ServiceNames.Keys.Select(service => KeyValuePair.Create(service, (JsonNode?)content.Services[service].Role))),
                 ["cells"] = new JsonArray([.. plan.All().Select(entry => (JsonNode)Cell(grid, entry.Column, entry.Row, entry.Cell, swaps.GetValueOrDefault((entry.Column, entry.Row))))]),
                 ["pieces"] = new JsonArray([.. pieces.Select(piece => (JsonNode)Stood(piece))]),
                 ["edges"] = new JsonArray([.. edges.Select(piece => (JsonNode)Stood(piece))]),

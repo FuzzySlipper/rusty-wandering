@@ -195,6 +195,57 @@
         }
       ]
     },
+    "office": {
+      "housing": {
+        "kind": "family",
+        "minHousehold": 2,
+        "maxHousehold": 4,
+        "boardingChance": 0.35
+      },
+      "workposts": [
+        {
+          "postId": "clerk",
+          "roles": ["trader", "keeper"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": true
+        }
+      ]
+    },
+    "workshop": {
+      "housing": {
+        "kind": "live-in",
+        "minHousehold": 1,
+        "maxHousehold": 2,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "bench",
+          "roles": ["carpenter", "labourer"],
+          "min": 1,
+          "max": 2,
+          "prefersLiveIn": true
+        }
+      ]
+    },
+    "chapel": {
+      "housing": {
+        "kind": "live-in",
+        "minHousehold": 0,
+        "maxHousehold": 1,
+        "boardingChance": 0.0
+      },
+      "workposts": [
+        {
+          "postId": "caretaker",
+          "roles": ["keeper", "townsfolk"],
+          "min": 1,
+          "max": 1,
+          "prefersLiveIn": true
+        }
+      ]
+    },
     "block.quay": {
       "housing": {
         "kind": "none",

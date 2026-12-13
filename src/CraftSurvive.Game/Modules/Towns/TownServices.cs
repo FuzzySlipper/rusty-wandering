@@ -94,7 +94,7 @@ internal sealed class TownServices(TownContent content, TownSite site, Func<stri
     internal static string Pick(IReadOnlyList<TownLine> lines, TownConditions conditions) =>
         (lines.FirstOrDefault(line => conditions.Hold(line.When)) ?? lines[^1]).Text;
 
-    private string NameOf(string service) => keeperName?.Invoke(service) ?? site.Keepers[service].Name;
+    private string NameOf(string service) => keeperName?.Invoke(service) ?? content.Services[service].Role;
 
     private string Fill(string text, string service, ServiceChoice? choice) => text
         .Replace("{town}", site.Name, StringComparison.Ordinal)

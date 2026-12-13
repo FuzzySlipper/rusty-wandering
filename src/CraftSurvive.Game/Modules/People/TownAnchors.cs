@@ -132,15 +132,28 @@ internal sealed class TownAnchorSet
         };
     }
 
+    internal TownAnchor? FindWorkSlot(string slotName)
+    {
+        if (string.IsNullOrWhiteSpace(slotName)) return null;
+        foreach (BuildingWorkBase workBase in workAnchors.Values)
+            if (string.Equals(workBase.Primary.Slot, slotName, StringComparison.Ordinal))
+                return workBase.Primary;
+        return null;
+    }
+
     internal static int WorkPostSlotIndex(string? postId, string containerKey)
     {
-        if (string.IsNullOrWhiteSpace(postId) || string.Equals(postId, "keeper", StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(postId)
+            || string.Equals(postId, "keeper", StringComparison.Ordinal)
+            || string.Equals(postId, "chief", StringComparison.Ordinal))
             return 0;
 
         bool hasPrimaryKeeperPost = string.Equals(containerKey, "service.inn", StringComparison.Ordinal)
             || string.Equals(containerKey, "shop.trading-house", StringComparison.Ordinal)
             || containerKey.StartsWith("shop.", StringComparison.Ordinal)
-            || containerKey.StartsWith("stall.", StringComparison.Ordinal);
+            || containerKey.StartsWith("stall.", StringComparison.Ordinal)
+            || containerKey.StartsWith("office.", StringComparison.Ordinal)
+            || string.Equals(containerKey, "office", StringComparison.Ordinal);
 
         if (string.Equals(postId, "assistant", StringComparison.Ordinal))
             return 1;
@@ -214,8 +227,8 @@ internal static class TownAnchors
                     : Vector3.UnitZ * DoorStepOutMetres;
                 (double X, double Y, double Z) doorWorld = TransformPoint(origin, turn, doorLocal);
 
-                // Every non-lot building with an entrance yields a doorway anchor; inn doors also register as InnDoor.
-                if (building.Type is "house" or "service" or "shop")
+                // Every non-lot building with an entrance yields a doorway anchor; inn doors register as InnDoor and chapels as Shrine.
+                if (building.Type is "house" or "service" or "shop" or "office" or "workshop" or "chapel")
                 {
                     TownAnchor door = new($"door:{buildingKey}", TownAnchorKind.HomeDoor, doorWorld, worldYaw,
                         column, row, building.Slot, building.Service, Covered: false);
@@ -229,13 +242,21 @@ internal static class TownAnchors
                         column, row, building.Slot, building.Service, Covered: true));
                 }
 
+                if (string.Equals(building.Type, "chapel", StringComparison.Ordinal))
+                {
+                    all.Add(new TownAnchor($"shrine:{buildingKey}", TownAnchorKind.Shrine, doorWorld, worldYaw,
+                        column, row, building.Slot, building.Service, Covered: true));
+                }
+
                 // Counter and workplace posts use kit.Keeper (grounded at Y = 0) when present, else grounded doorway.
-                if (building.Service is not null || building.Type is "mill" or "barn" or "shop" or "stall")
+                if (building.Service is not null || building.Type is "mill" or "barn" or "shop" or "stall" or "office" or "workshop" or "chapel")
                 {
                     Vector3 workLocal = kit.Keeper is Vector3 keeper ? keeper with { Y = 0f } : doorLocal;
                     (double X, double Y, double Z) workWorld = TransformPoint(origin, turn, workLocal);
                     TownAnchorKind workKind = kit.Counter ? TownAnchorKind.Counter : TownAnchorKind.WorkPost;
-                    bool covered = kit.Counter || string.Equals(building.Service, "inn", StringComparison.Ordinal) || building.Type is "shop" or "mill";
+                    bool covered = kit.Counter
+                        || string.Equals(building.Service, "inn", StringComparison.Ordinal)
+                        || building.Type is "shop" or "mill" or "office" or "workshop" or "chapel";
                     TownAnchor workAnchor = new($"work:{buildingKey}", workKind, workWorld, worldYaw,
                         column, row, building.Slot, building.Service, Covered: covered);
                     all.Add(workAnchor);

@@ -14,12 +14,14 @@ public sealed class WorldExportDebugModule : IDebugCommandModule
 {
     private readonly Func<WorldCatalog> catalog;
     private readonly Func<IReadOnlyList<TownSite>> towns;
+    private readonly Func<TownSite, string, string>? keeperName;
     private WorldExport? export;
 
-    internal WorldExportDebugModule(Func<WorldCatalog> catalog, Func<IReadOnlyList<TownSite>> towns)
+    internal WorldExportDebugModule(Func<WorldCatalog> catalog, Func<IReadOnlyList<TownSite>> towns, Func<TownSite, string, string>? keeperName = null)
     {
         this.catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         this.towns = towns ?? throw new ArgumentNullException(nameof(towns));
+        this.keeperName = keeperName;
     }
 
     [DebugCommand("craft.export.header", Description = "Export (#11125): the active world's identity (seed, size, generator version, fingerprint, design) and the names the other export pages use.")]
@@ -41,14 +43,17 @@ public sealed class WorldExportDebugModule : IDebugCommandModule
     public string Window(long x, long z, long half, long step) => Read(e => e.Window(x, z, half, step));
 
     /// <summary>A town as the export writes it; the authoring tools' exporter seats towns the same way.</summary>
-    internal static ExportedTown Exported(TownSite town)
+    internal static ExportedTown Exported(TownSite town, Func<TownSite, string, string>? keeperName = null)
     {
         (double arrivalX, double arrivalZ) = town.Arrival;
         Settlement settlement = town.Settlement;
+        Dictionary<string, string> keepers = town.ServiceNames.Keys.ToDictionary(
+            service => service,
+            service => keeperName?.Invoke(town, service) ?? service,
+            StringComparer.Ordinal);
         return new(town.Key, town.Name, settlement.Kind, settlement.Reason, town.Frame.X, town.Frame.Z, town.Frame.Y,
             town.Frame.FacingX, town.Frame.FacingZ, arrivalX, arrivalZ, town.Recipe, town.Plan.Source, town.Plan.Describe, town.Palette,
-            settlement.Reach, settlement.Score, settlement.Shelter, settlement.Flat, town.ServiceNames,
-            town.Keepers.ToDictionary(pair => pair.Key, pair => pair.Value.Name));
+            settlement.Reach, settlement.Score, settlement.Shelter, settlement.Flat, town.ServiceNames, keepers);
     }
 
     private string Read(Func<WorldExport, string> page)
@@ -57,7 +62,7 @@ public sealed class WorldExportDebugModule : IDebugCommandModule
         if (!worlds.HasWorld) return "refused: no world yet";
         if (export is null || !ReferenceEquals(export.Map, worlds.Current.Map))
         {
-            export = new WorldExport(worlds.Current.Map, () => [.. towns().Select(Exported)], EngineTerrainDraws.Shared);
+            export = new WorldExport(worlds.Current.Map, () => [.. towns().Select(town => Exported(town, keeperName))], EngineTerrainDraws.Shared);
         }
 
         try

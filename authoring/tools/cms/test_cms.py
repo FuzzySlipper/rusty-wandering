@@ -482,11 +482,11 @@ class DataCheckTests(unittest.TestCase):
         self.assertIn(names["kinds"]["Town"]["names"][0], result["errors"][0]["message"])
 
     def test_the_game_readers_refuse_what_the_game_would(self):
-        people = json.loads(self.file("content/game/towns/people.json"))
-        people["people"]["inn"]["keepers"][0]["portrait"]["texel"] = 0
-        result = self.check.validate({"path": "content/game/towns/people.json", "content": json.dumps(people)})
+        roles = json.loads(self.file("content/game/people/roles.json"))
+        roles["roles"]["keeper"]["schedule"] = "no-such-schedule"
+        result = self.check.validate({"path": "content/game/people/roles.json", "content": json.dumps(roles)})
         self.assertFalse(result["ok"])
-        self.assertIn("portrait", result["errors"][0]["message"])
+        self.assertIn("schedule", result["errors"][0]["message"])
         with self.assertRaises(BadRequestError):
             self.check.validate({"path": "content/game/towns/kit.json", "content": "{}"})
 

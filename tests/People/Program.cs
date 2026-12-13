@@ -1503,34 +1503,77 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
 
     Settlement[] worldSettlements =
     [
-        Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false),
-        Seated("Stonebridge", SettlementKind.Town, -122_780, 110_810, farmed: true),
-        Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true),
-        Seated("Cairn Post", SettlementKind.TradingPost, 45_000, -15_000, farmed: false, inland: true),
+        Seated("Port Lee", SettlementKind.Port, -1000, -1000, capital: true, farmed: false),
+        Seated("Stonebridge", SettlementKind.Town, 0, -1000, farmed: true),
+        Seated("Cedar Run", SettlementKind.Village, 1000, 0, farmed: true),
+        Seated("Cairn Post", SettlementKind.TradingPost, 2000, 2000, farmed: false, inland: true),
     ];
 
-    IReadOnlyList<ResolvedNotable> resolved = WorldNotables.ResolveAll(TestWorldSeed, worldSettlements, people);
+    // Build a real TrailNetwork connecting Port Lee <-> Stonebridge <-> Cedar Run (leaving Cairn Post off-network) (#11642).
+    MapGrid trailGrid = new(Segments: 20, Spacing: 250.0, Radius: 2500.0);
+    TrailNetwork trails = new(trailGrid, TestWorldSeed);
+    int nPort = (6 * 21) + 6;      // (-1000, -1000)
+    int nMid1 = (6 * 21) + 8;      // (-500, -1000)
+    int nStone = (6 * 21) + 10;    // (0, -1000)
+    int nMid2 = (8 * 21) + 12;     // (500, -500)
+    int nCedar = (10 * 21) + 14;   // (1000, 0)
+    trails.Anchor(worldSettlements[0].Key, nPort);
+    trails.Anchor(worldSettlements[1].Key, nStone);
+    trails.Anchor(worldSettlements[2].Key, nCedar);
+    trails.Add(new TrailRoute(worldSettlements[0].Key, worldSettlements[1].Key, [nPort, nMid1, nStone], 1000.0, 0, 0, 0, 0, 0));
+    trails.Add(new TrailRoute(worldSettlements[1].Key, worldSettlements[2].Key, [nStone, nMid2, nCedar], 1414.2, 0, 0, 0, 0, 0));
+
+    IReadOnlyList<ResolvedNotable> resolved = WorldNotables.ResolveAll(TestWorldSeed, worldSettlements, people, trails);
     Check.Equal(people.Notables.Count, resolved.Count, "every notable spec resolves deterministically");
 
     ResolvedNotable chiefReckoner = resolved.First(n => n.Spec.Id == "port-lee-chief-reckoner");
     Check.Equal("town:Port Lee", chiefReckoner.Notable.HomeSettlementKey, "Chief Reckoner anchors to Capital Port Lee");
     Check.Equal("townsman-scholar", chiefReckoner.Notable.Look.ProfileId, "Chief Reckoner picks scholar look profile");
     Check.That(chiefReckoner.Notable.Look.GarmentSlots.ContainsKey("satchel"), "scholar/explorer profiles carry surveyor satchel");
+    Check.Equal("reckoning-house", chiefReckoner.Spec.WorkSlot, "Chief Reckoner spec targets the reckoning-house office slot");
 
-    // Verify itinerant explorer circulates across multiple settlements and trail transit legs across days.
+    // Verify itinerant explorer resolves legs exclusively over TrailNetwork, advances along trail waypoints,
+    // and materializes as a live walking traveller when the player is near that overland road.
     ResolvedNotable explorer = resolved.First(n => n.Spec.Itinerant);
-    Check.That(explorer.CircuitSettlementKeys.Length >= 3, "itinerant explorer must circulate across at least 3 settlements");
+    Check.That(explorer.CircuitSettlementKeys.Length == 3,
+        $"trail-connected circuit must span the 3 trailed settlements (got {explorer.CircuitSettlementKeys.Length})");
+    Check.That(!explorer.CircuitSettlementKeys.Contains(worldSettlements[3].Key),
+        "TrailNetwork circuit must not include settlements unconnected by overland trails");
+    Check.That(explorer.CircuitLegs.Length == explorer.CircuitSettlementKeys.Length
+        && explorer.CircuitLegs.All(leg => leg.ResolvedOnTrailNetwork && leg.Waypoints.Length >= 3 && leg.LengthMetres > 500),
+        "every itinerary leg must carry multi-point waypoints resolved on TrailNetwork");
+
     HashSet<string> visitedTowns = new(StringComparer.Ordinal);
-    int trailDays = 0;
+    long? sampleTrailDay = null;
     for (long day = 0; day < 20; day++)
     {
         NotableWhereabouts where = WorldNotables.Locate(explorer, TestWorldSeed, day, null);
         if (where.Kind == NotableLocationKind.AtSettlement && where.SettlementKey is not null) visitedTowns.Add(where.SettlementKey);
-        if (where.Kind == NotableLocationKind.OnTrail) trailDays++;
+        if (where.Kind == NotableLocationKind.OnTrail && where.ActiveLeg is not null && where.TrailAt is not null)
+            sampleTrailDay ??= day;
     }
 
-    Check.That(visitedTowns.Count >= 2 && trailDays > 0,
-        $"explorer circuit must alternate between multiple settlements ({visitedTowns.Count}) and trail legs ({trailDays} days)");
+    Check.That(visitedTowns.Count >= 2 && sampleTrailDay is not null,
+        $"explorer circuit must alternate between multiple trail-connected settlements ({visitedTowns.Count}) and resolved trail legs");
+
+    WorldTime morning = new(sampleTrailDay!.Value, 0.15);
+    WorldTime evening = new(sampleTrailDay.Value, 0.85);
+    NotableWhereabouts startPos = WorldNotables.Locate(explorer, TestWorldSeed, morning, null);
+    NotableWhereabouts endPos = WorldNotables.Locate(explorer, TestWorldSeed, evening, null);
+    Check.That(startPos.TrailAt is { } p0 && endPos.TrailAt is { } p1 && p1.Progress > p0.Progress
+        && double.Hypot(p1.X - p0.X, p1.Z - p0.Z) > 200.0,
+        "OnTrail whereabouts must interpolate continuous world coordinates along the resolved TrailLeg");
+
+    // Player standing near the interpolated trail coordinate sees the traveller walking; far away or suppressed hides them.
+    Vector3 nearRoad = new((float)startPos.TrailAt!.Value.X + 10f, (float)PadHeight, (float)startPos.TrailAt.Value.Z);
+    IReadOnlyList<ActiveTownPersonSnapshot> nearTravellers = WorldNotables.TrailTravellersNear(
+        resolved, TestWorldSeed, morning, null, nearRoad, 160f, Flat, people);
+    Check.That(nearTravellers.Any(t => t.Person.Id == explorer.Notable.Id && t.State == TownPersonState.Walking && t.Activity == "stroll"),
+        "TrailTravellersNear must project the active OnTrail explorer as a walking snapshot near the road");
+    IReadOnlyList<ActiveTownPersonSnapshot> farTravellers = WorldNotables.TrailTravellersNear(
+        resolved, TestWorldSeed, morning, null, nearRoad + new Vector3(10_000f, 0f, 0f), 160f, Flat, people);
+    Check.That(farTravellers.All(t => t.Person.Id != explorer.Notable.Id),
+        "TrailTravellersNear must omit travellers outside reach");
 
     // Ledger overrides analytical notable location cleanly.
     PeopleLedger ledger = new();
@@ -1543,13 +1586,27 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
         "PeopleLedger death suppresses notable everywhere");
 });
 
-Check.Section("Service keeper bridge and 3D PeoplePortraitView supersede legacy 2D keepers cleanly (#11642)", () =>
+Check.Section("Civic/office town blocks, workplace binding, retired legacy keepers, and 3D PeoplePortraitView (#11642)", () =>
 {
+    // Verify legacy placeholder towns/people.json is fully retired.
+    Check.That(!files.ContainsKey("towns/people.json"), "legacy content/game/towns/people.json must be retired");
+
+    // Verify new civic/office town blocks pass TownBlock.Problems cleanly.
+    bool hasReckoning = towns.Blocks.TryGetValue("reckoning-house", out TownBlock? reckoningBlock);
+    bool hasCivicHall = towns.Blocks.TryGetValue("civic-hall", out TownBlock? civicHallBlock);
+    Check.That(hasReckoning && hasCivicHall,
+        "reckoning-house and civic-hall town blocks must be loaded in TownContent");
+    Check.Equal(0, reckoningBlock!.Problems(towns.Kit, [.. towns.Services.Keys]).Count, "reckoning-house block must pass TownBlock.Problems");
+    Check.Equal(0, civicHallBlock!.Problems(towns.Kit, [.. towns.Services.Keys]).Count, "civic-hall block must pass TownBlock.Problems");
+
     Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
     TownSite portSite = TownSite.For(port, towns, Flat)!;
+    TownAnchorSet portAnchors = TownAnchors.Build(portSite, towns, 0);
+    Check.That(portAnchors.FindWorkSlot("reckoning-house") is not null && portAnchors.FindWorkSlot("harbour-office") is not null,
+        "Port Lee must expose dedicated reckoning-house and harbour-office workplace anchors");
     TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
 
-    // Service keepers bridge directly to deterministic People residents.
+    // Service keepers bridge directly to deterministic People residents without legacy TownSite.Keepers.
     PersonRecord? innKeeper = WorldNotables.ResolveServiceKeeper(portRoster, "inn");
     PersonRecord? provKeeper = WorldNotables.ResolveServiceKeeper(portRoster, "provisioner");
     Check.That(innKeeper is not null && provKeeper is not null, "Port Lee must resolve real People residents for inn and provisioner");
@@ -1560,11 +1617,24 @@ Check.Section("Service keeper bridge and 3D PeoplePortraitView supersede legacy 
     Check.Equal(innKeeper.FullName, described.Speaker, "TownServices speaker comes from Modules/People/ resident");
     Check.That(!described.Text.Contains("{host}", StringComparison.Ordinal), "bridged dialogue substitutes {host} cleanly");
 
-    // Full EngineTestHost check: visiting notables join TownPeopleSim + PeoplePresence, and PeoplePortraitView
-    // composes a real 3D CharacterLod.Medium parahuman portrait camera anchored to "town-portrait".
+    // Verify anchored Port Lee notables bind directly to reckoning-house and harbour-office work anchors (non-overlapping posts).
+    IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
+    IReadOnlyList<PersonRecord> visitors = WorldNotables.VisitorsAt(portSite, portAnchors, notables, TestWorldSeed, day: 1, people, null);
+    PersonRecord gideon = visitors.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-chief-reckoner"));
+    PersonRecord miriam = visitors.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-almanac-clerk"));
+    PersonRecord mateo = visitors.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-harbour-factor"));
+    Check.That(gideon.Work is { Slot: "reckoning-house", PostId: "chief" }, "Chief Reckoner must bind to reckoning-house/chief");
+    Check.That(miriam.Work is { Slot: "reckoning-house", PostId: "assistant" }, "Almanac Clerk must bind to reckoning-house/assistant");
+    Check.That(mateo.Work is { Slot: "harbour-office", PostId: "chief" }, "Harbour Factor must bind to harbour-office/chief");
+    TownAnchor gideonPost = portAnchors.WorkAnchorFor(gideon.Work!, gideon.Id.Value)!;
+    TownAnchor miriamPost = portAnchors.WorkAnchorFor(miriam.Work!, miriam.Id.Value)!;
+    Check.That(double.Hypot(gideonPost.WorldPos.X - miriamPost.WorldPos.X, gideonPost.WorldPos.Z - miriamPost.WorldPos.Z) >= 0.8,
+        "Chief Reckoner and Almanac Clerk must occupy distinct non-overlapping posts at the Reckoning House");
+
+    // Full EngineTestHost check: visiting notables join TownPeopleSim + PeoplePresence, TownPresence emits zero legacy
+    // figures without any suppression toggle, and PeoplePortraitView renders a 3D CharacterLod.Medium portrait.
     Vector3 origin = new((float)portSite.Frame.X, 0f, (float)portSite.Frame.Z);
     Vector3 arrival = new((float)portSite.Arrival.X, (float)PadHeight, (float)portSite.Arrival.Z);
-    IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
 
     using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
     host.Call(engine =>
@@ -1582,12 +1652,12 @@ Check.Section("Service keeper bridge and 3D PeoplePortraitView supersede legacy 
         Check.That(sim.AllPeople().Any(p => p.Person.Id == TownPopulation.NotablePersonId("port-lee-chief-reckoner")),
             "Chief Reckoner Gideon Caldwell must be present in Port Lee");
 
-        // Verify TownPresence with SuppressLegacyFigures emits 0 legacy 2D figures.
+        // Verify TownPresence has retired legacy 2D figures cleanly.
         WorldFrame frame = new();
-        using TownPresence townPresence = new(engine, towns, frame, Flat) { SuppressLegacyFigures = true };
+        using TownPresence townPresence = new(engine, towns, frame, Flat);
         townPresence.Follow([portSite], arrival.X, arrival.Z);
-        Check.That(townPresence.Readout.Contains("figures=0", StringComparison.Ordinal),
-            "SuppressLegacyFigures must suppress legacy 2D PartsRig door figures");
+        Check.That(!townPresence.Readout.Contains("figures=", StringComparison.Ordinal),
+            "TownPresence must not emit legacy 2D PartsRig door figures");
 
         // Verify 3D PeoplePortraitView builds, composes camera over mainCamera, talks, and tears down cleanly.
         CameraQueries.TryLookAtPose(new Vector3(0, 2, 5), Vector3.Zero, 0f, out CameraPose mainPose);

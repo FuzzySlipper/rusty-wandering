@@ -136,11 +136,11 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Stands this world's towns: the presence that draws the nearest, and their sanctuary.</summary>
     private void CreateTowns()
     {
-        townPresence = new TownPresence(engine, townContent, frame, TownGroundAt) { SuppressLegacyFigures = true };
+        townPresence = new TownPresence(engine, townContent, frame, TownGroundAt);
         town.Blocked = TownBlocked;
         town.ConditionsNow = TownConditionsNow;
         town.KeeperName = (site, service) => ResolveServiceKeeper(site, service)?.FullName;
-        town.ExternalPortrait = true;
+        town.HasPortrait = true;
         creatures.Sanctuary = (x, z) => townSites.Any(site =>
             ((site.Frame.X - x) * (site.Frame.X - x)) + ((site.Frame.Z - z) * (site.Frame.Z - z)) < SanctuaryMetres * SanctuaryMetres);
         // Herds neither make their home nor graze there (#10567).
@@ -170,7 +170,7 @@ public sealed partial class CraftSurviveProduct
     }
 
     /// <summary>The standing town's draw facts; none from a separate space.</summary>
-    private AppearanceFact[] TownFacts() => player.InSeparateSpace || townPresence is null ? [] : [.. townPresence.Facts, .. town.PortraitFacts];
+    private AppearanceFact[] TownFacts() => player.InSeparateSpace || townPresence is null ? [] : townPresence.Facts;
 
     /// <summary>Whether the traveller stands on a town's grid, where its sounds are heard.</summary>
     private bool InTown()
@@ -467,8 +467,9 @@ public sealed partial class CraftSurviveProduct
         {
             (double kx, double ky, double kz) = place.Keeper ?? place.Entrance;
             double distance = Math.Sqrt(Math.Pow(kx - eye.X, 2) + Math.Pow(ky - eye.Y, 2) + Math.Pow(kz - eye.Z, 2));
+            string keeperName = ResolveServiceKeeper(site, place.Service)?.FullName ?? townContent.Services[place.Service].Role;
             return string.Create(CultureInfo.InvariantCulture,
-                $"{place.Service} '{place.Name}' keeper={site.Keepers[place.Service].Name}@{kx:F1},{ky:F1},{kz:F1} door={place.Entrance.X:F1},{place.Entrance.Y:F1},{place.Entrance.Z:F1} eyeDistance={distance:F1}");
+                $"{place.Service} '{place.Name}' keeper={keeperName}@{kx:F1},{ky:F1},{kz:F1} door={place.Entrance.X:F1},{place.Entrance.Y:F1},{place.Entrance.Z:F1} eyeDistance={distance:F1}");
         }));
     }
 

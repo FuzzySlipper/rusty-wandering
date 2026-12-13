@@ -168,7 +168,9 @@ internal sealed record WorldNotableSpec(
     bool Itinerant,
     int StayDays,
     int TransitDays,
-    string Summary);
+    string Summary,
+    string? WorkSlot = null,
+    string? WorkPost = null);
 
 /// <summary>
 /// All six composable people config catalogs (<c>content/game/people/*.json</c>) validated together (#11637, #11639, #11642).
@@ -293,9 +295,15 @@ internal sealed class PeopleCatalog
             int stayDays = RequireInt(obj, "stayDays", ctx, itinerant ? 1 : 0, 30);
             int transitDays = RequireInt(obj, "transitDays", ctx, itinerant ? 1 : 0, 14);
             string summary = RequireText(obj, "summary", ctx);
+            string? workSlot = obj.TryGetProperty("workSlot", out JsonElement wsEl) && wsEl.ValueKind == JsonValueKind.String
+                ? ValidateId(wsEl.GetString()!, $"{ctx}.workSlot")
+                : null;
+            string? workPost = obj.TryGetProperty("workPost", out JsonElement wpEl) && wpEl.ValueKind == JsonValueKind.String
+                ? ValidateId(wpEl.GetString()!, $"{ctx}.workPost")
+                : null;
 
             result.Add(new WorldNotableSpec(id, given, surname, gender, age, roleId, shading, tradition,
-                homeKind, preferCapital, itinerant, stayDays, transitDays, summary));
+                homeKind, preferCapital, itinerant, stayDays, transitDays, summary, workSlot, workPost));
         }
 
         return new ReadOnlyCollection<WorldNotableSpec>(result);

@@ -687,7 +687,7 @@ string pair = EnginePair(repo);
     ExportedTown[] towns = [.. Settlements.For(map)
         .Select(settlement => TownSite.For(settlement, townContent, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace,
             (x, z) => recipe.WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)) - recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z))))
-        .OfType<TownSite>().Select(WorldExportDebugModule.Exported)];
+        .OfType<TownSite>().Select(site => WorldExportDebugModule.Exported(site, (_, service) => townContent.Services[service].Role))];
     WorldExport export = new(map, () => towns, draws);
 
     string work = output + ".partial";

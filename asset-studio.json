@@ -163,18 +163,6 @@
       ]
     },
     {
-      "id": "town-people",
-      "label": "Town keepers",
-      "description": "Who keeps each town service; a town draws one per service from its list.",
-      "icon": "🧑",
-      "group": "Town data",
-      "sidebar": true,
-      "source": {"kind": "pack", "path": "content/game/towns/people.json", "collectionPath": "people"},
-      "writable": true,
-      "wiki": ["wandering-years/naming-and-culture", "wandering-years/towns-and-explorers"],
-      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
-    },
-    {
       "id": "town-services",
       "label": "Town services",
       "description": "Each town service's venue names, lines and choices.",

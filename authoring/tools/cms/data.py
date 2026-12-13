@@ -69,7 +69,6 @@ GLOBE = Checker("The globe names check", "authoring/tools/WorldSketch", "authori
 
 # Each checked file, from the repository root: the key its records sit under, and who reads it.
 COLLECTIONS = {
-    "content/game/towns/people.json": ("people", PRODUCT),
     "content/game/towns/services.json": ("services", PRODUCT),
     "content/game/settlements/names.json": ("kinds", PRODUCT),
     "content/game/culture/catalog.json": ("traditions", PRODUCT),

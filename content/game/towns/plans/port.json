@@ -4,7 +4,7 @@
  "capital": true,
  "arrival": "south",
  "cells": [
-  ["garden-corner@180", "houses-corner@270", "quay-crane"],
+  ["garden-corner@180", "reckoning-house@270", "quay-crane"],
   ["houses-tee@90", "provisioner-cross", "quay-beacon"],
   ["garden-lane", "inn-yard@90", "quay-crane@0f"],
   ["garden-corner", "market-square@270", "landing-quay"]

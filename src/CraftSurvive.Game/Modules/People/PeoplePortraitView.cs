@@ -180,7 +180,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         if (portraitCamera is null)
         {
             portraitCamera = engine.CameraView.CreateCamera(descriptor);
-            engine.CameraView.SetViewportAnchor(new(portraitCamera, TownPortraitView.Anchor));
+            engine.CameraView.SetViewportAnchor(new(portraitCamera, TownModule.PortraitAnchor));
         }
         else
         {

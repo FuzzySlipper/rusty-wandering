@@ -77,32 +77,15 @@ internal sealed record ServiceDefinition(string Key, IReadOnlyDictionary<Settlem
     TownLine[] Welcome, ServiceChoice[] Choices);
 
 /// <summary>
-/// Someone who keeps a service, with a portrait or none, and a figure at their door or none (#10027).
-/// </summary>
-internal sealed record TownPerson(string Name, TownPortrait? Portrait, TownFigure? Figure = null);
-
-/// <summary>
-/// A keeper's portrait: a rig-c bust the Engine poses live in the dialogue's frame (#10027), its resting and talking
-/// clips, its texel in rig units, and the square of its plane the frame shows (lower-left corner and side, rig units).
-/// </summary>
-internal sealed record TownPortrait(string Rig, string Rest, string Talk, float TexelUnits, Vector2 FrameMinimum, float FrameUnits);
-
-/// <summary>
-/// A keeper standing at their door (#10027): a rig-c parts rig the Engine poses at runtime, its looping clip, its size
-/// (metres per rig unit), the screen pixels a block of the grid the Engine cuts its smooth draw into, the poses a
-/// second its clip steps at, and the colours each block takes the nearest of once lit (none keeps the blocks' own).
-/// </summary>
-internal sealed record TownFigure(string Rig, string Clip, float MetresPerUnit, uint PixelGrid, float PoseRate, Color[] Palette);
-
-/// <summary>
-/// The town content (#9895): the kit, the services and their people, the timber palettes, the town blocks (#11401) and the
-/// hand-laid plans (#11403), all read from <c>content/game/towns</c>. A missing reference
-/// between them is an authoring error and fails the read; a block's geometry is held by its validator
-/// (<see cref="TownBlock.Problems"/>), which the Towns tests run over every block.
+/// The town content (#9895): the kit, the services, the timber palettes, the town blocks (#11401) and the
+/// hand-laid plans (#11403), all read from <c>content/game/towns</c>. Service keepers and portraits come from
+/// <c>Modules/People/</c> (<c>content/game/people/</c>, #11642). A missing reference between them is an authoring
+/// error and fails the read; a block's geometry is held by its validator (<see cref="TownBlock.Problems"/>),
+/// which the Towns tests run over every block.
 /// </summary>
 internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
     IReadOnlyDictionary<string, ServiceDefinition> Services, IReadOnlyDictionary<string, string> Outcomes, string Hint,
-    IReadOnlyDictionary<string, TownPerson[]> People, IReadOnlyDictionary<string, IReadOnlyDictionary<string, Color>> Palettes)
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, Color>> Palettes)
 {
     internal const string Root = "towns/";
 
@@ -126,13 +109,7 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
 
     /// <summary>The plans laid so far, by what each is laid from (<see cref="TownPlanner.For"/>): read on the terrain's workers too.</summary>
     internal System.Collections.Concurrent.ConcurrentDictionary<PlanIdentity, TownPlan?> Plans { get; } = new();
-    private const string KitPath = Root + "kit.json", ServicesPath = Root + "services.json";
-    private const string PeoplePath = Root + "people.json", PalettesPath = Root + "palettes.json";
-    /// <summary>The largest block the Engine cuts a parts rig's screen-pixel grid into (rusty-engine #10716).</summary>
-    private const uint MaximumPixelGrid = 16;
-    /// <summary>The most colours a parts rig's palette names (rusty-engine #10716).</summary>
-    private const int MaximumPaletteColours = 256;
-    private const int HexDigits = 16;
+    private const string KitPath = Root + "kit.json", ServicesPath = Root + "services.json", PalettesPath = Root + "palettes.json";
 
     internal static TownContent Read(ProductContent content)
     {
@@ -143,10 +120,6 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
         Dictionary<string, string> outcomes = services.RootElement.GetProperty("outcomes").EnumerateObject()
             .ToDictionary(outcome => outcome.Name, outcome => outcome.Value.GetString()!);
         string hint = services.RootElement.GetProperty("hint").GetString()!;
-        using JsonDocument people = JsonDocument.Parse(content.ReadText(PeoplePath));
-        Dictionary<string, TownPerson[]> keepers = people.RootElement.GetProperty("people").EnumerateObject().ToDictionary(
-            service => service.Name, service => service.Value.GetProperty("keepers").EnumerateArray().Select(person => new TownPerson(
-                person.GetProperty("name").GetString()!, ReadPortrait(person), ReadFigure(content, person))).ToArray());
         using JsonDocument palettes = JsonDocument.Parse(content.ReadText(PalettesPath));
         Dictionary<string, IReadOnlyDictionary<string, Color>> treatments = palettes.RootElement.GetProperty("palettes").EnumerateObject()
             .ToDictionary(palette => palette.Name, palette => (IReadOnlyDictionary<string, Color>)palette.Value.EnumerateObject()
@@ -154,7 +127,7 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
 
         Dictionary<string, TownBlock> blocks = TownBlock.ReadAll(content);
         Dictionary<string, TownInterior> interiors = TownInterior.ReadAll(content);
-        TownContent read = new(kit, definitions, outcomes, hint, keepers, treatments)
+        TownContent read = new(kit, definitions, outcomes, hint, treatments)
         {
             Blocks = blocks,
             Interiors = interiors,
@@ -186,18 +159,6 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
                 if (!Kit.ContainsKey(piece.Piece)) throw new InvalidDataException($"Town interior '{interior.Key}' places unknown piece '{piece.Piece}'.");
             if (!Services.ContainsKey(interior.Trade)) throw new InvalidDataException($"Town interior '{interior.Key}' is for unknown trade '{interior.Trade}'.");
         }
-
-        foreach (string service in Services.Keys)
-            if (!People.TryGetValue(service, out TownPerson[]? keepers) || keepers.Length == 0)
-                throw new InvalidDataException($"Town service '{service}' has nobody to keep it.");
-
-        foreach (TownPerson person in People.Values.SelectMany(keepers => keepers))
-            if (person.Figure is { } figure && (figure.MetresPerUnit <= 0 || figure.PixelGrid is 0 or > MaximumPixelGrid || figure.PoseRate < 0))
-                throw new InvalidDataException($"Town keeper '{person.Name}' has a door figure without a positive size, a pixel grid of 1 to {MaximumPixelGrid} or a pose rate.");
-            else if (person.Figure is { } paletted && paletted.Palette.Length > MaximumPaletteColours)
-                throw new InvalidDataException($"Town keeper '{person.Name}' has a door palette of more than {MaximumPaletteColours} colours.");
-            else if (person.Portrait is { } portrait && (portrait.TexelUnits <= 0 || portrait.FrameUnits <= 0))
-                throw new InvalidDataException($"Town keeper '{person.Name}' has a portrait without a positive texel and frame.");
     }
 
     private static Dictionary<string, KitPiece> ReadKit(ProductContent content)
@@ -272,31 +233,6 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
     private static TownLine[] Lines(JsonElement lines) => [.. lines.EnumerateArray().Select(line => new TownLine(
         line.TryGetProperty("when", out JsonElement when) ? Strings(when) : [], line.GetProperty("text").GetString()!))];
 
-    /// <summary>A portrait is an object naming its rig, rest and talk clips, texel and frame <c>[x, y, side]</c>, or absent.</summary>
-    private static TownPortrait? ReadPortrait(JsonElement person)
-    {
-        if (!person.TryGetProperty("portrait", out JsonElement portrait)) return null;
-        JsonElement frame = portrait.GetProperty("frame");
-        return new(portrait.GetProperty("rig").GetString()!, portrait.GetProperty("rest").GetString()!, portrait.GetProperty("talk").GetString()!,
-            Number(portrait, "texel"), Point(frame), frame[2].GetSingle());
-    }
-
-    /// <summary>A door figure is an object naming its rig, clip, metres per rig unit, pixel grid, pose rate and, optionally,
-    /// a palette file of sRGB hex colours, or absent.</summary>
-    private static TownFigure? ReadFigure(ProductContent content, JsonElement person) => person.TryGetProperty("figure", out JsonElement figure)
-        ? new(figure.GetProperty("rig").GetString()!, figure.GetProperty("clip").GetString()!, Number(figure, "metresPerUnit"),
-            figure.GetProperty("pixelGrid").GetUInt32(), Number(figure, "poseRate"),
-            Optional(figure, "palette") is string palette ? ReadPalette(content, palette) : [])
-        : null;
-
-    /// <summary>A figure's palette: a file whose "colours" are sRGB hex strings ("#rrggbb").</summary>
-    private static Color[] ReadPalette(ProductContent content, string path)
-    {
-        using JsonDocument palette = JsonDocument.Parse(content.ReadText(path));
-        return [.. palette.RootElement.GetProperty("colours").EnumerateArray()
-            .Select(colour => Color.FromSrgbHex(Convert.ToInt32(colour.GetString()!.TrimStart('#'), HexDigits)))];
-    }
-
     private static string? Optional(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
@@ -308,8 +244,6 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
     private static Vector3 Vector(JsonElement value) => new(value[0].GetSingle(), value[1].GetSingle(), value[2].GetSingle());
 
     private static Vector3[] Vectors(JsonElement values) => [.. values.EnumerateArray().Select(Vector)];
-
-    private static Vector2 Point(JsonElement value) => new(value[0].GetSingle(), value[1].GetSingle());
 
     private static Color Colour(JsonElement value) => new(value[0].GetSingle(), value[1].GetSingle(), value[2].GetSingle(), value[3].GetSingle());
 }

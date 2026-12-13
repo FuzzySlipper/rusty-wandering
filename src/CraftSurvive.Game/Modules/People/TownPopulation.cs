@@ -381,6 +381,9 @@ internal static class TownPopulation
             if (containers.ContainsKey(qualified)) return qualified;
         }
 
+        string bySlot = $"{building.Type}.{building.Slot}";
+        if (containers.ContainsKey(bySlot)) return bySlot;
+
         return building.Type;
     }
 

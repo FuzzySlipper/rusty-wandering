@@ -19,6 +19,8 @@
       "itinerant": false,
       "stayDays": 0,
       "transitDays": 0,
+      "workSlot": "reckoning-house",
+      "workPost": "chief",
       "summary": "Chief Reckoner of the Leeward March's Reckoning House at Port Lee; keeps the almanac tables, survey instruments, and charter ledger."
     },
     {
@@ -35,6 +37,8 @@
       "itinerant": false,
       "stayDays": 0,
       "transitDays": 0,
+      "workSlot": "reckoning-house",
+      "workPost": "assistant",
       "summary": "Senior clerk and hydrographer at the Reckoning House; collates river-stage soundings and coastal bearings from returning expeditions."
     },
     {
@@ -51,6 +55,8 @@
       "itinerant": false,
       "stayDays": 0,
       "transitDays": 0,
+      "workSlot": "harbour-office",
+      "workPost": "chief",
       "summary": "Port Lee's senior wharf factor, overseeing customs tallies, dry-store shipments, and coastal packet departures."
     },
     {

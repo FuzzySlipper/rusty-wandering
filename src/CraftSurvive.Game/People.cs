@@ -18,6 +18,8 @@ namespace CraftSurvive.Game;
 public sealed partial class CraftSurviveProduct
 {
     private const string CultureCatalogPath = "culture/catalog.json";
+    private const float TrailTravellerReachMetres = 160f;
+    private const string TrailPresenceKey = "overworld:trails";
 
     private readonly TownCulture townCulture;
     private readonly PeopleCatalog peopleCatalog;
@@ -116,7 +118,8 @@ public sealed partial class CraftSurviveProduct
         if (worldNotables is not null) return worldNotables;
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
         Modules.WorldGen.Settlement[] walked = [.. walkedPlaces.All.Select(place => place.Site)];
-        worldNotables = WorldNotables.ResolveAll(worldSeed, walked, peopleCatalog);
+        TrailNetwork? trails = worlds.Current.Map.Scale.Continental ? TrailNetwork.For(worlds.Current.Map) : null;
+        worldNotables = WorldNotables.ResolveAll(worldSeed, walked, peopleCatalog, trails);
         return worldNotables;
     }
 
@@ -152,6 +155,7 @@ public sealed partial class CraftSurviveProduct
         if (townPeople is null) return;
         TownSite? active = player.InSeparateSpace ? null : townPresence?.Site;
         object collisionRevision = (terrain.EditRevision, terrain.StaticCollisionRevision, frame.Origin, terrain.WaterRevision);
+        IReadOnlyList<ResolvedNotable> notables = ResolveWorldNotables();
         townPeople.Update(
             active,
             ResolvePeople,
@@ -161,8 +165,25 @@ public sealed partial class CraftSurviveProduct
             player.WorldFeetPosition,
             collisionRevision,
             deltaSeconds,
-            notables: ResolveWorldNotables());
-        peoplePresence?.Sync(townPeople.ActiveSite?.Key, townPeople.VisiblePeople(), player.WorldFeetPosition);
+            notables: notables);
+
+        IReadOnlyList<ActiveTownPersonSnapshot> townVisible = townPeople.VisiblePeople();
+        IReadOnlyList<ActiveTownPersonSnapshot> trailVisible = player.InSeparateSpace
+            ? []
+            : WorldNotables.TrailTravellersNear(
+                notables,
+                unchecked((ulong)worlds.Current.Map.Configuration.Seed),
+                conditions.Time,
+                peopleLedger.Ledger,
+                player.WorldFeetPosition,
+                TrailTravellerReachMetres,
+                TownGroundAt,
+                peopleCatalog);
+        IReadOnlyList<ActiveTownPersonSnapshot> combined = trailVisible.Count == 0
+            ? townVisible
+            : townVisible.Count == 0 ? trailVisible : [.. townVisible, .. trailVisible];
+        string? presenceKey = townPeople.ActiveSite?.Key ?? (combined.Count > 0 ? TrailPresenceKey : null);
+        peoplePresence?.Sync(presenceKey, combined, player.WorldFeetPosition);
         SyncPeoplePortrait();
     }
 
@@ -209,16 +230,19 @@ public sealed partial class CraftSurviveProduct
     {
         if (!worldBuilt) return "no world";
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
-        long day = conditions.Time.Day;
+        WorldTime time = conditions.Time;
         IReadOnlyList<ResolvedNotable> list = ResolveWorldNotables();
         StringBuilder sb = new();
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"notables={list.Count} day={day}"));
+        sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"notables={list.Count} day={time.Day}"));
         foreach (ResolvedNotable entry in list)
         {
-            NotableWhereabouts where = WorldNotables.Locate(entry, worldSeed, day, peopleLedger.Ledger);
+            NotableWhereabouts where = WorldNotables.Locate(entry, worldSeed, time, peopleLedger.Ledger);
             string loc = where.Kind switch
             {
                 NotableLocationKind.AtSettlement => $"at={where.SettlementKey}",
+                NotableLocationKind.OnTrail when where.ActiveLeg is { } leg && where.TrailAt is { } pos =>
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"trail={leg.RouteId} {(leg.ResolvedOnTrailNetwork ? "network" : "direct")} progress={pos.Progress:F2}@{pos.X:F0},{pos.Z:F0} pts={leg.Waypoints.Length}"),
                 NotableLocationKind.OnTrail => $"trail={where.TrailLabel}",
                 _ => "suppressed",
             };

@@ -46,7 +46,7 @@ internal readonly record struct TownFrame(double X, double Y, double Z, double F
 /// (#11405): the traveller comes in on its arrival street and talks to a keeper at their door or counter.
 /// </para>
 internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame Frame, string Palette,
-    IReadOnlyDictionary<string, string> ServiceNames, IReadOnlyDictionary<string, TownPerson> Keepers, IReadOnlyList<TownPiece> Pieces)
+    IReadOnlyDictionary<string, string> ServiceNames, IReadOnlyList<TownPiece> Pieces)
 {
     /// <summary>The least water (m) under a pier's far end: enough to tie a canoe or a boat up at.</summary>
     internal const double PierDepthMetres = 0.6;
@@ -137,16 +137,14 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
         }
 
         Dictionary<string, string> names = [];
-        Dictionary<string, TownPerson> keepers = [];
         foreach (string service in pieces.Select(piece => piece.Service).OfType<string>().Distinct())
         {
             ServiceDefinition definition = content.Services[service];
             string[] choices = definition.Names.TryGetValue(settlement.Kind, out string[]? named) ? named : definition.Names.Values.First();
             names[service] = Draw(choices, identity, service + ".name");
-            keepers[service] = Draw(content.People[service], identity, service + ".keeper");
         }
 
-        return new(settlement, plan, frame, Draw(palettes, identity, "palette"), names, keepers, pieces);
+        return new(settlement, plan, frame, Draw(palettes, identity, "palette"), names, pieces);
     }
 
     /// <summary>

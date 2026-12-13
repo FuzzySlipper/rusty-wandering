@@ -737,10 +737,12 @@ Check.Section("a town draws its buildings by its wealth, and each building's upk
 Check.Section("every town block passes the block validator (#11401)", () =>
 {
     Check.That(towns.Blocks.Count >= 7, "the first blocks, cut from the port and landing layouts, are read");
-    foreach (string role in new[] { "inn", "provisioner", "quay", "market", "houses" })
+    foreach (string role in new[] { "inn", "provisioner", "quay", "market", "houses", "civic" })
         Check.That(towns.Blocks.Values.Any(block => block.Role == role && block.Suits(SettlementKind.Town)), $"a town block plays the role '{role}'");
     foreach (string role in new[] { "inn", "provisioner", "market", "houses", TownPlanner.Yard })
         Check.That(towns.Blocks.Values.Any(block => block.Role == role && block.Suits(SettlementKind.Village)), $"a village block plays the role '{role}' (#11452)");
+    Check.That(towns.Blocks.ContainsKey("reckoning-house") && towns.Blocks.ContainsKey("civic-hall"),
+        "civic/office expansion blocks (reckoning-house, civic-hall) are loaded and validated (#11642)");
     foreach (TownBlock block in towns.Blocks.Values)
     {
         IReadOnlyList<string> problems = block.Problems(towns.Kit, [.. towns.Services.Keys]);
@@ -901,46 +903,13 @@ Check.Section("the block validator names what is wrong and where (#11401)", () =
     Check.Throws<InvalidDataException>(() => TownBlock.Read(TownBlock.Directory + "other.json", source), "a block stored under another name fails the read");
 });
 
-Check.Section("keepers' busts are parts rigs the Engine poses in the dialogue frame (#10027)", () =>
+Check.Section("service speech timing, keeper spots, and retirement of legacy towns/people.json (#11642)", () =>
 {
-    TownPortrait[] portraits = [.. towns.People.Values.SelectMany(people => people).Select(person => person.Portrait).OfType<TownPortrait>()];
-    Check.That(portraits.Length >= 2, "the innkeeper and a provisioner have portraits");
-    foreach (TownPortrait portrait in portraits)
-    {
-        JsonElement root = StagedRig(portrait.Rig, [portrait.Rest, portrait.Talk]);
-        // The frame is a square of whole texels from the rig's origin, so its edges fall on the texel grid the Engine draws.
-        Check.That(new[] { portrait.FrameMinimum.X, portrait.FrameMinimum.Y, portrait.FrameUnits }.All(units => units % portrait.TexelUnits == 0),
-            $"{portrait.Rig}'s frame lies on whole texels");
-        Check.That(portrait.FrameUnits / portrait.TexelUnits == 127, $"{portrait.Rig}'s frame is 127 texels, 3 screen pixels a texel in the 381-pixel window");
-        Check.That(root.GetProperty("slots")[0].GetProperty("name").GetString() == "ground", $"{portrait.Rig} draws its ground first, under the window");
-    }
-
+    Check.That(!files.ContainsKey("towns/people.json"), "legacy placeholder towns/people.json is retired (#11642)");
     Check.That(Math.Abs(TownModule.TalkSeconds("Yes.") - 1.2) < 1e-9 && Math.Abs(TownModule.TalkSeconds(new string('a', 400)) - 6) < 1e-9,
         "a short line still moves the mouth, and a long one stops before the reader is done");
     Check.That(Math.Abs(TownModule.TalkSeconds(new string('a', 45)) - 3) < 1e-9, "a line talks for about the time it takes to say");
     Check.That(!files.Keys.Any(file => file.StartsWith("towns/portraits/", StringComparison.Ordinal)), "no baked portrait loops are staged");
-});
-
-Check.Section("keepers stand at their doors as parts rigs the Engine poses (#10027)", () =>
-{
-    const double StepTolerance = 1e-3;
-    TownFigure[] figures = [.. towns.People.Values.SelectMany(people => people).Select(person => person.Figure).OfType<TownFigure>()];
-    Check.That(figures.Length >= 2, "the innkeeper and a provisioner stand at their doors");
-    foreach (TownFigure figure in figures)
-    {
-        JsonElement root = StagedRig(figure.Rig, [figure.Clip]);
-        // Drawn smooth and cut into 2-pixel screen blocks (rusty-engine #10716): 3 was too coarse for a figure about
-        // 320 pixels tall in the inn's close view (/data/rusty-craftsurvive-old/docs/evidence/human-look/screen-pixel).
-        Check.That(figure.PixelGrid == 2, $"{figure.Rig} draws on a 2-pixel screen grid");
-        Check.That(figure.Palette.Length > 0, $"{figure.Rig} names the palette its blocks take");
-        double seconds = root.GetProperty("animations").EnumerateArray()
-            .First(clip => clip.GetProperty("name").GetString() == figure.Clip).GetProperty("duration").GetDouble();
-        double steps = seconds * figure.PoseRate;
-        // The exported duration carries float noise (8.000005 s), well under a thousandth of a step.
-        Check.That(figure.PoseRate > 0 && Math.Abs(steps - Math.Round(steps)) < StepTolerance,
-            $"{figure.Rig}'s {figure.Clip} steps a whole number of poses round its loop, so the wrap holds a pose like the rest");
-    }
-
     foreach (string service in towns.Services.Keys)
         Check.That(towns.Blocks.Values.SelectMany(block => block.Buildings).Where(building => building.Service == service)
             .All(building => building.Fill.All(fill => towns.Kit[fill].Keeper is not null)), $"every {service} building has a spot for its keeper");
@@ -1183,7 +1152,7 @@ Check.Section("a town's identity, frame and grid", () =>
         TownSite again = TownSite.For(site.Settlement, towns, Flat)!;
         Check.Equal(site.Recipe, again.Recipe, $"{site.Name}: the same settlement draws the same town");
         Check.Equal(site.Plan.Describe, again.Plan.Describe, $"{site.Name}: the same settlement lays the same plan");
-        Check.That(site.ServiceNames.SequenceEqual(again.ServiceNames) && site.Keepers.SequenceEqual(again.Keepers), $"{site.Name}: names and keepers are stable");
+        Check.That(site.ServiceNames.SequenceEqual(again.ServiceNames), $"{site.Name}: service names are stable");
         Check.That(towns.Services["inn"].Names[site.Settlement.Kind].Contains(site.ServiceNames["inn"]), $"{site.Name}: the inn's name suits a {site.Settlement.Kind}");
         Check.That(site.Holds(site.Frame.X, site.Frame.Z), $"{site.Name}: its seat is on the grid");
         (double ax, double az) = site.Arrival;
@@ -1256,7 +1225,7 @@ Check.Section("services come from data and answer to the visit's conditions", ()
     portInn.Record("inn", meal, portDay, new(true, "Food 20% → 60%"));
     Check.Equal(meal.Spent, portInn.Unavailable("inn", meal, _ => null), "a meal taken is spent for the visit");
     TownServiceUiFacts facts = portInn.Describe("inn", portDay, _ => null);
-    Check.That(facts.Outcome == "Food 20% → 60%" && facts.Speaker == port.Keepers["inn"].Name, "the outcome and the keeper are published");
+    Check.That(facts.Outcome == "Food 20% → 60%" && facts.Speaker == towns.Services["inn"].Role, "the outcome and the service role fallback speaker are published without towns/people.json");
     Check.That(facts.Choices.Split(';').All(row => row.Split('|').Length == 6), "every choice row carries its six fields");
     Check.That(!facts.Text.Contains('{') && !facts.Choices.Contains('{'), "every placeholder is filled");
     TownServices provisioner = new(towns, port);
@@ -1352,7 +1321,7 @@ host.Call(engine =>
                 Check.Equal(NavigationPathOutcome.Reached, route.Outcome, $"{site.Name}: the streets lead from the arrival to {service.Name}'s door");
                 SpatialHit above = engine.Spatial.CastRay(new SpatialRaycastRequest(session, keeper + new Vector3(0, 2.2f, 0), -Vector3.UnitY, 3,
                     new(uint.MaxValue, uint.MaxValue), ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
-                Check.That(above.Present && above.Point.Y > 1.5f && above.Point.Y < 2f, $"{site.Name}: {site.Keepers[service.Service].Name} stands solid at {service.Name}'s door, walked up to and not through ({above.Point.Y:F2} m)");
+                Check.That(above.Present && above.Point.Y > 1.5f && above.Point.Y < 2f, $"{site.Name}: {towns.Services[service.Service].Role} stands solid at {service.Name}'s door, walked up to and not through ({above.Point.Y:F2} m)");
                 SpatialHit inward = engine.Spatial.CastRay(new SpatialRaycastRequest(session, doorstep + new Vector3(0, 1, 0), -outward, 8,
                     new(uint.MaxValue, uint.MaxValue), ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
                 float doorway = Vector3.Dot(doorstep - inward.Point, outward) - Vector3.Dot(doorstep - door, outward);
@@ -1405,7 +1374,7 @@ host.Call(engine =>
         ulong lastVisit = 0;
         foreach (PlacedService service in presence.Services)
         {
-            string keeper = port.Keepers[service.Service].Name;
+            string keeper = towns.Services[service.Service].Role;
             (Vector3 far, Vector3 farLook) = Facing(service, 8);
             town.Aim(far, farLook);
             Check.That(town.Focused == "" && latest.Prompt == "", $"{keeper} is not offered from 8 m away");
@@ -1587,26 +1556,4 @@ static string[] ImageUris(ReadOnlySpan<byte> glb)
     return document.RootElement.TryGetProperty("images", out JsonElement images)
         ? [.. images.EnumerateArray().Select(image => image.GetProperty("uri").GetString()!)]
         : [];
-}
-
-// A staged rig-c model the Engine reads, with these clips, its pages staged PNGs beside it.
-JsonElement StagedRig(string rig, string[] clips)
-{
-    Check.That(files.TryGetValue(rig, out ReadOnlyMemory<byte> model), $"{rig} is staged");
-    JsonElement root = JsonDocument.Parse(model).RootElement;
-    Check.That(root.GetProperty("spec").GetString() == "rigc-compiled/3", $"{rig} is a rig-c model the Engine reads");
-    foreach (string clip in clips)
-        Check.That(root.GetProperty("animations").EnumerateArray().Any(entry => entry.GetProperty("name").GetString() == clip), $"{rig} has its clip '{clip}'");
-    string folder = rig[..(rig.LastIndexOf('/') + 1)];
-    // The Engine finds each region on a page, read from the file beside the model under the page's name.
-    foreach (JsonElement named in root.GetProperty("pages").EnumerateArray())
-        Check.That(files.TryGetValue(folder + named.GetProperty("name").GetString(), out ReadOnlyMemory<byte> page) && page.Span[..8].SequenceEqual(Png),
-            $"{rig} page {named.GetProperty("name").GetString()} is a staged PNG beside it");
-    string[] regions = [.. root.GetProperty("pages").EnumerateArray().SelectMany(named => named.GetProperty("regions").EnumerateArray())
-        .Select(region => region.GetProperty("name").GetString()!)];
-    foreach (JsonProperty slot in root.GetProperty("skins")[0].GetProperty("attachments").EnumerateObject())
-        foreach (JsonProperty attachment in slot.Value.EnumerateObject())
-            if (attachment.Value.GetProperty("kind").GetString() == "region")
-                Check.That(regions.Contains(attachment.Name), $"{rig} region {attachment.Name} is on a page");
-    return root;
 }
