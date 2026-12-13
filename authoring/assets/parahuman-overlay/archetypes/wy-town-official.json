@@ -141,14 +141,6 @@
         "neckline": "folded",
         "sleeveLength": 1.04,
         "hemLength": 0.0,
-        "texture": "wy-checked-flannel-shirt",
-        "weight": 0.25
-      },
-      {
-        "style": "shirt",
-        "neckline": "folded",
-        "sleeveLength": 1.04,
-        "hemLength": 0.0,
         "texture": "wy-striped-workshirt",
         "weight": 0.15
       },

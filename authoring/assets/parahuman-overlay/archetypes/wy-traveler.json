@@ -171,14 +171,6 @@
         "weight": 0.28
       },
       {
-        "style": "robe",
-        "neckline": "folded",
-        "sleeveLength": 1.28,
-        "hemLength": 0.06,
-        "texture": "wy-oilskin-duster-coat",
-        "weight": 0.22
-      },
-      {
         "style": "shirt",
         "neckline": "folded",
         "sleeveLength": 1.04,

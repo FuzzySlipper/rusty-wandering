@@ -32,7 +32,7 @@
       "outfit.top": "shirt",
       "outfit.neckline": "folded",
       "outfit.hemLength": 0.12,
-      "outfit.sleeveLength": 0.98,
+      "outfit.sleeveLength": 0.92,
       "outfit.bottom": "long-skirt",
       "outfit.armor": "none",
       "outfit.belt": "cinched",
@@ -128,7 +128,7 @@
       {
         "style": "shirt",
         "neckline": "folded",
-        "sleeveLength": 0.98,
+        "sleeveLength": 0.92,
         "hemLength": 0.0,
         "texture": "wy-fichu-bodice",
         "weight": 0.35
@@ -136,39 +136,15 @@
       {
         "style": "shirt",
         "neckline": "folded",
-        "sleeveLength": 0.98,
+        "sleeveLength": 0.92,
         "hemLength": 0.0,
         "texture": "wy-calico-blouse",
         "weight": 0.25
       },
       {
-        "style": "robe",
-        "neckline": "square",
-        "sleeveLength": 1.24,
-        "hemLength": 0.08,
-        "texture": "wy-calico-day-dress",
-        "weight": 0.2
-      },
-      {
-        "style": "robe",
-        "neckline": "square",
-        "sleeveLength": 1.24,
-        "hemLength": 0.08,
-        "texture": "wy-day-dress-tintable",
-        "weight": 0.1
-      },
-      {
-        "style": "robe",
-        "neckline": "folded",
-        "sleeveLength": 1.18,
-        "hemLength": 0.04,
-        "texture": "wy-homespun-day-dress",
-        "weight": 0.1
-      },
-      {
         "style": "shirt",
         "neckline": "crew",
-        "sleeveLength": 0.98,
+        "sleeveLength": 0.92,
         "hemLength": 0.0,
         "texture": "wy-lace-collar-blouse",
         "weight": 0.7
@@ -176,7 +152,7 @@
       {
         "style": "shirt",
         "neckline": "folded",
-        "sleeveLength": 0.98,
+        "sleeveLength": 0.92,
         "hemLength": 0.0,
         "texture": "wy-velvet-trimmed-bodice",
         "weight": 0.65
@@ -184,7 +160,7 @@
       {
         "style": "shirt",
         "neckline": "folded",
-        "sleeveLength": 0.98,
+        "sleeveLength": 0.92,
         "hemLength": 0.0,
         "texture": "wy-tailored-bodice-tintable",
         "weight": 0.6
@@ -192,42 +168,10 @@
       {
         "style": "shirt",
         "neckline": "crew",
-        "sleeveLength": 0.98,
+        "sleeveLength": 0.92,
         "hemLength": 0.0,
         "texture": "wy-paisley-chintz-blouse",
         "weight": 0.5
-      },
-      {
-        "style": "robe",
-        "neckline": "square",
-        "sleeveLength": 1.24,
-        "hemLength": 0.08,
-        "texture": "wy-gentry-silk-day-dress",
-        "weight": 0.7
-      },
-      {
-        "style": "robe",
-        "neckline": "square",
-        "sleeveLength": 1.24,
-        "hemLength": 0.08,
-        "texture": "wy-gentry-dress-tintable",
-        "weight": 0.65
-      },
-      {
-        "style": "robe",
-        "neckline": "folded",
-        "sleeveLength": 1.2,
-        "hemLength": 0.06,
-        "texture": "wy-mourning-wool-dress",
-        "weight": 0.5
-      },
-      {
-        "style": "robe",
-        "neckline": "square",
-        "sleeveLength": 1.24,
-        "hemLength": 0.06,
-        "texture": "wy-striped-cotton-dress",
-        "weight": 0.4
       }
     ],
     "bottom": [

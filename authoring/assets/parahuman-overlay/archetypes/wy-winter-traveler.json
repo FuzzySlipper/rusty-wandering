@@ -140,22 +140,6 @@
         "weight": 0.25
       },
       {
-        "style": "robe",
-        "neckline": "folded",
-        "sleeveLength": 1.28,
-        "hemLength": 0.06,
-        "texture": "wy-oilskin-duster-coat",
-        "weight": 0.22
-      },
-      {
-        "style": "robe",
-        "neckline": "folded",
-        "sleeveLength": 1.28,
-        "hemLength": 0.06,
-        "texture": "wy-duster-coat-tintable",
-        "weight": 0.1
-      },
-      {
         "style": "jerkin",
         "neckline": "v-neck",
         "sleeveLength": 1.0,
