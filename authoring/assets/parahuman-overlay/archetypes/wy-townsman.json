@@ -166,6 +166,14 @@
         "hemLength": -0.04,
         "texture": "wy-slit-workshirt-tintable",
         "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 0.58,
+        "hemLength": -0.04,
+        "texture": "wy-rolled-linen-workshirt",
+        "weight": 0.35
       }
     ],
     "cloak": [
@@ -190,6 +198,12 @@
       {
         "style": "none",
         "weight": 0.14
+      },
+      {
+        "style": "apron",
+        "hemLength": -0.06,
+        "texture": "wy-butcher-striped-apron",
+        "weight": 0.25
       }
     ],
     "bottom": [
@@ -202,6 +216,11 @@
         "style": "trousers",
         "texture": "wy-corduroy-trousers-tintable",
         "weight": 0.45
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-duck-work-trousers-tintable",
+        "weight": 0.38
       }
     ]
   },

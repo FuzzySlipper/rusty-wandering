@@ -1,0 +1,58 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "male",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-work-boots",
+    "hair": "swept-short-tintable",
+    "beard": "frontier-bushy-beard"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 1,
+    "body.age": 0.48,
+    "body.muscle": 0.72,
+    "body.fat": 0.24,
+    "body.proportions": 0.8,
+    "body.shoulderWidth": 1.08,
+    "body.waistWidth": 0.98,
+    "frame.height": 1.82,
+    "outfit.top": "shirt",
+    "outfit.neckline": "slit",
+    "outfit.hemLength": 0.04,
+    "outfit.sleeveLength": 0.58,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "apron",
+    "outfit.belt": "none",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.56,
+    "outfit.fullness": 0.44,
+    "style.skinTone": "#b8825e",
+    "style.eyeColor": "#543f2d",
+    "style.hairColor": "#36281f"
+  },
+  "garmentTextures": {
+    "top": "wy-rolled-chambray-shirt",
+    "bottom": "wy-suspender-work-trousers",
+    "cloak": "wy-blacksmith-leather-apron"
+  },
+  "garmentTints": {},
+  "face": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-wharfhand",
+    "brows": "wy-wharfhand",
+    "lips": "wy-wharfhand",
+    "nose": "wy-wharfhand",
+    "complexion": "wy-wharfhand",
+    "irises": "amiga-crisp",
+    "browColor": "#2b2018",
+    "nearest": true,
+    "irisPx": 9
+  },
+  "notes": "1840s village blacksmith with rolled-sleeve faded chambray shirt (sleeveLength 0.58), heavy scorched riveted leather forge apron, duck suspender work trousers, rebuilt swept-short hair, and frontier bushy beard."
+}

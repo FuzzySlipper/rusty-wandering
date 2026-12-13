@@ -171,6 +171,22 @@
         "hemLength": 0.0,
         "texture": "wy-checked-flannel-shirt",
         "weight": 0.25
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.58,
+        "hemLength": 0.0,
+        "texture": "wy-rolled-chambray-shirt",
+        "weight": 0.5
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.58,
+        "hemLength": 0.0,
+        "texture": "wy-rolled-workshirt-tintable",
+        "weight": 0.45
       }
     ],
     "bottom": [
@@ -188,6 +204,16 @@
         "style": "trousers",
         "texture": "wy-corduroy-trousers-tintable",
         "weight": 0.2
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-suspender-work-trousers",
+        "weight": 0.45
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-duck-work-trousers-tintable",
+        "weight": 0.4
       }
     ],
     "cloak": [
