@@ -1748,24 +1748,46 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
     Settlement[] worldSettlements =
     [
         Seated("Port Lee", SettlementKind.Port, -1000, -1000, capital: true, farmed: false),
-        Seated("Stonebridge", SettlementKind.Town, 0, -1000, farmed: true),
-        Seated("Cedar Run", SettlementKind.Village, 1000, 0, farmed: true),
+        Seated("Stonebridge", SettlementKind.Town, 0, 0, farmed: true),
+        Seated("Cedar Run", SettlementKind.Village, 1000, 1000, farmed: true),
         Seated("Cairn Post", SettlementKind.TradingPost, 2000, 2000, farmed: false, inland: true),
     ];
 
-    // Build a real TrailNetwork connecting Port Lee <-> Stonebridge <-> Cedar Run (leaving Cairn Post off-network) (#11642).
+    // Build a real TrailNetwork with 90-degree bends and a multi-arm junction so WalkedTrails applies 3 passes of
+    // corner-cutting + lateral wander (connecting Port Lee <-> Stonebridge <-> Cedar Run, leaving Cairn Post off-network) (#11642).
     MapGrid trailGrid = new(Segments: 20, Spacing: 250.0, Radius: 2500.0);
     TrailNetwork trails = new(trailGrid, TestWorldSeed);
     int nPort = (6 * 21) + 6;      // (-1000, -1000)
-    int nMid1 = (6 * 21) + 8;      // (-500, -1000)
-    int nStone = (6 * 21) + 10;    // (0, -1000)
-    int nMid2 = (8 * 21) + 12;     // (500, -500)
-    int nCedar = (10 * 21) + 14;   // (1000, 0)
+    int nElbow1 = (6 * 21) + 10;   // (0, -1000)  -- 90-degree bend (1000 m x 1000 m)
+    int nStone = (10 * 21) + 10;   // (0, 0)      -- settlement + 3-way junction
+    int nElbow2 = (10 * 21) + 14;  // (1000, 0)   -- second 90-degree bend
+    int nCedar = (14 * 21) + 14;   // (1000, 1000)
+    int nSpur = (12 * 21) + 8;     // (-500, 500) -- 3rd arm off Stonebridge junction
     trails.Anchor(worldSettlements[0].Key, nPort);
     trails.Anchor(worldSettlements[1].Key, nStone);
     trails.Anchor(worldSettlements[2].Key, nCedar);
-    trails.Add(new TrailRoute(worldSettlements[0].Key, worldSettlements[1].Key, [nPort, nMid1, nStone], 1000.0, 0, 0, 0, 0, 0));
-    trails.Add(new TrailRoute(worldSettlements[1].Key, worldSettlements[2].Key, [nStone, nMid2, nCedar], 1414.2, 0, 0, 0, 0, 0));
+    trails.Add(new TrailRoute(worldSettlements[0].Key, worldSettlements[1].Key, [nPort, nElbow1, nStone], 2000.0, 0, 0, 0, 0, 0));
+    trails.Add(new TrailRoute(worldSettlements[1].Key, worldSettlements[2].Key, [nStone, nElbow2, nCedar], 2000.0, 0, 0, 0, 0, 0));
+    trails.Add(new TrailRoute(worldSettlements[1].Key, TrailNetwork.TrailKey, [nStone, nSpur], 707.1, 0, 0, 0, 0, 0));
+
+    static double DistanceToWalkedPaths(WalkedTrails walked, double x, double z)
+    {
+        double bestSq = double.PositiveInfinity;
+        foreach ((int _, (double X, double Z)[] pts) in walked.Paths)
+        {
+            for (int i = 0; i + 1 < pts.Length; i++)
+            {
+                double ax = pts[i].X, az = pts[i].Z, dx = pts[i + 1].X - ax, dz = pts[i + 1].Z - az;
+                double lenSq = (dx * dx) + (dz * dz);
+                double t = lenSq > 0 ? Math.Clamp((((x - ax) * dx) + ((z - az) * dz)) / lenSq, 0, 1) : 0;
+                double ex = x - ax - (dx * t), ez = z - az - (dz * t);
+                double distSq = (ex * ex) + (ez * ez);
+                if (distSq < bestSq) bestSq = distSq;
+            }
+        }
+
+        return Math.Sqrt(bestSq);
+    }
 
     IReadOnlyList<ResolvedNotable> resolved = WorldNotables.ResolveAll(TestWorldSeed, worldSettlements, people, trails);
     Check.Equal(people.Notables.Count, resolved.Count, "every notable spec resolves deterministically");
@@ -1776,16 +1798,47 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
     Check.That(chiefReckoner.Notable.Look.GarmentSlots.ContainsKey("satchel"), "scholar/explorer profiles carry surveyor satchel");
     Check.Equal("reckoning-house", chiefReckoner.Spec.WorkSlot, "Chief Reckoner spec targets the reckoning-house office slot");
 
-    // Verify itinerant explorer resolves legs exclusively over TrailNetwork, advances along trail waypoints,
-    // and materializes as a live walking traveller when the player is near that overland road.
+    // Verify itinerant explorer resolves legs exclusively over TrailNetwork.Walked geometry (bent legs + multi-chain
+    // junctions + forward/reverse directions), and materializes on the trodden trail when near the player.
     ResolvedNotable explorer = resolved.First(n => n.Spec.Itinerant);
     Check.That(explorer.CircuitSettlementKeys.Length == 3,
         $"trail-connected circuit must span the 3 trailed settlements (got {explorer.CircuitSettlementKeys.Length})");
     Check.That(!explorer.CircuitSettlementKeys.Contains(worldSettlements[3].Key),
         "TrailNetwork circuit must not include settlements unconnected by overland trails");
     Check.That(explorer.CircuitLegs.Length == explorer.CircuitSettlementKeys.Length
-        && explorer.CircuitLegs.All(leg => leg.ResolvedOnTrailNetwork && leg.Waypoints.Length >= 3 && leg.LengthMetres > 500),
-        "every itinerary leg must carry multi-point waypoints resolved on TrailNetwork");
+        && explorer.CircuitLegs.All(leg => leg.ResolvedOnTrailNetwork && leg.Waypoints.Length > 8 && leg.LengthMetres > 1000),
+        "every itinerary leg must carry smoothed WalkedTrails waypoints resolved on TrailNetwork");
+
+    foreach (TrailLeg leg in explorer.CircuitLegs)
+    {
+        int fromNode = trails.Anchors[leg.FromKey];
+        int toNode = trails.Anchors[leg.ToKey];
+        Check.That(double.Hypot(leg.Waypoints[0].X - trailGrid.X(fromNode), leg.Waypoints[0].Z - trailGrid.Z(fromNode)) < 1e-6
+            && double.Hypot(leg.Waypoints[^1].X - trailGrid.X(toNode), leg.Waypoints[^1].Z - trailGrid.Z(toNode)) < 1e-6,
+            $"leg {leg.RouteId} endpoints must match FromKey -> ToKey in exact travel direction");
+
+        for (int s = 0; s <= 20; s++)
+        {
+            TrailPosition pos = WorldNotables.SampleLeg(leg, s / 20.0);
+            double offTrail = DistanceToWalkedPaths(trails.Walked, pos.X, pos.Z);
+            Check.That(offTrail < 1e-6 && trails.Walked.Trodden(pos.X, pos.Z),
+                $"leg {leg.RouteId} at progress {pos.Progress:F2} must sit directly on WalkedTrails geometry (off={offTrail:F4}m)");
+        }
+    }
+
+    // Specifically verify a 90-degree bent leg (Port Lee <-> Stonebridge) stays inside the smoothed curve at midpoint,
+    // far from the raw lattice elbow (0, -1000) which sits ~177 m off the drawn trail (#11642 review R11642-4).
+    TrailLeg? bentLeg = explorer.CircuitLegs.FirstOrDefault(l =>
+        (l.FromKey == worldSettlements[0].Key && l.ToKey == worldSettlements[1].Key)
+        || (l.FromKey == worldSettlements[1].Key && l.ToKey == worldSettlements[0].Key));
+    Check.That(bentLeg is not null, "expected explorer circuit to traverse the 90-degree bent Port Lee <-> Stonebridge leg");
+    if (bentLeg is not null)
+    {
+        TrailPosition mid = WorldNotables.SampleLeg(bentLeg, 0.5);
+        double distFromRawCorner = double.Hypot(mid.X - trailGrid.X(nElbow1), mid.Z - trailGrid.Z(nElbow1));
+        Check.That(trails.Walked.Trodden(mid.X, mid.Z) && distFromRawCorner > 100.0,
+            $"bent leg midpoint must follow the smoothed WalkedTrails curve (distFromRawCorner={distFromRawCorner:F1}m, trodden={trails.Walked.Trodden(mid.X, mid.Z)})");
+    }
 
     HashSet<string> visitedTowns = new(StringComparer.Ordinal);
     long? sampleTrailDay = null;
@@ -1805,15 +1858,18 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
     NotableWhereabouts startPos = WorldNotables.Locate(explorer, TestWorldSeed, morning, null);
     NotableWhereabouts endPos = WorldNotables.Locate(explorer, TestWorldSeed, evening, null);
     Check.That(startPos.TrailAt is { } p0 && endPos.TrailAt is { } p1 && p1.Progress > p0.Progress
-        && double.Hypot(p1.X - p0.X, p1.Z - p0.Z) > 200.0,
-        "OnTrail whereabouts must interpolate continuous world coordinates along the resolved TrailLeg");
+        && double.Hypot(p1.X - p0.X, p1.Z - p0.Z) > 200.0
+        && trails.Walked.Trodden(p0.X, p0.Z) && trails.Walked.Trodden(p1.X, p1.Z),
+        "OnTrail whereabouts must interpolate continuous world coordinates directly along WalkedTrails");
 
-    // Player standing near the interpolated trail coordinate sees the traveller walking; far away or suppressed hides them.
+    // Player standing near the interpolated trail coordinate sees the traveller walking right on the drawn trail; far away hides them.
     Vector3 nearRoad = new((float)startPos.TrailAt!.Value.X + 10f, (float)PadHeight, (float)startPos.TrailAt.Value.Z);
     IReadOnlyList<ActiveTownPersonSnapshot> nearTravellers = WorldNotables.TrailTravellersNear(
         resolved, TestWorldSeed, morning, null, nearRoad, 160f, Flat, people);
-    Check.That(nearTravellers.Any(t => t.Person.Id == explorer.Notable.Id && t.State == TownPersonState.Walking && t.Activity == "stroll"),
-        "TrailTravellersNear must project the active OnTrail explorer as a walking snapshot near the road");
+    ActiveTownPersonSnapshot? liveExplorer = nearTravellers.FirstOrDefault(t => t.Person.Id == explorer.Notable.Id);
+    Check.That(liveExplorer is { State: TownPersonState.Walking, Activity: "stroll" }
+        && trails.Walked.Trodden(liveExplorer.Value.WorldPos.X, liveExplorer.Value.WorldPos.Z),
+        "TrailTravellersNear must project the active OnTrail explorer onto the drawn WalkedTrails geometry");
     IReadOnlyList<ActiveTownPersonSnapshot> farTravellers = WorldNotables.TrailTravellersNear(
         resolved, TestWorldSeed, morning, null, nearRoad + new Vector3(10_000f, 0f, 0f), 160f, Flat, people);
     Check.That(farTravellers.All(t => t.Person.Id != explorer.Notable.Id),

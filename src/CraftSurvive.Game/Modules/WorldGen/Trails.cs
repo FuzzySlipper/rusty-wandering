@@ -394,13 +394,17 @@ internal sealed class WalkedTrails
 
     private const ulong WanderSalt = 0x7A11_5E3D_11454UL;
 
+    private readonly MapGrid grid;
     private readonly Dictionary<long, List<int>> index = [];
     private readonly List<(double AX, double AZ, double BX, double BZ, double HalfWidth)> segments = [];
     private readonly List<(int Uses, (double X, double Z)[] Points)> paths = [];
+    private readonly List<int[]> pathChains = [];
+    private readonly Dictionary<long, (int PathIndex, int EdgeIndex)> edgeToPath = [];
     private readonly ulong seed;
 
     internal WalkedTrails(TrailNetwork network, ulong seed)
     {
+        this.grid = network.Grid;
         this.seed = seed ^ WanderSalt;
         MapGrid grid = network.Grid;
         HashSet<int> stops = [.. network.Anchors.Values];
@@ -428,7 +432,7 @@ internal sealed class WalkedTrails
                 (from, at) = (at, onward);
             }
 
-            AddPath([.. chain.Select(n => (grid.X(n), grid.Z(n)))], uses);
+            AddPath([.. chain], [.. chain.Select(n => (grid.X(n), grid.Z(n)))], uses);
         }
 
         foreach (int node in adjacency.Keys.Order())
@@ -443,6 +447,122 @@ internal sealed class WalkedTrails
 
     /// <summary>The smoothed paths, in world metres, each with the most routes that run along it.</summary>
     internal IReadOnlyList<(int Uses, (double X, double Z)[] Points)> Paths => paths;
+
+    /// <summary>
+    /// Resolves the exact smoothed and wandered world-space polyline corresponding to an ordered sequence of lattice
+    /// <paramref name="nodes"/> on the owning <see cref="TrailNetwork"/>, preserving direction and junction continuity (#11642).
+    /// </summary>
+    internal (double X, double Z)[] ResolvePolyline(int[] nodes)
+    {
+        ArgumentNullException.ThrowIfNull(nodes);
+        if (nodes.Length == 0) return [];
+        if (nodes.Length == 1) return [(grid.X(nodes[0]), grid.Z(nodes[0]))];
+
+        List<(double X, double Z)> result = [];
+        int i = 0;
+        while (i + 1 < nodes.Length)
+        {
+            int a = nodes[i], b = nodes[i + 1];
+            if (!edgeToPath.TryGetValue(TrailNetwork.EdgeKey(a, b), out (int PathIndex, int EdgeIndex) owner))
+            {
+                AppendPoint(result, (grid.X(a), grid.Z(a)));
+                AppendPoint(result, (grid.X(b), grid.Z(b)));
+                i++;
+                continue;
+            }
+
+            int[] chain = pathChains[owner.PathIndex];
+            (double X, double Z)[] pts = paths[owner.PathIndex].Points;
+            bool forward = chain[owner.EdgeIndex] == a && chain[owner.EdgeIndex + 1] == b;
+            int startEdge = owner.EdgeIndex;
+            int endEdge = startEdge;
+            int nextI = i + 1;
+
+            while (nextI + 1 < nodes.Length)
+            {
+                if (forward)
+                {
+                    if (endEdge + 1 < chain.Length - 1
+                        && chain[endEdge + 1] == nodes[nextI]
+                        && chain[endEdge + 2] == nodes[nextI + 1])
+                    {
+                        endEdge++;
+                        nextI++;
+                        continue;
+                    }
+                }
+                else
+                {
+                    if (endEdge - 1 >= 0
+                        && chain[endEdge] == nodes[nextI]
+                        && chain[endEdge - 1] == nodes[nextI + 1])
+                    {
+                        endEdge--;
+                        nextI++;
+                        continue;
+                    }
+                }
+
+                break;
+            }
+
+            if (forward && startEdge == 0 && endEdge == chain.Length - 2)
+            {
+                for (int p = 0; p < pts.Length; p++)
+                    AppendPoint(result, pts[p]);
+            }
+            else if (!forward && startEdge == chain.Length - 2 && endEdge == 0)
+            {
+                for (int p = pts.Length - 1; p >= 0; p--)
+                    AppendPoint(result, pts[p]);
+            }
+            else
+            {
+                // Sub-chain slice fallback: locate nearest smoothed vertices to the consumed sub-chain endpoints.
+                int startIdx = NearestVertexIndex(pts, grid.X(nodes[i]), grid.Z(nodes[i]));
+                int endIdx = NearestVertexIndex(pts, grid.X(nodes[nextI]), grid.Z(nodes[nextI]));
+                int step = startIdx <= endIdx ? 1 : -1;
+                for (int p = startIdx; ; p += step)
+                {
+                    AppendPoint(result, pts[p]);
+                    if (p == endIdx) break;
+                }
+            }
+
+            i = nextI;
+        }
+
+        return [.. result];
+    }
+
+    private static void AppendPoint(List<(double X, double Z)> target, (double X, double Z) pt)
+    {
+        if (target.Count > 0)
+        {
+            (double lx, double lz) = target[^1];
+            if (Math.Abs(lx - pt.X) <= 1e-9 && Math.Abs(lz - pt.Z) <= 1e-9)
+                return;
+        }
+
+        target.Add(pt);
+    }
+
+    private static int NearestVertexIndex((double X, double Z)[] pts, double x, double z)
+    {
+        int best = 0;
+        double bestDistSq = double.PositiveInfinity;
+        for (int i = 0; i < pts.Length; i++)
+        {
+            double distSq = Square(pts[i].X - x) + Square(pts[i].Z - z);
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                best = i;
+            }
+        }
+
+        return best;
+    }
 
     /// <summary>Whether a column's middle lies on a trail's trodden earth.</summary>
     internal bool Trodden(double x, double z)
@@ -464,11 +584,15 @@ internal sealed class WalkedTrails
     /// <summary>A path's half-width (m) where this many routes run along it.</summary>
     internal static double HalfWidth(int uses) => Math.Min(WidestHalfMetres, HalfWidthMetres + (HalfWidthPerRoute * Math.Max(0, uses - 1)));
 
-    private void AddPath((double X, double Z)[] points, int uses)
+    private void AddPath(int[] chain, (double X, double Z)[] points, int uses)
     {
         for (int pass = 0; pass < SmoothingPasses; pass++) points = CutCorners(points);
         points = Wander(points);
+        int pathIndex = paths.Count;
         paths.Add((uses, points));
+        pathChains.Add(chain);
+        for (int i = 0; i + 1 < chain.Length; i++)
+            edgeToPath[TrailNetwork.EdgeKey(chain[i], chain[i + 1])] = (pathIndex, i);
         double half = HalfWidth(uses);
         for (int i = 0; i + 1 < points.Length; i++)
         {

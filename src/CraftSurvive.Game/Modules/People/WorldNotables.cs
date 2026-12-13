@@ -677,17 +677,13 @@ internal static class WorldNotables
 
         private ((double X, double Z)[] Waypoints, double LengthMetres) ToWaypoints(int[] nodes)
         {
-            (double X, double Z)[] pts = new (double X, double Z)[nodes.Length];
+            (double X, double Z)[] pts = trails.Walked.ResolvePolyline(nodes);
             double total = 0;
-            for (int i = 0; i < nodes.Length; i++)
+            for (int i = 1; i < pts.Length; i++)
             {
-                pts[i] = (trails.Grid.X(nodes[i]), trails.Grid.Z(nodes[i]));
-                if (i > 0)
-                {
-                    double dx = pts[i].X - pts[i - 1].X;
-                    double dz = pts[i].Z - pts[i - 1].Z;
-                    total += Math.Sqrt((dx * dx) + (dz * dz));
-                }
+                double dx = pts[i].X - pts[i - 1].X;
+                double dz = pts[i].Z - pts[i - 1].Z;
+                total += Math.Sqrt((dx * dx) + (dz * dz));
             }
 
             return (pts, total);
