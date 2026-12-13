@@ -14,9 +14,15 @@ namespace CraftSurvive.Game.Modules.People;
 /// </summary>
 internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
 {
-    private static readonly Vector3 StageOrigin = new(0f, -2048f, 0f);
-    private const float PortraitDistance = 0.58f;
-    private const float PortraitEyeDrop = 0.12f;
+    // Keep the portrait stage close to local origin (under terrain, hidden from the main camera) so world distance fog
+    // never washes out the portrait while remaining well isolated from town geometry.
+    private static readonly Vector3 StageOrigin = new(0f, -24f, 0f);
+    private static readonly Vector3 PortraitKeyColour = new(1.0f, 0.94f, 0.86f);
+    private const float PortraitKeyIntensity = 4.5f;
+    private const float PortraitKeyRange = 4.0f;
+    private const float PortraitKeyDecay = 1.6f;
+    private const float PortraitDistance = 0.66f;
+    private const float PortraitEyeDrop = 0.14f;
     private const float PortraitFovDegrees = 30f;
     private const float PortraitNear = 0.05f;
     private const float PortraitFar = 8f;
@@ -26,6 +32,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     private static readonly CameraViewport FallbackViewport = new(409d / 1920d, 87d / 1080d, 381d / 1920d, 381d / 1080d);
 
     private Camera? portraitCamera;
+    private Light? keyLight;
     private PersonId? shownPersonId;
     private CharacterBody? body;
     private Appearance? appearance;
@@ -150,6 +157,9 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
             portraitCamera = null;
         }
 
+        keyLight?.Dispose();
+        keyLight = null;
+
         composed = false;
         disposed = true;
     }
@@ -175,6 +185,19 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         else
         {
             engine.CameraView.UpdateCamera(new(portraitCamera, descriptor));
+        }
+
+        Vector3 lightPos = new(StageOrigin.X + 0.45f, eyeY + 0.25f, StageOrigin.Z + 1.05f);
+        LightDescriptor key = new(LightKind.Point, PortraitKeyColour, PortraitKeyIntensity, true, lightPos, -Vector3.UnitZ,
+            true, PortraitKeyRange, PortraitKeyDecay, 0, 0, LightShadowIntent.Disabled, 0, 1, true);
+        LightRequest request = new(ProductIds.PeoplePortraitLightId, false, 0, key);
+        if (keyLight is null)
+        {
+            keyLight = engine.Graphics.CreateLight(request);
+        }
+        else
+        {
+            engine.Graphics.UpdateLight(new(keyLight, request));
         }
     }
 

@@ -199,6 +199,7 @@ internal static class ProductIds
 
     /// <summary>Reserved 3D parahuman portrait object (#11641), placed in the portrait frame's window.</summary>
     internal const ulong PeoplePortraitId = 0x9_4800UL;
+    internal const ulong PeoplePortraitLightId = 0x9_4801UL;
 
     internal const ulong TownServiceBase = 0x9_1000UL;
     internal const ulong TownBlockerBase = 0x9_2000UL;

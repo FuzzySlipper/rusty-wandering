@@ -136,8 +136,6 @@ internal static class WorldNotables
         TownAnchor fallbackHome = anchors.ByKind(TownAnchorKind.InnDoor).FirstOrDefault()
             ?? anchors.ByKind(TownAnchorKind.HomeDoor).FirstOrDefault()
             ?? anchors.FallbackArrival;
-        TownAnchor? fallbackWork = anchors.ByKind(TownAnchorKind.WorkPost).FirstOrDefault()
-            ?? anchors.ByKind(TownAnchorKind.Counter).FirstOrDefault();
 
         List<PersonRecord> visiting = [];
         foreach (ResolvedNotable entry in notables)
@@ -154,10 +152,10 @@ internal static class WorldNotables
             double eveningNudge = shading.ScheduleNudges.EveningSocial + (tradition?.ScheduleNudges.EveningSocial ?? 0);
             double devotionalNudge = shading.ScheduleNudges.Devotional + (tradition?.ScheduleNudges.Devotional ?? 0);
 
+            // Leave Work null so visiting notables spread across open market/street/quay anchors instead of crowding
+            // the innkeeper's doorway until dedicated Reckoning House / harbour office blocks exist (#11642).
             PersonAnchorRef homeRef = new(fallbackHome.Column, fallbackHome.Row, fallbackHome.Slot, "notable.lodging", "lodging", null, fallbackHome.Service);
-            PersonAnchorRef? workRef = !entry.Spec.Itinerant && fallbackWork is not null
-                ? new PersonAnchorRef(fallbackWork.Column, fallbackWork.Row, fallbackWork.Slot, "notable.post", "post", null, fallbackWork.Service)
-                : null;
+            PersonAnchorRef? workRef = null;
 
             visiting.Add(new PersonRecord(
                 n.Id,

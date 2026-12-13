@@ -447,10 +447,15 @@ internal sealed class PeoplePresence : IDisposable
             return (walkClip, speed);
         }
 
+        double pick = TownPopulation.Unit($"idle-clip|{snap.Person.Id.Value}|{snap.Activity}");
+        float rate = 0.90f + ((float)TownPopulation.Unit($"idle-rate|{snap.Person.Id.Value}") * 0.20f);
         if (snap.Activity == "work")
-            return (ClipWork, 1.0f);
+        {
+            string workClip = pick < 0.45 ? ClipWork : pick < 0.75 ? ClipRelaxedIdle : ClipIdle;
+            return (workClip, rate);
+        }
 
-        string idleClip = TownPopulation.Unit($"idle-clip|{snap.Person.Id.Value}") < 0.5 ? ClipIdle : ClipRelaxedIdle;
-        return (idleClip, 1.0f);
+        string idleClip = pick < 0.5 ? ClipIdle : ClipRelaxedIdle;
+        return (idleClip, rate);
     }
 }
