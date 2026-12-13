@@ -221,6 +221,16 @@
         "style": "trousers",
         "texture": "wy-trousers-tintable",
         "weight": 0.35
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-buckskin-legging-trousers",
+        "weight": 0.75
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-herringbone-tweed-trousers",
+        "weight": 0.45
       }
     ],
     "cloak": [

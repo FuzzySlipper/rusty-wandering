@@ -184,6 +184,21 @@
         "style": "trousers",
         "texture": "wy-trousers-tintable",
         "weight": 0.2
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-striped-morning-trousers",
+        "weight": 0.7
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-herringbone-tweed-trousers",
+        "weight": 0.5
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-tweed-trousers-tintable",
+        "weight": 0.45
       }
     ],
     "cloak": [

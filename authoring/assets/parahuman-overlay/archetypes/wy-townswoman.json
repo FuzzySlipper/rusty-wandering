@@ -276,6 +276,36 @@
         "style": "long-skirt",
         "texture": "wy-quilted-skirt-tintable",
         "weight": 0.28
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-calico-floral-skirt",
+        "weight": 0.6
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-homespun-linsey-skirt",
+        "weight": 0.6
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-gingham-check-skirt",
+        "weight": 0.55
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tartan-winter-skirt",
+        "weight": 0.5
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tiered-gentry-skirt",
+        "weight": 0.35
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tiered-skirt-tintable",
+        "weight": 0.4
       }
     ],
     "cloak": [

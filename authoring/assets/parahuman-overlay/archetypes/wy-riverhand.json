@@ -238,6 +238,16 @@
         "style": "trousers",
         "texture": "wy-duck-work-trousers-tintable",
         "weight": 0.4
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-indigo-sailcloth-trousers",
+        "weight": 0.75
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-tweed-trousers-tintable",
+        "weight": 0.35
       }
     ],
     "cloak": [

@@ -218,6 +218,26 @@
         "style": "long-skirt",
         "texture": "wy-long-skirt-tintable",
         "weight": 0.2
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tiered-gentry-skirt",
+        "weight": 0.75
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tiered-skirt-tintable",
+        "weight": 0.7
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tartan-winter-skirt",
+        "weight": 0.55
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-calico-floral-skirt",
+        "weight": 0.35
       }
     ],
     "cloak": [

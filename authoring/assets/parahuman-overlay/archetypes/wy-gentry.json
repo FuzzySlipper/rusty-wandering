@@ -187,6 +187,26 @@
         "style": "trousers",
         "texture": "wy-riding-breeches",
         "weight": 0.25
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-striped-morning-trousers",
+        "weight": 0.75
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-plaid-wool-trousers",
+        "weight": 0.55
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-herringbone-tweed-trousers",
+        "weight": 0.45
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-tweed-trousers-tintable",
+        "weight": 0.5
       }
     ],
     "cloak": [
