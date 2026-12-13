@@ -1,0 +1,61 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "male",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-riding-boots",
+    "belt": "wy-leather-belt",
+    "hair": "tousled-medium-tintable",
+    "hat": "round-crown-hat",
+    "beard": "frontier-bushy-beard",
+    "neck": "wool-muffler-scarf"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 1,
+    "body.age": 0.52,
+    "body.muscle": 0.52,
+    "body.fat": 0.28,
+    "body.proportions": 0.8,
+    "body.shoulderWidth": 1.04,
+    "body.waistWidth": 0.98,
+    "frame.height": 1.81,
+    "outfit.top": "robe",
+    "outfit.neckline": "folded",
+    "outfit.hemLength": 0.06,
+    "outfit.sleeveLength": 1.28,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "none",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.62,
+    "outfit.fullness": 0.46,
+    "style.skinTone": "#b8825e",
+    "style.eyeColor": "#4c5054",
+    "style.hairColor": "#5c3926"
+  },
+  "wardrobeTints": {},
+  "garmentTextures": {
+    "top": "wy-oilskin-duster-coat",
+    "bottom": "wy-charcoal-duck-trousers"
+  },
+  "garmentTints": {},
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-guide-m",
+    "brows": "wy-guide-m",
+    "lips": "wy-guide-m",
+    "nose": "wy-guide-m",
+    "complexion": "wy-guide-m",
+    "irises": "amiga-crisp",
+    "browColor": "#3b2c22",
+    "eyeColor": "#4c5054",
+    "nearest": true,
+    "irisPx": 9
+  }
+}

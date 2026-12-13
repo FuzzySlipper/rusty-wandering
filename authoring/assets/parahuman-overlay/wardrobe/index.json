@@ -977,6 +977,33 @@
       "defaultTint": "#7a3b34"
     },
     {
+      "id": "fur-trapper-mantle",
+      "slot": "neck",
+      "label": "1840s Frontier Fur Trapper Shoulder Mantle",
+      "tags": [
+        "unisex",
+        "1840s",
+        "neck",
+        "fur",
+        "mantle",
+        "pelisse",
+        "collar",
+        "trapper",
+        "winter",
+        "outerwear",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "file": "neck/fur-trapper-mantle.glb",
+      "meta": "neck/fur-trapper-mantle.json",
+      "mirror": false,
+      "tintable": false,
+      "tris": 4500,
+      "glbBytes": 268764,
+      "source": "pixal3d-mv+vagrant-drawn-4view-nb3",
+      "updatedAt": "2026-12-13T11:36:52Z"
+    },
+    {
       "id": "silk-cravat",
       "slot": "neck",
       "label": "1850s Folded Silk Cravat & Stickpin",
@@ -1001,6 +1028,32 @@
       "updatedAt": "2026-12-13T01:25:54Z",
       "tintable": true,
       "defaultTint": "#4c3238"
+    },
+    {
+      "id": "wool-muffler-scarf",
+      "slot": "neck",
+      "label": "1840s Woven Winter Wool Muffler Scarf",
+      "tags": [
+        "unisex",
+        "1840s",
+        "neck",
+        "scarf",
+        "muffler",
+        "wool",
+        "winter",
+        "traveler",
+        "coachman",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "file": "neck/wool-muffler-scarf.glb",
+      "meta": "neck/wool-muffler-scarf.json",
+      "mirror": false,
+      "tintable": false,
+      "tris": 4000,
+      "glbBytes": 298168,
+      "source": "pixal3d-mv+vagrant-drawn-4view-nb3",
+      "updatedAt": "2026-12-13T11:36:52Z"
     },
     {
       "id": "canvas-rucksack",

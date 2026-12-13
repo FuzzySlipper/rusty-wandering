@@ -212,6 +212,12 @@
         "hemLength": -0.06,
         "texture": "wy-naval-pea-coat",
         "weight": 0.32
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.18,
+        "texture": "wy-cropped-reefer-jacket",
+        "weight": 0.34
       }
     ]
   },
@@ -250,6 +256,10 @@
       {
         "id": null,
         "weight": 0.52
+      },
+      {
+        "id": "wool-muffler-scarf",
+        "weight": 0.28
       }
     ],
     "hair": [

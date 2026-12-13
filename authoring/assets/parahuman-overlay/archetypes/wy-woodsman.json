@@ -169,6 +169,14 @@
         "hemLength": 0.0,
         "texture": "wy-checked-flannel-shirt",
         "weight": 0.28
+      },
+      {
+        "style": "robe",
+        "neckline": "folded",
+        "sleeveLength": 1.28,
+        "hemLength": 0.06,
+        "texture": "wy-oilskin-duster-coat",
+        "weight": 0.22
       }
     ],
     "bottom": [
@@ -195,6 +203,24 @@
         "hemLength": 0.04,
         "texture": "wy-frock-coat-tintable",
         "weight": 0.25
+      },
+      {
+        "style": "long",
+        "hemLength": 0.02,
+        "texture": "wy-tartan-traveler-cloak",
+        "weight": 0.26
+      },
+      {
+        "style": "short",
+        "hemLength": 0.0,
+        "texture": "wy-coachman-wool-capelet",
+        "weight": 0.22
+      },
+      {
+        "style": "tabard",
+        "hemLength": -0.02,
+        "texture": "wy-frontier-serape-poncho",
+        "weight": 0.16
       }
     ]
   },
@@ -221,6 +247,14 @@
       {
         "id": null,
         "weight": 0.5
+      },
+      {
+        "id": "wool-muffler-scarf",
+        "weight": 0.25
+      },
+      {
+        "id": "fur-trapper-mantle",
+        "weight": 0.25
       }
     ],
     "pack": [

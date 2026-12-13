@@ -1,0 +1,70 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "fur-trapper-mantle",
+  "slot": "neck",
+  "label": "1840s Frontier Fur Trapper Shoulder Mantle",
+  "tags": [
+    "unisex",
+    "1840s",
+    "neck",
+    "fur",
+    "mantle",
+    "pelisse",
+    "collar",
+    "trapper",
+    "winter",
+    "outerwear",
+    "wandering-years",
+    "vagrant-drawn"
+  ],
+  "file": "neck/fur-trapper-mantle.glb",
+  "mirror": false,
+  "tintable": false,
+  "source": "pixal3d-mv+vagrant-drawn-4view-nb3",
+  "prompt": "",
+  "tris": 4500,
+  "verts": 5105,
+  "glbBytes": 268764,
+  "boundsMin": [
+    -0.4635,
+    -0.2,
+    -0.3039
+  ],
+  "boundsMax": [
+    0.4635,
+    0.2,
+    0.3039
+  ],
+  "attach": {
+    "mode": "bone-box",
+    "bone": "neck",
+    "boxMinM": [
+      -0.25,
+      -0.2,
+      -0.17
+    ],
+    "boxMaxM": [
+      0.25,
+      0.055,
+      0.17
+    ]
+  },
+  "fit": {
+    "offsetM": [
+      0.0,
+      -0.012,
+      0.008
+    ],
+    "rotDeg": [
+      0,
+      0,
+      0
+    ],
+    "scaleMult": [
+      1.18,
+      1.06,
+      1.12
+    ]
+  },
+  "updatedAt": "2026-12-13T11:36:52Z"
+}

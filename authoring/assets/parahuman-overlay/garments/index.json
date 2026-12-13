@@ -73,6 +73,27 @@
       "updatedAt": "2026-12-13T10:36:22Z"
     },
     {
+      "id": "wy-coachman-wool-capelet",
+      "garment": "cloak",
+      "label": "1840s Coachman Heavy Wool Shoulder Capelet (Espresso-Charcoal)",
+      "file": "cloak/wy-coachman-wool-capelet.png",
+      "tags": [
+        "1840s",
+        "cloak",
+        "capelet",
+        "coachman",
+        "inverness",
+        "outerwear",
+        "winter",
+        "traveler",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
       "id": "wy-cranberry-wool-shawl",
       "garment": "cloak",
       "slot": "cloak",
@@ -150,6 +171,28 @@
       ]
     },
     {
+      "id": "wy-tartan-traveler-cloak",
+      "garment": "cloak",
+      "label": "1840s Heavy Forest-Tartan Wool Traveling Cloak",
+      "file": "cloak/wy-tartan-traveler-cloak.png",
+      "tags": [
+        "1840s",
+        "cloak",
+        "tartan",
+        "plaid",
+        "mantle",
+        "outerwear",
+        "winter",
+        "traveler",
+        "woodsman",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
       "id": "wy-wool-shawl-tintable",
       "garment": "cloak",
       "slot": "cloak",
@@ -200,6 +243,27 @@
         "wool",
         "pixel-256"
       ]
+    },
+    {
+      "id": "wy-cropped-reefer-jacket",
+      "garment": "coat",
+      "label": "1840s Cropped Wool Reefer / Sailor Monkey-Jacket (Slate-Moss)",
+      "file": "coat/wy-cropped-reefer-jacket.png",
+      "tags": [
+        "1840s",
+        "coat",
+        "jacket",
+        "reefer",
+        "cropped",
+        "sailor",
+        "drover",
+        "outerwear",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T11:34:35Z"
     },
     {
       "id": "wy-frock-coat-tintable",
@@ -329,6 +393,29 @@
       ]
     },
     {
+      "id": "wy-reefer-jacket-tintable",
+      "garment": "coat",
+      "label": "1840s Cropped Reefer Jacket (Tintable)",
+      "file": "coat/wy-reefer-jacket-tintable.png",
+      "tags": [
+        "1840s",
+        "coat",
+        "jacket",
+        "reefer",
+        "cropped",
+        "sailor",
+        "drover",
+        "outerwear",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver"
+      ],
+      "tintable": true,
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
       "id": "wy-sage-spencer-jacket",
       "garment": "coat",
       "slot": "cloak",
@@ -405,6 +492,73 @@
         "tintable",
         "pixel-256"
       ]
+    },
+    {
+      "id": "wy-sheepskin-frontier-jerkin",
+      "garment": "jerkin",
+      "label": "1840s Shearling-Lined Leather Frontier Jerkin",
+      "file": "jerkin/wy-sheepskin-frontier-jerkin.png",
+      "tags": [
+        "1840s",
+        "jerkin",
+        "vest",
+        "sheepskin",
+        "leather",
+        "outerwear",
+        "woodsman",
+        "frontier",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
+      "id": "wy-duster-coat-tintable",
+      "garment": "robe",
+      "label": "1840s Long Belted Frontier Duster Coat (Tintable)",
+      "file": "robe/wy-duster-coat-tintable.png",
+      "tags": [
+        "1840s",
+        "robe",
+        "duster",
+        "oilskin",
+        "slicker",
+        "coat",
+        "outerwear",
+        "traveler",
+        "frontier",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver"
+      ],
+      "tintable": true,
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
+      "id": "wy-oilskin-duster-coat",
+      "garment": "robe",
+      "label": "1840s Waxed Oilskin Frontier Duster Coat (Ochre-Umber)",
+      "file": "robe/wy-oilskin-duster-coat.png",
+      "tags": [
+        "1840s",
+        "robe",
+        "duster",
+        "oilskin",
+        "slicker",
+        "coat",
+        "outerwear",
+        "traveler",
+        "frontier",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T11:34:35Z"
     },
     {
       "id": "wy-bodice-blouse-tintable",
@@ -829,6 +983,50 @@
         "bespoke",
         "pixel-256"
       ]
+    },
+    {
+      "id": "wy-frontier-serape-poncho",
+      "garment": "tabard",
+      "label": "1840s Woven Wool Frontier Poncho / Serape",
+      "file": "tabard/wy-frontier-serape-poncho.png",
+      "tags": [
+        "1840s",
+        "tabard",
+        "poncho",
+        "serape",
+        "blanket",
+        "outerwear",
+        "frontier",
+        "traveler",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
+      "id": "wy-serape-poncho-tintable",
+      "garment": "tabard",
+      "label": "1840s Woven Frontier Blanket Poncho (Tintable)",
+      "file": "tabard/wy-serape-poncho-tintable.png",
+      "tags": [
+        "1840s",
+        "tabard",
+        "poncho",
+        "serape",
+        "blanket",
+        "outerwear",
+        "frontier",
+        "traveler",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver"
+      ],
+      "tintable": true,
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T11:34:35Z"
     },
     {
       "id": "wy-charcoal-duck-trousers",

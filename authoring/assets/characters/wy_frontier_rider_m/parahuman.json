@@ -1,0 +1,63 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "male",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-riding-boots",
+    "belt": "wy-leather-belt",
+    "hair": "swept-parted-tintable",
+    "hat": "fur-cap",
+    "beard": "muttonchops-sideburns",
+    "neck": "fur-trapper-mantle",
+    "bandolier": "leather-cross-strap"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 1,
+    "body.age": 0.44,
+    "body.muscle": 0.56,
+    "body.fat": 0.22,
+    "body.proportions": 0.8,
+    "body.shoulderWidth": 1.04,
+    "body.waistWidth": 0.94,
+    "frame.height": 1.79,
+    "outfit.top": "shirt",
+    "outfit.neckline": "folded",
+    "outfit.hemLength": -0.18,
+    "outfit.sleeveLength": 1.06,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "coat",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.6,
+    "outfit.fullness": 0.36,
+    "style.skinTone": "#cfa07c",
+    "style.eyeColor": "#4d6175",
+    "style.hairColor": "#3b2c22"
+  },
+  "wardrobeTints": {},
+  "garmentTextures": {
+    "top": "wy-checked-flannel-shirt",
+    "bottom": "wy-riding-breeches",
+    "cloak": "wy-cropped-reefer-jacket"
+  },
+  "garmentTints": {},
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-baker-m",
+    "brows": "wy-baker-m",
+    "lips": "wy-baker-m",
+    "nose": "wy-baker-m",
+    "complexion": "wy-baker-m",
+    "irises": "amiga-crisp",
+    "browColor": "#3b2c22",
+    "eyeColor": "#4d6175",
+    "nearest": true,
+    "irisPx": 9
+  }
+}

@@ -330,6 +330,20 @@
         "id": null,
         "weight": 0.7
       }
+    ],
+    "neck": [
+      {
+        "id": null,
+        "weight": 0.65
+      },
+      {
+        "id": "wool-muffler-scarf",
+        "weight": 0.2
+      },
+      {
+        "id": "fur-trapper-mantle",
+        "weight": 0.15
+      }
     ]
   },
   "faceSets": [
