@@ -1634,6 +1634,103 @@ Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, 
     });
 });
 
+Check.Section("PeoplePresence allocates unique ObjectIds across resident turnover wraps and defers recycling until retirement flush (#11641)", () =>
+{
+    // 1. Full ProductIds.PeopleAppearanceLimit wrap test (retaining slot 0 past creation 1,025+).
+    PeoplePresence.AppearanceIdPool pool = new(ProductIds.PeopleAppearanceBase, ProductIds.PeopleAppearanceLimit);
+    Check.That(pool.TryRent(out ulong retainedId), "first resident rents slot 0 cleanly");
+    Check.Equal(ProductIds.PeopleAppearanceBase, retainedId, "first rented ID starts at PeopleAppearanceBase");
+
+    int wraps = ProductIds.PeopleAppearanceLimit + 64;
+    for (int i = 0; i < wraps; i++)
+    {
+        Check.That(pool.TryRent(out ulong transientId), $"transient rent #{i + 1} succeeds");
+        Check.That(transientId != retainedId, $"transient rent #{i + 1} must never collide with retained ID across wrap");
+        Check.That(transientId >= ProductIds.PeopleAppearanceBase
+            && transientId < ProductIds.PeopleAppearanceBase + (ulong)ProductIds.PeopleAppearanceLimit,
+            "rented ID stays inside ProductIds.PeopleAppearanceBase range");
+        pool.Release(transientId);
+    }
+
+    Check.Equal(1, pool.AllocatedCount, "only retained resident remains allocated after releasing transient IDs");
+
+    // 2. End-to-end PeoplePresence turnover regression with real EngineTestHost snapshots across multiple wraps (slotLimit=4).
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat);
+        sim.Update(site, _ => roster, null, new WorldTime(1, 10.0 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+
+        IReadOnlyList<ActiveTownPersonSnapshot> visible = sim.VisiblePeople();
+        Check.That(visible.Count >= 3, "expected at least 3 visible residents in Cedar Run for turnover regression");
+
+        ActiveTownPersonSnapshot residentA = visible[0];
+        ActiveTownPersonSnapshot residentB = visible[1];
+        ActiveTownPersonSnapshot residentC = visible[2];
+        Vector3 nearPlayer = residentA.WorldPos + new Vector3(2f, 0f, 2f);
+
+        using PeoplePresence presence = new(engine, w => w - origin, deferredBodies: false, includeGarments: false, slotLimit: 4);
+
+        // Initial frame: retain resident A while resident B enters.
+        presence.Sync(site.Key, [residentA, residentB], nearPlayer);
+        AppearanceFact[] initialFacts = presence.Facts(visible: true);
+        Check.Equal(2, initialFacts.Length, "both A and B emit facts initially");
+        Check.Equal(2, initialFacts.Select(f => f.ObjectId).Distinct().Count(), "initial facts have distinct ObjectIds");
+        ulong residentAId = initialFacts[0].ObjectId;
+        engine.Graphics.PublishSnapshot(initialFacts);
+        presence.AfterAppearanceSnapshot(drawn: true);
+
+        // Repeatedly retire and re-add resident B 12 times (3 full wraps of slotLimit=4) while resident A stays retained.
+        for (int cycle = 0; cycle < 12; cycle++)
+        {
+            // Retire B (A stays).
+            presence.Sync(site.Key, [residentA], nearPlayer);
+            AppearanceFact[] onlyA = presence.Facts(visible: true);
+            Check.Equal(1, onlyA.Length, $"cycle {cycle}: only A emits fact while B is indoors");
+            Check.Equal(residentAId, onlyA[0].ObjectId, $"cycle {cycle}: retained resident A preserves its ObjectId");
+            engine.Graphics.PublishSnapshot(onlyA);
+            presence.AfterAppearanceSnapshot(drawn: true);
+
+            // Re-add B alongside retained A.
+            presence.Sync(site.Key, [residentA, residentB], nearPlayer);
+            AppearanceFact[] both = presence.Facts(visible: true);
+            Check.Equal(2, both.Length, $"cycle {cycle}: both A and re-added B emit facts");
+            Check.Equal(2, both.Select(f => f.ObjectId).Distinct().Count(),
+                $"cycle {cycle}: live AppearanceFact.ObjectIds must stay unique across allocator wrap");
+            Check.That(both.Any(f => f.ObjectId == residentAId), $"cycle {cycle}: retained resident A keeps its original ObjectId");
+            engine.Graphics.PublishSnapshot(both);
+            presence.AfterAppearanceSnapshot(drawn: true);
+            Check.Equal(2, presence.AnimatingCount, $"cycle {cycle}: both residents animate on distinct object identities");
+        }
+
+        // Same-frame turnover before FlushRetired: swap B out and C in on the same Sync so B's ID is pending retirement
+        // and MUST NOT be handed to C until after PublishSnapshot + AfterAppearanceSnapshot flush B.
+        ulong bIdBeforeSwap = presence.Facts(visible: true).Single(f => f.ObjectId != residentAId).ObjectId;
+        presence.Sync(site.Key, [residentA, residentC], nearPlayer);
+        AppearanceFact[] withC = presence.Facts(visible: true);
+        Check.Equal(2, withC.Length, "same-frame swap emits facts for A and C");
+        ulong cId = withC.Single(f => f.ObjectId != residentAId).ObjectId;
+        Check.That(cId != residentAId && cId != bIdBeforeSwap,
+            "newly created resident C must not reuse retained A's ID or pending-retirement B's ID before FlushRetired");
+        engine.Graphics.PublishSnapshot(withC);
+        presence.AfterAppearanceSnapshot(drawn: true);
+
+        presence.ReleaseTown();
+        engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+        presence.AfterAppearanceSnapshot(drawn: false);
+    });
+});
+
 Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circulating fellow explorers cleanly (#11642)", () =>
 {
     Check.That(people.Notables.Count >= 6, "notables.json should define initial Port Lee notables and trail explorers");

@@ -56,15 +56,70 @@ internal sealed class PeoplePresence : IDisposable
 
     private sealed class RetiredResources
     {
+        internal ulong ObjectId { get; init; }
         internal AnimationInstance? Instance { get; init; }
         internal Appearance? Appearance { get; init; }
         internal RenderResource? Mesh { get; init; }
+    }
+
+    /// <summary>
+    /// Tracks live and pending-retirement appearance object IDs within <c>[baseId, baseId + limit)</c> so resident
+    /// turnover wrapping past <c>limit</c> never collides with a retained or un-flushed resident's <c>ObjectId</c> (#11641).
+    /// </summary>
+    internal sealed class AppearanceIdPool
+    {
+        private readonly ulong baseId;
+        private readonly int limit;
+        private readonly HashSet<ulong> inUse = [];
+        private int nextOffset;
+
+        internal AppearanceIdPool(ulong baseId, int limit)
+        {
+            if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
+            this.baseId = baseId;
+            this.limit = limit;
+        }
+
+        internal int AllocatedCount => inUse.Count;
+
+        internal bool TryRent(out ulong objectId)
+        {
+            if (inUse.Count >= limit)
+            {
+                objectId = 0;
+                return false;
+            }
+
+            for (int probe = 0; probe < limit; probe++)
+            {
+                int slot = (nextOffset + probe) % limit;
+                ulong candidate = baseId + (ulong)slot;
+                if (inUse.Add(candidate))
+                {
+                    nextOffset = (slot + 1) % limit;
+                    objectId = candidate;
+                    return true;
+                }
+            }
+
+            objectId = 0;
+            return false;
+        }
+
+        internal void Release(ulong objectId) => inUse.Remove(objectId);
+
+        internal void Clear()
+        {
+            inUse.Clear();
+            nextOffset = 0;
+        }
     }
 
     private readonly IEngineContext engine;
     private readonly Func<Vector3, Vector3> toLocal;
     private readonly bool deferredBodies;
     private readonly bool includeGarments;
+    private readonly AppearanceIdPool idPool;
     private readonly Dictionary<PersonId, ResidentBody> residents = [];
     private readonly List<RetiredResources> retired = [];
     private readonly HashSet<PersonId> seenThisFrame = [];
@@ -75,7 +130,6 @@ internal sealed class PeoplePresence : IDisposable
     private bool overlayLoaded;
     private string? initError;
     private string? activeTownKey;
-    private ulong nextSlotOffset;
     private Vector3 lastPlayerWorldPos;
     private bool disposed;
 
@@ -83,12 +137,16 @@ internal sealed class PeoplePresence : IDisposable
         IEngineContext engine,
         Func<Vector3, Vector3> toLocal,
         bool deferredBodies = true,
-        bool includeGarments = true)
+        bool includeGarments = true,
+        int slotLimit = ProductIds.PeopleAppearanceLimit)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
         this.deferredBodies = deferredBodies;
         this.includeGarments = includeGarments;
+        if (slotLimit <= 0 || slotLimit > ProductIds.PeopleAppearanceLimit)
+            throw new ArgumentOutOfRangeException(nameof(slotLimit));
+        idPool = new(ProductIds.PeopleAppearanceBase, slotLimit);
     }
 
     internal bool ResourcesReady => bundle is not null && clipPack is not null;
@@ -133,9 +191,17 @@ internal sealed class PeoplePresence : IDisposable
             seenThisFrame.Add(snap.Person.Id);
             if (!residents.TryGetValue(snap.Person.Id, out ResidentBody? entry))
             {
-                if (residents.Count >= ProductIds.PeopleAppearanceLimit) continue;
-                entry = CreateResidentBody(snap);
-                residents[snap.Person.Id] = entry;
+                if (!idPool.TryRent(out ulong objectId)) continue;
+                try
+                {
+                    entry = CreateResidentBody(snap, objectId);
+                    residents[snap.Person.Id] = entry;
+                }
+                catch
+                {
+                    idPool.Release(objectId);
+                    throw;
+                }
             }
 
             entry.LastSnapshot = snap;
@@ -303,6 +369,7 @@ internal sealed class PeoplePresence : IDisposable
         if (disposed) return;
         RetireAll();
         FlushRetired();
+        idPool.Clear();
         if (bundle is CharacterBundleHandle b)
         {
             engine.Characters.CloseBundle(b);
@@ -356,9 +423,8 @@ internal sealed class PeoplePresence : IDisposable
         }
     }
 
-    private ResidentBody CreateResidentBody(ActiveTownPersonSnapshot snap)
+    private ResidentBody CreateResidentBody(ActiveTownPersonSnapshot snap, ulong objectId)
     {
-        ulong objectId = ProductIds.PeopleAppearanceBase + (nextSlotOffset++ % (ulong)ProductIds.PeopleAppearanceLimit);
         byte[] recipe = PersonRecipeBuilder.BuildUtf8(snap.Person, includeGarments);
         CharacterBodyRequest request = new(
             bundle!.Value, recipe, CharacterLod.Low, clipPack!, CrowdSkinTextureSize, Nearest: true, Deferred: deferredBodies, SoftSlots: "");
@@ -414,6 +480,7 @@ internal sealed class PeoplePresence : IDisposable
     {
         retired.Add(new RetiredResources
         {
+            ObjectId = entry.ObjectId,
             Instance = entry.Instance,
             Appearance = entry.Appearance,
             Mesh = entry.Body.Mesh,
@@ -432,6 +499,7 @@ internal sealed class PeoplePresence : IDisposable
             item.Instance?.Dispose();
             item.Appearance?.Dispose();
             item.Mesh?.Dispose();
+            idPool.Release(item.ObjectId);
         }
 
         retired.Clear();
