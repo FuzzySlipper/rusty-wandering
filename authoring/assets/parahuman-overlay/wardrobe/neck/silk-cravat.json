@@ -1,0 +1,71 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "silk-cravat",
+  "slot": "neck",
+  "label": "1850s Folded Silk Cravat & Stickpin",
+  "tags": [
+    "1850s",
+    "town",
+    "gentry",
+    "neck",
+    "cravat",
+    "silk",
+    "stickpin",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "neck/silk-cravat.glb",
+  "mirror": false,
+  "source": "pixal3d-mv",
+  "prompt": "",
+  "rawTris": 119996,
+  "tris": 1800,
+  "verts": 848,
+  "uvIslands": 399,
+  "glbBytes": 124640,
+  "boundsMin": [
+    -0.402,
+    -0.4569,
+    -0.4759
+  ],
+  "boundsMax": [
+    0.3874,
+    0.1456,
+    0.495
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      22.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.02,
+      1.02,
+      1.02
+    ],
+    "offsetM": [
+      0.0,
+      -0.004,
+      0.006
+    ],
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "neck",
+    "boxMinM": [
+      -0.11,
+      -0.095,
+      -0.095
+    ],
+    "boxMaxM": [
+      0.11,
+      0.045,
+      0.115
+    ]
+  },
+  "updatedAt": "2026-12-13T01:25:54Z",
+  "tintable": true,
+  "defaultTint": "#4c3238"
+}

@@ -1,0 +1,72 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "poke-bonnet",
+  "slot": "hat",
+  "label": "1840s Woven Straw Town Poke Bonnet",
+  "tags": [
+    "1840s",
+    "town",
+    "frontier",
+    "hat",
+    "bonnet",
+    "poke-bonnet",
+    "straw",
+    "female",
+    "wandering-years"
+  ],
+  "file": "hat/poke-bonnet.glb",
+  "mirror": false,
+  "source": "pixal3d-mv",
+  "prompt": "",
+  "rawTris": 119998,
+  "tris": 2600,
+  "verts": 1272,
+  "uvIslands": 267,
+  "glbBytes": 202044,
+  "boundsMin": [
+    -0.4919,
+    -0.4956,
+    -0.3665
+  ],
+  "boundsMax": [
+    0.4999,
+    0.4933,
+    0.4073
+  ],
+  "fit": {
+    "rotDeg": [
+      12.0,
+      24.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.14,
+      1.14,
+      1.14
+    ],
+    "offsetM": [
+      0.0,
+      -0.022,
+      0.018
+    ],
+    "hairPolicy": "tuck-crown"
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.138,
+    "tuckCrownScale": 0.8
+  },
+  "updatedAt": "2026-12-13T01:25:54Z"
+}

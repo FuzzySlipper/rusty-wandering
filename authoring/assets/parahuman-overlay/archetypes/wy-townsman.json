@@ -383,6 +383,20 @@
       "browColor": "#28201b",
       "nearest": true,
       "irisPx": 9
+    },
+    {
+      "id": "wy-doctor-m",
+      "weight": 0.65,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-doctor-m",
+      "brows": "wy-doctor-m",
+      "lips": "wy-doctor-m",
+      "nose": "wy-doctor-m",
+      "complexion": "wy-doctor-m",
+      "irises": "amiga-crisp",
+      "browColor": "#3b3a3e",
+      "nearest": true,
+      "irisPx": 9
     }
   ]
 }

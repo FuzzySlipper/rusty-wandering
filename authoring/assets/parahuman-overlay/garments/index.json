@@ -173,6 +173,31 @@
       }
     },
     {
+      "id": "wy-pinstripe-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal-Slate Pinstripe Gentleman Trousers (1850s)",
+      "file": "trousers/wy-pinstripe-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.984
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "trousers",
+        "pinstripe",
+        "gentry",
+        "wool",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-trousers-tintable",
       "garment": "trousers",
       "slot": "bottom",
@@ -271,6 +296,58 @@
         "capelet",
         "wool",
         "female",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-moss-riding-cloak",
+      "garment": "cloak",
+      "slot": "cloak",
+      "label": "Wandering Years Moss-Green Heavy Wool Traveling Cloak (1840s)",
+      "file": "cloak/wy-moss-riding-cloak.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "cloak:long",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "cloak",
+        "riding-cloak",
+        "rain-cloak",
+        "wool",
+        "traveler",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-riding-cloak-tintable",
+      "garment": "cloak",
+      "slot": "cloak",
+      "label": "Wandering Years Full-Length Heavy Wool Traveling Cloak (Tintable, 1840s)",
+      "file": "cloak/wy-riding-cloak-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#515a39",
+      "uvLayout": "v1",
+      "shell": "cloak:long",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "cloak",
+        "riding-cloak",
+        "rain-cloak",
+        "wool",
+        "tintable",
         "pixel-256"
       ]
     },
@@ -512,6 +589,56 @@
       ]
     },
     {
+      "id": "wy-brocade-waistcoat",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Burgundy-Plum Brocade Waistcoat (1850s)",
+      "file": "waistcoat/wy-brocade-waistcoat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.493,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "waistcoat",
+        "brocade",
+        "gentry",
+        "wool",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-brocade-waistcoat-tintable",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Woven Brocade Waistcoat (Tintable, 1850s)",
+      "file": "waistcoat/wy-brocade-waistcoat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#4c2832",
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.493,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "waistcoat",
+        "brocade",
+        "gentry",
+        "tintable",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-plaid-waistcoat",
       "garment": "waistcoat",
       "slot": "cloak",
@@ -640,6 +767,32 @@
         "vMax": 0.978
       },
       "sleeve": "long"
+    },
+    {
+      "id": "wy-gingham-blouse",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Slate-Blue & Cream Gingham Bodice Blouse (1840s)",
+      "file": "shirt/wy-gingham-blouse.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.257,
+        "vMax": 0.964
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "gingham",
+        "cotton",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-oatmeal-folded-shirt",

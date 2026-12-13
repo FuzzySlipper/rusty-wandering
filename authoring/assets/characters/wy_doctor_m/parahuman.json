@@ -1,0 +1,67 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "male",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-riding-boots",
+    "belt": "wy-leather-belt",
+    "hair": "swept-parted-tintable",
+    "hat": "bowler-felt",
+    "neck": "silk-cravat",
+    "eyewear": "round-spectacles"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 1,
+    "body.age": 0.58,
+    "body.muscle": 0.38,
+    "body.fat": 0.24,
+    "body.proportions": 0.8,
+    "body.shoulderWidth": 1.0,
+    "body.waistWidth": 0.94,
+    "frame.height": 1.79,
+    "outfit.top": "shirt",
+    "outfit.neckline": "folded",
+    "outfit.hemLength": 0.0,
+    "outfit.sleeveLength": 1.06,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "waistcoat",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.62,
+    "outfit.fullness": 0.36,
+    "style.skinTone": "#c9977a",
+    "style.eyeColor": "#4c5054",
+    "style.hairColor": "#4e4f54"
+  },
+  "wardrobeTints": {
+    "hat": "#2d3035",
+    "neck": "#4c3238"
+  },
+  "garmentTextures": {
+    "top": "wy-folded-shirt-tintable",
+    "bottom": "wy-pinstripe-trousers",
+    "cloak": "wy-brocade-waistcoat"
+  },
+  "garmentTints": {
+    "top": "#e0d8c4"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-doctor-m",
+    "brows": "wy-doctor-m",
+    "lips": "wy-doctor-m",
+    "nose": "wy-doctor-m",
+    "complexion": "wy-doctor-m",
+    "irises": "amiga-crisp",
+    "browColor": "#3b3a3e",
+    "eyeColor": "#4c5054",
+    "nearest": true,
+    "irisPx": 9
+  }
+}

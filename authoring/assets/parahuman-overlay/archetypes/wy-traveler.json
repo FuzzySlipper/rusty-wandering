@@ -170,17 +170,22 @@
         "style": "coat",
         "hemLength": -0.04,
         "texture": "wy-frock-coat-tintable",
-        "weight": 0.5
+        "weight": 0.42
+      },
+      {
+        "style": "long",
+        "texture": "wy-riding-cloak-tintable",
+        "weight": 0.22
       },
       {
         "style": "waistcoat",
         "texture": "wy-plaid-waistcoat",
-        "weight": 0.3
+        "weight": 0.22
       },
       {
         "style": "waistcoat",
         "texture": "wy-waistcoat-tintable",
-        "weight": 0.2
+        "weight": 0.14
       }
     ]
   },

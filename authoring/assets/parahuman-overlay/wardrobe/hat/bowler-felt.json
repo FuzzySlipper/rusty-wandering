@@ -1,0 +1,75 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "bowler-felt",
+  "slot": "hat",
+  "label": "1850s Felt Bowler Derby Hat",
+  "tags": [
+    "1850s",
+    "town",
+    "gentry",
+    "hat",
+    "bowler",
+    "derby",
+    "felt",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/bowler-felt.glb",
+  "mirror": false,
+  "source": "pixal3d-mv",
+  "prompt": "",
+  "rawTris": 119998,
+  "tris": 2600,
+  "verts": 1302,
+  "uvIslands": 86,
+  "glbBytes": 97580,
+  "boundsMin": [
+    -0.4908,
+    -0.4621,
+    -0.2925
+  ],
+  "boundsMax": [
+    0.4921,
+    0.4934,
+    0.3395
+  ],
+  "fit": {
+    "rotDeg": [
+      -10.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.05,
+      1.05,
+      1.05
+    ],
+    "offsetM": [
+      0.0,
+      0.022,
+      -0.004
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.11,
+    "tuckCrownScale": 0.72
+  },
+  "updatedAt": "2026-12-13T01:25:54Z",
+  "tintable": true,
+  "defaultTint": "#2d3035"
+}

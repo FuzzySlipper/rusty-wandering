@@ -18,6 +18,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-doctor-m",
+      "slot": "brows",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "brows/wy-doctor-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#463129",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-drover",
       "slot": "brows",
       "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
@@ -129,6 +142,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-youth-f",
+      "slot": "brows",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "brows/wy-youth-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#6e4f43",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "complexion",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -141,6 +167,19 @@
         "female",
         "naturalistic",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-doctor-m",
+      "slot": "complexion",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "complexion/wy-doctor-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },
@@ -256,6 +295,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-youth-f",
+      "slot": "complexion",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "complexion/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "eyes",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -268,6 +320,19 @@
         "female",
         "naturalistic",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-doctor-m",
+      "slot": "eyes",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "eyes/wy-doctor-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },
@@ -383,6 +448,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-youth-f",
+      "slot": "eyes",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "eyes/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "lips",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -395,6 +473,19 @@
         "female",
         "naturalistic",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-doctor-m",
+      "slot": "lips",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "lips/wy-doctor-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#7e4132",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },
@@ -510,6 +601,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-youth-f",
+      "slot": "lips",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "lips/wy-youth-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#a04f40",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "nose",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -522,6 +626,19 @@
         "female",
         "naturalistic",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-doctor-m",
+      "slot": "nose",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "nose/wy-doctor-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     },
@@ -633,6 +750,19 @@
         "male",
         "weathered",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-f",
+      "slot": "nose",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "nose/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     }

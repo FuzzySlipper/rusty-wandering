@@ -131,6 +131,32 @@
       "updatedAt": "2026-12-12T15:49:04Z"
     },
     {
+      "id": "bowler-felt",
+      "slot": "hat",
+      "label": "1850s Felt Bowler Derby Hat",
+      "tags": [
+        "1850s",
+        "town",
+        "gentry",
+        "hat",
+        "bowler",
+        "derby",
+        "felt",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "hat/bowler-felt.glb",
+      "meta": "hat/bowler-felt.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 86,
+      "glbBytes": 97580,
+      "source": "pixal3d-mv",
+      "updatedAt": "2026-12-13T01:25:54Z",
+      "tintable": true,
+      "defaultTint": "#2d3035"
+    },
+    {
       "id": "flat-cap",
       "slot": "hat",
       "label": "1840s Wool Tweed Flat Cap",
@@ -225,6 +251,30 @@
       "updatedAt": "2026-12-12T16:00:22Z",
       "tintable": true,
       "defaultTint": "#dad3c2"
+    },
+    {
+      "id": "poke-bonnet",
+      "slot": "hat",
+      "label": "1840s Woven Straw Town Poke Bonnet",
+      "tags": [
+        "1840s",
+        "town",
+        "frontier",
+        "hat",
+        "bonnet",
+        "poke-bonnet",
+        "straw",
+        "female",
+        "wandering-years"
+      ],
+      "file": "hat/poke-bonnet.glb",
+      "meta": "hat/poke-bonnet.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 267,
+      "glbBytes": 202044,
+      "source": "pixal3d-mv",
+      "updatedAt": "2026-12-13T01:25:54Z"
     },
     {
       "id": "round-crown-hat",
@@ -342,6 +392,32 @@
       "updatedAt": "2026-12-12T15:11:41Z",
       "tintable": true,
       "defaultTint": "#7a3b34"
+    },
+    {
+      "id": "silk-cravat",
+      "slot": "neck",
+      "label": "1850s Folded Silk Cravat & Stickpin",
+      "tags": [
+        "1850s",
+        "town",
+        "gentry",
+        "neck",
+        "cravat",
+        "silk",
+        "stickpin",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "neck/silk-cravat.glb",
+      "meta": "neck/silk-cravat.json",
+      "mirror": false,
+      "tris": 1800,
+      "uvIslands": 399,
+      "glbBytes": 124640,
+      "source": "pixal3d-mv",
+      "updatedAt": "2026-12-13T01:25:54Z",
+      "tintable": true,
+      "defaultTint": "#4c3238"
     },
     {
       "id": "canvas-rucksack",
