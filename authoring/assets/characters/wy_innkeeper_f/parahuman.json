@@ -1,0 +1,58 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "female",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-walking-shoes",
+    "belt": "wy-narrow-belt",
+    "hair": "braid-crown-tintable",
+    "satchel": "market-basket"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 0,
+    "body.age": 0.54,
+    "body.muscle": 0.36,
+    "body.fat": 0.54,
+    "body.proportions": 0.8,
+    "body.hourglass": 0.34,
+    "body.chestShape": 0.54,
+    "body.hipWidth": 1.08,
+    "frame.height": 1.64,
+    "outfit.top": "shirt",
+    "outfit.neckline": "crew",
+    "outfit.hemLength": -0.14,
+    "outfit.sleeveLength": 1.04,
+    "outfit.bottom": "long-skirt",
+    "outfit.cloak": "none",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.6,
+    "outfit.fullness": 0.62,
+    "style.skinTone": "#b87f58",
+    "style.eyeColor": "#3e2c20",
+    "style.hairColor": "#382c26"
+  },
+  "garmentTextures": {
+    "top": "wy-fichu-bodice",
+    "bottom": "wy-plaid-wool-skirt"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-matron-f",
+    "brows": "wy-matron-f",
+    "lips": "wy-matron-f",
+    "nose": "wy-matron-f",
+    "complexion": "wy-matron-f",
+    "irises": "amiga-crisp",
+    "browColor": "#33261f",
+    "eyeColor": "#3e2c20",
+    "nearest": true,
+    "irisPx": 9
+  }
+}

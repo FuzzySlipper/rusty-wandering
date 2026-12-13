@@ -1,0 +1,60 @@
+{
+  "schema": "parahuman/1",
+  "preset": "mpfb-wayfarer",
+  "gender": "male",
+  "quality": "medium",
+  "clothQuality": "high",
+  "surface": "styled",
+  "pose": "portrait",
+  "mittenHands": false,
+  "wardrobe": {
+    "boots": "wy-work-boots",
+    "belt": "wy-leather-belt",
+    "hair": "tousled-medium-tintable",
+    "hat": "knit-watchcap"
+  },
+  "params": {
+    "body.archetype": "neutral",
+    "body.gender": 1,
+    "body.age": 0.14,
+    "body.muscle": 0.48,
+    "body.fat": 0.16,
+    "body.proportions": 0.8,
+    "body.shoulderWidth": 1.02,
+    "body.waistWidth": 0.9,
+    "frame.height": 1.77,
+    "outfit.top": "shirt",
+    "outfit.neckline": "folded",
+    "outfit.hemLength": -0.06,
+    "outfit.sleeveLength": 0.74,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "none",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "boots",
+    "outfit.fit": 0.56,
+    "outfit.fullness": 0.42,
+    "style.skinTone": "#c98d68",
+    "style.eyeColor": "#4f6870",
+    "style.hairColor": "#8c6e46"
+  },
+  "wardrobeTints": {
+    "hat": "#3d4652"
+  },
+  "garmentTextures": {
+    "top": "wy-striped-workshirt",
+    "bottom": "wy-patched-moleskin-trousers"
+  },
+  "faceLayers": {
+    "skinMode": "amiga-pixel",
+    "eyes": "wy-youth-m",
+    "brows": "wy-youth-m",
+    "lips": "wy-youth-m",
+    "nose": "wy-youth-m",
+    "complexion": "wy-youth-m",
+    "irises": "amiga-crisp",
+    "browColor": "#6d5234",
+    "eyeColor": "#4f6870",
+    "nearest": true,
+    "irisPx": 9
+  }
+}

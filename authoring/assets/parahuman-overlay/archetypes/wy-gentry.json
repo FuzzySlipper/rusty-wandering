@@ -2,7 +2,7 @@
   "schema": "parahuman-archetype/1",
   "id": "wy-gentry",
   "label": "Wandering Years River-Town Gentry & Doctor (1850s)",
-  "description": "1840s–1860s North American river-town doctor, magistrate, banker, and merchant archetype mixing tailored frock coats, woven brocade waistcoats, pinstripe wool trousers, felt bowlers & round-crown hats, folded silk cravats, and round brass spectacles.",
+  "description": "1840s\u20131860s North American river-town doctor, magistrate, banker, and merchant archetype mixing tailored frock coats, woven brocade waistcoats, pinstripe wool trousers, felt bowlers & round-crown hats, folded silk cravats, and round brass spectacles.",
   "tags": [
     "wandering-years",
     "1850s",
@@ -191,15 +191,19 @@
     "hat": [
       {
         "id": "bowler-felt",
-        "weight": 0.46
+        "weight": 0.38
+      },
+      {
+        "id": "stovepipe-hat",
+        "weight": 0.3
       },
       {
         "id": "round-crown-hat",
-        "weight": 0.36
+        "weight": 0.2
       },
       {
         "id": null,
-        "weight": 0.18
+        "weight": 0.12
       }
     ],
     "neck": [

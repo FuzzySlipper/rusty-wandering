@@ -87,6 +87,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-matron-f",
+      "slot": "brows",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "brows/wy-matron-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#5f3f2c",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "brows",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -148,6 +161,19 @@
       "file": "brows/wy-youth-f.png",
       "blendMode": "tint-alpha",
       "defaultTint": "#6e4f43",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "brows",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "brows/wy-youth-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#724333",
       "tags": [
         "amiga",
         "pixel"
@@ -240,6 +266,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-matron-f",
+      "slot": "complexion",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "complexion/wy-matron-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "complexion",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -299,6 +338,19 @@
       "slot": "complexion",
       "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
       "file": "complexion/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "complexion",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "complexion/wy-youth-m.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -393,6 +445,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-matron-f",
+      "slot": "eyes",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "eyes/wy-matron-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "eyes",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -452,6 +517,19 @@
       "slot": "eyes",
       "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
       "file": "eyes/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "eyes",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "eyes/wy-youth-m.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -546,6 +624,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-matron-f",
+      "slot": "lips",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "lips/wy-matron-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#6e3d2f",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "lips",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -607,6 +698,19 @@
       "file": "lips/wy-youth-f.png",
       "blendMode": "lip-blend",
       "defaultTint": "#a04f40",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "lips",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "lips/wy-youth-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#ac5d4b",
       "tags": [
         "amiga",
         "pixel"
@@ -699,6 +803,19 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-matron-f",
+      "slot": "nose",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "nose/wy-matron-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "nose",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -758,6 +875,19 @@
       "slot": "nose",
       "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
       "file": "nose/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "nose",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "nose/wy-youth-m.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [

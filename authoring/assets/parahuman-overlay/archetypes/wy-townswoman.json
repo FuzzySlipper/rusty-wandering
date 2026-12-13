@@ -150,7 +150,15 @@
         "sleeveLength": 1.04,
         "hemLength": -0.14,
         "texture": "wy-bodice-blouse-tintable",
-        "weight": 0.34
+        "weight": 0.28
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 1.04,
+        "hemLength": -0.14,
+        "texture": "wy-fichu-bodice",
+        "weight": 0.24
       },
       {
         "style": "shirt",
@@ -158,7 +166,7 @@
         "sleeveLength": 0.94,
         "hemLength": -0.14,
         "texture": "wy-calico-blouse",
-        "weight": 0.24
+        "weight": 0.2
       },
       {
         "style": "shirt",
@@ -166,7 +174,7 @@
         "sleeveLength": 1.02,
         "hemLength": -0.14,
         "texture": "wy-gingham-blouse",
-        "weight": 0.24
+        "weight": 0.18
       },
       {
         "style": "shirt",
@@ -174,19 +182,24 @@
         "sleeveLength": 1.04,
         "hemLength": -0.14,
         "texture": "wy-folded-shirt-tintable",
-        "weight": 0.18
+        "weight": 0.1
       }
     ],
     "bottom": [
       {
         "style": "long-skirt",
         "texture": "wy-long-skirt-tintable",
-        "weight": 0.65
+        "weight": 0.48
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-plaid-wool-skirt",
+        "weight": 0.28
       },
       {
         "style": "long-skirt",
         "texture": "wy-striped-wool-skirt",
-        "weight": 0.35
+        "weight": 0.24
       }
     ],
     "cloak": [
@@ -285,6 +298,16 @@
         "id": null,
         "weight": 0.86
       }
+    ],
+    "satchel": [
+      {
+        "id": "market-basket",
+        "weight": 0.3
+      },
+      {
+        "id": null,
+        "weight": 0.7
+      }
     ]
   },
   "faceSets": [
@@ -355,6 +378,20 @@
       "complexion": "wy-youth-f",
       "irises": "amiga-crisp",
       "browColor": "#5b3624",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-matron-f",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-matron-f",
+      "brows": "wy-matron-f",
+      "lips": "wy-matron-f",
+      "nose": "wy-matron-f",
+      "complexion": "wy-matron-f",
+      "irises": "amiga-crisp",
+      "browColor": "#33261f",
       "nearest": true,
       "irisPx": 9
     }

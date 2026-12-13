@@ -203,6 +203,34 @@
       "updatedAt": "2026-12-12T16:00:22Z"
     },
     {
+      "id": "knit-watchcap",
+      "slot": "hat",
+      "label": "1840s Ribbed Wool Deckhand Knit Watch-Cap",
+      "tags": [
+        "1840s",
+        "river",
+        "frontier",
+        "hat",
+        "watchcap",
+        "beanie",
+        "knit",
+        "wool",
+        "deckhand",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "hat/knit-watchcap.glb",
+      "meta": "hat/knit-watchcap.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 325,
+      "glbBytes": 136828,
+      "source": "pixal3d-mv",
+      "updatedAt": "2026-12-13T01:48:43Z",
+      "tintable": true,
+      "defaultTint": "#3d4652"
+    },
+    {
       "id": "mariner-cap",
       "slot": "hat",
       "label": "1840s Riverboat Mariner Peaked Cap",
@@ -324,6 +352,32 @@
       "updatedAt": "2026-12-12T12:59:58Z"
     },
     {
+      "id": "stovepipe-hat",
+      "slot": "hat",
+      "label": "1850s Tall Brushed-Felt Stovepipe Top Hat",
+      "tags": [
+        "1850s",
+        "town",
+        "gentry",
+        "hat",
+        "top-hat",
+        "stovepipe",
+        "felt",
+        "wandering-years",
+        "tintable"
+      ],
+      "file": "hat/stovepipe-hat.glb",
+      "meta": "hat/stovepipe-hat.json",
+      "mirror": false,
+      "tris": 2600,
+      "uvIslands": 119,
+      "glbBytes": 103532,
+      "source": "pixal3d-mv",
+      "updatedAt": "2026-12-13T01:48:43Z",
+      "tintable": true,
+      "defaultTint": "#2b2d32"
+    },
+    {
       "id": "straw-sunhat",
       "slot": "hat",
       "label": "1840s Braided Straw Wide-Brim Sun Hat",
@@ -441,6 +495,30 @@
       "glbBytes": 251792,
       "source": "blip3d-image",
       "updatedAt": "2026-12-12T15:11:41Z"
+    },
+    {
+      "id": "market-basket",
+      "slot": "satchel",
+      "label": "1840s Woven Willow Frontier Market Hip Basket",
+      "tags": [
+        "1840s",
+        "town",
+        "frontier",
+        "satchel",
+        "basket",
+        "wicker",
+        "market",
+        "female",
+        "wandering-years"
+      ],
+      "file": "satchel/market-basket.glb",
+      "meta": "satchel/market-basket.json",
+      "mirror": false,
+      "tris": 2200,
+      "uvIslands": 111,
+      "glbBytes": 129992,
+      "source": "blip3d-image",
+      "updatedAt": "2026-12-13T01:52:20Z"
     },
     {
       "id": "surveyor-satchel",

@@ -29,6 +29,32 @@
       }
     },
     {
+      "id": "wy-plaid-wool-skirt",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Spruce & Rust Woven Plaid Wool Skirt (1840s)",
+      "file": "skirt/wy-plaid-wool-skirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.528,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "plaid",
+        "wool",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-russet-wool-long-skirt",
       "garment": "skirt",
       "slot": "bottom",
@@ -171,6 +197,31 @@
         "vMin": 0.012,
         "vMax": 0.985
       }
+    },
+    {
+      "id": "wy-patched-moleskin-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Brown Patched Moleskin Work Trousers (1840s)",
+      "file": "trousers/wy-patched-moleskin-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.938
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "moleskin",
+        "patched",
+        "workwear",
+        "bespoke",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-pinstripe-trousers",
@@ -742,6 +793,32 @@
       ]
     },
     {
+      "id": "wy-fichu-bodice",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Plum Wool Bodice with Cream Fichu Kerchief (1840s)",
+      "file": "shirt/wy-fichu-bodice.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.247,
+        "vMax": 0.964
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "bodice",
+        "fichu",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-folded-shirt-tintable",
       "garment": "shirt",
       "slot": "top",
@@ -896,6 +973,32 @@
         "vMax": 0.972
       },
       "sleeve": "short"
+    },
+    {
+      "id": "wy-striped-workshirt",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Indigo & Oatmeal Ticking-Stripe Workshirt (1840s)",
+      "file": "shirt/wy-striped-workshirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "shirt:folded",
+      "sleeve": "short",
+      "uvBounds": {
+        "vMin": 0.022,
+        "vMax": 0.976
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shirt",
+        "striped",
+        "workwear",
+        "deckhand",
+        "bespoke",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-frontier-smock-tintable",
