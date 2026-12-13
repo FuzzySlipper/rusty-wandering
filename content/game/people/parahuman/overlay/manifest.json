@@ -1,13 +1,13 @@
 {
   "schema": "parahuman-overlay/1",
-  "exportedAt": "2026-12-13T03:51:51Z",
+  "exportedAt": "2026-12-13T06:26:01Z",
   "boneMap": "",
   "packsDir": "",
   "facesIndex": "faces/index.json",
   "garmentsIndex": "garments/index.json",
   "wardrobeIndex": "wardrobe/index.json",
-  "totalBytes": 31396998,
-  "fileCount": 211,
+  "totalBytes": 31557104,
+  "fileCount": 215,
   "files": [
     {
       "path": "archetypes/wy-craftsman.json",
@@ -874,6 +874,30 @@
       "kind": "garment-texture"
     },
     {
+      "path": "wardrobe/beard/goatee-pointed-amiga.glb",
+      "bytes": 211676,
+      "sha256": "fe92b47102f18ac2abb15d1811a5535607ad5a02866c84277f4ce2d6962d0362",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/beard/goatee-pointed-amiga.json",
+      "bytes": 1068,
+      "sha256": "52d8226592171f36f9b34c9e3eb96294755bcf9677ac6b4162edeea959dac4b6",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/beard/trimmed-full-amiga.glb",
+      "bytes": 284992,
+      "sha256": "f44eb98b84c11a2accf003de455f201399351c5dbd3471d62a034512b96ab8c7",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/beard/trimmed-full-amiga.json",
+      "bytes": 1014,
+      "sha256": "80dfceb39beb5051bc7b448397ffb571e4f201de925027fd40c2f4ecb9006aa6",
+      "kind": "wardrobe"
+    },
+    {
       "path": "wardrobe/belt/wy-leather-belt.glb",
       "bytes": 106208,
       "sha256": "2dee636f0b1f595779d33c998849cadc05cfc15069c04f345027d56dacaacb4e",
@@ -977,8 +1001,8 @@
     },
     {
       "path": "wardrobe/hair/braid-side-tintable.json",
-      "bytes": 930,
-      "sha256": "1cdd3a852a64053c2e140f17d3f88c34e49b834bb243be6598f9fffac973fba5",
+      "bytes": 932,
+      "sha256": "a257b1c14ada6bdd52bec5df7c1a34b63729e09036ea3e298dabdf94c5ee0d10",
       "kind": "wardrobe"
     },
     {
@@ -989,32 +1013,32 @@
     },
     {
       "path": "wardrobe/hair/buzz-short-tintable.json",
-      "bytes": 1044,
-      "sha256": "bca6bb5e7518266e618a8170f7f9524f0641000c90dc42542e3ffbcaa4fd78d0",
+      "bytes": 1045,
+      "sha256": "2fbc8baa8396cbd228da071f656507e19dc6e7f65465de818f1c985f017f7ade",
       "kind": "wardrobe"
     },
     {
       "path": "wardrobe/hair/curly-short-tintable.glb",
-      "bytes": 455760,
-      "sha256": "08f18da4f5bdd374098d975e1fc1945f7e476c47a9471e697760d656a9740f28",
+      "bytes": 331148,
+      "sha256": "8358612b187513714652347ba3645ce7da6674641df7bbeb8bd4bf01ec41538c",
       "kind": "wardrobe"
     },
     {
       "path": "wardrobe/hair/curly-short-tintable.json",
-      "bytes": 1140,
-      "sha256": "7f9ea09bedee024c9a323778012b1f523dbf32996775bc0a48c83212342c0917",
+      "bytes": 1158,
+      "sha256": "64d3247f5467e84a321a43fc4acd26299eca89c4c67aea7a2df668accc953e77",
       "kind": "wardrobe"
     },
     {
       "path": "wardrobe/hair/low-ponytail-tintable.glb",
-      "bytes": 280128,
-      "sha256": "4a71c81d2851b264cf161b4ba04ce06e650cd2242e674500fae54950bfd2dc68",
+      "bytes": 309692,
+      "sha256": "0e143d3915880f6806991f4c51f5a22f3ed05f1ca92f536adf2b970f69874273",
       "kind": "wardrobe"
     },
     {
       "path": "wardrobe/hair/low-ponytail-tintable.json",
-      "bytes": 1140,
-      "sha256": "6abae22034dd52aa961784956b17cf672377c90599338888d6579b3856b97985",
+      "bytes": 1128,
+      "sha256": "230e6a14b45368e88e40f5c48a6a3fa467337caf55357d20ec65ba78a9ce5739",
       "kind": "wardrobe"
     },
     {
@@ -1043,26 +1067,26 @@
     },
     {
       "path": "wardrobe/hair/tousled-medium-tintable.glb",
-      "bytes": 457364,
-      "sha256": "3059a97e65d96e62fa97b53b0c7f8a84034796e50cf490b462b408107536e462",
+      "bytes": 373888,
+      "sha256": "c0682747b1c42269b07a1d5d1ed09355d0c0d7bda40b59c6965c7e14bc4e31e1",
       "kind": "wardrobe"
     },
     {
       "path": "wardrobe/hair/tousled-medium-tintable.json",
-      "bytes": 1152,
-      "sha256": "095509a1cfdfec77d56403645f470a831205d7cf93c27fb9641440d706f2d00e",
+      "bytes": 1170,
+      "sha256": "36a1646ffde1af51b3c3f31566beb351bdb8a5283ab18bfeafbcccf53342637a",
       "kind": "wardrobe"
     },
     {
       "path": "wardrobe/hair/wavy-shoulder-tintable.glb",
-      "bytes": 484120,
-      "sha256": "7c7fb489b747894dec015324b296ba26b9216aa78f2eca00b35d4348dc872025",
+      "bytes": 322340,
+      "sha256": "4a396f5b9adadece3cc8e22ff43cf6855275b6be4e8e43376fc980c12a5495e6",
       "kind": "wardrobe"
     },
     {
       "path": "wardrobe/hair/wavy-shoulder-tintable.json",
-      "bytes": 1004,
-      "sha256": "c346dc3877c10cb0c3bb2a34128b7788dd1fec7613c154212d5f4abfa68d30b4",
+      "bytes": 992,
+      "sha256": "03adb9405f65e86c79d7ad3a691c4eff848abf6bf51d64057e8b5b5e343de4d6",
       "kind": "wardrobe"
     },
     {
@@ -1211,8 +1235,8 @@
     },
     {
       "path": "wardrobe/index.json",
-      "bytes": 20483,
-      "sha256": "f198d57202284d9c03faca3ab0bf2f28b5e0a477e91043d88076b354d5e6ae44",
+      "bytes": 22128,
+      "sha256": "e97feb6ea0b54056c841af4e2e539d83c1cda4b94a88e7a7e693bab79a2630b2",
       "kind": "wardrobe"
     },
     {

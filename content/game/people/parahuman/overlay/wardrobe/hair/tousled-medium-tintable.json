@@ -23,22 +23,22 @@
   ],
   "file": "hair/tousled-medium-tintable.glb",
   "mirror": false,
-  "source": "vagrant-drawn-4view-nb3+neutral-silver",
+  "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
   "prompt": "tousled windswept wavy copper-ginger auburn travelling bard hairpiece with golden-copper lock highlights, Amiga VGA pixel RPG asset",
   "rawTris": 1578790,
-  "tris": 7596,
-  "verts": 3764,
+  "tris": 4310,
+  "verts": 6211,
   "uvIslands": 120,
-  "glbBytes": 457364,
+  "glbBytes": 373888,
   "boundsMin": [
-    -0.9557,
-    -0.9803,
-    -0.9985
+    -0.8716,
+    -0.9297,
+    -0.7346
   ],
   "boundsMax": [
-    0.9655,
-    0.9944,
-    0.9959
+    0.8622,
+    0.8975,
+    0.7592
   ],
   "fit": {
     "rotDeg": [
@@ -47,17 +47,17 @@
       0.0
     ],
     "scaleMult": [
-      1.28,
-      1.24,
-      1.28
+      1.18,
+      1.15,
+      1.1
     ],
     "offsetM": [
       0.0,
-      0.022,
-      -0.008
+      -0.006,
+      -0.004
     ],
     "tintable": true
   },
-  "updatedAt": "2026-12-13T03:29:06Z",
+  "updatedAt": "2026-12-13T04:08:01Z",
   "tintable": true
 }
