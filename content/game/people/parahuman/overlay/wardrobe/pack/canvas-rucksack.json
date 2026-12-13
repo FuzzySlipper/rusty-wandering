@@ -1,0 +1,67 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "canvas-rucksack",
+  "slot": "pack",
+  "label": "1840s Waxed Canvas & Leather Rucksack",
+  "tags": [
+    "1840s",
+    "frontier",
+    "pack",
+    "backpack",
+    "canvas",
+    "leather",
+    "traveler",
+    "wandering-years"
+  ],
+  "file": "pack/canvas-rucksack.glb",
+  "mirror": false,
+  "source": "blip3d-image",
+  "prompt": "1840s weathered olive waxed canvas and brown leather rucksack backpack matching <Picture 1>, buckled flap, rolled wool bedroll on top",
+  "rawTris": 187255,
+  "tris": 2800,
+  "verts": 1108,
+  "uvIslands": 738,
+  "glbBytes": 251792,
+  "boundsMin": [
+    -0.3796,
+    -0.4408,
+    -0.5033
+  ],
+  "boundsMax": [
+    0.3795,
+    0.4201,
+    0.5035
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "offsetM": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "chest",
+    "boxMinM": [
+      -0.16,
+      -0.22,
+      -0.26
+    ],
+    "boxMaxM": [
+      0.16,
+      0.14,
+      -0.07
+    ]
+  },
+  "updatedAt": "2026-12-12T15:11:41Z"
+}

@@ -15,8 +15,28 @@ internal static class PersonRecipeBuilder
     private const string Preset = "mpfb-wayfarer";
     private const string DefaultIrisId = "amiga-crisp";
 
-    private static readonly string[] MaleFaces = ["wy-factor", "wy-wharfhand", "wy-drover"];
-    private static readonly string[] FemaleFaces = ["wy-botanist", "wy-provisioner"];
+    private static readonly string[] MaleAdultFaces =
+    [
+        "wy-factor",
+        "wy-wharfhand",
+        "wy-drover",
+        "wy-apothecary-m",
+        "wy-baker-m",
+        "wy-doctor-m",
+        "wy-guide-m",
+        "wy-pilot-m",
+        "wy-trapper",
+    ];
+
+    private static readonly string[] FemaleAdultFaces =
+    [
+        "wy-botanist",
+        "wy-provisioner",
+        "wy-herbalist-f",
+        "wy-matron-f",
+        "wy-scholar-f",
+        "wy-weaver-f",
+    ];
 
     private static readonly string[] MaleHair =
     [
@@ -33,17 +53,26 @@ internal static class PersonRecipeBuilder
         "bob-wavy-tintable",
         "low-ponytail-tintable",
         "braid-side-tintable",
+        "wavy-shoulder-tintable",
     ];
 
     private static readonly string[] MaleBeards = ["trimmed-full-amiga", "goatee-pointed-amiga"];
     private static readonly string[] NeutralShirtColours = ["#d6ccb8", "#cfc6b2", "#dad3c2", "#c8bfa8", "#dcd4c2", "#c4ccb8"];
     private static readonly string[] WorkingBottomColours = ["#5a4d3c", "#3b3e46", "#6e5238", "#43382e", "#2f4156", "#4d563e"];
+    private static readonly string[] MaleShirtTextures = ["wy-oatmeal-folded-shirt", "wy-striped-workshirt"];
+    private static readonly string[] FemaleBlouseTextures = ["wy-sage-bodice-blouse", "wy-calico-blouse", "wy-fichu-bodice", "wy-gingham-blouse"];
+    private static readonly string[] FemaleSkirtTextures = ["wy-russet-wool-long-skirt", "wy-plaid-wool-skirt", "wy-striped-wool-skirt"];
     private static readonly string[] MaleTrouserTextures =
     [
         "wy-charcoal-duck-trousers",
         "wy-espresso-corduroy-trousers",
         "wy-ochre-canvas-trousers",
+        "wy-patched-moleskin-trousers",
+        "wy-pinstripe-trousers",
     ];
+    private static readonly string[] MaleCoatTextures = ["wy-olive-frock-coat", "wy-charcoal-greatcoat"];
+    private static readonly string[] FemaleCoatTextures = ["wy-slate-pelisse-coat", "wy-sage-spencer-jacket"];
+    private static readonly string[] WaistcoatTextures = ["wy-plaid-waistcoat", "wy-brocade-waistcoat"];
     private static readonly string[] ApronColours = ["#6b4730", "#c2b69e", "#57483c", "#7a5b3e", "#b8b09c"];
     private static readonly string[] LeatherColours = ["#32241b", "#3d2b1f", "#2b221d"];
 
@@ -69,7 +98,7 @@ internal static class PersonRecipeBuilder
         double u7 = Unit(recipeSeed, "body");
         double u8 = Unit(recipeSeed, "boots");
 
-        string faceId = isMale ? Pick(MaleFaces, u1) : Pick(FemaleFaces, u1);
+        string faceId = PickFace(isMale, look.AgeParam, u1);
         string hairId = isMale ? Pick(MaleHair, u2) : Pick(FemaleHair, u2);
         string? beardId = isMale && look.AgeParam >= 0.24 && u3 < 0.42 ? Pick(MaleBeards, Unit(recipeSeed, "beard-kind")) : null;
 
@@ -94,6 +123,8 @@ internal static class PersonRecipeBuilder
         string? bootsWardrobe = null;
         string? beltWardrobe = null;
         string? hatWardrobe = null;
+        string? neckWardrobe = null;
+        string? eyewearWardrobe = null;
         string? satchelWardrobe = null;
 
         string topColour = Pick(NeutralShirtColours, u4);
@@ -102,9 +133,14 @@ internal static class PersonRecipeBuilder
         string cloakColour = accentColour;
         string shoeColour = Pick(LeatherColours, u8);
 
-        // Mix pre-coloured 1840s overlay pixel textures with palette-dyed styled cloth (omitting greyscale -tintable
-        // overrides until Engine CharacterRecipe supports runtime garmentTints multiplication).
-        double uTex = Unit(recipeSeed, "garment-tex");
+        // Always assign a real pre-coloured 1840s overlay texture to every clothed slot (avoiding both un-tinted
+        // greyscale -tintable textures and flat untextured procedural cloth until Engine adds garmentTints support).
+        bool hasWorkTag = look.WardrobeTags.Contains("work-shirt", StringComparer.OrdinalIgnoreCase);
+        bool hasTravelTag = look.WardrobeTags.Contains("travel-cloak", StringComparer.OrdinalIgnoreCase)
+            || look.WardrobeTags.Contains("dark-coat", StringComparer.OrdinalIgnoreCase);
+        bool hasScholarTag = look.WardrobeTags.Contains("scholar", StringComparer.OrdinalIgnoreCase)
+            || look.WardrobeTags.Contains("waistcoat", StringComparer.OrdinalIgnoreCase);
+
         if (includeGarments)
         {
             if (look.GarmentSlots.TryGetValue("top", out string? topSlot) && topSlot != "none")
@@ -112,57 +148,63 @@ internal static class PersonRecipeBuilder
                 outfitTop = "shirt";
                 if (isMale)
                 {
-                    bool slit = look.WardrobeTags.Contains("work-shirt", StringComparer.OrdinalIgnoreCase) && u4 < 0.55;
+                    bool slit = hasWorkTag && u4 < 0.55;
                     outfitNeckline = slit ? "slit" : "folded";
                     sleeveLength = slit ? 0.92 : 1.12;
-                    if (uTex < 0.65)
-                        topTexture = slit ? "wy-oatmeal-slit-workshirt" : "wy-oatmeal-folded-shirt";
+                    topTexture = slit ? "wy-oatmeal-slit-workshirt" : Pick(MaleShirtTextures, Unit(recipeSeed, "top-tex"));
                 }
                 else
                 {
-                    bool folded = u4 < 0.30;
-                    outfitNeckline = folded ? "folded" : "crew";
-                    topColour = u4 < 0.55 ? topColour : accentColour;
-                    if (uTex < 0.55)
-                        topTexture = folded ? "wy-oatmeal-folded-shirt" : "wy-sage-bodice-blouse";
+                    outfitNeckline = "crew";
+                    topTexture = Pick(FemaleBlouseTextures, Unit(recipeSeed, "top-tex"));
                 }
             }
 
             if (look.GarmentSlots.TryGetValue("bottom", out string? bottomSlot) && bottomSlot != "none")
             {
-                double uBottomTex = Unit(recipeSeed, "bottom-tex");
                 if (bottomSlot.StartsWith("skirt", StringComparison.OrdinalIgnoreCase))
                 {
                     outfitBottom = "long-skirt";
-                    bottomColour = u5 < 0.55 ? accentColour : bottomColour;
-                    if (uBottomTex < 0.45)
-                        bottomTexture = "wy-russet-wool-long-skirt";
+                    bottomTexture = Pick(FemaleSkirtTextures, Unit(recipeSeed, "bottom-tex"));
                 }
                 else
                 {
                     outfitBottom = "trousers";
-                    if (uBottomTex < 0.70)
-                        bottomTexture = Pick(MaleTrouserTextures, Unit(recipeSeed, "trouser-kind"));
+                    bottomTexture = Pick(MaleTrouserTextures, Unit(recipeSeed, "trouser-kind"));
                 }
             }
 
             if (look.GarmentSlots.TryGetValue("cloak", out string? cloakSlot) && cloakSlot != "none")
             {
-                double uCloakTex = Unit(recipeSeed, "cloak-tex");
+                double uCloak = Unit(recipeSeed, "cloak-tex");
                 switch (cloakSlot)
                 {
                     case "coat":
-                        outfitCloak = "coat";
-                        if (uCloakTex < 0.45)
-                            cloakTexture = isMale ? "wy-olive-frock-coat" : "wy-slate-pelisse-coat";
+                        if (hasTravelTag && uCloak < 0.35)
+                        {
+                            outfitCloak = "long";
+                            cloakTexture = "wy-moss-riding-cloak";
+                        }
+                        else if (!isMale && uCloak < 0.25)
+                        {
+                            outfitCloak = "short";
+                            cloakTexture = "wy-cranberry-wool-shawl";
+                        }
+                        else
+                        {
+                            outfitCloak = "coat";
+                            cloakTexture = isMale
+                                ? Pick(MaleCoatTextures, Unit(recipeSeed, "coat-kind"))
+                                : Pick(FemaleCoatTextures, Unit(recipeSeed, "coat-kind"));
+                        }
                         break;
                     case "waistcoat":
                         outfitCloak = "waistcoat";
-                        if (uCloakTex < 0.50)
-                            cloakTexture = "wy-plaid-waistcoat";
+                        cloakTexture = Pick(WaistcoatTextures, uCloak);
                         break;
                     case "apron":
                         outfitCloak = "apron";
+                        cloakTexture = "wy-leather-apron";
                         cloakColour = Pick(ApronColours, Unit(recipeSeed, "apron-colour"));
                         break;
                 }
@@ -181,15 +223,25 @@ internal static class PersonRecipeBuilder
 
             if (look.GarmentSlots.TryGetValue("hat", out string? hatSlot) && hatSlot != "none" && u6 < 0.65)
             {
+                double uHat = Unit(recipeSeed, "hat-variant");
                 hatWardrobe = hatSlot switch
                 {
-                    "flat-cap" => "flat-cap",
-                    "round-crown-hat" => "round-crown-hat",
-                    "slouch-felt" => isMale ? (u6 < 0.25 ? "round-crown-hat" : "slouch-felt") : "sun-bonnet",
-                    "sun-bonnet" => "sun-bonnet",
+                    "flat-cap" => uHat < 0.55 ? "flat-cap" : uHat < 0.80 ? "mariner-cap" : "knit-watchcap",
+                    "round-crown-hat" => isMale ? (uHat < 0.45 ? "bowler-felt" : uHat < 0.75 ? "round-crown-hat" : "stovepipe-hat") : "poke-bonnet",
+                    "slouch-felt" => isMale ? (uHat < 0.35 ? "round-crown-hat" : uHat < 0.75 ? "slouch-felt" : "bowler-felt") : (uHat < 0.5 ? "sun-bonnet" : "poke-bonnet"),
+                    "sun-bonnet" => uHat < 0.45 ? "sun-bonnet" : uHat < 0.75 ? "mob-cap" : "straw-sunhat",
                     _ => isMale ? "slouch-felt" : "sun-bonnet",
                 };
             }
+
+            double uNeck = Unit(recipeSeed, "neck");
+            if (isMale && (hasScholarTag || outfitCloak is "coat" or "waistcoat") && uNeck < 0.35)
+                neckWardrobe = "silk-cravat";
+            else if (hasWorkTag && uNeck < 0.25)
+                neckWardrobe = "frontier-kerchief";
+
+            if ((hasScholarTag || look.AgeParam >= 0.62) && Unit(recipeSeed, "eyewear") < 0.22)
+                eyewearWardrobe = "round-spectacles";
 
             if (look.GarmentSlots.TryGetValue("satchel", out string? satchelSlot) && satchelSlot == "surveyor-satchel")
                 satchelWardrobe = "surveyor-satchel";
@@ -204,18 +256,20 @@ internal static class PersonRecipeBuilder
             w.WriteString("gender", isMale ? "male" : "female");
             w.WriteString("quality", "low");
             w.WriteString("clothQuality", "medium");
-            w.WriteString("surface", "styled");
+            w.WriteString("surfaceMode", "styled");
             w.WriteString("pose", "portrait");
             w.WriteBoolean("mittenHands", false);
             w.WriteNumber("seed", recipeSeed);
 
-            // Wardrobe 3D pieces (hair, optional beard, boots, belt, optional hat, optional satchel)
+            // Wardrobe 3D pieces (hair, optional beard, boots, belt, optional hat, neckwear, eyewear, satchel)
             w.WriteStartObject("wardrobe");
             w.WriteString("hair", hairId);
             if (beardId is not null) w.WriteString("beard", beardId);
             if (bootsWardrobe is not null) w.WriteString("boots", bootsWardrobe);
             if (beltWardrobe is not null) w.WriteString("belt", beltWardrobe);
             if (hatWardrobe is not null) w.WriteString("hat", hatWardrobe);
+            if (neckWardrobe is not null) w.WriteString("neck", neckWardrobe);
+            if (eyewearWardrobe is not null) w.WriteString("eyewear", eyewearWardrobe);
             if (satchelWardrobe is not null) w.WriteString("satchel", satchelWardrobe);
             w.WriteEndObject();
 
@@ -289,6 +343,15 @@ internal static class PersonRecipeBuilder
         }
 
         return ms.ToArray();
+    }
+
+    private static string PickFace(bool isMale, double ageParam, double unit)
+    {
+        if (ageParam <= 0.24 && unit < 0.65)
+            return isMale ? "wy-youth-m" : "wy-youth-f";
+        if (ageParam >= 0.72 && unit < 0.70)
+            return isMale ? "wy-elder-m" : "wy-elder-f";
+        return isMale ? Pick(MaleAdultFaces, unit) : Pick(FemaleAdultFaces, unit);
     }
 
     private static double Round3(double value) => Math.Round(value, 3, MidpointRounding.AwayFromZero);

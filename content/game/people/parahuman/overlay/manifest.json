@@ -1,30 +1,78 @@
 {
   "schema": "parahuman-overlay/1",
-  "exportedAt": "2026-12-12T14:58:39Z",
+  "exportedAt": "2026-12-13T03:51:51Z",
   "boneMap": "",
   "packsDir": "",
   "facesIndex": "faces/index.json",
   "garmentsIndex": "garments/index.json",
   "wardrobeIndex": "wardrobe/index.json",
-  "totalBytes": 9005416,
-  "fileCount": 70,
+  "totalBytes": 31396998,
+  "fileCount": 211,
   "files": [
     {
+      "path": "archetypes/wy-craftsman.json",
+      "bytes": 7523,
+      "sha256": "c0f90e26064c921c378e8af8a8d3c5c74d9ba8a2c387a2466029c00560019356",
+      "kind": "asset"
+    },
+    {
+      "path": "archetypes/wy-gentry.json",
+      "bytes": 8121,
+      "sha256": "2e9dd271f86abd822e628cd26564cf2c8427ff01f7a0b1390990e41c18ae35d5",
+      "kind": "asset"
+    },
+    {
+      "path": "archetypes/wy-riverhand.json",
+      "bytes": 8145,
+      "sha256": "b87f73ac7f2df4f22da6fb76c0b5529ff7d72237734eb1020a0f7e0add594ccb",
+      "kind": "asset"
+    },
+    {
       "path": "archetypes/wy-townsman.json",
-      "bytes": 6644,
-      "sha256": "2da25f6c605186f73cefb7b7984edd374a3925de1f440a34339844841b13d37a",
+      "bytes": 9699,
+      "sha256": "aba0eda7e677feb5e4efc34226c1ba9eb12c9eaee7c3049821046c7ea198930c",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-townswoman.json",
-      "bytes": 5399,
-      "sha256": "376bfe375c48b7936104918f0ff6044024471fdc67a37c1d35ac7c01c325063a",
+      "bytes": 9212,
+      "sha256": "25f19449d269463616649f7b40d9205476291fddb0d8130d6347fb6d205de7ae",
       "kind": "asset"
+    },
+    {
+      "path": "archetypes/wy-traveler.json",
+      "bytes": 8071,
+      "sha256": "0031fcfe32f817592deebc3401735f8de23213589bbf0c485a10d5222e6337af",
+      "kind": "asset"
+    },
+    {
+      "path": "archetypes/wy-woodsman.json",
+      "bytes": 7661,
+      "sha256": "4ec927a1128a48746502b7f08a35491f8695e348963a505c324f7cc6b89ff9dc",
+      "kind": "asset"
+    },
+    {
+      "path": "faces/brows/wy-apothecary-m.png",
+      "bytes": 10609,
+      "sha256": "261249ddd946f1e8a34ff2674ea30d1b396f0adcd8b5a836aa3f3713aa9c98f5",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-baker-m.png",
+      "bytes": 11043,
+      "sha256": "a5cccaed13d92a0e79a501349a71a51d9b5bf4af133d5af834be0b29f595fc87",
+      "kind": "face-layer"
     },
     {
       "path": "faces/brows/wy-botanist.png",
       "bytes": 11008,
       "sha256": "ae4818bfc75721a3342146b253b533eed66e452b0e9bd11f04456eb4b386a542",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-doctor-m.png",
+      "bytes": 11416,
+      "sha256": "f36ab5a276ac1beb031c2ba4141b8ab376dfcd350feffdadda4c676e02003cfc",
       "kind": "face-layer"
     },
     {
@@ -34,9 +82,45 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/brows/wy-elder-f.png",
+      "bytes": 11905,
+      "sha256": "8548534f16607c15b033ffd9c553303ad2f63c109f1a017793f98294b5950d94",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-elder-m.png",
+      "bytes": 11410,
+      "sha256": "e2c6229d4b5103b4057f651b0695c4dcbefb8d95bed6d2b5563a274924f60b80",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/brows/wy-factor.png",
       "bytes": 11408,
       "sha256": "ba8f029a9e7a55569ebcf95315e7ac041528b51b0193ae208007eac8850cace9",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-guide-m.png",
+      "bytes": 11350,
+      "sha256": "91a6ea24d157baafa3317965294e328e39183e96799214ad0d5194cb6b6b7bc8",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-herbalist-f.png",
+      "bytes": 11262,
+      "sha256": "15063a91b5385d5b1fb187c821ae4a09af29a6e8fd1d89b40ea92b31b97e59e4",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-matron-f.png",
+      "bytes": 10902,
+      "sha256": "5c3a3b8baea8aad68dbe06346a992d84f0226246bd8d57f97862980ac0783ea2",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-pilot-m.png",
+      "bytes": 10588,
+      "sha256": "0a535edb0948c291ddf5f4f52b4320bcc26c1660e738418ceeca387014ad86b9",
       "kind": "face-layer"
     },
     {
@@ -46,9 +130,51 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/brows/wy-scholar-f.png",
+      "bytes": 10725,
+      "sha256": "a43e1718c7cae0913b42efb3b4aeaf841b51b6ace6986959deb6323f214f2f7f",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-trapper.png",
+      "bytes": 11241,
+      "sha256": "ce03dc761721866f25d36f7630cc7dc207686aa274ea23ec3b7248b68380c273",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-weaver-f.png",
+      "bytes": 11197,
+      "sha256": "9ede334b15750df4d2607d440d65d4e4123e05d03869a25842bfcae95afa620e",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/brows/wy-wharfhand.png",
       "bytes": 11101,
       "sha256": "aac7a268566810721cea02ee3db80399a15d8739ff250ff73f5e88794097bc00",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-youth-f.png",
+      "bytes": 11009,
+      "sha256": "c26e82f8ceffc1205ad9639683be224937d9b7f4cc578d4f78b7aeefefdfe58e",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/brows/wy-youth-m.png",
+      "bytes": 10850,
+      "sha256": "d36825e43f0049a6c69e5403b7434ae4efcf96483de053f15b71ff8128348ebd",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-apothecary-m.png",
+      "bytes": 289280,
+      "sha256": "956f7f27bbad96f3cbd7116bff472ad59c6d094e7d56bd839d954c106df37e9c",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-baker-m.png",
+      "bytes": 290561,
+      "sha256": "16e9b8e255df7d2f2a9e70bf693308a1b5d712835abb80f2efd9ff0d1a9b293c",
       "kind": "face-layer"
     },
     {
@@ -58,9 +184,27 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/complexion/wy-doctor-m.png",
+      "bytes": 307942,
+      "sha256": "65dff1a310a4c363ec6604b7f16a1774b9ab3a6350110cdec946261bec182010",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/complexion/wy-drover.png",
       "bytes": 286711,
       "sha256": "29c7023170bd95d19db871d5a4df7564b240d732613bced5ed20ba18d0c8aa1c",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-elder-f.png",
+      "bytes": 282448,
+      "sha256": "742b3c40da49ceb03741e91bdd5f4beefb1566cb22115ed9b9c5d1f0cedb00bf",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-elder-m.png",
+      "bytes": 307854,
+      "sha256": "e26bc258d59bc40324fd32903e71d9899b036f2f0e211f2e75ff56b0741260a5",
       "kind": "face-layer"
     },
     {
@@ -70,9 +214,51 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/complexion/wy-guide-m.png",
+      "bytes": 300989,
+      "sha256": "a9ff68e0b32592455358fbe7f15d1f49ef89ac950a26db7e57df15d3151a4403",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-herbalist-f.png",
+      "bytes": 299372,
+      "sha256": "70d281a55f537a172705651379b1bc0c373a4619fe5c72034778a5d5537c1a75",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-matron-f.png",
+      "bytes": 269572,
+      "sha256": "f3785989d5391baaaaeb4ed4ee342d8eda5f53bcd4ffe09ab56b41fdefbba932",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-pilot-m.png",
+      "bytes": 303215,
+      "sha256": "3d72196ca6c89988996ecfc3b4993118824fb57d59ff51c850f747417430a89d",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/complexion/wy-provisioner.png",
       "bytes": 284001,
       "sha256": "d1ae0531f2389985370e38ec18de48b0bcec0f6f26b34e98b818f9d4c2ed89b7",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-scholar-f.png",
+      "bytes": 293477,
+      "sha256": "c0c6d1f00cfe79bf47c47a5936ec3397691964f2ab471ff470f445cdf7837aef",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-trapper.png",
+      "bytes": 304115,
+      "sha256": "bd217b2aef4e953d6aa32d367a684a4651410117e33c47c3018bd2d31d7de569",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-weaver-f.png",
+      "bytes": 266680,
+      "sha256": "6655fdf5e2665d5dde0dbb7544be3cbae13974161008fe65dc9d846921c565da",
       "kind": "face-layer"
     },
     {
@@ -82,9 +268,39 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/complexion/wy-youth-f.png",
+      "bytes": 264125,
+      "sha256": "ed74d5732f90de81c05e658cfaa53707cd0d356236110f3db4b5e1013dc6a46f",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/complexion/wy-youth-m.png",
+      "bytes": 266238,
+      "sha256": "387d926b85eeda275af9e4989ad9b38258d4762a9432cf2e5d1c511021a9227d",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-apothecary-m.png",
+      "bytes": 257733,
+      "sha256": "d48492e92e4a0ba4b357dff73eca7dfd333a3670ef29bb66b84d3196541363e4",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-baker-m.png",
+      "bytes": 262658,
+      "sha256": "0414f4647945347889f732564217ef0af823e3d4b8d7237a3418e6eeaaa12bf5",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/eyes/wy-botanist.png",
       "bytes": 225820,
       "sha256": "7dacd6bd90fe624a0578aa80c9a3bf40eca1657b202bded5b4299e8c62e19be7",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-doctor-m.png",
+      "bytes": 279750,
+      "sha256": "3d59e80292519c31f8771c6fd388cd6c855f017514fa8014d2271bb835507d33",
       "kind": "face-layer"
     },
     {
@@ -94,9 +310,45 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/eyes/wy-elder-f.png",
+      "bytes": 250159,
+      "sha256": "2bd5d1ab52efc713f9dda924abf22fc8cfe9a1da0906293173c5724eea5ef212",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-elder-m.png",
+      "bytes": 279462,
+      "sha256": "1d7e0a50310f42d219589e9646938f90c45d4813a25b17efae39e1187c41557a",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/eyes/wy-factor.png",
       "bytes": 282288,
       "sha256": "19e61c3fa78b3448c6eaef6bd85a544cb0c529f9744a6286f34e21e85894c6e6",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-guide-m.png",
+      "bytes": 273099,
+      "sha256": "d15bcfbdb389622d6e6334ada4a5df0c89b94f81a274a704a19bf6d78c59f3f0",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-herbalist-f.png",
+      "bytes": 267006,
+      "sha256": "3ef4324d95e07e0ec3cff1f7f7cfc8c8a1776e13d6280559c1b30da42b8188d6",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-matron-f.png",
+      "bytes": 237079,
+      "sha256": "1466b7b17a65a8e4aac0aab8a6e7a829b3b0cbc7fbc4426c46291f33ee31d7f6",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-pilot-m.png",
+      "bytes": 273337,
+      "sha256": "dbbee0875f6c5933c2cf86dcf172f58108de26e4c745199600a90488107bcd4f",
       "kind": "face-layer"
     },
     {
@@ -106,15 +358,57 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/eyes/wy-scholar-f.png",
+      "bytes": 258373,
+      "sha256": "8ef9e025b7f9a1b072afb645d36eec0c74063968ca726faf8bda8b6af59affe5",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-trapper.png",
+      "bytes": 278230,
+      "sha256": "6769de09f6274992be1e89dac4df98db6147c92e5ad490f25b9c91c3f84fd9db",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-weaver-f.png",
+      "bytes": 233479,
+      "sha256": "72439adc64c16151b675fcdd9137535c2255c6190b248e8fe3abdcc5fa119f69",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/eyes/wy-wharfhand.png",
       "bytes": 250543,
       "sha256": "a6d0870fe5de8392f6eb5947223db839915fd55455d3d9134e451841d82d7ad0",
       "kind": "face-layer"
     },
     {
+      "path": "faces/eyes/wy-youth-f.png",
+      "bytes": 231678,
+      "sha256": "a5fd57b44fa554c6a4606dc5e7144da52045ec918b37dc5a783d362a376816c7",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/eyes/wy-youth-m.png",
+      "bytes": 235720,
+      "sha256": "8a22193dc17fca284c337e724a82345b6629ee8e128987749c21f12a745e28ae",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/index.json",
-      "bytes": 9370,
-      "sha256": "0877bf1f92ef301906d231264d6fc1ebbfe1ccc3e3c2b444b82645a87be0624e",
+      "bytes": 33354,
+      "sha256": "b0802a09e4ed4aca9ed005c5456e14c7adf752deee48a5c7b2a54f859675bbbf",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-apothecary-m.png",
+      "bytes": 281586,
+      "sha256": "0eaeea1ba0770ae47376f6fc6d4f9a310f8b10e819ae3e28fe538b0a1f656c97",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-baker-m.png",
+      "bytes": 294116,
+      "sha256": "bf4e816699a0d7391c37ade402b257e018225ceee5febafe29b78b5593d8bf33",
       "kind": "face-layer"
     },
     {
@@ -124,9 +418,27 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/lips/wy-doctor-m.png",
+      "bytes": 312466,
+      "sha256": "24f3a2bbaacc381dd62b05ac0f7b9b784e33215524a9b71e673c4aefb747ce4e",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/lips/wy-drover.png",
       "bytes": 276781,
       "sha256": "49b798f7e270d67ac7799554bb8e7b1a3434aac42df12304bab1fa26591d386d",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-elder-f.png",
+      "bytes": 272548,
+      "sha256": "d16b8fa4589be4de6512640defe57b168f14bc46d7158049c5bda9ef685d5888",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-elder-m.png",
+      "bytes": 298561,
+      "sha256": "0775d73e725533cf3bf4e1d1a6eb7607e19289470e59e72e8f60c66f4493bedb",
       "kind": "face-layer"
     },
     {
@@ -136,9 +448,51 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/lips/wy-guide-m.png",
+      "bytes": 273890,
+      "sha256": "7c6936492be604089b5094867f0f43d23527ba72932b2666edf8b89cf597cf15",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-herbalist-f.png",
+      "bytes": 251100,
+      "sha256": "ee3ec5ba4b681bfe60e703db48d8e2a30d03473565850ea1e2d53d5cc876fc37",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-matron-f.png",
+      "bytes": 254060,
+      "sha256": "8ba0e1fea8b81e4174e34125c6cc1597a02c2950e5e41cd7bdafc30a2a8a9453",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-pilot-m.png",
+      "bytes": 258550,
+      "sha256": "37616627751117019652b97acbd5db18e2faad4a0c6ac37a58a34d046ee39143",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/lips/wy-provisioner.png",
       "bytes": 281411,
       "sha256": "f638ee669144334bac75c3cb0deacd2c36a5087ef40a197e9c3d9a8fba3e6a4b",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-scholar-f.png",
+      "bytes": 291119,
+      "sha256": "86a6492c3627fdc33f224aba867d4d363929440d9caf6d88f8d2237e3a0939ac",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-trapper.png",
+      "bytes": 296861,
+      "sha256": "c22401d81783f8a48e15091fa3e1b2155c8396efc370dec12b5e318d22754fe8",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-weaver-f.png",
+      "bytes": 260084,
+      "sha256": "0a214c4a191b04a6e489a0844c958aa9467cd702bb0882538da608cd763dcacc",
       "kind": "face-layer"
     },
     {
@@ -148,9 +502,39 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/lips/wy-youth-f.png",
+      "bytes": 264373,
+      "sha256": "07749a27b01bc6bf9f6d9d9cf63b333e5a39403a7499b45edd7706fb7baafa52",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/lips/wy-youth-m.png",
+      "bytes": 256875,
+      "sha256": "ba765f0c422e4f06f59f3b43d5f9b598f6f8b1636af88f9fd98b3bdb6e49dd52",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-apothecary-m.png",
+      "bytes": 254219,
+      "sha256": "c26e73a67c36a72a25a4feb7320fba8b29feb7e6cc451b95310ff0d3059b50f8",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-baker-m.png",
+      "bytes": 259184,
+      "sha256": "c56c41fe7384acdb4616dcc7d4549a35560413e2529543deb1f4e75093320e9c",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/nose/wy-botanist.png",
       "bytes": 221508,
       "sha256": "c6a0c08e00070f3d8a89f5b3fb3dc42fd7ea1ffaa19a275ddf89b628786a3164",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-doctor-m.png",
+      "bytes": 276203,
+      "sha256": "14be21cc5a9561f56a83aba979bd67a46d86ff2ab4596f179b8cf4e5a214da62",
       "kind": "face-layer"
     },
     {
@@ -160,9 +544,45 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/nose/wy-elder-f.png",
+      "bytes": 247253,
+      "sha256": "04516511151fe1b8e58a993de8448960b76fde62f27c03926c968ae6cfb60b60",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-elder-m.png",
+      "bytes": 276780,
+      "sha256": "74c8bcce1752ad556342557321116b40a87dd07e19f01a7eedc8bd903c889e9d",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/nose/wy-factor.png",
       "bytes": 279130,
       "sha256": "e0fa89e58c0550b8165766a2c8a5dea5dd50c185500e3e5c9258b24d47e78245",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-guide-m.png",
+      "bytes": 269792,
+      "sha256": "2e9146d34640d627d1637494afe0c71e2d284b8238eff52f19eb70be9aab54ca",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-herbalist-f.png",
+      "bytes": 263001,
+      "sha256": "d22d55e91ae4cf342ddf6a2ef0c9f6e10b1bdfb642c99b2aa4807eb39cd0a871",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-matron-f.png",
+      "bytes": 233812,
+      "sha256": "2787865a711157f2c43950b52b53b6b9cbda61644e8c21839e7ea7cf4be1e853",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-pilot-m.png",
+      "bytes": 270212,
+      "sha256": "787ef81b50341761d54724f16df6ae070022a5ca994b886dfaed35bca4972327",
       "kind": "face-layer"
     },
     {
@@ -172,9 +592,39 @@
       "kind": "face-layer"
     },
     {
+      "path": "faces/nose/wy-scholar-f.png",
+      "bytes": 254033,
+      "sha256": "3e8dc46aa99618e343a8504b03e87c9c9c2a56bb53768bc43cd3146360825687",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-trapper.png",
+      "bytes": 274839,
+      "sha256": "ff1d62aa0215e5421c75d2685ba1bc3cbc5bcb9c26d6aab61ca2577fca918524",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-weaver-f.png",
+      "bytes": 229098,
+      "sha256": "d096b734338e19a3e5c8bd1099cb8039ac8c0ad7b5df76df25f3f5f4097606a3",
+      "kind": "face-layer"
+    },
+    {
       "path": "faces/nose/wy-wharfhand.png",
       "bytes": 247486,
       "sha256": "cc4364c4d0fe173e6bdcfaf21269ec7556a2f6ada8cd19ff86f071d5560d7dd3",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-youth-f.png",
+      "bytes": 226721,
+      "sha256": "7bc98f06eda100cd0b7424081653d5d0c429f2328bbb982d39828dde64b1b7cd",
+      "kind": "face-layer"
+    },
+    {
+      "path": "faces/nose/wy-youth-m.png",
+      "bytes": 231022,
+      "sha256": "6be1bb0d3572286f8b66e4b8974afb7cb386a3e1de99542ed150dffafac81765",
       "kind": "face-layer"
     },
     {
@@ -184,9 +634,51 @@
       "kind": "garment-texture"
     },
     {
+      "path": "garments/apron/wy-leather-apron.png",
+      "bytes": 25182,
+      "sha256": "e013309380e742c2edb54082d0d50824989f34af3ff1b4199e76a4c3c5955ee2",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/cloak/wy-cranberry-wool-shawl.png",
+      "bytes": 54588,
+      "sha256": "1a5edcd69bcf4c4289165fea4cee4183f2aef47fc193634a319c6262cb15bdb4",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/cloak/wy-moss-riding-cloak.png",
+      "bytes": 101577,
+      "sha256": "9d2216ef6ab28b6d9f07392e861dad341b9de0e4f69652661a2e15bdd26c19cd",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/cloak/wy-riding-cloak-tintable.png",
+      "bytes": 77543,
+      "sha256": "07d644e3e8de0cbae274d13f62158097e38c78e561884fbd77edfb99003508c9",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/cloak/wy-wool-shawl-tintable.png",
+      "bytes": 42684,
+      "sha256": "ee65cb36a2cb0e546164d028de681753b29d948bdaaae8079522eeaddd7900e1",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/coat/wy-charcoal-greatcoat.png",
+      "bytes": 74482,
+      "sha256": "4944b38d27ba4f2fd2bc3717bc5d995a7aacdcf4ac90dbd782687ab9866b0752",
+      "kind": "garment-texture"
+    },
+    {
       "path": "garments/coat/wy-frock-coat-tintable.png",
       "bytes": 67095,
       "sha256": "4e544c44d9036cde0a281618b7710214106f163b74e84646d30c5620784994db",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/coat/wy-heavy-greatcoat-tintable.png",
+      "bytes": 58939,
+      "sha256": "710eea19dc16a9934c235a2f40a9e90aa521d225fd12b9ca3a4a059bdba94e9f",
       "kind": "garment-texture"
     },
     {
@@ -202,15 +694,27 @@
       "kind": "garment-texture"
     },
     {
+      "path": "garments/coat/wy-sage-spencer-jacket.png",
+      "bytes": 91886,
+      "sha256": "c1f949c9dba7be78d3fd9aeee86c295eb7f3e052c8b2c62f9ca1386b7516ceff",
+      "kind": "garment-texture"
+    },
+    {
       "path": "garments/coat/wy-slate-pelisse-coat.png",
       "bytes": 87262,
       "sha256": "580beac5f9c50f4313936c607f4f334c565b46235957c786df8dc5cfdadfe7a1",
       "kind": "garment-texture"
     },
     {
+      "path": "garments/coat/wy-spencer-jacket-tintable.png",
+      "bytes": 66738,
+      "sha256": "4eccab39dcdad8ccc1e2e8bfbc89a19e28b63c0a016e32b625fc0c0f88dc0815",
+      "kind": "garment-texture"
+    },
+    {
       "path": "garments/index.json",
-      "bytes": 12558,
-      "sha256": "b21996d01245190051e858d1558249ef6874810f18a61e4457a5a16e105f2c29",
+      "bytes": 25090,
+      "sha256": "936910223990cef1f4e9b4461e74f452b21dc1bedf647d0b728cdfedb6b67ae9",
       "kind": "garment-texture"
     },
     {
@@ -220,9 +724,27 @@
       "kind": "garment-texture"
     },
     {
+      "path": "garments/shirt/wy-calico-blouse.png",
+      "bytes": 72955,
+      "sha256": "6ff84253cf6096083b1b210059b7294adbb60ab0c01f52332852e931a1842757",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/shirt/wy-fichu-bodice.png",
+      "bytes": 47180,
+      "sha256": "7d969f7e9af11128be93173f37117d5c8af117b223472e8f229ab9a65225e1c3",
+      "kind": "garment-texture"
+    },
+    {
       "path": "garments/shirt/wy-folded-shirt-tintable.png",
       "bytes": 48967,
       "sha256": "0d7e7a4151f64f580612984571b4b42ccead3d3b2deb1b23ae097e6968a0bc3c",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/shirt/wy-gingham-blouse.png",
+      "bytes": 64132,
+      "sha256": "695dd4b55a9d497154d8f8c566ef6e8366c044ccc56246f03ca5d08c15661076",
       "kind": "garment-texture"
     },
     {
@@ -250,15 +772,33 @@
       "kind": "garment-texture"
     },
     {
+      "path": "garments/shirt/wy-striped-workshirt.png",
+      "bytes": 71046,
+      "sha256": "36ce24ca82754bedc6c1d663ed2d5388ddef9e3a400cdf1f81b5194cc8adb021",
+      "kind": "garment-texture"
+    },
+    {
       "path": "garments/skirt/wy-long-skirt-tintable.png",
       "bytes": 33862,
       "sha256": "baa663a1d4773e0aefe5253f1083af8c3d4169315467e274ad1027077bdf1929",
       "kind": "garment-texture"
     },
     {
+      "path": "garments/skirt/wy-plaid-wool-skirt.png",
+      "bytes": 50036,
+      "sha256": "0d686a35f27fdcf32a888a3fcde4b3b5a499ab63fea64e24dfacca7e8bd07526",
+      "kind": "garment-texture"
+    },
+    {
       "path": "garments/skirt/wy-russet-wool-long-skirt.png",
       "bytes": 45491,
       "sha256": "e884249d89018c9cac9ab34c9368a3cf71f090bf15ab7db31f36a981a60dc192",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/skirt/wy-striped-wool-skirt.png",
+      "bytes": 48225,
+      "sha256": "ca6c3bcf84ffef4863fdf46e8656cd6196336ad424fe0b8d6eb2807b3addcd9d",
       "kind": "garment-texture"
     },
     {
@@ -286,9 +826,39 @@
       "kind": "garment-texture"
     },
     {
+      "path": "garments/trousers/wy-patched-moleskin-trousers.png",
+      "bytes": 81437,
+      "sha256": "be969b7d29e7d93b63de3748b6a464db8e4a382334b82e25329259bd862b5b67",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/trousers/wy-pinstripe-trousers.png",
+      "bytes": 68268,
+      "sha256": "f3442b8e085c9f25e2e1f924c297c5cf331e5d8c31e21849c1c45b538be45d34",
+      "kind": "garment-texture"
+    },
+    {
       "path": "garments/trousers/wy-trousers-tintable.png",
       "bytes": 55640,
       "sha256": "7b0170b0ab2ac6afd62e0b2655d0a5dad56b43b355c9e27e7cb96271e4f5f0ba",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/tunic/wy-frontier-smock-tintable.png",
+      "bytes": 42221,
+      "sha256": "f20cc334cc2742e70962b49326fd413ef34705d1277da98f92f565bff108c261",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/waistcoat/wy-brocade-waistcoat-tintable.png",
+      "bytes": 35857,
+      "sha256": "ae49078534aacb7f1b57e8418c47f19fe3e53c81db39523bc2258095c942c0ef",
+      "kind": "garment-texture"
+    },
+    {
+      "path": "garments/waistcoat/wy-brocade-waistcoat.png",
+      "bytes": 50257,
+      "sha256": "879fcbab36d36fbb68be4bee1abc63b914eda13459489758e9cceadccfacc28e",
       "kind": "garment-texture"
     },
     {
@@ -364,6 +934,150 @@
       "kind": "wardrobe"
     },
     {
+      "path": "wardrobe/eyewear/round-spectacles.glb",
+      "bytes": 39232,
+      "sha256": "e8fd07aeca253a580e5464c6e2cb29f8b02d753681731213d1a2543a68a84411",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/eyewear/round-spectacles.json",
+      "bytes": 867,
+      "sha256": "97072a29b6dd2c6c896d81cef75ac7032514a9c580e8f5a3c76a73a5acce831d",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/bob-wavy-tintable.glb",
+      "bytes": 254872,
+      "sha256": "bcd75073b053c01172bde376f436869dd13f3269a8d0bf6b047dc79bb3b3aadb",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/bob-wavy-tintable.json",
+      "bytes": 1123,
+      "sha256": "ba9640efc2e58860410b6478fdf9c910fd2c6c509e69cf7ed6a5fa9fdf9c2952",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/braid-crown-tintable.glb",
+      "bytes": 391120,
+      "sha256": "99b0fe462ef0df035400d72f5ddc09b24b0da715dc40843243479ebd56759b52",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/braid-crown-tintable.json",
+      "bytes": 1012,
+      "sha256": "cd45f5450eb61c910c3d521968c38beaf72fd10477b799c1b6b88711dcf5fc02",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/braid-side-tintable.glb",
+      "bytes": 497520,
+      "sha256": "ca1a2057416c6a1eb29005bb52151145bb77415f29fee6142c595d2380ef84d2",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/braid-side-tintable.json",
+      "bytes": 930,
+      "sha256": "1cdd3a852a64053c2e140f17d3f88c34e49b834bb243be6598f9fffac973fba5",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/buzz-short-tintable.glb",
+      "bytes": 339504,
+      "sha256": "ea38089f76ac9fbaeeae8ad42a8336939ed2bb60936931d39ee5f069d013940c",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/buzz-short-tintable.json",
+      "bytes": 1044,
+      "sha256": "bca6bb5e7518266e618a8170f7f9524f0641000c90dc42542e3ffbcaa4fd78d0",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/curly-short-tintable.glb",
+      "bytes": 455760,
+      "sha256": "08f18da4f5bdd374098d975e1fc1945f7e476c47a9471e697760d656a9740f28",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/curly-short-tintable.json",
+      "bytes": 1140,
+      "sha256": "7f9ea09bedee024c9a323778012b1f523dbf32996775bc0a48c83212342c0917",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/low-ponytail-tintable.glb",
+      "bytes": 280128,
+      "sha256": "4a71c81d2851b264cf161b4ba04ce06e650cd2242e674500fae54950bfd2dc68",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/low-ponytail-tintable.json",
+      "bytes": 1140,
+      "sha256": "6abae22034dd52aa961784956b17cf672377c90599338888d6579b3856b97985",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/swept-parted-tintable.glb",
+      "bytes": 412556,
+      "sha256": "0197703a74918071aba2d6e906c93328a576d5ccef8be7cf22d22365f28fb9d6",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/swept-parted-tintable.json",
+      "bytes": 1006,
+      "sha256": "e276cd5cf9620b4ba05fae22f0e10a695b5d4a24743ad612a0d2abefb00a5cfc",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/swept-short-tintable.glb",
+      "bytes": 266700,
+      "sha256": "1bbae25f4280e179f4455234bbea5828f01de9fcac2a0307eb08be00da5f886e",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/swept-short-tintable.json",
+      "bytes": 952,
+      "sha256": "853ce449b5c385c065223287fa3122c840341fa4129c048715bb214181938550",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/tousled-medium-tintable.glb",
+      "bytes": 457364,
+      "sha256": "3059a97e65d96e62fa97b53b0c7f8a84034796e50cf490b462b408107536e462",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/tousled-medium-tintable.json",
+      "bytes": 1152,
+      "sha256": "095509a1cfdfec77d56403645f470a831205d7cf93c27fb9641440d706f2d00e",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/wavy-shoulder-tintable.glb",
+      "bytes": 484120,
+      "sha256": "7c7fb489b747894dec015324b296ba26b9216aa78f2eca00b35d4348dc872025",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hair/wavy-shoulder-tintable.json",
+      "bytes": 1004,
+      "sha256": "c346dc3877c10cb0c3bb2a34128b7788dd1fec7613c154212d5f4abfa68d30b4",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/bowler-felt.glb",
+      "bytes": 97580,
+      "sha256": "3aef38354e51d3841c1769624019c6477ea8ba72a60d121c4dc765f288077e7a",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/bowler-felt.json",
+      "bytes": 1184,
+      "sha256": "1a903512a81b9d6838dec332aaa71c04f976aae5242bb86f8b8ff912831fcdea",
+      "kind": "wardrobe"
+    },
+    {
       "path": "wardrobe/hat/flat-cap.glb",
       "bytes": 277692,
       "sha256": "0ff09827d7185a24aa3d5bb076c598b20f2afb7e629bde828770d4db81c01c20",
@@ -372,7 +1086,67 @@
     {
       "path": "wardrobe/hat/flat-cap.json",
       "bytes": 1252,
-      "sha256": "554e05e8ff9ec81d316fa4a8000e73e04bb04b7211095960be256eb9fc538f44",
+      "sha256": "ce75ee356b16e82919da18c56dec770a04ce019c686f532c6837dddb6044e980",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/fur-cap.glb",
+      "bytes": 256280,
+      "sha256": "1251b5c3c9a855aacd9736260a5663b8d6646957b25d594ecca1166c0d2089e5",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/fur-cap.json",
+      "bytes": 1090,
+      "sha256": "1baa64261b8f0a0cd98339e4eefc68b74fb4eac8e493daac6da1209075aae07c",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/knit-watchcap.glb",
+      "bytes": 136828,
+      "sha256": "410a282cac54e46609500e688c7df80ce6fa1838c23c74a473c1d5a3f69d779f",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/knit-watchcap.json",
+      "bytes": 1237,
+      "sha256": "662e6372c6b3772fb1085a60d665df8a8e4fc1751c121175bff1f812b4af2b81",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/mariner-cap.glb",
+      "bytes": 124256,
+      "sha256": "dfe32dccec58a672955b6db00560aee2b8e367dadd383ad21c5e9eef68df2449",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/mariner-cap.json",
+      "bytes": 1186,
+      "sha256": "6352be00e579112841f1c83150520cf6ce4c17d8451b4412a95d787c19352da9",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/mob-cap.glb",
+      "bytes": 183552,
+      "sha256": "db6ab982d064b1746148da2c4d1025a9e8f8dc228c550fc56a582e2967259f97",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/mob-cap.json",
+      "bytes": 1169,
+      "sha256": "df9130a746a563a211a1552e5ddd0e3127ab212605370322206698c9c5de881a",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/poke-bonnet.glb",
+      "bytes": 202044,
+      "sha256": "1a8989be213a96f91a9e8d7028aa71605be1f8c5d05a1b7eb26d3e3737ff6dbf",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/poke-bonnet.json",
+      "bytes": 1130,
+      "sha256": "1f2b0b84ca697e73def9f0931c82aba78a1577fa0cb10b7d396fa7f90fec5198",
       "kind": "wardrobe"
     },
     {
@@ -384,7 +1158,7 @@
     {
       "path": "wardrobe/hat/round-crown-hat.json",
       "bytes": 1293,
-      "sha256": "a2077480ed37e30cdedb21b777ca14a1f3b7e0a8dcd5e32c6626f28dfbfda203",
+      "sha256": "d6166892d002b555edf9eb0401ee98ced928007479ef80acb99195016949d2ff",
       "kind": "wardrobe"
     },
     {
@@ -396,7 +1170,31 @@
     {
       "path": "wardrobe/hat/slouch-felt.json",
       "bytes": 1453,
-      "sha256": "373bfc0df4534dc4398bd000a5adce9f9c14fe59f60e2fc0d524596e056efc18",
+      "sha256": "dc92f0a766c76c3849deff67a185a071ff7e2d8f4077376aea8ddd71cde1fb3b",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/stovepipe-hat.glb",
+      "bytes": 103532,
+      "sha256": "c9f918c54127f16964e3c4f3d26181a4430e647d84d5a0c11cc64901070ca6fb",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/stovepipe-hat.json",
+      "bytes": 1203,
+      "sha256": "712f844cd7d47e7c839fd2f58444431d3c643f676b55349a019cf7e6d3e103d8",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/straw-sunhat.glb",
+      "bytes": 199228,
+      "sha256": "f9d572e65382f102ea11715061ea678cd31e9d2090c6e9ec55f85167e39929b1",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/hat/straw-sunhat.json",
+      "bytes": 1201,
+      "sha256": "de05ffe653a5b5900e65d64e33fe7729fcba398a23e6b7a7bdd3de566837418f",
       "kind": "wardrobe"
     },
     {
@@ -408,13 +1206,61 @@
     {
       "path": "wardrobe/hat/sun-bonnet.json",
       "bytes": 1314,
-      "sha256": "c7ad1d06058870bda7221a256212ad1096067abc7423a3c9728de701a69e59a1",
+      "sha256": "ca2d6163e4008049671e5db890084109b06374d20c162f2b72086270555b2ed0",
       "kind": "wardrobe"
     },
     {
       "path": "wardrobe/index.json",
-      "bytes": 5689,
-      "sha256": "db16fb8c9ac0c8e63e12fb8e850bd173c1e4f16c36eb19b3002cdcdbf77aebe9",
+      "bytes": 20483,
+      "sha256": "f198d57202284d9c03faca3ab0bf2f28b5e0a477e91043d88076b354d5e6ae44",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/neck/frontier-kerchief.glb",
+      "bytes": 103156,
+      "sha256": "4a9505ab93ea08eb0be3f91c23feaf31d3436c4b853e3d650adbff9c96c08cc9",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/neck/frontier-kerchief.json",
+      "bytes": 1186,
+      "sha256": "7acba51873e711b28db9cfab414c3109dee4f0bde3f49e0ea660e3c0aee0d326",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/neck/silk-cravat.glb",
+      "bytes": 124640,
+      "sha256": "e3e9fb1a12fcf9dedb05b825b24562aa2c3fd5a16e410389b9ec3db2375fbe23",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/neck/silk-cravat.json",
+      "bytes": 1078,
+      "sha256": "7b5f70b925d019e7bccf3facb4b5c47ffc40f4445150ad32f2b68b7af8a89b55",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/pack/canvas-rucksack.glb",
+      "bytes": 251792,
+      "sha256": "a31895c6c5e69690f1bf51ed32ef56d8df427c0474fe3fca616f5adc54f5ed74",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/pack/canvas-rucksack.json",
+      "bytes": 1138,
+      "sha256": "11bf37e0a13844f03b6e2a431ab4ab8fe63cbfd5fe05fd42414cfe0126516e08",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/satchel/market-basket.glb",
+      "bytes": 129992,
+      "sha256": "0b2831fd03b65452e618f2f06e16172c4948249089c991024f1a56ba0be8099b",
+      "kind": "wardrobe"
+    },
+    {
+      "path": "wardrobe/satchel/market-basket.json",
+      "bytes": 1226,
+      "sha256": "108f82c336965cc859535514472428751b7d2c4aafa389e1a4fbf0e7ba3371f3",
       "kind": "wardrobe"
     },
     {

@@ -1361,14 +1361,14 @@ Check.Section("PersonRecipeBuilder emits deterministic ~1 KB parahuman/1 JSON re
     string clothedText = Encoding.UTF8.GetString(clothedA);
     string minimalText = Encoding.UTF8.GetString(minimal);
     Check.That(clothedText.Contains("\"schema\":\"parahuman/1\"", StringComparison.Ordinal)
+        && clothedText.Contains("\"surfaceMode\":\"styled\"", StringComparison.Ordinal)
         && clothedText.Contains("\"amiga-pixel\"", StringComparison.Ordinal)
         && clothedText.Contains("\"nearest\":true", StringComparison.Ordinal)
         && clothedText.Contains("\"irisPx\":9", StringComparison.Ordinal)
-        && clothedText.Contains("\"outfit.cloakColor\":\"#", StringComparison.Ordinal),
-        "clothed recipe must carry parahuman/1 schema, outfit.cloakColor, and amiga-pixel nearest/irisPx=9 defaults");
-    Check.That(!clothedText.Contains("-tintable\"", StringComparison.Ordinal)
-        || clothedText.IndexOf("\"garmentTextures\"", StringComparison.Ordinal) < 0
-        || !clothedText[clothedText.IndexOf("\"garmentTextures\"", StringComparison.Ordinal)..].Contains("-tintable\"", StringComparison.Ordinal),
+        && clothedText.Contains("\"outfit.cloakColor\":\"#", StringComparison.Ordinal)
+        && clothedText.Contains("\"garmentTextures\":{", StringComparison.Ordinal),
+        "clothed recipe must carry parahuman/1 schema, surfaceMode=styled, garmentTextures, outfit.cloakColor, and amiga-pixel nearest/irisPx=9 defaults");
+    Check.That(!clothedText[clothedText.IndexOf("\"garmentTextures\"", StringComparison.Ordinal)..].Contains("-tintable\"", StringComparison.Ordinal),
         "clothed recipe must not emit greyscale -tintable garmentTextures while Engine CharacterRecipe lacks garmentTints");
     Check.That(!minimalText.Contains("\"garmentTextures\"", StringComparison.Ordinal),
         "minimal/unclothed baseline recipe omits garmentTextures cleanly");

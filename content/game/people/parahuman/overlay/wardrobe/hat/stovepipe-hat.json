@@ -1,0 +1,75 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "stovepipe-hat",
+  "slot": "hat",
+  "label": "1850s Tall Brushed-Felt Stovepipe Top Hat",
+  "tags": [
+    "1850s",
+    "town",
+    "gentry",
+    "hat",
+    "top-hat",
+    "stovepipe",
+    "felt",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/stovepipe-hat.glb",
+  "mirror": false,
+  "source": "pixal3d-mv",
+  "prompt": "",
+  "rawTris": 119990,
+  "tris": 2600,
+  "verts": 1287,
+  "uvIslands": 119,
+  "glbBytes": 103532,
+  "boundsMin": [
+    -0.487,
+    -0.489,
+    -0.38
+  ],
+  "boundsMax": [
+    0.4866,
+    0.4904,
+    0.4216
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.06,
+      1.32,
+      1.06
+    ],
+    "offsetM": [
+      0.0,
+      0.04,
+      -0.004
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.098,
+    "tuckCrownScale": 0.64
+  },
+  "updatedAt": "2026-12-13T01:48:43Z",
+  "tintable": true,
+  "defaultTint": "#2b2d32"
+}

@@ -29,6 +29,32 @@
       }
     },
     {
+      "id": "wy-plaid-wool-skirt",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Spruce & Rust Woven Plaid Wool Skirt (1840s)",
+      "file": "skirt/wy-plaid-wool-skirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.528,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "plaid",
+        "wool",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-russet-wool-long-skirt",
       "garment": "skirt",
       "slot": "bottom",
@@ -52,6 +78,31 @@
         "vMin": 0.514,
         "vMax": 0.98
       }
+    },
+    {
+      "id": "wy-striped-wool-skirt",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal & Ochre Striped Wool Skirt (1840s)",
+      "file": "skirt/wy-striped-wool-skirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.554,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "striped",
+        "wool",
+        "bespoke",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-charcoal-duck-trousers",
@@ -148,6 +199,56 @@
       }
     },
     {
+      "id": "wy-patched-moleskin-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Brown Patched Moleskin Work Trousers (1840s)",
+      "file": "trousers/wy-patched-moleskin-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.938
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "moleskin",
+        "patched",
+        "workwear",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-pinstripe-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal-Slate Pinstripe Gentleman Trousers (1850s)",
+      "file": "trousers/wy-pinstripe-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.984
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "trousers",
+        "pinstripe",
+        "gentry",
+        "wool",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-trousers-tintable",
       "garment": "trousers",
       "slot": "bottom",
@@ -200,6 +301,160 @@
       }
     },
     {
+      "id": "wy-leather-apron",
+      "garment": "apron",
+      "slot": "cloak",
+      "label": "Wandering Years Heavy Oiled Leather Artisan Apron (1840s)",
+      "file": "apron/wy-leather-apron.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:apron",
+      "uvBounds": {
+        "vMin": 0.04,
+        "vMax": 0.92
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "apron",
+        "leather",
+        "blacksmith",
+        "craftsman",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-cranberry-wool-shawl",
+      "garment": "cloak",
+      "slot": "cloak",
+      "label": "Wandering Years Cranberry Fringed Wool Shawl (1840s)",
+      "file": "cloak/wy-cranberry-wool-shawl.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "cloak:short",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.718
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shawl",
+        "cloak",
+        "capelet",
+        "wool",
+        "female",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-moss-riding-cloak",
+      "garment": "cloak",
+      "slot": "cloak",
+      "label": "Wandering Years Moss-Green Heavy Wool Traveling Cloak (1840s)",
+      "file": "cloak/wy-moss-riding-cloak.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "cloak:long",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "cloak",
+        "riding-cloak",
+        "rain-cloak",
+        "wool",
+        "traveler",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-riding-cloak-tintable",
+      "garment": "cloak",
+      "slot": "cloak",
+      "label": "Wandering Years Full-Length Heavy Wool Traveling Cloak (Tintable, 1840s)",
+      "file": "cloak/wy-riding-cloak-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#515a39",
+      "uvLayout": "v1",
+      "shell": "cloak:long",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "cloak",
+        "riding-cloak",
+        "rain-cloak",
+        "wool",
+        "tintable",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-wool-shawl-tintable",
+      "garment": "cloak",
+      "slot": "cloak",
+      "label": "Wandering Years Fringed Woven Wool Shawl (Tintable, 1840s)",
+      "file": "cloak/wy-wool-shawl-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#6e383d",
+      "uvLayout": "v1",
+      "shell": "cloak:short",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.718
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shawl",
+        "cloak",
+        "capelet",
+        "wool",
+        "tintable",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-charcoal-greatcoat",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Charcoal-Spruce Blanket Greatcoat (1840s)",
+      "file": "coat/wy-charcoal-greatcoat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.942
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "greatcoat",
+        "winter",
+        "wool",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-frock-coat-tintable",
       "garment": "coat",
       "slot": "cloak",
@@ -225,6 +480,34 @@
         "vMax": 0.964
       },
       "sleeve": "long"
+    },
+    {
+      "id": "wy-heavy-greatcoat-tintable",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Heavy Blanket-Wool Greatcoat (Tintable, 1840s)",
+      "file": "coat/wy-heavy-greatcoat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#434c4d",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.942
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "greatcoat",
+        "winter",
+        "wool",
+        "tintable",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-olive-frock-coat",
@@ -279,6 +562,31 @@
       ]
     },
     {
+      "id": "wy-sage-spencer-jacket",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Sage-Spruce Tailored Spencer Jacket (1840s)",
+      "file": "coat/wy-sage-spencer-jacket.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.05,
+        "vMax": 0.968
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "spencer",
+        "jacket",
+        "female",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-slate-pelisse-coat",
       "garment": "coat",
       "slot": "cloak",
@@ -300,6 +608,84 @@
         "pelisse",
         "slate-teal",
         "female",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-spencer-jacket-tintable",
+      "garment": "coat",
+      "slot": "cloak",
+      "label": "Wandering Years Tailored Short Spencer Jacket (Tintable, 1840s)",
+      "file": "coat/wy-spencer-jacket-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#5f6e59",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.05,
+        "vMax": 0.968
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "coat",
+        "spencer",
+        "jacket",
+        "female",
+        "tintable",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-brocade-waistcoat",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Burgundy-Plum Brocade Waistcoat (1850s)",
+      "file": "waistcoat/wy-brocade-waistcoat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.493,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "waistcoat",
+        "brocade",
+        "gentry",
+        "wool",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-brocade-waistcoat-tintable",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Woven Brocade Waistcoat (Tintable, 1850s)",
+      "file": "waistcoat/wy-brocade-waistcoat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#4c2832",
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.493,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "waistcoat",
+        "brocade",
+        "gentry",
+        "tintable",
         "pixel-256"
       ]
     },
@@ -381,6 +767,58 @@
       "sleeve": "long"
     },
     {
+      "id": "wy-calico-blouse",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Cream Floral Calico-Sprig Bodice Blouse (1840s)",
+      "file": "shirt/wy-calico-blouse.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.214,
+        "vMax": 0.973
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "calico",
+        "floral",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-fichu-bodice",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Plum Wool Bodice with Cream Fichu Kerchief (1840s)",
+      "file": "shirt/wy-fichu-bodice.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.247,
+        "vMax": 0.964
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "bodice",
+        "fichu",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
       "id": "wy-folded-shirt-tintable",
       "garment": "shirt",
       "slot": "top",
@@ -406,6 +844,32 @@
         "vMax": 0.978
       },
       "sleeve": "long"
+    },
+    {
+      "id": "wy-gingham-blouse",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Slate-Blue & Cream Gingham Bodice Blouse (1840s)",
+      "file": "shirt/wy-gingham-blouse.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "sleeve": "long",
+      "uvBounds": {
+        "vMin": 0.257,
+        "vMax": 0.964
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "blouse",
+        "gingham",
+        "cotton",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
     },
     {
       "id": "wy-oatmeal-folded-shirt",
@@ -509,6 +973,60 @@
         "vMax": 0.972
       },
       "sleeve": "short"
+    },
+    {
+      "id": "wy-striped-workshirt",
+      "garment": "shirt",
+      "slot": "top",
+      "label": "Wandering Years Indigo & Oatmeal Ticking-Stripe Workshirt (1840s)",
+      "file": "shirt/wy-striped-workshirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "shirt:folded",
+      "sleeve": "short",
+      "uvBounds": {
+        "vMin": 0.022,
+        "vMax": 0.976
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "shirt",
+        "striped",
+        "workwear",
+        "deckhand",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-frontier-smock-tintable",
+      "garment": "tunic",
+      "slot": "top",
+      "label": "Wandering Years Belted Linen Frontier Work Smock (Tintable, 1840s)",
+      "file": "tunic/wy-frontier-smock-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#c6c0b2",
+      "uvLayout": "v2",
+      "shell": "tunic",
+      "sleeve": "short",
+      "uvBounds": {
+        "vMin": 0.02,
+        "vMax": 0.952
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "tunic",
+        "smock",
+        "linen",
+        "workwear",
+        "tintable",
+        "pixel-256"
+      ]
     }
   ]
 }

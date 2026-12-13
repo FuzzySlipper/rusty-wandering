@@ -64,8 +64,8 @@
       0.155
     ],
     "hairPolicy": "tuck-crown",
-    "tuckCrownYM": 0.078,
-    "tuckCrownScale": 0.62
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.72
   },
   "updatedAt": "2026-12-12T14:54:43Z",
   "tintable": true,

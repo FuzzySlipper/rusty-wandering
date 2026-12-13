@@ -2,6 +2,32 @@
   "schema": "parahuman-faces-index/1",
   "layers": [
     {
+      "id": "wy-apothecary-m",
+      "slot": "brows",
+      "label": "Wandering Years Frontier Apothecary Face (Early 40s East Asian Male)",
+      "file": "brows/wy-apothecary-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#6b4b34",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-baker-m",
+      "slot": "brows",
+      "label": "Wandering Years Jovial Village Baker Face (Late 40s Male)",
+      "file": "brows/wy-baker-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#8f644e",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "brows",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -18,12 +44,51 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-doctor-m",
+      "slot": "brows",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "brows/wy-doctor-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#463129",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-drover",
       "slot": "brows",
       "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
       "file": "brows/wy-drover.png",
       "blendMode": "tint-alpha",
       "defaultTint": "#845942",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-f",
+      "slot": "brows",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "brows/wy-elder-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#835741",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "brows",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "brows/wy-elder-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#503d32",
       "tags": [
         "amiga",
         "pixel"
@@ -48,12 +113,103 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-guide-m",
+      "slot": "brows",
+      "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
+      "file": "brows/wy-guide-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#502b1b",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-herbalist-f",
+      "slot": "brows",
+      "label": "Wandering Years River-Town Midwife Face (Mid 30s Black Female)",
+      "file": "brows/wy-herbalist-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#46281b",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-matron-f",
+      "slot": "brows",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "brows/wy-matron-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#5f3f2c",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-pilot-m",
+      "slot": "brows",
+      "label": "Wandering Years Mississippi Riverboat Pilot Face (Late 30s Black Male)",
+      "file": "brows/wy-pilot-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#2b1914",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "brows",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
       "file": "brows/wy-provisioner.png",
       "blendMode": "tint-alpha",
       "defaultTint": "#714b39",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scholar-f",
+      "slot": "brows",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "brows/wy-scholar-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#59352b",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "brows",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "brows/wy-trapper.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#4b3024",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-weaver-f",
+      "slot": "brows",
+      "label": "Wandering Years River-Town Tea Merchant Face (Mid 20s East Asian Female)",
+      "file": "brows/wy-weaver-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#48342b",
       "tags": [
         "amiga",
         "pixel"
@@ -77,6 +233,58 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-youth-f",
+      "slot": "brows",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "brows/wy-youth-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#6e4f43",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "brows",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "brows/wy-youth-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#724333",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-apothecary-m",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier Apothecary Face (Early 40s East Asian Male)",
+      "file": "complexion/wy-apothecary-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-baker-m",
+      "slot": "complexion",
+      "label": "Wandering Years Jovial Village Baker Face (Late 40s Male)",
+      "file": "complexion/wy-baker-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "complexion",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -93,10 +301,49 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-doctor-m",
+      "slot": "complexion",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "complexion/wy-doctor-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-drover",
       "slot": "complexion",
       "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
       "file": "complexion/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-f",
+      "slot": "complexion",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "complexion/wy-elder-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "complexion",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "complexion/wy-elder-m.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -123,10 +370,101 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-guide-m",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
+      "file": "complexion/wy-guide-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-herbalist-f",
+      "slot": "complexion",
+      "label": "Wandering Years River-Town Midwife Face (Mid 30s Black Female)",
+      "file": "complexion/wy-herbalist-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-matron-f",
+      "slot": "complexion",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "complexion/wy-matron-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-pilot-m",
+      "slot": "complexion",
+      "label": "Wandering Years Mississippi Riverboat Pilot Face (Late 30s Black Male)",
+      "file": "complexion/wy-pilot-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "complexion",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
       "file": "complexion/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scholar-f",
+      "slot": "complexion",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "complexion/wy-scholar-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "complexion",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "complexion/wy-trapper.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-weaver-f",
+      "slot": "complexion",
+      "label": "Wandering Years River-Town Tea Merchant Face (Mid 20s East Asian Female)",
+      "file": "complexion/wy-weaver-f.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -152,6 +490,58 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-youth-f",
+      "slot": "complexion",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "complexion/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "complexion",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "complexion/wy-youth-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-apothecary-m",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier Apothecary Face (Early 40s East Asian Male)",
+      "file": "eyes/wy-apothecary-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-baker-m",
+      "slot": "eyes",
+      "label": "Wandering Years Jovial Village Baker Face (Late 40s Male)",
+      "file": "eyes/wy-baker-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "eyes",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -168,10 +558,49 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-doctor-m",
+      "slot": "eyes",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "eyes/wy-doctor-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-drover",
       "slot": "eyes",
       "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
       "file": "eyes/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-f",
+      "slot": "eyes",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "eyes/wy-elder-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "eyes",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "eyes/wy-elder-m.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -198,10 +627,101 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-guide-m",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
+      "file": "eyes/wy-guide-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-herbalist-f",
+      "slot": "eyes",
+      "label": "Wandering Years River-Town Midwife Face (Mid 30s Black Female)",
+      "file": "eyes/wy-herbalist-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-matron-f",
+      "slot": "eyes",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "eyes/wy-matron-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-pilot-m",
+      "slot": "eyes",
+      "label": "Wandering Years Mississippi Riverboat Pilot Face (Late 30s Black Male)",
+      "file": "eyes/wy-pilot-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "eyes",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
       "file": "eyes/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scholar-f",
+      "slot": "eyes",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "eyes/wy-scholar-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "eyes",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "eyes/wy-trapper.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-weaver-f",
+      "slot": "eyes",
+      "label": "Wandering Years River-Town Tea Merchant Face (Mid 20s East Asian Female)",
+      "file": "eyes/wy-weaver-f.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -227,6 +747,58 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-youth-f",
+      "slot": "eyes",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "eyes/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "eyes",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "eyes/wy-youth-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-apothecary-m",
+      "slot": "lips",
+      "label": "Wandering Years Frontier Apothecary Face (Early 40s East Asian Male)",
+      "file": "lips/wy-apothecary-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#814632",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-baker-m",
+      "slot": "lips",
+      "label": "Wandering Years Jovial Village Baker Face (Late 40s Male)",
+      "file": "lips/wy-baker-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#bc7d64",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "lips",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -243,12 +815,51 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-doctor-m",
+      "slot": "lips",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "lips/wy-doctor-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#7e4132",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-drover",
       "slot": "lips",
       "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
       "file": "lips/wy-drover.png",
       "blendMode": "lip-blend",
       "defaultTint": "#482219",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-f",
+      "slot": "lips",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "lips/wy-elder-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#763829",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "lips",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "lips/wy-elder-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#985945",
       "tags": [
         "amiga",
         "pixel"
@@ -273,12 +884,103 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-guide-m",
+      "slot": "lips",
+      "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
+      "file": "lips/wy-guide-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#512317",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-herbalist-f",
+      "slot": "lips",
+      "label": "Wandering Years River-Town Midwife Face (Mid 30s Black Female)",
+      "file": "lips/wy-herbalist-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#562a23",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-matron-f",
+      "slot": "lips",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "lips/wy-matron-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#6e3d2f",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-pilot-m",
+      "slot": "lips",
+      "label": "Wandering Years Mississippi Riverboat Pilot Face (Late 30s Black Male)",
+      "file": "lips/wy-pilot-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#2f1511",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "lips",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
       "file": "lips/wy-provisioner.png",
       "blendMode": "lip-blend",
       "defaultTint": "#7a4c3e",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scholar-f",
+      "slot": "lips",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "lips/wy-scholar-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#5c342f",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "lips",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "lips/wy-trapper.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#73362a",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-weaver-f",
+      "slot": "lips",
+      "label": "Wandering Years River-Town Tea Merchant Face (Mid 20s East Asian Female)",
+      "file": "lips/wy-weaver-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#6d3629",
       "tags": [
         "amiga",
         "pixel"
@@ -302,6 +1004,58 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-youth-f",
+      "slot": "lips",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "lips/wy-youth-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#a04f40",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "lips",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "lips/wy-youth-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#ac5d4b",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-apothecary-m",
+      "slot": "nose",
+      "label": "Wandering Years Frontier Apothecary Face (Early 40s East Asian Male)",
+      "file": "nose/wy-apothecary-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-baker-m",
+      "slot": "nose",
+      "label": "Wandering Years Jovial Village Baker Face (Late 40s Male)",
+      "file": "nose/wy-baker-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-botanist",
       "slot": "nose",
       "label": "Wandering Years Botanist Face (1840s)",
@@ -318,10 +1072,49 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-doctor-m",
+      "slot": "nose",
+      "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
+      "file": "nose/wy-doctor-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-drover",
       "slot": "nose",
       "label": "Wandering Years Frontier Drover Face (Early 30s Male)",
       "file": "nose/wy-drover.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-f",
+      "slot": "nose",
+      "label": "Wandering Years Elder Matron Face (Mid-60s Female)",
+      "file": "nose/wy-elder-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-elder-m",
+      "slot": "nose",
+      "label": "Wandering Years Elder Craftsman Face (Late-50s Male)",
+      "file": "nose/wy-elder-m.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -348,10 +1141,101 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-guide-m",
+      "slot": "nose",
+      "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
+      "file": "nose/wy-guide-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-herbalist-f",
+      "slot": "nose",
+      "label": "Wandering Years River-Town Midwife Face (Mid 30s Black Female)",
+      "file": "nose/wy-herbalist-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-matron-f",
+      "slot": "nose",
+      "label": "Wandering Years River-Town Innkeeper Matron Face (Late 40s Female)",
+      "file": "nose/wy-matron-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-pilot-m",
+      "slot": "nose",
+      "label": "Wandering Years Mississippi Riverboat Pilot Face (Late 30s Black Male)",
+      "file": "nose/wy-pilot-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "nose",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
       "file": "nose/wy-provisioner.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scholar-f",
+      "slot": "nose",
+      "label": "Wandering Years Schoolmistress Face (Early 30s Female)",
+      "file": "nose/wy-scholar-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-trapper",
+      "slot": "nose",
+      "label": "Wandering Years Winter Trapper Face (Early 40s Male)",
+      "file": "nose/wy-trapper.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-weaver-f",
+      "slot": "nose",
+      "label": "Wandering Years River-Town Tea Merchant Face (Mid 20s East Asian Female)",
+      "file": "nose/wy-weaver-f.png",
       "blendMode": "shade-ratio",
       "defaultTint": "#ffffff",
       "tags": [
@@ -373,6 +1257,32 @@
         "male",
         "weathered",
         "pixel-256"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-f",
+      "slot": "nose",
+      "label": "Wandering Years Young Frontier Farmgirl Face (Early 20s Female)",
+      "file": "nose/wy-youth-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-youth-m",
+      "slot": "nose",
+      "label": "Wandering Years Young Frontier Farmboy & Deckhand Face (Early 20s Male)",
+      "file": "nose/wy-youth-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel"
       ],
       "source": "nb3-face-closeup"
     }

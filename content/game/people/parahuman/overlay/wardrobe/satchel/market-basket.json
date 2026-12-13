@@ -1,0 +1,68 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "market-basket",
+  "slot": "satchel",
+  "label": "1840s Woven Willow Frontier Market Hip Basket",
+  "tags": [
+    "1840s",
+    "town",
+    "frontier",
+    "satchel",
+    "basket",
+    "wicker",
+    "market",
+    "female",
+    "wandering-years"
+  ],
+  "file": "satchel/market-basket.glb",
+  "mirror": false,
+  "source": "blip3d-image",
+  "prompt": "1840s woven natural golden-tan willow wicker frontier market hip basket matching <Picture 1>, thick solid opaque woven wicker body, braided rim, sturdy arched leather-and-canvas carrying strap",
+  "rawTris": 189671,
+  "tris": 2200,
+  "verts": 1086,
+  "uvIslands": 111,
+  "glbBytes": 129992,
+  "boundsMin": [
+    -0.4967,
+    -0.2856,
+    -0.4646
+  ],
+  "boundsMax": [
+    0.4997,
+    0.2868,
+    0.4635
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      90.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.08,
+      1.08,
+      1.08
+    ],
+    "offsetM": [
+      0.058,
+      -0.105,
+      -0.008
+    ]
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "hips",
+    "boxMinM": [
+      0.11,
+      -0.18,
+      -0.11
+    ],
+    "boxMaxM": [
+      0.27,
+      0.04,
+      0.11
+    ]
+  },
+  "updatedAt": "2026-12-13T01:52:20Z"
+}

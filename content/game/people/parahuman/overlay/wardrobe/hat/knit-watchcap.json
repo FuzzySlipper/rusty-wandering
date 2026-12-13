@@ -1,0 +1,77 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "knit-watchcap",
+  "slot": "hat",
+  "label": "1840s Ribbed Wool Deckhand Knit Watch-Cap",
+  "tags": [
+    "1840s",
+    "river",
+    "frontier",
+    "hat",
+    "watchcap",
+    "beanie",
+    "knit",
+    "wool",
+    "deckhand",
+    "wandering-years",
+    "tintable"
+  ],
+  "file": "hat/knit-watchcap.glb",
+  "mirror": false,
+  "source": "pixal3d-mv",
+  "prompt": "",
+  "rawTris": 119994,
+  "tris": 2600,
+  "verts": 1300,
+  "uvIslands": 325,
+  "glbBytes": 136828,
+  "boundsMin": [
+    -0.4765,
+    -0.491,
+    -0.4905
+  ],
+  "boundsMax": [
+    0.4767,
+    0.4204,
+    0.4408
+  ],
+  "fit": {
+    "rotDeg": [
+      -4.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.04,
+      1.04,
+      1.04
+    ],
+    "offsetM": [
+      0.0,
+      0.008,
+      -0.004
+    ],
+    "hairPolicy": "tuck-crown",
+    "tintable": true
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.145,
+      0.075,
+      -0.155
+    ],
+    "boxMaxM": [
+      0.145,
+      0.245,
+      0.155
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.68
+  },
+  "updatedAt": "2026-12-13T01:48:43Z",
+  "tintable": true,
+  "defaultTint": "#3d4652"
+}
