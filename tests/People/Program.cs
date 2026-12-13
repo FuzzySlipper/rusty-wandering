@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text;
+using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
@@ -8,6 +9,7 @@ using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
+using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
 
 const ulong TestWorldSeed = 19UL;
@@ -1988,6 +1990,112 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         townPresence.Release();
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
         townPresence.AfterAppearanceSnapshot();
+    });
+});
+
+Check.Section("SimulationTimeControl sub-steps 30x fast-forward without analytical snaps and applies live weather overrides (#11666)", () =>
+{
+    SimulationTimeControl control = new();
+    Check.Equal(1d, control.Scale, "default simulation scale is 1x");
+    Check.That(!control.Paused && !control.FastForward && control.WeatherPreset == WeatherOverridePreset.Auto && control.WeatherOverrideChannels is null,
+        "initial SimulationTimeControl runs 1x with auto weather");
+
+    Check.That(!control.TrySetScale(-1d) && !control.TrySetScale(61d) && !control.TrySetScale(double.NaN),
+        "out-of-range and NaN scales are refused");
+    Check.That(control.TrySetScale(0d) && control.Paused && !control.FastForward, "scale=0 sets Paused");
+    Check.That(control.TrySetScale(30d) && !control.Paused && control.FastForward, "scale=30 sets FastForward");
+
+    // Verify bounded sub-step splitting & maxSteps capping.
+    List<double> slices = [];
+    (int steps, double applied) = SimulationTimeControl.AdvanceSubSteps(1.1d, slices.Add);
+    Check.Equal(5, steps, "1.1 s splits into 5 sub-steps (4 x 0.25 + 0.10)");
+    Check.That(Math.Abs(applied - 1.1d) < 1e-9 && slices.All(dt => dt > 0d && dt <= SimulationTimeControl.MaxSubStepSeconds + 1e-9),
+        "every sub-step stays within MaxSubStepSeconds (0.25 s)");
+    (int cappedSteps, double cappedApplied) = SimulationTimeControl.AdvanceSubSteps(20d, _ => { }, maxSteps: SimulationTimeControl.MaxSubStepsPerFrame);
+    Check.Equal(SimulationTimeControl.MaxSubStepsPerFrame, cappedSteps, "maxSteps caps per-frame sub-step count");
+    Check.That(Math.Abs(cappedApplied - (SimulationTimeControl.MaxSubStepsPerFrame * SimulationTimeControl.MaxSubStepSeconds)) < 1e-9,
+        "capped applied time matches maxSteps * MaxSubStepSeconds");
+
+    // Verify weather override presets & validation.
+    foreach (string preset in new[] { "clear", "light-rain", "heavy-rain", "storm", "cold", "auto" })
+        Check.That(control.TrySetWeatherPreset(preset), $"weather override preset '{preset}' parses cleanly");
+    Check.That(!control.TrySetWeatherPreset("monsoon"), "unknown weather override preset is rejected");
+
+    // End-to-end 30x sub-stepped multi-hour advance + weather override sheltering on Cedar Run with zero analytical snaps.
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+    PeopleLedger ledger = new();
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat);
+
+        WorldTime clock = new(Day: 1, DayFraction: 4.5 / 24.0);
+        EnvironmentChannels? activeOverride = null;
+        EnvironmentChannels CurrentWeather() => activeOverride ?? EnvironmentChannels.Clear;
+
+        // Initial arrival at 04:30 clear (before farm-dawn 05:00 wake-up): analytical reconciliation #1 places everyone IndoorsOffStage.
+        sim.Update(site, _ => roster, ledger, clock, CurrentWeather(), arrival, 1, 0.1, enforceRange: false);
+        Check.Equal(1, sim.Reconciliations, "initial pre-dawn arrival performs one analytical reconciliation");
+        Check.Equal(roster.People.Count, sim.IndoorsCount, "all residents start asleep indoors at 04:30");
+
+        void SubStep(double dt)
+        {
+            clock = WorldClock.Advance(clock, dt);
+            sim.Update(site, _ => roster, ledger, clock, CurrentWeather(), arrival, 1, dt, enforceRange: false);
+        }
+
+        TimeDebugModule timeDebug = new(
+            control,
+            () => true,
+            () => clock,
+            simSeconds => SimulationTimeControl.AdvanceSubSteps(simSeconds, SubStep),
+            ch => activeOverride = ch);
+
+        Check.That(timeDebug.Scale(30d).Succeeded, "debug.time.scale 30 succeeds");
+        Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.Scale(99d).Status, "debug.time.scale rejects > 60x");
+        Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.Step(0d).Status, "debug.time.step rejects <= 0");
+        Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.WeatherOverride("hail").Status, "debug.weather.override rejects unknown preset");
+
+        // Run 450 simulated 60 Hz frames at 30x speed (450 * 0.5 s = 225 play seconds = 4.5 in-game hours: 04:30 -> 09:00).
+        const double FrameDt = 1d / 60d;
+        for (int frameIndex = 0; frameIndex < 450; frameIndex++)
+            SimulationTimeControl.AdvanceSubSteps(FrameDt * control.Scale, SubStep, SimulationTimeControl.MaxSubStepsPerFrame);
+
+        Check.Equal(1, sim.Reconciliations, "30x sub-stepped 3.5-hour fast-forward must trigger zero analytical re-reconciliations");
+        Check.That(sim.RoutesDispatched > 0 && sim.RoutesCompleted > 0,
+            $"30x fast-forward must dispatch and complete live Engine walking routes ({sim.RoutesCompleted}/{sim.RoutesDispatched})");
+        Check.Equal(0, sim.StuckRecoveries, "30x fast-forward dawn transitions finish with zero stuck recoveries");
+        Check.That(sim.OutdoorsCount >= roster.People.Count / 2,
+            $"by 09:00 after 30x fast-forward most residents are outdoors (outdoors={sim.OutdoorsCount}/{roster.People.Count})");
+        Check.Equal(0, ledger.Count, "30x fast-forward writes zero bytes to PeopleLedger");
+
+        // Trigger heavy-rain override live and advance 25 in-game minutes via debug.time.step (~21 play seconds).
+        int outdoorsBeforeRain = sim.OutdoorsCount;
+        Check.That(timeDebug.WeatherOverride("heavy-rain").Succeeded && activeOverride is { Precipitation: >= 0.75 },
+            "debug.weather.override heavy-rain applies continuous heavy rain channels");
+        DebugCommandResult stepRes = timeDebug.Step(25d / (24d * 60d) * WorldClock.DaySeconds);
+        Check.That(stepRes.Succeeded, "debug.time.step advances bounded sub-steps cleanly under heavy-rain override");
+        Check.Equal(1, sim.Reconciliations, "debug.time.step under heavy rain must stay on live transition path");
+        Check.That(sim.OutdoorsCount < outdoorsBeforeRain && sim.IndoorsCount > 0,
+            $"heavy-rain override shelters outdoor residents via live routes (outdoors {outdoorsBeforeRain} -> {sim.OutdoorsCount}, indoors={sim.IndoorsCount})");
+        Check.Equal(0, sim.StuckRecoveries, "heavy-rain override shelter routes complete with zero stuck recoveries");
+
+        // Reset weather override back to auto and verify Reset restores 1x/auto cleanly.
+        Check.That(timeDebug.WeatherOverride("auto").Succeeded && activeOverride is null && control.WeatherPreset == WeatherOverridePreset.Auto,
+            "debug.weather.override auto clears override cleanly");
+        control.Reset();
+        Check.That(control.Scale == 1d && !control.Paused && !control.FastForward && control.WeatherPreset == WeatherOverridePreset.Auto,
+            "Reset restores 1x scale and auto weather");
+        Check.Equal(0, ledger.Count, "fast-forward + weather override writes zero bytes to PeopleLedger");
     });
 });
 

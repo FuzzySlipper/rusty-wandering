@@ -52,6 +52,7 @@ internal sealed class WeatherModule : IProductModule
     private readonly Func<bool> covered;
     private readonly DayNightSky sky;
     private readonly WeatherHere here;
+    private EnvironmentChannels? diagnosticOverride;
     private double lookedHours = double.NaN;
 
     /// <param name="inTheOpen">Whether the player is under the open sky: not in a dungeon, not under water.</param>
@@ -74,8 +75,23 @@ internal sealed class WeatherModule : IProductModule
 
     internal WeatherField Field { get; }
 
-    /// <summary>The weather over the player now: sampled again on reading once the clock or the player has moved.</summary>
-    internal EnvironmentSample Here => here.Current;
+    /// <summary>The weather over the player now: diagnostic channel override if active (#11666), else sampled from the live field.</summary>
+    internal EnvironmentSample Here => diagnosticOverride is EnvironmentChannels ov
+        ? new EnvironmentSample(ov, EnvironmentEffects.Neutral, [])
+        : here.Current;
+
+    internal EnvironmentChannels? DiagnosticOverride => diagnosticOverride;
+
+    /// <summary>Applies or clears a live diagnostic continuous weather override without mutating world saves (#11666).</summary>
+    internal void SetDiagnosticOverride(EnvironmentChannels? channels)
+    {
+        diagnosticOverride = channels;
+        lookedHours = double.NaN;
+        Present();
+    }
+
+    /// <summary>Re-evaluates sky and wetness presentation after a fast-forward sub-step advances <see cref="WorldClock"/> (#11666).</summary>
+    internal void RefreshForClock() => Present();
 
     /// <summary>
     /// What the weather over the player does to them (#9741): its wetting, chill and harm, and whether
@@ -125,6 +141,8 @@ internal sealed class WeatherModule : IProductModule
         double hours = Hours;
         Vector3 at = playerWorld();
         WeatherLook target = WeatherLook.From(Here, Field.Flow(at.X, at.Z));
+        if (diagnosticOverride is EnvironmentChannels ov && ov.Precipitation > 0d)
+            target = target with { Fall = ov.Cold >= 0.80d ? WeatherFall.Snow : WeatherFall.Rain, FallDensity = (float)ov.Precipitation };
         frozen = Freezing();
         if (frozen && target.Fall == WeatherFall.Rain) target = target with { Fall = WeatherFall.Snow };
         double passed = double.IsNaN(lookedHours) ? double.PositiveInfinity : Math.Max(0, hours - lookedHours);
@@ -147,7 +165,9 @@ internal sealed class WeatherModule : IProductModule
     {
         Vector3 at = playerWorld();
         // Exactly the weather of the time and place it is labelled with, even when updates were skipped.
-        EnvironmentSample now = here.Fresh();
+        EnvironmentSample now = diagnosticOverride is EnvironmentChannels ov
+            ? new EnvironmentSample(ov, EnvironmentEffects.Neutral, [])
+            : here.Fresh();
         EnvironmentChannels c = now.Channels;
         EnvironmentEffects e = now.Effects;
         return string.Create(CultureInfo.InvariantCulture,

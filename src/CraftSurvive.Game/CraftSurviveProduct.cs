@@ -91,6 +91,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private readonly EntityStoreDebugModule entityDebug = new();
     private readonly DebugOverlayHost debugOverlays;
     private readonly ObserverCamera observerCamera;
+    private readonly SimulationTimeControl simulationTime = new();
     private readonly CraftDebugModule productDebug;
     private CreatureModule creatures = null!;
     private Modules.Wildlife.WildlifeModule wildlife = null!;
@@ -307,7 +308,24 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         entityDebug.RegisterStore("craft", player.EntityStore);
         entityDebug.RegisterStore("creatures", creatures.EntityStore);
         terrain.SetSchematicClutterHidden(observerCamera.Schematic);
+        weather.SetDiagnosticOverride(simulationTime.WeatherOverrideChannels);
         RegisterWorldDebugOverlays();
+    }
+
+    private void AdvanceFastForwardSubStep(double dt)
+    {
+        conditions.Pass(dt, save: false);
+        weather.RefreshForClock();
+        StepTownPeopleSim(dt);
+    }
+
+    private (int Steps, double AppliedSeconds) StepLiveSimulation(double simSeconds)
+    {
+        (int steps, double applied) = SimulationTimeControl.AdvanceSubSteps(simSeconds, AdvanceFastForwardSubStep);
+        SyncTownPeoplePresence();
+        PublishAppearanceSnapshot();
+        debugOverlays.Publish(CurrentOverlayContext());
+        return (steps, applied);
     }
 
     private DebugOverlayContext CurrentOverlayContext() =>
@@ -389,6 +407,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         if (!worldBuilt) return;
         worldBuilt = false;
+        simulationTime.Reset();
+        weather.SetDiagnosticOverride(null);
         observerCamera.Reset(() => player.ActivateCamera());
         terrain.SetSchematicClutterHidden(false);
         debugOverlays.UnregisterAll();
@@ -440,6 +460,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             ResolveObserverFollowTarget,
             () => { if (worldBuilt) player.ActivateCamera(); },
             hidden => { if (worldBuilt) { terrain.SetSchematicClutterHidden(hidden); PublishAppearanceSnapshot(); } })));
+        RequireRegistration(registrar.Register(new TimeDebugModule(
+            simulationTime,
+            () => worldBuilt,
+            () => worldBuilt ? conditions.Time : null,
+            StepLiveSimulation,
+            channels => { if (worldBuilt) weather.SetDiagnosticOverride(channels); })));
         RequireRegistration(registrar.Register(productDebug));
         RequireRegistration(registrar.Register(creatureDebug));
         RequireRegistration(registrar.Register(new Modules.Birds.BirdDebugModule(() => Owner(birds), () => Owner(parties))));
@@ -607,6 +633,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Mark("actions");
         foreach (IProductModule module in gameplay)
         {
+            if (simulationTime.Paused && ReferenceEquals(module, conditions)) continue;
             long moduleStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             module.Update(step);
             if (System.Diagnostics.Stopwatch.GetElapsedTime(moduleStarted).TotalMilliseconds >= SlowModuleMs)
@@ -617,7 +644,21 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         walkingUpdates.Mark("modules");
         terrain.Update(step);
-        UpdateTownPeople(step.ElapsedSeconds);
+        if (simulationTime.Paused)
+        {
+            SyncTownPeoplePresence();
+        }
+        else if (simulationTime.FastForward)
+        {
+            StepTownPeopleSim(step.ElapsedSeconds);
+            double extra = (simulationTime.Scale - 1d) * step.ElapsedSeconds;
+            SimulationTimeControl.AdvanceSubSteps(extra, AdvanceFastForwardSubStep, SimulationTimeControl.MaxSubStepsPerFrame);
+            SyncTownPeoplePresence();
+        }
+        else
+        {
+            UpdateTownPeople(step.ElapsedSeconds);
+        }
         walkingUpdates.Mark("terrain");
         creatureStyle.Advance(update.Facts.HostElapsedSeconds);
         PublishSled();

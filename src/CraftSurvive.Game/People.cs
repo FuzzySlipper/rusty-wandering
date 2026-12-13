@@ -154,6 +154,13 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Steps active-town human walking and schedule transitions on the walking update (#11640, #11641, #11642).</summary>
     private void UpdateTownPeople(double deltaSeconds)
     {
+        StepTownPeopleSim(deltaSeconds);
+        SyncTownPeoplePresence();
+    }
+
+    /// <summary>Advances <see cref="TownPeopleSim"/> by one bounded step without re-syncing parahuman presentation (#11666).</summary>
+    private void StepTownPeopleSim(double deltaSeconds)
+    {
         if (townPeople is null) return;
         TownSite? active = player.InSeparateSpace ? null : townPresence?.Site;
         object collisionRevision = (terrain.EditRevision, terrain.StaticCollisionRevision, frame.Origin, terrain.WaterRevision);
@@ -168,7 +175,13 @@ public sealed partial class CraftSurviveProduct
             collisionRevision,
             deltaSeconds,
             notables: notables);
+    }
 
+    /// <summary>Synchronizes <see cref="PeoplePresence"/> and 3D portraits once per rendered frame (#11641, #11666).</summary>
+    private void SyncTownPeoplePresence()
+    {
+        if (townPeople is null) return;
+        IReadOnlyList<ResolvedNotable> notables = ResolveWorldNotables();
         IReadOnlyList<ActiveTownPersonSnapshot> townVisible = townPeople.VisiblePeople();
         IReadOnlyList<ActiveTownPersonSnapshot> trailVisible = player.InSeparateSpace
             ? []
