@@ -16,19 +16,22 @@ public sealed class TimeDebugModule : IDebugCommandModule
     private readonly Func<WorldTime?> currentTime;
     private readonly Func<double, (int Steps, double AppliedSeconds)> stepLive;
     private readonly Action<EnvironmentChannels?> applyWeatherOverride;
+    private readonly Action? onPolicyChanged;
 
     internal TimeDebugModule(
         SimulationTimeControl control,
         Func<bool> hasWorld,
         Func<WorldTime?> currentTime,
         Func<double, (int Steps, double AppliedSeconds)> stepLive,
-        Action<EnvironmentChannels?> applyWeatherOverride)
+        Action<EnvironmentChannels?> applyWeatherOverride,
+        Action? onPolicyChanged = null)
     {
         this.control = control ?? throw new ArgumentNullException(nameof(control));
         this.hasWorld = hasWorld ?? throw new ArgumentNullException(nameof(hasWorld));
         this.currentTime = currentTime ?? throw new ArgumentNullException(nameof(currentTime));
         this.stepLive = stepLive ?? throw new ArgumentNullException(nameof(stepLive));
         this.applyWeatherOverride = applyWeatherOverride ?? throw new ArgumentNullException(nameof(applyWeatherOverride));
+        this.onPolicyChanged = onPolicyChanged;
     }
 
     [DebugCommand("debug.time.readout", Description = "Reads the live simulation time scale, pause state, weather override preset, and current world clock.")]
@@ -44,6 +47,7 @@ public sealed class TimeDebugModule : IDebugCommandModule
                     $"Expected scale in [{SimulationTimeControl.MinScale:F0}, {SimulationTimeControl.MaxScale:F0}], not {multiplier}."));
         }
 
+        onPolicyChanged?.Invoke();
         return DebugCommandResult.Success(control.Readout(hasWorld() ? currentTime() : null));
     }
 
@@ -74,6 +78,7 @@ public sealed class TimeDebugModule : IDebugCommandModule
                 $"Expected auto, clear, light-rain, heavy-rain, storm or cold, not '{preset}'.");
         }
 
+        onPolicyChanged?.Invoke();
         if (hasWorld())
             applyWeatherOverride(control.WeatherOverrideChannels);
 

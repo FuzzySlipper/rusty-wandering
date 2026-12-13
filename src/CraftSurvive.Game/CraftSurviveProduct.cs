@@ -128,9 +128,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     /// <summary>
     /// The gameplay modules the player's update feeds, in the order they run: each reads what
-    /// the ones before it decided this update.
+    /// the ones before it decided this update. Split into simulation (driven through
+    /// <see cref="SimulationTickDriver"/>), interaction (skipped while paused), and presentation
+    /// (kept live while paused so observer camera and overlays stay responsive).
     /// </summary>
+    private IProductModule[] simulationModules = null!;
+    private IProductModule[] interactionModules = null!;
+    private IProductModule[] presentationModules = null!;
     private IProductModule[] gameplay = null!;
+    private SimulationTickDriver? simulationDriver;
 
     public CraftSurviveProduct(ProductCreateContext context)
     {
@@ -295,7 +301,21 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        gameplay = [conditions, weather, snow, riverStage, dungeons, survival, creatures, wildlife, birds, parties, discovery, inventory, blast, build, pieces, entityStore, lamps, chemistry, casting, feedback, cold, tracks, horizon];
+        simulationModules = [conditions, weather, snow, riverStage, dungeons, survival, creatures, wildlife, birds, parties, chemistry];
+        interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting];
+        presentationModules = [feedback, cold, tracks, horizon];
+        gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
+        simulationDriver = new SimulationTickDriver(
+            simulationTime,
+            store,
+            simulationModules,
+            StepTownPeopleSim,
+            (module, elapsedMs) =>
+            {
+                if (elapsedMs >= SlowModuleMs)
+                    walkingUpdates.Mark(module.GetType().Name);
+            });
+        simulationDriver.SyncSavePolicy();
         CreateTowns();
         creatureStyle = new CreatureStyleTest(context.Engine, context.Content, frame, (x, z) => terrain.GroundAt(x, z), () => player.WorldFeetPosition);
         placeStudy = new PlaceStudyTest(context.Engine, context.Content, frame, (x, z) => terrain.GroundAt(x, z), () => player.WorldFeetPosition, terrain.Moss);
@@ -312,16 +332,20 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RegisterWorldDebugOverlays();
     }
 
-    private void AdvanceFastForwardSubStep(double dt)
+    private void RunTimedModule(IProductModule module, ProductStep step)
     {
-        conditions.Pass(dt, save: false);
-        weather.RefreshForClock();
-        StepTownPeopleSim(dt);
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        module.Update(step);
+        if (System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= SlowModuleMs)
+        {
+            walkingUpdates.Mark(module.GetType().Name);
+        }
     }
 
     private (int Steps, double AppliedSeconds) StepLiveSimulation(double simSeconds)
     {
-        (int steps, double applied) = SimulationTimeControl.AdvanceSubSteps(simSeconds, AdvanceFastForwardSubStep);
+        if (simulationDriver is null) return (0, 0d);
+        (int steps, double applied) = simulationDriver.StepExplicit(simSeconds);
         SyncTownPeoplePresence();
         PublishAppearanceSnapshot();
         debugOverlays.Publish(CurrentOverlayContext());
@@ -409,7 +433,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         if (!worldBuilt) return;
         worldBuilt = false;
-        simulationTime.Reset();
+        // Keep DiagnosticSavesSuppressed active while tearing down the old world so a diagnostic fast-forward/step
+        // session never flushes its accelerated state through module Dispose() or vehicle Save() calls (#11666).
+        store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
         weather.SetDiagnosticOverride(null);
         observerCamera.Reset(() => player.ActivateCamera());
         terrain.SetSchematicClutterHidden(false);
@@ -435,6 +461,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         sky.Dispose();
         player.Dispose();
         terrain.Dispose();
+        simulationDriver = null;
+        simulationTime.Reset();
+        store.DiagnosticSavesSuppressed = false;
     }
 
     public void RegisterDebugCommands(IDebugCommandModuleRegistrar registrar)
@@ -467,7 +496,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             () => worldBuilt,
             () => worldBuilt ? conditions.Time : null,
             StepLiveSimulation,
-            channels => { if (worldBuilt) weather.SetDiagnosticOverride(channels); })));
+            channels => { if (worldBuilt) weather.SetDiagnosticOverride(channels); },
+            () => store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves)));
         RequireRegistration(registrar.Register(productDebug));
         RequireRegistration(registrar.Register(creatureDebug));
         RequireRegistration(registrar.Register(new Modules.Birds.BirdDebugModule(() => Owner(birds), () => Owner(parties))));
@@ -613,6 +643,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // The scene wind's lulls and gusts move on too; the weather's update hands them to the Engine.
         sky.Sway(step.ElapsedSeconds);
 
+        // Synchronize diagnostic persistence policy before player continuation or any module can autosave (#11666).
+        store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
+
         // The player moves first on this update's input, then the UI's requests are aimed from
         // where they now look; creatures, discovery and charges then read where the player is and
         // what they asked for this update. While the observer camera is active, the player stays
@@ -623,44 +656,39 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             player.HoldResidency();
             observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
         }
+        else if (simulationTime.Paused)
+        {
+            player.ClearInput();
+            player.HoldResidency();
+        }
         else
         {
             player.Update(update);
         }
         walkingUpdates.Mark("player");
-        NoteTurnBacks(step.ElapsedSeconds);
-        FollowTowns(update.Facts.HostElapsedSeconds);
-        AccrueWalkingFatigue();
-        actions.Update(update);
-        walkingUpdates.Mark("actions");
-        foreach (IProductModule module in gameplay)
+        if (!simulationTime.Paused)
         {
-            if (simulationTime.Paused && ReferenceEquals(module, conditions)) continue;
-            long moduleStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            module.Update(step);
-            if (System.Diagnostics.Stopwatch.GetElapsedTime(moduleStarted).TotalMilliseconds >= SlowModuleMs)
-            {
-                walkingUpdates.Mark(module.GetType().Name);
-            }
+            NoteTurnBacks(step.ElapsedSeconds);
+            AccrueWalkingFatigue();
+            actions.Update(update);
         }
+        FollowTowns(update.Facts.HostElapsedSeconds);
+        walkingUpdates.Mark("actions");
+
+        // Route active world simulation modules and TownPeopleSim through the unified bounded SimulationTickDriver (#11666).
+        simulationDriver?.AdvanceFrame(step);
+        if (!simulationTime.Paused)
+        {
+            foreach (IProductModule module in interactionModules)
+                RunTimedModule(module, step);
+        }
+
+        foreach (IProductModule module in presentationModules)
+            RunTimedModule(module, step);
 
         walkingUpdates.Mark("modules");
         terrain.Update(step);
-        if (simulationTime.Paused)
-        {
-            SyncTownPeoplePresence();
-        }
-        else if (simulationTime.FastForward)
-        {
-            StepTownPeopleSim(step.ElapsedSeconds);
-            double extra = (simulationTime.Scale - 1d) * step.ElapsedSeconds;
-            SimulationTimeControl.AdvanceSubSteps(extra, AdvanceFastForwardSubStep, SimulationTimeControl.MaxSubStepsPerFrame);
-            SyncTownPeoplePresence();
-        }
-        else
-        {
-            UpdateTownPeople(step.ElapsedSeconds);
-        }
+        SyncTownPeoplePresence();
         walkingUpdates.Mark("terrain");
         creatureStyle.Advance(update.Facts.HostElapsedSeconds);
         PublishSled();
@@ -773,6 +801,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         mapView?.Dispose();
         if (worldBuilt)
         {
+            store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
             creatureStyle.Dispose();
             placeStudy.Dispose();
             foreach (IProductModule module in gameplay.Reverse())

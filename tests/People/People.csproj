@@ -17,10 +17,12 @@
     <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
     <Compile Include="$(ProductModules)Content/BlockId.cs;$(ProductModules)Content/BlockDefinition.cs;$(ProductModules)Content/BlockRegistry.cs" LinkBase="Product/Content" />
     <Compile Include="$(ProductModules)Terrain/TerrainConstants.cs;$(ProductModules)Terrain/TerrainConfiguration.cs;$(ProductModules)Terrain/VoxelAddress.cs;$(ProductModules)Terrain/TreeFelling.cs;$(ProductModules)Terrain/TerrainOverlayState.cs;$(ProductModules)Terrain/TerrainEditPolicy.cs" LinkBase="Product/Terrain" />
-    <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
-    <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product/Weather" />
+    <Compile Include="$(ProductModules)Sky/*.cs" LinkBase="Product/Sky" />
+    <Compile Include="$(ProductModules)Weather/WeatherKind.cs;$(ProductModules)Weather/WeatherKinds.cs;$(ProductModules)Weather/WeatherFront.cs;$(ProductModules)Weather/WeatherField.cs;$(ProductModules)Weather/WeatherLook.cs" LinkBase="Product/Weather" />
+    <Compile Include="$(ProductModules)Survival/Difficulty.cs;$(ProductModules)Survival/WorldConditions.cs;$(ProductModules)Survival/WorldConditionsModule.cs;$(ProductModules)Survival/SurvivalRules.cs;$(ProductModules)Survival/SurvivalCodec.cs" LinkBase="Product/Survival" />
+    <Compile Include="$(ProductModules)Water/RiverStageState.cs;$(ProductModules)Water/RiverStageCodec.cs" LinkBase="Product/Water" />
     <Compile Include="$(ProductModules)Debugging/DebugOverlayHost.cs;$(ProductModules)Debugging/SimulationTimeControl.cs;$(ProductModules)Debugging/TimeDebugModule.cs" LinkBase="Product/Debugging" />
-    <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs;$(ProductModules)World/ProductStep.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/SaveEnvelope.cs;$(ProductModules)World/SaveManifest.cs;$(ProductModules)World/ProductSaveSlot.cs;$(ProductModules)World/ProductStore.cs;$(ProductModules)World/SaveRestore.cs;$(ProductModules)World/EngineClock.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />

@@ -1,6 +1,7 @@
 using System.Globalization;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Weather;
+using CraftSurvive.Game.Modules.World;
 
 namespace CraftSurvive.Game.Modules.Debugging;
 
@@ -48,6 +49,19 @@ internal sealed class SimulationTimeControl
     internal WeatherOverridePreset WeatherPreset { get; private set; } = WeatherOverridePreset.Auto;
     internal EnvironmentChannels? WeatherOverrideChannels { get; private set; }
 
+    /// <summary>
+    /// Latched <see langword="true"/> once diagnostic time control (pause, fast-forward, slow-mo, or explicit step)
+    /// has altered this session's timeline, keeping <see cref="ShouldSuppressSaves"/> active through teardown until
+    /// <see cref="Reset"/> so diagnostic runs never write accelerated state to world saves (#11666).
+    /// </summary>
+    internal bool DiagnosticSessionActive { get; private set; }
+
+    /// <summary>Whether persistence writes through <see cref="ProductStore"/> must be suppressed for this run (#11666).</summary>
+    internal bool ShouldSuppressSaves => Paused || Scale != DefaultScale || WeatherOverrideChannels is not null || DiagnosticSessionActive;
+
+    /// <summary>Latches diagnostic session save suppression when <c>debug.time.step</c> advances the clock.</summary>
+    internal void MarkDiagnosticStep() => DiagnosticSessionActive = true;
+
     /// <summary>Sets the live simulation multiplier within <c>[0, 60]</c>. Returns <see langword="false"/> if out of range or non-finite.</summary>
     internal bool TrySetScale(double scale)
     {
@@ -55,6 +69,8 @@ internal sealed class SimulationTimeControl
             return false;
 
         Scale = scale;
+        if (scale != DefaultScale)
+            DiagnosticSessionActive = true;
         return true;
     }
 
@@ -147,12 +163,13 @@ internal sealed class SimulationTimeControl
         return (steps, applied);
     }
 
-    /// <summary>Resets simulation speed to 1x and clears any active weather override (for world reload/teardown).</summary>
+    /// <summary>Resets simulation speed to 1x and clears any active weather override and diagnostic save latch (for world reload/teardown).</summary>
     internal void Reset()
     {
         Scale = DefaultScale;
         WeatherPreset = WeatherOverridePreset.Auto;
         WeatherOverrideChannels = null;
+        DiagnosticSessionActive = false;
     }
 
     internal string Readout(WorldTime? time = null)
@@ -162,7 +179,103 @@ internal sealed class SimulationTimeControl
             ? string.Create(CultureInfo.InvariantCulture,
                 $"{PresetToken(WeatherPreset)} (precip={ch.Precipitation:F2} cold={ch.Cold:F2} wind={ch.Wind:F2})")
             : "auto";
+        string savePart = ShouldSuppressSaves ? " saves=suppressed" : "";
         return string.Create(CultureInfo.InvariantCulture,
-            $"scale={Scale:F1}x paused={Paused} weather={weatherPart}{clockPart}");
+            $"scale={Scale:F1}x paused={Paused} weather={weatherPart}{savePart}{clockPart}");
+    }
+}
+
+/// <summary>
+/// Shared bounded simulation-tick dispatcher used by both <see cref="CraftSurviveProduct.Update"/> and
+/// <c>debug.time.step</c> (#11666). Routes active world simulation modules and <c>TownPeopleSim</c> through
+/// one consistent pause / 1x / bounded sub-stepped fast-forward / explicit-step path while enforcing
+/// <see cref="ProductStore.DiagnosticSavesSuppressed"/> whenever diagnostic time or weather control is active.
+/// </summary>
+internal sealed class SimulationTickDriver
+{
+    private readonly SimulationTimeControl control;
+    private readonly ProductStore store;
+    private readonly IReadOnlyList<IProductModule> simulationModules;
+    private readonly Action<double> stepTownPeople;
+    private readonly Action<IProductModule, double>? onModuleTimed;
+    private long lastSimulationStep;
+
+    internal SimulationTickDriver(
+        SimulationTimeControl control,
+        ProductStore store,
+        IReadOnlyList<IProductModule> simulationModules,
+        Action<double> stepTownPeople,
+        Action<IProductModule, double>? onModuleTimed = null)
+    {
+        this.control = control ?? throw new ArgumentNullException(nameof(control));
+        this.store = store ?? throw new ArgumentNullException(nameof(store));
+        this.simulationModules = simulationModules ?? throw new ArgumentNullException(nameof(simulationModules));
+        this.stepTownPeople = stepTownPeople ?? throw new ArgumentNullException(nameof(stepTownPeople));
+        this.onModuleTimed = onModuleTimed;
+    }
+
+    /// <summary>Synchronizes <see cref="ProductStore.DiagnosticSavesSuppressed"/> with <see cref="SimulationTimeControl"/>.</summary>
+    internal void SyncSavePolicy() => store.DiagnosticSavesSuppressed = control.ShouldSuppressSaves;
+
+    /// <summary>
+    /// Advances one rendered frame of world simulation according to <see cref="SimulationTimeControl.Scale"/>:
+    /// zero simulation ticks when paused, one real Engine step at 1x, or bounded &lt;= 0.25 s sub-steps when scaled.
+    /// </summary>
+    internal (int Steps, double AppliedSeconds) AdvanceFrame(ProductStep engineStep)
+    {
+        SyncSavePolicy();
+        if (engineStep.Step > lastSimulationStep)
+            lastSimulationStep = engineStep.Step;
+
+        if (control.Paused)
+            return (0, 0d);
+
+        if (control.Scale == SimulationTimeControl.DefaultScale)
+        {
+            RunSingleStep(engineStep);
+            return (1, engineStep.ElapsedSeconds);
+        }
+
+        double scaledSeconds = engineStep.ElapsedSeconds * control.Scale;
+        return SimulationTimeControl.AdvanceSubSteps(
+            scaledSeconds,
+            slice => RunSingleStep(NextSyntheticStep(slice)),
+            SimulationTimeControl.MaxSubStepsPerFrame);
+    }
+
+    /// <summary>
+    /// Advances active world simulation explicitly by <paramref name="simSeconds"/> in bounded &lt;= 0.25 s sub-steps
+    /// for <c>debug.time.step</c>, suppressing diagnostic persistence writes.
+    /// </summary>
+    internal (int Steps, double AppliedSeconds) StepExplicit(double simSeconds)
+    {
+        control.MarkDiagnosticStep();
+        SyncSavePolicy();
+        return SimulationTimeControl.AdvanceSubSteps(
+            simSeconds,
+            slice => RunSingleStep(NextSyntheticStep(slice)));
+    }
+
+    private ProductStep NextSyntheticStep(double sliceSeconds)
+    {
+        lastSimulationStep++;
+        return new ProductStep(lastSimulationStep, 1U, sliceSeconds);
+    }
+
+    private void RunSingleStep(ProductStep step)
+    {
+        for (int i = 0; i < simulationModules.Count; i++)
+        {
+            IProductModule module = simulationModules[i];
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            module.Update(step);
+            if (onModuleTimed is not null)
+            {
+                double elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                onModuleTimed(module, elapsedMs);
+            }
+        }
+
+        stepTownPeople(step.ElapsedSeconds);
     }
 }

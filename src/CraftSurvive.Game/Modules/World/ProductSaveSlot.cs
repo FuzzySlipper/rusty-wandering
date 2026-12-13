@@ -73,6 +73,12 @@ internal sealed class ProductSaveSlot<TState>
     /// <summary>Writes the state over the revision this session holds. Returns whether it was written.</summary>
     internal bool Save(in TState state)
     {
+        if (store.DiagnosticSavesSuppressed)
+        {
+            store.NoteSuppressedSave();
+            return false;
+        }
+
         ArrayBufferWriter<byte> payload = new();
         codec.Encode(in state, payload);
         long saving = System.Diagnostics.Stopwatch.GetTimestamp();

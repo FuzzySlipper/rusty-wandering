@@ -24,7 +24,7 @@ internal sealed class WorldConditionsModule : IProductModule
     /// <summary>The difficulties a player can choose, by name, in order.</summary>
     private static readonly string Difficulties = string.Join(',', Enum.GetNames<Difficulty>().Select(name => name.ToLowerInvariant()));
 
-    private readonly DayNightSky sky;
+    private readonly DayNightSky? sky;
     private readonly Func<bool> eyesSubmerged;
     private readonly ProductUiPublisher ui;
     private readonly ProductSaveSlot<WorldConditionsState> slot;
@@ -32,10 +32,10 @@ internal sealed class WorldConditionsModule : IProductModule
     private long lastSaveStep = long.MinValue;
     private long publishedMinute = long.MinValue;
 
-    internal WorldConditionsModule(IEngineContext engine, ProductStore store, SaveIdentity identity, DayNightSky sky, Func<bool> eyesSubmerged, ProductUiPublisher ui)
+    internal WorldConditionsModule(IEngineContext engine, ProductStore store, SaveIdentity identity, DayNightSky? sky, Func<bool> eyesSubmerged, ProductUiPublisher ui)
     {
         ArgumentNullException.ThrowIfNull(engine);
-        this.sky = sky ?? throw new ArgumentNullException(nameof(sky));
+        this.sky = sky;
         this.eyesSubmerged = eyesSubmerged ?? throw new ArgumentNullException(nameof(eyesSubmerged));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
         slot = new ProductSaveSlot<WorldConditionsState>(engine, store, SaveManifest.WorldConditions, new WorldConditionsCodec(identity));
@@ -61,7 +61,7 @@ internal sealed class WorldConditionsModule : IProductModule
     {
         WorldTime time = WorldClock.Advance(state.Time, step.ElapsedSeconds);
         state = state with { Day = time.Day, DayFraction = time.DayFraction };
-        sky.Submerged(eyesSubmerged());
+        sky?.Submerged(eyesSubmerged());
         Show();
         if (lastSaveStep == long.MinValue)
         {
@@ -73,12 +73,12 @@ internal sealed class WorldConditionsModule : IProductModule
         }
     }
 
-    internal string SetWindStrength(float strength) => sky.SetWindStrength(strength);
+    internal string SetWindStrength(float strength) => sky?.SetWindStrength(strength) ?? "no sky";
 
     internal string SetGrade(float temperature, float tint, float contrast, float saturation, float exposure) =>
-        sky.SetGrade(temperature, tint, contrast, saturation, exposure);
+        sky?.SetGrade(temperature, tint, contrast, saturation, exposure) ?? "no sky";
 
-    internal string HoldTwilight(float vividness, float cloud) => sky.HoldTwilight(vividness, cloud);
+    internal string HoldTwilight(float vividness, float cloud) => sky?.HoldTwilight(vividness, cloud) ?? "no sky";
 
     /// <summary>A fresh play session keeps the world's time and difficulty; only the sky is shown again.</summary>
     public void Restart() => Show(force: true);
@@ -133,7 +133,7 @@ internal sealed class WorldConditionsModule : IProductModule
     }
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"world time={WorldClock.Describe(state.Time)} fraction={state.DayFraction:F4} daylight={WorldClock.Daylight(state.DayFraction):F3} night={IsNight} underwater={sky.ViewSubmerged} difficulty={state.Difficulty} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
+        $"world time={WorldClock.Describe(state.Time)} fraction={state.DayFraction:F4} daylight={WorldClock.Daylight(state.DayFraction):F3} night={IsNight} underwater={sky?.ViewSubmerged ?? false} difficulty={state.Difficulty} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
 
     private void Save(long step)
     {
@@ -144,7 +144,7 @@ internal sealed class WorldConditionsModule : IProductModule
     /// <summary>Shows the sky and, when the clock's minute has turned, publishes the time.</summary>
     private void Show(bool force = false)
     {
-        sky.Show(state.Time);
+        sky?.Show(state.Time);
         long minute = (state.Day * MinutesPerDay) + (long)Math.Floor(state.DayFraction * MinutesPerDay);
         if (force || minute != publishedMinute)
         {

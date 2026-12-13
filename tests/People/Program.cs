@@ -3,7 +3,9 @@ using System.Text;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
@@ -2002,17 +2004,17 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
     });
 });
 
-Check.Section("SimulationTimeControl sub-steps 30x fast-forward without analytical snaps and applies live weather overrides (#11666)", () =>
+Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active world ticks and suppress diagnostic saves (#11666)", () =>
 {
     SimulationTimeControl control = new();
     Check.Equal(1d, control.Scale, "default simulation scale is 1x");
-    Check.That(!control.Paused && !control.FastForward && control.WeatherPreset == WeatherOverridePreset.Auto && control.WeatherOverrideChannels is null,
-        "initial SimulationTimeControl runs 1x with auto weather");
+    Check.That(!control.Paused && !control.FastForward && !control.ShouldSuppressSaves && control.WeatherPreset == WeatherOverridePreset.Auto && control.WeatherOverrideChannels is null,
+        "initial SimulationTimeControl runs 1x with auto weather and saves enabled");
 
     Check.That(!control.TrySetScale(-1d) && !control.TrySetScale(61d) && !control.TrySetScale(double.NaN),
         "out-of-range and NaN scales are refused");
-    Check.That(control.TrySetScale(0d) && control.Paused && !control.FastForward, "scale=0 sets Paused");
-    Check.That(control.TrySetScale(30d) && !control.Paused && control.FastForward, "scale=30 sets FastForward");
+    Check.That(control.TrySetScale(0d) && control.Paused && !control.FastForward && control.ShouldSuppressSaves, "scale=0 sets Paused and suppresses saves");
+    Check.That(control.TrySetScale(30d) && !control.Paused && control.FastForward && control.ShouldSuppressSaves, "scale=30 sets FastForward and suppresses saves");
 
     // Verify bounded sub-step splitting & maxSteps capping.
     List<double> slices = [];
@@ -2030,82 +2032,193 @@ Check.Section("SimulationTimeControl sub-steps 30x fast-forward without analytic
         Check.That(control.TrySetWeatherPreset(preset), $"weather override preset '{preset}' parses cleanly");
     Check.That(!control.TrySetWeatherPreset("monsoon"), "unknown weather override preset is rejected");
 
-    // End-to-end 30x sub-stepped multi-hour advance + weather override sheltering on Cedar Run with zero analytical snaps.
+    // Full real-owner integration over real PersistenceRoot:
+    // WorldConditionsModule + SurvivalRules/ProductSaveSlot + RiverStage/ProductSaveSlot + PeopleLedgerStore + TownPeopleSim
+    // driven through the shared SimulationTickDriver (pause, 30x fast-forward, debug.time.step, weather override, Dispose).
     Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
     TownSite site = TownSite.For(village, towns, Flat)!;
     TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
     Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
     Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
-    PeopleLedger ledger = new();
 
-    using EngineTestHost host = EngineTestHost.Create();
-    host.Call(engine =>
+    string diagRoot = Path.Combine(Path.GetTempPath(), $"craftsurvive-diag-time-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(diagRoot);
+    try
     {
-        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
-        UploadTownCollision(engine, session, site, towns, content, origin);
-
-        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
-        TownPeopleSim sim = new(towns, people, nav, Flat);
-
-        WorldTime clock = new(Day: 1, DayFraction: 4.5 / 24.0);
-        EnvironmentChannels? activeOverride = null;
-        EnvironmentChannels CurrentWeather() => activeOverride ?? EnvironmentChannels.Clear;
-
-        // Initial arrival at 04:30 clear (before farm-dawn 05:00 wake-up): analytical reconciliation #1 places everyone IndoorsOffStage.
-        sim.Update(site, _ => roster, ledger, clock, CurrentWeather(), arrival, 1, 0.1, enforceRange: false);
-        Check.Equal(1, sim.Reconciliations, "initial pre-dawn arrival performs one analytical reconciliation");
-        Check.Equal(roster.People.Count, sim.IndoorsCount, "all residents start asleep indoors at 04:30");
-
-        void SubStep(double dt)
+        using EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = diagRoot });
+        host.Call(engine =>
         {
-            clock = WorldClock.Advance(clock, dt);
-            sim.Update(site, _ => roster, ledger, clock, CurrentWeather(), arrival, 1, dt, enforceRange: false);
-        }
+            SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, session, site, towns, content, origin);
 
-        TimeDebugModule timeDebug = new(
-            control,
-            () => true,
-            () => clock,
-            simSeconds => SimulationTimeControl.AdvanceSubSteps(simSeconds, SubStep),
-            ch => activeOverride = ch);
+            SaveIdentity identity = new(1U, TestWorldSeed);
+            using ProductStore store = new(engine);
+            using ProductUiPublisher ui = new(engine);
+            ui.OpenStream();
+            PeopleLedgerStore ledgerStore = new(engine, store, identity);
+            ledgerStore.Start();
+            WorldConditionsModule conditions = new(engine, store, identity, sky: null, () => false, ui);
+            conditions.Start();
 
-        Check.That(timeDebug.Scale(30d).Succeeded, "debug.time.scale 30 succeeds");
-        Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.Scale(99d).Status, "debug.time.scale rejects > 60x");
-        Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.Step(0d).Status, "debug.time.step rejects <= 0");
-        Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.WeatherOverride("hail").Status, "debug.weather.override rejects unknown preset");
+            // Put diagnostic session at 04:30 before entering diagnostic mode so we start cleanly pre-dawn.
+            control.Reset();
+            ProductSaveSlot<WorldConditionsState> conditionsProbe = new(engine, store, SaveManifest.WorldConditions, new WorldConditionsCodec(identity));
+            ProductSaveSlot<SurvivalState> survivalSlot = new(engine, store, SaveManifest.PlayerSurvival, new SurvivalCodec(identity));
+            ProductSaveSlot<RiverStageState> riverSlot = new(engine, store, SaveManifest.WaterStage, new RiverStageCodec(identity));
 
-        // Run 450 simulated 60 Hz frames at 30x speed (450 * 0.5 s = 225 play seconds = 4.5 in-game hours: 04:30 -> 09:00).
-        const double FrameDt = 1d / 60d;
-        for (int frameIndex = 0; frameIndex < 450; frameIndex++)
-            SimulationTimeControl.AdvanceSubSteps(FrameDt * control.Scale, SubStep, SimulationTimeControl.MaxSubStepsPerFrame);
+            // Real survival-rules & river-stage autosaving simulation modules exercising the exact save intervals.
+            SurvivalSimTestModule survivalModule = new(survivalSlot, () => conditions.Difficulty);
+            RiverAutosaveTestModule riverModule = new(riverSlot, () => conditions.Time.Day * 24d + (conditions.Time.DayFraction * 24d));
 
-        Check.Equal(1, sim.Reconciliations, "30x sub-stepped 3.5-hour fast-forward must trigger zero analytical re-reconciliations");
-        Check.That(sim.RoutesDispatched > 0 && sim.RoutesCompleted > 0,
-            $"30x fast-forward must dispatch and complete live Engine walking routes ({sim.RoutesCompleted}/{sim.RoutesDispatched})");
-        Check.Equal(0, sim.StuckRecoveries, "30x fast-forward dawn transitions finish with zero stuck recoveries");
-        Check.That(sim.OutdoorsCount >= roster.People.Count / 2,
-            $"by 09:00 after 30x fast-forward most residents are outdoors (outdoors={sim.OutdoorsCount}/{roster.People.Count})");
-        Check.Equal(0, ledger.Count, "30x fast-forward writes zero bytes to PeopleLedger");
+            TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+            TownPeopleSim sim = new(towns, people, nav, Flat);
 
-        // Trigger heavy-rain override live and advance 25 in-game minutes via debug.time.step (~21 play seconds).
-        int outdoorsBeforeRain = sim.OutdoorsCount;
-        Check.That(timeDebug.WeatherOverride("heavy-rain").Succeeded && activeOverride is { Precipitation: >= 0.75 },
-            "debug.weather.override heavy-rain applies continuous heavy rain channels");
-        DebugCommandResult stepRes = timeDebug.Step(25d / (24d * 60d) * WorldClock.DaySeconds);
-        Check.That(stepRes.Succeeded, "debug.time.step advances bounded sub-steps cleanly under heavy-rain override");
-        Check.Equal(1, sim.Reconciliations, "debug.time.step under heavy rain must stay on live transition path");
-        Check.That(sim.OutdoorsCount < outdoorsBeforeRain && sim.IndoorsCount > 0,
-            $"heavy-rain override shelters outdoor residents via live routes (outdoors {outdoorsBeforeRain} -> {sim.OutdoorsCount}, indoors={sim.IndoorsCount})");
-        Check.Equal(0, sim.StuckRecoveries, "heavy-rain override shelter routes complete with zero stuck recoveries");
+            EnvironmentChannels? activeOverride = null;
+            EnvironmentChannels CurrentWeather() => activeOverride ?? EnvironmentChannels.Clear;
 
-        // Reset weather override back to auto and verify Reset restores 1x/auto cleanly.
-        Check.That(timeDebug.WeatherOverride("auto").Succeeded && activeOverride is null && control.WeatherPreset == WeatherOverridePreset.Auto,
-            "debug.weather.override auto clears override cleanly");
-        control.Reset();
-        Check.That(control.Scale == 1d && !control.Paused && !control.FastForward && control.WeatherPreset == WeatherOverridePreset.Auto,
-            "Reset restores 1x scale and auto weather");
-        Check.Equal(0, ledger.Count, "fast-forward + weather override writes zero bytes to PeopleLedger");
-    });
+            // Advance clock analytically to Day 1 04:30 without saving before starting the diagnostic observation run.
+            conditions.Pass((WorldClock.DaySeconds * (1d + (4.5 / 24d))) - (WorldClock.DaySeconds * (conditions.Time.Day + conditions.Time.DayFraction)), save: false);
+
+            // Initial arrival at 04:30 clear: analytical reconciliation #1 places everyone IndoorsOffStage.
+            sim.Update(site, _ => roster, ledgerStore.Ledger, conditions.Time, CurrentWeather(), arrival, 1, 0.1, enforceRange: false);
+            Check.Equal(1, sim.Reconciliations, "initial pre-dawn arrival performs one analytical reconciliation");
+            Check.Equal(roster.People.Count, sim.IndoorsCount, "all residents start asleep indoors at 04:30");
+
+            IProductModule[] simModules = [conditions, survivalModule, riverModule];
+            SimulationTickDriver driver = new(
+                control,
+                store,
+                simModules,
+                dt => sim.Update(site, _ => roster, ledgerStore.Ledger, conditions.Time, CurrentWeather(), arrival, 1, dt, enforceRange: false));
+
+            TimeDebugModule timeDebug = new(
+                control,
+                () => true,
+                () => conditions.Time,
+                simSeconds => driver.StepExplicit(simSeconds),
+                ch => activeOverride = ch,
+                driver.SyncSavePolicy);
+
+            Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.Scale(99d).Status, "debug.time.scale rejects > 60x");
+            Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.Step(0d).Status, "debug.time.step rejects <= 0");
+            Check.Equal(DebugCommandStatus.InvalidArguments, timeDebug.WeatherOverride("hail").Status, "debug.weather.override rejects unknown preset");
+
+            // 1. Pause (scale = 0): zero ticks reach WorldConditionsModule, SurvivalRules, RiverStage, or TownPeopleSim (R11666-2).
+            Check.That(timeDebug.Scale(0d).Succeeded, "debug.time.scale 0 pauses simulation cleanly");
+            WorldTime pausedTime = conditions.Time;
+            double pausedSatiety = survivalModule.State.Satiety;
+            long engineStep = 0;
+            const double FrameDt = 1d / 60d;
+            for (int f = 0; f < 350; f++)
+            {
+                engineStep++;
+                (int s, double dt) = driver.AdvanceFrame(new ProductStep(engineStep, 1U, FrameDt));
+                Check.That(s == 0 && dt == 0d, "paused frame advances zero simulation sub-steps");
+            }
+
+            Check.Equal(pausedTime, conditions.Time, "paused WorldConditionsModule does not advance the clock");
+            Check.Equal(pausedSatiety, survivalModule.State.Satiety, "paused SurvivalRules.Advance receives zero elapsed time (R11666-2)");
+            Check.Equal(0, survivalModule.UpdateCount, "paused survival module receives zero Update calls");
+            Check.Equal(0, sim.RoutesDispatched, "paused TownPeopleSim dispatches zero routes");
+
+            // 2. 30x fast-forward through the shared SimulationTickDriver (450 frames @ 60 Hz = 225 s = 4.5 game hours: 04:30 -> 09:00,
+            // plus enough sub-steps to cross WorldConditionsModule & SurvivalModule SaveIntervalSteps=300 and RiverStage 6h save).
+            Check.That(timeDebug.Scale(30d).Succeeded, "debug.time.scale 30 succeeds");
+            for (int f = 0; f < 650; f++)
+            {
+                engineStep++;
+                driver.AdvanceFrame(new ProductStep(engineStep, 1U, FrameDt));
+            }
+
+            double expectedFastForwardSeconds = 650 * FrameDt * 30d; // 325 s = 6.5 game hours (04:30 -> 11:00)
+            Check.That(Math.Abs(survivalModule.TotalElapsedSeconds - expectedFastForwardSeconds) < 1e-6,
+                $"30x fast-forward feeds full simulated seconds ({survivalModule.TotalElapsedSeconds:F2}s vs {expectedFastForwardSeconds:F2}s) to SurvivalRules (R11666-2)");
+            Check.That(survivalModule.State.Satiety < pausedSatiety - 1d,
+                $"30x fast-forward advances SurvivalState.Satiety proportionally ({pausedSatiety:F2} -> {survivalModule.State.Satiety:F2})");
+            Check.Equal(1, sim.Reconciliations, "30x sub-stepped multi-hour fast-forward triggers zero analytical re-reconciliations");
+            Check.That(sim.RoutesDispatched > 0 && sim.RoutesCompleted > 0,
+                $"30x fast-forward dispatches and completes live Engine walking routes ({sim.RoutesCompleted}/{sim.RoutesDispatched})");
+            Check.Equal(0, sim.StuckRecoveries, "30x fast-forward dawn transitions finish with zero stuck recoveries");
+            Check.That(sim.OutdoorsCount >= roster.People.Count / 2,
+                $"after 30x fast-forward most residents are outdoors (outdoors={sim.OutdoorsCount}/{roster.People.Count})");
+
+            // 3. Explicit debug.time.step under live heavy-rain override advances ALL simulation modules + TownPeopleSim together.
+            int outdoorsBeforeRain = sim.OutdoorsCount;
+            double survivalElapsedBeforeStep = survivalModule.TotalElapsedSeconds;
+            Check.That(timeDebug.WeatherOverride("heavy-rain").Succeeded && activeOverride is { Precipitation: >= 0.75 },
+                "debug.weather.override heavy-rain applies continuous heavy rain channels");
+            double stepSimSeconds = 25d / (24d * 60d) * WorldClock.DaySeconds;
+            DebugCommandResult stepRes = timeDebug.Step(stepSimSeconds);
+            Check.That(stepRes.Succeeded, "debug.time.step advances bounded sub-steps cleanly under heavy-rain override");
+            Check.That(Math.Abs((survivalModule.TotalElapsedSeconds - survivalElapsedBeforeStep) - stepSimSeconds) < 1e-6,
+                "debug.time.step drives SurvivalRules by exact stepped simulation seconds (R11666-2)");
+            Check.Equal(1, sim.Reconciliations, "debug.time.step under heavy rain stays on live transition path");
+            Check.That(sim.OutdoorsCount < outdoorsBeforeRain && sim.IndoorsCount > 0,
+                $"heavy-rain override shelters outdoor residents via live routes (outdoors {outdoorsBeforeRain} -> {sim.OutdoorsCount}, indoors={sim.IndoorsCount})");
+            Check.Equal(0, sim.StuckRecoveries, "heavy-rain override shelter routes complete with zero stuck recoveries");
+
+            // 4. Verify ZERO bytes persisted across ALL saving owners (including autosaves and Dispose flushes!) (R11666-1).
+            Check.That(store.DiagnosticSavesSuppressed && store.SuppressedSaveAttempts >= 3,
+                $"diagnostic policy suppressed autosave attempts from WorldConditions, Survival, and RiverStage (suppressed={store.SuppressedSaveAttempts})");
+            Check.That(timeDebug.WeatherOverride("auto").Succeeded && activeOverride is null, "debug.weather.override auto clears override");
+            Check.That(timeDebug.Scale(1d).Succeeded && store.DiagnosticSavesSuppressed,
+                "returning to 1x after diagnostic fast-forward keeps save suppression latched for the diagnostic session");
+
+            conditions.Dispose();
+            survivalModule.Dispose();
+            riverModule.Dispose();
+
+            Check.Equal((false, 0), conditionsProbe.Probe(), "WorldConditions save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
+            Check.Equal((false, 0), survivalSlot.Probe(), "PlayerSurvival save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
+            Check.Equal((false, 0), riverSlot.Probe(), "WaterStage save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
+            Check.Equal((false, 0), ledgerStore.Probe(), "PeopleLedger save holds 0 bytes after diagnostic run (R11666-1)");
+            Check.Equal(0, ledgerStore.Ledger.Count, "PeopleLedger stays empty during diagnostic run");
+
+            control.Reset();
+            Check.That(control.Scale == 1d && !control.Paused && !control.FastForward && !control.ShouldSuppressSaves && control.WeatherPreset == WeatherOverridePreset.Auto,
+                "Reset restores 1x scale, auto weather, and normal persistence policy");
+        });
+    }
+    finally
+    {
+        if (Directory.Exists(diagRoot)) Directory.Delete(diagRoot, recursive: true);
+    }
+
+    // 5. Control check: normal 1x play without diagnostic controls still persists WorldConditions and Survival cleanly.
+    string normalRoot = Path.Combine(Path.GetTempPath(), $"craftsurvive-normal-time-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(normalRoot);
+    try
+    {
+        using EngineTestHost normalHost = EngineTestHost.Create(new() { PersistenceRoot = normalRoot });
+        normalHost.Call(engine =>
+        {
+            SaveIdentity identity = new(1U, TestWorldSeed);
+            using ProductStore store = new(engine);
+            using ProductUiPublisher ui = new(engine);
+            ui.OpenStream();
+            SimulationTimeControl normalControl = new();
+            WorldConditionsModule conditions = new(engine, store, identity, sky: null, () => false, ui);
+            conditions.Start();
+            ProductSaveSlot<WorldConditionsState> conditionsProbe = new(engine, store, SaveManifest.WorldConditions, new WorldConditionsCodec(identity));
+            ProductSaveSlot<SurvivalState> survivalSlot = new(engine, store, SaveManifest.PlayerSurvival, new SurvivalCodec(identity));
+            SurvivalSimTestModule survivalModule = new(survivalSlot, () => conditions.Difficulty);
+
+            SimulationTickDriver normalDriver = new(normalControl, store, [conditions, survivalModule], _ => { });
+            for (long s = 1; s <= 350; s++)
+                normalDriver.AdvanceFrame(new ProductStep(s, 1U, 1d / 60d));
+
+            Check.That(!store.DiagnosticSavesSuppressed && store.SuppressedSaveAttempts == 0,
+                "normal 1x play leaves diagnostic save suppression off");
+            (bool condPresent, int condBytes) = conditionsProbe.Probe();
+            (bool survPresent, int survBytes) = survivalSlot.Probe();
+            Check.That(condPresent && condBytes > 0, $"normal 1x play autosaves WorldConditions ({condBytes} B)");
+            Check.That(survPresent && survBytes > 0, $"normal 1x play autosaves PlayerSurvival ({survBytes} B)");
+        });
+    }
+    finally
+    {
+        if (Directory.Exists(normalRoot)) Directory.Delete(normalRoot, recursive: true);
+    }
 });
 
 Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, anchors, nav, and trails across live states (#11668)", () =>
@@ -2292,3 +2405,60 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
 });
 
 return Check.Finish("People");
+
+/// <summary>Minimal <see cref="IProductModule"/> running real <see cref="SurvivalRules.Advance"/> and <see cref="ProductSaveSlot{SurvivalState}"/> autosaves every 300 steps (#11666).</summary>
+sealed class SurvivalSimTestModule(ProductSaveSlot<SurvivalState> slot, Func<Difficulty> difficulty) : IProductModule
+{
+    private const long SaveIntervalSteps = 300;
+    private long lastSaveStep = long.MinValue;
+
+    public SurvivalState State { get; private set; } = SurvivalState.Fresh;
+    public int UpdateCount { get; private set; }
+    public double TotalElapsedSeconds { get; private set; }
+
+    public void Start() { }
+    public void Restart() => State = SurvivalState.Fresh;
+
+    public void Update(ProductStep step)
+    {
+        UpdateCount++;
+        TotalElapsedSeconds += step.ElapsedSeconds;
+        SurvivalStep next = SurvivalRules.Advance(
+            State,
+            new SurvivalFacts(Health: 100, MaximumHealth: 100, HeadSubmerged: false, Sprinting: false, Hurt: false, Weather: WeatherExposure.None),
+            difficulty(),
+            step.ElapsedSeconds);
+        State = next.State;
+        if (lastSaveStep == long.MinValue)
+            lastSaveStep = step.Step - 100;
+        else if (step.Step - lastSaveStep >= SaveIntervalSteps)
+        {
+            slot.Save(State);
+            lastSaveStep = step.Step;
+        }
+    }
+
+    public void Dispose() => slot.Save(State);
+}
+
+/// <summary>Minimal <see cref="IProductModule"/> exercising <see cref="SaveManifest.WaterStage"/> 6-game-hour periodic autosaves (#11666).</summary>
+sealed class RiverAutosaveTestModule(ProductSaveSlot<RiverStageState> slot, Func<double> clockHours) : IProductModule
+{
+    private const double SaveEveryHours = 6d;
+    private double lastSavedHours = double.NaN;
+
+    public void Start() { }
+    public void Restart() { }
+
+    public void Update(ProductStep step)
+    {
+        double now = clockHours();
+        if (double.IsNaN(lastSavedHours) || now - lastSavedHours >= SaveEveryHours)
+        {
+            slot.Save(new RiverStageState(now, [1.0], [0.0], [0.0], [0.0]));
+            lastSavedHours = now;
+        }
+    }
+
+    public void Dispose() => slot.Save(new RiverStageState(clockHours(), [1.0], [0.0], [0.0], [0.0]));
+}
