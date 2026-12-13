@@ -370,11 +370,11 @@
       "meta": "hair/low-ponytail-tintable.json",
       "mirror": false,
       "tintable": true,
-      "tris": 3696,
+      "tris": 6500,
       "uvIslands": 954,
-      "glbBytes": 280128,
-      "source": "vagrant-drawn-4view-nb3+neutral-silver",
-      "updatedAt": "2026-12-13T03:29:06Z"
+      "glbBytes": 309692,
+      "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
+      "updatedAt": "2026-12-13T05:25:50Z"
     },
     {
       "id": "swept-parted-tintable",
@@ -492,11 +492,11 @@
       "meta": "hair/wavy-shoulder-tintable.json",
       "mirror": false,
       "tintable": true,
-      "tris": 8200,
+      "tris": 7000,
       "uvIslands": 104,
-      "glbBytes": 484120,
-      "source": "vagrant-drawn-4view-nb3+neutral-silver",
-      "updatedAt": "2026-12-13T03:30:39Z"
+      "glbBytes": 322340,
+      "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
+      "updatedAt": "2026-12-13T05:25:50Z"
     },
     {
       "id": "bowler-felt",
