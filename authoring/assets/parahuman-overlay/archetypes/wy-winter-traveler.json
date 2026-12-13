@@ -307,6 +307,27 @@
         "hemLength": -0.14,
         "texture": "wy-waxed-barn-coat",
         "weight": 0.45
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.0,
+        "texture": "wy-poncho-indigo-blanket",
+        "weight": 0.5
+      },
+      {
+        "style": "long",
+        "texture": "wy-fur-lined-winter-cloak",
+        "weight": 0.75
+      },
+      {
+        "style": "long",
+        "texture": "wy-winter-cloak-tintable",
+        "weight": 0.65
+      },
+      {
+        "style": "long",
+        "texture": "wy-oilskin-storm-cloak",
+        "weight": 0.45
       }
     ]
   },

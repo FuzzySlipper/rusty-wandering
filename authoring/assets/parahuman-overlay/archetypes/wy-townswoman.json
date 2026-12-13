@@ -249,6 +249,46 @@
         "hemLength": 0.0,
         "texture": "wy-tailored-bodice-tintable",
         "weight": 0.45
+      },
+      {
+        "style": "robe",
+        "neckline": "folded",
+        "sleeveLength": 1.2,
+        "hemLength": 0.04,
+        "texture": "wy-gingham-prairie-dress",
+        "weight": 0.55
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.06,
+        "texture": "wy-striped-cotton-dress",
+        "weight": 0.5
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.08,
+        "texture": "wy-gentry-silk-day-dress",
+        "weight": 0.35
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.08,
+        "texture": "wy-gentry-dress-tintable",
+        "weight": 0.4
+      },
+      {
+        "style": "robe",
+        "neckline": "folded",
+        "sleeveLength": 1.2,
+        "hemLength": 0.06,
+        "texture": "wy-mourning-wool-dress",
+        "weight": 0.35
       }
     ],
     "bottom": [
@@ -377,6 +417,23 @@
         "hemLength": -0.18,
         "texture": "wy-riding-habit-jacket",
         "weight": 0.45
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "texture": "wy-poncho-paisley-shawl",
+        "weight": 0.45
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "texture": "wy-poncho-moss-wool-wrap",
+        "weight": 0.5
+      },
+      {
+        "style": "long",
+        "texture": "wy-burgundy-velvet-mantle",
+        "weight": 0.35
       }
     ]
   },

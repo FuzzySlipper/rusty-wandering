@@ -313,6 +313,11 @@
         "hemLength": -0.14,
         "texture": "wy-waxed-barn-coat",
         "weight": 0.55
+      },
+      {
+        "style": "long",
+        "texture": "wy-oilskin-storm-cloak",
+        "weight": 0.45
       }
     ]
   },

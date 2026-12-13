@@ -254,6 +254,16 @@
         "hemLength": -0.12,
         "texture": "wy-tweed-sack-coat",
         "weight": 0.45
+      },
+      {
+        "style": "long",
+        "texture": "wy-fur-lined-winter-cloak",
+        "weight": 0.4
+      },
+      {
+        "style": "long",
+        "texture": "wy-winter-cloak-tintable",
+        "weight": 0.35
       }
     ]
   },

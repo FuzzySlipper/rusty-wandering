@@ -331,6 +331,28 @@
         "hemLength": 0.16,
         "texture": "wy-blanket-capote-coat",
         "weight": 0.5
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.0,
+        "texture": "wy-poncho-indigo-blanket",
+        "weight": 0.55
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.1,
+        "texture": "wy-poncho-moss-wool-wrap",
+        "weight": 0.35
+      },
+      {
+        "style": "long",
+        "texture": "wy-oilskin-storm-cloak",
+        "weight": 0.55
+      },
+      {
+        "style": "long",
+        "texture": "wy-fur-lined-winter-cloak",
+        "weight": 0.4
       }
     ]
   },

@@ -124,6 +124,32 @@
       "updatedAt": "2026-12-13T10:36:22Z"
     },
     {
+      "id": "wy-burgundy-velvet-mantle",
+      "garment": "cloak",
+      "slot": "cloak",
+      "shell": "cloak:long",
+      "label": "1840s Ladies' Antique Burgundy Braided Carriage Mantle",
+      "file": "cloak/wy-burgundy-velvet-mantle.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "cloak",
+        "mantle",
+        "burgundy",
+        "braided",
+        "gentry",
+        "townswoman",
+        "winter",
+        "female",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
+    },
+    {
       "id": "wy-coachman-wool-capelet",
       "garment": "cloak",
       "label": "1840s Coachman Heavy Wool Shoulder Capelet (Espresso-Charcoal)",
@@ -170,6 +196,31 @@
       ]
     },
     {
+      "id": "wy-fur-lined-winter-cloak",
+      "garment": "cloak",
+      "slot": "cloak",
+      "shell": "cloak:long",
+      "label": "1840s Midnight-Indigo Fur-Trimmed Winter Traveling Cloak",
+      "file": "cloak/wy-fur-lined-winter-cloak.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "cloak",
+        "winter",
+        "fur-trimmed",
+        "indigo",
+        "traveler",
+        "gentry",
+        "outerwear",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
+    },
+    {
       "id": "wy-moss-riding-cloak",
       "garment": "cloak",
       "slot": "cloak",
@@ -193,6 +244,32 @@
         "traveler",
         "pixel-256"
       ]
+    },
+    {
+      "id": "wy-oilskin-storm-cloak",
+      "garment": "cloak",
+      "slot": "cloak",
+      "shell": "cloak:long",
+      "label": "1840s Dark Olive-Slate Waxed Oilskin Storm Cloak",
+      "file": "cloak/wy-oilskin-storm-cloak.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "cloak",
+        "oilskin",
+        "storm-cloak",
+        "rainwear",
+        "riverhand",
+        "traveler",
+        "winter",
+        "woodsman",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
     },
     {
       "id": "wy-riding-cloak-tintable",
@@ -242,6 +319,34 @@
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
       "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
+      "id": "wy-winter-cloak-tintable",
+      "garment": "cloak",
+      "slot": "cloak",
+      "shell": "cloak:long",
+      "label": "1840s Fur-Trimmed Winter Traveling Cloak (Tintable)",
+      "file": "cloak/wy-winter-cloak-tintable.png",
+      "pixelated": true,
+      "tintable": true,
+      "tags": [
+        "1840s",
+        "cloak",
+        "winter",
+        "fur-trimmed",
+        "indigo",
+        "traveler",
+        "gentry",
+        "outerwear",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "defaultTint": "#3b4754"
     },
     {
       "id": "wy-wool-shawl-tintable",
@@ -794,6 +899,59 @@
       "updatedAt": "2026-12-13T11:34:35Z"
     },
     {
+      "id": "wy-poncho-indigo-blanket",
+      "garment": "poncho",
+      "slot": "cloak",
+      "shell": "cloak:poncho",
+      "label": "1840s Indigo & Cream Woven Frontier Blanket Poncho",
+      "file": "poncho/wy-poncho-indigo-blanket.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "poncho",
+        "blanket",
+        "indigo",
+        "geometric",
+        "frontier",
+        "traveler",
+        "woodsman",
+        "winter",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
+    },
+    {
+      "id": "wy-poncho-moss-wool-wrap",
+      "garment": "poncho",
+      "slot": "cloak",
+      "shell": "cloak:poncho",
+      "label": "1840s Moss-Olive Herringbone Frontier Shoulder Wrap",
+      "file": "poncho/wy-poncho-moss-wool-wrap.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "poncho",
+        "shawl",
+        "wrap",
+        "herringbone",
+        "moss",
+        "frontier",
+        "townswoman",
+        "traveler",
+        "winter",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
+    },
+    {
       "id": "wy-poncho-oilskin-cape",
       "garment": "poncho",
       "label": "1840s Waxed Oilskin Storm Rain Cape / Poncho",
@@ -838,6 +996,31 @@
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T13:20:01Z"
+    },
+    {
+      "id": "wy-poncho-paisley-shawl",
+      "garment": "poncho",
+      "slot": "cloak",
+      "shell": "cloak:poncho",
+      "label": "1840s Woven Paisley Parlor Shawl Wrap (Ochre & Madder)",
+      "file": "poncho/wy-poncho-paisley-shawl.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "poncho",
+        "shawl",
+        "paisley",
+        "parlor",
+        "gentry",
+        "townswoman",
+        "female",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
     },
     {
       "id": "wy-poncho-plaid-shawl",
@@ -1000,6 +1183,84 @@
       "updatedAt": "2026-12-13T11:34:35Z"
     },
     {
+      "id": "wy-gentry-dress-tintable",
+      "garment": "robe",
+      "slot": "top",
+      "shell": "top:robe",
+      "label": "1840s Lace-Trimmed Parlor Day-Dress (Tintable)",
+      "file": "robe/wy-gentry-dress-tintable.png",
+      "pixelated": true,
+      "tintable": true,
+      "tags": [
+        "1840s",
+        "robe",
+        "dress",
+        "parlor",
+        "lace-trim",
+        "gentry",
+        "townswoman",
+        "female",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "defaultTint": "#586d6b"
+    },
+    {
+      "id": "wy-gentry-silk-day-dress",
+      "garment": "robe",
+      "slot": "top",
+      "shell": "top:robe",
+      "label": "1840s Sage-Teal Lace-Trimmed Parlor Day-Dress",
+      "file": "robe/wy-gentry-silk-day-dress.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "robe",
+        "dress",
+        "parlor",
+        "lace-trim",
+        "gentry",
+        "townswoman",
+        "female",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
+    },
+    {
+      "id": "wy-gingham-prairie-dress",
+      "garment": "robe",
+      "slot": "top",
+      "shell": "top:robe",
+      "label": "1840s Madder-Rose & Cream Gingham Prairie Dress",
+      "file": "robe/wy-gingham-prairie-dress.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "robe",
+        "dress",
+        "gingham",
+        "prairie",
+        "frontier",
+        "townswoman",
+        "female",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
+    },
+    {
       "id": "wy-homespun-day-dress",
       "garment": "robe",
       "label": "1840s Homespun Chambray Frontier Work Dress (Dusty Slate-Blue)",
@@ -1022,6 +1283,33 @@
       "updatedAt": "2026-12-13T14:05:41Z"
     },
     {
+      "id": "wy-mourning-wool-dress",
+      "garment": "robe",
+      "slot": "top",
+      "shell": "top:robe",
+      "label": "1840s Charcoal-Plum Merino Sunday & Winter Dress",
+      "file": "robe/wy-mourning-wool-dress.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "robe",
+        "dress",
+        "merino",
+        "sunday",
+        "winter",
+        "formal",
+        "gentry",
+        "townswoman",
+        "female",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
+    },
+    {
       "id": "wy-oilskin-duster-coat",
       "garment": "robe",
       "label": "1840s Waxed Oilskin Frontier Duster Coat (Ochre-Umber)",
@@ -1042,6 +1330,31 @@
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
       "updatedAt": "2026-12-13T11:34:35Z"
+    },
+    {
+      "id": "wy-striped-cotton-dress",
+      "garment": "robe",
+      "slot": "top",
+      "shell": "top:robe",
+      "label": "1840s Slate-Navy & Parchment Striped Town Dress",
+      "file": "robe/wy-striped-cotton-dress.png",
+      "pixelated": true,
+      "tintable": false,
+      "tags": [
+        "1840s",
+        "robe",
+        "dress",
+        "striped",
+        "cotton",
+        "townswoman",
+        "gentry",
+        "female",
+        "wandering-years",
+        "vagrant-drawn",
+        "pixel-256"
+      ],
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T15:40:07Z"
     },
     {
       "id": "wy-bib-front-frontier-shirt",
