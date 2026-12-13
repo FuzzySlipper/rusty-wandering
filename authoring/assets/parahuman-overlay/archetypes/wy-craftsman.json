@@ -193,6 +193,30 @@
         "hemLength": 0.14,
         "texture": "wy-work-smock-tintable",
         "weight": 0.42
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.88,
+        "hemLength": 0.0,
+        "texture": "wy-henley-wool-undershirt",
+        "weight": 0.45
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.88,
+        "hemLength": 0.0,
+        "texture": "wy-dyed-indigo-workshirt",
+        "weight": 0.45
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.02,
+        "hemLength": 0.0,
+        "texture": "wy-herringbone-tweed-shirt",
+        "weight": 0.4
       }
     ],
     "bottom": [

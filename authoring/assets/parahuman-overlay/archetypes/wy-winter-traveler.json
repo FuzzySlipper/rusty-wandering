@@ -162,6 +162,38 @@
         "hemLength": 0.0,
         "texture": "wy-sheepskin-frontier-jerkin",
         "weight": 0.08
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-bib-front-frontier-shirt",
+        "weight": 0.6
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-bib-front-shirt-tintable",
+        "weight": 0.5
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.96,
+        "hemLength": 0.0,
+        "texture": "wy-henley-wool-undershirt",
+        "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-herringbone-tweed-shirt",
+        "weight": 0.5
       }
     ],
     "bottom": [

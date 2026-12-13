@@ -177,6 +177,38 @@
         "hemLength": 0.06,
         "texture": "wy-oilskin-duster-coat",
         "weight": 0.22
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-bib-front-frontier-shirt",
+        "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-bib-front-shirt-tintable",
+        "weight": 0.5
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-herringbone-tweed-shirt",
+        "weight": 0.5
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.9,
+        "hemLength": 0.0,
+        "texture": "wy-dyed-indigo-workshirt",
+        "weight": 0.35
       }
     ],
     "bottom": [

@@ -2,7 +2,7 @@
   "schema": "parahuman-archetype/1",
   "id": "wy-town-official",
   "label": "Wandering Years Constable, Lock-Warden & Postmaster (1840s)",
-  "description": "1840s–1860s North American river-town constable, canal lock-warden, stagecoach guard, and postmaster mixing dark indigo pea-coats, frock coats, buff riding breeches, wool forage kepis, diagonal leather dispatch cross-straps, muttonchops, and handlebar mustaches.",
+  "description": "1840s\u20131860s North American river-town constable, canal lock-warden, stagecoach guard, and postmaster mixing dark indigo pea-coats, frock coats, buff riding breeches, wool forage kepis, diagonal leather dispatch cross-straps, muttonchops, and handlebar mustaches.",
   "tags": [
     "wandering-years",
     "1840s",
@@ -43,92 +43,336 @@
     }
   },
   "bodyRanges": {
-    "frame.height": [1.74, 1.85],
-    "body.age": [0.32, 0.66],
-    "body.muscle": [0.42, 0.66],
-    "body.fat": [0.18, 0.36],
-    "body.shoulderWidth": [0.98, 1.08],
-    "body.waistWidth": [0.9, 1.02]
+    "frame.height": [
+      1.74,
+      1.85
+    ],
+    "body.age": [
+      0.32,
+      0.66
+    ],
+    "body.muscle": [
+      0.42,
+      0.66
+    ],
+    "body.fat": [
+      0.18,
+      0.36
+    ],
+    "body.shoulderWidth": [
+      0.98,
+      1.08
+    ],
+    "body.waistWidth": [
+      0.9,
+      1.02
+    ]
   },
   "palettes": {
-    "style.skinTone": ["#dfb597", "#cfa07c", "#b8825e", "#a8704e", "#7b4f39", "#6b4430"],
-    "style.hairColor": ["#28221e", "#3b2c22", "#5c3926", "#7a3e24", "#656360"],
-    "style.eyeColor": ["#3e3028", "#4c5054", "#4d6175", "#525e50"]
+    "style.skinTone": [
+      "#dfb597",
+      "#cfa07c",
+      "#b8825e",
+      "#a8704e",
+      "#7b4f39",
+      "#6b4430"
+    ],
+    "style.hairColor": [
+      "#28221e",
+      "#3b2c22",
+      "#5c3926",
+      "#7a3e24",
+      "#656360"
+    ],
+    "style.eyeColor": [
+      "#3e3028",
+      "#4c5054",
+      "#4d6175",
+      "#525e50"
+    ]
   },
   "colorways": [
     {
       "id": "harbor-constable",
       "label": "Indigo Pea-Coat & Buff Breeches",
       "weight": 1.3,
-      "slots": { "cloak": "#2a3546", "top": "#dcd4c2", "bottom": "#b09a78", "hat": "#2a3342" }
+      "slots": {
+        "cloak": "#2a3546",
+        "top": "#dcd4c2",
+        "bottom": "#b09a78",
+        "hat": "#2a3342"
+      }
     },
     {
       "id": "canal-warden",
       "label": "Slate Frock & Charcoal Duck",
       "weight": 1.1,
-      "slots": { "cloak": "#394148", "top": "#d8cfbc", "bottom": "#3b3e42", "hat": "#2d3238" }
+      "slots": {
+        "cloak": "#394148",
+        "top": "#d8cfbc",
+        "bottom": "#3b3e42",
+        "hat": "#2d3238"
+      }
     },
     {
       "id": "post-rider",
       "label": "Russet Flannel & Corduroy",
       "weight": 0.9,
-      "slots": { "cloak": "#3e332a", "top": "#8c4a38", "bottom": "#4a3b2e", "hat": "#342a22" }
+      "slots": {
+        "cloak": "#3e332a",
+        "top": "#8c4a38",
+        "bottom": "#4a3b2e",
+        "hat": "#342a22"
+      }
     }
   ],
   "outfitPools": {
     "top": [
-      { "style": "shirt", "neckline": "folded", "sleeveLength": 1.06, "hemLength": -0.06, "texture": "wy-folded-shirt-tintable", "weight": 0.6 },
-      { "style": "shirt", "neckline": "folded", "sleeveLength": 1.04, "hemLength": 0.0, "texture": "wy-checked-flannel-shirt", "weight": 0.25 },
-      { "style": "shirt", "neckline": "folded", "sleeveLength": 1.04, "hemLength": 0.0, "texture": "wy-striped-workshirt", "weight": 0.15 }
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.06,
+        "hemLength": -0.06,
+        "texture": "wy-folded-shirt-tintable",
+        "weight": 0.6
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-checked-flannel-shirt",
+        "weight": 0.25
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-striped-workshirt",
+        "weight": 0.15
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.08,
+        "hemLength": 0.0,
+        "texture": "wy-pleated-dress-shirt",
+        "weight": 0.65
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.06,
+        "hemLength": 0.0,
+        "texture": "wy-tattersall-check-shirt",
+        "weight": 0.5
+      }
     ],
     "bottom": [
-      { "style": "trousers", "texture": "wy-riding-breeches", "weight": 0.55 },
-      { "style": "trousers", "texture": "wy-charcoal-duck-trousers", "weight": 0.25 },
-      { "style": "trousers", "texture": "wy-trousers-tintable", "weight": 0.2 }
+      {
+        "style": "trousers",
+        "texture": "wy-riding-breeches",
+        "weight": 0.55
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-charcoal-duck-trousers",
+        "weight": 0.25
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-trousers-tintable",
+        "weight": 0.2
+      }
     ],
     "cloak": [
-      { "style": "coat", "hemLength": -0.06, "texture": "wy-naval-pea-coat", "weight": 0.55 },
-      { "style": "coat", "hemLength": -0.06, "texture": "wy-frock-coat-tintable", "weight": 0.25 },
-      { "style": "waistcoat", "hemLength": 0.0, "texture": "wy-waistcoat-tintable", "weight": 0.2 }
+      {
+        "style": "coat",
+        "hemLength": -0.06,
+        "texture": "wy-naval-pea-coat",
+        "weight": 0.55
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.06,
+        "texture": "wy-frock-coat-tintable",
+        "weight": 0.25
+      },
+      {
+        "style": "waistcoat",
+        "hemLength": 0.0,
+        "texture": "wy-waistcoat-tintable",
+        "weight": 0.2
+      }
     ]
   },
   "wardrobePools": {
     "hat": [
-      { "id": "forage-kepi", "weight": 0.58 },
-      { "id": "mariner-cap", "weight": 0.2 },
-      { "id": "bowler-felt", "weight": 0.12 },
-      { "id": null, "weight": 0.1 }
+      {
+        "id": "forage-kepi",
+        "weight": 0.58
+      },
+      {
+        "id": "mariner-cap",
+        "weight": 0.2
+      },
+      {
+        "id": "bowler-felt",
+        "weight": 0.12
+      },
+      {
+        "id": null,
+        "weight": 0.1
+      }
     ],
     "bandolier": [
-      { "id": "leather-cross-strap", "weight": 0.65 },
-      { "id": null, "weight": 0.35 }
+      {
+        "id": "leather-cross-strap",
+        "weight": 0.65
+      },
+      {
+        "id": null,
+        "weight": 0.35
+      }
     ],
     "hair": [
-      { "id": "swept-parted-tintable", "weight": 0.45 },
-      { "id": "buzz-short-tintable", "weight": 0.25 },
-      { "id": "curly-short-tintable", "weight": 0.2 },
-      { "id": "tousled-medium-tintable", "weight": 0.1 }
+      {
+        "id": "swept-parted-tintable",
+        "weight": 0.45
+      },
+      {
+        "id": "buzz-short-tintable",
+        "weight": 0.25
+      },
+      {
+        "id": "curly-short-tintable",
+        "weight": 0.2
+      },
+      {
+        "id": "tousled-medium-tintable",
+        "weight": 0.1
+      }
     ],
     "beard": [
-      { "id": "muttonchops-sideburns", "weight": 0.38 },
-      { "id": "handlebar-mustache", "weight": 0.26 },
-      { "id": "trimmed-full-amiga", "weight": 0.16 },
-      { "id": null, "weight": 0.2 }
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.38
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.26
+      },
+      {
+        "id": "trimmed-full-amiga",
+        "weight": 0.16
+      },
+      {
+        "id": null,
+        "weight": 0.2
+      }
     ],
     "boots": [
-      { "id": "wy-riding-boots", "weight": 0.72 },
-      { "id": "wy-work-boots", "weight": 0.28 }
+      {
+        "id": "wy-riding-boots",
+        "weight": 0.72
+      },
+      {
+        "id": "wy-work-boots",
+        "weight": 0.28
+      }
     ],
     "belt": [
-      { "id": "wy-leather-belt", "weight": 1.0 }
+      {
+        "id": "wy-leather-belt",
+        "weight": 1.0
+      }
     ]
   },
   "faceSets": [
-    { "id": "wy-pilot-m", "weight": 1.2, "skinMode": "amiga-pixel", "eyes": "wy-pilot-m", "brows": "wy-pilot-m", "lips": "wy-pilot-m", "nose": "wy-pilot-m", "complexion": "wy-pilot-m", "irises": "amiga-crisp", "browColor": "#1f1814", "nearest": true, "irisPx": 9 },
-    { "id": "wy-doctor-m", "weight": 1.0, "skinMode": "amiga-pixel", "eyes": "wy-doctor-m", "brows": "wy-doctor-m", "lips": "wy-doctor-m", "nose": "wy-doctor-m", "complexion": "wy-doctor-m", "irises": "amiga-crisp", "browColor": "#3b3a3e", "nearest": true, "irisPx": 9 },
-    { "id": "wy-factor", "weight": 1.0, "skinMode": "amiga-pixel", "eyes": "wy-factor", "brows": "wy-factor", "lips": "wy-factor", "nose": "wy-factor", "complexion": "wy-factor", "irises": "amiga-crisp", "browColor": "#3b2d22", "nearest": true, "irisPx": 9 },
-    { "id": "wy-apothecary-m", "weight": 0.9, "skinMode": "amiga-pixel", "eyes": "wy-apothecary-m", "brows": "wy-apothecary-m", "lips": "wy-apothecary-m", "nose": "wy-apothecary-m", "complexion": "wy-apothecary-m", "irises": "amiga-crisp", "browColor": "#221d1a", "nearest": true, "irisPx": 9 },
-    { "id": "wy-guide-m", "weight": 0.9, "skinMode": "amiga-pixel", "eyes": "wy-guide-m", "brows": "wy-guide-m", "lips": "wy-guide-m", "nose": "wy-guide-m", "complexion": "wy-guide-m", "irises": "amiga-crisp", "browColor": "#231c18", "nearest": true, "irisPx": 9 },
-    { "id": "wy-baker-m", "weight": 0.85, "skinMode": "amiga-pixel", "eyes": "wy-baker-m", "brows": "wy-baker-m", "lips": "wy-baker-m", "nose": "wy-baker-m", "complexion": "wy-baker-m", "irises": "amiga-crisp", "browColor": "#6e6152", "nearest": true, "irisPx": 9 }
+    {
+      "id": "wy-pilot-m",
+      "weight": 1.2,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-pilot-m",
+      "brows": "wy-pilot-m",
+      "lips": "wy-pilot-m",
+      "nose": "wy-pilot-m",
+      "complexion": "wy-pilot-m",
+      "irises": "amiga-crisp",
+      "browColor": "#1f1814",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-doctor-m",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-doctor-m",
+      "brows": "wy-doctor-m",
+      "lips": "wy-doctor-m",
+      "nose": "wy-doctor-m",
+      "complexion": "wy-doctor-m",
+      "irises": "amiga-crisp",
+      "browColor": "#3b3a3e",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-factor",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-factor",
+      "brows": "wy-factor",
+      "lips": "wy-factor",
+      "nose": "wy-factor",
+      "complexion": "wy-factor",
+      "irises": "amiga-crisp",
+      "browColor": "#3b2d22",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-apothecary-m",
+      "weight": 0.9,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-apothecary-m",
+      "brows": "wy-apothecary-m",
+      "lips": "wy-apothecary-m",
+      "nose": "wy-apothecary-m",
+      "complexion": "wy-apothecary-m",
+      "irises": "amiga-crisp",
+      "browColor": "#221d1a",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-guide-m",
+      "weight": 0.9,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-guide-m",
+      "brows": "wy-guide-m",
+      "lips": "wy-guide-m",
+      "nose": "wy-guide-m",
+      "complexion": "wy-guide-m",
+      "irises": "amiga-crisp",
+      "browColor": "#231c18",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-baker-m",
+      "weight": 0.85,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-baker-m",
+      "brows": "wy-baker-m",
+      "lips": "wy-baker-m",
+      "nose": "wy-baker-m",
+      "complexion": "wy-baker-m",
+      "irises": "amiga-crisp",
+      "browColor": "#6e6152",
+      "nearest": true,
+      "irisPx": 9
+    }
   ]
 }

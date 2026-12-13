@@ -149,6 +149,22 @@
         "hemLength": -0.06,
         "texture": "wy-folded-shirt-tintable",
         "weight": 1.0
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.08,
+        "hemLength": 0.0,
+        "texture": "wy-pleated-dress-shirt",
+        "weight": 0.75
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.06,
+        "hemLength": 0.0,
+        "texture": "wy-tattersall-check-shirt",
+        "weight": 0.45
       }
     ],
     "bottom": [

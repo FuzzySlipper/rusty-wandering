@@ -209,6 +209,46 @@
         "hemLength": 0.04,
         "texture": "wy-homespun-day-dress",
         "weight": 0.22
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 1.02,
+        "hemLength": 0.0,
+        "texture": "wy-striped-chamber-blouse",
+        "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 1.02,
+        "hemLength": 0.0,
+        "texture": "wy-paisley-chintz-blouse",
+        "weight": 0.5
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 1.02,
+        "hemLength": 0.0,
+        "texture": "wy-lace-collar-blouse",
+        "weight": 0.35
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.0,
+        "hemLength": 0.0,
+        "texture": "wy-velvet-trimmed-bodice",
+        "weight": 0.4
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.0,
+        "hemLength": 0.0,
+        "texture": "wy-tailored-bodice-tintable",
+        "weight": 0.45
       }
     ],
     "bottom": [
