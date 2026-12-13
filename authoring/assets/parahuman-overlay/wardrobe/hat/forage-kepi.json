@@ -1,0 +1,73 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "forage-kepi",
+  "slot": "hat",
+  "label": "1840s Wool Forage Cap / Kepi",
+  "tags": [
+    "male",
+    "1840s",
+    "hat",
+    "kepi",
+    "forage-cap",
+    "constable",
+    "warden",
+    "militia",
+    "riverhand",
+    "wandering-years",
+    "vagrant-drawn"
+  ],
+  "file": "hat/forage-kepi.glb",
+  "mirror": false,
+  "tintable": false,
+  "source": "pixal3d-mv+vagrant-drawn-4view-nb3",
+  "prompt": "",
+  "tris": 3963,
+  "verts": 3923,
+  "glbBytes": 242612,
+  "boundsMin": [
+    -0.3068,
+    -0.2633,
+    -0.4709
+  ],
+  "boundsMax": [
+    0.3068,
+    0.2633,
+    0.4709
+  ],
+  "fit": {
+    "offsetM": [
+      0.0,
+      0.011,
+      0.004
+    ],
+    "rotDeg": [
+      0,
+      0,
+      0
+    ],
+    "scaleMult": [
+      1.08,
+      1.08,
+      1.08
+    ],
+    "hairPolicy": "tuck-crown"
+  },
+  "updatedAt": "2026-12-13T10:48:52Z",
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.12,
+      0.088,
+      -0.145
+    ],
+    "boxMaxM": [
+      0.12,
+      0.232,
+      0.168
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.095,
+    "tuckCrownScale": 0.78
+  }
+}

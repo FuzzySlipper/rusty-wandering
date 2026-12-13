@@ -202,6 +202,16 @@
         "style": "long-skirt",
         "texture": "wy-striped-wool-skirt",
         "weight": 0.24
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-quilted-petticoat-skirt",
+        "weight": 0.32
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-quilted-skirt-tintable",
+        "weight": 0.28
       }
     ],
     "cloak": [
@@ -235,6 +245,12 @@
       {
         "style": "none",
         "weight": 0.12
+      },
+      {
+        "style": "apron",
+        "hemLength": 0.0,
+        "texture": "wy-linen-pinafore-apron",
+        "weight": 0.3
       }
     ]
   },
@@ -276,6 +292,10 @@
       },
       {
         "id": "braid-side-tintable",
+        "weight": 0.45
+      },
+      {
+        "id": "chignon-bun-tintable",
         "weight": 0.45
       }
     ],

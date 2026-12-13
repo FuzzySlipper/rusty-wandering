@@ -163,6 +163,14 @@
         "hemLength": 0.02,
         "texture": "wy-frontier-smock-tintable",
         "weight": 0.2
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-checked-flannel-shirt",
+        "weight": 0.25
       }
     ],
     "bottom": [
@@ -198,6 +206,12 @@
         "hemLength": 0.0,
         "texture": "wy-plaid-waistcoat",
         "weight": 0.1
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.06,
+        "texture": "wy-naval-pea-coat",
+        "weight": 0.32
       }
     ]
   },
@@ -222,6 +236,10 @@
       {
         "id": null,
         "weight": 0.16
+      },
+      {
+        "id": "forage-kepi",
+        "weight": 0.22
       }
     ],
     "neck": [
@@ -260,6 +278,18 @@
       {
         "id": "trimmed-full-amiga",
         "weight": 0.25
+      },
+      {
+        "id": "frontier-bushy-beard",
+        "weight": 0.26
+      },
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.18
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.14
       }
     ],
     "boots": [

@@ -1,0 +1,70 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "leather-cross-strap",
+  "slot": "bandolier",
+  "label": "1840s Frontier Leather Cross-Strap & Pouch",
+  "tags": [
+    "unisex",
+    "1840s",
+    "bandolier",
+    "leather",
+    "strap",
+    "pouch",
+    "frontier",
+    "trapper",
+    "surveyor",
+    "constable",
+    "wandering-years",
+    "vagrant-drawn"
+  ],
+  "file": "bandolier/leather-cross-strap.glb",
+  "mirror": false,
+  "tintable": false,
+  "source": "pixal3d-mv+vagrant-drawn-4view-nb3",
+  "prompt": "",
+  "tris": 4500,
+  "verts": 4456,
+  "glbBytes": 256940,
+  "boundsMin": [
+    -0.2496,
+    -0.3681,
+    -0.4377
+  ],
+  "boundsMax": [
+    0.2619,
+    0.409,
+    0.4947
+  ],
+  "fit": {
+    "offsetM": [
+      0.0,
+      -0.01,
+      0.005
+    ],
+    "rotDeg": [
+      0,
+      0,
+      0
+    ],
+    "scaleMult": [
+      1.02,
+      1.02,
+      1.04
+    ]
+  },
+  "updatedAt": "2026-12-13T10:48:52Z",
+  "attach": {
+    "mode": "bone-box",
+    "bone": "chest",
+    "boxMinM": [
+      -0.19,
+      -0.24,
+      -0.15
+    ],
+    "boxMaxM": [
+      0.19,
+      0.19,
+      0.16
+    ]
+  }
+}

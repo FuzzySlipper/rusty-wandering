@@ -266,6 +266,14 @@
       {
         "id": "goatee-pointed-amiga",
         "weight": 0.1
+      },
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.24
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.22
       }
     ],
     "boots": [

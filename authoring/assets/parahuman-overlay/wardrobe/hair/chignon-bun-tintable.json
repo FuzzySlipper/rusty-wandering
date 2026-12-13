@@ -1,0 +1,56 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "chignon-bun-tintable",
+  "slot": "hair",
+  "label": "1840s Braided Low Chignon Bun (Tintable)",
+  "tags": [
+    "female",
+    "1840s",
+    "chignon",
+    "bun",
+    "braid",
+    "updo",
+    "schoolmistress",
+    "matron",
+    "tintable",
+    "neutral-silver",
+    "wandering-years",
+    "vagrant-drawn"
+  ],
+  "file": "hair/chignon-bun-tintable.glb",
+  "mirror": false,
+  "tintable": true,
+  "source": "smooth-1840s-mesh+vagrant-drawn-4view-nb3+neutral-silver",
+  "prompt": "",
+  "tris": 7000,
+  "verts": 6750,
+  "glbBytes": 332452,
+  "boundsMin": [
+    -0.3125,
+    -0.3134,
+    -0.3496
+  ],
+  "boundsMax": [
+    0.3118,
+    0.3346,
+    0.3094
+  ],
+  "fit": {
+    "offsetM": [
+      0.0,
+      0.008,
+      -0.006
+    ],
+    "rotDeg": [
+      0,
+      0,
+      0
+    ],
+    "scaleMult": [
+      1.08,
+      1.06,
+      1.06
+    ]
+  },
+  "updatedAt": "2026-12-13T10:48:52Z"
+}

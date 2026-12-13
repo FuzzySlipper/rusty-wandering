@@ -166,6 +166,11 @@
         "style": "trousers",
         "texture": "wy-corduroy-trousers-tintable",
         "weight": 0.15
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-riding-breeches",
+        "weight": 0.25
       }
     ],
     "cloak": [
@@ -254,6 +259,14 @@
       {
         "id": "goatee-pointed-amiga",
         "weight": 0.12
+      },
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.24
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.22
       }
     ],
     "boots": [

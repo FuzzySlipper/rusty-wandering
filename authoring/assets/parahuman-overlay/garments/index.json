@@ -2,279 +2,6 @@
   "schema": "parahuman-garments-index/1",
   "textures": [
     {
-      "id": "wy-long-skirt-tintable",
-      "garment": "skirt",
-      "slot": "bottom",
-      "label": "Wandering Years Homespun Wool Long Skirt (Tintable, 1840s)",
-      "file": "skirt/wy-long-skirt-tintable.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tintable": true,
-      "defaultTint": "#6c3620",
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "skirt",
-        "long-skirt",
-        "wool",
-        "female",
-        "tintable",
-        "pixel-256"
-      ],
-      "uvLayout": "v2",
-      "shell": "skirt:long",
-      "uvBounds": {
-        "vMin": 0.514,
-        "vMax": 0.98
-      }
-    },
-    {
-      "id": "wy-plaid-wool-skirt",
-      "garment": "skirt",
-      "slot": "bottom",
-      "label": "Wandering Years Spruce & Rust Woven Plaid Wool Skirt (1840s)",
-      "file": "skirt/wy-plaid-wool-skirt.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "uvLayout": "v2",
-      "shell": "skirt:long",
-      "uvBounds": {
-        "vMin": 0.528,
-        "vMax": 0.98
-      },
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "skirt",
-        "long-skirt",
-        "plaid",
-        "wool",
-        "female",
-        "bespoke",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-russet-wool-long-skirt",
-      "garment": "skirt",
-      "slot": "bottom",
-      "label": "Wandering Years Russet-Umber Homespun Wool Long Skirt (1840s)",
-      "file": "skirt/wy-russet-wool-long-skirt.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "skirt",
-        "long-skirt",
-        "russet",
-        "wool",
-        "female",
-        "pixel-256"
-      ],
-      "uvLayout": "v2",
-      "shell": "skirt:long",
-      "uvBounds": {
-        "vMin": 0.514,
-        "vMax": 0.98
-      }
-    },
-    {
-      "id": "wy-striped-wool-skirt",
-      "garment": "skirt",
-      "slot": "bottom",
-      "label": "Wandering Years Charcoal & Ochre Striped Wool Skirt (1840s)",
-      "file": "skirt/wy-striped-wool-skirt.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "uvLayout": "v2",
-      "shell": "skirt:long",
-      "uvBounds": {
-        "vMin": 0.554,
-        "vMax": 0.98
-      },
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "skirt",
-        "long-skirt",
-        "striped",
-        "wool",
-        "bespoke",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-charcoal-duck-trousers",
-      "garment": "trousers",
-      "slot": "bottom",
-      "label": "Wandering Years Charcoal-Indigo Duck-Cloth Work Trousers (1840s)",
-      "file": "trousers/wy-charcoal-duck-trousers.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "trousers",
-        "charcoal",
-        "workwear",
-        "pixel-256"
-      ],
-      "uvLayout": "v1",
-      "shell": "trousers",
-      "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.924
-      }
-    },
-    {
-      "id": "wy-corduroy-trousers-tintable",
-      "garment": "trousers",
-      "slot": "bottom",
-      "label": "Wandering Years Heavy Ribbed Corduroy Trousers (Tintable, 1840s)",
-      "file": "trousers/wy-corduroy-trousers-tintable.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tintable": true,
-      "defaultTint": "#43382e",
-      "uvLayout": "v1",
-      "shell": "trousers",
-      "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.969
-      },
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "trousers",
-        "corduroy",
-        "tintable",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-espresso-corduroy-trousers",
-      "garment": "trousers",
-      "slot": "bottom",
-      "label": "Wandering Years Espresso Ribbed Corduroy Trousers (1840s)",
-      "file": "trousers/wy-espresso-corduroy-trousers.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "uvLayout": "v1",
-      "shell": "trousers",
-      "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.969
-      },
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "trousers",
-        "corduroy",
-        "brown",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-ochre-canvas-trousers",
-      "garment": "trousers",
-      "slot": "bottom",
-      "label": "Wandering Years Earth-Ochre Heavy Canvas Work Trousers (1840s)",
-      "file": "trousers/wy-ochre-canvas-trousers.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "trousers",
-        "ochre",
-        "canvas",
-        "pixel-256"
-      ],
-      "uvLayout": "v1",
-      "shell": "trousers",
-      "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.985
-      }
-    },
-    {
-      "id": "wy-patched-moleskin-trousers",
-      "garment": "trousers",
-      "slot": "bottom",
-      "label": "Wandering Years Brown Patched Moleskin Work Trousers (1840s)",
-      "file": "trousers/wy-patched-moleskin-trousers.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "uvLayout": "v1",
-      "shell": "trousers",
-      "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.938
-      },
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "trousers",
-        "moleskin",
-        "patched",
-        "workwear",
-        "bespoke",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-pinstripe-trousers",
-      "garment": "trousers",
-      "slot": "bottom",
-      "label": "Wandering Years Charcoal-Slate Pinstripe Gentleman Trousers (1850s)",
-      "file": "trousers/wy-pinstripe-trousers.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "uvLayout": "v1",
-      "shell": "trousers",
-      "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.984
-      },
-      "tags": [
-        "wandering-years",
-        "1850s",
-        "trousers",
-        "pinstripe",
-        "gentry",
-        "wool",
-        "bespoke",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-trousers-tintable",
-      "garment": "trousers",
-      "slot": "bottom",
-      "label": "Wandering Years Heavy Canvas Work Trousers (Tintable, 1840s)",
-      "file": "trousers/wy-trousers-tintable.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tintable": true,
-      "defaultTint": "#8c7654",
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "trousers",
-        "canvas",
-        "workwear",
-        "tintable",
-        "pixel-256"
-      ],
-      "uvLayout": "v1",
-      "shell": "trousers",
-      "uvBounds": {
-        "vMin": 0.012,
-        "vMax": 0.985
-      }
-    },
-    {
       "id": "wy-apron-tintable",
       "garment": "apron",
       "slot": "cloak",
@@ -324,6 +51,26 @@
         "bespoke",
         "pixel-256"
       ]
+    },
+    {
+      "id": "wy-linen-pinafore-apron",
+      "garment": "apron",
+      "label": "1840s Natural Linen Pinafore Apron (Oatmeal)",
+      "file": "apron/wy-linen-pinafore-apron.png",
+      "tags": [
+        "1840s",
+        "apron",
+        "linen",
+        "pinafore",
+        "housewife",
+        "baker",
+        "apothecary",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T10:36:22Z"
     },
     {
       "id": "wy-cranberry-wool-shawl",
@@ -510,6 +257,26 @@
       ]
     },
     {
+      "id": "wy-naval-pea-coat",
+      "garment": "coat",
+      "label": "1840s Riverboat Pea Coat (Dark Indigo Wool)",
+      "file": "coat/wy-naval-pea-coat.png",
+      "tags": [
+        "1840s",
+        "coat",
+        "peacoat",
+        "indigo",
+        "naval",
+        "constable",
+        "riverhand",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T10:36:22Z"
+    },
+    {
       "id": "wy-olive-frock-coat",
       "garment": "coat",
       "slot": "cloak",
@@ -640,106 +407,6 @@
       ]
     },
     {
-      "id": "wy-brocade-waistcoat",
-      "garment": "waistcoat",
-      "slot": "cloak",
-      "label": "Wandering Years Burgundy-Plum Brocade Waistcoat (1850s)",
-      "file": "waistcoat/wy-brocade-waistcoat.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "uvLayout": "v2",
-      "shell": "cloak:waistcoat",
-      "uvBounds": {
-        "vMin": 0.493,
-        "vMax": 0.98
-      },
-      "tags": [
-        "wandering-years",
-        "1850s",
-        "waistcoat",
-        "brocade",
-        "gentry",
-        "wool",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-brocade-waistcoat-tintable",
-      "garment": "waistcoat",
-      "slot": "cloak",
-      "label": "Wandering Years Woven Brocade Waistcoat (Tintable, 1850s)",
-      "file": "waistcoat/wy-brocade-waistcoat-tintable.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tintable": true,
-      "defaultTint": "#4c2832",
-      "uvLayout": "v2",
-      "shell": "cloak:waistcoat",
-      "uvBounds": {
-        "vMin": 0.493,
-        "vMax": 0.98
-      },
-      "tags": [
-        "wandering-years",
-        "1850s",
-        "waistcoat",
-        "brocade",
-        "gentry",
-        "tintable",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-plaid-waistcoat",
-      "garment": "waistcoat",
-      "slot": "cloak",
-      "label": "Wandering Years Rust & Olive Woven Plaid Waistcoat (1840s)",
-      "file": "waistcoat/wy-plaid-waistcoat.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "uvLayout": "v2",
-      "shell": "cloak:waistcoat",
-      "uvBounds": {
-        "vMin": 0.542,
-        "vMax": 0.98
-      },
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "waistcoat",
-        "plaid",
-        "wool",
-        "bespoke",
-        "pixel-256"
-      ]
-    },
-    {
-      "id": "wy-waistcoat-tintable",
-      "garment": "waistcoat",
-      "slot": "cloak",
-      "label": "Wandering Years Tailored Wool Waistcoat (Tintable, 1840s)",
-      "file": "waistcoat/wy-waistcoat-tintable.png",
-      "source": "nb3-isolated-garment",
-      "pixelated": true,
-      "tintable": true,
-      "defaultTint": "#6e563e",
-      "tags": [
-        "wandering-years",
-        "1840s",
-        "waistcoat",
-        "vest",
-        "wool",
-        "tintable",
-        "pixel-256"
-      ],
-      "uvLayout": "v2",
-      "shell": "cloak:waistcoat",
-      "uvBounds": {
-        "vMin": 0.508,
-        "vMax": 0.98
-      }
-    },
-    {
       "id": "wy-bodice-blouse-tintable",
       "garment": "shirt",
       "slot": "top",
@@ -791,6 +458,26 @@
         "bespoke",
         "pixel-256"
       ]
+    },
+    {
+      "id": "wy-checked-flannel-shirt",
+      "garment": "shirt",
+      "label": "1840s Checked Flannel Frontier Shirt (Russet & Charcoal)",
+      "file": "shirt/wy-checked-flannel-shirt.png",
+      "tags": [
+        "1840s",
+        "shirt",
+        "flannel",
+        "plaid",
+        "checked",
+        "frontier",
+        "woodsman",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T10:36:22Z"
     },
     {
       "id": "wy-fichu-bodice",
@@ -1001,6 +688,381 @@
       ]
     },
     {
+      "id": "wy-long-skirt-tintable",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Homespun Wool Long Skirt (Tintable, 1840s)",
+      "file": "skirt/wy-long-skirt-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#6c3620",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "wool",
+        "female",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.514,
+        "vMax": 0.98
+      }
+    },
+    {
+      "id": "wy-plaid-wool-skirt",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Spruce & Rust Woven Plaid Wool Skirt (1840s)",
+      "file": "skirt/wy-plaid-wool-skirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.528,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "plaid",
+        "wool",
+        "female",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-quilted-petticoat-skirt",
+      "garment": "skirt",
+      "label": "1840s Quilted Wool Petticoat Skirt (Sage-Ochre)",
+      "file": "skirt/wy-quilted-petticoat-skirt.png",
+      "tags": [
+        "1840s",
+        "skirt",
+        "quilted",
+        "petticoat",
+        "sage",
+        "wool",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T10:36:22Z"
+    },
+    {
+      "id": "wy-quilted-skirt-tintable",
+      "garment": "skirt",
+      "label": "1840s Quilted Petticoat Skirt (Tintable)",
+      "file": "skirt/wy-quilted-skirt-tintable.png",
+      "tags": [
+        "1840s",
+        "skirt",
+        "quilted",
+        "petticoat",
+        "sage",
+        "wool",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver"
+      ],
+      "tintable": true,
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T10:36:22Z"
+    },
+    {
+      "id": "wy-russet-wool-long-skirt",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Russet-Umber Homespun Wool Long Skirt (1840s)",
+      "file": "skirt/wy-russet-wool-long-skirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "russet",
+        "wool",
+        "female",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.514,
+        "vMax": 0.98
+      }
+    },
+    {
+      "id": "wy-striped-wool-skirt",
+      "garment": "skirt",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal & Ochre Striped Wool Skirt (1840s)",
+      "file": "skirt/wy-striped-wool-skirt.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "uvBounds": {
+        "vMin": 0.554,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "skirt",
+        "long-skirt",
+        "striped",
+        "wool",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-charcoal-duck-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal-Indigo Duck-Cloth Work Trousers (1840s)",
+      "file": "trousers/wy-charcoal-duck-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "charcoal",
+        "workwear",
+        "pixel-256"
+      ],
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.924
+      }
+    },
+    {
+      "id": "wy-corduroy-trousers-tintable",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Heavy Ribbed Corduroy Trousers (Tintable, 1840s)",
+      "file": "trousers/wy-corduroy-trousers-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#43382e",
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.969
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "corduroy",
+        "tintable",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-espresso-corduroy-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Espresso Ribbed Corduroy Trousers (1840s)",
+      "file": "trousers/wy-espresso-corduroy-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.969
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "corduroy",
+        "brown",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-ochre-canvas-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Earth-Ochre Heavy Canvas Work Trousers (1840s)",
+      "file": "trousers/wy-ochre-canvas-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "ochre",
+        "canvas",
+        "pixel-256"
+      ],
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.985
+      }
+    },
+    {
+      "id": "wy-patched-moleskin-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Brown Patched Moleskin Work Trousers (1840s)",
+      "file": "trousers/wy-patched-moleskin-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.938
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "moleskin",
+        "patched",
+        "workwear",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-pinstripe-trousers",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Charcoal-Slate Pinstripe Gentleman Trousers (1850s)",
+      "file": "trousers/wy-pinstripe-trousers.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.984
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "trousers",
+        "pinstripe",
+        "gentry",
+        "wool",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-riding-breeches",
+      "garment": "trousers",
+      "label": "1840s Buff Whipcord Riding Breeches",
+      "file": "trousers/wy-riding-breeches.png",
+      "tags": [
+        "1840s",
+        "trousers",
+        "breeches",
+        "riding",
+        "buff",
+        "gentry",
+        "constable",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T10:36:22Z"
+    },
+    {
+      "id": "wy-trousers-tintable",
+      "garment": "trousers",
+      "slot": "bottom",
+      "label": "Wandering Years Heavy Canvas Work Trousers (Tintable, 1840s)",
+      "file": "trousers/wy-trousers-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#8c7654",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "trousers",
+        "canvas",
+        "workwear",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "uvBounds": {
+        "vMin": 0.012,
+        "vMax": 0.985
+      }
+    },
+    {
+      "id": "wy-buckskin-hunting-shirt",
+      "garment": "tunic",
+      "label": "1840s Smoked Buckskin Frontier Hunting Frock",
+      "file": "tunic/wy-buckskin-hunting-shirt.png",
+      "tags": [
+        "1840s",
+        "tunic",
+        "buckskin",
+        "hunting-shirt",
+        "frontier",
+        "trapper",
+        "woodsman",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "tintable": false,
+      "source": "nb3-4view-garment+vagrant-256-nearest",
+      "updatedAt": "2026-12-13T10:36:22Z"
+    },
+    {
+      "id": "wy-buckskin-tunic-tintable",
+      "garment": "tunic",
+      "label": "1840s Frontier Hunting Frock (Tintable)",
+      "file": "tunic/wy-buckskin-tunic-tintable.png",
+      "tags": [
+        "1840s",
+        "tunic",
+        "buckskin",
+        "hunting-shirt",
+        "frontier",
+        "trapper",
+        "woodsman",
+        "wandering-years",
+        "vagrant-drawn",
+        "tintable",
+        "neutral-silver"
+      ],
+      "tintable": true,
+      "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
+      "updatedAt": "2026-12-13T10:36:22Z"
+    },
+    {
       "id": "wy-frontier-smock-tintable",
       "garment": "tunic",
       "slot": "top",
@@ -1027,6 +1089,106 @@
         "tintable",
         "pixel-256"
       ]
+    },
+    {
+      "id": "wy-brocade-waistcoat",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Burgundy-Plum Brocade Waistcoat (1850s)",
+      "file": "waistcoat/wy-brocade-waistcoat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.493,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "waistcoat",
+        "brocade",
+        "gentry",
+        "wool",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-brocade-waistcoat-tintable",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Woven Brocade Waistcoat (Tintable, 1850s)",
+      "file": "waistcoat/wy-brocade-waistcoat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#4c2832",
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.493,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1850s",
+        "waistcoat",
+        "brocade",
+        "gentry",
+        "tintable",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-plaid-waistcoat",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Rust & Olive Woven Plaid Waistcoat (1840s)",
+      "file": "waistcoat/wy-plaid-waistcoat.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.542,
+        "vMax": 0.98
+      },
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "waistcoat",
+        "plaid",
+        "wool",
+        "bespoke",
+        "pixel-256"
+      ]
+    },
+    {
+      "id": "wy-waistcoat-tintable",
+      "garment": "waistcoat",
+      "slot": "cloak",
+      "label": "Wandering Years Tailored Wool Waistcoat (Tintable, 1840s)",
+      "file": "waistcoat/wy-waistcoat-tintable.png",
+      "source": "nb3-isolated-garment",
+      "pixelated": true,
+      "tintable": true,
+      "defaultTint": "#6e563e",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "waistcoat",
+        "vest",
+        "wool",
+        "tintable",
+        "pixel-256"
+      ],
+      "uvLayout": "v2",
+      "shell": "cloak:waistcoat",
+      "uvBounds": {
+        "vMin": 0.508,
+        "vMax": 0.98
+      }
     }
   ]
 }

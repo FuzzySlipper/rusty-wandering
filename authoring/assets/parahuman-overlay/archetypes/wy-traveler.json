@@ -153,6 +153,22 @@
         "hemLength": -0.04,
         "texture": "wy-slit-workshirt-tintable",
         "weight": 0.25
+      },
+      {
+        "style": "tunic",
+        "neckline": "slit",
+        "sleeveLength": 1.0,
+        "hemLength": 0.04,
+        "texture": "wy-buckskin-hunting-shirt",
+        "weight": 0.32
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-checked-flannel-shirt",
+        "weight": 0.28
       }
     ],
     "bottom": [
@@ -266,6 +282,18 @@
       {
         "id": "goatee-pointed-amiga",
         "weight": 0.1
+      },
+      {
+        "id": "frontier-bushy-beard",
+        "weight": 0.26
+      },
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.18
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.14
       }
     ],
     "boots": [
@@ -282,6 +310,16 @@
       {
         "id": "wy-leather-belt",
         "weight": 1.0
+      }
+    ],
+    "bandolier": [
+      {
+        "id": null,
+        "weight": 0.65
+      },
+      {
+        "id": "leather-cross-strap",
+        "weight": 0.35
       }
     ]
   },

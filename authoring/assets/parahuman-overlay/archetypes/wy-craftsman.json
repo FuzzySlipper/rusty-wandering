@@ -182,6 +182,12 @@
         "style": "waistcoat",
         "texture": "wy-waistcoat-tintable",
         "weight": 0.2
+      },
+      {
+        "style": "apron",
+        "hemLength": 0.0,
+        "texture": "wy-linen-pinafore-apron",
+        "weight": 0.28
       }
     ]
   },
@@ -240,6 +246,18 @@
       {
         "id": "goatee-pointed-amiga",
         "weight": 0.1
+      },
+      {
+        "id": "frontier-bushy-beard",
+        "weight": 0.26
+      },
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.18
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.14
       }
     ],
     "boots": [
