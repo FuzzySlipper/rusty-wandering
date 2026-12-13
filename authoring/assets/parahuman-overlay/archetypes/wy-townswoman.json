@@ -251,6 +251,20 @@
         "hemLength": 0.0,
         "texture": "wy-linen-pinafore-apron",
         "weight": 0.3
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "fullness": 0.28,
+        "texture": "wy-poncho-plaid-shawl",
+        "weight": 0.32
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "fullness": 0.28,
+        "texture": "wy-poncho-shawl-tintable",
+        "weight": 0.22
       }
     ]
   },

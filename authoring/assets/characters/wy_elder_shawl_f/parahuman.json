@@ -10,7 +10,7 @@
   "wardrobe": {
     "boots": "wy-walking-shoes",
     "belt": "wy-narrow-belt",
-    "hair": "low-ponytail-tintable"
+    "hair": "chignon-bun-tintable"
   },
   "params": {
     "body.archetype": "neutral",
@@ -25,14 +25,14 @@
     "frame.height": 1.6,
     "outfit.top": "shirt",
     "outfit.neckline": "crew",
-    "outfit.hemLength": -0.14,
+    "outfit.hemLength": -0.2,
     "outfit.sleeveLength": 1.04,
     "outfit.bottom": "long-skirt",
-    "outfit.cloak": "short",
+    "outfit.cloak": "poncho",
     "outfit.belt": "cinched",
     "outfit.shoes": "boots",
-    "outfit.fit": 0.56,
-    "outfit.fullness": 0.68,
+    "outfit.fit": 0.6,
+    "outfit.fullness": 0.28,
     "style.skinTone": "#cfa286",
     "style.eyeColor": "#4c3b2e",
     "style.hairColor": "#8c8b89"
@@ -40,7 +40,8 @@
   "garmentTextures": {
     "top": "wy-bodice-blouse-tintable",
     "bottom": "wy-striped-wool-skirt",
-    "cloak": "wy-cranberry-wool-shawl"
+    "cloak": "wy-poncho-plaid-shawl",
+    "poncho": "wy-poncho-plaid-shawl"
   },
   "garmentTints": {
     "top": "#bdb5a2"

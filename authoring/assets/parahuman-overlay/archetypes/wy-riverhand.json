@@ -218,6 +218,20 @@
         "hemLength": -0.18,
         "texture": "wy-cropped-reefer-jacket",
         "weight": 0.34
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.22,
+        "fullness": 0.82,
+        "texture": "wy-poncho-oilskin-cape",
+        "weight": 0.24
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.22,
+        "fullness": 0.82,
+        "texture": "wy-poncho-oilskin-tintable",
+        "weight": 0.14
       }
     ]
   },

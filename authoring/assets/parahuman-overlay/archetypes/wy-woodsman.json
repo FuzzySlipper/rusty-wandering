@@ -221,6 +221,27 @@
         "hemLength": -0.02,
         "texture": "wy-frontier-serape-poncho",
         "weight": 0.16
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.0,
+        "fullness": 0.52,
+        "texture": "wy-poncho-serape",
+        "weight": 0.28
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.0,
+        "fullness": 0.52,
+        "texture": "wy-poncho-serape-tintable",
+        "weight": 0.16
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.22,
+        "fullness": 0.82,
+        "texture": "wy-poncho-oilskin-cape",
+        "weight": 0.22
       }
     ]
   },
