@@ -13,5 +13,14 @@
     <Compile Include="$(ProductModules)Debugging/DebugOverlayDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/ObserverCamera.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/ObserverDebugModule.cs" LinkBase="Product/Debugging" />
+    <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Player/PlayerInputState.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)World/ProductIds.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)WorldGen/GridMath.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)Terrain/VoxelAddress.cs" LinkBase="Product/Terrain" />
+    <Compile Include="$(ProductModules)Terrain/TerrainOverlayState.cs" LinkBase="Product/Terrain" />
+    <Compile Include="$(ProductModules)Terrain/TerrainEditPolicy.cs" LinkBase="Product/Terrain" />
+    <Compile Include="$(ProductModules)Terrain/TerrainConstants.cs" LinkBase="Product/Terrain" />
+    <Compile Include="$(ProductModules)Content/BlockId.cs" LinkBase="Product/Content" />
   </ItemGroup>
 </Project>

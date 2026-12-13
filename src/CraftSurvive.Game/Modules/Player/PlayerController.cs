@@ -113,7 +113,6 @@ internal sealed class PlayerController : IDisposable
     private ulong lastSimulationStep;
     private uint lastAdmittedStepCount;
     private uint lastControllerStepCount;
-    private PlayerInputFrame lastInputFrame;
     private CharacterStepReceipt? lastStepReceipt;
 
     /// <summary>Where the player last stood with a step accepted or a placement made: a place their body fit.</summary>
@@ -197,13 +196,13 @@ internal sealed class PlayerController : IDisposable
         Angles.ToRadians(PlayerConstants.InitialPitchDegrees));
 
     /// <summary>A press-only attack request for this update, for the systems that act on it.</summary>
-    internal bool AttackRequested => lastInputFrame.AttackRequested;
+    internal bool AttackRequested => input.LastFrame.AttackRequested;
 
     /// <summary>Whether the player pressed the cast key this update (#10529): the development magic compiler casts its composition.</summary>
-    internal bool CastRequested => lastInputFrame.CastRequested;
+    internal bool CastRequested => input.LastFrame.CastRequested;
 
     /// <summary>This update's hotbar requests: a slot picked by number (-1 for none), steps along it, and a use of what it holds.</summary>
-    internal (int Pick, int Steps, bool Use) HotbarRequests => (lastInputFrame.HotbarPick, lastInputFrame.HotbarSteps, lastInputFrame.UseRequested);
+    internal (int Pick, int Steps, bool Use) HotbarRequests => (input.LastFrame.HotbarPick, input.LastFrame.HotbarSteps, input.LastFrame.UseRequested);
 
     internal EntityStore EntityStore => entityWorld;
 
@@ -314,7 +313,6 @@ internal sealed class PlayerController : IDisposable
         diagnostics.Capture(update.Input, updateCount);
         lastUpdatePositionBefore = playerLocal;
         PlayerInputFrame frame = input.Consume(update.Input, checked((float)step.ElapsedSeconds));
-        lastInputFrame = frame;
         LookReceipt lookReceipt = Look.IntegrateClamped(new LookRequest(look, frame.LookDelta, PlayerBody.Look));
         look = lookReceipt.After;
         aimForward = lookReceipt.Forward;
@@ -436,7 +434,7 @@ internal sealed class PlayerController : IDisposable
     internal bool InWater => water.LastCheck.InWater;
 
     /// <summary>Whether the player is sprinting: asking to, and moving.</summary>
-    internal bool Sprinting => lastInputFrame.SprintRequested && lastInputFrame.PlanarIntent != Vector2.Zero;
+    internal bool Sprinting => input.LastFrame.IsSprinting;
 
     /// <summary>What the player's body has done that can be heard since the creatures last asked (#10985: fog foes hunt by sound).</summary>
     private BodySound heardSinceTaken;
@@ -570,7 +568,7 @@ internal sealed class PlayerController : IDisposable
         return string.Create(CultureInfo.InvariantCulture,
             $"updates={updateCount};simulationStep={lastSimulationStep};admittedSteps={lastAdmittedStepCount};controllerSteps={lastControllerStepCount};{diagnostics.Readout()};")
             + string.Create(CultureInfo.InvariantCulture,
-            $"intent={PlayerInputDiagnostics.Format(lastInputFrame.PlanarIntent)};lookDelta={PlayerInputDiagnostics.Format(lastInputFrame.LookDelta)};jump={lastInputFrame.JumpHeld};crouch={lastInputFrame.CrouchRequested};sprint={lastInputFrame.SprintRequested};")
+            $"intent={PlayerInputDiagnostics.Format(input.LastFrame.PlanarIntent)};lookDelta={PlayerInputDiagnostics.Format(input.LastFrame.LookDelta)};jump={input.LastFrame.JumpHeld};crouch={input.LastFrame.CrouchRequested};sprint={input.LastFrame.SprintRequested};")
             + string.Create(CultureInfo.InvariantCulture,
             $"before={PlayerInputDiagnostics.Format(lastUpdatePositionBefore)};after={PlayerInputDiagnostics.Format(lastUpdatePositionAfter)};yaw={Angles.ToDegrees(look.YawRadians):F2};pitch={Angles.ToDegrees(look.PitchRadians):F2};grounded={motion.Grounded};stance={motion.Stance};")
             + $"{camera.Readout()};cameraPosition={PlayerInputDiagnostics.Format(EyePosition())};step=[{stepReadout}];lastMovement=[{diagnostics.MovementReadout()}];water=[{water.LastCheck}];climb=[{climb.LastRail?.ToString() ?? "none"}];climbHeld={climbHeld};swim=[current={swimCurrent.Current.X:F2},{swimCurrent.Current.Y:F2} exposure={swimCurrent.Exposure:F2}s share={swimCurrent.Share:F2} push={swimCurrent.Push.X:F2},{swimCurrent.Push.Y:F2} stroke={swimCurrent.Stroke:F2}];aboard={aboard};seated={Carrier?.Seated == true};platform=[{(lastStepReceipt is CharacterStepReceipt last ? string.Create(CultureInfo.InvariantCulture, $"{last.Platform.Present}:{last.Platform.Entity}:{PlayerInputDiagnostics.Format(last.Platform.CarriedDisplacement)}") : "none")}];stamina={Stamina.Current.ToString("F1", CultureInfo.InvariantCulture)}/{Stamina.Maximum};hazards=[{Hazards.Readout()}];recoveries={recoveries};lastRecovery=[{lastRecovery}];landscape=[{landscapeSpace?.Readout ?? "overworld"}];bounds=[{(Bound is null ? "none" : string.Create(CultureInfo.InvariantCulture, $"turnBacks={TurnBacks};last={TurnedBack?.Side.ToString() ?? "none"}@{TurnedBack?.Step ?? -1}"))}]";

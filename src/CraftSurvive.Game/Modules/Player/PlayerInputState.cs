@@ -46,6 +46,13 @@ internal sealed class PlayerInputState
     /// <summary>A press of the use action, for whatever the selected hotbar slot holds.</summary>
     private bool usePending;
 
+    /// <summary>
+    /// The latest published player input frame. Atomically reset to <see cref="PlayerInputFrame.Neutral"/>
+    /// whenever <see cref="Reset"/> runs (e.g., while anchored under <c>ObserverCamera</c>, map, or pause)
+    /// so downstream systems never observe stale sprint or one-shot action requests (#11667 R11667-1).
+    /// </summary>
+    internal PlayerInputFrame LastFrame { get; private set; } = PlayerInputFrame.Neutral();
+
     internal PlayerInputFrame Consume(ReadOnlySpan<ProductInputEvent> events, float simulationDeltaSeconds)
     {
         foreach (ProductInputEvent input in events)
@@ -139,6 +146,7 @@ internal sealed class PlayerInputState
         hotbarPick = -1;
         hotbarSteps = 0;
         usePending = false;
+        LastFrame = frame;
         return frame;
     }
 
@@ -223,7 +231,7 @@ internal sealed class PlayerInputState
         }
     }
 
-    /// <summary>Drops held and queued actions when gameplay gives input to the world map.</summary>
+    /// <summary>Drops held, queued, and published player input facts when gameplay yields input (map, pause, observer camera).</summary>
     internal void Reset()
     {
         ClearHeld();
@@ -239,6 +247,7 @@ internal sealed class PlayerInputState
         pieceSteps = 0;
         materialSteps = 0;
         buildModeToggle = false;
+        LastFrame = PlayerInputFrame.Neutral(brushRadius);
     }
 
     private void ClearHeld()
@@ -372,4 +381,27 @@ internal readonly record struct PlayerInputFrame(
     int PieceSteps = 0,
     int MaterialSteps = 0,
     bool BuildModeToggle = false,
-    bool CastRequested = false);
+    bool CastRequested = false)
+{
+    /// <summary>Whether this frame represents active sprinting (sprint held with non-zero movement intent).</summary>
+    internal bool IsSprinting => SprintRequested && PlanarIntent != Vector2.Zero;
+
+    /// <summary>
+    /// Neutral published input frame carrying zero intent, no one-shot actions, and the <c>-1</c> no-hotbar-pick
+    /// sentinel (#11667 R11667-1).
+    /// </summary>
+    internal static PlayerInputFrame Neutral(int brushRadius = PlayerConstants.DefaultBrushRadius) => new(
+        PlanarIntent: Vector2.Zero,
+        JumpHeld: false,
+        CrouchRequested: false,
+        SprintRequested: false,
+        ImpulseHeld: false,
+        LookDelta: Vector2.Zero,
+        Edit: null,
+        AttackRequested: false,
+        BrushRadius: brushRadius,
+        ClimbRequested: false,
+        HotbarPick: -1,
+        HotbarSteps: 0,
+        UseRequested: false);
+}

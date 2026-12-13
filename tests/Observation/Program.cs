@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
@@ -288,6 +289,71 @@ Check.Section("ObserverDebugModule commands switch modes, follow targets, and to
             "debug.observe.mode overhead falls back to player position when no town stands");
         worldExists = false;
         Check.Equal(DebugCommandStatus.Failed, module.Mode("free").Status, "commands refuse cleanly when no world exists");
+    });
+});
+
+Check.Section("Entering ObserverCamera clears published player input facts so sprint and actions never repeat while anchored (#11667 R11667-1)", () =>
+{
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        using ObserverCamera observer = new(engine, w => w);
+        PlayerInputState playerInput = new();
+
+        static ProductInputEvent KeyEvent(KeyboardControl key, InputEdge edge) =>
+            default(ProductInputEvent) with { Kind = InputEventKind.Key, Keyboard = key, Edge = edge };
+
+        // 1. Update player input with sprint + movement + one-shot Use / Attack / Cast / HotbarPick / BrushRadius bump.
+        ProductInputEvent[] activeInputs =
+        [
+            KeyEvent(KeyboardControl.KeyW, InputEdge.Held),
+            KeyEvent(KeyboardControl.ShiftLeft, InputEdge.Held),
+            KeyEvent(KeyboardControl.KeyR, InputEdge.Pressed),
+            KeyEvent(KeyboardControl.KeyJ, InputEdge.Pressed),
+            KeyEvent(KeyboardControl.KeyC, InputEdge.Pressed),
+            KeyEvent(KeyboardControl.KeyB, InputEdge.Pressed),
+            KeyEvent(KeyboardControl.Digit2, InputEdge.Pressed),
+        ];
+        PlayerInputFrame beforeObserver = playerInput.Consume(activeInputs, 1f / 60f);
+        Check.That(beforeObserver.IsSprinting && playerInput.LastFrame.IsSprinting, "non-neutral input produces active sprinting before observation");
+        Check.That(playerInput.LastFrame.UseRequested && playerInput.LastFrame.AttackRequested && playerInput.LastFrame.CastRequested,
+            "non-neutral input sets UseRequested, AttackRequested, and CastRequested");
+        Check.Equal(1, playerInput.LastFrame.HotbarPick, "Digit2 selects hotbar slot 1");
+        int bumpedBrush = playerInput.LastFrame.BrushRadius;
+        Check.That(bumpedBrush != PlayerConstants.DefaultBrushRadius || PlayerConstants.MaximumBrushRadius == PlayerConstants.MinimumBrushRadius,
+            "KeyB adjusts brush radius");
+
+        // 2. Activate ObserverCamera and clear player input (exact CraftSurviveProduct.Update anchored-player sequence).
+        observer.EnterOverheadTown(new Vector3(50f, 10f, 50f), 40f);
+        Check.That(observer.Active, "observer camera activates cleanly");
+
+        Vector3 startFocus = observer.FocusWorldPos;
+        for (int frame = 0; frame < 5; frame++)
+        {
+            playerInput.Reset();
+            PlayerInputFrame anchored = playerInput.LastFrame;
+            Check.That(!anchored.IsSprinting && !anchored.SprintRequested && anchored.PlanarIntent == Vector2.Zero,
+                $"anchored frame {frame}: sprint and movement intent stay neutral");
+            Check.That(!anchored.UseRequested && !anchored.AttackRequested && !anchored.CastRequested,
+                $"anchored frame {frame}: Use/Attack/Cast never repeat while anchored");
+            Check.Equal(-1, anchored.HotbarPick, $"anchored frame {frame}: HotbarPick keeps -1 no-selection sentinel");
+            Check.Equal(0, anchored.HotbarSteps, $"anchored frame {frame}: HotbarSteps is 0");
+            Check.That(anchored.Edit is null && !anchored.BuildModeToggle && anchored.PieceSteps == 0 && anchored.MaterialSteps == 0,
+                $"anchored frame {frame}: edit/build requests stay cleared");
+            Check.Equal(bumpedBrush, anchored.BrushRadius, $"anchored frame {frame}: brush radius is preserved");
+
+            // Observer camera still accepts its own live navigation input while player input stays neutral.
+            InputEdge edge = frame == 0 ? InputEdge.Pressed : InputEdge.Held;
+            ProductInputEvent[] obsEvents =
+            [
+                KeyEvent(KeyboardControl.KeyW, edge),
+                KeyEvent(KeyboardControl.ShiftLeft, edge),
+            ];
+            observer.Update(obsEvents, 0.1d, _ => null);
+        }
+
+        Check.That(Vector3.Distance(startFocus, observer.FocusWorldPos) > 1f,
+            "observer camera navigates smoothly while anchored player input facts remain neutral");
     });
 });
 
