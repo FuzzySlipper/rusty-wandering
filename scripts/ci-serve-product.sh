@@ -55,8 +55,13 @@ updates() {
     echo "${BASH_REMATCH[1]}"
 }
 
+# Dismiss the startup title screen (#11669) once debug commands come up so the headless CI smoke check enters live play.
+title_dismissed=false
 first=""
 for _ in $(seq 1 "$first_update_seconds"); do
+    if [[ "$title_dismissed" != true ]] && execute "craft.menu.title off" >/dev/null 2>&1; then
+        title_dismissed=true
+    fi
     if first=$(updates) && ((first > 0)); then
         break
     fi

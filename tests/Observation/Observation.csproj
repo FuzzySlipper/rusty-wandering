@@ -13,14 +13,31 @@
     <Compile Include="$(ProductModules)Debugging/DebugOverlayDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/ObserverCamera.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/ObserverDebugModule.cs" LinkBase="Product/Debugging" />
+    <Compile Include="$(ProductModules)Debugging/SimulationTimeControl.cs" LinkBase="Product/Debugging" />
+    <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
+    <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product/Weather" />
+    <Compile Include="$(ProductModules)World/StartupMenu.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/MenuDebugModule.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductStep.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductStore.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/SaveManifest.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerInputState.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)World/ProductIds.cs" LinkBase="Product/World" />
-    <Compile Include="$(ProductModules)WorldGen/GridMath.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)WorldGen/*.cs" LinkBase="Product/WorldGen" />
+    <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
+    <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
     <Compile Include="$(ProductModules)Terrain/VoxelAddress.cs" LinkBase="Product/Terrain" />
     <Compile Include="$(ProductModules)Terrain/TerrainOverlayState.cs" LinkBase="Product/Terrain" />
     <Compile Include="$(ProductModules)Terrain/TerrainEditPolicy.cs" LinkBase="Product/Terrain" />
     <Compile Include="$(ProductModules)Terrain/TerrainConstants.cs" LinkBase="Product/Terrain" />
+    <Compile Include="$(ProductModules)Terrain/TerrainConfiguration.cs" LinkBase="Product/Terrain" />
+    <Compile Include="$(ProductModules)Terrain/TreeFelling.cs" LinkBase="Product/Terrain" />
     <Compile Include="$(ProductModules)Content/BlockId.cs" LinkBase="Product/Content" />
+    <Compile Include="$(ProductModules)Content/BlockDefinition.cs" LinkBase="Product/Content" />
+    <Compile Include="$(ProductModules)Content/BlockRegistry.cs" LinkBase="Product/Content" />
   </ItemGroup>
 </Project>

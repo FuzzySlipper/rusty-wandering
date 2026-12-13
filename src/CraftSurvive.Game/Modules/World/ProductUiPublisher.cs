@@ -104,8 +104,18 @@ internal readonly record struct WorldUiFacts(VoxelSceneReadout Scene, int Overla
 /// <summary>The sled for the pack screen (#9473): whether it is within reach, its load, and its cargo as <c>id|name|count;...</c>.</summary>
 internal readonly record struct SledUiFacts(bool Near, int Load, int Limit, string Cargo, double DistanceMetres, string ExpeditionPrompt = "");
 
-/// <summary>The pause menu (#9916): whether the game is held under it, and whether the host can quit from it.</summary>
-internal readonly record struct GameMenuUiFacts(bool Paused, bool QuitAvailable);
+/// <summary>
+/// The pause and startup title menu (#9916, #11669): whether the game is held under the pause menu or the
+/// startup title screen, whether the host can quit, whether a world is ready to continue, and the
+/// product-declared Debug Start presets and registered overlay layers as JSON.
+/// </summary>
+internal readonly record struct GameMenuUiFacts(
+    bool Paused,
+    bool QuitAvailable,
+    bool OnTitle = false,
+    bool HasWorld = false,
+    string DebugStartsJson = "",
+    string OverlayLayersJson = "");
 
 /// <summary>
 /// Talking in a walked town (#9895, #11405): whether a conversation is open, the service and its place, the conversation's

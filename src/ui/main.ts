@@ -8,6 +8,7 @@ import { mountLoading } from './loading.js';
 import { mountOverlay } from './overlay.js';
 import { mountMenu } from './menu.js';
 import { mountScreens } from './screens.js';
+import { mountTitleScreen } from './title.js';
 import { mountTown } from './town.js';
 
 const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprints, Ctrl crouches (and dives in water); E takes hold of a wall to climb '
@@ -33,7 +34,9 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   const disposeTown = mountTown(root, context.ui, context.intents, context.projection, context.viewport);
   const disposeRing = mountCastingRing(root, context.intents, context.projection);
   // After the screens, town and ring, so their own Escape takes precedence.
-  const menu = mountMenu(root, context.input, context.intents, context.projection, () => { if (!developer.isOpen()) void developer.toggle(); });
+  const openDeveloper = (): void => { if (!developer.isOpen()) void developer.toggle(); };
+  const disposeTitle = mountTitleScreen(root, context.input, context.intents, context.projection, openDeveloper);
+  const menu = mountMenu(root, context.input, context.intents, context.projection, openDeveloper);
   const disposeWorld = mountWorld(root, gameUi, context.ui, context.intents, context.projection);
   // Escape in play reaches the page only as the pointer lock ending; that is the player asking for the menu.
   const interaction = mountInteraction(context.ui, { onLockLostInPlay: () => menu.pause() });
@@ -44,6 +47,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       disposeTown();
       disposeRing();
       menu.dispose();
+      disposeTitle();
       disposeOverlay();
       disposeLoading();
       disposeScreens();

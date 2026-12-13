@@ -7,12 +7,12 @@
  * a game fact.
  */
 export const layers = {
-  screen: false, ring: false, menu: false, town: false, developer: false, scene: false,
+  screen: false, ring: false, menu: false, title: false, town: false, developer: false, scene: false,
   /** Re-decides interface or gameplay; the interaction owner installs it. */
   changed: (_focus?: boolean): void => {},
 };
 
-type Surface = 'screen' | 'ring' | 'menu' | 'town' | 'developer' | 'scene';
+type Surface = 'screen' | 'ring' | 'menu' | 'title' | 'town' | 'developer' | 'scene';
 
 /** Marks a surface open or closed and re-decides the interaction mode. */
 export function open(surface: Surface, value: boolean): void {

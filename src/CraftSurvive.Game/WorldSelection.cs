@@ -43,8 +43,8 @@ public sealed partial class CraftSurviveProduct
                 if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("action", out JsonElement action) || action.ValueKind != JsonValueKind.String)
                     throw new FormatException("Choose a world action.");
                 // World/travel/cargo mutations behind the town would change the expedition
-                // while a service view owns input. Menu actions remain available.
-                if (town.Open && action.GetString() is not (MenuPauseAction or MenuResumeAction or "quit"))
+                // while a service view owns input. Menu and title actions remain available.
+                if (town.Open && action.GetString() is not (MenuPauseAction or MenuResumeAction or MenuPlayAction or MenuTitleAction or DebugStartAction or "quit"))
                 {
                     worldMessage = LeaveTownFirst;
                     PublishWorld();
@@ -52,13 +52,60 @@ public sealed partial class CraftSurviveProduct
                 }
                 switch (action.GetString())
                 {
-                    // The pause menu's hold, apart from the journey's own pause (#9916 review).
+                    // The pause menu and startup title screen (#9916, #11669).
                     case MenuPauseAction:
                         SetPaused(true);
                         break;
                     case MenuResumeAction:
                         SetPaused(false);
                         break;
+                    case MenuPlayAction:
+                        EnterPlay();
+                        break;
+                    case MenuTitleAction:
+                        ReturnToTitle();
+                        break;
+                    case DebugStartAction:
+                    {
+                        if (!root.TryGetProperty("preset", out JsonElement presetElement) || presetElement.ValueKind != JsonValueKind.String)
+                            throw new FormatException("Choose a debug start preset.");
+
+                        double? startHour = root.TryGetProperty("hour", out JsonElement hourEl) && hourEl.ValueKind == JsonValueKind.Number
+                            ? hourEl.GetDouble() : null;
+                        string? weatherToken = root.TryGetProperty("weather", out JsonElement weatherEl) && weatherEl.ValueKind == JsonValueKind.String
+                            ? weatherEl.GetString() : null;
+                        double? timeScale = root.TryGetProperty("scale", out JsonElement scaleEl) && scaleEl.ValueKind == JsonValueKind.Number
+                            ? scaleEl.GetDouble() : null;
+                        bool? schematic = root.TryGetProperty("schematic", out JsonElement schEl) && schEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                            ? schEl.GetBoolean() : null;
+                        IReadOnlyList<string>? overlays = null;
+                        if (root.TryGetProperty("overlays", out JsonElement ovEl))
+                        {
+                            if (ovEl.ValueKind == JsonValueKind.String)
+                            {
+                                string raw = ovEl.GetString() ?? "";
+                                overlays = string.Equals(raw.Trim(), "none", StringComparison.OrdinalIgnoreCase)
+                                    ? []
+                                    : raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                            }
+                            else if (ovEl.ValueKind == JsonValueKind.Array)
+                            {
+                                List<string> list = [];
+                                foreach (JsonElement item in ovEl.EnumerateArray())
+                                    if (item.ValueKind == JsonValueKind.String) list.Add(item.GetString()!);
+                                overlays = list;
+                            }
+                        }
+
+                        DebugStartPlan plan = startupMenu.ResolveLaunch(presetElement.GetString()!, new DebugStartLaunchOptions(
+                            StartHour: startHour,
+                            WeatherPreset: weatherToken,
+                            TimeScale: timeScale,
+                            Schematic: schematic,
+                            Overlays: overlays));
+                        RequestDebugStart(plan);
+                        break;
+                    }
                     case "quit":
                         Quit();
                         break;
@@ -107,7 +154,7 @@ public sealed partial class CraftSurviveProduct
                         TravelAction(action.GetString()!);
                         break;
                     case "create":
-                        if (!mapOpen && !paused) throw new FormatException("Open the world map or the menu to start a new world.");
+                        if (!mapOpen && !paused && !OnTitle) throw new FormatException("Open the world map or the menu to start a new world.");
                         if (!root.TryGetProperty("seed", out JsonElement seedElement) || seedElement.ValueKind != JsonValueKind.String
                             || !ulong.TryParse(seedElement.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out ulong seed))
                             throw new FormatException("Use a whole-number seed between 0 and 18446744073709551615.");
@@ -115,9 +162,9 @@ public sealed partial class CraftSurviveProduct
                             throw new FormatException("Choose one of the offered world sizes.");
                         if (worlds.Preparing) throw new FormatException("A world is already being generated.");
                         worlds.BeginPrepare(seed, size);
-                        // From the menu the game runs again on the map, where the new world arrives.
-                        SetPaused(false);
-                        if (!mapOpen) OpenMap();
+                        // From the title or pause menu the game runs again on the map, where the new world arrives.
+                        EnterPlay();
+                        if (worldBuilt && !mapOpen) OpenMap();
                         worldMessage = MapScale.IsContinental(size)
                             ? FormattableString.Invariant($"Generating a {size / 1000} km continent: raising ranges, running rivers and settling climate (this takes a little while)...")
                             : FormattableString.Invariant($"Generating a {size / MetresPerKilometre} km world: raising ranges, running rivers and settling climate...");
@@ -267,6 +314,9 @@ public sealed partial class CraftSurviveProduct
         boat.Save();
         boat.Dispose();
         sky.Dispose(); player.Dispose(); terrain.Dispose();
+        simulationDriver = null;
+        simulationTime.Reset();
+        store.DiagnosticSavesSuppressed = false;
         frame = new(); cues = new Cues(); entities = new BlockEntityIndex();
         CreateWorld();
         entityDebug.RegisterStore("craft", player.EntityStore);
@@ -274,6 +324,7 @@ public sealed partial class CraftSurviveProduct
         terrain.Start(); player.Start();
         foreach (IProductModule module in gameplay) module.Start();
         worldMessage = "New world ready. Choose a place to explore, or return to the starting area.";
+        PublishMenu();
         OpenMap();
     }
 

@@ -164,6 +164,7 @@ async function hold(key, steps, initialKeyEvents) {
 
 async function walk(argv) {
   const { action, steps, minimum } = options(argv, { action: 'walk-forward', steps: 60, minimum: 4 });
+  await exec('craft.menu.title off').catch(() => {});
   const control = JSON.parse(await exec(`playtest.action ${action}`));
   if (!control.available) throw new Error(`${action}: ${control.reason}`);
   const before = await observe();

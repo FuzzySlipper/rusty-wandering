@@ -39,6 +39,10 @@ internal static class ProductUiProjection
         {
             values.Add("menuPaused", paused.Paused ? 1 : 0);
             values.Add("menuQuit", paused.QuitAvailable ? 1 : 0);
+            values.Add("menuTitle", paused.OnTitle ? 1 : 0);
+            values.Add("menuHasWorld", paused.HasWorld ? 1 : 0);
+            if (paused.DebugStartsJson.Length > 0) values.AddText("menuDebugStarts", paused.DebugStartsJson);
+            if (paused.OverlayLayersJson.Length > 0) values.AddText("menuOverlayLayers", paused.OverlayLayersJson);
         }
         if (town is TownUiFacts visit)
         {

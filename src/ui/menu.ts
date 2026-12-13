@@ -10,6 +10,7 @@ const MENU_KEY = 'Escape';
 /** The world actions that hold the game and let it run again; the journey's own "pause" is apart (#9916 review). */
 const MENU_PAUSE = 'menu-pause';
 const MENU_RESUME = 'menu-resume';
+const MENU_TITLE = 'menu-title';
 /** The controller's Start (the standard pad's button 9): C# reads it in play, the menu while it holds the interface. */
 const START_BUTTON = 'button-9';
 
@@ -82,6 +83,7 @@ export function mountMenu(host: Element, input: RustyApplicationUiInputPort | un
   load.append(element('small', 'display:block;font-weight:400;font-size:.72rem;opacity:.85;margin-top:.15rem;', 'Coming with save slots'));
   entry('Options', () => show('options'));
   entry('Developer tools', openDeveloper);
+  entry('Return to title', () => claim({ action: MENU_TITLE }));
   const quit = entry('Quit', () => claim({ action: 'quit' }));
 
   const back = (): HTMLButtonElement => {
@@ -151,9 +153,9 @@ export function mountMenu(host: Element, input: RustyApplicationUiInputPort | un
   };
 
   const onKey = (event: KeyboardEvent): void => {
-    // The innermost surface takes its own Escape first (it prevents the default); under the developer tools
-    // the menu waits.
-    if (event.code !== MENU_KEY || event.repeat || event.defaultPrevented || layers.screen || layers.ring || layers.developer) return;
+    // The innermost surface takes its own Escape first (it prevents the default); under the title screen or developer tools
+    // the pause menu waits.
+    if (event.code !== MENU_KEY || event.repeat || event.defaultPrevented || layers.screen || layers.ring || layers.title || layers.developer) return;
     event.preventDefault();
     if (!paused) claim({ action: MENU_PAUSE });
     else if (page !== 'main') show('main');

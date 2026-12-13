@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
@@ -354,6 +355,220 @@ Check.Section("Entering ObserverCamera clears published player input facts so sp
 
         Check.That(Vector3.Distance(startFocus, observer.FocusWorldPos) > 1f,
             "observer camera navigates smoothly while anchored player input facts remain neutral");
+    });
+});
+
+Check.Section("StartupMenu boots on Title, resolves DebugStartPresets, and publishes JSON catalogs to ProductUiProjection (#11669)", () =>
+{
+    StartupMenu menu = new();
+    Check.Equal(StartupPhase.Title, menu.Phase, "StartupMenu boots in StartupPhase.Title");
+    Check.That(menu.OnTitle, "OnTitle is true on boot");
+    Check.That(menu.EnterPlay() && !menu.OnTitle && menu.Phase == StartupPhase.Playing, "EnterPlay transitions Title -> Playing");
+    Check.That(!menu.EnterPlay(), "EnterPlay is idempotent when already Playing");
+    Check.That(menu.ReturnToTitle() && menu.OnTitle && menu.Phase == StartupPhase.Title, "ReturnToTitle transitions Playing -> Title");
+
+    // Verify all product-declared default presets resolve case-insensitively and serialize to valid JSON.
+    Check.Equal(7, menu.Presets.Count, "DefaultPresets declares 7 everyday town & landscape debug starts");
+    foreach (string id in new[]
+    {
+        StartupMenu.PortLeeObserverId,
+        StartupMenu.PortLeeWalkId,
+        StartupMenu.AlderReachId,
+        StartupMenu.CedarRunId,
+        StartupMenu.StudyCanyonId,
+        StartupMenu.StudyUplandsId,
+        StartupMenu.StudyTundraId,
+    })
+    {
+        Check.That(menu.FindPreset(id) is not null && menu.FindPreset(id.ToUpperInvariant()) is not null,
+            $"preset '{id}' resolves case-insensitively");
+    }
+
+    using (JsonDocument doc = JsonDocument.Parse(menu.DescribePresetsJson()))
+    {
+        JsonElement arr = doc.RootElement.GetProperty("presets");
+        Check.Equal(7, arr.GetArrayLength(), "DescribePresetsJson lists all 7 presets");
+        JsonElement first = arr[0];
+        Check.Equal(StartupMenu.PortLeeObserverId, first.GetProperty("id").GetString(), "first preset is Port Lee Overhead Observer");
+        Check.Equal("overhead", first.GetProperty("camera").GetString(), "observer preset reports overhead camera");
+        Check.Equal(2, first.GetProperty("defaultOverlays").GetArrayLength(), "observer preset declares default overlays");
+    }
+
+    // Default launch plan vs custom overrides.
+    DebugStartPlan defaultObserver = menu.ResolveLaunch(StartupMenu.PortLeeObserverId);
+    Check.Equal(DebugStartDestinationKind.Town, defaultObserver.Preset.DestinationKind, "Port Lee observer targets Town");
+    Check.Equal(DebugStartCameraKind.OverheadTown, defaultObserver.Preset.Camera, "Port Lee observer uses OverheadTown");
+    Check.Equal(6.0, defaultObserver.StartHour, "Port Lee observer defaults to 06:00 dawn");
+    Check.Equal(15d, defaultObserver.TimeScale, "Port Lee observer defaults to 15x fast-forward");
+    Check.Equal("auto", defaultObserver.WeatherPreset, "Port Lee observer defaults to auto weather");
+    Check.That(!defaultObserver.Schematic, "Port Lee observer defaults to schematic off");
+    Check.That(defaultObserver.Overlays.SequenceEqual(["people.actors", "people.anchors"]), "Port Lee observer defaults to people.actors + people.anchors");
+
+    DebugStartPlan overridden = menu.ResolveLaunch(
+        StartupMenu.PortLeeObserverId,
+        new DebugStartLaunchOptions(
+            StartHour: 18.5,
+            WeatherPreset: "HEAVY-RAIN",
+            TimeScale: 30d,
+            Schematic: true,
+            Overlays: ["people.actors", "people.nav", "people.actors", " "]));
+    Check.Equal(18.5, overridden.StartHour, "override hour applied");
+    Check.Equal("heavy-rain", overridden.WeatherPreset, "override weather normalized");
+    Check.Equal(30d, overridden.TimeScale, "override time scale applied");
+    Check.That(overridden.Schematic, "override schematic applied");
+    Check.That(overridden.Overlays.SequenceEqual(["people.actors", "people.nav"]), "override overlays trimmed and deduplicated");
+
+    // Validation failures throw FormatException cleanly.
+    Check.Throws<FormatException>(() => menu.ResolveLaunch("no-such-preset"), "unknown preset rejected");
+    Check.Throws<FormatException>(() => menu.ResolveLaunch(StartupMenu.PortLeeWalkId, new DebugStartLaunchOptions(StartHour: 24d)), "hour=24 rejected");
+    Check.Throws<FormatException>(() => menu.ResolveLaunch(StartupMenu.PortLeeWalkId, new DebugStartLaunchOptions(StartHour: -0.5)), "negative hour rejected");
+    Check.Throws<FormatException>(() => menu.ResolveLaunch(StartupMenu.PortLeeWalkId, new DebugStartLaunchOptions(WeatherPreset: "monsoon")), "unknown weather rejected");
+    Check.Throws<FormatException>(() => menu.ResolveLaunch(StartupMenu.PortLeeWalkId, new DebugStartLaunchOptions(TimeScale: 99d)), "scale > 60 rejected");
+
+    // ProductUiProjection publishes menuTitle, menuHasWorld, menuDebugStarts, and menuOverlayLayers cleanly.
+    DebugOverlayHost overlayHost = new(_ => { });
+    overlayHost.Register(new DelegateDebugOverlayLayer("people.actors", "People", "Actor beacons", (_, _) => { }));
+    overlayHost.Register(new DelegateDebugOverlayLayer("people.anchors", "People", "Town anchors", (_, _) => { }));
+    UiValue projected = ProductUiProjection.Create(
+        sceneFacts: null, player: null, discovery: null, actions: null, conditions: null, survival: null, inventory: null, dungeon: null,
+        menu: new GameMenuUiFacts(
+            Paused: false,
+            QuitAvailable: true,
+            OnTitle: menu.OnTitle,
+            HasWorld: true,
+            DebugStartsJson: menu.DescribePresetsJson(),
+            OverlayLayersJson: overlayHost.DescribeJson()));
+
+    Dictionary<string, double> numFields = [];
+    Dictionary<string, string> strFields = [];
+    ReadOnlySpan<StructuredValueNode> nodes = projected.Nodes.Span;
+    ReadOnlySpan<byte> utf8 = projected.Utf8.Span;
+    for (int i = 1; i < nodes.Length; i++)
+    {
+        StructuredValueNode node = nodes[i];
+        string key = System.Text.Encoding.UTF8.GetString(utf8.Slice((int)node.KeyOffset, (int)node.KeyLen));
+        if (node.Kind == StructuredValueKind.Number)
+            numFields[key] = node.NumberValue;
+        else if (node.Kind == StructuredValueKind.String)
+            strFields[key] = System.Text.Encoding.UTF8.GetString(utf8.Slice((int)node.TextOffset, (int)node.TextLen));
+    }
+
+    Check.Equal(1d, numFields["menuTitle"], "ProductUiProjection publishes menuTitle=1 while on Title");
+    Check.Equal(0d, numFields["menuPaused"], "ProductUiProjection publishes menuPaused=0");
+    Check.Equal(1d, numFields["menuHasWorld"], "ProductUiProjection publishes menuHasWorld=1");
+    Check.That(strFields["menuDebugStarts"].Contains(StartupMenu.PortLeeObserverId, StringComparison.Ordinal),
+        "ProductUiProjection publishes product-declared DebugStartsJson");
+    Check.That(strFields["menuOverlayLayers"].Contains("people.actors", StringComparison.Ordinal),
+        "ProductUiProjection publishes registered OverlayLayersJson");
+});
+
+Check.Section("MenuDebugModule and DebugStart launch apply destination, camera, overlays, time, and weather cleanly (#11669)", () =>
+{
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        StartupMenu menu = new();
+        SimulationTimeControl time = new();
+        using ObserverCamera observer = new(engine, w => w);
+        List<OverlaySetRequest> publishedOverlays = [];
+        DebugOverlayHost overlays = new(publishedOverlays.Add);
+        overlays.Register(new DelegateDebugOverlayLayer("people.actors", "People", "Resident beacons",
+            (ctx, items) => items.Add(OverlayItem.Marker(new OverlayPlace(OverlaySpace.World, 0, 0), ctx.WorldToLocal(ctx.FocusWorldPos), 0.3f, new Color(0.2f, 0.9f, 0.4f, 1f), true))));
+        overlays.Register(new DelegateDebugOverlayLayer("people.anchors", "People", "Town anchors",
+            (ctx, items) => items.Add(OverlayItem.Marker(new OverlayPlace(OverlaySpace.World, 0, 0), ctx.WorldToLocal(ctx.FocusWorldPos), 0.3f, new Color(0.9f, 0.8f, 0.2f, 1f), true))));
+
+        string activeDestination = "spawn";
+        double activeHour = 10.0;
+        int playerCamRestores = 0;
+
+        DebugCommandResult Launch(string preset, string hour, string weather, string scale, string schematic, string ov)
+        {
+            try
+            {
+                double? h = string.IsNullOrWhiteSpace(hour) ? null : double.Parse(hour, System.Globalization.CultureInfo.InvariantCulture);
+                double? s = string.IsNullOrWhiteSpace(scale) ? null : double.Parse(scale, System.Globalization.CultureInfo.InvariantCulture);
+                bool? sch = string.IsNullOrWhiteSpace(schematic) ? null : schematic.Equals("on", StringComparison.OrdinalIgnoreCase);
+                IReadOnlyList<string>? ovList = string.IsNullOrWhiteSpace(ov)
+                    ? null
+                    : ov.Equals("none", StringComparison.OrdinalIgnoreCase)
+                        ? []
+                        : ov.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+                DebugStartPlan plan = menu.ResolveLaunch(preset, new DebugStartLaunchOptions(h, string.IsNullOrWhiteSpace(weather) ? null : weather, s, sch, ovList));
+                menu.EnterPlay();
+                activeDestination = plan.Preset.DestinationKind == DebugStartDestinationKind.LandscapeStudy
+                    ? $"study:{plan.Preset.DestinationTarget}"
+                    : $"town:{plan.Preset.DestinationTarget}";
+                if (plan.StartHour is double targetHour)
+                {
+                    time.MarkDiagnosticStep();
+                    activeHour = targetHour;
+                }
+
+                time.TrySetWeatherPreset(plan.WeatherPreset);
+                time.TrySetScale(plan.TimeScale);
+                overlays.ClearEnabled();
+                foreach (string name in plan.Overlays) overlays.TrySetEnabled(name, true);
+                if (plan.Preset.Camera == DebugStartCameraKind.OverheadTown)
+                    observer.EnterOverheadTown(new Vector3(120f, 10f, 240f), 64f);
+                else
+                    observer.Reset(() => playerCamRestores++);
+                observer.Schematic = plan.Schematic;
+
+                overlays.Publish(new DebugOverlayContext(observer.FocusWorldPos, w => w));
+                menu.NoteLaunched(plan, activeDestination);
+                return DebugCommandResult.Success(menu.LastLaunchSummary);
+            }
+            catch (FormatException ex)
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, ex.Message);
+            }
+        }
+
+        MenuDebugModule debug = new(
+            pause: _ => "paused=False",
+            title: state => state switch
+            {
+                "on" => (menu.ReturnToTitle(), menu.Readout()).Item2,
+                "off" => (menu.EnterPlay(), menu.Readout()).Item2,
+                _ => menu.Readout(),
+            },
+            listDebugStarts: menu.DescribePresetsJson,
+            launchDebugStart: Launch);
+
+        Check.That(debug.Title("read").Contains("phase=Title", StringComparison.Ordinal), "craft.menu.title read starts on Title");
+        Check.That(debug.Title("off").Contains("phase=Playing", StringComparison.Ordinal) && !menu.OnTitle, "craft.menu.title off dismisses Title for CI/live play");
+        Check.That(debug.Title("on").Contains("phase=Title", StringComparison.Ordinal) && menu.OnTitle, "craft.menu.title on returns to Title");
+        Check.That(debug.ListDebugStarts().Succeeded && debug.ListDebugStarts().Message.Contains(StartupMenu.PortLeeObserverId, StringComparison.Ordinal),
+            "debug.start.list returns JSON catalog");
+
+        // Launch Port Lee Observer with heavy-rain + 30x + schematic override.
+        publishedOverlays.Clear();
+        DebugCommandResult launchObs = debug.LaunchDebugStart(StartupMenu.PortLeeObserverId, "", "heavy-rain", "30", "on", "");
+        Check.That(launchObs.Succeeded, $"debug.start.launch port-lee-observer succeeds ({launchObs.Message})");
+        Check.That(!menu.OnTitle, "launching a Debug Start exits Title into Playing");
+        Check.Equal("town:Port Lee", activeDestination, "destination resolves to Port Lee");
+        Check.Equal(6.0, activeHour, "preset default dawn hour applied");
+        Check.Equal(ObserverCameraMode.OverheadTown, observer.Mode, "OverheadTown camera activated");
+        Check.That(observer.Schematic, "schematic override applied");
+        Check.Equal(30d, time.Scale, "30x fast-forward scale applied");
+        Check.Equal(WeatherOverridePreset.HeavyRain, time.WeatherPreset, "heavy-rain override applied");
+        Check.That(time.ShouldSuppressSaves, "diagnostic save suppression latched on Debug Start launch");
+        Check.That(overlays.IsEnabled("people.actors") && overlays.IsEnabled("people.anchors"), "preset default overlays enabled");
+        Check.Equal(2, publishedOverlays.Count, "enabled overlays published immediately");
+
+        // Launch Landscape Study preset: restores first-person camera and clears overlays cleanly.
+        DebugCommandResult launchStudy = debug.LaunchDebugStart(StartupMenu.StudyCanyonId, "", "", "", "", "");
+        Check.That(launchStudy.Succeeded, "debug.start.launch study-canyon succeeds");
+        Check.Equal("study:canyon", activeDestination, "destination switches to canyon study");
+        Check.Equal(ObserverCameraMode.Off, observer.Mode, "first-person preset disables observer camera");
+        Check.Equal(1, playerCamRestores, "player camera restored on first-person preset");
+        Check.Equal(0, overlays.EnabledCount, "first-person study clears previous overlays");
+        Check.Equal(1d, time.Scale, "time scale restored to 1x preset default");
+
+        // Invalid preset returns InvalidArguments cleanly.
+        Check.Equal(DebugCommandStatus.InvalidArguments, debug.LaunchDebugStart("nonexistent", "", "", "", "", "").Status,
+            "debug.start.launch rejects unknown preset with InvalidArguments");
     });
 });
 

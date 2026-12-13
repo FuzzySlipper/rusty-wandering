@@ -28,7 +28,7 @@ export interface InteractionOptions {
 }
 
 /** Whether an open surface needs the cursor. */
-export const needsCursor = (): boolean => layers.screen || layers.ring || layers.menu || layers.developer;
+export const needsCursor = (): boolean => layers.screen || layers.ring || layers.menu || layers.title || layers.developer;
 
 export function mountInteraction(ui: RustyApplicationUiPort, options: InteractionOptions = {}): Interaction {
   let mode: 'interface' | 'gameplay' | null = null;

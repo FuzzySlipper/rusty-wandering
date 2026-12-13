@@ -373,6 +373,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         debugOverlays.Register(creatures.LabelsOverlay);
         foreach (IDebugOverlayLayer layer in CreatePeopleDebugOverlays())
             debugOverlays.Register(layer);
+        if (lifecycle == ProductLifecycleState.Running)
+            PublishMenu();
     }
 
     /// <summary>
@@ -421,6 +423,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             }
 
             PublishAppearanceSnapshot();
+            PublishMenu();
+            ApplyPendingDebugStart();
         }
         catch
         {
@@ -475,7 +479,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             view => worldBuilt ? MapViewReadout(view) : "no world")));
         RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, EveryTown,
             (site, service) => ResolveServiceKeeper(site, service)?.FullName ?? townContent.Services[service].Role)));
-        RequireRegistration(registrar.Register(new MenuDebugModule(PauseReadout)));
+        RequireRegistration(registrar.Register(new MenuDebugModule(
+            PauseReadout,
+            TitleReadout,
+            () => startupMenu.DescribePresetsJson(),
+            LaunchDebugStartCommand)));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
@@ -560,8 +568,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (worldBuilt) feedback.SceneGain(town.OutdoorGain);
         bool watching = engine.CameraView.ReadSurface().Watching;
         watched = watching;
-        // The clock runs while someone watches and the game is not held under the menu (#9916).
-        bool running = watching && !paused;
+        // The clock runs while someone watches and the game is not held under the pause menu or startup title screen (#9916, #11669).
+        // While the first world is still preparing (!worldBuilt), keep running so AdmitPreparedWorld() completes promptly.
+        bool heldByMenu = paused || (worldBuilt && OnTitle);
+        bool running = watching && !heldByMenu;
         if (!update.Facts.GameplayTimeSelected || (update.Facts.GameplayRate > 0) != running)
             engine.GameplayTime.SetRate(running ? 1 : 0);
         if (!watching)
@@ -574,12 +584,26 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             // then all product work, including streaming and saves, waits for a watcher.
             if (update.Facts.AdmittedStepCount == 0) return ProductUpdateResult.None;
         }
-        if (AdmitPreparedWorld() || !worldBuilt) return ProductUpdateResult.None;
-        if (MenuButtonPressed(update)) SetPaused(!paused);
-        // Options apply in every state, the pause menu and the map included; play's own actions wait below.
+        if (AdmitPreparedWorld() || !worldBuilt)
+        {
+            HandleWorldActions(update);
+            return ProductUpdateResult.None;
+        }
+        if (!OnTitle && MenuButtonPressed(update)) SetPaused(!paused);
+        // Options apply in every state, the title screen, pause menu and the map included; play's own actions wait below.
         actions.UpdateOptions(update);
         if (HandleTownActions(update)) return ProductUpdateResult.None;
         if (HandleWorldActions(update)) return ProductUpdateResult.None;
+        if (OnTitle)
+        {
+            player.ClearInput();
+            observerCamera.ClearInput();
+            if (update.Facts.AdmittedStepCount == 0) return ProductUpdateResult.None;
+            // While waiting on the startup title screen, keep the world frozen without draining survival or advancing time.
+            player.HoldResidency();
+            PublishAppearanceSnapshot();
+            return ProductUpdateResult.None;
+        }
         if (paused)
         {
             // As when nobody watches: the steps the Engine already admitted finish, then everything waits.
@@ -713,6 +737,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private string? WalkingRests() =>
         mapOpen ? "the map is open (craft.world.view close)"
         : town.Open ? "a keeper is talking (craft.town.select back)"
+        : OnTitle ? "the title screen is open (craft.menu.title off)"
         : paused ? "the game is paused (craft.menu.pause off)"
         : !watched ? "nobody is watching"
         : null;
