@@ -11,5 +11,7 @@
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <Compile Include="$(ProductModules)Debugging/DebugOverlayHost.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/DebugOverlayDebugModule.cs" LinkBase="Product/Debugging" />
+    <Compile Include="$(ProductModules)Debugging/ObserverCamera.cs" LinkBase="Product/Debugging" />
+    <Compile Include="$(ProductModules)Debugging/ObserverDebugModule.cs" LinkBase="Product/Debugging" />
   </ItemGroup>
 </Project>

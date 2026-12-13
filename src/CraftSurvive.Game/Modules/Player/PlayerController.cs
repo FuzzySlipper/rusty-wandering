@@ -710,6 +710,7 @@ internal sealed class PlayerController : IDisposable
     }
 
     internal void ActivateCamera() => camera.Activate();
+    internal float YawRadians => look.YawRadians;
 
     /// <summary>
     /// Keeps the ground streaming in around where the player stands while another view owns the camera

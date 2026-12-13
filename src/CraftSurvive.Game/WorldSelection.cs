@@ -154,6 +154,7 @@ public sealed partial class CraftSurviveProduct
     private void OpenMap()
     {
         player.ClearInput();
+        observerCamera.ClearInput();
         sky.Submerged(false);
         sky.Underground(false, WorldConditionsState.Fresh.Time);
         sky.Map(true);
@@ -170,7 +171,8 @@ public sealed partial class CraftSurviveProduct
         sky.Map(false);
         sky.Underground(dungeons.State == DungeonState.Inside, conditions.Time);
         sky.Submerged(player.HeadSubmerged);
-        player.ActivateCamera();
+        if (observerCamera.Active) observerCamera.ActivateIfRunning();
+        else player.ActivateCamera();
         PublishAppearanceSnapshot();
     }
 

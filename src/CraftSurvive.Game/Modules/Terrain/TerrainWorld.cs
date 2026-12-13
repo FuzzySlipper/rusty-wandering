@@ -326,6 +326,16 @@ internal sealed class TerrainWorld : IDisposable
         ShowFarReaches();
     }
 
+    private bool schematicClutterHidden;
+
+    /// <summary>Hides or restores flora/vegetation fields for schematic observation mode without altering user options or saves (#11667).</summary>
+    internal void SetSchematicClutterHidden(bool hidden)
+    {
+        if (schematicClutterHidden == hidden) return;
+        schematicClutterHidden = hidden;
+        ShowFarReaches();
+    }
+
     /// <summary>
     /// The far ground and the vegetation fields are drawn unless the player is away in a separate space or deep in a cave
     /// (#10889: going down, the overworld's far field, trees and ground cover go; coming up they return).
@@ -333,11 +343,12 @@ internal sealed class TerrainWorld : IDisposable
     private void ShowFarReaches()
     {
         bool drawn = !awayHidden && !deepHidden;
+        bool floraDrawn = drawn && !schematicClutterHidden;
         farField?.Show(drawn);
-        vegetationTiles?.Show(drawn);
-        treeTiles?.Show(drawn);
-        plantTiles?.Show(drawn);
-        cropTiles?.Show(drawn);
+        vegetationTiles?.Show(floraDrawn);
+        treeTiles?.Show(floraDrawn);
+        plantTiles?.Show(floraDrawn);
+        cropTiles?.Show(floraDrawn);
     }
 
     /// <summary>How far down a cave the far reaches (and the horizon, and the surface's static pieces) go: half way to deep.</summary>

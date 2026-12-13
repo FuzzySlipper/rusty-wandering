@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
+using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
@@ -220,6 +222,55 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Live readout for <c>craft.people.live</c> (#11640): active-town walkers, anchored/indoors counts, and nav stats.</summary>
     private string PeopleLiveReadout(string filter) =>
         !worldBuilt || townPeople is null ? "no world" : townPeople.LiveReadout(filter);
+
+    /// <summary>Resolves a resident or nearby overland traveller for <see cref="ObserverCamera"/> follow mode (#11667).</summary>
+    private ObserverFollowTarget? ResolveObserverFollowTarget(string idOrName)
+    {
+        if (!worldBuilt || string.IsNullOrWhiteSpace(idOrName)) return null;
+        string needle = idOrName.Trim();
+
+        if (townPeople is not null)
+        {
+            IReadOnlyList<ActiveTownPersonSnapshot> all = townPeople.AllPeople();
+            ActiveTownPersonSnapshot? match = all
+                .Where(p => p.Person.Id.ShortHex.Equals(needle, StringComparison.OrdinalIgnoreCase))
+                .Cast<ActiveTownPersonSnapshot?>()
+                .FirstOrDefault()
+                ?? all.Where(p => p.Person.Id.ShortHex.StartsWith(needle, StringComparison.OrdinalIgnoreCase))
+                    .Cast<ActiveTownPersonSnapshot?>()
+                    .FirstOrDefault()
+                ?? all.Where(p => p.Person.FullName.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                    .Cast<ActiveTownPersonSnapshot?>()
+                    .FirstOrDefault();
+
+            if (match is ActiveTownPersonSnapshot snap)
+            {
+                Vector3 pos = snap.State == TownPersonState.IndoorsOffStage
+                    ? new Vector3((float)snap.DoorAnchor.WorldPos.X, (float)snap.DoorAnchor.WorldPos.Y + 1.1f, (float)snap.DoorAnchor.WorldPos.Z)
+                    : snap.WorldPos + new Vector3(0f, 1.1f, 0f);
+                return new ObserverFollowTarget(snap.Person.Id.ShortHex, $"{snap.Person.FullName} ({snap.Person.Id.ShortHex[..8]})", pos);
+            }
+        }
+
+        ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
+        IReadOnlyList<ActiveTownPersonSnapshot> trails = WorldNotables.TrailTravellersNear(
+            ResolveWorldNotables(), worldSeed, conditions.Time, peopleLedger.Ledger,
+            player.WorldFeetPosition, TrailTravellerReachMetres, TownGroundAt, peopleCatalog);
+        ActiveTownPersonSnapshot? traveller = trails
+            .Where(t => t.Person.Id.ShortHex.StartsWith(needle, StringComparison.OrdinalIgnoreCase)
+                || t.Person.FullName.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            .Cast<ActiveTownPersonSnapshot?>()
+            .FirstOrDefault();
+        if (traveller is ActiveTownPersonSnapshot onTrail)
+        {
+            return new ObserverFollowTarget(
+                onTrail.Person.Id.ShortHex,
+                $"{onTrail.Person.FullName} ({onTrail.Person.Id.ShortHex[..8]})",
+                onTrail.WorldPos + new Vector3(0f, 1.1f, 0f));
+        }
+
+        return null;
+    }
 
     /// <summary>Live readout for <c>craft.people.presence</c> (#11641): runtime parahuman bundle, overlay, and animating crowd counts.</summary>
     private string PeoplePresenceReadout() =>

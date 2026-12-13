@@ -163,4 +163,132 @@ Check.Section("DebugOverlayHost publishes real OverlayItems through EngineTestHo
     });
 });
 
+Check.Section("ObserverCamera frames towns overhead, clamps pan/orbit/zoom, follows moving targets, and restores player camera cleanly (#11667)", () =>
+{
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        Vector3 frameOrigin = new(-183_800f, 0f, 133_400f);
+        using ObserverCamera observer = new(engine, world => world - frameOrigin);
+
+        Check.Equal(ObserverCameraMode.Off, observer.Mode, "observer starts Off");
+        Check.That(!observer.Active && !observer.Schematic && observer.Handle is null, "inactive observer allocates no Engine camera and keeps schematic off");
+
+        // 1. Overhead town framing: snaps high above town centre at -78 deg pitch, clamped to 55..115 m.
+        Vector3 portCentre = new(-183_800f, 10f, 133_400f);
+        observer.EnterOverheadTown(portCentre, reachMetres: 72f);
+        Check.Equal(ObserverCameraMode.OverheadTown, observer.Mode, "EnterOverheadTown sets OverheadTown mode");
+        Check.That(observer.Active && observer.Handle is not null, "entering overhead allocates and activates Engine camera");
+        Check.Equal(portCentre, observer.FocusWorldPos, "overhead focus centres on town pad");
+        Check.That(observer.DistanceMetres is >= ObserverCamera.MinOverheadDistanceMetres and <= ObserverCamera.MaxOverheadDistanceMetres,
+            $"overhead distance ({observer.DistanceMetres:F1}m) stays within 55..115 m framing band");
+        Check.That(observer.EyeWorldPos.Y > portCentre.Y + 50f, $"overhead eye ({observer.EyeWorldPos.Y:F1}m) sits high above town floor ({portCentre.Y:F1}m)");
+
+        // 2. WASD pan and wheel/key zoom + pitch clamping in OverheadTown.
+        ProductInputEvent Key(KeyboardControl key, InputEdge edge) =>
+            default(ProductInputEvent) with { Kind = InputEventKind.Key, Keyboard = key, Edge = edge };
+        ProductInputEvent Wheel(float dy) =>
+            default(ProductInputEvent) with { Kind = InputEventKind.Wheel, Y = dy };
+
+        Vector3 focusBeforePan = observer.FocusWorldPos;
+        observer.Update([Key(KeyboardControl.KeyW, InputEdge.Pressed)], hostDeltaSeconds: 0.1);
+        Check.That(observer.FocusWorldPos.Z < focusBeforePan.Z - 1f, "pressing W at yaw=0 pans north (-Z)");
+        observer.Update([Key(KeyboardControl.KeyW, InputEdge.Released), Key(KeyboardControl.KeyD, InputEdge.Pressed)], hostDeltaSeconds: 0.1);
+        Check.That(observer.FocusWorldPos.X > focusBeforePan.X + 1f, "pressing D at yaw=0 pans east (+X)");
+        observer.Update([default(ProductInputEvent) with { Kind = InputEventKind.Clear }], hostDeltaSeconds: 0.1);
+
+        // Extreme wheel zoom clamps safely to [MinDistanceMetres, MaxDistanceMetres].
+        observer.Update([Wheel(-10_000f)], hostDeltaSeconds: 0.05);
+        Check.That(MathF.Abs(observer.DistanceMetres - ObserverCamera.MinDistanceMetres) < 0.01f, "zoom-in clamps at MinDistanceMetres");
+        observer.Update([Wheel(10_000f)], hostDeltaSeconds: 0.05);
+        Check.That(MathF.Abs(observer.DistanceMetres - ObserverCamera.MaxDistanceMetres) < 0.01f, "zoom-out clamps at MaxDistanceMetres");
+
+        // Pose pitch clamping keeps overhead pitch in [-89, -10].
+        observer.SetPose(portCentre, 80f, 45f, 30f);
+        Check.That(observer.PitchRadians <= -9.9f * MathF.PI / 180f, "overhead pitch clamps below MaxOverheadPitchDegrees (-10)");
+
+        // 3. FreeFly allows vertical Space/Shift elevation and shallower pitch up to +45 deg.
+        observer.EnterFreeFly(portCentre + new Vector3(0f, 5f, 0f));
+        Check.Equal(ObserverCameraMode.FreeFly, observer.Mode, "EnterFreeFly switches mode cleanly");
+        float yBefore = observer.FocusWorldPos.Y;
+        observer.Update([Key(KeyboardControl.Space, InputEdge.Pressed)], hostDeltaSeconds: 0.1);
+        Check.That(observer.FocusWorldPos.Y > yBefore + 1f, "Space lifts focus in FreeFly mode");
+        observer.SetPose(portCentre, 20f, 0f, 80f);
+        Check.That(observer.PitchRadians <= (ObserverCamera.MaxFreeFlyPitchDegrees + 0.1f) * MathF.PI / 180f, "FreeFly pitch clamps at MaxFreeFlyPitchDegrees");
+
+        // 4. Follow mode tracks moving target and holds last known position cleanly when target goes indoors/missing.
+        Vector3 residentPos = portCentre + new Vector3(12f, 1.1f, -8f);
+        observer.EnterFollow(new ObserverFollowTarget("abcd1234", "Margot Thibodeau", residentPos));
+        Check.Equal(ObserverCameraMode.Follow, observer.Mode, "EnterFollow sets Follow mode");
+        Check.Equal("abcd1234", observer.FollowTargetId, "Follow records target id");
+
+        Vector3 movedPos = residentPos + new Vector3(5f, 0f, 3f);
+        observer.Update([], hostDeltaSeconds: 0.05, id => id == "abcd1234" ? new ObserverFollowTarget(id, "Margot Thibodeau", movedPos) : null);
+        Check.Equal(movedPos, observer.FocusWorldPos, "Follow mode tracks updated resident position");
+
+        observer.Update([], hostDeltaSeconds: 0.05, _ => null);
+        Check.Equal(movedPos, observer.FocusWorldPos, "Follow mode holds last known position when target temporarily disappears");
+
+        // 5. Deactivate restores player camera exactly once; Reset clears schematic flag too.
+        int restores = 0;
+        observer.Schematic = true;
+        observer.Deactivate(() => restores++);
+        Check.Equal(ObserverCameraMode.Off, observer.Mode, "Deactivate returns to Off");
+        Check.Equal(1, restores, "Deactivate invokes restorePlayerCamera once");
+        Check.That(observer.Schematic, "Deactivate preserves explicit Schematic setting until toggled or reset");
+        observer.Deactivate(() => restores++);
+        Check.Equal(1, restores, "redundant Deactivate does not re-invoke restorePlayerCamera");
+
+        observer.EnterOverheadTown(portCentre, 60f);
+        observer.Reset(() => restores++);
+        Check.That(!observer.Active && !observer.Schematic && restores == 2, "Reset clears Schematic and restores player camera");
+    });
+});
+
+Check.Section("ObserverDebugModule commands switch modes, follow targets, and toggle schematic cleanly (#11667)", () =>
+{
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        using ObserverCamera observer = new(engine, w => w);
+        bool worldExists = true;
+        (Vector3, float)? townBounds = (new Vector3(100f, 10f, 200f), 64f);
+        int restores = 0;
+        bool schematicCallbackState = false;
+        int schematicCallbackCalls = 0;
+
+        ObserverDebugModule module = new(
+            observer,
+            () => worldExists,
+            () => townBounds,
+            () => (new Vector3(95f, 10f, 205f), 0.5f),
+            q => q.Contains("margot", StringComparison.OrdinalIgnoreCase)
+                ? new ObserverFollowTarget("abcd1234", "Margot Thibodeau", new Vector3(104f, 11.1f, 198f))
+                : null,
+            () => restores++,
+            on => { schematicCallbackState = on; schematicCallbackCalls++; });
+
+        Check.That(module.Town().Succeeded && observer.Mode == ObserverCameraMode.OverheadTown, "debug.observe.town enters OverheadTown");
+        Check.That(module.Follow("margot").Succeeded && observer.Mode == ObserverCameraMode.Follow && observer.FollowTargetLabel == "Margot Thibodeau",
+            "debug.observe.follow resolves resident by name and enters Follow mode");
+        Check.Equal(DebugCommandStatus.Failed, module.Follow("nobody").Status, "unmatched follow query fails cleanly");
+        Check.That(module.Schematic("on").Succeeded && observer.Schematic && schematicCallbackState && schematicCallbackCalls == 1,
+            "debug.observe.schematic on toggles Schematic and notifies host");
+        Check.That(module.Schematic("read").Succeeded && module.Readout().Message.Contains("schematic=on", StringComparison.Ordinal),
+            "debug.observe.schematic read and readout report schematic=on");
+        Check.That(module.Schematic("off").Succeeded && !observer.Schematic && !schematicCallbackState,
+            "debug.observe.schematic off clears Schematic cleanly");
+        Check.Equal(DebugCommandStatus.InvalidArguments, module.Schematic("bogus").Status, "invalid schematic state returns InvalidArguments");
+        Check.Equal(DebugCommandStatus.InvalidArguments, module.Mode("bogus").Status, "invalid mode returns InvalidArguments");
+        Check.That(module.Mode("off").Succeeded && !observer.Active && restores == 1, "debug.observe.mode off restores player camera");
+
+        townBounds = null;
+        Check.Equal(DebugCommandStatus.Failed, module.Town().Status, "debug.observe.town refuses cleanly when no stood town is active");
+        Check.That(module.Mode("overhead").Succeeded && observer.Mode == ObserverCameraMode.OverheadTown,
+            "debug.observe.mode overhead falls back to player position when no town stands");
+        worldExists = false;
+        Check.Equal(DebugCommandStatus.Failed, module.Mode("free").Status, "commands refuse cleanly when no world exists");
+    });
+});
+
 return Check.Finish("Observation");

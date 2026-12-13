@@ -90,6 +90,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private DungeonModule dungeons = null!;
     private readonly EntityStoreDebugModule entityDebug = new();
     private readonly DebugOverlayHost debugOverlays;
+    private readonly ObserverCamera observerCamera;
     private readonly CraftDebugModule productDebug;
     private CreatureModule creatures = null!;
     private Modules.Wildlife.WildlifeModule wildlife = null!;
@@ -136,6 +137,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         this.context = context;
         engine = context.Engine;
         debugOverlays = new DebugOverlayHost(engine);
+        observerCamera = new ObserverCamera(engine, world => frame.ToLocal(world));
         store = new ProductStore(context.Engine);
         ui = new ProductUiPublisher(context.Engine);
         townContent = TownContent.Read(context.Content);
@@ -304,11 +306,19 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // Registering again replaces the earlier store (rusty-engine #9868): last write wins.
         entityDebug.RegisterStore("craft", player.EntityStore);
         entityDebug.RegisterStore("creatures", creatures.EntityStore);
+        terrain.SetSchematicClutterHidden(observerCamera.Schematic);
         RegisterWorldDebugOverlays();
     }
 
     private DebugOverlayContext CurrentOverlayContext() =>
-        new(player.WorldFeetPosition, world => frame.ToLocal(world));
+        new(observerCamera.Active ? observerCamera.FocusWorldPos : player.WorldFeetPosition, world => frame.ToLocal(world));
+
+    private (System.Numerics.Vector3 CentreWorld, float ReachMetres)? ActiveTownBounds()
+    {
+        if (!worldBuilt || townPresence?.Site is not TownSite site) return null;
+        double groundY = TownGroundAt(site.Frame.X, site.Frame.Z);
+        return (new System.Numerics.Vector3((float)site.Frame.X, (float)groundY, (float)site.Frame.Z), (float)site.Settlement.Ground.ReachMetres);
+    }
 
     private void RegisterWorldDebugOverlays()
     {
@@ -379,6 +389,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         if (!worldBuilt) return;
         worldBuilt = false;
+        observerCamera.Reset(() => player.ActivateCamera());
+        terrain.SetSchematicClutterHidden(false);
         debugOverlays.UnregisterAll();
         ReleaseTowns();
         creatureStyle.Clear();
@@ -420,6 +432,14 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(new DebugOverlayDebugModule(debugOverlays, () => worldBuilt ? CurrentOverlayContext() : null)));
+        RequireRegistration(registrar.Register(new ObserverDebugModule(
+            observerCamera,
+            () => worldBuilt,
+            ActiveTownBounds,
+            () => (player.WorldPosition, player.YawRadians),
+            ResolveObserverFollowTarget,
+            () => { if (worldBuilt) player.ActivateCamera(); },
+            hidden => { if (worldBuilt) { terrain.SetSchematicClutterHidden(hidden); PublishAppearanceSnapshot(); } })));
         RequireRegistration(registrar.Register(productDebug));
         RequireRegistration(registrar.Register(creatureDebug));
         RequireRegistration(registrar.Register(new Modules.Birds.BirdDebugModule(() => Owner(birds), () => Owner(parties))));
@@ -489,6 +509,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (!watching)
         {
             if (worldBuilt) player.ClearInput();
+            observerCamera.ClearInput();
             town.ClearInput();
             // The hold takes effect on the next observation. Finish any steps the Engine
             // already admitted so product rules and Engine presentation share that time;
@@ -504,7 +525,14 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (paused)
         {
             // As when nobody watches: the steps the Engine already admitted finish, then everything waits.
+            // Keep the observer camera responsive while paused so developers can inspect a frozen town from overhead (#11667).
             player.ClearInput();
+            if (observerCamera.Active)
+            {
+                observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
+                debugOverlays.Publish(CurrentOverlayContext());
+            }
+
             if (update.Facts.AdmittedStepCount == 0) return ProductUpdateResult.None;
         }
         if (town.Open)
@@ -559,8 +587,18 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         // The player moves first on this update's input, then the UI's requests are aimed from
         // where they now look; creatures, discovery and charges then read where the player is and
-        // what they asked for this update.
-        player.Update(update);
+        // what they asked for this update. While the observer camera is active, the player stays
+        // anchored so active-town streaming and simulation continue uninterrupted (#11667).
+        if (observerCamera.Active)
+        {
+            player.ClearInput();
+            player.HoldResidency();
+            observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
+        }
+        else
+        {
+            player.Update(update);
+        }
         walkingUpdates.Mark("player");
         NoteTurnBacks(step.ElapsedSeconds);
         FollowTowns(update.Facts.HostElapsedSeconds);
@@ -679,6 +717,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         // The snapshot lets go of the map's appearances before they are disposed.
         town.Back();
+        observerCamera.Dispose();
         debugOverlays.UnregisterAll();
         townPresence?.Release();
         if (worldBuilt)
@@ -738,11 +777,14 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (player.InSeparateSpace) return;
         Gather("water", () => terrain.WaterFacts);
         Gather("study", () => terrain.StudyFacts);
-        Gather("places", () => terrain.PlaceFacts);
+        if (!observerCamera.Schematic) Gather("places", () => terrain.PlaceFacts);
         Gather("pieces", pieces.Facts);
         Gather("chemistry", () => chemistry.OverlayFacts);
-        Gather("birds", () => birds.AppearanceFacts);
-        Gather("parties", () => parties.AppearanceFacts);
+        if (!observerCamera.Schematic)
+        {
+            Gather("birds", () => birds.AppearanceFacts);
+            Gather("parties", () => parties.AppearanceFacts);
+        }
     }
 
     /// <summary>Adds an owner's facts to the snapshot's list, noting a slow one's time and count (#10907).</summary>
@@ -832,10 +874,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             Gather("sled", SledFacts);
             Gather("boat", BoatFacts);
             AddOverworldFacts(snapshotFacts);
-            Gather("horizon", () => horizon.Facts);
+            if (!observerCamera.Schematic) Gather("horizon", () => horizon.Facts);
             Gather("town", TownFacts);
             Gather("people", PeopleFacts);
-            Gather("style", StyleFacts);
+            if (!observerCamera.Schematic) Gather("style", StyleFacts);
             facts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(snapshotFacts);
         }
         else
