@@ -5,6 +5,7 @@ import { mountCasting } from './casting.js';
 import { button, element, isolateEvents } from './dom.js';
 import { mountHud } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
+import { mountObservePanel } from './observe.js';
 
 /** The key that opens and closes the developer tools; Escape closes them too. */
 export const DEVELOPER_KEY = 'Backquote';
@@ -75,6 +76,7 @@ export function mountDeveloperTools(root: Element, context: RustyApplicationUiCo
       productPanel('Casting', (target) => mountCasting(target, context.intents, context.projection)),
     ];
     if (liveDebug === null) {
+      panels.unshift(productPanel('Observe', (target) => mountObservePanel(target, transport)));
       panels.push({ kind: 'console' }, { kind: 'scene' },
         { kind: 'view', title: 'View', options: { viewport: context.viewport, transport } }, { kind: 'metrics' });
     }

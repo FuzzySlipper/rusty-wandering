@@ -236,6 +236,18 @@ public sealed partial class CraftSurviveProduct
     private string PeopleLiveReadout(string filter) =>
         !worldBuilt || townPeople is null ? "no world" : townPeople.LiveReadout(filter);
 
+    /// <summary>Creates the People domain debug overlay layers to register with <see cref="DebugOverlayHost"/> (#11668).</summary>
+    private IReadOnlyList<IDebugOverlayLayer> CreatePeopleDebugOverlays() =>
+        PeopleDebugOverlays.CreateLayers(
+            () => townPeople,
+            () => worldBuilt && worlds.Current.Map.Scale.Continental ? TrailNetwork.For(worlds.Current.Map) : null,
+            () => worldBuilt ? ResolveWorldNotables() : [],
+            () => worldBuilt ? unchecked((ulong)worlds.Current.Map.Configuration.Seed) : 0UL,
+            () => worldBuilt ? conditions.Time : WorldClock.Start,
+            () => worldBuilt ? peopleLedger.Ledger : null,
+            TownGroundAt,
+            peopleCatalog);
+
     /// <summary>Resolves a resident or nearby overland traveller for <see cref="ObserverCamera"/> follow mode (#11667).</summary>
     private ObserverFollowTarget? ResolveObserverFollowTarget(string idOrName)
     {

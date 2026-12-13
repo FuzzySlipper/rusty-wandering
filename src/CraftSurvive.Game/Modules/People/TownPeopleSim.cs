@@ -29,6 +29,15 @@ internal readonly record struct ActiveTownPersonSnapshot(
     TownAnchor TargetAnchor,
     TownAnchor DoorAnchor);
 
+/// <summary>Read-only live walking route snapshot for one resident in transit (#11668).</summary>
+internal readonly record struct ActiveWalkRouteSnapshot(
+    PersonRecord Person,
+    Vector3 WorldPos,
+    Vector3[] RemainingWaypoints,
+    TownAnchor TargetAnchor,
+    string Activity,
+    bool EnteringIndoors);
+
 /// <summary>
 /// Live active-town human simulation for the single stood town (#11640).
 /// Evaluates <see cref="PeopleSchedulePolicy"/> over <see cref="WorldTime"/> and continuous <see cref="EnvironmentChannels"/>,
@@ -145,6 +154,22 @@ internal sealed class TownPeopleSim
     /// <summary>Snapshot of every resident in the active town (including indoors off-stage and suppressed).</summary>
     internal IReadOnlyList<ActiveTownPersonSnapshot> AllPeople() =>
         people.Count == 0 ? [] : [.. people.Select(ToSnapshot)];
+
+    /// <summary>Active walking routes with remaining Engine nav waypoints for debug observation (#11668).</summary>
+    internal IReadOnlyList<ActiveWalkRouteSnapshot> ActiveWalkRoutes()
+    {
+        if (people.Count == 0) return [];
+        List<ActiveWalkRouteSnapshot> routes = [];
+        foreach (LivePerson p in people)
+        {
+            if (p.State != TownPersonState.Walking) continue;
+            int start = Math.Clamp(p.WaypointIndex, 0, p.Waypoints.Length);
+            Vector3[] remaining = start < p.Waypoints.Length ? p.Waypoints[start..] : [p.GoalWorldPos];
+            routes.Add(new ActiveWalkRouteSnapshot(p.Person, p.WorldPos, remaining, p.TargetAnchor, p.Activity, p.EnteringIndoors));
+        }
+
+        return routes;
+    }
 
     /// <summary>Determines whether the player is close enough to a stood town for live Engine-backed people simulation.</summary>
     internal static bool IsWithinActiveRange(TownSite site, Vector3 playerWorldPos)

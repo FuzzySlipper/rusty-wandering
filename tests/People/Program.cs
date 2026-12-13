@@ -2099,4 +2099,133 @@ Check.Section("SimulationTimeControl sub-steps 30x fast-forward without analytic
     });
 });
 
+Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, anchors, nav, and trails across live states (#11668)", () =>
+{
+    Settlement[] settlements =
+    [
+        Seated("Port Lee", SettlementKind.Port, -1000, -1000, capital: true, farmed: false),
+        Seated("Stonebridge", SettlementKind.Town, 0, 0, farmed: true),
+        Seated("Cedar Run", SettlementKind.Village, 1000, 1000, farmed: true),
+    ];
+    MapGrid trailGrid = new(Segments: 20, Spacing: 250.0, Radius: 2500.0);
+    TrailNetwork trails = new(trailGrid, TestWorldSeed);
+    int nPort = (6 * 21) + 6;
+    int nElbow = (6 * 21) + 10;
+    int nStone = (10 * 21) + 10;
+    int nMid = (12 * 21) + 12;
+    int nCedar = (14 * 21) + 14;
+    trails.Anchor(settlements[0].Key, nPort);
+    trails.Anchor(settlements[1].Key, nStone);
+    trails.Anchor(settlements[2].Key, nCedar);
+    trails.Add(new TrailRoute(settlements[0].Key, settlements[1].Key, [nPort, nElbow, nStone], 2000.0, 0, 0, 0, 0, 0));
+    trails.Add(new TrailRoute(settlements[1].Key, settlements[2].Key, [nStone, nMid, nCedar], 1414.2, 0, 0, 0, 0, 0));
+
+    IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, settlements, people, trails);
+    ResolvedNotable explorer = notables.First(n => n.Spec.Itinerant);
+    WorldTime? trailTime = null;
+    TrailPosition? trailPos = null;
+    for (long day = 0; day < 20; day++)
+    {
+        WorldTime candidate = new(day, 0.45);
+        NotableWhereabouts where = WorldNotables.Locate(explorer, TestWorldSeed, candidate, null);
+        if (where.Kind == NotableLocationKind.OnTrail && where.TrailAt is TrailPosition tp)
+        {
+            trailTime = candidate;
+            trailPos = tp;
+            break;
+        }
+    }
+
+    Check.That(trailTime is not null && trailPos is not null, "expected an OnTrail day for explorer overlay check");
+
+    TownSite site = TownSite.For(settlements[0], towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Port Lee", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    static bool IsFiniteOverlay(OverlayItem item) =>
+        float.IsFinite(item.A.X) && float.IsFinite(item.A.Y) && float.IsFinite(item.A.Z)
+        && float.IsFinite(item.B.X) && float.IsFinite(item.B.Y) && float.IsFinite(item.B.Z)
+        && float.IsFinite(item.Size);
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat);
+
+        // Start at 06:30 clear so we have a mix of IndoorsOffStage, Anchored, and live Walking residents (via dawn steps).
+        WorldTime clock = new(Day: 2, DayFraction: 6.0 / 24.0);
+        sim.Update(site, _ => roster, null, clock, EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        for (int step = 0; step < 90; step++)
+        {
+            clock = WorldClock.Advance(clock, 0.25);
+            sim.Update(site, _ => roster, null, clock, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+            if (sim.WalkingCount > 0 && sim.AnchoredCount > 0 && sim.IndoorsCount > 0) break;
+        }
+
+        // If dawn hasn't hit all 3 states simultaneously yet, step a rain transition so walkers and indoors coexist.
+        if (sim.WalkingCount == 0 || sim.IndoorsCount == 0)
+        {
+            EnvironmentChannels rain = SimulationTimeControl.HeavyRainChannels;
+            for (int step = 0; step < 80 && (sim.WalkingCount == 0 || sim.IndoorsCount == 0); step++)
+            {
+                clock = WorldClock.Advance(clock, 0.25);
+                sim.Update(site, _ => roster, null, clock, rain, arrival, 1, 0.25, enforceRange: false);
+            }
+        }
+
+        List<OverlaySetRequest> captured = [];
+        DebugOverlayHost overlayHost = new(captured.Add);
+        WorldTime overlayTime = trailTime!.Value;
+        foreach (IDebugOverlayLayer layer in PeopleDebugOverlays.CreateLayers(
+            () => sim, () => trails, () => notables, () => TestWorldSeed, () => overlayTime, () => null, Flat, people))
+        {
+            overlayHost.Register(layer);
+        }
+
+        Check.Equal(4, overlayHost.RegisteredCount, "PeopleDebugOverlays registers 4 domain layers");
+        Check.That(overlayHost.Describe().All(d => d.Group == PeopleDebugOverlays.GroupName), "all 4 layers share group 'People'");
+
+        // Enable actors, anchors, and nav centred on town arrival.
+        Check.That(overlayHost.TrySetEnabled(PeopleDebugOverlays.ActorsLayerName, true)
+            && overlayHost.TrySetEnabled(PeopleDebugOverlays.AnchorsLayerName, true)
+            && overlayHost.TrySetEnabled(PeopleDebugOverlays.NavLayerName, true),
+            "actors, anchors, and nav layers enable cleanly");
+        overlayHost.Publish(new DebugOverlayContext(arrival, w => w - origin));
+
+        Check.Equal(3, captured.Count, "3 enabled layers publish 3 OverlaySetRequests");
+        OverlaySetRequest actorsReq = captured.Single(r => r.Name == PeopleDebugOverlays.ActorsLayerName);
+        OverlaySetRequest anchorsReq = captured.Single(r => r.Name == PeopleDebugOverlays.AnchorsLayerName);
+        OverlaySetRequest navReq = captured.Single(r => r.Name == PeopleDebugOverlays.NavLayerName);
+
+        Check.That(actorsReq.Items.Length > 0 && actorsReq.Items.ToArray().All(IsFiniteOverlay),
+            $"people.actors emits finite beacons/routes/door badges (count={actorsReq.Items.Length})");
+        Check.That(actorsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.Segment) && actorsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.Label),
+            "people.actors emits segments (beacons/routes) and labels");
+        Check.That(anchorsReq.Items.Length >= sim.ActiveAnchors!.All.Count && anchorsReq.Items.ToArray().All(IsFiniteOverlay),
+            $"people.anchors emits finite geometry for all town anchors (items={anchorsReq.Items.Length})");
+        Check.That(anchorsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.WireBox),
+            "people.anchors distinguishes covered anchors with WireBox primitives");
+        Check.That(navReq.Items.Length > 10 && navReq.Items.ToArray().All(IsFiniteOverlay),
+            $"people.nav emits finite walkable/blocked cells from GridId 2000 (items={navReq.Items.Length})");
+
+        // Enable trails centred on the OnTrail explorer's interpolated world position.
+        captured.Clear();
+        overlayHost.ClearEnabled();
+        captured.Clear();
+        Check.That(overlayHost.TrySetEnabled(PeopleDebugOverlays.TrailsLayerName, true), "people.trails enables cleanly");
+        Vector3 trailFocus = new((float)trailPos!.Value.X, (float)PadHeight, (float)trailPos.Value.Z);
+        overlayHost.Publish(new DebugOverlayContext(trailFocus, w => w - trailFocus));
+        OverlaySetRequest trailsReq = captured.Single(r => r.Name == PeopleDebugOverlays.TrailsLayerName);
+        Check.That(trailsReq.Items.Length > 5 && trailsReq.Items.ToArray().All(IsFiniteOverlay),
+            $"people.trails emits finite WalkedTrails segments and traveller beacon (items={trailsReq.Items.Length})");
+        Check.That(trailsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.Label && i.Text.Contains("on trail", StringComparison.Ordinal)),
+            "people.trails labels active OnTrail traveller near focus");
+    });
+});
+
 return Check.Finish("People");

@@ -449,6 +449,62 @@ internal sealed class TownPeopleNavigation
         $"grid={gridId} published={published} rev={PublishRevision} walkable={LastWalkableCells} " +
         $"publishMs={LastPublishMilliseconds:F1} queries={Queries} failed={FailedQueries} waterClosed={ClosedWaterCells}");
 
+    /// <summary>
+    /// Samples walkable support cells and blocked columns on this town's dedicated <see cref="TownPeopleGridId"/>
+    /// around <paramref name="focusWorld"/> for the <c>people.nav</c> debug overlay (#11668).
+    /// </summary>
+    internal IReadOnlyList<(Vector3 WorldPos, bool Walkable)> SampleNavCells(Vector3 focusWorld, int radiusCells)
+    {
+        if (!published || radiusCells < 0) return [];
+
+        Vector3 focusLocal = toLocal(focusWorld);
+        long centerX = (long)MathF.Floor(focusLocal.X / (float)CellSizeMetres);
+        long centerZ = (long)MathF.Floor(focusLocal.Z / (float)CellSizeMetres);
+        int side = (radiusCells * 2) + 1;
+        List<(Vector3 WorldPos, bool Walkable)> cells = new(side * side);
+
+        for (long dz = -radiusCells; dz <= radiusCells; dz++)
+        for (long dx = -radiusCells; dx <= radiusCells; dx++)
+        {
+            long cx = centerX + dx;
+            long cz = centerZ + dz;
+            Vector3 worldMid = toWorld(new Vector3((float)((cx + 0.5) * CellSizeMetres), focusLocal.Y, (float)((cz + 0.5) * CellSizeMetres)));
+            if (!CoversWorld(worldMid)) continue;
+
+            CollisionNavigationColumnResult column = engine.Spatial
+                .ExplainCollisionNavigationColumn(new CollisionNavigationColumnRequest(Session, cx, cz, gridId));
+
+            bool foundSupport = false;
+            float bestY = float.NaN;
+            float bestDist = float.PositiveInfinity;
+            foreach (CollisionNavigationSample s in column.Samples.Span)
+            {
+                if (s.Outcome != CollisionNavigationSampleOutcome.Support) continue;
+                float standingY = (float)s.StandingY;
+                float dist = MathF.Abs(standingY - focusLocal.Y);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestY = standingY;
+                    foundSupport = true;
+                }
+            }
+
+            if (foundSupport)
+            {
+                Vector3 supportWorld = toWorld(new Vector3((float)((cx + 0.5) * CellSizeMetres), bestY, (float)((cz + 0.5) * CellSizeMetres)));
+                cells.Add((supportWorld, true));
+            }
+            else
+            {
+                double gy = groundAt(worldMid.X, worldMid.Z);
+                cells.Add((new Vector3(worldMid.X, (float)gy, worldMid.Z), false));
+            }
+        }
+
+        return cells;
+    }
+
     private NavigationStepResult QueryStep(Vector3 startWorld, Vector3 goalWorld)
     {
         Queries++;

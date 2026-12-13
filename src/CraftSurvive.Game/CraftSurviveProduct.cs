@@ -347,6 +347,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (on && worldBuilt) debugOverlays.PublishLayer(name, CurrentOverlayContext());
         });
         debugOverlays.Register(creatures.LabelsOverlay);
+        foreach (IDebugOverlayLayer layer in CreatePeopleDebugOverlays())
+            debugOverlays.Register(layer);
     }
 
     /// <summary>
