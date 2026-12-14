@@ -42,17 +42,76 @@
     "inn-red-ochre-post"
    ],
    "service": "inn"
+  },
+  {
+   "slot": "house-northeast",
+   "type": "house",
+   "at": [22, 7.5],
+   "yaw": 0,
+   "footprint": [9, 11.5],
+   "fill": [
+    "town-house-ochre-terracotta",
+    "town-house-ochre-terracotta-2",
+    "town-house-grey-slate",
+    "town-house-grey-slate-2",
+    "town-house-limewash-shakes",
+    "town-house-limewash-shakes-2",
+    "town-house-fieldstone-shakes",
+    "town-house-fieldstone-shakes-2",
+    "cottage-ochre-terracotta",
+    "cottage-ochre-terracotta-2",
+    "cottage-ochre-terracotta-3",
+    "cottage-grey-slate",
+    "cottage-grey-slate-2",
+    "cottage-grey-slate-3",
+    "cottage-limewash-shakes",
+    "cottage-limewash-shakes-2",
+    "cottage-limewash-shakes-3",
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  },
+  {
+   "slot": "house-southeast",
+   "type": "house",
+   "at": [24.5, 24],
+   "yaw": 270,
+   "footprint": [9, 11.5],
+   "fill": [
+    "town-house-ochre-terracotta",
+    "town-house-ochre-terracotta-2",
+    "town-house-grey-slate",
+    "town-house-grey-slate-2",
+    "town-house-limewash-shakes",
+    "town-house-limewash-shakes-2",
+    "town-house-fieldstone-shakes",
+    "town-house-fieldstone-shakes-2",
+    "cottage-ochre-terracotta",
+    "cottage-ochre-terracotta-2",
+    "cottage-ochre-terracotta-3",
+    "cottage-grey-slate",
+    "cottage-grey-slate-2",
+    "cottage-grey-slate-3",
+    "cottage-limewash-shakes",
+    "cottage-limewash-shakes-2",
+    "cottage-limewash-shakes-3",
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
   }
  ],
  "pieces": [
   {
    "piece": "barrel",
    "at": [12.5, 5]
-  },
-  {
-   "piece": "market-canopy",
-   "at": [24, 24],
-   "yaw": 0
   },
   {
    "piece": "garden-beans",

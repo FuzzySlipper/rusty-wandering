@@ -2710,6 +2710,87 @@ Check.Section("Stepped multi-tier Alder Reach (@10/@9/@8 terrace-steps) navigate
     });
 });
 
+Check.Section("Compact 2x2 and 2x3 river towns populate households, fill workposts, and navigate from all service-block houses (#11708)", () =>
+{
+    (string Name, int Cols, int Rows)[] targets =
+    [
+        ("Stonebridge", 2, 2),
+        ("Providence", 2, 2),
+        ("Santa Clara", 2, 3),
+        ("Wending", 3, 2),
+        ("Alder Reach", 3, 3),
+    ];
+
+    TownSite? compact2x2Site = null;
+    TownRoster? compact2x2Roster = null;
+    TownSite? compact2x3Site = null;
+    TownRoster? compact2x3Roster = null;
+
+    foreach ((string name, int cols, int rows) in targets)
+    {
+        Settlement settlement = new(name, SettlementKind.Town, -120_000 + (cols * 500), 110_000 + (rows * 500), 0, SettlementReason.Confluence, 1)
+        {
+            Farmed = true,
+            Walked = true,
+            Ground = new TownGround(-120_000 + (cols * 500), 110_000 + (rows * 500), 1, 0, PadHeight)
+            {
+                Grid = TownGround.Unlevelled(cols, rows, PadHeight),
+                Inland = false,
+                WheelWater = ulong.MaxValue,
+            },
+        };
+        TownSite site = TownSite.For(settlement, towns, Flat)
+            ?? throw new InvalidOperationException($"Expected town plan for {name} ({cols}x{rows}).");
+        TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, $"valley:{name}", culture, people);
+
+        int filledPosts = roster.WorkPosts.Count(p => p.AssigneeId is not null);
+        double fillRatio = roster.WorkPosts.Count == 0 ? 1.0 : (double)filledPosts / roster.WorkPosts.Count;
+        Check.That(roster.Households.Count >= 5,
+            $"{name} ({cols}x{rows}) must have at least 5 households (got {roster.Households.Count}, plan={site.Plan.Describe})");
+        Check.That(roster.People.Count >= 10,
+            $"{name} ({cols}x{rows}) must not be starved below 10 residents (got {roster.People.Count}, plan={site.Plan.Describe})");
+        Check.That(fillRatio >= 0.85,
+            $"{name} ({cols}x{rows}) workpost fill ratio must be >= 85% (got {filledPosts}/{roster.WorkPosts.Count} = {fillRatio:P0}, pop={roster.People.Count})");
+
+        if (name == "Stonebridge") { compact2x2Site = site; compact2x2Roster = roster; }
+        if (name == "Santa Clara") { compact2x3Site = site; compact2x3Roster = roster; }
+    }
+
+    // Verify Engine navigation from every HomeDoor (including new service-block houses) to every WorkPost on both 2x2 and 2x3 Towns.
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        foreach ((TownSite site, TownRoster roster) in new[] { (compact2x2Site!, compact2x2Roster!), (compact2x3Site!, compact2x3Roster!) })
+        {
+            Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+            Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+            SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, session, site, towns, content, origin);
+
+            TownAnchorSet anchors = TownAnchors.Build(site, towns);
+            TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+            Check.That(nav.EnsurePublished(anchors, arrival, collisionRevision: 1), $"{site.Key} nav publishes cleanly");
+
+            foreach (PersonRecord person in roster.People)
+            {
+                TownAnchor door = anchors.HomeDoorFor(person.Home);
+                Vector3 doorPos = nav.ResolveWalkableAnchor(door);
+                TownAnchor? target = anchors.WorkAnchorFor(person.Work, person.Id.Value) ?? anchors.ByKind(TownAnchorKind.StreetStroll).FirstOrDefault();
+                if (target is null || target.Kind == TownAnchorKind.Counter) continue;
+                Vector3 targetPos = nav.ResolveWalkableAnchor(target);
+                TownNavRoute toWork = nav.PlanRoute(doorPos, targetPos);
+                TownNavRoute backHome = nav.PlanRoute(targetPos, doorPos);
+                Check.Equal(NavigationPathOutcome.Reached, toWork.Outcome,
+                    $"{site.Key}: route {person.FullName} {door.Id} -> {target.Id} failed ({nav.LastFailure})");
+                Check.Equal(NavigationPathOutcome.Reached, backHome.Outcome,
+                    $"{site.Key}: route {person.FullName} {target.Id} -> {door.Id} failed ({nav.LastFailure})");
+            }
+
+            session.Dispose();
+        }
+    });
+});
+
 return Check.Finish("People");
 
 /// <summary>Minimal <see cref="IProductModule"/> running real <see cref="SurvivalRules.Advance"/> and <see cref="ProductSaveSlot{SurvivalState}"/> autosaves every 300 steps (#11666).</summary>

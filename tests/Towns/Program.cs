@@ -1543,6 +1543,53 @@ Check.Section("culture: the catalog reads, and towns draw Lee-wide, valleys thei
     }
 });
 
+Check.Section("small and medium river towns (2x2, 2x3, 3x2, 3x3) always include residential housing (#11708)", () =>
+{
+    string[] townNames = ["Stonebridge", "Santa Clara", "Providence", "Alder Reach", "Paso Verde", "Wending", "Two Waters", "Millbrook", "Otterholt", "Fernford"];
+    foreach ((int columns, int rows) in new[] { (2, 2), (2, 3), (3, 2), (3, 3) })
+    {
+        int land = (columns - 1) * rows;
+        foreach (string name in townNames)
+        {
+            Settlement settlement = new(name, SettlementKind.Town, 0, 0, 0, SettlementReason.Mouth, 1)
+            {
+                Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(columns, rows, 10), WheelWater = ulong.MaxValue },
+            };
+            TownPlan? plan = TownPlanner.For(settlement, towns);
+            Check.That(plan is not null, $"{name} on {columns}x{rows} lays a valid plan");
+            if (plan is null) continue;
+
+            TownBlock[] blocks = [.. plan.All().Select(cell => towns.Variants[cell.Cell.Variant])];
+            int houseSlots = blocks.Sum(block => block.Buildings.Count(building => building.Type == "house"));
+            int houseBlocks = blocks.Count(block => block.Role == TownPlanner.Houses);
+            Check.That(houseSlots >= 4, $"{name} on {columns}x{rows} must include at least 4 house slots (got {houseSlots}: {plan.Describe})");
+            if (land >= TownPlanner.TownHousesFromCells)
+                Check.That(houseBlocks >= 1, $"{name} on {columns}x{rows} ({land} land cells) must include at least one dedicated houses block ({plan.Describe})");
+            Check.Equal(0, TownPlanner.Problems(plan, towns).Count, $"{name} on {columns}x{rows} passes TownPlanner.Problems");
+            Check.Equal(0, TownPlanner.RoleProblems(plan, towns).Count, $"{name} on {columns}x{rows} passes TownPlanner.RoleProblems");
+        }
+    }
+
+    // TownPlanner.Problems rejects a 3x2 plan with no dedicated houses block on >= 4 land cells.
+    TownPlan bad3x2 = new("bad3x2", 3, 2,
+    [
+        PlanCell.Parse("garden-corner"), PlanCell.Parse("reckoning-house"),
+        PlanCell.Parse("inn-yard"), PlanCell.Parse("provisioner-cross"),
+        PlanCell.Parse("landing-quay"), PlanCell.Parse("landing-quay"),
+    ], BlockSide.South, 1, new Dictionary<(int, int, string), string>()) { Kind = SettlementKind.Town };
+    Check.That(TownPlanner.Problems(bad3x2, towns).Any(p => p.Contains("no residential houses block", StringComparison.Ordinal)),
+        "TownPlanner.Problems flags a >=4-land-cell town without a dedicated houses block");
+
+    // TownPlanner.Problems rejects a 2x2 town plan with fewer than TownLeastHouses house slots.
+    TownPlan bad2x2 = new("bad2x2", 2, 2,
+    [
+        PlanCell.Parse("market-square"), PlanCell.Parse("reckoning-house"),
+        PlanCell.Parse("landing-quay"), PlanCell.Parse("landing-quay"),
+    ], BlockSide.South, 0, new Dictionary<(int, int, string), string>()) { Kind = SettlementKind.Town };
+    Check.That(TownPlanner.Problems(bad2x2, towns).Any(p => p.Contains("house slots, fewer than", StringComparison.Ordinal)),
+        "TownPlanner.Problems flags a town plan with fewer than TownLeastHouses house slots");
+});
+
 return Check.Finish("towns");
 
 // Whether a triangle meets a box, by the separating axes: the box's three, the triangle's normal and the nine edge crosses.

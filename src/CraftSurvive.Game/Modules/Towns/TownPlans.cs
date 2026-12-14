@@ -171,6 +171,15 @@ internal static class TownPlanner
     internal const int MarketFromCells = 3;
 
     /// <summary>
+    /// Every non-rural town keeps at least this many residential house slots (#11708), even on compact 2x2 and 2x3 grids
+    /// where every land cell is taken by services and the market, so towns populate their workposts and outnumber villages.
+    /// </summary>
+    internal const int TownLeastHouses = 2;
+
+    /// <summary>A non-rural town lays at least one dedicated <see cref="Houses"/> block once its land side holds this many cells (#11708).</summary>
+    internal const int TownHousesFromCells = 4;
+
+    /// <summary>
     /// A village (#11452; den-wiki wandering-years/world-and-setting, "On foot") keeps one or two of the services, an inn or a
     /// provisioner or both; from this many blocks, a working yard; and from <see cref="VillageMarketFromCells"/>, sometimes a market,
     /// one village in <see cref="VillageMarketOneIn"/> drawn from its key.
@@ -487,6 +496,12 @@ internal static class TownPlanner
         {
             int land = (plan.Columns - 1) * plan.Rows;
             if (markets != (land >= MarketFromCells ? 1 : 0)) problems.Add($"{plan.Source}: has {markets} markets on {land} land cells");
+            int houseBlocks = Count(block => block.Role == Houses ? 1 : 0);
+            if (land >= TownHousesFromCells && houseBlocks == 0)
+                problems.Add($"{plan.Source}: has no residential houses block on {land} land cells");
+            int houseSlots = Count(block => block.Buildings.Count(building => building.Type == "house"));
+            if (houseSlots < TownLeastHouses)
+                problems.Add($"{plan.Source}: keeps only {houseSlots} house slots, fewer than {TownLeastHouses}");
         }
 
         TownBlock arriving = Block(plan.ArrivalColumn, plan.ArrivalRow);
@@ -573,6 +588,7 @@ internal static class TownPlanner
         bool wantMarket = rural
             ? village && cells >= VillageMarketFromCells && Draw(identity, "village-market") % VillageMarketOneIn == 0
             : land >= MarketFromCells;
+        bool wantHouses = !rural && land >= TownHousesFromCells;
         bool wantYard = village && cells >= VillageYardFromCells;
         // A block authored only to swap in (#11407) is never laid by the rules: a town is laid as it was before any swap.
         TownBlock[] library = [.. content.Variants.Values.Where(block => block.Suits(shape.Kind) && block.SwapOf is null)];
@@ -609,6 +625,7 @@ internal static class TownPlanner
             bool quayside = Quayside(column);
             int services(string service) => chosen.OfType<TownBlock>().Sum(block => block.Buildings.Count(building => building.Service == service));
             int markets = chosen.OfType<TownBlock>().Count(block => block.Role == Market);
+            int houses = chosen.OfType<TownBlock>().Count(block => block.Role == Houses);
             int yards = chosen.OfType<TownBlock>().Count(block => block.Role == Yard);
             int mills = chosen.OfType<TownBlock>().Count(Mill);
             // A plan with its mill lays it on the waterfront: the last waterfront cell left takes it.
@@ -629,13 +646,14 @@ internal static class TownPlanner
                 .Where(block => quayside || landLeft - 1 >= Owed(block))
                 .OrderBy(block => Draw(identity, $"cell/{column}/{row}/{block.Key}"));
 
-            // The blocks still owed once this one is laid: its type's services, the market and a village's yard.
+            // The blocks still owed once this one is laid: its type's services, the market, a town's houses block and a village's yard.
             int Owed(TownBlock block)
             {
                 int kept(string service) => services(service) + block.Buildings.Count(building => building.Service == service);
                 int missing = Services.Count(service => kept(service) < LeastKept(shape.Kind, service));
                 int unserved = Math.Max(0, LeastServed(shape.Kind) - Services.Sum(kept));
                 return Math.Max(missing, unserved) + (wantMarket && markets == 0 && block.Role != Market ? 1 : 0)
+                    + (wantHouses && houses == 0 && block.Role != Houses ? 1 : 0)
                     + (wantYard && yards == 0 && block.Role != Yard ? 1 : 0);
             }
         }

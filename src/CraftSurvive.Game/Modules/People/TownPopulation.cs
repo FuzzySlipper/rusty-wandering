@@ -22,6 +22,16 @@ internal static class TownPopulation
     private const ulong MixFirst = 0xBF58476D1CE4E5B9UL;
     private const ulong MixSecond = 0x94D049BB133111EBUL;
 
+    // Baseline adult age distribution resolved independently of job assignment so a resident's age, gender, and name
+    // stay invariant across TownDevelopment block swaps (#11407, #11708).
+    private static readonly IReadOnlyDictionary<PersonAgeBand, double> DefaultAdultAgeWeights = new Dictionary<PersonAgeBand, double>
+    {
+        [PersonAgeBand.YoungAdult] = 0.28,
+        [PersonAgeBand.Adult] = 0.37,
+        [PersonAgeBand.MiddleAged] = 0.24,
+        [PersonAgeBand.Elder] = 0.11,
+    };
+
     private const double MinParam = 0.0, MaxParam = 1.0;
     private const double MinHeightMetres = 1.40, MaxHeightMetres = 2.05;
     private const int MaximumTraitsPerPerson = 2;
@@ -116,6 +126,7 @@ internal static class TownPopulation
                         string sharedSurname = Pick(shadingSpec.Surnames, Unit($"{worldSeed}|{buildingKey}|surname"));
                         string householdId = string.Create(CultureInfo.InvariantCulture, $"{settlement.Key}|{column},{row}/{building.Slot}");
                         List<PersonId> memberIds = new(count);
+                        HashSet<string> usedHouseholdGivenNames = new(StringComparer.OrdinalIgnoreCase);
 
                         for (int adultIndex = 0; adultIndex < count; adultIndex++)
                         {
@@ -132,13 +143,23 @@ internal static class TownPopulation
                                 ? sharedSurname
                                 : Pick(memberShadingSpec.Surnames, Unit($"{memberKey}|surname"));
 
+                            // Resolve intrinsic adult identity from the slot itself so a block swap elsewhere in town
+                            // never mutates a surviving resident's gender, age band, or given name (#11407, #11708).
+                            PersonGender gender = Unit($"{memberKey}|gender") < 0.5 ? PersonGender.Female : PersonGender.Male;
+                            PersonAgeBand ageBand = WeightedPick(DefaultAdultAgeWeights, Unit($"{memberKey}|age-band"));
+                            string[] givenPool = gender == PersonGender.Female ? memberShadingSpec.FemaleNames : memberShadingSpec.MaleNames;
+                            string givenName = PickDistinct(givenPool, Unit($"{memberKey}|given-name"), usedHouseholdGivenNames);
+
                             residents.Add(new PendingResident(
                                 id,
                                 slotKey,
                                 memberKey,
                                 householdId,
                                 householdKind,
+                                givenName,
                                 surname,
+                                gender,
+                                ageBand,
                                 memberShading,
                                 tradition.Id,
                                 blockWealth,
@@ -185,7 +206,7 @@ internal static class TownPopulation
                     && string.Equals(r.Home.Slot, post.Anchor.Slot, StringComparison.Ordinal));
             }
 
-            assignee ??= PickBestUnassignedResident(worldSeed, post, residents, claimed);
+            assignee ??= PickBestUnassignedResident(worldSeed, post, catalog, residents, claimed);
             if (assignee is not null)
             {
                 claimed.Add(assignee.Id);
@@ -198,15 +219,12 @@ internal static class TownPopulation
 
         // 3. Fill any remaining unassigned adults from the settlement kind's role budget (+ Capital / Farmed bonuses).
         Dictionary<string, double> fallbackRoles = BuildFallbackRoleWeights(settlement, settlementSpec);
-        Dictionary<string, HashSet<string>> householdGivenNames = new(StringComparer.Ordinal);
         List<PersonRecord> resolvedPeople = new(residents.Count);
         foreach (PendingResident r in residents)
         {
-            string roleId = r.AssignedRoleId ?? WeightedPick(fallbackRoles, Unit($"{r.MemberKey}|fallback-role"));
+            string roleId = r.AssignedRoleId ?? PickFallbackRole(fallbackRoles, catalog, r);
             PersonRoleSpec role = catalog.Roles[roleId];
-            if (!householdGivenNames.TryGetValue(r.HouseholdId, out HashSet<string>? usedNames))
-                householdGivenNames[r.HouseholdId] = usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            resolvedPeople.Add(ComposePerson(worldSeed, settlement.Key, r, role, catalog, usedNames));
+            resolvedPeople.Add(ComposePerson(worldSeed, settlement.Key, r, role, catalog));
         }
 
         HouseholdRecord[] resolvedHouseholds = [.. households.Select(h =>
@@ -230,24 +248,10 @@ internal static class TownPopulation
         string settlementKey,
         PendingResident r,
         PersonRoleSpec role,
-        PeopleCatalog catalog,
-        HashSet<string> usedHouseholdGivenNames)
+        PeopleCatalog catalog)
     {
         CulturalShadingSpec shading = catalog.Cultures.Shadings[r.Shading];
         catalog.Cultures.Traditions.TryGetValue(r.TraditionId, out TraditionPeopleModifier? traditionMod);
-
-        double genderRoll = Unit($"{r.MemberKey}|gender");
-        double femaleShare = role.FemaleWeight / (role.FemaleWeight + role.MaleWeight);
-        PersonGender gender = genderRoll < femaleShare ? PersonGender.Female : PersonGender.Male;
-
-        // Adults-only draw in Phase 1 (Child band is explicitly excluded from adult stream; future children use /child/{idx}).
-        IReadOnlyDictionary<PersonAgeBand, double> adultWeights = role.AgeWeights
-            .Where(pair => pair.Key != PersonAgeBand.Child && pair.Value > 0)
-            .ToDictionary(pair => pair.Key, pair => pair.Value);
-        PersonAgeBand ageBand = WeightedPick(adultWeights, Unit($"{r.MemberKey}|age-band"));
-
-        string[] givenPool = gender == PersonGender.Female ? shading.FemaleNames : shading.MaleNames;
-        string givenName = PickDistinct(givenPool, Unit($"{r.MemberKey}|given-name"), usedHouseholdGivenNames);
 
         // Combine role, shading, and optional tradition wardrobe tags & schedule nudges.
         HashSet<string> mergedTags = new(StringComparer.Ordinal);
@@ -262,7 +266,7 @@ internal static class TownPopulation
         double eveningSocial = shading.ScheduleNudges.EveningSocial + (traditionMod?.ScheduleNudges.EveningSocial ?? 0d);
         double devotional = shading.ScheduleNudges.Devotional + (traditionMod?.ScheduleNudges.Devotional ?? 0d);
 
-        PersonLookSpec look = ResolveLook(r.MemberKey, gender, ageBand, r.Wealth, role, shading, traditionMod, wardrobeTags, catalog.Looks);
+        PersonLookSpec look = ResolveLook(r.MemberKey, r.Gender, r.AgeBand, r.Wealth, role, shading, traditionMod, wardrobeTags, catalog.Looks);
         ulong recipeSeed = NonZeroHash($"parahuman|{worldSeed}|{settlementKey}|{r.SlotKey}");
 
         return new PersonRecord(
@@ -270,12 +274,12 @@ internal static class TownPopulation
             PersonOriginKind.TownSlot,
             settlementKey,
             r.SlotKey,
-            givenName,
+            r.GivenName,
             r.Surname,
             r.HouseholdId,
             r.HouseholdKind,
-            gender,
-            ageBand,
+            r.Gender,
+            r.AgeBand,
             role.Id,
             role.ScheduleId,
             r.Shading,
@@ -439,15 +443,18 @@ internal static class TownPopulation
     private static PendingResident? PickBestUnassignedResident(
         ulong worldSeed,
         PendingWorkPost post,
+        PeopleCatalog catalog,
         List<PendingResident> residents,
         HashSet<PersonId> claimed)
     {
+        PersonRoleSpec role = catalog.Roles[post.RoleId];
         PendingResident? best = null;
-        ulong bestScore = 0;
+        double bestScore = double.NegativeInfinity;
         foreach (PendingResident resident in residents)
         {
             if (claimed.Contains(resident.Id)) continue;
-            ulong score = Hash($"{worldSeed}|{post.Id}|{resident.Id.Value}");
+            double fit = RoleDemographicWeight(role, resident.Gender, resident.AgeBand);
+            double score = (0.1 + Unit($"{worldSeed}|{post.Id}|{resident.Id.Value}")) * fit;
             if (best is null || score > bestScore)
             {
                 best = resident;
@@ -456,6 +463,31 @@ internal static class TownPopulation
         }
 
         return best;
+    }
+
+    private static string PickFallbackRole(Dictionary<string, double> fallbackRoles, PeopleCatalog catalog, PendingResident resident)
+    {
+        Dictionary<string, double> weighted = new(fallbackRoles.Count, StringComparer.Ordinal);
+        foreach ((string roleId, double baseWeight) in fallbackRoles)
+        {
+            double fit = catalog.Roles.TryGetValue(roleId, out PersonRoleSpec? role)
+                ? RoleDemographicWeight(role, resident.Gender, resident.AgeBand)
+                : 1.0;
+            double combined = baseWeight * fit;
+            if (combined > 0) weighted[roleId] = combined;
+        }
+
+        return WeightedPick(weighted.Count > 0 ? weighted : fallbackRoles, Unit($"{resident.MemberKey}|fallback-role"));
+    }
+
+    private static double RoleDemographicWeight(PersonRoleSpec role, PersonGender gender, PersonAgeBand ageBand)
+    {
+        double totalGender = role.FemaleWeight + role.MaleWeight;
+        double genderShare = totalGender > 0
+            ? (gender == PersonGender.Female ? role.FemaleWeight : role.MaleWeight) / totalGender
+            : 0.5;
+        double ageWeight = role.AgeWeights.TryGetValue(ageBand, out double w) && w > 0 ? w : 0.05;
+        return Math.Max(0.05, genderShare) * ageWeight;
     }
 
     private static Dictionary<string, double> BuildFallbackRoleWeights(Settlement settlement, SettlementPopulationSpec spec)
@@ -557,7 +589,10 @@ internal static class TownPopulation
         string memberKey,
         string householdId,
         HouseholdKind householdKind,
+        string givenName,
         string surname,
+        PersonGender gender,
+        PersonAgeBand ageBand,
         string shading,
         string traditionId,
         Wealth wealth,
@@ -568,7 +603,10 @@ internal static class TownPopulation
         internal string MemberKey { get; } = memberKey;
         internal string HouseholdId { get; } = householdId;
         internal HouseholdKind HouseholdKind { get; } = householdKind;
+        internal string GivenName { get; } = givenName;
         internal string Surname { get; } = surname;
+        internal PersonGender Gender { get; } = gender;
+        internal PersonAgeBand AgeBand { get; } = ageBand;
         internal string Shading { get; } = shading;
         internal string TraditionId { get; } = traditionId;
         internal Wealth Wealth { get; } = wealth;
