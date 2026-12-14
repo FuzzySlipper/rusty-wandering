@@ -2,8 +2,8 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 
 /// <summary>
-/// The settlement names (#11519): the shipped file reads, and the reader refuses a file the recipe could not draw from, which is
-/// also what the authoring CMS's check holds an edited file to.
+/// The settlement names (#11519, #11726): the shipped file reads with shading-partitioned and Keld pools,
+/// and the reader refuses a file the recipe could not draw from, which is also what the authoring CMS's check holds an edited file to.
 /// </summary>
 internal static class SettlementNameChecks
 {
@@ -11,19 +11,44 @@ internal static class SettlementNameChecks
     {
         SettlementNames names = SettlementNames.Shared;
         Check.Equal("Port Lee", names.Capital, "the capital is Port Lee, the settled working name");
+        Check.That(names.KeldOf(SettlementKind.Port).Contains("Keldmouth"), "Port.keld restores Keldmouth (#11726)");
+        Check.That(names.KeldOf(SettlementKind.Town).Contains("Keld Crossing"), "Town.keld restores Keld Crossing (#11726)");
         foreach (SettlementKind kind in SettlementNames.Named)
-            Check.That(names.Of(kind).Length % SettlementNames.Step != 0, $"{kind}'s list ({names.Of(kind).Length}) is not a multiple of the draw's step");
+        {
+            foreach (string shading in SettlementNames.Shadings)
+                Check.That(names.Of(kind, shading).Length > 0, $"{kind}.{shading} has at least one name");
+        }
 
-        static string File(string ports, string capital = "Port Lee") =>
-            "{\"kinds\": {\"Port\": {\"capital\": \"" + capital + "\", \"names\": [" + ports + "]}, \"Town\": {\"names\": [\"Highwater\"]}, "
-                + "\"Village\": {\"names\": [\"Pine Creek\"]}, \"Hamlet\": {\"names\": [\"Oat Hill\"]}, \"TradingPost\": {\"names\": [\"Lastwater\"]}}}";
-        Check.Equal("Saltgate", SettlementNames.Read(File("\"Saltgate\"")).Of(SettlementKind.Port)[0], "a sound file reads");
-        Check.Throws<InvalidDataException>(() => SettlementNames.Read(File(string.Join(", ", Enumerable.Range(0, 7).Select(i => $"\"Port {i}\"")))),
-            "a list of seven names is refused: the step would draw one twice");
+        // Drawing aligns with requested shading and Keld anchors without repeating within a world.
+        HashSet<string> used = new(StringComparer.Ordinal) { names.Capital };
+        string firstKeldTown = names.Pick(SettlementKind.Town, "english", keldAnchored: true, seed: 19UL, used);
+        Check.Equal("Keld Crossing", firstKeldTown, "first Keld-anchored town draws Keld Crossing");
+        string frenchTown = names.Pick(SettlementKind.Town, "french", keldAnchored: true, seed: 19UL, used);
+        Check.Equal("french", names.PoolOf(frenchTown), "a French valley town draws from the French pool even on the Keld once Keld Crossing is placed");
+        string spanishVillage = names.Pick(SettlementKind.Village, "spanish", keldAnchored: false, seed: 19UL, used);
+        Check.Equal("spanish", names.PoolOf(spanishVillage), "a Spanish valley village draws from the Spanish pool");
+        string englishHamlet = names.Pick(SettlementKind.Hamlet, "english", keldAnchored: false, seed: 19UL, used);
+        Check.Equal("english", names.PoolOf(englishHamlet), "an English valley hamlet draws from the English pool");
+
+        static string File(string portEnglish, string capital = "Port Lee", string portKeld = "\"Keldmouth\"") =>
+            "{\"kinds\": {"
+                + "\"Port\": {\"capital\": \"" + capital + "\", \"keld\": [" + portKeld + "], \"english\": [" + portEnglish + "], \"french\": [\"Saint-Luc\"], \"spanish\": [\"Puerto Cal\"]}, "
+                + "\"Town\": {\"keld\": [\"Keld Crossing\"], \"english\": [\"Highwater\"], \"french\": [\"Grand Portage\"], \"spanish\": [\"Santa Clara\"]}, "
+                + "\"Village\": {\"english\": [\"Pine Creek\"], \"french\": [\"Saint-Remi\"], \"spanish\": [\"Loma Roja\"]}, "
+                + "\"Hamlet\": {\"english\": [\"Oat Hill\"], \"french\": [\"Petit Champ\"], \"spanish\": [\"Loma Seca\"]}, "
+                + "\"TradingPost\": {\"english\": [\"Lastwater\"], \"french\": [\"Garde-Roche\"], \"spanish\": [\"Mirador Post\"]}"
+            + "}}";
+
+        SettlementNames parsed = SettlementNames.Read(File("\"Saltgate\""));
+        Check.Equal("Saltgate", parsed.Of(SettlementKind.Port, "english")[0], "a sound partitioned file reads");
+        Check.Equal("Keldmouth", parsed.KeldOf(SettlementKind.Port)[0], "optional keld pool reads");
         Check.Throws<InvalidDataException>(() => SettlementNames.Read(File("\"Highwater\"")), "a name in two lists is refused: a name is a key");
+        Check.Throws<InvalidDataException>(() => SettlementNames.Read(File("\"Saint-Luc\"")), "a name repeated across shadings is refused");
         Check.Throws<InvalidDataException>(() => SettlementNames.Read(File("\"Port Lee\"")), "the capital's name in a list is refused");
         Check.Throws<InvalidDataException>(() => SettlementNames.Read(File("\"Saltgate\"", capital: " ")), "a blank capital is refused");
-        Check.Throws<InvalidDataException>(() => SettlementNames.Read(File("")), "an empty list is refused");
+        Check.Throws<InvalidDataException>(() => SettlementNames.Read(File("")), "an empty shading list is refused");
+        Check.Throws<InvalidDataException>(() => SettlementNames.Read(File("\"Saltgate\"").Replace("\"spanish\": [\"Puerto Cal\"]", "\"spanish\": []", StringComparison.Ordinal)),
+            "an empty spanish list is refused");
         Check.Throws<InvalidDataException>(() => SettlementNames.Read(File("\"Saltgate\"").Replace("\"TradingPost\"", "\"Farmstead\"", StringComparison.Ordinal)),
             "a kind that draws no names is refused");
     }

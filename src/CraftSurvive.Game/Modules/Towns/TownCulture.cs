@@ -34,6 +34,12 @@ internal sealed record CultureTradition(
     double UrbanWeight, double RuralWeight, double Grouping, bool Austere)
 {
     internal CultureArt Art { get; init; } = CultureArt.None;
+
+    /// <summary>Optional geography/climate affinity tags (#11726), empty when the tradition fits any landscape.</summary>
+    internal string[] Affinities { get; init; } = [];
+
+    /// <summary>Bitmask form of <see cref="Affinities"/> for fast matching against a valley's <see cref="ValleyGeography"/>.</summary>
+    internal ValleyGeography AffinityMask { get; init; } = ValleyGeography.None;
 }
 
 /// <summary>
@@ -60,21 +66,30 @@ internal sealed class TownCulture
     internal static readonly string[] Kinds = ["devotional", "spiritualist", "lodge", "folk", "institutional"];
     internal static readonly string[] Shadings = ["english", "french", "spanish", "mixed"];
     internal static readonly string[] Statuses = ["draft", "icon-ready", "meshed", "placed"];
+    internal static readonly string[] Affinities = ValleyRegion.GeographyTags;
 
     /// <summary>How many regional traditions a valley is given.</summary>
     internal const int VarietiesPerValley = 2;
 
     /// <summary>The catchment at which a river is a trunk: a valley runs down to where it meets one.</summary>
-    internal const double TrunkCatchmentKm2 = 4_000;
+    internal const double TrunkCatchmentKm2 = ValleyRegion.TrunkCatchmentKm2;
 
     /// <summary>The square of the map a settlement with no reach takes for its valley.</summary>
-    internal const double NoReachCellMetres = 32_000;
+    internal const double NoReachCellMetres = ValleyRegion.NoReachCellMetres;
 
     /// <summary>How often a regional draw takes the valley's first tradition rather than its second.</summary>
     internal const double MainVarietyShare = 2.0 / 3.0;
 
     /// <summary>How much less often a shop in the country (not a port, town or the hold) draws Lee-wide than a home there.</summary>
     internal const double CountryShopLeeWideFactor = 0.5;
+
+    // Multiplier bonus for regional traditions whose geography/climate affinity tags match the valley (#11726).
+    private const double AffinityMatchBoost = 2.0;
+
+    // Optional soft affinity when a household's geographic shading aligns with or differs from a tradition's cultural register.
+    // Never a hard lock: under the banquet approach any household may still draw any tradition (#11726).
+    private const double ShadingAffinityMatch = 1.35;
+    private const double ShadingAffinityCross = 0.85;
 
     private const double PortLeeWide = 0.85, TownLeeWide = 0.7, HoldLeeWide = 0.6, TradingPostLeeWide = 0.35, VillageLeeWide = 0.25,
         HamletLeeWide = 0.15, FarmsteadLeeWide = 0.15;
@@ -119,29 +134,24 @@ internal sealed class TownCulture
     /// by that reach's key; a settlement with no reach (below 0) takes its square of the map.
     /// </summary>
     internal static string Valley(int reach, Func<int, int> downstream, Func<int, double> catchmentKm2, Func<int, string> key, int reachCount,
-        double x, double z)
-    {
-        if (reach < 0 || reach >= reachCount)
-            return FormattableString.Invariant($"cell:{Math.Floor(x / NoReachCellMetres)}:{Math.Floor(z / NoReachCellMetres)}");
-        int at = reach;
-        for (int guard = 0; guard < reachCount; guard++)
-        {
-            int next = downstream(at);
-            if (next < 0 || next >= reachCount || catchmentKm2(next) >= TrunkCatchmentKm2) break;
-            at = next;
-        }
+        double x, double z) =>
+        ValleyRegion.Key(reach, downstream, catchmentKm2, key, reachCount, x, z);
 
-        return key(at);
-    }
-
-    /// <summary>The regional traditions a valley is given, first the main one: distinct, drawn by rural weight from its key.</summary>
-    internal CultureTradition[] VarietiesOf(string valley)
+    /// <summary>
+    /// The regional traditions a valley is given, first the main one: distinct, drawn from its key weighted by rural weight
+    /// and geography/climate affinity (#11726). Falls back to rural weight only if fewer than <see cref="VarietiesPerValley"/>
+    /// traditions match <paramref name="geography"/>.
+    /// </summary>
+    internal CultureTradition[] VarietiesOf(string valley, ValleyGeography geography = ValleyGeography.None)
     {
         List<CultureTradition> left = [.. Regional];
         List<CultureTradition> given = [];
         for (int k = 0; k < VarietiesPerValley && left.Count > 0; k++)
         {
-            CultureTradition picked = Weighted(left, t => t.RuralWeight, Unit($"{valley}|variety|{k}"));
+            Func<CultureTradition, double> weight = left.Any(t => AffinityWeight(t, geography) > 0)
+                ? t => AffinityWeight(t, geography)
+                : t => t.RuralWeight;
+            CultureTradition picked = Weighted(left, weight, Unit($"{valley}|variety|{k}"));
             given.Add(picked);
             left.Remove(picked);
         }
@@ -152,25 +162,57 @@ internal sealed class TownCulture
     /// <summary>
     /// The tradition one slot shows: a settlement of <paramref name="kind"/> in <paramref name="valley"/>, in the town block
     /// <paramref name="block"/>, the slot keyed by <paramref name="slot"/> (unique within the world, such as a building's key
-    /// and its slot's name).
+    /// and its slot's name). Optional <paramref name="geography"/> filters regional folkways to fit the valley's landscape,
+    /// and optional <paramref name="householdShading"/> applies a gentle non-binding banquet-approach affinity (#11726).
     /// </summary>
-    internal CultureTradition Draw(SettlementKind kind, string valley, string block, string slot, CultureBuilding building)
+    internal CultureTradition Draw(
+        SettlementKind kind,
+        string valley,
+        string block,
+        string slot,
+        CultureBuilding building,
+        ValleyGeography geography = ValleyGeography.None,
+        string? householdShading = null)
     {
         bool urban = Urban(kind);
         double Weight(CultureTradition t) => urban ? t.UrbanWeight : t.RuralWeight;
         if (building == CultureBuilding.Institutional && Austere.Count > 0) return Weighted(Austere, Weight, Unit($"{slot}|austere"));
 
         double share = LeeWideShare(kind) * (building == CultureBuilding.Shop && !urban ? CountryShopLeeWideFactor : 1);
-        CultureTradition[] varieties = VarietiesOf(valley);
+        CultureTradition[] varieties = VarietiesOf(valley, geography);
         if (Unit($"{slot}|tier") < share || varieties.Length == 0)
         {
             CultureTradition[] common = [.. LeeWide.Where(t => !t.Austere)];
             if (common.Length == 0) common = [.. LeeWide];
             CultureTradition neighbourhood = Weighted(common, Weight, Unit($"{block}|neighbourhood"));
-            return Unit($"{slot}|grouped") < neighbourhood.Grouping ? neighbourhood : Weighted(common, Weight, Unit($"{slot}|lee-wide"));
+            return Unit($"{slot}|grouped") < neighbourhood.Grouping
+                ? neighbourhood
+                : Weighted(common, t => Weight(t) * ShadingAffinity(t, householdShading), Unit($"{slot}|lee-wide"));
         }
 
-        return varieties.Length == 1 || Unit($"{slot}|variety") < MainVarietyShare ? varieties[0] : varieties[1];
+        if (varieties.Length == 1) return varieties[0];
+        double firstWeight = MainVarietyShare * ShadingAffinity(varieties[0], householdShading);
+        double secondWeight = (1.0 - MainVarietyShare) * ShadingAffinity(varieties[1], householdShading);
+        double threshold = firstWeight / (firstWeight + secondWeight);
+        return Unit($"{slot}|variety") < threshold ? varieties[0] : varieties[1];
+    }
+
+    private static double AffinityWeight(CultureTradition tradition, ValleyGeography geography)
+    {
+        if (geography == ValleyGeography.None || tradition.AffinityMask == ValleyGeography.None)
+            return tradition.RuralWeight;
+        int matched = ValleyRegion.CountTags(tradition.AffinityMask & geography);
+        if (matched == 0) return 0;
+        int declared = ValleyRegion.CountTags(tradition.AffinityMask);
+        return tradition.RuralWeight * (1.0 + (AffinityMatchBoost * matched / declared));
+    }
+
+    private static double ShadingAffinity(CultureTradition tradition, string? householdShading)
+    {
+        if (string.IsNullOrEmpty(householdShading) || tradition.Shading == "mixed") return 1.0;
+        return string.Equals(tradition.Shading, householdShading, StringComparison.Ordinal)
+            ? ShadingAffinityMatch
+            : ShadingAffinityCross;
     }
 
     private static CultureTradition Weighted(IReadOnlyList<CultureTradition> from, Func<CultureTradition, double> weight, double unit)
@@ -259,6 +301,16 @@ internal sealed class TownCulture
             CultureScope scope = OneOf("scope", ["lee-wide", "regional"]) == "lee-wide" ? CultureScope.LeeWide : CultureScope.Regional;
             bool austere = value.TryGetProperty("austere", out JsonElement a) && a.ValueKind == JsonValueKind.True;
             if (austere && scope == CultureScope.Regional) throw new InvalidDataException($"{id} is regional: only a Lee-wide tradition is austere.");
+            string[] affinities = Texts("affinities", false);
+            HashSet<string> seenAffinities = new(StringComparer.Ordinal);
+            foreach (string tag in affinities)
+            {
+                if (!ValleyRegion.TryParseTag(tag, out _))
+                    throw new InvalidDataException($"{id}'s affinities has unknown tag '{tag}': one of {string.Join(", ", Affinities)}.");
+                if (!seenAffinities.Add(tag))
+                    throw new InvalidDataException($"{id}'s affinities lists '{tag}' more than once.");
+            }
+
             read.Add(new CultureTradition(id, Text("name"), scope, OneOf("kind", Kinds),
                 Optional("shading") is { Length: > 0 } ? OneOf("shading", Shadings) : "mixed", OneOf("status", Statuses), Text("summary"),
                 Texts("names", false), Optional("emblem"), Texts("colours", false), Texts("motifs", false), Optional("altar"), Optional("display"),
@@ -266,6 +318,8 @@ internal sealed class TownCulture
                 Number("ruralWeight", double.MaxValue), Number("grouping", 1), austere)
             {
                 Art = new CultureArt(Asset("emblemArt"), Asset("muralArt"), Asset("altarArt"), Asset("displayArt"), Asset("waysideArt")),
+                Affinities = affinities,
+                AffinityMask = ValleyRegion.ParseTags(affinities),
             });
         }
 

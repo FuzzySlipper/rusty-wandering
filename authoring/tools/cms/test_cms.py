@@ -475,11 +475,12 @@ class DataCheckTests(unittest.TestCase):
 
     def test_a_record_alone_is_checked_in_the_file_as_it_stands(self):
         names = json.loads(self.file("content/game/settlements/names.json"))
-        port = names["kinds"]["Port"] | {"names": names["kinds"]["Port"]["names"] + [names["kinds"]["Town"]["names"][0]]}
+        town_name = names["kinds"]["Town"]["english"][0]
+        port = names["kinds"]["Port"] | {"english": names["kinds"]["Port"]["english"] + [town_name]}
         result = self.check.validate({"path": "content/game/settlements/names.json", "recordId": "Port", "record": port,
                                       "content": json.dumps(port)})
         self.assertFalse(result["ok"])
-        self.assertIn(names["kinds"]["Town"]["names"][0], result["errors"][0]["message"])
+        self.assertIn(town_name, result["errors"][0]["message"])
 
     def test_the_game_readers_refuse_what_the_game_would(self):
         roles = json.loads(self.file("content/game/people/roles.json"))
@@ -505,6 +506,10 @@ class DataCheckTests(unittest.TestCase):
         catalog["traditions"]["steady-glass"]["austere"] = False
         result = self.check.validate({"path": path, "content": json.dumps(catalog)})
         self.assertIn("No Lee-wide tradition is austere", result["errors"][0]["message"])
+        catalog = json.loads(self.file(path))
+        catalog["traditions"]["salt-saints"]["affinities"] = ["bogus-biome"]
+        result = self.check.validate({"path": path, "content": json.dumps(catalog)})
+        self.assertIn("unknown tag 'bogus-biome'", result["errors"][0]["message"])
 
     def test_music_catalog_answers_to_the_product(self):
         path = "content/game/music/catalog.json"

@@ -207,30 +207,58 @@ Check.Section("exported plan reconstruction preserves river-town mills and match
     }
 });
 
-Check.Section("cross-bucket composition produces distinct valley/shading variety and respects fortune density", () =>
+Check.Section("valley shading drives household composition decoupled from religion, with cosmopolitan ports (#11726)", () =>
 {
-    // Pick two valleys whose regional traditions have different shadings (e.g., spanish salt-saints vs french foul-lamps).
-    string? spanishValley = null, frenchValley = null;
-    for (int v = 0; v < 500 && (spanishValley is null || frenchValley is null); v++)
+    // Find valleys whose deterministic geographic primary shading is english, french, and spanish.
+    string? englishValley = null, frenchValley = null, spanishValley = null;
+    for (int v = 0; v < 500 && (englishValley is null || frenchValley is null || spanishValley is null); v++)
     {
         string valley = $"reach:{v * 1000}:0";
-        CultureTradition[] vars = culture.VarietiesOf(valley);
-        if (spanishValley is null && vars.Length > 0 && vars[0].Shading == "spanish") spanishValley = valley;
-        if (frenchValley is null && vars.Length > 0 && vars[0].Shading == "french") frenchValley = valley;
+        string primary = ValleyRegion.PrimaryShading(valley, ValleyGeography.River | ValleyGeography.Wet, people.Cultures.MixedWeights);
+        if (englishValley is null && primary == "english") englishValley = valley;
+        if (frenchValley is null && primary == "french") frenchValley = valley;
+        if (spanishValley is null && primary == "spanish") spanishValley = valley;
     }
 
-    Check.That(spanishValley is not null && frenchValley is not null, "expected to find valleys with spanish and french primary regional traditions");
+    Check.That(englishValley is not null && frenchValley is not null && spanishValley is not null,
+        "expected deterministic valleys with english, french, and spanish primary shadings");
 
     TownSite villageSite = TownSite.For(Seated("Birch Glen", SettlementKind.Village, -40_000, 20_000, farmed: true), towns, Flat)!;
-    TownRoster spanishRoster = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, spanishValley!, culture, people);
-    TownRoster frenchRoster = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, frenchValley!, culture, people);
+    TownRoster spanishRoster = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, spanishValley!, culture, people, ValleyGeography.Dry);
+    TownRoster frenchRoster = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, frenchValley!, culture, people, ValleyGeography.River | ValleyGeography.Wet);
 
     int spanishCount = spanishRoster.People.Count(p => p.Shading == "spanish");
     int frenchCount = frenchRoster.People.Count(p => p.Shading == "french");
-    Check.That(spanishCount > 0, "village in a spanish-shaded valley should have spanish-shaded residents");
-    Check.That(frenchCount > 0, "village in a french-shaded valley should have french-shaded residents");
+    Check.Equal("spanish", spanishRoster.ValleyShading, "roster exposes valley primary shading");
+    Check.Equal("french", frenchRoster.ValleyShading, "french valley roster exposes french primary shading");
+    Check.That(spanishCount > spanishRoster.People.Count / 2, $"village in a spanish-shaded valley should have a spanish majority ({spanishCount}/{spanishRoster.People.Count})");
+    Check.That(frenchCount > frenchRoster.People.Count / 2, $"village in a french-shaded valley should have a french majority ({frenchCount}/{frenchRoster.People.Count})");
     Check.That(spanishRoster.People.Select(p => p.FullName).SequenceEqual(frenchRoster.People.Select(p => p.FullName)) == false,
-        "different valley traditions must change resolved resident names/cultural composition");
+        "different valley shadings must change resolved resident names/cultural composition");
+
+    // Cosmopolitan capital port: mixes english, french, and spanish households regardless of Lee-wide traditions.
+    TownSite capitalSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
+    TownRoster capitalRoster = TownPopulation.Resolve(TestWorldSeed, capitalSite, towns, frenchValley!, culture, people, ValleyGeography.Coastal | ValleyGeography.Keld | ValleyGeography.Wet);
+    Check.That(capitalRoster.People.Any(p => p.Shading == "english")
+        && capitalRoster.People.Any(p => p.Shading == "french")
+        && capitalRoster.People.Any(p => p.Shading == "spanish"),
+        "capital port must mix english, french, and spanish households cosmopolitically");
+
+    // Decoupling from religion (banquet approach): across several settlements, households with the same Lee-wide
+    // tradition (e.g. providence-chapels, whose tradition.Shading is 'english') include non-english households,
+    // and households are never hard-locked to tradition.Shading.
+    List<HouseholdRecord> sampleHouseholds = [.. capitalRoster.Households];
+    for (int i = 0; i < 12; i++)
+    {
+        Settlement town = Seated($"Town {i}", SettlementKind.Town, -100_000 + (i * 5000), 80_000, farmed: true);
+        if (TownSite.For(town, towns, Flat) is TownSite ts)
+            sampleHouseholds.AddRange(TownPopulation.Resolve(TestWorldSeed, ts, towns, i % 2 == 0 ? spanishValley! : frenchValley!, culture, people, ValleyGeography.River).Households);
+    }
+
+    Check.That(sampleHouseholds.Any(h => h.TraditionId == "providence-chapels" && h.Shading != "english"),
+        "french and spanish households may keep providence-chapels under the banquet approach (not hard-locked to tradition.Shading)");
+    Check.That(sampleHouseholds.GroupBy(h => h.TraditionId).Any(g => g.Select(h => h.Shading).Distinct().Count() >= 2),
+        "a single tradition is shared across households of different cultural shadings");
 });
 
 Check.Section("block swaps (#11407) preserve existing residents' PersonIds and adult/child slot keys stay disjoint", () =>

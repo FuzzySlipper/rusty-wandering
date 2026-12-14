@@ -166,7 +166,10 @@
       "fields": [
         {"path": "label", "label": "Kind", "readOnly": true},
         {"path": "capital", "label": "Capital (the start port)"},
-        {"path": "names", "label": "Names", "widget": "tags", "help": "Drawn a step of 7 through the list: its length must not be a multiple of 7, and no name may repeat across the lists."}
+        {"path": "keld", "label": "Keld-anchored names", "widget": "tags", "help": "Optional names reserved for settlements standing directly on the Keld (e.g. Keldmouth, Keld Crossing)."},
+        {"path": "english", "label": "English-shaded names", "widget": "tags", "help": "Names drawn for settlements in English-shaded valleys; no name may repeat across the file."},
+        {"path": "french", "label": "French-shaded names", "widget": "tags", "help": "Names drawn for settlements in French-shaded valleys; no name may repeat across the file."},
+        {"path": "spanish", "label": "Spanish-shaded names", "widget": "tags", "help": "Names drawn for settlements in Spanish-shaded valleys; no name may repeat across the file."}
       ]
     },
     {
@@ -223,6 +226,7 @@
         {"path": "scope", "label": "Scope", "help": "lee-wide: across the Leeward March, dominating ports and river towns; regional: given to valleys, two to a valley."},
         {"path": "kind", "label": "Kind", "help": "devotional, spiritualist, lodge, folk or institutional."},
         {"path": "shading", "label": "Tradition shading", "help": "english, french, spanish or mixed."},
+        {"path": "affinities", "label": "Geography affinities", "widget": "tags", "help": "Optional climate/landscape tags (dry, wet, river, keld, coastal, frontier, upland). Regional traditions draw in matching valleys; empty fits any valley."},
         {"path": "status", "label": "Status", "help": "draft, icon-ready, meshed or placed: how far its art has come."},
         {"path": "summary", "label": "Summary", "widget": "textarea", "help": "One or two lines: what a traveller sees."},
         {"path": "names", "label": "Names, figures and terms", "widget": "tags"},

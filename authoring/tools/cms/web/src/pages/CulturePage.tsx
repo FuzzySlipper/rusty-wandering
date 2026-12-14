@@ -11,6 +11,7 @@ interface Tradition {
   kind: string;
   status: string;
   austere: boolean;
+  affinities?: string[];
   byKind: Record<string, number>;
   valleys: number;
 }
@@ -20,6 +21,8 @@ interface Valley {
   settlements: number;
   x: number;
   z: number;
+  shading?: string;
+  geography?: string[];
   varieties: string[];
 }
 
@@ -183,6 +186,8 @@ export function CulturePage({ tradition }: { tradition?: string }) {
                 facts={{
                   Kind: settlement.kind,
                   Valley: settlement.valley,
+                  'Valley shading': valleys.get(settlement.valley)?.shading ?? 'english',
+                  'Valley geography': (valleys.get(settlement.valley)?.geography ?? []).join(', ') || 'any',
                   'Valley traditions': (valleys.get(settlement.valley)?.varieties ?? []).map(id => preview.traditions.find(t => t.id === id)?.name ?? id).join(', '),
                   'Lee-wide draws': share(settlement.leeWide, settlement.slots),
                 }}
@@ -207,6 +212,7 @@ export function CulturePage({ tradition }: { tradition?: string }) {
               <th>Tradition</th>
               <th>Scope</th>
               <th>Kind</th>
+              <th>Affinities</th>
               <th>Status</th>
               <th>Valleys</th>
               {KINDS.filter(k => preview.kinds[k]).map(k => (
@@ -226,6 +232,7 @@ export function CulturePage({ tradition }: { tradition?: string }) {
                 </td>
                 <td>{t.scope}</td>
                 <td>{t.kind}</td>
+                <td>{t.affinities && t.affinities.length > 0 ? t.affinities.join(', ') : '–'}</td>
                 <td>{t.status}</td>
                 <td>{t.scope === 'regional' ? t.valleys : '–'}</td>
                 {KINDS.filter(k => preview.kinds[k]).map(k => (
@@ -234,7 +241,7 @@ export function CulturePage({ tradition }: { tradition?: string }) {
               </tr>
             ))}
             <tr>
-              <td colSpan={5}>
+              <td colSpan={6}>
                 <strong>Lee-wide share of all draws</strong>
               </td>
               {KINDS.filter(k => preview.kinds[k]).map(k => (

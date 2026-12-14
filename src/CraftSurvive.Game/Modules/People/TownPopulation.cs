@@ -59,8 +59,9 @@ internal static class TownPopulation
         TownContent townContent,
         string valley,
         TownCulture culture,
-        PeopleCatalog catalog) =>
-        Resolve(worldSeed, site.Settlement, site.Plan, townContent, valley, culture, catalog);
+        PeopleCatalog catalog,
+        ValleyGeography geography = ValleyGeography.None) =>
+        Resolve(worldSeed, site.Settlement, site.Plan, townContent, valley, culture, catalog, geography);
 
     /// <summary>
     /// Resolves the deterministic human population of a settlement from its <see cref="TownPlan"/>,
@@ -73,7 +74,8 @@ internal static class TownPopulation
         TownContent townContent,
         string valley,
         TownCulture culture,
-        PeopleCatalog catalog)
+        PeopleCatalog catalog,
+        ValleyGeography geography = ValleyGeography.None)
     {
         ArgumentNullException.ThrowIfNull(settlement);
         ArgumentNullException.ThrowIfNull(plan);
@@ -81,6 +83,7 @@ internal static class TownPopulation
         ArgumentNullException.ThrowIfNull(culture);
         ArgumentNullException.ThrowIfNull(catalog);
 
+        string valleyShading = ValleyRegion.PrimaryShading(valley, geography, catalog.Cultures.MixedWeights);
         SettlementPopulationSpec settlementSpec = catalog.Settlements.Settlements[settlement.Kind];
         double fortuneScale = catalog.Settlements.FortuneDensity[plan.Fortune];
         double wealthScale = settlementSpec.WealthMultipliers[plan.Wealth];
@@ -106,13 +109,15 @@ internal static class TownPopulation
                 PersonAnchorRef anchor = new(column, row, building.Slot, containerKey, building.Type, fill.Length > 0 ? fill : null, building.Service);
                 string buildingKey = string.Create(CultureInfo.InvariantCulture, $"{settlement.Key}|{column},{row}/{building.Slot}");
 
-                // Housing container: draws culture tradition/shading and adult members on their own keyed stream.
+                // Housing container: draws household shading from the valley/settlement profile (decoupled from religion,
+                // #11726), then draws religious/folk tradition under the banquet approach with optional soft affinity.
                 if (container.Housing.Kind != HouseholdKind.None && container.Housing.MaxHousehold > 0)
                 {
-                    CultureBuilding cultureBuilding = building.Service is not null ? CultureBuilding.Shop : CultureBuilding.Home;
-                    CultureTradition tradition = culture.Draw(settlement.Kind, valley, blockKey, buildingKey, cultureBuilding);
-                    string shading = ResolveConcreteShading(worldSeed, buildingKey, tradition.Shading, catalog.Cultures);
+                    string shading = ValleyRegion.DrawHouseholdShading(
+                        worldSeed, buildingKey, settlement.Kind, settlement.Capital, valley, geography, catalog.Cultures.MixedWeights);
                     CulturalShadingSpec shadingSpec = catalog.Cultures.Shadings[shading];
+                    CultureBuilding cultureBuilding = building.Service is not null ? CultureBuilding.Shop : CultureBuilding.Home;
+                    CultureTradition tradition = culture.Draw(settlement.Kind, valley, blockKey, buildingKey, cultureBuilding, geography, shading);
 
                     int count = DrawHouseholdSize(worldSeed, buildingKey, container.Housing, fortuneScale * wealthScale);
                     if (count > 0)
@@ -137,7 +142,8 @@ internal static class TownPopulation
                             string memberKey = $"{worldSeed}|{settlement.Key}|{slotKey}";
                             string memberShading = householdKind == HouseholdKind.Family
                                 ? shading
-                                : ResolveConcreteShading(worldSeed, memberKey, tradition.Shading, catalog.Cultures);
+                                : ValleyRegion.DrawHouseholdShading(
+                                    worldSeed, memberKey, settlement.Kind, settlement.Capital, valley, geography, catalog.Cultures.MixedWeights);
                             CulturalShadingSpec memberShadingSpec = catalog.Cultures.Shadings[memberShading];
                             string surname = householdKind == HouseholdKind.Family
                                 ? sharedSurname
@@ -240,7 +246,11 @@ internal static class TownPopulation
             plan.Fortune,
             resolvedHouseholds,
             resolvedPeople,
-            resolvedPosts);
+            resolvedPosts)
+        {
+            ValleyShading = valleyShading,
+            Geography = geography,
+        };
     }
 
     private static PersonRecord ComposePerson(
@@ -393,12 +403,6 @@ internal static class TownPopulation
         if (containers.ContainsKey(bySlot)) return bySlot;
 
         return building.Type;
-    }
-
-    private static string ResolveConcreteShading(ulong worldSeed, string key, string rawShading, PeopleCulturesConfig cultures)
-    {
-        if (cultures.Shadings.ContainsKey(rawShading)) return rawShading;
-        return WeightedPick(cultures.MixedWeights, Unit($"{worldSeed}|{key}|mixed-shading"));
     }
 
     private static int DrawHouseholdSize(ulong worldSeed, string key, ContainerHousingSpec housing, double densityMultiplier)

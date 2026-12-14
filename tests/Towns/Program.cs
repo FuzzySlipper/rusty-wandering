@@ -1541,6 +1541,32 @@ Check.Section("culture: the catalog reads, and towns draw Lee-wide, valleys thei
         edited["traditions"]!["cairn-counters"]!["altarArt"] = bad;
         Check.That(Refused(edited.ToJsonString(), $"altarArt is '{bad}'"), $"a linked piece is an asset id, not '{bad}'");
     }
+
+    // Geography/climate affinities (#11726): regional folkways fit their valley's landscape, and unknown/duplicate tags are refused.
+    ValleyGeography wetForest = ValleyGeography.Wet | ValleyGeography.River;
+    ValleyGeography calmSouthCoast = ValleyGeography.Coastal | ValleyGeography.Wet | ValleyGeography.River;
+    ValleyGeography dryInterior = ValleyGeography.Dry | ValleyGeography.Frontier;
+    ValleyGeography keldValley = ValleyGeography.Keld | ValleyGeography.River | ValleyGeography.Wet;
+
+    Check.That(Enumerable.Range(0, 200).All(k => culture.VarietiesOf($"wet:{k}", wetForest).All(t => t.Id is not ("salt-saints" or "old-mother-keld" or "crow-wardens"))),
+        "rainy forest valley away from the Keld and frontier never draws salt-saints, old-mother-keld, or crow-wardens");
+    Check.That(Enumerable.Range(0, 200).All(k => culture.VarietiesOf($"south-coast:{k}", calmSouthCoast).All(t => t.Id is not ("crow-wardens" or "salt-saints" or "old-mother-keld"))),
+        "calm south coast never draws crow-wardens, salt-saints, or old-mother-keld");
+    Check.That(Enumerable.Range(0, 200).Any(k => culture.VarietiesOf($"dry:{k}", dryInterior).Any(t => t.Id == "salt-saints")),
+        "dry valleys draw salt-saints");
+    Check.That(Enumerable.Range(0, 200).Any(k => culture.VarietiesOf($"keld:{k}", keldValley).Any(t => t.Id == "old-mother-keld")),
+        "Keld valleys draw old-mother-keld");
+    Check.That(Enumerable.Range(0, 200).Any(k => culture.VarietiesOf($"frontier:{k}", ValleyGeography.Frontier | ValleyGeography.Upland).Any(t => t.Id == "crow-wardens")),
+        "frontier upland valleys draw crow-wardens");
+    Check.That(culture.VarietiesOf("dry-only:1", ValleyGeography.Dry).Length == TownCulture.VarietiesPerValley,
+        "a valley with exact affinity matches still receives VarietiesPerValley distinct regional traditions");
+
+    edited = Catalog();
+    edited["traditions"]!["salt-saints"]!["affinities"] = new JsonArray("desert");
+    Check.That(Refused(edited.ToJsonString(), "unknown tag 'desert'"), "an unknown geography affinity tag is refused");
+    edited = Catalog();
+    edited["traditions"]!["salt-saints"]!["affinities"] = new JsonArray("dry", "dry");
+    Check.That(Refused(edited.ToJsonString(), "lists 'dry' more than once"), "duplicate geography affinity tags are refused");
 });
 
 Check.Section("small and medium river towns (2x2, 2x3, 3x2, 3x3) always include residential housing (#11708)", () =>

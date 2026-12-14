@@ -22,11 +22,7 @@ internal static class PeoplePreview
             ? unchecked((ulong)seedEl.GetInt64())
             : 19UL;
 
-        using JsonDocument drainage = JsonDocument.Parse(File.ReadAllText(Path.Combine(golden, "drainage.json")));
-        JsonElement[] reaches = [.. drainage.RootElement.GetProperty("reaches").EnumerateArray()];
-        int[] downstream = [.. reaches.Select(reach => reach.TryGetProperty("downstream", out JsonElement d) && d.ValueKind == JsonValueKind.Number ? d.GetInt32() : -1)];
-        double[] catchment = [.. reaches.Select(reach => reach.GetProperty("catchmentKm2").GetDouble())];
-        string[] reachKeys = [.. reaches.Select(reach => reach.GetProperty("key").GetString() ?? "")];
+        GoldenValley goldenValley = GoldenValley.Load(golden);
 
         // Load exported stood town plans and grids when golden-seed towns/ exists so measured choices (mills, cut grids, inland) match the game exactly.
         Dictionary<string, TownExportMeta> townMeta = ReadExportedTownMeta(golden);
@@ -52,7 +48,9 @@ internal static class PeoplePreview
                     : SettlementReason.Mouth;
             bool capital = place.TryGetProperty("capital", out JsonElement cap) && cap.ValueKind == JsonValueKind.True;
             bool farmed = place.TryGetProperty("farmed", out JsonElement frm) && frm.ValueKind == JsonValueKind.True;
-            string valley = TownCulture.Valley(reach, k => downstream[k], k => catchment[k], k => reachKeys[k], reaches.Length, x, z);
+            (string valley, ValleyGeography geography) = goldenValley.Resolve(reach, x, z);
+            string valleyShading = ValleyRegion.PrimaryShading(valley, geography, people.Cultures.MixedWeights);
+            JsonArray geoArray = new([.. ValleyRegion.ToTagNames(geography).Select(tag => (JsonNode)tag)]);
 
             TownExportMeta? meta = townMeta.GetValueOrDefault(key);
             TownGround ground = BuildGround(kind, key, x, z, meta);
@@ -81,6 +79,8 @@ internal static class PeoplePreview
                     ["x"] = x,
                     ["z"] = z,
                     ["valley"] = valley,
+                    ["valleyShading"] = valleyShading,
+                    ["geography"] = geoArray,
                     ["wealth"] = TownWealth.Of(settlement, TownPlanner.Hash(key)).ToString(),
                     ["fortune"] = TownWealth.FortuneOf(settlement, TownPlanner.Hash(key)).ToString(),
                     ["planSource"] = "none",
@@ -97,7 +97,7 @@ internal static class PeoplePreview
                 continue;
             }
 
-            TownRoster roster = TownPopulation.Resolve(worldSeed, settlement, plan, townContent, valley, culture, people);
+            TownRoster roster = TownPopulation.Resolve(worldSeed, settlement, plan, townContent, valley, culture, people, geography);
             totalPeople += roster.People.Count;
             totalHouseholds += roster.Households.Count;
             totalPosts += roster.WorkPosts.Count;
@@ -128,6 +128,8 @@ internal static class PeoplePreview
                 ["x"] = x,
                 ["z"] = z,
                 ["valley"] = valley,
+                ["valleyShading"] = roster.ValleyShading,
+                ["geography"] = geoArray,
                 ["wealth"] = roster.Wealth.ToString(),
                 ["fortune"] = roster.Fortune.ToString(),
                 ["planSource"] = plan.Source,
@@ -172,10 +174,11 @@ internal static class PeoplePreview
         }
 
         JsonArray trunks = [];
-        for (int k = 0; k < reaches.Length; k++)
+        for (int k = 0; k < goldenValley.ReachCount; k++)
         {
-            if (catchment[k] < TownCulture.TrunkCatchmentKm2) continue;
-            double[] points = [.. reaches[k].GetProperty("points").EnumerateArray().Select(p => p.GetDouble())];
+            if (goldenValley.Catchment(k) < TownCulture.TrunkCatchmentKm2) continue;
+            double[] points = goldenValley.Points(k);
+            if (points.Length < 2) continue;
             JsonArray kept = [];
             for (int p = 0; p + 1 < points.Length; p += 2 * TrunkPointStride) { kept.Add(points[p]); kept.Add(points[p + 1]); }
             kept.Add(points[^2]);

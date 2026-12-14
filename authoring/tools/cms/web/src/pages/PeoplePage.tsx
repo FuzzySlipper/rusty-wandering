@@ -41,6 +41,8 @@ interface SettlementCensus {
   x: number;
   z: number;
   valley: string;
+  valleyShading?: string;
+  geography?: string[];
   wealth: string;
   fortune: string;
   planSource: string;
@@ -312,6 +314,8 @@ export function PeoplePage({ settlementKey }: { settlementKey?: string }) {
             facts={{
               Key: selected.key,
               Valley: selected.valley,
+              'Valley shading': selected.valleyShading ?? 'english',
+              'Valley geography': (selected.geography ?? []).join(', ') || 'any',
               'Wealth / Fortune': `${selected.wealth} / ${selected.fortune}`,
               Plan: selected.planSource,
               Workposts: `${selected.filledWorkposts} / ${selected.workpostCount}`,

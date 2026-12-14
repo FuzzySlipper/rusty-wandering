@@ -182,6 +182,12 @@ internal sealed record TownRoster(
     IReadOnlyList<PersonRecord> People,
     IReadOnlyList<WorkPostRecord> WorkPosts)
 {
+    /// <summary>Primary settler shading of the valley/region (#11726).</summary>
+    internal string ValleyShading { get; init; } = "english";
+
+    /// <summary>Climate/geography traits of the valley/region (#11726).</summary>
+    internal ValleyGeography Geography { get; init; } = ValleyGeography.None;
+
     internal PersonRecord? Find(PersonId id)
     {
         foreach (PersonRecord person in People)

@@ -1,5 +1,5 @@
 {
- "about": "Wandering Years' culture traditions (#11565), as den-wiki wandering-years/religion-and-customs settles them: religion and folkways as background texture, for the house altars, murals, slogans, shop displays and wayside markers a town's buildings show. lee-wide traditions span the Leeward March and dominate ports and river towns; regional ones are given to valleys, two to a valley, and dominate the villages and hamlets there. A tradition's art fields describe the pieces until they are made; emblemArt and muralArt (images) and altarArt, displayArt and waysideArt (meshes) link the made ones by their Asset Studio asset id, and stay out of a draft. urbanWeight and ruralWeight weigh a lee-wide tradition in towns and in the country (and a regional one's share of the valleys); grouping is how strongly a town block keeps one tradition; austere ones are what institutional buildings (a signal house, a Reckoning House office) show. Placement: CraftSurvive.Game.Modules.Towns.TownCulture.",
+ "about": "Wandering Years' culture traditions (#11565, #11726), as den-wiki wandering-years/religion-and-customs settles them: religion and folkways as background texture, for the house altars, murals, slogans, shop displays and wayside markers a town's buildings show. lee-wide traditions span the Leeward March and dominate ports and river towns; regional ones are given to valleys, two to a valley, weighted by ruralWeight and optional geography/climate affinities (dry, wet, river, keld, coastal, frontier, upland), and dominate the villages and hamlets there. A tradition's art fields describe the pieces until they are made; emblemArt and muralArt (images) and altarArt, displayArt and waysideArt (meshes) link the made ones by their Asset Studio asset id, and stay out of a draft. urbanWeight and ruralWeight weigh a lee-wide tradition in towns and in the country (and a regional one's share of the valleys); grouping is how strongly a town block keeps one tradition; austere ones are what institutional buildings (a signal house, a Reckoning House office) show. Placement: CraftSurvive.Game.Modules.Towns.TownCulture.",
  "wiki": [
   "wandering-years/religion-and-customs",
   "wandering-years/naming-and-culture"
@@ -227,6 +227,10 @@
    "ruralWeight": 1,
    "grouping": 0.5,
    "austere": false,
+   "affinities": [
+    "river",
+    "wet"
+   ],
    "waysideArt": "towns/kit/landing-bell"
   },
   "old-mother-keld": {
@@ -261,7 +265,10 @@
    "urbanWeight": 1,
    "ruralWeight": 1,
    "grouping": 0.6,
-   "austere": false
+   "austere": false,
+   "affinities": [
+    "keld"
+   ]
   },
   "crow-wardens": {
    "name": "The Crow Wardens",
@@ -295,7 +302,11 @@
    "urbanWeight": 1,
    "ruralWeight": 1,
    "grouping": 0.6,
-   "austere": false
+   "austere": false,
+   "affinities": [
+    "frontier",
+    "upland"
+   ]
   },
   "salt-saints": {
    "name": "The Salt Saints",
@@ -328,7 +339,10 @@
    "urbanWeight": 1,
    "ruralWeight": 1,
    "grouping": 0.6,
-   "austere": false
+   "austere": false,
+   "affinities": [
+    "dry"
+   ]
   },
   "cairn-counters": {
    "name": "The Cairn Counters",
@@ -362,6 +376,11 @@
    "ruralWeight": 1,
    "grouping": 0.5,
    "austere": false,
+   "affinities": [
+    "upland",
+    "frontier",
+    "dry"
+   ],
    "emblemArt": "textures/places/cairn",
    "waysideArt": "models/places/cairn"
   },
@@ -396,7 +415,11 @@
    "urbanWeight": 1,
    "ruralWeight": 1,
    "grouping": 0.6,
-   "austere": false
+   "austere": false,
+   "affinities": [
+    "coastal",
+    "wet"
+   ]
   },
   "bridge-ribbons": {
    "name": "The Bridge Ribbons",
@@ -429,7 +452,11 @@
    "urbanWeight": 1,
    "ruralWeight": 1,
    "grouping": 0.5,
-   "austere": false
+   "austere": false,
+   "affinities": [
+    "river",
+    "coastal"
+   ]
   }
  }
 }

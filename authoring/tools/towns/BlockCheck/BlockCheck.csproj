@@ -16,7 +16,7 @@
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
-    <Compile Include="$(ProductModules)WorldGen/Settlement.cs;$(ProductModules)WorldGen/TownGround.cs;$(ProductModules)WorldGen/GenerationConstants.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)WorldGen/Settlement.cs;$(ProductModules)WorldGen/TownGround.cs;$(ProductModules)WorldGen/GenerationConstants.cs;$(ProductModules)WorldGen/MapBiome.cs;$(ProductModules)WorldGen/ValleyRegion.cs" LinkBase="Product/WorldGen" />
     <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/SaveEnvelope.cs;$(ProductModules)World/SaveManifest.cs;$(ProductModules)World/ProductSaveSlot.cs;$(ProductModules)World/ProductStore.cs;$(ProductModules)World/SaveRestore.cs;$(ProductModules)World/EngineClock.cs" LinkBase="Product/World" />

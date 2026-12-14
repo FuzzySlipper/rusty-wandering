@@ -62,7 +62,6 @@ internal static class Settlements
     private const double CanyonProbeMetres = 4;
 
     private const ulong NameSalt = 0x3C6EF372FE94F82BUL;
-    private const int NameStep = SettlementNames.Step;
 
     private sealed record Seating(IReadOnlyList<Settlement> Towns, IReadOnlyList<Settlement> Unfit);
 
@@ -601,6 +600,9 @@ internal static class Settlements
         double largestFlow = harbours.Count == 0 ? 0 : harbours.Max(h => h.Reach.Flow);
 
         ulong seed = continent.Configuration.Contract.GeographyNoiseSeed ^ NameSalt;
+        int keldMouth = WorldValley.KeldMouthReach(continent, drainage);
+        HashSet<int> keldTrunk = WorldValley.KeldTrunkReaches(continent, drainage);
+        HashSet<string> usedNames = new(StringComparer.Ordinal) { SettlementNames.Shared.Capital };
         List<Settlement> chosen = [];
         // The design's hold stands apart too: no river town crowds it.
         (double X, double Z)[] holds = [.. (FrontierBound.For(continent)?.Sites ?? []).Where(site => site.Kind == nameof(SettlementKind.Hold)).Select(site => (site.X, site.Z))];
@@ -654,7 +656,6 @@ internal static class Settlements
             if (mouth.Id != port.Id && mouth.Class >= Navigability.Boat)
                 candidates.Add((Shore(mouth), mouth.Id, SettlementReason.Harbour, Weigh(mouth.Id, HarbourWeight)));
 
-        int named = 0;
         // A river town stands on fresh water (#11482): never at a mouth on the open sea, which is a port's.
         bool Fresh(int reach) => !SettledLand.OnSaltWater(continent, network, network.Reaches[reach]);
         // Towns spread up the port's own river first, as many as its spacing allows; only then elsewhere.
@@ -663,10 +664,14 @@ internal static class Settlements
         {
             if (chosen.Count >= townCount + 1) break;
             if (Temperature(node) < TownCoolest || Stand(grid, node, TownUsable, StandCells(network, reach)) is not int site) continue;
-            Settlement town = new(Pick(SettlementNames.Shared.Of(SettlementKind.Town), seed, named + 1), SettlementKind.Town, grid.X(site), grid.Z(site), reach, reason, score)
+            double sx = grid.X(site), sz = grid.Z(site);
+            ResolvedValley valley = WorldValley.Resolve(continent, drainage, keldMouth, reach, sx, sz);
+            bool keldAnchored = keldTrunk.Contains(reach);
+            string name = SettlementNames.Shared.PreviewPick(SettlementKind.Town, valley.PrimaryShading, keldAnchored, seed, usedNames);
+            Settlement town = new(name, SettlementKind.Town, sx, sz, reach, reason, score)
             { Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Town, site) };
             if (!Seatable(town)) continue;
-            named++;
+            usedNames.Add(name);
             chosen.Add(town);
         }
 
@@ -694,12 +699,4 @@ internal static class Settlements
 
     /// <summary>The seed a continent's settlement names are drawn from.</summary>
     internal static ulong NameSeed(WorldMap continent) => continent.Configuration.Contract.GeographyNoiseSeed ^ NameSalt;
-
-    /// <summary>A name from a list, drawn from the seed without repeating within a world.</summary>
-    internal static string Pick(string[] names, ulong seed, int index)
-    {
-        // The step is coprime to every list's length (SettlementNames.Read refuses one it divides), so a world never draws the same name twice.
-        int offset = Math.Clamp((int)(MapNoise.Unit(seed, 0, 0) * names.Length), 0, names.Length - 1);
-        return names[(offset + (index * NameStep)) % names.Length];
-    }
 }

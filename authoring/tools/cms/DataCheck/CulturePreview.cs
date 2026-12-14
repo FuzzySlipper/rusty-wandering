@@ -31,18 +31,11 @@ internal static class CulturePreview
 
     internal static string Run(TownCulture culture, string golden)
     {
-        using JsonDocument drainage = JsonDocument.Parse(File.ReadAllText(Path.Combine(golden, "drainage.json")));
-        JsonElement[] reaches = [.. drainage.RootElement.GetProperty("reaches").EnumerateArray()];
-        int[] downstream = [.. reaches.Select(reach => reach.TryGetProperty("downstream", out JsonElement d) && d.ValueKind == JsonValueKind.Number ? d.GetInt32() : -1)];
-        double[] catchment = [.. reaches.Select(reach => reach.GetProperty("catchmentKm2").GetDouble())];
-        string[] keys = [.. reaches.Select(reach => reach.GetProperty("key").GetString() ?? "")];
-        // The export lists reaches by id; a reach's id is its index.
-        for (int k = 0; k < reaches.Length; k++)
-            if (reaches[k].GetProperty("id").GetInt32() != k) throw new InvalidDataException($"drainage.json lists reach {reaches[k].GetProperty("id").GetInt32()} at {k}.");
+        GoldenValley goldenValley = GoldenValley.Load(golden);
 
         using JsonDocument places = JsonDocument.Parse(File.ReadAllText(Path.Combine(golden, "places.json")));
         JsonArray settlements = [];
-        Dictionary<string, (List<string> Members, double X, double Z)> valleys = [];
+        Dictionary<string, (List<string> Members, double X, double Z, ValleyGeography Geography)> valleys = [];
         Dictionary<string, Dictionary<string, int>> byKind = [];
         Dictionary<string, (int Slots, int LeeWide)> kinds = [];
         foreach (JsonElement place in places.RootElement.GetProperty("settlements").EnumerateArray())
@@ -51,17 +44,17 @@ internal static class CulturePreview
             string key = place.GetProperty("key").GetString()!;
             double x = place.GetProperty("x").GetDouble(), z = place.GetProperty("z").GetDouble();
             int reach = place.TryGetProperty("reach", out JsonElement r) && r.ValueKind == JsonValueKind.Number ? r.GetInt32() : -1;
-            string valley = TownCulture.Valley(reach, k => downstream[k], k => catchment[k], k => keys[k], reaches.Length, x, z);
-            if (!valleys.TryGetValue(valley, out var entry)) valleys[valley] = entry = ([], 0, 0);
+            (string valley, ValleyGeography geography) = goldenValley.Resolve(reach, x, z);
+            if (!valleys.TryGetValue(valley, out var entry)) valleys[valley] = entry = ([], 0, 0, geography);
             entry.Members.Add(key);
-            valleys[valley] = (entry.Members, entry.X + x, entry.Z + z);
+            valleys[valley] = (entry.Members, entry.X + x, entry.Z + z, entry.Geography);
 
             Dictionary<string, int> draws = [];
             int slots = 0, leeWide = 0;
             (int homes, int shops, int institutions) = Spread(kind);
             void Slot(CultureBuilding building, int index)
             {
-                CultureTradition t = culture.Draw(kind, valley, $"{key}|block:{index / SlotsPerBlock}", $"{key}|{building}:{index}", building);
+                CultureTradition t = culture.Draw(kind, valley, $"{key}|block:{index / SlotsPerBlock}", $"{key}|{building}:{index}", building, geography);
                 draws[t.Id] = draws.GetValueOrDefault(t.Id) + 1;
                 slots++;
                 if (t.Scope == CultureScope.LeeWide) leeWide++;
@@ -83,10 +76,11 @@ internal static class CulturePreview
         }
 
         JsonArray trunks = [];
-        for (int k = 0; k < reaches.Length; k++)
+        for (int k = 0; k < goldenValley.ReachCount; k++)
         {
-            if (catchment[k] < TownCulture.TrunkCatchmentKm2) continue;
-            double[] points = [.. reaches[k].GetProperty("points").EnumerateArray().Select(p => p.GetDouble())];
+            if (goldenValley.Catchment(k) < TownCulture.TrunkCatchmentKm2) continue;
+            double[] points = goldenValley.Points(k);
+            if (points.Length < 2) continue;
             JsonArray kept = [];
             for (int p = 0; p + 1 < points.Length; p += 2 * TrunkPointStride) { kept.Add(points[p]); kept.Add(points[p + 1]); }
             kept.Add(points[^2]);
@@ -102,14 +96,17 @@ internal static class CulturePreview
             {
                 ["id"] = t.Id, ["name"] = t.Name, ["scope"] = t.Scope == CultureScope.LeeWide ? "lee-wide" : "regional", ["kind"] = t.Kind,
                 ["status"] = t.Status, ["austere"] = t.Austere,
+                ["affinities"] = new JsonArray([.. t.Affinities.Select(a => (JsonNode)a)]),
                 ["byKind"] = new JsonObject((byKind.GetValueOrDefault(t.Id) ?? []).Select(d => KeyValuePair.Create(d.Key, (JsonNode?)d.Value))),
-                ["valleys"] = valleys.Keys.Count(v => culture.VarietiesOf(v).Contains(t)),
+                ["valleys"] = valleys.Count(v => culture.VarietiesOf(v.Key, v.Value.Geography).Contains(t)),
             })]),
             ["kinds"] = new JsonObject(kinds.Select(k => KeyValuePair.Create(k.Key, (JsonNode?)new JsonObject { ["slots"] = k.Value.Slots, ["leeWide"] = k.Value.LeeWide }))),
             ["valleys"] = new JsonArray([.. valleys.Select(v => (JsonNode)new JsonObject
             {
                 ["key"] = v.Key, ["settlements"] = v.Value.Members.Count, ["x"] = v.Value.X / v.Value.Members.Count, ["z"] = v.Value.Z / v.Value.Members.Count,
-                ["varieties"] = new JsonArray([.. culture.VarietiesOf(v.Key).Select(t => (JsonNode)t.Id)]),
+                ["shading"] = ValleyRegion.PrimaryShading(v.Key, v.Value.Geography),
+                ["geography"] = new JsonArray([.. ValleyRegion.ToTagNames(v.Value.Geography).Select(tag => (JsonNode)tag)]),
+                ["varieties"] = new JsonArray([.. culture.VarietiesOf(v.Key, v.Value.Geography).Select(t => (JsonNode)t.Id)]),
             })]),
             ["settlements"] = settlements,
             ["trunks"] = trunks,

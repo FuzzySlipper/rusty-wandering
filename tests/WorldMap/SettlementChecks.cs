@@ -212,6 +212,31 @@ internal static class SettlementChecks
         string[] twice = [.. places.GroupBy(p => p.Name).Where(g => g.Count() > 1).Select(g => g.Key)];
         Check.That(twice.Length == 0, $"seed {seed}: every place's name, its key, is its own ({string.Join(", ", twice)} twice)");
 
+        // Settlement names align with their valley's primary settler shading, and Keld-anchored sites draw Keld-derived names (#11726).
+        MapDrainage drainage = MapRegions.For(map).Drainage;
+        int keldMouth = WorldValley.KeldMouthReach(map, drainage);
+        Check.That(places.Any(p => p.Name.Contains("Keld", StringComparison.Ordinal)),
+            $"seed {seed}: Keld-anchored settlements include a Keld-derived name (#11726)");
+        List<string> shadingMismatches = [];
+        foreach (Settlement place in places)
+        {
+            if (place.Capital || !SettlementNames.Named.Contains(place.Kind)) continue;
+            string? pool = SettlementNames.Shared.PoolOf(place.Name);
+            if (pool is null or "keld") continue;
+            ResolvedValley valley = WorldValley.Resolve(map, drainage, keldMouth, place.Reach, place.X, place.Z);
+            if (!string.Equals(pool, valley.PrimaryShading, StringComparison.Ordinal))
+            {
+                // Only allowed if that kind's valley shading pool was completely exhausted on this seed.
+                int inPool = SettlementNames.Shared.Of(place.Kind, valley.PrimaryShading).Length;
+                int usedFromPool = places.Count(p => p.Kind == place.Kind && SettlementNames.Shared.PoolOf(p.Name) == valley.PrimaryShading);
+                if (usedFromPool < inPool)
+                    shadingMismatches.Add($"{place.Kind} {place.Name} ({pool} != valley {valley.PrimaryShading})");
+            }
+        }
+
+        Check.That(shadingMismatches.Count == 0,
+            $"seed {seed}: every non-Keld settlement name matches its valley's primary shading ({string.Join(", ", shadingMismatches.Take(5))})");
+
         Settlement[] towns = [.. places.Where(p => p.Kind == SettlementKind.Town)];
         int Farmsteads(Settlement place) => places.Count(p => p.Kind == SettlementKind.Farmstead && p.Parent == place.Name);
         string[] salt = [.. towns.Where(t => t.Reach >= 0 && SettledLand.OnSaltWater(map, network, network.Reaches[t.Reach])).Select(t => t.Name)];

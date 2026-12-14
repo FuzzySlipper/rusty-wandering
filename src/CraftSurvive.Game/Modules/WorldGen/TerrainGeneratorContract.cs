@@ -258,9 +258,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// wander, is its place among the farmed places whether or not each stands, so a place passed over as unfit no longer moves
     /// the lanes of those listed after it;
     /// version 108 names the settlements as the wiki's settled naming does (#11519): the capital is Port Lee and every other place
-    /// draws from content/game/settlements/names.json; a place's name is its key, which draws its town, farmland and seat.
+    /// draws from content/game/settlements/names.json; a place's name is its key, which draws its town, farmland and seat;
+    /// version 109 aligns settlement names with deterministic valley settler shading (english, french, spanish) and restores
+    /// Keld-anchored names (Keldmouth, Keld Crossing, Upper Keld, Keld Ford, Keld Bank) in content/game/settlements/names.json (#11726).
     /// </summary>
-    internal const uint CurrentVersion = 108;
+    internal const uint CurrentVersion = 109;
 
     private const string GenerationScope = "craftsurvive.terrain";
 

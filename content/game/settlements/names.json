@@ -1,10 +1,13 @@
 {
- "about": "Settlement names (#11519), by kind, drawn by the world recipe (Settlements, SettledLand): the capital is the start port; every other place draws from its kind's list by the world's seed, a step of 7 through the list, so a list's length must not be a multiple of 7 and no name may repeat across the lists (a place's name is its key: its town plan, farmland and seat are drawn from it). Editing a list moves the goldens: bump the generator and record them again. Naming rules: wiki wandering-years/naming-and-culture, 'Settlement and people naming rules'.",
+ "about": "Settlement names (#11519, #11726), partitioned by kind, valley settler shading (english, french, spanish), and optional Keld-anchored sites (keld): the capital is the start port; every other settlement draws deterministically from the pool matching its valley's primary shading (or keld for Keld-anchored ports, towns and villages), skipping names already used in the world. No name may repeat across any kind or pool (a place's name is its key: its town plan, farmland and seat are drawn from it). Editing a list moves the goldens: bump the generator version and record them again. Naming rules: wiki wandering-years/naming-and-culture, 'Settlement and people naming rules'.",
  "kinds": {
   "Port": {
    "label": "Ports: chartered, maritime, the oldest layer",
    "capital": "Port Lee",
-   "names": [
+   "keld": [
+    "Keldmouth"
+   ],
+   "english": [
     "Saltgate",
     "Eastbreak",
     "Bellhaven",
@@ -12,47 +15,71 @@
     "Bighthaven",
     "Anchorage",
     "Fairwater",
+    "Mercy Harbour",
+    "New Verden"
+   ],
+   "french": [
     "Pointe Grise",
     "Saint-Luc",
+    "Point Marle",
+    "Saint-Marle"
+   ],
+   "spanish": [
     "Puerto Cal",
     "San Tomas",
-    "Mercy Harbour"
+    "Puerto Alto",
+    "Cabo Blanco"
    ]
   },
   "Town": {
    "label": "River towns: mills, portages, confluences, factors",
-   "names": [
+   "keld": [
+    "Keld Crossing",
+    "Upper Keld"
+   ],
+   "english": [
     "Highwater",
     "Two Waters",
-    "Grand Portage",
     "Weir Falls",
-    "Sault-en-Bas",
     "Oxbow",
     "Stonebridge",
     "Coldwater",
     "Alder Reach",
-    "Roche Bend",
     "Saltpetre Falls",
     "Barrow Landing",
     "Providence",
+    "Millbrook"
+   ],
+   "french": [
+    "Grand Portage",
+    "Sault-en-Bas",
+    "Roche Bend",
+    "Pont-Neuf",
+    "Sault-du-Nord",
+    "Pointe Claire"
+   ],
+   "spanish": [
     "Paso Verde",
     "Rio Seco",
     "Villa Piedra",
     "Santa Clara",
-    "Millbrook"
+    "Paso Hondo",
+    "Puente Viejo"
    ]
   },
   "Village": {
    "label": "Villages: fords, creeks, trail junctions",
-   "names": [
+   "keld": [
+    "Keld Ford",
+    "Keld Bank"
+   ],
+   "english": [
     "Cedar Run",
     "Pine Creek",
     "Birch Glen",
     "Mill Hollow",
     "Blackwater Ford",
     "Gravel Run",
-    "Roche Creek",
-    "Saint-Remi",
     "Salt Creek",
     "Mercy Creek",
     "Bear Hollow",
@@ -60,11 +87,6 @@
     "Dry Fork",
     "Hallowell",
     "Cairn Cross",
-    "Loma Roja",
-    "Mesa Bend",
-    "Salina Ford",
-    "Vega Alta",
-    "Piedra Cross",
     "Elk Run",
     "Willow Ford",
     "Stony Brook",
@@ -75,21 +97,40 @@
     "Otter Creek",
     "Ash Hollow",
     "Chapel Ford",
+    "Plum Run"
+   ],
+   "french": [
+    "Roche Creek",
+    "Saint-Remi",
     "Sainte-Anne",
     "Roche Fendue",
     "Belle Rive",
+    "Sault Rouge",
+    "Riviere Claire",
+    "Pointe Basse",
+    "Saint-Denis",
+    "Bois-Vert",
+    "Grand Gue",
+    "Coteau Blanc"
+   ],
+   "spanish": [
+    "Loma Roja",
+    "Mesa Bend",
+    "Salina Ford",
+    "Vega Alta",
+    "Piedra Cross",
     "Arroyo Hondo",
     "Vega Baja",
     "San Lucas",
     "Santa Ines",
     "Loma Alta",
-    "Plum Run",
-    "Sault Rouge"
+    "Agua Clara",
+    "Cuesta Blanca"
    ]
   },
   "Hamlet": {
    "label": "Hamlets: small farming clusters among the fields",
-   "names": [
+   "english": [
     "Barley Close",
     "Clover Hill",
     "Larch Hill",
@@ -106,9 +147,6 @@
     "Hickory Flat",
     "Fallow Ground",
     "Red Clay",
-    "Caliche Flat",
-    "Loma Seca",
-    "Arroyo Well",
     "Oat Hill",
     "Flax Field",
     "Stony Lonesome",
@@ -123,18 +161,44 @@
     "Spring Lot",
     "Mulberry Hill",
     "Grange Hill",
+    "Pawpaw Hollow"
+   ],
+   "french": [
     "Les Prairies",
     "Petit Champ",
     "Champ-Vert",
+    "Fond-du-Bois",
+    "Clos-Neuf",
+    "Haute-Terre",
+    "Pre-Long",
+    "Val-Clair",
+    "Les Saules",
+    "Combe-Basse",
+    "Moulin-Vieux",
+    "Ferme-Haute",
+    "Les Ormes",
+    "Terre-Noire"
+   ],
+   "spanish": [
+    "Caliche Flat",
+    "Loma Seca",
+    "Arroyo Well",
     "Huerta Vieja",
     "Llano Verde",
     "Rancho Seco",
-    "Pawpaw Hollow"
+    "Campo Alto",
+    "Prado Verde",
+    "Valle Seco",
+    "Fuente Fria",
+    "Eras Altas",
+    "Tierra Roja",
+    "Ojo Claro",
+    "Cerrito"
    ]
   },
   "TradingPost": {
    "label": "Trading posts: the wild edge, relic trade, passes and tower approaches",
-   "names": [
+   "english": [
     "Lastwater",
     "Outbound",
     "Cairn Post",
@@ -149,9 +213,19 @@
     "Dead-Reckon",
     "Dry Basin",
     "Rim Post",
-    "Cold Torch",
+    "Cold Torch"
+   ],
+   "french": [
+    "Poste-du-Nord",
+    "Garde-Roche",
+    "Haute-Borne",
+    "Passe-Froide"
+   ],
+   "spanish": [
     "Presidio Seco",
-    "Mirador Post"
+    "Mirador Post",
+    "Atalaya",
+    "Paso Alto"
    ]
   }
  }

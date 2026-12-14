@@ -36,30 +36,25 @@ public sealed partial class CraftSurviveProduct
     private static TownCulture ReadTownCulture(ProductContent content) =>
         TownCulture.Read(content.ReadText(CultureCatalogPath));
 
-    /// <summary>Computes a settlement's valley key using the world's walked drainage, matching <see cref="WorldExport"/>.</summary>
-    private string ValleyOf(Modules.WorldGen.Settlement settlement)
+    /// <summary>Computes a settlement's valley key and geography traits using the world's walked drainage (#11726).</summary>
+    private (string Valley, ValleyGeography Geography) ValleyOf(Modules.WorldGen.Settlement settlement)
     {
         WorldMap map = worlds.Current.Map;
         MapDrainage? drainage = map.Scale.Continental ? MapRegions.For(map).Drainage : null;
         if (drainage is null)
-            return TownCulture.Valley(-1, _ => -1, _ => 0, _ => "", 0, settlement.X, settlement.Z);
+            return (ValleyRegion.Key(-1, _ => -1, _ => 0, _ => "", 0, settlement.X, settlement.Z), ValleyGeography.None);
 
-        IReadOnlyList<Reach> reaches = drainage.Network.Reaches;
-        return TownCulture.Valley(
-            settlement.Reach,
-            index => reaches[index].Downstream,
-            index => reaches[index].CatchmentSquareKilometres,
-            index => WorldExport.ReachKey(drainage, reaches[index]),
-            reaches.Count,
-            settlement.X,
-            settlement.Z);
+        int keldMouth = WorldValley.KeldMouthReach(map, drainage);
+        ResolvedValley resolved = WorldValley.Resolve(map, drainage, keldMouth, settlement.Reach, settlement.X, settlement.Z);
+        return (resolved.Key, resolved.Geography);
     }
 
     /// <summary>Resolves one stood town's human population lazily from the current world seed and prunes stale ledger slots.</summary>
     private TownRoster ResolvePeople(TownSite site)
     {
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
-        TownRoster roster = TownPopulation.Resolve(worldSeed, site, townContent, ValleyOf(site.Settlement), townCulture, peopleCatalog);
+        (string valley, ValleyGeography geography) = ValleyOf(site.Settlement);
+        TownRoster roster = TownPopulation.Resolve(worldSeed, site, townContent, valley, townCulture, peopleCatalog, geography);
         peopleLedger.ReconcileTown(roster);
         return roster;
     }
@@ -87,7 +82,8 @@ public sealed partial class CraftSurviveProduct
                 if (!Places().TryGetValue(settlementKey, out WalkedPlace? place)) return null;
                 if (StandTown(place) is not TownSite site) return null;
                 ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
-                TownRoster roster = TownPopulation.Resolve(worldSeed, site, townContent, ValleyOf(site.Settlement), townCulture, peopleCatalog);
+                (string valley, ValleyGeography geography) = ValleyOf(site.Settlement);
+                TownRoster roster = TownPopulation.Resolve(worldSeed, site, townContent, valley, townCulture, peopleCatalog, geography);
                 return new HashSet<PersonId>(roster.People.Select(p => p.Id));
             },
             resolveNotableIds: () => new HashSet<PersonId>(ResolveWorldNotables().Select(n => n.Notable.Id)));
@@ -434,8 +430,9 @@ public sealed partial class CraftSurviveProduct
         int filledPosts = roster.WorkPosts.Count(p => p.AssigneeId is not null);
 
         StringBuilder sb = new();
+        string geoTags = roster.Geography == ValleyGeography.None ? "any" : string.Join(",", ValleyRegion.ToTagNames(roster.Geography));
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"{roster.SettlementKey} kind={roster.Kind} valley={roster.Valley} wealth={roster.Wealth} fortune={roster.Fortune} " +
+            $"{roster.SettlementKey} kind={roster.Kind} valley={roster.Valley} ({roster.ValleyShading}; {geoTags}) wealth={roster.Wealth} fortune={roster.Fortune} " +
             $"people={roster.People.Count} households={roster.Households.Count} workposts={filledPosts}/{roster.WorkPosts.Count}"));
         sb.AppendLine($"roles: {(roles.Length > 0 ? roles : "none")}");
         sb.AppendLine($"shadings: {(shadings.Length > 0 ? shadings : "none")}");
