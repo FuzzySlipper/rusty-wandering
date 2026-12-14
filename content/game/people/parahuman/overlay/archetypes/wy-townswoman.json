@@ -28,7 +28,7 @@
       "outfit.neckDepth": -0.012,
       "outfit.neckWidth": -0.008,
       "outfit.hemLength": -0.14,
-      "outfit.sleeveLength": 1.08,
+      "outfit.sleeveLength": 0.92,
       "outfit.bottom": "long-skirt",
       "outfit.armor": "none",
       "outfit.belt": "cinched",
@@ -149,7 +149,7 @@
       {
         "style": "shirt",
         "neckline": "crew",
-        "sleeveLength": 1.04,
+        "sleeveLength": 0.92,
         "hemLength": -0.14,
         "texture": "wy-bodice-blouse-tintable",
         "weight": 0.28
@@ -157,7 +157,7 @@
       {
         "style": "shirt",
         "neckline": "crew",
-        "sleeveLength": 1.04,
+        "sleeveLength": 0.92,
         "hemLength": -0.14,
         "texture": "wy-fichu-bodice",
         "weight": 0.24
@@ -165,7 +165,7 @@
       {
         "style": "shirt",
         "neckline": "crew",
-        "sleeveLength": 0.94,
+        "sleeveLength": 0.92,
         "hemLength": -0.14,
         "texture": "wy-calico-blouse",
         "weight": 0.2
@@ -173,7 +173,7 @@
       {
         "style": "shirt",
         "neckline": "crew",
-        "sleeveLength": 1.02,
+        "sleeveLength": 0.92,
         "hemLength": -0.14,
         "texture": "wy-gingham-blouse",
         "weight": 0.18
@@ -181,10 +181,50 @@
       {
         "style": "shirt",
         "neckline": "folded",
-        "sleeveLength": 1.04,
+        "sleeveLength": 0.92,
         "hemLength": -0.14,
         "texture": "wy-folded-shirt-tintable",
         "weight": 0.1
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-striped-chamber-blouse",
+        "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-paisley-chintz-blouse",
+        "weight": 0.5
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-lace-collar-blouse",
+        "weight": 0.35
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-velvet-trimmed-bodice",
+        "weight": 0.4
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-tailored-bodice-tintable",
+        "weight": 0.45
       }
     ],
     "bottom": [
@@ -202,6 +242,46 @@
         "style": "long-skirt",
         "texture": "wy-striped-wool-skirt",
         "weight": 0.24
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-quilted-petticoat-skirt",
+        "weight": 0.32
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-quilted-skirt-tintable",
+        "weight": 0.28
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-calico-floral-skirt",
+        "weight": 0.6
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-homespun-linsey-skirt",
+        "weight": 0.6
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-gingham-check-skirt",
+        "weight": 0.55
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tartan-winter-skirt",
+        "weight": 0.5
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tiered-gentry-skirt",
+        "weight": 0.35
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tiered-skirt-tintable",
+        "weight": 0.4
       }
     ],
     "cloak": [
@@ -235,6 +315,61 @@
       {
         "style": "none",
         "weight": 0.12
+      },
+      {
+        "style": "apron",
+        "hemLength": 0.0,
+        "texture": "wy-linen-pinafore-apron",
+        "weight": 0.3
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "fullness": 0.28,
+        "texture": "wy-poncho-plaid-shawl",
+        "weight": 0.32
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "fullness": 0.28,
+        "texture": "wy-poncho-shawl-tintable",
+        "weight": 0.22
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-fur-trimmed-pelisse",
+        "weight": 0.2
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-claret-winter-pelisse",
+        "weight": 0.16
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.18,
+        "texture": "wy-riding-habit-jacket",
+        "weight": 0.45
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "texture": "wy-poncho-paisley-shawl",
+        "weight": 0.45
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "texture": "wy-poncho-moss-wool-wrap",
+        "weight": 0.5
+      },
+      {
+        "style": "long",
+        "texture": "wy-burgundy-velvet-mantle",
+        "weight": 0.35
       }
     ]
   },
@@ -259,6 +394,14 @@
       {
         "id": null,
         "weight": 0.3
+      },
+      {
+        "id": "ladies-riding-hat",
+        "weight": 0.35
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.3
       }
     ],
     "hair": [
@@ -276,6 +419,10 @@
       },
       {
         "id": "braid-side-tintable",
+        "weight": 0.45
+      },
+      {
+        "id": "chignon-bun-tintable",
         "weight": 0.45
       }
     ],
@@ -299,6 +446,10 @@
       {
         "id": null,
         "weight": 0.86
+      },
+      {
+        "id": "pince-nez-spectacles",
+        "weight": 0.1
       }
     ],
     "satchel": [
@@ -309,6 +460,20 @@
       {
         "id": null,
         "weight": 0.7
+      }
+    ],
+    "neck": [
+      {
+        "id": null,
+        "weight": 0.65
+      },
+      {
+        "id": "wool-muffler-scarf",
+        "weight": 0.2
+      },
+      {
+        "id": "fur-trapper-mantle",
+        "weight": 0.15
       }
     ]
   },
@@ -422,6 +587,62 @@
       "complexion": "wy-weaver-f",
       "irises": "amiga-crisp",
       "browColor": "#28211e",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-grandmother-f",
+      "weight": 0.85,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-grandmother-f",
+      "brows": "wy-grandmother-f",
+      "lips": "wy-grandmother-f",
+      "nose": "wy-grandmother-f",
+      "complexion": "wy-grandmother-f",
+      "irises": "amiga-crisp",
+      "browColor": "#7d7c7a",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-pioneer-f",
+      "weight": 1.05,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-pioneer-f",
+      "brows": "wy-pioneer-f",
+      "lips": "wy-pioneer-f",
+      "nose": "wy-pioneer-f",
+      "complexion": "wy-pioneer-f",
+      "irises": "amiga-crisp",
+      "browColor": "#5a3b28",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-indigenous-f",
+      "weight": 0.85,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-indigenous-f",
+      "brows": "wy-indigenous-f",
+      "lips": "wy-indigenous-f",
+      "nose": "wy-indigenous-f",
+      "complexion": "wy-indigenous-f",
+      "irises": "amiga-crisp",
+      "browColor": "#211b18",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "weight": 0.8,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-lady-gentry-f",
+      "brows": "wy-lady-gentry-f",
+      "lips": "wy-lady-gentry-f",
+      "nose": "wy-lady-gentry-f",
+      "complexion": "wy-lady-gentry-f",
+      "irises": "amiga-crisp",
+      "browColor": "#2b211c",
       "nearest": true,
       "irisPx": 9
     }

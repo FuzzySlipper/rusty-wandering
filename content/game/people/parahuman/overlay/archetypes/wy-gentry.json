@@ -149,6 +149,22 @@
         "hemLength": -0.06,
         "texture": "wy-folded-shirt-tintable",
         "weight": 1.0
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.08,
+        "hemLength": 0.0,
+        "texture": "wy-pleated-dress-shirt",
+        "weight": 0.75
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.06,
+        "hemLength": 0.0,
+        "texture": "wy-tattersall-check-shirt",
+        "weight": 0.45
       }
     ],
     "bottom": [
@@ -166,6 +182,31 @@
         "style": "trousers",
         "texture": "wy-corduroy-trousers-tintable",
         "weight": 0.15
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-riding-breeches",
+        "weight": 0.25
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-striped-morning-trousers",
+        "weight": 0.75
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-plaid-wool-trousers",
+        "weight": 0.55
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-herringbone-tweed-trousers",
+        "weight": 0.45
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-tweed-trousers-tintable",
+        "weight": 0.5
       }
     ],
     "cloak": [
@@ -186,6 +227,43 @@
         "hemLength": 0.0,
         "texture": "wy-waistcoat-tintable",
         "weight": 0.2
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-double-breasted-waistcoat",
+        "weight": 0.65
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-db-waistcoat-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-striped-silk-waistcoat",
+        "weight": 0.6
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-black-frock-coat",
+        "weight": 0.7
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.12,
+        "texture": "wy-tweed-sack-coat",
+        "weight": 0.45
+      },
+      {
+        "style": "long",
+        "texture": "wy-fur-lined-winter-cloak",
+        "weight": 0.4
+      },
+      {
+        "style": "long",
+        "texture": "wy-winter-cloak-tintable",
+        "weight": 0.35
       }
     ]
   },
@@ -206,6 +284,14 @@
       {
         "id": null,
         "weight": 0.12
+      },
+      {
+        "id": "wide-brim-preacher",
+        "weight": 0.35
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.3
       }
     ],
     "neck": [
@@ -226,6 +312,10 @@
       {
         "id": null,
         "weight": 0.62
+      },
+      {
+        "id": "pince-nez-spectacles",
+        "weight": 0.22
       }
     ],
     "hair": [
@@ -254,6 +344,14 @@
       {
         "id": "goatee-pointed-amiga",
         "weight": 0.12
+      },
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.24
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.22
       }
     ],
     "boots": [
@@ -379,6 +477,34 @@
       "complexion": "wy-baker-m",
       "irises": "amiga-crisp",
       "browColor": "#6e6152",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-judge-m",
+      "weight": 1.15,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-judge-m",
+      "brows": "wy-judge-m",
+      "lips": "wy-judge-m",
+      "nose": "wy-judge-m",
+      "complexion": "wy-judge-m",
+      "irises": "amiga-crisp",
+      "browColor": "#70706e",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-clerk-m",
+      "weight": 0.85,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-clerk-m",
+      "brows": "wy-clerk-m",
+      "lips": "wy-clerk-m",
+      "nose": "wy-clerk-m",
+      "complexion": "wy-clerk-m",
+      "irises": "amiga-crisp",
+      "browColor": "#4d3828",
       "nearest": true,
       "irisPx": 9
     }

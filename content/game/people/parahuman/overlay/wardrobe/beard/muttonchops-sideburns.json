@@ -1,0 +1,57 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "muttonchops-sideburns",
+  "slot": "beard",
+  "label": "1840s Muttonchops & Mustache (Tintable)",
+  "tags": [
+    "male",
+    "1840s",
+    "beard",
+    "muttonchops",
+    "sideburns",
+    "mustache",
+    "constable",
+    "captain",
+    "tintable",
+    "neutral-silver",
+    "wandering-years",
+    "vagrant-drawn"
+  ],
+  "file": "beard/muttonchops-sideburns.glb",
+  "mirror": false,
+  "tintable": true,
+  "source": "pixal3d-mv+vagrant-drawn-4view-nb3+neutral-silver",
+  "prompt": "",
+  "tris": 4500,
+  "verts": 7396,
+  "glbBytes": 314604,
+  "boundsMin": [
+    -0.3564,
+    -0.2497,
+    -0.2795
+  ],
+  "boundsMax": [
+    0.3573,
+    0.2486,
+    0.2803
+  ],
+  "fit": {
+    "offsetM": [
+      0.0,
+      0.016,
+      -0.008
+    ],
+    "rotDeg": [
+      0,
+      0,
+      0
+    ],
+    "scaleMult": [
+      1.02,
+      0.9,
+      0.96
+    ],
+    "tintable": true
+  },
+  "updatedAt": "2026-12-13T10:48:52Z"
+}

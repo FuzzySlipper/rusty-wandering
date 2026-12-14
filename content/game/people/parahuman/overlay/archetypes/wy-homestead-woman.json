@@ -1,0 +1,522 @@
+{
+  "schema": "parahuman-archetype/1",
+  "id": "wy-homestead-woman",
+  "label": "Wandering Years Homestead & Parlor Dress Woman (1840s)",
+  "description": "1840s frontier homesteader and river-town woman wearing one-piece gathered calico, gingham, striped, merino, or lace-trimmed parlor day-dresses (robe) cleanly paired with aprons, paisley/wool shawls, or winter mantles (never double-skirted).",
+  "tags": [
+    "wandering-years",
+    "1840s",
+    "female",
+    "townsfolk",
+    "archetype"
+  ],
+  "base": {
+    "schema": "parahuman/1",
+    "preset": "mpfb-wayfarer",
+    "gender": "female",
+    "quality": "medium",
+    "clothQuality": "high",
+    "surface": "styled",
+    "pose": "portrait",
+    "mittenHands": false,
+    "params": {
+      "body.archetype": "neutral",
+      "body.gender": 0,
+      "body.proportions": 0.8,
+      "outfit.top": "robe",
+      "outfit.neckline": "square",
+      "outfit.neckDepth": -0.012,
+      "outfit.neckWidth": -0.008,
+      "outfit.hemLength": 0.06,
+      "outfit.sleeveLength": 1.24,
+      "outfit.bottom": "none",
+      "outfit.armor": "none",
+      "outfit.belt": "sash",
+      "outfit.cloak": "none",
+      "outfit.shoes": "boots",
+      "outfit.fit": 0.62,
+      "outfit.fullness": 0.58
+    }
+  },
+  "bodyRanges": {
+    "frame.height": [
+      1.58,
+      1.72
+    ],
+    "body.age": [
+      0.14,
+      0.62
+    ],
+    "body.muscle": [
+      0.26,
+      0.44
+    ],
+    "body.fat": [
+      0.22,
+      0.44
+    ],
+    "body.hourglass": [
+      0.28,
+      0.56
+    ],
+    "body.hipWidth": [
+      0.94,
+      1.05
+    ]
+  },
+  "palettes": {
+    "style.skinTone": [
+      "#dfb597",
+      "#cfa07c",
+      "#b8825e",
+      "#a8704e",
+      "#7b4f39",
+      "#6b4430"
+    ],
+    "style.hairColor": [
+      "#4a3121",
+      "#6b472d",
+      "#2c221d",
+      "#87613d",
+      "#67615a"
+    ],
+    "style.eyeColor": [
+      "#4c3526",
+      "#4b6270",
+      "#51634b",
+      "#5c5143"
+    ]
+  },
+  "colorways": [
+    {
+      "id": "spruce-parlor",
+      "label": "Spruce & Linen Parlor",
+      "weight": 1.2,
+      "slots": {
+        "top": "#3d544c",
+        "cloak": "#c2b69e",
+        "hat": "#b8a88c",
+        "neck": "#6b3840"
+      }
+    },
+    {
+      "id": "claret-hearth",
+      "label": "Claret & Hearth Ochre",
+      "weight": 1.1,
+      "slots": {
+        "top": "#693943",
+        "cloak": "#57614b",
+        "hat": "#c8bda6",
+        "neck": "#465848"
+      }
+    },
+    {
+      "id": "indigo-meadow",
+      "label": "Indigo & Meadow Homespun",
+      "weight": 1.1,
+      "slots": {
+        "top": "#3d4e61",
+        "cloak": "#c4b9a3",
+        "hat": "#b5a487",
+        "neck": "#7a4438"
+      }
+    },
+    {
+      "id": "ochre-frontier",
+      "label": "Weathered Ochre & Plum",
+      "weight": 1.0,
+      "slots": {
+        "top": "#8b6d49",
+        "cloak": "#523747",
+        "hat": "#a8987c",
+        "neck": "#3d5066"
+      }
+    }
+  ],
+  "outfitPools": {
+    "top": [
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.08,
+        "texture": "wy-calico-day-dress",
+        "weight": 0.24
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.08,
+        "texture": "wy-day-dress-tintable",
+        "weight": 0.16
+      },
+      {
+        "style": "robe",
+        "neckline": "folded",
+        "sleeveLength": 1.18,
+        "hemLength": 0.04,
+        "texture": "wy-homespun-day-dress",
+        "weight": 0.22
+      },
+      {
+        "style": "robe",
+        "neckline": "folded",
+        "sleeveLength": 1.2,
+        "hemLength": 0.04,
+        "texture": "wy-gingham-prairie-dress",
+        "weight": 0.55
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.06,
+        "texture": "wy-striped-cotton-dress",
+        "weight": 0.5
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.08,
+        "texture": "wy-gentry-silk-day-dress",
+        "weight": 0.35
+      },
+      {
+        "style": "robe",
+        "neckline": "square",
+        "sleeveLength": 1.24,
+        "hemLength": 0.08,
+        "texture": "wy-gentry-dress-tintable",
+        "weight": 0.4
+      },
+      {
+        "style": "robe",
+        "neckline": "folded",
+        "sleeveLength": 1.2,
+        "hemLength": 0.06,
+        "texture": "wy-mourning-wool-dress",
+        "weight": 0.35
+      }
+    ],
+    "bottom": [
+      {
+        "style": "none",
+        "weight": 1.0
+      }
+    ],
+    "cloak": [
+      {
+        "style": "none",
+        "weight": 0.9
+      },
+      {
+        "style": "apron",
+        "hemLength": 0.0,
+        "texture": "wy-linen-pinafore-apron",
+        "weight": 0.55
+      },
+      {
+        "style": "apron",
+        "hemLength": 0.0,
+        "texture": "wy-apron-tintable",
+        "weight": 0.35
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "texture": "wy-poncho-paisley-shawl",
+        "weight": 0.55
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "texture": "wy-poncho-plaid-shawl",
+        "weight": 0.5
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "texture": "wy-poncho-moss-wool-wrap",
+        "weight": 0.45
+      },
+      {
+        "style": "long",
+        "texture": "wy-burgundy-velvet-mantle",
+        "weight": 0.4
+      },
+      {
+        "style": "long",
+        "texture": "wy-moss-riding-cloak",
+        "weight": 0.35
+      }
+    ]
+  },
+  "wardrobePools": {
+    "hat": [
+      {
+        "id": "poke-bonnet",
+        "weight": 0.22
+      },
+      {
+        "id": "sun-bonnet",
+        "weight": 0.18
+      },
+      {
+        "id": "mob-cap",
+        "weight": 0.16
+      },
+      {
+        "id": "straw-sunhat",
+        "weight": 0.14
+      },
+      {
+        "id": null,
+        "weight": 0.3
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.25
+      }
+    ],
+    "hair": [
+      {
+        "id": "braid-crown-tintable",
+        "weight": 1.0
+      },
+      {
+        "id": "bob-wavy-tintable",
+        "weight": 0.75
+      },
+      {
+        "id": "low-ponytail-tintable",
+        "weight": 0.65
+      },
+      {
+        "id": "braid-side-tintable",
+        "weight": 0.45
+      },
+      {
+        "id": "chignon-bun-tintable",
+        "weight": 0.45
+      }
+    ],
+    "boots": [
+      {
+        "id": "wy-walking-shoes",
+        "weight": 1.0
+      }
+    ],
+    "belt": [
+      {
+        "id": "wy-narrow-belt",
+        "weight": 1.0
+      }
+    ],
+    "eyewear": [
+      {
+        "id": "round-spectacles",
+        "weight": 0.14
+      },
+      {
+        "id": null,
+        "weight": 0.86
+      }
+    ],
+    "satchel": [
+      {
+        "id": "market-basket",
+        "weight": 0.3
+      },
+      {
+        "id": null,
+        "weight": 0.7
+      }
+    ],
+    "neck": [
+      {
+        "id": null,
+        "weight": 0.65
+      },
+      {
+        "id": "wool-muffler-scarf",
+        "weight": 0.2
+      },
+      {
+        "id": "fur-trapper-mantle",
+        "weight": 0.15
+      }
+    ]
+  },
+  "faceSets": [
+    {
+      "id": "wy-botanist",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-botanist",
+      "brows": "wy-botanist",
+      "lips": "wy-botanist",
+      "nose": "wy-botanist",
+      "complexion": "wy-botanist",
+      "irises": "amiga-crisp",
+      "browColor": "#4b3222",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-provisioner",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-provisioner",
+      "brows": "wy-provisioner",
+      "lips": "wy-provisioner",
+      "nose": "wy-provisioner",
+      "complexion": "wy-provisioner",
+      "irises": "amiga-crisp",
+      "browColor": "#3c312a",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-elder-f",
+      "weight": 0.7,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-elder-f",
+      "brows": "wy-elder-f",
+      "lips": "wy-elder-f",
+      "nose": "wy-elder-f",
+      "complexion": "wy-elder-f",
+      "irises": "amiga-crisp",
+      "browColor": "#757370",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-scholar-f",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-scholar-f",
+      "brows": "wy-scholar-f",
+      "lips": "wy-scholar-f",
+      "nose": "wy-scholar-f",
+      "complexion": "wy-scholar-f",
+      "irises": "amiga-crisp",
+      "browColor": "#4c3222",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-youth-f",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-youth-f",
+      "brows": "wy-youth-f",
+      "lips": "wy-youth-f",
+      "nose": "wy-youth-f",
+      "complexion": "wy-youth-f",
+      "irises": "amiga-crisp",
+      "browColor": "#5b3624",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-matron-f",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-matron-f",
+      "brows": "wy-matron-f",
+      "lips": "wy-matron-f",
+      "nose": "wy-matron-f",
+      "complexion": "wy-matron-f",
+      "irises": "amiga-crisp",
+      "browColor": "#33261f",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-herbalist-f",
+      "weight": 0.95,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-herbalist-f",
+      "brows": "wy-herbalist-f",
+      "lips": "wy-herbalist-f",
+      "nose": "wy-herbalist-f",
+      "complexion": "wy-herbalist-f",
+      "irises": "amiga-crisp",
+      "browColor": "#211915",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-weaver-f",
+      "weight": 0.9,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-weaver-f",
+      "brows": "wy-weaver-f",
+      "lips": "wy-weaver-f",
+      "nose": "wy-weaver-f",
+      "complexion": "wy-weaver-f",
+      "irises": "amiga-crisp",
+      "browColor": "#28211e",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-grandmother-f",
+      "weight": 0.95,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-grandmother-f",
+      "brows": "wy-grandmother-f",
+      "lips": "wy-grandmother-f",
+      "nose": "wy-grandmother-f",
+      "complexion": "wy-grandmother-f",
+      "irises": "amiga-crisp",
+      "browColor": "#7d7c7a",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-pioneer-f",
+      "weight": 1.15,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-pioneer-f",
+      "brows": "wy-pioneer-f",
+      "lips": "wy-pioneer-f",
+      "nose": "wy-pioneer-f",
+      "complexion": "wy-pioneer-f",
+      "irises": "amiga-crisp",
+      "browColor": "#5a3b28",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-indigenous-f",
+      "weight": 0.9,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-indigenous-f",
+      "brows": "wy-indigenous-f",
+      "lips": "wy-indigenous-f",
+      "nose": "wy-indigenous-f",
+      "complexion": "wy-indigenous-f",
+      "irises": "amiga-crisp",
+      "browColor": "#211b18",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "weight": 0.65,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-lady-gentry-f",
+      "brows": "wy-lady-gentry-f",
+      "lips": "wy-lady-gentry-f",
+      "nose": "wy-lady-gentry-f",
+      "complexion": "wy-lady-gentry-f",
+      "irises": "amiga-crisp",
+      "browColor": "#2b211c",
+      "nearest": true,
+      "irisPx": 9
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "handlebar-mustache",
+  "slot": "beard",
+  "label": "1840s Walrus Handlebar Mustache (Tintable)",
+  "tags": [
+    "male",
+    "1840s",
+    "beard",
+    "mustache",
+    "handlebar",
+    "walrus",
+    "doctor",
+    "apothecary",
+    "tintable",
+    "neutral-silver",
+    "wandering-years",
+    "vagrant-drawn"
+  ],
+  "file": "beard/handlebar-mustache.glb",
+  "mirror": false,
+  "tintable": true,
+  "source": "pixal3d-mv+vagrant-drawn-4view-nb3+neutral-silver",
+  "prompt": "",
+  "tris": 1251,
+  "verts": 1379,
+  "glbBytes": 88616,
+  "boundsMin": [
+    -0.3973,
+    -0.1252,
+    -0.1216
+  ],
+  "boundsMax": [
+    0.3973,
+    0.1252,
+    0.1216
+  ],
+  "fit": {
+    "offsetM": [
+      0.0,
+      0.024,
+      0.034
+    ],
+    "rotDeg": [
+      0,
+      0,
+      0
+    ],
+    "scaleMult": [
+      0.56,
+      0.34,
+      0.36
+    ],
+    "tintable": true
+  },
+  "updatedAt": "2026-12-13T10:48:52Z"
+}

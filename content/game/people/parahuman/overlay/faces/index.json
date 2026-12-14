@@ -44,6 +44,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-clerk-m",
+      "slot": "brows",
+      "label": "Wandering Years Earnest Young Town Clerk Face (Early 20s Male)",
+      "file": "brows/wy-clerk-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#48372d",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-doctor-m",
       "slot": "brows",
       "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
@@ -113,6 +128,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-grandmother-f",
+      "slot": "brows",
+      "label": "Wandering Years Frontier Matriarch Grandmother Face (Late 60s Female)",
+      "file": "brows/wy-grandmother-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#694f3b",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-guide-m",
       "slot": "brows",
       "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
@@ -135,6 +165,51 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-indigenous-f",
+      "slot": "brows",
+      "label": "Wandering Years Indigenous River-Valley Craftswoman Face (Early 40s Female)",
+      "file": "brows/wy-indigenous-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#3f3129",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-judge-m",
+      "slot": "brows",
+      "label": "Wandering Years Stern Town Magistrate Judge Face (Early 60s Male)",
+      "file": "brows/wy-judge-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#3f2d25",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "slot": "brows",
+      "label": "Wandering Years Parlor Lady Mediterranean Face (Mid 30s Female)",
+      "file": "brows/wy-lady-gentry-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#493528",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -165,6 +240,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-pioneer-f",
+      "slot": "brows",
+      "label": "Wandering Years Freckled Frontier Pioneer Woman Face (Late 20s Female)",
+      "file": "brows/wy-pioneer-f.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#5f2d21",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "brows",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -187,6 +277,36 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scout-m",
+      "slot": "brows",
+      "label": "Wandering Years Weathered Overland Frontier Scout Face (Late 30s Male)",
+      "file": "brows/wy-scout-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#180e08",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-smith-m",
+      "slot": "brows",
+      "label": "Wandering Years Weathered Black Blacksmith Face (Mid 40s Male)",
+      "file": "brows/wy-smith-m.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#160f0a",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -301,6 +421,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-clerk-m",
+      "slot": "complexion",
+      "label": "Wandering Years Earnest Young Town Clerk Face (Early 20s Male)",
+      "file": "complexion/wy-clerk-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-doctor-m",
       "slot": "complexion",
       "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
@@ -370,6 +505,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-grandmother-f",
+      "slot": "complexion",
+      "label": "Wandering Years Frontier Matriarch Grandmother Face (Late 60s Female)",
+      "file": "complexion/wy-grandmother-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-guide-m",
       "slot": "complexion",
       "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
@@ -392,6 +542,51 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-indigenous-f",
+      "slot": "complexion",
+      "label": "Wandering Years Indigenous River-Valley Craftswoman Face (Early 40s Female)",
+      "file": "complexion/wy-indigenous-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-judge-m",
+      "slot": "complexion",
+      "label": "Wandering Years Stern Town Magistrate Judge Face (Early 60s Male)",
+      "file": "complexion/wy-judge-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "slot": "complexion",
+      "label": "Wandering Years Parlor Lady Mediterranean Face (Mid 30s Female)",
+      "file": "complexion/wy-lady-gentry-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -422,6 +617,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-pioneer-f",
+      "slot": "complexion",
+      "label": "Wandering Years Freckled Frontier Pioneer Woman Face (Late 20s Female)",
+      "file": "complexion/wy-pioneer-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "complexion",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -444,6 +654,36 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scout-m",
+      "slot": "complexion",
+      "label": "Wandering Years Weathered Overland Frontier Scout Face (Late 30s Male)",
+      "file": "complexion/wy-scout-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-smith-m",
+      "slot": "complexion",
+      "label": "Wandering Years Weathered Black Blacksmith Face (Mid 40s Male)",
+      "file": "complexion/wy-smith-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -558,6 +798,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-clerk-m",
+      "slot": "eyes",
+      "label": "Wandering Years Earnest Young Town Clerk Face (Early 20s Male)",
+      "file": "eyes/wy-clerk-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-doctor-m",
       "slot": "eyes",
       "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
@@ -627,6 +882,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-grandmother-f",
+      "slot": "eyes",
+      "label": "Wandering Years Frontier Matriarch Grandmother Face (Late 60s Female)",
+      "file": "eyes/wy-grandmother-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-guide-m",
       "slot": "eyes",
       "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
@@ -649,6 +919,51 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-indigenous-f",
+      "slot": "eyes",
+      "label": "Wandering Years Indigenous River-Valley Craftswoman Face (Early 40s Female)",
+      "file": "eyes/wy-indigenous-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-judge-m",
+      "slot": "eyes",
+      "label": "Wandering Years Stern Town Magistrate Judge Face (Early 60s Male)",
+      "file": "eyes/wy-judge-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "slot": "eyes",
+      "label": "Wandering Years Parlor Lady Mediterranean Face (Mid 30s Female)",
+      "file": "eyes/wy-lady-gentry-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -679,6 +994,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-pioneer-f",
+      "slot": "eyes",
+      "label": "Wandering Years Freckled Frontier Pioneer Woman Face (Late 20s Female)",
+      "file": "eyes/wy-pioneer-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "eyes",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -701,6 +1031,36 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scout-m",
+      "slot": "eyes",
+      "label": "Wandering Years Weathered Overland Frontier Scout Face (Late 30s Male)",
+      "file": "eyes/wy-scout-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-smith-m",
+      "slot": "eyes",
+      "label": "Wandering Years Weathered Black Blacksmith Face (Mid 40s Male)",
+      "file": "eyes/wy-smith-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -815,6 +1175,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-clerk-m",
+      "slot": "lips",
+      "label": "Wandering Years Earnest Young Town Clerk Face (Early 20s Male)",
+      "file": "lips/wy-clerk-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#ad6d5a",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-doctor-m",
       "slot": "lips",
       "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
@@ -884,6 +1259,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-grandmother-f",
+      "slot": "lips",
+      "label": "Wandering Years Frontier Matriarch Grandmother Face (Late 60s Female)",
+      "file": "lips/wy-grandmother-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#a16c56",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-guide-m",
       "slot": "lips",
       "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
@@ -906,6 +1296,51 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-indigenous-f",
+      "slot": "lips",
+      "label": "Wandering Years Indigenous River-Valley Craftswoman Face (Early 40s Female)",
+      "file": "lips/wy-indigenous-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#4e2b1c",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-judge-m",
+      "slot": "lips",
+      "label": "Wandering Years Stern Town Magistrate Judge Face (Early 60s Male)",
+      "file": "lips/wy-judge-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#925a4a",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "slot": "lips",
+      "label": "Wandering Years Parlor Lady Mediterranean Face (Mid 30s Female)",
+      "file": "lips/wy-lady-gentry-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#693a2f",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -936,6 +1371,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-pioneer-f",
+      "slot": "lips",
+      "label": "Wandering Years Freckled Frontier Pioneer Woman Face (Late 20s Female)",
+      "file": "lips/wy-pioneer-f.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#91503c",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "lips",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -958,6 +1408,36 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scout-m",
+      "slot": "lips",
+      "label": "Wandering Years Weathered Overland Frontier Scout Face (Late 30s Male)",
+      "file": "lips/wy-scout-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#583123",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-smith-m",
+      "slot": "lips",
+      "label": "Wandering Years Weathered Black Blacksmith Face (Mid 40s Male)",
+      "file": "lips/wy-smith-m.png",
+      "blendMode": "lip-blend",
+      "defaultTint": "#23110d",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -1072,6 +1552,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-clerk-m",
+      "slot": "nose",
+      "label": "Wandering Years Earnest Young Town Clerk Face (Early 20s Male)",
+      "file": "nose/wy-clerk-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-doctor-m",
       "slot": "nose",
       "label": "Wandering Years River-Town Doctor & Magistrate Face (Early 50s Male)",
@@ -1141,6 +1636,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-grandmother-f",
+      "slot": "nose",
+      "label": "Wandering Years Frontier Matriarch Grandmother Face (Late 60s Female)",
+      "file": "nose/wy-grandmother-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-guide-m",
       "slot": "nose",
       "label": "Wandering Years Frontier River Guide Face (Early 40s Indigenous Male)",
@@ -1163,6 +1673,51 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-indigenous-f",
+      "slot": "nose",
+      "label": "Wandering Years Indigenous River-Valley Craftswoman Face (Early 40s Female)",
+      "file": "nose/wy-indigenous-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-judge-m",
+      "slot": "nose",
+      "label": "Wandering Years Stern Town Magistrate Judge Face (Early 60s Male)",
+      "file": "nose/wy-judge-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "slot": "nose",
+      "label": "Wandering Years Parlor Lady Mediterranean Face (Mid 30s Female)",
+      "file": "nose/wy-lady-gentry-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },
@@ -1193,6 +1748,21 @@
       "source": "nb3-face-closeup"
     },
     {
+      "id": "wy-pioneer-f",
+      "slot": "nose",
+      "label": "Wandering Years Freckled Frontier Pioneer Woman Face (Late 20s Female)",
+      "file": "nose/wy-pioneer-f.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
       "id": "wy-provisioner",
       "slot": "nose",
       "label": "Wandering Years Frontier Provisioner Face (Late 40s Female)",
@@ -1215,6 +1785,36 @@
       "tags": [
         "amiga",
         "pixel"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-scout-m",
+      "slot": "nose",
+      "label": "Wandering Years Weathered Overland Frontier Scout Face (Late 30s Male)",
+      "file": "nose/wy-scout-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
+      ],
+      "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-smith-m",
+      "slot": "nose",
+      "label": "Wandering Years Weathered Black Blacksmith Face (Mid 40s Male)",
+      "file": "nose/wy-smith-m.png",
+      "blendMode": "shade-ratio",
+      "defaultTint": "#ffffff",
+      "tags": [
+        "amiga",
+        "pixel",
+        "wandering-years",
+        "1840s"
       ],
       "source": "nb3-face-closeup"
     },

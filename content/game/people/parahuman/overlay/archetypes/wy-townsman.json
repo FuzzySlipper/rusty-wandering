@@ -166,6 +166,38 @@
         "hemLength": -0.04,
         "texture": "wy-slit-workshirt-tintable",
         "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 0.58,
+        "hemLength": -0.04,
+        "texture": "wy-rolled-linen-workshirt",
+        "weight": 0.35
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-tattersall-check-shirt",
+        "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-pleated-dress-shirt",
+        "weight": 0.35
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.02,
+        "hemLength": 0.0,
+        "texture": "wy-herringbone-tweed-shirt",
+        "weight": 0.4
       }
     ],
     "cloak": [
@@ -190,6 +222,45 @@
       {
         "style": "none",
         "weight": 0.14
+      },
+      {
+        "style": "apron",
+        "hemLength": -0.06,
+        "texture": "wy-butcher-striped-apron",
+        "weight": 0.25
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-herringbone-wool-waistcoat",
+        "weight": 0.65
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-double-breasted-waistcoat",
+        "weight": 0.45
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-db-waistcoat-tintable",
+        "weight": 0.45
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.14,
+        "texture": "wy-tweed-sack-coat",
+        "weight": 0.65
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.14,
+        "texture": "wy-sack-coat-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.12,
+        "texture": "wy-black-frock-coat",
+        "weight": 0.35
       }
     ],
     "bottom": [
@@ -202,6 +273,31 @@
         "style": "trousers",
         "texture": "wy-corduroy-trousers-tintable",
         "weight": 0.45
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-duck-work-trousers-tintable",
+        "weight": 0.38
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-herringbone-tweed-trousers",
+        "weight": 0.6
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-tweed-trousers-tintable",
+        "weight": 0.55
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-plaid-wool-trousers",
+        "weight": 0.45
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-striped-morning-trousers",
+        "weight": 0.3
       }
     ]
   },
@@ -230,6 +326,14 @@
       {
         "id": null,
         "weight": 0.14
+      },
+      {
+        "id": "wide-brim-preacher",
+        "weight": 0.35
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.4
       }
     ],
     "hair": [
@@ -266,6 +370,14 @@
       {
         "id": "goatee-pointed-amiga",
         "weight": 0.1
+      },
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.24
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.22
       }
     ],
     "boots": [
@@ -312,6 +424,10 @@
       {
         "id": null,
         "weight": 0.86
+      },
+      {
+        "id": "pince-nez-spectacles",
+        "weight": 0.14
       }
     ]
   },
@@ -453,6 +569,62 @@
       "complexion": "wy-baker-m",
       "irises": "amiga-crisp",
       "browColor": "#6e6152",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-clerk-m",
+      "weight": 1.1,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-clerk-m",
+      "brows": "wy-clerk-m",
+      "lips": "wy-clerk-m",
+      "nose": "wy-clerk-m",
+      "complexion": "wy-clerk-m",
+      "irises": "amiga-crisp",
+      "browColor": "#4d3828",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-judge-m",
+      "weight": 0.85,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-judge-m",
+      "brows": "wy-judge-m",
+      "lips": "wy-judge-m",
+      "nose": "wy-judge-m",
+      "complexion": "wy-judge-m",
+      "irises": "amiga-crisp",
+      "browColor": "#70706e",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-smith-m",
+      "weight": 0.85,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-smith-m",
+      "brows": "wy-smith-m",
+      "lips": "wy-smith-m",
+      "nose": "wy-smith-m",
+      "complexion": "wy-smith-m",
+      "irises": "amiga-crisp",
+      "browColor": "#1d1714",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-scout-m",
+      "weight": 0.6,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-scout-m",
+      "brows": "wy-scout-m",
+      "lips": "wy-scout-m",
+      "nose": "wy-scout-m",
+      "complexion": "wy-scout-m",
+      "irises": "amiga-crisp",
+      "browColor": "#35271e",
       "nearest": true,
       "irisPx": 9
     }

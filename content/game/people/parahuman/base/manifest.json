@@ -6,7 +6,7 @@
   "facesIndex": "faces/index.json",
   "garmentsIndex": "garments/index.json",
   "wardrobeIndex": "wardrobe/index.json",
-  "totalBytes": 25422925,
+  "totalBytes": 25422926,
   "fileCount": 32,
   "files": [
     {
@@ -119,8 +119,8 @@
     },
     {
       "path": "wardrobe/hair/braid-side-tintable.json",
-      "bytes": 868,
-      "sha256": "8a48b7e4a9eadc4409562a4e2b9696219eca76f91e355ef5f5cc53cccf8055b5",
+      "bytes": 869,
+      "sha256": "ec7b1f87cf249be41a10acf8ac3e03a247ab518d24fb4f28cf0e52ef1d279e7a",
       "kind": "wardrobe"
     },
     {
@@ -132,7 +132,7 @@
     {
       "path": "wardrobe/hair/buzz-short-tintable.json",
       "bytes": 982,
-      "sha256": "961076bd2c37df62bdb60e203442eeb839b0f5c9dcd7d745612f46817a7411ba",
+      "sha256": "c1e508b46a39ea34d3511b4c6b1c21bec78b6548d46ee94dffc5873056ca4f8b",
       "kind": "wardrobe"
     },
     {
@@ -143,8 +143,8 @@
     },
     {
       "path": "wardrobe/hair/curly-short-tintable.json",
-      "bytes": 1078,
-      "sha256": "6f6928f961d6e4c18ea07ecc04ddebed97c2d58928aa221c1ea0aac5f5884de4",
+      "bytes": 1079,
+      "sha256": "f458e650bed5cc1d4740887df1188c0bba125d56922696904db29bbebfa2ad2b",
       "kind": "wardrobe"
     },
     {
@@ -155,8 +155,8 @@
     },
     {
       "path": "wardrobe/hair/low-ponytail-tintable.json",
-      "bytes": 1078,
-      "sha256": "f19a27d9dca42393d791d9cef56aba98b3da0ef4ffa9a2166f0fda0f822fab67",
+      "bytes": 1076,
+      "sha256": "8fc5cfcb8afe264cf87bb0e38fbf342a3ca43e86711806855ceb13fc4d5a23e8",
       "kind": "wardrobe"
     },
     {
@@ -191,8 +191,8 @@
     },
     {
       "path": "wardrobe/hair/tousled-medium-tintable.json",
-      "bytes": 1090,
-      "sha256": "7ed9f8a102b5b75aabc0947b240b289712fcbd70e5955f50b00b3bcf782f732d",
+      "bytes": 1091,
+      "sha256": "11aa225745af30a1ae9db3997bc3576be77b6f5d6ca1a910e27309a89948a776",
       "kind": "wardrobe"
     },
     {

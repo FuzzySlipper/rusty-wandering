@@ -153,6 +153,54 @@
         "hemLength": 0.16,
         "texture": "wy-frontier-smock-tintable",
         "weight": 0.35
+      },
+      {
+        "style": "tunic",
+        "neckline": "slit",
+        "sleeveLength": 1.0,
+        "hemLength": 0.04,
+        "texture": "wy-buckskin-hunting-shirt",
+        "weight": 0.32
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.04,
+        "hemLength": 0.0,
+        "texture": "wy-checked-flannel-shirt",
+        "weight": 0.28
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.02,
+        "hemLength": 0.0,
+        "texture": "wy-herringbone-tweed-shirt",
+        "weight": 0.6
+      },
+      {
+        "style": "shirt",
+        "neckline": "slit",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-henley-wool-undershirt",
+        "weight": 0.55
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.02,
+        "hemLength": 0.0,
+        "texture": "wy-bib-front-frontier-shirt",
+        "weight": 0.5
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 1.02,
+        "hemLength": 0.0,
+        "texture": "wy-bib-front-shirt-tintable",
+        "weight": 0.45
       }
     ],
     "bottom": [
@@ -165,6 +213,16 @@
         "style": "trousers",
         "texture": "wy-trousers-tintable",
         "weight": 0.35
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-buckskin-legging-trousers",
+        "weight": 0.75
+      },
+      {
+        "style": "trousers",
+        "texture": "wy-herringbone-tweed-trousers",
+        "weight": 0.45
       }
     ],
     "cloak": [
@@ -179,6 +237,78 @@
         "hemLength": 0.04,
         "texture": "wy-frock-coat-tintable",
         "weight": 0.25
+      },
+      {
+        "style": "long",
+        "hemLength": 0.02,
+        "texture": "wy-tartan-traveler-cloak",
+        "weight": 0.26
+      },
+      {
+        "style": "short",
+        "hemLength": 0.0,
+        "texture": "wy-coachman-wool-capelet",
+        "weight": 0.22
+      },
+      {
+        "style": "tabard",
+        "hemLength": -0.02,
+        "texture": "wy-frontier-serape-poncho",
+        "weight": 0.16
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.0,
+        "fullness": 0.52,
+        "texture": "wy-poncho-serape",
+        "weight": 0.28
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.0,
+        "fullness": 0.52,
+        "texture": "wy-poncho-serape-tintable",
+        "weight": 0.16
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.22,
+        "fullness": 0.82,
+        "texture": "wy-poncho-oilskin-cape",
+        "weight": 0.22
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-suede-frontier-vest",
+        "weight": 0.65
+      },
+      {
+        "style": "waistcoat",
+        "texture": "wy-quilted-winter-waistcoat",
+        "weight": 0.55
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.16,
+        "texture": "wy-blanket-capote-coat",
+        "weight": 0.75
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.14,
+        "texture": "wy-waxed-barn-coat",
+        "weight": 0.55
+      },
+      {
+        "style": "poncho",
+        "hemLength": 0.0,
+        "texture": "wy-poncho-indigo-blanket",
+        "weight": 0.55
+      },
+      {
+        "style": "long",
+        "texture": "wy-oilskin-storm-cloak",
+        "weight": 0.45
       }
     ]
   },
@@ -195,6 +325,10 @@
       {
         "id": null,
         "weight": 0.1
+      },
+      {
+        "id": "coonskin-cap",
+        "weight": 0.55
       }
     ],
     "neck": [
@@ -205,6 +339,14 @@
       {
         "id": null,
         "weight": 0.5
+      },
+      {
+        "id": "wool-muffler-scarf",
+        "weight": 0.25
+      },
+      {
+        "id": "fur-trapper-mantle",
+        "weight": 0.25
       }
     ],
     "pack": [
@@ -243,6 +385,18 @@
       {
         "id": "goatee-pointed-amiga",
         "weight": 0.1
+      },
+      {
+        "id": "frontier-bushy-beard",
+        "weight": 0.26
+      },
+      {
+        "id": "muttonchops-sideburns",
+        "weight": 0.18
+      },
+      {
+        "id": "handlebar-mustache",
+        "weight": 0.14
       }
     ],
     "boots": [
@@ -259,6 +413,16 @@
       {
         "id": "wy-leather-belt",
         "weight": 1.0
+      }
+    ],
+    "bandolier": [
+      {
+        "id": null,
+        "weight": 0.65
+      },
+      {
+        "id": "leather-cross-strap",
+        "weight": 0.35
       }
     ]
   },
@@ -358,6 +522,34 @@
       "complexion": "wy-baker-m",
       "irises": "amiga-crisp",
       "browColor": "#6e6152",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-scout-m",
+      "weight": 1.25,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-scout-m",
+      "brows": "wy-scout-m",
+      "lips": "wy-scout-m",
+      "nose": "wy-scout-m",
+      "complexion": "wy-scout-m",
+      "irises": "amiga-crisp",
+      "browColor": "#35271e",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-smith-m",
+      "weight": 0.8,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-smith-m",
+      "brows": "wy-smith-m",
+      "lips": "wy-smith-m",
+      "nose": "wy-smith-m",
+      "complexion": "wy-smith-m",
+      "irises": "amiga-crisp",
+      "browColor": "#1d1714",
       "nearest": true,
       "irisPx": 9
     }

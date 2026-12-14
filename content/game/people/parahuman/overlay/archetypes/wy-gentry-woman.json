@@ -1,0 +1,494 @@
+{
+  "schema": "parahuman-archetype/1",
+  "id": "wy-gentry-woman",
+  "label": "Wandering Years River-Town Gentry Lady & Winter Carriage Traveler (1840s)",
+  "description": "1840s\u20131860s North American river-town gentry women, merchants' wives, schoolmistresses, and winter carriage travelers mixing fur-trimmed spruce & claret winter pelisse coats, tailored spencer jackets, calico & homespun day-dresses, quilted petticoat skirts, braided chignon buns, poke bonnets, and fur winter shoulder mantles.",
+  "tags": [
+    "wandering-years",
+    "1840s",
+    "female",
+    "gentry",
+    "winter",
+    "pelisse",
+    "dress",
+    "townsfolk",
+    "archetype"
+  ],
+  "base": {
+    "schema": "parahuman/1",
+    "preset": "mpfb-wayfarer",
+    "gender": "female",
+    "quality": "medium",
+    "clothQuality": "high",
+    "surface": "styled",
+    "pose": "portrait",
+    "mittenHands": false,
+    "params": {
+      "body.archetype": "neutral",
+      "body.gender": 0,
+      "body.proportions": 0.8,
+      "body.hourglass": 0.36,
+      "body.chestShape": 0.34,
+      "outfit.top": "shirt",
+      "outfit.neckline": "folded",
+      "outfit.hemLength": 0.12,
+      "outfit.sleeveLength": 0.92,
+      "outfit.bottom": "long-skirt",
+      "outfit.armor": "none",
+      "outfit.belt": "cinched",
+      "outfit.cloak": "coat",
+      "outfit.shoes": "boots",
+      "outfit.fit": 0.62,
+      "outfit.fullness": 0.4
+    }
+  },
+  "bodyRanges": {
+    "frame.height": [
+      1.58,
+      1.71
+    ],
+    "body.age": [
+      0.24,
+      0.66
+    ],
+    "body.muscle": [
+      0.18,
+      0.32
+    ],
+    "body.fat": [
+      0.18,
+      0.38
+    ],
+    "body.shoulderWidth": [
+      0.92,
+      0.99
+    ],
+    "body.waistWidth": [
+      0.84,
+      0.96
+    ]
+  },
+  "palettes": {
+    "style.skinTone": [
+      "#dfb597",
+      "#cfa07c",
+      "#b8825e",
+      "#a8704e",
+      "#7b4f39",
+      "#6b4430"
+    ],
+    "style.hairColor": [
+      "#28221e",
+      "#3b2c22",
+      "#5c3926",
+      "#7a3e24",
+      "#7d7c7a"
+    ],
+    "style.eyeColor": [
+      "#3e3028",
+      "#4c5054",
+      "#4d6175",
+      "#525e50"
+    ]
+  },
+  "colorways": [
+    {
+      "id": "spruce-fur-pelisse",
+      "label": "Spruce Fur Pelisse & Sage Quilted Skirt",
+      "weight": 1.3,
+      "slots": {
+        "cloak": "#2f473d",
+        "top": "#ddd5c4",
+        "bottom": "#66705a"
+      }
+    },
+    {
+      "id": "claret-carriage",
+      "label": "Claret Frogged Pelisse & Cream Calico",
+      "weight": 1.1,
+      "slots": {
+        "cloak": "#5a2f39",
+        "top": "#d8ccb2",
+        "bottom": "#4a3b38"
+      }
+    },
+    {
+      "id": "slate-winter-wrap",
+      "label": "Slate Pelisse & Cranberry Plaid Shawl",
+      "weight": 0.95,
+      "slots": {
+        "cloak": "#3d4854",
+        "top": "#dbd3c2",
+        "bottom": "#5c353a"
+      }
+    }
+  ],
+  "outfitPools": {
+    "top": [
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-fichu-bodice",
+        "weight": 0.35
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-calico-blouse",
+        "weight": 0.25
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-lace-collar-blouse",
+        "weight": 0.7
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-velvet-trimmed-bodice",
+        "weight": 0.65
+      },
+      {
+        "style": "shirt",
+        "neckline": "folded",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-tailored-bodice-tintable",
+        "weight": 0.6
+      },
+      {
+        "style": "shirt",
+        "neckline": "crew",
+        "sleeveLength": 0.92,
+        "hemLength": 0.0,
+        "texture": "wy-paisley-chintz-blouse",
+        "weight": 0.5
+      }
+    ],
+    "bottom": [
+      {
+        "style": "long-skirt",
+        "texture": "wy-quilted-petticoat-skirt",
+        "weight": 0.35
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-quilted-skirt-tintable",
+        "weight": 0.25
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-plaid-wool-skirt",
+        "weight": 0.2
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-long-skirt-tintable",
+        "weight": 0.2
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tiered-gentry-skirt",
+        "weight": 0.75
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tiered-skirt-tintable",
+        "weight": 0.7
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-tartan-winter-skirt",
+        "weight": 0.55
+      },
+      {
+        "style": "long-skirt",
+        "texture": "wy-calico-floral-skirt",
+        "weight": 0.35
+      }
+    ],
+    "cloak": [
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-fur-trimmed-pelisse",
+        "weight": 0.34
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-claret-winter-pelisse",
+        "weight": 0.26
+      },
+      {
+        "style": "coat",
+        "hemLength": 0.14,
+        "texture": "wy-fur-pelisse-tintable",
+        "weight": 0.16
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "fullness": 0.28,
+        "texture": "wy-poncho-plaid-shawl",
+        "weight": 0.14
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.1,
+        "texture": "wy-spencer-jacket-tintable",
+        "weight": 0.1
+      },
+      {
+        "style": "coat",
+        "hemLength": -0.18,
+        "texture": "wy-riding-habit-jacket",
+        "weight": 0.7
+      },
+      {
+        "style": "poncho",
+        "hemLength": -0.2,
+        "texture": "wy-poncho-paisley-shawl",
+        "weight": 0.65
+      },
+      {
+        "style": "long",
+        "texture": "wy-burgundy-velvet-mantle",
+        "weight": 0.65
+      },
+      {
+        "style": "long",
+        "texture": "wy-fur-lined-winter-cloak",
+        "weight": 0.45
+      },
+      {
+        "style": "long",
+        "texture": "wy-winter-cloak-tintable",
+        "weight": 0.45
+      }
+    ]
+  },
+  "wardrobePools": {
+    "hat": [
+      {
+        "id": "poke-bonnet",
+        "weight": 0.45
+      },
+      {
+        "id": "sun-bonnet",
+        "weight": 0.18
+      },
+      {
+        "id": "straw-sunhat",
+        "weight": 0.15
+      },
+      {
+        "id": null,
+        "weight": 0.22
+      },
+      {
+        "id": "ladies-riding-hat",
+        "weight": 0.6
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.25
+      }
+    ],
+    "neck": [
+      {
+        "id": "fur-trapper-mantle",
+        "weight": 0.36
+      },
+      {
+        "id": "wool-muffler-scarf",
+        "weight": 0.24
+      },
+      {
+        "id": null,
+        "weight": 0.4
+      }
+    ],
+    "eyewear": [
+      {
+        "id": "round-spectacles",
+        "weight": 0.18
+      },
+      {
+        "id": null,
+        "weight": 0.82
+      },
+      {
+        "id": "pince-nez-spectacles",
+        "weight": 0.18
+      }
+    ],
+    "hair": [
+      {
+        "id": "chignon-bun-tintable",
+        "weight": 0.42
+      },
+      {
+        "id": "braid-crown-tintable",
+        "weight": 0.24
+      },
+      {
+        "id": "wavy-shoulder-tintable",
+        "weight": 0.18
+      },
+      {
+        "id": "low-ponytail-tintable",
+        "weight": 0.16
+      }
+    ],
+    "boots": [
+      {
+        "id": "wy-walking-shoes",
+        "weight": 0.85
+      },
+      {
+        "id": "wy-work-boots",
+        "weight": 0.15
+      }
+    ],
+    "belt": [
+      {
+        "id": "wy-narrow-belt",
+        "weight": 1.0
+      }
+    ],
+    "satchel": [
+      {
+        "id": "market-basket",
+        "weight": 0.28
+      },
+      {
+        "id": null,
+        "weight": 0.72
+      }
+    ]
+  },
+  "faceSets": [
+    {
+      "id": "wy-botanist",
+      "weight": 1.1,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-botanist",
+      "brows": "wy-botanist",
+      "lips": "wy-botanist",
+      "nose": "wy-botanist",
+      "complexion": "wy-botanist",
+      "irises": "amiga-crisp",
+      "browColor": "#3b2c22",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-weaver-f",
+      "weight": 1.1,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-weaver-f",
+      "brows": "wy-weaver-f",
+      "lips": "wy-weaver-f",
+      "nose": "wy-weaver-f",
+      "complexion": "wy-weaver-f",
+      "irises": "amiga-crisp",
+      "browColor": "#231c18",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-herbalist-f",
+      "weight": 1.0,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-herbalist-f",
+      "brows": "wy-herbalist-f",
+      "lips": "wy-herbalist-f",
+      "nose": "wy-herbalist-f",
+      "complexion": "wy-herbalist-f",
+      "irises": "amiga-crisp",
+      "browColor": "#241d1a",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-matron-f",
+      "weight": 0.95,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-matron-f",
+      "brows": "wy-matron-f",
+      "lips": "wy-matron-f",
+      "nose": "wy-matron-f",
+      "complexion": "wy-matron-f",
+      "irises": "amiga-crisp",
+      "browColor": "#4c3b2f",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-youth-f",
+      "weight": 0.9,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-youth-f",
+      "brows": "wy-youth-f",
+      "lips": "wy-youth-f",
+      "nose": "wy-youth-f",
+      "complexion": "wy-youth-f",
+      "irises": "amiga-crisp",
+      "browColor": "#5a4230",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-lady-gentry-f",
+      "weight": 1.2,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-lady-gentry-f",
+      "brows": "wy-lady-gentry-f",
+      "lips": "wy-lady-gentry-f",
+      "nose": "wy-lady-gentry-f",
+      "complexion": "wy-lady-gentry-f",
+      "irises": "amiga-crisp",
+      "browColor": "#2b211c",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-grandmother-f",
+      "weight": 0.75,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-grandmother-f",
+      "brows": "wy-grandmother-f",
+      "lips": "wy-grandmother-f",
+      "nose": "wy-grandmother-f",
+      "complexion": "wy-grandmother-f",
+      "irises": "amiga-crisp",
+      "browColor": "#7d7c7a",
+      "nearest": true,
+      "irisPx": 9
+    },
+    {
+      "id": "wy-indigenous-f",
+      "weight": 0.65,
+      "skinMode": "amiga-pixel",
+      "eyes": "wy-indigenous-f",
+      "brows": "wy-indigenous-f",
+      "lips": "wy-indigenous-f",
+      "nose": "wy-indigenous-f",
+      "complexion": "wy-indigenous-f",
+      "irises": "amiga-crisp",
+      "browColor": "#211b18",
+      "nearest": true,
+      "irisPx": 9
+    }
+  ]
+}

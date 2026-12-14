@@ -50,7 +50,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:33:29Z"
+      "updatedAt": "2026-12-13T14:33:29Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-butcher-striped-apron",
@@ -76,7 +77,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:33:29Z"
+      "updatedAt": "2026-12-13T14:33:29Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-leather-apron",
@@ -121,7 +123,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T10:36:22Z"
+      "updatedAt": "2026-12-13T10:36:22Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:apron",
+      "pixelated": true
     },
     {
       "id": "wy-burgundy-velvet-mantle",
@@ -147,7 +153,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-coachman-wool-capelet",
@@ -168,7 +175,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "cloak",
+      "uvLayout": "v1",
+      "shell": "cloak:short",
+      "pixelated": true
     },
     {
       "id": "wy-cranberry-wool-shawl",
@@ -218,7 +229,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-moss-riding-cloak",
@@ -269,7 +281,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-riding-cloak-tintable",
@@ -318,7 +331,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "cloak",
+      "uvLayout": "v1",
+      "shell": "cloak:long",
+      "pixelated": true
     },
     {
       "id": "wy-winter-cloak-tintable",
@@ -346,7 +363,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T15:40:07Z",
-      "defaultTint": "#3b4754"
+      "defaultTint": "#3b4754",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-wool-shawl-tintable",
@@ -399,7 +417,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-blanket-capote-coat",
@@ -426,7 +445,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-charcoal-greatcoat",
@@ -474,7 +494,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:05:41Z"
+      "updatedAt": "2026-12-13T14:05:41Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "pixelated": true
     },
     {
       "id": "wy-cropped-reefer-jacket",
@@ -495,7 +519,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "pixelated": true
     },
     {
       "id": "wy-frock-coat-tintable",
@@ -546,7 +574,11 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T14:05:41Z"
+      "updatedAt": "2026-12-13T14:05:41Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "pixelated": true
     },
     {
       "id": "wy-fur-trimmed-pelisse",
@@ -568,7 +600,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:05:41Z"
+      "updatedAt": "2026-12-13T14:05:41Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "pixelated": true
     },
     {
       "id": "wy-heavy-greatcoat-tintable",
@@ -616,7 +652,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T10:36:22Z"
+      "updatedAt": "2026-12-13T10:36:22Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "pixelated": true
     },
     {
       "id": "wy-olive-frock-coat",
@@ -691,7 +731,11 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:coat",
+      "pixelated": true
     },
     {
       "id": "wy-riding-habit-jacket",
@@ -717,7 +761,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-sack-coat-tintable",
@@ -745,7 +790,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T15:08:40Z",
-      "defaultTint": "#5c5045"
+      "defaultTint": "#5c5045",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-sage-spencer-jacket",
@@ -848,7 +894,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-waxed-barn-coat",
@@ -875,7 +922,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-sheepskin-frontier-jerkin",
@@ -896,7 +944,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "jerkin",
+      "pixelated": true
     },
     {
       "id": "wy-poncho-indigo-blanket",
@@ -922,7 +974,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-poncho-moss-wool-wrap",
@@ -949,7 +1002,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-poncho-oilskin-cape",
@@ -971,7 +1025,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T13:20:01Z"
+      "updatedAt": "2026-12-13T13:20:01Z",
+      "slot": "cloak",
+      "uvLayout": "v1",
+      "shell": "cloak:poncho",
+      "pixelated": true
     },
     {
       "id": "wy-poncho-oilskin-tintable",
@@ -995,7 +1053,11 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T13:20:01Z"
+      "updatedAt": "2026-12-13T13:20:01Z",
+      "slot": "cloak",
+      "uvLayout": "v1",
+      "shell": "cloak:poncho",
+      "pixelated": true
     },
     {
       "id": "wy-poncho-paisley-shawl",
@@ -1020,7 +1082,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-poncho-plaid-shawl",
@@ -1042,7 +1105,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T13:20:01Z"
+      "updatedAt": "2026-12-13T13:20:01Z",
+      "slot": "cloak",
+      "uvLayout": "v1",
+      "shell": "cloak:poncho",
+      "pixelated": true
     },
     {
       "id": "wy-poncho-serape",
@@ -1063,7 +1130,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T13:20:01Z"
+      "updatedAt": "2026-12-13T13:20:01Z",
+      "slot": "cloak",
+      "uvLayout": "v1",
+      "shell": "cloak:poncho",
+      "pixelated": true
     },
     {
       "id": "wy-poncho-serape-tintable",
@@ -1086,7 +1157,11 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T13:20:01Z"
+      "updatedAt": "2026-12-13T13:20:01Z",
+      "slot": "cloak",
+      "uvLayout": "v1",
+      "shell": "cloak:poncho",
+      "pixelated": true
     },
     {
       "id": "wy-poncho-shawl-tintable",
@@ -1110,7 +1185,11 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T13:20:01Z"
+      "updatedAt": "2026-12-13T13:20:01Z",
+      "slot": "cloak",
+      "uvLayout": "v1",
+      "shell": "cloak:poncho",
+      "pixelated": true
     },
     {
       "id": "wy-calico-day-dress",
@@ -1132,7 +1211,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:05:41Z"
+      "updatedAt": "2026-12-13T14:05:41Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "robe",
+      "pixelated": true
     },
     {
       "id": "wy-day-dress-tintable",
@@ -1156,7 +1239,11 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T14:05:41Z"
+      "updatedAt": "2026-12-13T14:05:41Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "robe",
+      "pixelated": true
     },
     {
       "id": "wy-duster-coat-tintable",
@@ -1180,13 +1267,17 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "robe",
+      "pixelated": true
     },
     {
       "id": "wy-gentry-dress-tintable",
       "garment": "robe",
       "slot": "top",
-      "shell": "top:robe",
+      "shell": "robe",
       "label": "1840s Lace-Trimmed Parlor Day-Dress (Tintable)",
       "file": "robe/wy-gentry-dress-tintable.png",
       "pixelated": true,
@@ -1208,13 +1299,14 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T15:40:07Z",
-      "defaultTint": "#586d6b"
+      "defaultTint": "#586d6b",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-gentry-silk-day-dress",
       "garment": "robe",
       "slot": "top",
-      "shell": "top:robe",
+      "shell": "robe",
       "label": "1840s Sage-Teal Lace-Trimmed Parlor Day-Dress",
       "file": "robe/wy-gentry-silk-day-dress.png",
       "pixelated": true,
@@ -1233,13 +1325,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-gingham-prairie-dress",
       "garment": "robe",
       "slot": "top",
-      "shell": "top:robe",
+      "shell": "robe",
       "label": "1840s Madder-Rose & Cream Gingham Prairie Dress",
       "file": "robe/wy-gingham-prairie-dress.png",
       "pixelated": true,
@@ -1258,7 +1351,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-homespun-day-dress",
@@ -1280,13 +1374,17 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:05:41Z"
+      "updatedAt": "2026-12-13T14:05:41Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "robe",
+      "pixelated": true
     },
     {
       "id": "wy-mourning-wool-dress",
       "garment": "robe",
       "slot": "top",
-      "shell": "top:robe",
+      "shell": "robe",
       "label": "1840s Charcoal-Plum Merino Sunday & Winter Dress",
       "file": "robe/wy-mourning-wool-dress.png",
       "pixelated": true,
@@ -1307,7 +1405,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-oilskin-duster-coat",
@@ -1329,13 +1428,17 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "robe",
+      "pixelated": true
     },
     {
       "id": "wy-striped-cotton-dress",
       "garment": "robe",
       "slot": "top",
-      "shell": "top:robe",
+      "shell": "robe",
       "label": "1840s Slate-Navy & Parchment Striped Town Dress",
       "file": "robe/wy-striped-cotton-dress.png",
       "pixelated": true,
@@ -1354,13 +1457,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:40:07Z"
+      "updatedAt": "2026-12-13T15:40:07Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-bib-front-frontier-shirt",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Madder-Red Bib-Front Wool Frontier Overshirt",
       "file": "shirt/wy-bib-front-frontier-shirt.png",
       "pixelated": true,
@@ -1380,13 +1484,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-bib-front-shirt-tintable",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Bib-Front Frontier Wool Overshirt (Tintable)",
       "file": "shirt/wy-bib-front-shirt-tintable.png",
       "pixelated": true,
@@ -1409,7 +1514,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T14:50:18Z",
-      "defaultTint": "#7a3b34"
+      "defaultTint": "#7a3b34",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-bodice-blouse-tintable",
@@ -1482,13 +1588,17 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T10:36:22Z"
+      "updatedAt": "2026-12-13T10:36:22Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "shirt",
+      "pixelated": true
     },
     {
       "id": "wy-dyed-indigo-workshirt",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Hand-Dyed Deep Indigo Riverhand Pullover Shirt",
       "file": "shirt/wy-dyed-indigo-workshirt.png",
       "pixelated": true,
@@ -1507,7 +1617,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-fichu-bodice",
@@ -1592,7 +1703,7 @@
       "id": "wy-henley-wool-undershirt",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Ribbed Heather-Oatmeal Wool Henley Shirt",
       "file": "shirt/wy-henley-wool-undershirt.png",
       "pixelated": true,
@@ -1612,13 +1723,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-herringbone-tweed-shirt",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Moss-Olive Herringbone Flannel Surveyor Shirt",
       "file": "shirt/wy-herringbone-tweed-shirt.png",
       "pixelated": true,
@@ -1637,13 +1749,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-lace-collar-blouse",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Ivory Gentry Blouse with Scalloped Lace Collar",
       "file": "shirt/wy-lace-collar-blouse.png",
       "pixelated": true,
@@ -1661,7 +1774,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-oatmeal-folded-shirt",
@@ -1717,7 +1831,7 @@
       "id": "wy-paisley-chintz-blouse",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Madder-Rose Paisley Chintz Bodice Blouse",
       "file": "shirt/wy-paisley-chintz-blouse.png",
       "pixelated": true,
@@ -1738,13 +1852,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-pleated-dress-shirt",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Gentry Pin-Tuck Pleated Ivory Dress Shirt",
       "file": "shirt/wy-pleated-dress-shirt.png",
       "pixelated": true,
@@ -1763,13 +1878,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-rolled-chambray-shirt",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Rolled-Sleeve Chambray Tradesman Shirt (Faded Indigo)",
       "file": "shirt/wy-rolled-chambray-shirt.png",
       "pixelated": true,
@@ -1788,13 +1904,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:33:29Z"
+      "updatedAt": "2026-12-13T14:33:29Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-rolled-linen-workshirt",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Rolled-Sleeve Oatmeal Linen Carpenter Shirt",
       "file": "shirt/wy-rolled-linen-workshirt.png",
       "pixelated": true,
@@ -1813,13 +1930,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:33:29Z"
+      "updatedAt": "2026-12-13T14:33:29Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-rolled-workshirt-tintable",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Rolled-Sleeve Tradesman Workshirt (Tintable)",
       "file": "shirt/wy-rolled-workshirt-tintable.png",
       "pixelated": true,
@@ -1841,7 +1959,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T14:33:29Z",
-      "defaultTint": "#8f989e"
+      "defaultTint": "#8f989e",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-sage-bodice-blouse",
@@ -1900,7 +2019,7 @@
       "id": "wy-striped-chamber-blouse",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Terracotta-Stripe Homespun Everyday Blouse",
       "file": "shirt/wy-striped-chamber-blouse.png",
       "pixelated": true,
@@ -1919,7 +2038,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-striped-workshirt",
@@ -1951,7 +2071,7 @@
       "id": "wy-tailored-bodice-tintable",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Tailored Buttoned Day-Bodice (Tintable)",
       "file": "shirt/wy-tailored-bodice-tintable.png",
       "pixelated": true,
@@ -1974,13 +2094,14 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T14:50:18Z",
-      "defaultTint": "#4c6266"
+      "defaultTint": "#4c6266",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-tattersall-check-shirt",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Parchment Tattersall Windowpane Clerk Shirt",
       "file": "shirt/wy-tattersall-check-shirt.png",
       "pixelated": true,
@@ -1999,13 +2120,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-velvet-trimmed-bodice",
       "garment": "shirt",
       "slot": "top",
-      "shell": "top:shirt",
+      "shell": "shirt",
       "label": "1840s Slate-Teal Velvet-Trimmed Tailored Winter Bodice",
       "file": "shirt/wy-velvet-trimmed-bodice.png",
       "pixelated": true,
@@ -2025,13 +2147,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:50:18Z"
+      "updatedAt": "2026-12-13T14:50:18Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-calico-floral-skirt",
       "garment": "skirt",
       "slot": "bottom",
-      "shell": "bottom:long-skirt",
+      "shell": "skirt:long",
       "label": "1840s Dusty-Indigo Wildflower Calico Long Skirt",
       "file": "skirt/wy-calico-floral-skirt.png",
       "pixelated": true,
@@ -2050,13 +2173,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-gingham-check-skirt",
       "garment": "skirt",
       "slot": "bottom",
-      "shell": "bottom:long-skirt",
+      "shell": "skirt:long",
       "label": "1840s Dusty-Sage & Cream Woven Gingham Day-Skirt",
       "file": "skirt/wy-gingham-check-skirt.png",
       "pixelated": true,
@@ -2075,13 +2199,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-homespun-linsey-skirt",
       "garment": "skirt",
       "slot": "bottom",
-      "shell": "bottom:long-skirt",
+      "shell": "skirt:long",
       "label": "1840s Frontier Linsey-Woolsey Banded Homespun Skirt",
       "file": "skirt/wy-homespun-linsey-skirt.png",
       "pixelated": true,
@@ -2100,7 +2225,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-long-skirt-tintable",
@@ -2172,7 +2298,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T10:36:22Z"
+      "updatedAt": "2026-12-13T10:36:22Z",
+      "slot": "bottom",
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "pixelated": true
     },
     {
       "id": "wy-quilted-skirt-tintable",
@@ -2193,7 +2323,11 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T10:36:22Z"
+      "updatedAt": "2026-12-13T10:36:22Z",
+      "slot": "bottom",
+      "uvLayout": "v2",
+      "shell": "skirt:long",
+      "pixelated": true
     },
     {
       "id": "wy-russet-wool-long-skirt",
@@ -2249,7 +2383,7 @@
       "id": "wy-tartan-winter-skirt",
       "garment": "skirt",
       "slot": "bottom",
-      "shell": "bottom:long-skirt",
+      "shell": "skirt:long",
       "label": "1840s Madder-Crimson & Pine Winter Tartan Wool Skirt",
       "file": "skirt/wy-tartan-winter-skirt.png",
       "pixelated": true,
@@ -2269,13 +2403,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-tiered-gentry-skirt",
       "garment": "skirt",
       "slot": "bottom",
-      "shell": "bottom:long-skirt",
+      "shell": "skirt:long",
       "label": "1840s Claret-Plum Three-Tier Flounced Gentry Skirt",
       "file": "skirt/wy-tiered-gentry-skirt.png",
       "pixelated": true,
@@ -2295,13 +2430,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-tiered-skirt-tintable",
       "garment": "skirt",
       "slot": "bottom",
-      "shell": "bottom:long-skirt",
+      "shell": "skirt:long",
       "label": "1840s Three-Tier Flounced Wool Skirt (Tintable)",
       "file": "skirt/wy-tiered-skirt-tintable.png",
       "pixelated": true,
@@ -2324,7 +2460,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T14:59:03Z",
-      "defaultTint": "#5c4952"
+      "defaultTint": "#5c4952",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-frontier-serape-poncho",
@@ -2345,7 +2482,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:tabard",
+      "pixelated": true
     },
     {
       "id": "wy-serape-poncho-tintable",
@@ -2368,13 +2509,17 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T11:34:35Z"
+      "updatedAt": "2026-12-13T11:34:35Z",
+      "slot": "cloak",
+      "uvLayout": "v2",
+      "shell": "cloak:tabard",
+      "pixelated": true
     },
     {
       "id": "wy-buckskin-legging-trousers",
       "garment": "trousers",
       "slot": "bottom",
-      "shell": "bottom:trousers",
+      "shell": "trousers",
       "label": "1840s Smoked-Deerskin Fringed Buckskin Frontier Trousers",
       "file": "trousers/wy-buckskin-legging-trousers.png",
       "pixelated": true,
@@ -2395,7 +2540,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-charcoal-duck-trousers",
@@ -2449,7 +2595,7 @@
       "id": "wy-duck-work-trousers-tintable",
       "garment": "trousers",
       "slot": "bottom",
-      "shell": "bottom:trousers",
+      "shell": "trousers",
       "label": "1840s Reinforced Duck Work Trousers (Tintable)",
       "file": "trousers/wy-duck-work-trousers-tintable.png",
       "pixelated": true,
@@ -2471,7 +2617,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T14:33:29Z",
-      "defaultTint": "#4d463e"
+      "defaultTint": "#4d463e",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-espresso-corduroy-trousers",
@@ -2500,7 +2647,7 @@
       "id": "wy-herringbone-tweed-trousers",
       "garment": "trousers",
       "slot": "bottom",
-      "shell": "bottom:trousers",
+      "shell": "trousers",
       "label": "1840s Heather-Peat Herringbone Tweed Trousers",
       "file": "trousers/wy-herringbone-tweed-trousers.png",
       "pixelated": true,
@@ -2521,13 +2668,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-indigo-sailcloth-trousers",
       "garment": "trousers",
       "slot": "bottom",
-      "shell": "bottom:trousers",
+      "shell": "trousers",
       "label": "1840s Weathered Indigo Broadfall Sailcloth Boatman Trousers",
       "file": "trousers/wy-indigo-sailcloth-trousers.png",
       "pixelated": true,
@@ -2547,7 +2695,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-ochre-canvas-trousers",
@@ -2626,7 +2775,7 @@
       "id": "wy-plaid-wool-trousers",
       "garment": "trousers",
       "slot": "bottom",
-      "shell": "bottom:trousers",
+      "shell": "trousers",
       "label": "1840s Moss & Burgundy Woven Plaid Gentleman Trousers",
       "file": "trousers/wy-plaid-wool-trousers.png",
       "pixelated": true,
@@ -2646,7 +2795,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-riding-breeches",
@@ -2666,13 +2816,17 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T10:36:22Z"
+      "updatedAt": "2026-12-13T10:36:22Z",
+      "slot": "bottom",
+      "uvLayout": "v1",
+      "shell": "trousers",
+      "pixelated": true
     },
     {
       "id": "wy-striped-morning-trousers",
       "garment": "trousers",
       "slot": "bottom",
-      "shell": "bottom:trousers",
+      "shell": "trousers",
       "label": "1840s Gentry Charcoal & Silver Striped Morning Trousers",
       "file": "trousers/wy-striped-morning-trousers.png",
       "pixelated": true,
@@ -2691,13 +2845,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:59:03Z"
+      "updatedAt": "2026-12-13T14:59:03Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-suspender-work-trousers",
       "garment": "trousers",
       "slot": "bottom",
-      "shell": "bottom:trousers",
+      "shell": "trousers",
       "label": "1840s Charcoal-Umber Duck Suspender Work Trousers",
       "file": "trousers/wy-suspender-work-trousers.png",
       "pixelated": true,
@@ -2716,7 +2871,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:33:29Z"
+      "updatedAt": "2026-12-13T14:33:29Z",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-trousers-tintable",
@@ -2748,7 +2904,7 @@
       "id": "wy-tweed-trousers-tintable",
       "garment": "trousers",
       "slot": "bottom",
-      "shell": "bottom:trousers",
+      "shell": "trousers",
       "label": "1840s Woven Herringbone Tweed Trousers (Tintable)",
       "file": "trousers/wy-tweed-trousers-tintable.png",
       "pixelated": true,
@@ -2772,7 +2928,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T14:59:03Z",
-      "defaultTint": "#665e53"
+      "defaultTint": "#665e53",
+      "uvLayout": "v1"
     },
     {
       "id": "wy-buckskin-hunting-shirt",
@@ -2792,7 +2949,11 @@
       ],
       "tintable": false,
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T10:36:22Z"
+      "updatedAt": "2026-12-13T10:36:22Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "tunic",
+      "pixelated": true
     },
     {
       "id": "wy-buckskin-tunic-tintable",
@@ -2814,7 +2975,11 @@
       ],
       "tintable": true,
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
-      "updatedAt": "2026-12-13T10:36:22Z"
+      "updatedAt": "2026-12-13T10:36:22Z",
+      "slot": "top",
+      "uvLayout": "v2",
+      "shell": "tunic",
+      "pixelated": true
     },
     {
       "id": "wy-frontier-smock-tintable",
@@ -2848,7 +3013,7 @@
       "id": "wy-miller-work-smock",
       "garment": "tunic",
       "slot": "top",
-      "shell": "top:tunic",
+      "shell": "tunic",
       "label": "1840s Flour-Dusted Canvas Miller & Baker Work Smock",
       "file": "tunic/wy-miller-work-smock.png",
       "pixelated": true,
@@ -2868,13 +3033,14 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T14:33:29Z"
+      "updatedAt": "2026-12-13T14:33:29Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-work-smock-tintable",
       "garment": "tunic",
       "slot": "top",
-      "shell": "top:tunic",
+      "shell": "tunic",
       "label": "1840s Heavy Tradesman Work Smock (Tintable)",
       "file": "tunic/wy-work-smock-tintable.png",
       "pixelated": true,
@@ -2897,7 +3063,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T14:33:29Z",
-      "defaultTint": "#b8b09c"
+      "defaultTint": "#b8b09c",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-brocade-waistcoat",
@@ -2975,7 +3142,8 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T15:08:40Z",
-      "defaultTint": "#8f7e5c"
+      "defaultTint": "#8f7e5c",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-double-breasted-waistcoat",
@@ -3000,7 +3168,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-herringbone-wool-waistcoat",
@@ -3026,7 +3195,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-plaid-waistcoat",
@@ -3076,7 +3246,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-striped-silk-waistcoat",
@@ -3101,7 +3272,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-suede-frontier-vest",
@@ -3128,7 +3300,8 @@
         "pixel-256"
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
-      "updatedAt": "2026-12-13T15:08:40Z"
+      "updatedAt": "2026-12-13T15:08:40Z",
+      "uvLayout": "v2"
     },
     {
       "id": "wy-waistcoat-tintable",
