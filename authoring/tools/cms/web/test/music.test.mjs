@@ -6,12 +6,17 @@ import { fileURLToPath } from 'node:url';
 import {
   addOverrideBucket,
   assignTrackToBucket,
+  assignUploadedMastersToBucket,
+  buildMasterUploadRelPath,
   computeCoverage,
+  isSupportedAudioFile,
   mergeScannedCatalog,
   moveTrackBetweenBuckets,
   OVERWORLD_FAMILIES,
   OVERWORLD_MOODS,
   resolveMusicPlace,
+  sanitizeUploadFileName,
+  sourceFileFromUploadPath,
   validateMusicCatalog,
 } from '../src/music/musicModel';
 
@@ -138,4 +143,52 @@ test('mergeScannedCatalog preserves unsaved assignments, pacing, and gainDb acro
   assert.equal(merged.tracks['t-inn'].durationSeconds, 62.5);
   assert.ok(merged.tracks['t-new-master']);
   assert.notEqual(JSON.stringify(merged), JSON.stringify(diskCatalog));
+});
+
+test('upload path builders and assignUploadedMastersToBucket map dropped files to buckets or Inbox cleanly', () => {
+  assert.equal(isSupportedAudioFile('Canyon Theme (Master).WAV'), true);
+  assert.equal(isSupportedAudioFile('notes.txt'), false);
+  assert.equal(sanitizeUploadFileName('../Bad Path/Canyon Theme (v2)!.FLAC'), 'canyon-theme-v2.flac');
+
+  assert.equal(buildMasterUploadRelPath(null, 'New Sketch.ogg'), 'music/masters/new-sketch.ogg');
+  assert.equal(
+    buildMasterUploadRelPath('region:canyon/sunny', 'Red Dust.wav'),
+    'music/masters/region/canyon/sunny/red-dust.wav',
+  );
+  assert.equal(
+    buildMasterUploadRelPath('settlement:port/night', 'Dockside.wav', 2),
+    'music/masters/settlement/port/night/dockside-2.wav',
+  );
+  assert.equal(
+    sourceFileFromUploadPath('music/masters/building/inn/hearthside.wav'),
+    'building/inn/hearthside.wav',
+  );
+
+  // Dropped file onto an unsaved custom override bucket survives scan merge and assigns by sourceFile
+  const baseSaved = structuredClone(shippedCatalog);
+  const draft = addOverrideBucket(baseSaved, 'place:custom-shrine', {
+    label: 'Custom Shrine',
+    group: 'place',
+    fallback: null,
+    fallThrough: true,
+    tracks: [],
+  });
+  const diskCatalog = structuredClone(baseSaved);
+  diskCatalog.tracks['shrine-bell'] = {
+    title: 'Shrine Bell',
+    file: 'shrine-bell.ogg',
+    durationSeconds: 75,
+    gainDb: 0,
+    loopable: false,
+    sourceFile: 'place/custom-shrine/shrine-bell.wav',
+  };
+
+  const merged = mergeScannedCatalog(draft, baseSaved, diskCatalog);
+  const res = assignUploadedMastersToBucket(
+    merged,
+    ['place/custom-shrine/shrine-bell.wav'],
+    'place:custom-shrine',
+  );
+  assert.deepEqual(res.assignedTrackIds, ['shrine-bell']);
+  assert.deepEqual(res.catalog.buckets['place:custom-shrine'].tracks, ['shrine-bell']);
 });

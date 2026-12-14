@@ -1,12 +1,15 @@
-import { runStudioToolJob, studioRequest, studioUrl } from '@asset-studio/plugin-kit';
+import { ApiError, getMountUploadStatus, runStudioToolJob, studioRequest, studioUrl, uploadMountFile, type MountUploadStatus } from '@asset-studio/plugin-kit';
 import { followStudioJob } from '../host/kit';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   addOverrideBucket,
   assignTrackToBucket,
+  assignUploadedMastersToBucket,
   BIOME_OPTIONS,
+  buildMasterUploadRelPath,
   computeCoverage,
   formatDuration,
+  isSupportedAudioFile,
   mergeScannedCatalog,
   moveTrackBetweenBuckets,
   OVERWORLD_FAMILIES,
@@ -14,6 +17,8 @@ import {
   removeTrackFromBucket,
   resolveFallbackPreview,
   resolveMusicPlace,
+  sourceFileFromUploadPath,
+  SUPPORTED_AUDIO_EXTENSIONS,
   validateMusicCatalog,
   type MusicBucket,
   type MusicBucketGroup,
@@ -42,6 +47,9 @@ interface DataCollectionStatus {
   isWorktree?: boolean;
   mainReadOnlyGuard?: boolean;
 }
+
+const INBOX_DROP_ID = '__inbox__';
+const AUDIO_ACCEPT = SUPPORTED_AUDIO_EXTENSIONS.join(',');
 
 const BUCKET_GROUPS: ReadonlyArray<{ id: MusicBucketGroup; label: string }> = [
   { id: 'event', label: 'Events & Title' },
@@ -82,12 +90,14 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
   const [savedCatalog, setSavedCatalog] = useState<MusicCatalog | null>(null);
   const [discoveredAudio, setDiscoveredAudio] = useState<string[]>([]);
   const [collectionInfo, setCollectionInfo] = useState<DataCollectionStatus | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<MountUploadStatus | null>(null);
   const [allowMainEdit, setAllowMainEdit] = useState(false);
   const [selectedBucket, setSelectedBucket] = useState<string>(initialBucket || 'region:default/sunny');
   const [auditionTrackId, setAuditionTrackId] = useState<string | null>(null);
   const [dragPayload, setDragPayload] = useState<{ trackId: string; fromBucket: string | null } | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [jobLog, setJobLog] = useState<string[]>([]);
   const [runningJob, setRunningJob] = useState<string | null>(null);
   const [showGlobals, setShowGlobals] = useState(false);
@@ -107,12 +117,14 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
   });
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const inboxFileInputRef = useRef<HTMLInputElement | null>(null);
+  const bucketFileInputRef = useRef<HTMLInputElement | null>(null);
   const catalogRef = useRef<MusicCatalog | null>(null);
   const savedCatalogRef = useRef<MusicCatalog | null>(null);
   catalogRef.current = catalog;
   savedCatalogRef.current = savedCatalog;
 
-  const editingLocked = runningJob !== null || saving;
+  const editingLocked = runningJob !== null || saving || uploading;
 
   const editCatalog = (next: MusicCatalog) => {
     if (editingLocked) return;
@@ -120,31 +132,45 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
     setCatalog(next);
   };
 
-  const loadAll = async (opts?: { preserveDraft?: boolean }): Promise<{ preservedUnsaved: boolean }> => {
+  const loadAll = async (opts?: {
+    preserveDraft?: boolean;
+    assignUploaded?: { targetBucketId: string; sourceFiles: string[] };
+  }): Promise<{ preservedUnsaved: boolean; uploadedTrackIds: string[] }> => {
     setError(null);
     let preservedUnsaved = false;
+    let uploadedTrackIds: string[] = [];
     try {
-      const [packRes, colsRes, catRes] = await Promise.all([
+      const [packRes, colsRes, catRes, uploadRes] = await Promise.all([
         studioRequest<{ data: MusicCatalog }>('/packs?path=content/game/music/catalog.json'),
         studioRequest<{ collections?: DataCollectionStatus[] }>('/data/collections').catch(() => ({ collections: [] })),
         studioRequest<{ records?: CatalogAssetRecord[] }>('/catalog').catch(() => ({ records: [] })),
+        getMountUploadStatus('authoring', { allowMainEdit }).catch(() => null),
       ]);
       const diskCatalog = structuredClone(packRes.data);
+      let nextCatalog = diskCatalog;
       if (opts?.preserveDraft && catalogRef.current && savedCatalogRef.current) {
-        const merged = mergeScannedCatalog(catalogRef.current, savedCatalogRef.current, diskCatalog);
-        preservedUnsaved = JSON.stringify(merged) !== JSON.stringify(diskCatalog);
-        catalogRef.current = merged;
-        savedCatalogRef.current = structuredClone(diskCatalog);
-        setCatalog(merged);
-        setSavedCatalog(structuredClone(diskCatalog));
-      } else {
-        catalogRef.current = diskCatalog;
-        savedCatalogRef.current = structuredClone(diskCatalog);
-        setCatalog(diskCatalog);
-        setSavedCatalog(structuredClone(diskCatalog));
+        nextCatalog = mergeScannedCatalog(catalogRef.current, savedCatalogRef.current, diskCatalog);
       }
+      if (opts?.assignUploaded && opts.assignUploaded.sourceFiles.length > 0) {
+        const assigned = assignUploadedMastersToBucket(
+          nextCatalog,
+          opts.assignUploaded.sourceFiles,
+          opts.assignUploaded.targetBucketId,
+        );
+        nextCatalog = assigned.catalog;
+        uploadedTrackIds = assigned.assignedTrackIds;
+      } else if (opts?.assignUploaded === undefined) {
+        uploadedTrackIds = [];
+      }
+      preservedUnsaved = JSON.stringify(nextCatalog) !== JSON.stringify(diskCatalog);
+      catalogRef.current = nextCatalog;
+      savedCatalogRef.current = structuredClone(diskCatalog);
+      setCatalog(nextCatalog);
+      setSavedCatalog(structuredClone(diskCatalog));
+
       const info = colsRes.collections?.find(c => c.id === 'music-buckets') ?? null;
       setCollectionInfo(info);
+      setUploadStatus(uploadRes);
 
       const audioFiles: string[] = [];
       for (const rec of catRes.records ?? []) {
@@ -160,12 +186,16 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-    return { preservedUnsaved };
+    return { preservedUnsaved, uploadedTrackIds };
   };
 
   useEffect(() => {
     void loadAll();
   }, []);
+
+  useEffect(() => {
+    void getMountUploadStatus('authoring', { allowMainEdit }).then(setUploadStatus).catch(() => {});
+  }, [allowMainEdit]);
 
   useEffect(() => {
     if (initialBucket && catalog?.buckets[initialBucket]) {
@@ -319,9 +349,116 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
     onToast('Discarded unsaved catalog changes');
   };
 
-  const handleDropOnBucket = (targetBucketId: string) => {
+  const ingestExternalFiles = async (files: File[], targetBucketId: string | null) => {
+    if (editingLocked || !catalogRef.current) return;
+    const supported = files.filter(f => isSupportedAudioFile(f.name));
+    const skipped = files.length - supported.length;
+    if (supported.length === 0) {
+      onToast(`Drop audio files (${SUPPORTED_AUDIO_EXTENSIONS.join(', ')})`);
+      return;
+    }
+
+    const latestUploadStatus = await getMountUploadStatus('authoring', { allowMainEdit }).catch(() => uploadStatus);
+    if (latestUploadStatus) setUploadStatus(latestUploadStatus);
+    if (latestUploadStatus && !latestUploadStatus.canWrite) {
+      const msg = latestUploadStatus.writeReason || 'Uploads are disabled on this checkout';
+      setError(msg);
+      onToast(msg);
+      return;
+    }
+
+    setUploading(true);
+    setDragPayload(null);
     setDropTarget(null);
-    if (editingLocked || !dragPayload || !catalog) return;
+    setError(null);
+    const destLabel = targetBucketId ?? 'Inbox';
+    setJobLog([`Uploading ${supported.length} file(s) to ${destLabel}...`]);
+
+    try {
+      const uploadedSourceFiles: string[] = [];
+      for (const file of supported) {
+        let uploaded = false;
+        let lastErr: unknown = null;
+        for (let attempt = 1; attempt <= 20; attempt++) {
+          const relPath = buildMasterUploadRelPath(targetBucketId, file.name, attempt);
+          try {
+            const res = await uploadMountFile('authoring', relPath, file, { allowMainEdit });
+            uploadedSourceFiles.push(sourceFileFromUploadPath(res.path));
+            setJobLog(prev => [...prev.slice(-40), `Uploaded ${res.path} (${Math.max(1, Math.round(res.size / 1024))} KiB)`]);
+            uploaded = true;
+            break;
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+              lastErr = err;
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!uploaded) {
+          throw lastErr instanceof Error ? lastErr : new Error(`Could not allocate unique filename for ${file.name}`);
+        }
+      }
+
+      if (skipped > 0) {
+        setJobLog(prev => [...prev.slice(-40), `Skipped ${skipped} unsupported non-audio file(s)`]);
+      }
+
+      setJobLog(prev => [...prev.slice(-40), 'Running Scan Masters (probe + validate)...']);
+      const job = await runStudioToolJob('music-scan', {}, `Upload + Scan (${destLabel})`);
+      const end = await followStudioJob(job.id, line => {
+        setJobLog(prev => [...prev.slice(-40), line]);
+      });
+      if (end.status !== 'done') {
+        throw new Error(end.error || `music-scan ${end.status}`);
+      }
+
+      const { preservedUnsaved, uploadedTrackIds } = await loadAll({
+        preserveDraft: true,
+        assignUploaded: targetBucketId ? { targetBucketId, sourceFiles: uploadedSourceFiles } : undefined,
+      });
+
+      const firstMatchedId =
+        uploadedTrackIds[0] ??
+        Object.entries(catalogRef.current?.tracks ?? {}).find(([, t]) => t.sourceFile && uploadedSourceFiles.includes(t.sourceFile))?.[0];
+      if (targetBucketId) {
+        setSelectedBucket(targetBucketId);
+      }
+      if (firstMatchedId) {
+        setAuditionTrackId(firstMatchedId);
+      }
+
+      const suffix = preservedUnsaved ? ' (unsaved edits preserved)' : '';
+      onToast(`Uploaded ${supported.length} track(s) to ${destLabel}${suffix}`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      setJobLog(prev => [...prev, `ERROR: ${msg}`]);
+      onToast(`Upload failed: ${msg}`);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDragOverTarget = (targetId: string, e: DragEvent) => {
+    e.preventDefault();
+    if (editingLocked) return;
+    if (e.dataTransfer && Array.from(e.dataTransfer.types ?? []).includes('Files')) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+    setDropTarget(targetId);
+  };
+
+  const handleDropOnBucket = (targetBucketId: string, e: DragEvent) => {
+    setDropTarget(null);
+    if (editingLocked || !catalog) return;
+    const droppedFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+    if (droppedFiles.length > 0) {
+      setDragPayload(null);
+      void ingestExternalFiles(droppedFiles, targetBucketId);
+      return;
+    }
+    if (!dragPayload) return;
     editCatalog(moveTrackBetweenBuckets(catalog, dragPayload.trackId, dragPayload.fromBucket, targetBucketId));
     setSelectedBucket(targetBucketId);
     setDragPayload(null);
@@ -372,8 +509,8 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
         </div>
 
         <div class="actions">
-          {collectionInfo?.mainReadOnlyGuard ? (
-            <label class="toggle" title="Shared main checkout guard; enable to save directly to main">
+          {collectionInfo?.mainReadOnlyGuard || uploadStatus?.mainCheckoutGuard ? (
+            <label class="toggle" title="Shared main checkout guard; enable to save or upload directly on main">
               <input type="checkbox" checked={allowMainEdit} onChange={e => setAllowMainEdit((e.target as HTMLInputElement).checked)} />
               <span>Unlock main</span>
             </label>
@@ -553,9 +690,9 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                             key={bucketId}
                             class={`music-cell${isSelected ? ' is-selected' : ''}${isOver ? ' is-drop' : ''}${isSimHit ? ' is-sim' : ''}`}
                             onClick={() => setSelectedBucket(bucketId)}
-                            onDragOver={e => { e.preventDefault(); setDropTarget(bucketId); }}
+                            onDragOver={e => handleDragOverTarget(bucketId, e)}
                             onDragLeave={() => setDropTarget(cur => (cur === bucketId ? null : cur))}
-                            onDrop={e => { e.preventDefault(); handleDropOnBucket(bucketId); }}
+                            onDrop={e => { e.preventDefault(); handleDropOnBucket(bucketId, e); }}
                           >
                             {bucket && bucket.tracks.length > 0 ? (
                               <div class="music-pills">
@@ -646,9 +783,9 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                             key={bucketId}
                             class={`music-card${isSelected ? ' is-selected' : ''}${isOver ? ' is-drop' : ''}${isSimHit ? ' is-sim' : ''}`}
                             onClick={() => setSelectedBucket(bucketId)}
-                            onDragOver={e => { e.preventDefault(); setDropTarget(bucketId); }}
+                            onDragOver={e => handleDragOverTarget(bucketId, e)}
                             onDragLeave={() => setDropTarget(cur => (cur === bucketId ? null : cur))}
-                            onDrop={e => { e.preventDefault(); handleDropOnBucket(bucketId); }}
+                            onDrop={e => { e.preventDefault(); handleDropOnBucket(bucketId, e); }}
                           >
                             <div class="music-card-head">
                               <strong>{bucket.label}</strong>
@@ -696,8 +833,33 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
         <aside class="music-side">
           {activeBucket ? (
             <section class="panel">
-              <h3>Bucket: {activeBucket.label}</h3>
-              <code>{selectedBucket}</code>
+              <div class="section-heading">
+                <div>
+                  <h3>Bucket: {activeBucket.label}</h3>
+                  <code>{selectedBucket}</code>
+                </div>
+                <button
+                  type="button"
+                  disabled={editingLocked}
+                  title="Upload finished audio files directly into this bucket"
+                  onClick={() => bucketFileInputRef.current?.click()}
+                >
+                  {uploading ? 'Uploading…' : '+ Upload Audio'}
+                </button>
+                <input
+                  ref={bucketFileInputRef}
+                  type="file"
+                  accept={AUDIO_ACCEPT}
+                  multiple
+                  class="visually-hidden"
+                  onChange={e => {
+                    const input = e.target as HTMLInputElement;
+                    const files = input.files ? Array.from(input.files) : [];
+                    input.value = '';
+                    if (files.length > 0) void ingestExternalFiles(files, selectedBucket);
+                  }}
+                />
+              </div>
               <fieldset class="music-lock-fieldset" disabled={editingLocked}>
                 <div class="music-inspector">
                   <label>
@@ -908,11 +1070,51 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
             ) : null}
           </section>
 
-          <section class="panel">
-            <h3>Tracks &amp; Inbox</h3>
+          <section
+            class={`panel music-inbox-drop${dropTarget === INBOX_DROP_ID ? ' is-drop' : ''}`}
+            onDragOver={e => handleDragOverTarget(INBOX_DROP_ID, e)}
+            onDragLeave={e => {
+              const cur = e.currentTarget as HTMLElement;
+              const rel = e.relatedTarget as Node | null;
+              if (!rel || !cur.contains(rel)) setDropTarget(t => (t === INBOX_DROP_ID ? null : t));
+            }}
+            onDrop={e => {
+              e.preventDefault();
+              setDropTarget(null);
+              const droppedFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+              if (droppedFiles.length > 0) void ingestExternalFiles(droppedFiles, null);
+            }}
+          >
+            <div class="section-heading">
+              <h3>Tracks &amp; Inbox</h3>
+              <button
+                type="button"
+                disabled={editingLocked}
+                title="Upload audio files into Inbox (masters/)"
+                onClick={() => inboxFileInputRef.current?.click()}
+              >
+                {uploading ? 'Uploading…' : '+ Upload Audio'}
+              </button>
+              <input
+                ref={inboxFileInputRef}
+                type="file"
+                accept={AUDIO_ACCEPT}
+                multiple
+                class="visually-hidden"
+                onChange={e => {
+                  const input = e.target as HTMLInputElement;
+                  const files = input.files ? Array.from(input.files) : [];
+                  input.value = '';
+                  if (files.length > 0) void ingestExternalFiles(files, null);
+                }}
+              />
+            </div>
             <small class="muted">
-              Drop finished files into <code>authoring/assets/music/masters/</code> (or a bucket subfolder like <code>region/canyon/sunny/</code>) and click <strong>Scan Masters</strong>, then drag tracks onto buckets.
+              Drag finished audio files ({SUPPORTED_AUDIO_EXTENSIONS.join(', ')}) from desktop onto any bucket or here into Inbox to upload &amp; register automatically, then audition, trim <code>gainDb</code>, Save, and Pack.
             </small>
+            {uploadStatus && !uploadStatus.canWrite ? (
+              <p class="globe-error">{uploadStatus.writeReason}</p>
+            ) : null}
             {untrackedMasters.length > 0 ? (
               <div class="music-unscanned">
                 <strong>{untrackedMasters.length} unscanned file(s)</strong>

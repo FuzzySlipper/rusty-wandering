@@ -4,7 +4,18 @@
   "title": "Rusty Wandering",
   "mounts": {
     "runtime": {"path": "content/game", "readonly": true, "textureBase": "."},
-    "authoring": {"path": "authoring/assets", "readonly": true},
+    "authoring": {
+      "path": "authoring/assets",
+      "readonly": true,
+      "uploadDirs": [
+        {
+          "path": "music/masters",
+          "extensions": [".wav", ".flac", ".ogg", ".opus", ".mp3"],
+          "maxSizeMB": 200,
+          "allowSubdir": true
+        }
+      ]
+    },
     "characters": {"path": "authoring/assets/characters"}
   },
   "pipelines": {

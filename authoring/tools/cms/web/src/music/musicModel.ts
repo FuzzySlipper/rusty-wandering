@@ -346,6 +346,76 @@ export function computeCoverage(catalog: MusicCatalog): {
   };
 }
 
+export const SUPPORTED_AUDIO_EXTENSIONS = ['.wav', '.flac', '.ogg', '.opus', '.mp3'] as const;
+
+export function isSupportedAudioFile(fileName: string): boolean {
+  const clean = fileName.trim().toLowerCase();
+  const dot = clean.lastIndexOf('.');
+  if (dot < 0) return false;
+  const ext = clean.slice(dot);
+  return (SUPPORTED_AUDIO_EXTENSIONS as readonly string[]).includes(ext);
+}
+
+export function sanitizeUploadFileName(rawName: string): string {
+  const base = rawName.split(/[\\/]/).pop() ?? 'track.wav';
+  const dot = base.lastIndexOf('.');
+  const rawStem = dot > 0 ? base.slice(0, dot) : base;
+  const rawExt = dot > 0 ? base.slice(dot).toLowerCase() : '.wav';
+  const safeExt = (SUPPORTED_AUDIO_EXTENSIONS as readonly string[]).includes(rawExt) ? rawExt : '.wav';
+  const safeStem = rawStem
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '') || 'track';
+  return `${safeStem}${safeExt}`;
+}
+
+export function buildMasterUploadRelPath(
+  targetBucketId: string | null,
+  fileName: string,
+  collisionIndex = 1,
+): string {
+  const cleanFile = sanitizeUploadFileName(fileName);
+  const dot = cleanFile.lastIndexOf('.');
+  const stem = dot > 0 ? cleanFile.slice(0, dot) : cleanFile;
+  const ext = dot > 0 ? cleanFile.slice(dot) : '';
+  const finalName = collisionIndex > 1 ? `${stem}-${collisionIndex}${ext}` : cleanFile;
+  if (!targetBucketId) {
+    return `music/masters/${finalName}`;
+  }
+  const segments = targetBucketId
+    .split(/[:/]/)
+    .map(seg => seg.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, ''))
+    .filter(Boolean);
+  if (segments.length === 0) {
+    return `music/masters/${finalName}`;
+  }
+  return `music/masters/${segments.join('/')}/${finalName}`;
+}
+
+export function sourceFileFromUploadPath(relPath: string): string {
+  return relPath.replace(/^\/+/, '').replace(/^music\/masters\//, '');
+}
+
+export function assignUploadedMastersToBucket(
+  catalog: MusicCatalog,
+  uploadedSourceFiles: readonly string[],
+  targetBucketId: string,
+): { catalog: MusicCatalog; assignedTrackIds: string[] } {
+  if (!catalog.buckets[targetBucketId] || uploadedSourceFiles.length === 0) {
+    return { catalog, assignedTrackIds: [] };
+  }
+  const want = new Set(uploadedSourceFiles);
+  let next = catalog;
+  const assignedTrackIds: string[] = [];
+  for (const [trackId, track] of Object.entries(catalog.tracks)) {
+    if (track.sourceFile && want.has(track.sourceFile)) {
+      next = assignTrackToBucket(next, trackId, targetBucketId);
+      assignedTrackIds.push(trackId);
+    }
+  }
+  return { catalog: next, assignedTrackIds };
+}
+
 export function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
   const m = Math.floor(total / 60);
