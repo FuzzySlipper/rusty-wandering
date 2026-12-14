@@ -373,6 +373,26 @@ internal static class TownPlanner
     internal static bool Mill(TownBlock block) => block.Buildings.Any(building => building.Type == TownBlock.MillType);
 
     /// <summary>
+    /// Bitmask of the waterfront 2 m tiles under each mill's wheel axle in <paramref name="plan"/> (#11727 R11727-5),
+    /// matching <see cref="WheelFits"/> so offline replanning preserves the exact measured wet row(s) of an exported mill.
+    /// </summary>
+    internal static ulong WheelMaskOf(TownPlan plan, TownContent content)
+    {
+        ulong mask = 0;
+        foreach ((int _, int row, PlanCell cell) in plan.All())
+            foreach (BlockBuilding building in content.Variants[cell.Variant].Buildings)
+                if (building.Type == TownBlock.MillType
+                    && building.Fill.Select(fill => content.Kit.GetValueOrDefault(fill)?.Wheel).OfType<KitWheel>().FirstOrDefault() is KitWheel wheel)
+                {
+                    float across = TownBlock.Place(building.At, building.Yaw, new(wheel.Axle.X, wheel.Axle.Z)).Y;
+                    int bit = (row * TownGround.BlockTiles) + Math.Clamp((int)(across / TownGround.SurfaceTileMetres), 0, TownGround.BlockTiles - 1);
+                    if (bit < 64) mask |= 1UL << bit;
+                }
+
+        return mask;
+    }
+
+    /// <summary>
     /// Whether a mill block laid in a waterfront row stands its wheel over measured water (#11487): the 2 m tile across the row under
     /// each of its mills' axles has water at least <see cref="TownGround.WheelWaterMetres"/> deep (<see cref="TownPlan.WheelWater"/>).
     /// </summary>
@@ -637,6 +657,8 @@ internal static class TownPlanner
             if (found is not null || tried > SearchLimit) return;
             if (index == order.Length)
             {
+                if (mill && !chosen.OfType<TownBlock>().Any(Mill)) return;
+                if (office && !chosen.OfType<TownBlock>().Any(ReckoningOffice)) return;
                 TownPlan plan = shape with { Cells = [.. chosen.Select(block => Cell(block!.Key))] };
                 if (Finish(plan, content, identity) is TownPlan finished && Problems(finished, content).Count == 0 && RoleProblems(finished, content).Count == 0)
                     found = finished;
@@ -657,6 +679,7 @@ internal static class TownPlanner
         IEnumerable<TownBlock> Candidates(int column, int row)
         {
             bool quayside = Quayside(column);
+            bool onWaterfront = column == columns - 1;
             int services(string service) => chosen.OfType<TownBlock>().Sum(block => block.Buildings.Count(building => building.Service == service));
             int markets = chosen.OfType<TownBlock>().Count(block => block.Role == Market);
             int houses = chosen.OfType<TownBlock>().Count(block => block.Role == Houses);
@@ -674,9 +697,9 @@ internal static class TownPlanner
                 .Where(block => Services.All(service => services(service) + block.Buildings.Count(building => building.Service == service) <= 1))
                 .Where(block => !ReckoningOffice(block) || (office && offices == 0))
                 .Where(block => block.Role != Market || (wantMarket && markets == 0 && row == shape.ArrivalRow && block.Edges[arrival] == BlockEdge.Street))
-                .Where(block => block.Role != Yard || (wantYard && yards == 0))
+                .Where(block => block.Role != Yard || (wantYard && yards == 0 && (!rural || !mill || Mill(block))))
                 .Where(block => !Mill(block) || (mill && mills == 0 && WheelFits(shape, content, block, row)))
-                .Where(block => !quayside || waterfrontLeft - 1 >= WaterfrontOwed(block))
+                .Where(block => !onWaterfront || waterfrontLeft - 1 >= WaterfrontOwed(block))
                 .Where(block => !block.Buildings.Any(building => building.Service == Inn) || OnArrivalSide(shape, row))
                 .Where(block => block.Role != Houses || rows == 1 || row != shape.ArrivalRow)
                 .Where(block => block.Role != Garden || column == 0)

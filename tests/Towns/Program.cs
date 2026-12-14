@@ -1737,6 +1737,22 @@ Check.Section("Institutional classification, village quay signal house, and rive
         Check.Equal(0, TownPlanner.RoleProblems(plan, towns).Count, $"Belle Rive ({columns}x{rows}) passes TownPlanner.RoleProblems");
     }
 
+    // A 2x2 riverside village that draws a mill (e.g. Loma Roja, R11727-6) must keep its mill on its measured wet row AND lay a signal house together.
+    ulong row0Wet = (1UL << TownGround.BlockTiles) - 1UL;
+    Settlement lomaRoja = new("Loma Roja", SettlementKind.Village, 0, 0, 1, SettlementReason.StreamMeeting, 1)
+    {
+        Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(2, 2, 10), Inland = false, WheelWater = row0Wet },
+    };
+    TownPlan lomaPlan = TownPlanner.For(lomaRoja, towns)!;
+    Check.That(lomaPlan is not null, "Loma Roja (2x2 riverside village with wet row 0) must get a plan");
+    int lomaOffices = lomaPlan!.All().Count(cell => TownPlanner.ReckoningOffice(towns.Variants[cell.Cell.Variant]));
+    var lomaMillCells = lomaPlan.All().Where(cell => TownPlanner.Mill(towns.Variants[cell.Cell.Variant])).ToArray();
+    Check.Equal(1, lomaOffices, $"Loma Roja must lay a signal house alongside its mill ({lomaPlan.Describe})");
+    Check.Equal(1, lomaMillCells.Length, $"Loma Roja must retain its rural mill when signal house and mill fit together ({lomaPlan.Describe})");
+    Check.Equal(0, lomaMillCells[0].Row, $"Loma Roja mill must stay on measured wet row 0 ({lomaPlan.Describe})");
+    Check.That((TownPlanner.WheelMaskOf(lomaPlan, towns) & ~row0Wet) == 0,
+        "TownPlanner.WheelMaskOf must match only measured wet row 0 tiles");
+
     // TownPlanner.Problems flags duplicate Reckoning offices.
     TownPlan dupOffices = new("dup-offices", 2, 2,
     [

@@ -795,6 +795,9 @@ class DataCheckTests(unittest.TestCase):
             alder = next(s for s in preview["settlements"] if s["key"] == "town:Alder Reach")
             self.assertGreater(alder["peopleCount"], 0)
             self.assertGreaterEqual(alder["roles"].get("millwright", 0), 1, "exported river town with mill-quay must preserve millwright even when replanned for office")
+            alder_mill_works = [p["work"] for p in alder["people"] if p["role"] == "millwright"]
+            self.assertTrue(alder_mill_works and all(w.startswith("2,1/mill/") for w in alder_mill_works),
+                            f"replanned millwrights must stay on measured wet row 1 (2,1/mill), got {alder_mill_works}")
             self.assertGreaterEqual(preview["roles"].get("millwright", 0), 1)
             post = next(s for s in preview["settlements"] if s["key"] == "tradingpost:Cairn Post")
             self.assertGreater(post["peopleCount"], 0)

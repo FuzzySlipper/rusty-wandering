@@ -238,9 +238,9 @@ internal static class PeoplePreview
             if (!wantsOffice || hasOffice)
                 return exported;
 
-            bool hadMill = exported.All().Any(cell => TownPlanner.Mill(townContent.Variants[cell.Cell.Variant]));
-            Settlement replanTarget = hadMill
-                ? settlement with { Ground = settlement.Ground with { WheelWater = ulong.MaxValue } }
+            ulong measuredWheelWater = TownPlanner.WheelMaskOf(exported, townContent);
+            Settlement replanTarget = measuredWheelWater != 0
+                ? settlement with { Ground = settlement.Ground with { WheelWater = measuredWheelWater } }
                 : settlement;
             return TownPlanner.For(replanTarget, townContent) ?? exported;
         }
