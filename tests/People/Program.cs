@@ -2791,6 +2791,121 @@ Check.Section("Compact 2x2 and 2x3 river towns populate households, fill workpos
     });
 });
 
+Check.Section("Villages and hamlets expose garden, outdoor craft workpost, and gathering anchors with low StreetStroll fallback (#11709)", () =>
+{
+    Settlement village = new("Loma Alta", SettlementKind.Village, -115_000, 118_000, 0, SettlementReason.StreamMeeting, 1)
+    {
+        Farmed = true,
+        Walked = true,
+        Ground = new TownGround(-115_000, 118_000, 1, 0, PadHeight)
+        {
+            Grid = TownGround.Unlevelled(2, 2, PadHeight),
+            Inland = true,
+        },
+    };
+    Settlement hamlet = new("Rye Flats", SettlementKind.Hamlet, -75_000, 62_000, 0, SettlementReason.Outfield, 1)
+    {
+        Farmed = true,
+        Walked = true,
+        Ground = new TownGround(-75_000, 62_000, 1, 0, PadHeight)
+        {
+            Grid = TownGround.Unlevelled(2, 1, PadHeight),
+            Inland = true,
+        },
+    };
+    Settlement farmstead = Seated("Long Acre", SettlementKind.Farmstead, -72_000, 60_000, farmed: true, inland: true);
+
+    TownSite villageSite = TownSite.For(village, towns, Flat)!;
+    TownSite hamletSite = TownSite.For(hamlet, towns, Flat)!;
+    TownSite farmSite = TownSite.For(farmstead, towns, Flat)!;
+
+    TownRoster villageRoster = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, "valley:Loma Alta", culture, people);
+    TownRoster hamletRoster = TownPopulation.Resolve(TestWorldSeed, hamletSite, towns, "valley:Rye Flats", culture, people);
+    TownRoster farmRoster = TownPopulation.Resolve(TestWorldSeed, farmSite, towns, "valley:Long Acre", culture, people);
+
+    TownAnchorSet villageAnchors = TownAnchors.Build(villageSite, towns);
+    TownAnchorSet hamletAnchors = TownAnchors.Build(hamletSite, towns);
+    TownAnchorSet farmAnchors = TownAnchors.Build(farmSite, towns);
+
+    // 1. Verify authored rural anchor extraction across Village, Hamlet, and Farmstead.
+    Check.That(villageAnchors.ByKind(TownAnchorKind.GardenSpot).Count >= 4,
+        $"village must expose >= 4 GardenSpot anchors from authored kitchen gardens (got {villageAnchors.ByKind(TownAnchorKind.GardenSpot).Count})");
+    Check.That(villageAnchors.ByKind(TownAnchorKind.WorkPost).Any(TownAnchorSet.IsOutdoorYardWorkPost),
+        "village must expose outdoor yard/craft WorkPost anchors (cutting-table, crates/sacks)");
+    Check.That(villageAnchors.ByKind(TownAnchorKind.MarketSpot).Count >= 2,
+        $"village must expose >= 2 gathering/trade MarketSpot anchors even without a market block (got {villageAnchors.ByKind(TownAnchorKind.MarketSpot).Count})");
+    Check.That(villageRoster.WorkPosts.Any(w => w.Anchor.ContainerKey == "block.yard" && w.AssigneeId is not null),
+        "village with a working yard must assign block.yard workposts to residents");
+
+    Check.That(hamletAnchors.ByKind(TownAnchorKind.GardenSpot).Count >= 4,
+        $"hamlet must expose >= 4 GardenSpot anchors from farmstead gardens (got {hamletAnchors.ByKind(TownAnchorKind.GardenSpot).Count})");
+    Check.That(hamletAnchors.ByKind(TownAnchorKind.WorkPost).Count(TownAnchorSet.IsOutdoorYardWorkPost) >= 2,
+        "hamlet must expose outdoor farm/hayrick/barn WorkPost anchors");
+    Check.That(hamletAnchors.ByKind(TownAnchorKind.MarketSpot).Count >= 2,
+        $"hamlet must expose >= 2 farmyard gathering MarketSpot anchors (got {hamletAnchors.ByKind(TownAnchorKind.MarketSpot).Count})");
+
+    Check.That(farmAnchors.ByKind(TownAnchorKind.GardenSpot).Count >= 2,
+        $"farmstead must expose >= 2 GardenSpot anchors (got {farmAnchors.ByKind(TownAnchorKind.GardenSpot).Count})");
+    Check.That(farmAnchors.ByKind(TownAnchorKind.WorkPost).Any(TownAnchorSet.IsOutdoorYardWorkPost),
+        "farmstead must expose outdoor farm WorkPost anchors");
+
+    // 2. Verify daytime work hours (09:30 and 14:30) distribute Village & Hamlet residents onto purposeful anchors (< 35% StreetStroll).
+    foreach ((string label, TownRoster r, TownAnchorSet a) in new[] { ("Village", villageRoster, villageAnchors), ("Hamlet", hamletRoster, hamletAnchors) })
+    {
+        foreach (double hour in new[] { 9.5, 14.5 })
+        {
+            IReadOnlyList<ScheduledActivity> acts = PeopleSchedulePolicy.EvaluateTown(
+                r, a, people, null, new WorldTime(3, hour / 24.0), EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+            ScheduledActivity[] outdoors = [.. acts.Where(x => x.Presence == PersonPresenceMode.Outdoors)];
+            Check.That(outdoors.Length > 0, $"{label} at {hour:F1}h must have outdoor residents");
+            int strollCount = outdoors.Count(x => x.Anchor.Kind == TownAnchorKind.StreetStroll);
+            double strollShare = (double)strollCount / outdoors.Length;
+            Check.That(strollShare <= 0.35,
+                $"{label} at {hour:F1}h must not fall back predominantly to StreetStroll (got {strollCount}/{outdoors.Length} = {strollShare:P0}; kinds={string.Join(",", outdoors.GroupBy(x => x.Anchor.Kind).Select(g => $"{g.Key}:{g.Count()}"))})");
+            Check.That(outdoors.Any(x => x.Anchor.Kind is TownAnchorKind.GardenSpot or TownAnchorKind.WorkPost or TownAnchorKind.Counter),
+                $"{label} at {hour:F1}h must place workers on GardenSpot/WorkPost/Counter anchors");
+        }
+    }
+
+    // 3. Verify Engine navigation reaches every extracted GardenSpot, outdoor WorkPost, and MarketSpot on Village & Hamlet.
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        foreach ((TownSite site, TownAnchorSet anchors) in new[] { (villageSite, villageAnchors), (hamletSite, hamletAnchors), (farmSite, farmAnchors) })
+        {
+            Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+            Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+            SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, session, site, towns, content, origin);
+
+            TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+            Check.That(nav.EnsurePublished(anchors, arrival, collisionRevision: 1), $"{site.Key} nav publishes cleanly");
+            Vector3 hub = nav.ResolveWalkableAnchor(anchors.FallbackArrival);
+
+            TownAnchor[] ruralTargets =
+            [
+                .. anchors.ByKind(TownAnchorKind.GardenSpot),
+                .. anchors.ByKind(TownAnchorKind.WorkPost).Where(TownAnchorSet.IsOutdoorYardWorkPost),
+                .. anchors.ByKind(TownAnchorKind.MarketSpot),
+            ];
+            Check.That(ruralTargets.Length > 0, $"{site.Key} has rural targets to verify");
+
+            foreach (TownAnchor target in ruralTargets)
+            {
+                Vector3 pos = nav.ResolveWalkableAnchor(target);
+                TownNavRoute toTarget = nav.PlanRoute(hub, pos);
+                TownNavRoute backToHub = nav.PlanRoute(pos, hub);
+                Check.Equal(NavigationPathOutcome.Reached, toTarget.Outcome,
+                    $"{site.Key}: route arrival -> {target.Id} failed ({nav.LastFailure})");
+                Check.Equal(NavigationPathOutcome.Reached, backToHub.Outcome,
+                    $"{site.Key}: route {target.Id} -> arrival failed ({nav.LastFailure})");
+            }
+
+            session.Dispose();
+        }
+    });
+});
+
 return Check.Finish("People");
 
 /// <summary>Minimal <see cref="IProductModule"/> running real <see cref="SurvivalRules.Advance"/> and <see cref="ProductSaveSlot{SurvivalState}"/> autosaves every 300 steps (#11666).</summary>

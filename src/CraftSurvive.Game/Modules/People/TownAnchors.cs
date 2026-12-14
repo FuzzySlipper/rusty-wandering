@@ -87,6 +87,25 @@ internal sealed class TownAnchorSet
         if (workAnchors.TryGetValue(BaseBuildingKey(work), out BuildingWorkBase? exact))
             return ResolveBuildingWorkSlot(exact, work);
 
+        if (string.Equals(work.ContainerKey, "block.yard", StringComparison.Ordinal))
+        {
+            int postSlot = WorkPostSlotIndex(work.PostId, work.ContainerKey);
+            bool gardenPost = work.PostId is not null && work.PostId.StartsWith("garden", StringComparison.Ordinal);
+            if (gardenPost)
+            {
+                TownAnchor[] gardenInCell = [.. byKind[TownAnchorKind.GardenSpot].Where(a => a.Column == work.Column && a.Row == work.Row)];
+                if (gardenInCell.Length > 0) return gardenInCell[(int)((seedKey + (ulong)postSlot) % (ulong)gardenInCell.Length)];
+                if (byKind[TownAnchorKind.GardenSpot].Length > 0) return byKind[TownAnchorKind.GardenSpot][(int)((seedKey + (ulong)postSlot) % (ulong)byKind[TownAnchorKind.GardenSpot].Length)];
+            }
+
+            TownAnchor[] yardPostsInCell = [.. byKind[TownAnchorKind.WorkPost].Where(a => a.Column == work.Column && a.Row == work.Row && IsOutdoorYardWorkPost(a))];
+            if (yardPostsInCell.Length > 0) return yardPostsInCell[(int)((seedKey + (ulong)postSlot) % (ulong)yardPostsInCell.Length)];
+            TownAnchor[] anyWorkInCell = [.. byKind[TownAnchorKind.WorkPost].Where(a => a.Column == work.Column && a.Row == work.Row)];
+            if (anyWorkInCell.Length > 0) return anyWorkInCell[(int)((seedKey + (ulong)postSlot) % (ulong)anyWorkInCell.Length)];
+            TownAnchor[] yardPostsTown = [.. byKind[TownAnchorKind.WorkPost].Where(IsOutdoorYardWorkPost)];
+            if (yardPostsTown.Length > 0) return yardPostsTown[(int)((seedKey + (ulong)postSlot) % (ulong)yardPostsTown.Length)];
+        }
+
         TownAnchorKind? blockKind = work.ContainerKey switch
         {
             "block.quay" => TownAnchorKind.Quay,
@@ -165,6 +184,11 @@ internal sealed class TownAnchorSet
         return hasPrimaryKeeperPost ? 1 : 0;
     }
 
+    internal static bool IsOutdoorYardWorkPost(TownAnchor anchor) =>
+        anchor.Kind == TownAnchorKind.WorkPost
+        && !anchor.Covered
+        && (anchor.Id.Contains(":yard-", StringComparison.Ordinal) || string.Equals(anchor.Slot, "barn", StringComparison.Ordinal));
+
     internal static string BaseBuildingKey(PersonAnchorRef anchor) =>
         string.Create(CultureInfo.InvariantCulture, $"{anchor.Column},{anchor.Row}/{anchor.Slot}");
 
@@ -183,6 +207,14 @@ internal static class TownAnchors
     private const int StrollTileStride = 3;
     private const int QuayGardenTileStride = 4;
     private const float DoorStepOutMetres = 0.35f;
+    private const float ShopGatheringForwardMetres = 1.6f;
+    private const float ShopGatheringLateralMetres = 1.25f;
+    private const float KitchenGardenMinSpacingMetres = 3.2f;
+    private const float YardWorkMinSpacingMetres = 3.2f;
+    private const float YardMarketMinSpacingMetres = 4.5f;
+    private const int MaxYardMarketSpotsPerBlock = 3;
+    private const float PropStandClearanceMetres = 0.55f;
+    private const float PropOverlapMarginMetres = 0.25f;
 
     internal static TownAnchorSet Build(TownSite site, TownContent content, double drawnGroundOffset = 0)
     {
@@ -267,11 +299,18 @@ internal static class TownAnchors
                         all.Add(new TownAnchor($"market:{buildingKey}", TownAnchorKind.MarketSpot, doorWorld, NormalizeRadians(worldYaw + MathF.PI),
                             column, row, building.Slot, building.Service, Covered: false));
                     }
+                    else if (string.Equals(building.Service, TownPlanner.Provisioner, StringComparison.Ordinal)
+                        || string.Equals(building.Type, "barn", StringComparison.Ordinal))
+                    {
+                        // Village stores, trading posts, and farmstead barns act as natural rural trade/gathering spots (#11709).
+                        AddBuildingFrontGatheringSpots(block, content, column, row, building, origin, turn, doorLocal, worldYaw, all);
+                    }
                 }
             }
 
-            // Sample walkable block tiles for streets, markets, quays, and gardens.
-            SampleBlockTiles(block, column, row, ground, frame, blockLevel, (float)frameYaw, all);
+            // Sample walkable block tiles for streets, markets, quays, gardens, and authored kitchen gardens/yard spots (#11709).
+            SampleBlockTiles(block, content, column, row, ground, frame, blockLevel, (float)frameYaw, all);
+            SamplePropWorkPosts(block, content, column, row, ground, frame, blockLevel, (float)frameYaw, all);
         }
 
         // Ensure every town has at least one StreetStroll and one Shrine anchor (quiet yard/garden/inn/arrival spot).
@@ -287,8 +326,127 @@ internal static class TownAnchors
         return new TownAnchorSet(site.Key, arrival, all, homeDoors, workAnchors);
     }
 
+    private static void AddBuildingFrontGatheringSpots(
+        TownBlock block,
+        TownContent content,
+        int column,
+        int row,
+        BlockBuilding building,
+        (double X, double Y, double Z) origin,
+        Quaternion turn,
+        Vector3 doorLocal,
+        float worldYaw,
+        List<TownAnchor> target)
+    {
+        float[] laterals = string.Equals(building.Type, "barn", StringComparison.Ordinal)
+            ? [0f]
+            : [-ShopGatheringLateralMetres, ShopGatheringLateralMetres];
+        string buildingKey = string.Create(CultureInfo.InvariantCulture, $"{column},{row}/{building.Slot}");
+        float facingBuildingYaw = NormalizeRadians(worldYaw + MathF.PI);
+
+        for (int i = 0; i < laterals.Length; i++)
+        {
+            Vector3 localOffset = new(doorLocal.X + laterals[i], 0f, doorLocal.Z + ShopGatheringForwardMetres);
+            Vector2 inBlock = TownBlock.Place(building.At, building.Yaw, new Vector2(localOffset.X, localOffset.Z));
+            if (!IsClearWalkableBlockPoint(block, content, inBlock)) continue;
+            (double X, double Y, double Z) worldPos = TransformPoint(origin, turn, localOffset);
+            string id = laterals.Length == 1
+                ? $"market:{buildingKey}"
+                : string.Create(CultureInfo.InvariantCulture, $"market:{buildingKey}:g{i}");
+            target.Add(new TownAnchor(id, TownAnchorKind.MarketSpot, worldPos, facingBuildingYaw,
+                column, row, building.Slot, building.Service, Covered: false));
+        }
+    }
+
+    private static void SamplePropWorkPosts(
+        TownBlock block,
+        TownContent content,
+        int column,
+        int row,
+        TownGround ground,
+        TownFrame frame,
+        double blockLevel,
+        float frameYaw,
+        List<TownAnchor> target)
+    {
+        bool isWorkYardBlock = string.Equals(block.Role, TownPlanner.Yard, StringComparison.Ordinal)
+            || string.Equals(block.Role, "farm", StringComparison.Ordinal)
+            || string.Equals(block.Role, "post", StringComparison.Ordinal)
+            || string.Equals(block.Role, TownPlanner.Provisioner, StringComparison.Ordinal);
+
+        List<Vector2> placedInBlock = [];
+        int index = 0;
+
+        // Probe cutting-table and hayrick first (primary craft/farm stations), then yard crates/sacks.
+        foreach (BlockPiece piece in block.Pieces
+            .OrderBy(p => p.Piece is "cutting-table" or "hayrick" ? 0 : 1)
+            .ThenBy(p => p.At.X)
+            .ThenBy(p => p.At.Y))
+        {
+            bool isPrimaryStation = piece.Piece is "cutting-table" or "hayrick";
+            bool isCargoStation = isWorkYardBlock && piece.Piece is "crates" or "sacks";
+            if (!isPrimaryStation && !isCargoStation) continue;
+            if (!content.Kit.TryGetValue(piece.Piece, out KitPiece? kit)) continue;
+
+            float radius = MathF.Max(
+                MathF.Max(MathF.Abs(kit.Min.X), MathF.Abs(kit.Max.X)),
+                MathF.Max(MathF.Abs(kit.Min.Z), MathF.Abs(kit.Max.Z)));
+            float standDist = radius + PropStandClearanceMetres;
+
+            Vector2? standInBlock = FindClearPointAround(block, content, piece.At, standDist);
+            if (standInBlock is not Vector2 spot) continue;
+
+            if (!isPrimaryStation && placedInBlock.Any(existing => Vector2.Distance(existing, spot) < YardWorkMinSpacingMetres))
+                continue;
+
+            placedInBlock.Add(spot);
+            Vector2 inTown = TownPlanner.InFrame(ground, column, row, spot);
+            (double wx, _, double wz) = frame.World(new(inTown.X, 0, inTown.Y));
+            Vector2 toProp = piece.At - spot;
+            Vector3 worldDir = frame.Direction(new Vector3(toProp.X, 0f, toProp.Y));
+            float yaw = worldDir.LengthSquared() > 1e-4f
+                ? NormalizeRadians(MathF.Atan2(worldDir.X, worldDir.Z))
+                : frameYaw;
+
+            target.Add(new TownAnchor(
+                string.Create(CultureInfo.InvariantCulture, $"work:{column},{row}:yard-{index}/{piece.Piece}"),
+                TownAnchorKind.WorkPost,
+                (wx, blockLevel, wz),
+                yaw,
+                column,
+                row,
+                string.Create(CultureInfo.InvariantCulture, $"yard-{index}"),
+                null,
+                Covered: false));
+            index++;
+        }
+    }
+
+    private static Vector2? FindClearPointAround(TownBlock block, TownContent content, Vector2 center, float distance)
+    {
+        // Try 8 directions preferring open Yard/Lane/Street tiles clear of buildings and solid props.
+        Vector2[] dirs =
+        [
+            new(0f, 1f), new(0f, -1f), new(1f, 0f), new(-1f, 0f),
+            new(0.7071f, 0.7071f), new(-0.7071f, 0.7071f), new(0.7071f, -0.7071f), new(-0.7071f, -0.7071f),
+        ];
+
+        Vector2? fallback = null;
+        foreach (Vector2 dir in dirs)
+        {
+            Vector2 candidate = center + (dir * distance);
+            if (!IsClearWalkableBlockPoint(block, content, candidate)) continue;
+            BlockTile? tile = TileAt(block, candidate);
+            if (tile is BlockTile.Yard) return candidate;
+            fallback ??= candidate;
+        }
+
+        return fallback;
+    }
+
     private static void SampleBlockTiles(
         TownBlock block,
+        TownContent content,
         int column,
         int row,
         TownGround ground,
@@ -302,6 +460,10 @@ internal static class TownAnchors
         bool isQuay = string.Equals(block.Role, TownPlanner.Quay, StringComparison.Ordinal);
         bool isGarden = string.Equals(block.Role, TownPlanner.Garden, StringComparison.Ordinal);
         bool isMarket = string.Equals(block.Role, TownPlanner.Market, StringComparison.Ordinal);
+        bool isYard = string.Equals(block.Role, TownPlanner.Yard, StringComparison.Ordinal);
+
+        List<Vector2> kitchenGardensPlaced = [];
+        List<Vector2> yardMarketsPlaced = [];
 
         for (int ty = 1; ty < rows - 1; ty++)
         {
@@ -335,6 +497,35 @@ internal static class TownAnchors
                         string.Create(CultureInfo.InvariantCulture, $"market:{column},{row}:{tx},{ty}"),
                         TownAnchorKind.MarketSpot, pos, frameYaw, column, row, block.Role, null, Covered: false));
                 }
+                else if (!isGarden && tile is BlockTile.Yard or BlockTile.Lane
+                    && AdjacentGardenDirection(block, tx, ty) is Vector2 toGarden
+                    && !OverlapsPropFootprint(block, content, localInBlock)
+                    && kitchenGardensPlaced.All(existing => Vector2.Distance(existing, localInBlock) >= KitchenGardenMinSpacingMetres))
+                {
+                    // Authored kitchen gardens inside village, hamlet, farmstead, and town blocks (#11709):
+                    // stand on the clear walkable strip just outside the wattle fence facing the beds.
+                    kitchenGardensPlaced.Add(localInBlock);
+                    Vector3 worldDir = frame.Direction(new Vector3(toGarden.X, 0f, toGarden.Y));
+                    float gardenYaw = worldDir.LengthSquared() > 1e-4f
+                        ? NormalizeRadians(MathF.Atan2(worldDir.X, worldDir.Z))
+                        : frameYaw;
+                    target.Add(new TownAnchor(
+                        string.Create(CultureInfo.InvariantCulture, $"garden:{column},{row}:{tx},{ty}"),
+                        TownAnchorKind.GardenSpot, pos, gardenYaw, column, row, block.Role, null, Covered: false));
+                }
+
+                // Village working yards double as informal commons / gathering grounds when no market block exists (#11709).
+                if (isYard && tile == BlockTile.Yard
+                    && yardMarketsPlaced.Count < MaxYardMarketSpotsPerBlock
+                    && AdjacentToTile(block, tx, ty, BlockTile.Lane)
+                    && !OverlapsPropFootprint(block, content, localInBlock)
+                    && yardMarketsPlaced.All(existing => Vector2.Distance(existing, localInBlock) >= YardMarketMinSpacingMetres))
+                {
+                    yardMarketsPlaced.Add(localInBlock);
+                    target.Add(new TownAnchor(
+                        string.Create(CultureInfo.InvariantCulture, $"market:{column},{row}:{tx},{ty}"),
+                        TownAnchorKind.MarketSpot, pos, frameYaw, column, row, block.Role, null, Covered: false));
+                }
 
                 if (tile is BlockTile.Street or BlockTile.Lane && tx % StrollTileStride == 1 && ty % StrollTileStride == 1)
                 {
@@ -344,6 +535,73 @@ internal static class TownAnchors
                 }
             }
         }
+    }
+
+    private static Vector2? AdjacentGardenDirection(TownBlock block, int tx, int ty)
+    {
+        int rows = block.Ground.GetLength(0);
+        int cols = block.Ground.GetLength(1);
+        (int Dx, int Dy)[] dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        foreach ((int dx, int dy) in dirs)
+        {
+            int nx = tx + dx, ny = ty + dy;
+            if (nx >= 0 && nx < cols && ny >= 0 && ny < rows && block.Ground[ny, nx] == BlockTile.Garden)
+                return new Vector2(dx, dy);
+        }
+
+        return null;
+    }
+
+    private static bool AdjacentToTile(TownBlock block, int tx, int ty, BlockTile kind)
+    {
+        int rows = block.Ground.GetLength(0);
+        int cols = block.Ground.GetLength(1);
+        (int Dx, int Dy)[] dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        foreach ((int dx, int dy) in dirs)
+        {
+            int nx = tx + dx, ny = ty + dy;
+            if (nx >= 0 && nx < cols && ny >= 0 && ny < rows && block.Ground[ny, nx] == kind)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsClearWalkableBlockPoint(TownBlock block, TownContent content, Vector2 point)
+    {
+        if (point.X < 1f || point.Y < 1f || point.X > block.Width - 1f || point.Y > block.Depth - 1f)
+            return false;
+        BlockTile? tile = TileAt(block, point);
+        if (tile is not (BlockTile.Street or BlockTile.Lane or BlockTile.Yard))
+            return false;
+        return !OverlapsBuildingFootprint(block, point) && !OverlapsPropFootprint(block, content, point);
+    }
+
+    private static BlockTile? TileAt(TownBlock block, Vector2 point)
+    {
+        int tx = (int)MathF.Floor(point.X / TownBlock.TileMetres);
+        int ty = (int)MathF.Floor(point.Y / TownBlock.TileMetres);
+        if (tx < 0 || ty < 0 || tx >= block.Ground.GetLength(1) || ty >= block.Ground.GetLength(0))
+            return null;
+        return block.Ground[ty, tx];
+    }
+
+    private static bool OverlapsPropFootprint(TownBlock block, TownContent content, Vector2 point)
+    {
+        foreach (BlockPiece p in block.Pieces)
+        {
+            if (!content.Kit.TryGetValue(p.Piece, out KitPiece? kit)) continue;
+            Vector2 delta = point - p.At;
+            float yaw = -p.Yaw * MathF.PI / 180f;
+            float cos = MathF.Cos(yaw), sin = MathF.Sin(yaw);
+            float lx = (delta.X * cos) + (delta.Y * sin);
+            float lz = (-delta.X * sin) + (delta.Y * cos);
+            if (lx >= kit.Min.X - PropOverlapMarginMetres && lx <= kit.Max.X + PropOverlapMarginMetres
+                && lz >= kit.Min.Z - PropOverlapMarginMetres && lz <= kit.Max.Z + PropOverlapMarginMetres)
+                return true;
+        }
+
+        return false;
     }
 
     private static bool OverlapsBuildingFootprint(TownBlock block, Vector2 point)

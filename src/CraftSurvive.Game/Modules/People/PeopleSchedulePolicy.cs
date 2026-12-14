@@ -334,10 +334,20 @@ internal static class PeopleSchedulePolicy
         TownAnchorSet anchors,
         List<(double X, double Z)> claimed)
     {
-        if (anchor.Kind is not (TownAnchorKind.MarketSpot or TownAnchorKind.Quay or TownAnchorKind.GardenSpot or TownAnchorKind.StreetStroll))
+        IReadOnlyList<TownAnchor> pool;
+        if (anchor.Kind is TownAnchorKind.MarketSpot or TownAnchorKind.Quay or TownAnchorKind.GardenSpot or TownAnchorKind.StreetStroll)
+        {
+            pool = anchors.ByKind(anchor.Kind);
+        }
+        else if (TownAnchorSet.IsOutdoorYardWorkPost(anchor))
+        {
+            pool = [.. anchors.ByKind(TownAnchorKind.WorkPost).Where(TownAnchorSet.IsOutdoorYardWorkPost)];
+        }
+        else
+        {
             return null;
+        }
 
-        IReadOnlyList<TownAnchor> pool = anchors.ByKind(anchor.Kind);
         if (pool.Count <= 1) return null;
 
         int start = (int)(TownPopulation.Hash($"pool-arb|{worldSeed}|{personId.Value}|{anchor.Kind}") % (ulong)pool.Count);
@@ -552,8 +562,8 @@ internal static class PeopleSchedulePolicy
             case ScheduleTargetKind.WorkPost:
                 if (anchors.WorkAnchorFor(person.Work, seed) is TownAnchor work)
                     return work;
-                // Residents without a dedicated workplace anchor work in gardens, quays, market, or streets.
-                return PickFallback(anchors, seed, TownAnchorKind.MarketSpot, TownAnchorKind.StreetStroll, TownAnchorKind.HomeDoor) ?? homeDoor;
+                // Residents without a dedicated workplace anchor work at role-appropriate gardens, outdoor craft/yard posts, quays, or market (#11709).
+                return PickUnassignedWorkAnchor(person, anchors, seed) ?? homeDoor;
 
             case ScheduleTargetKind.Inn:
             {
@@ -587,6 +597,32 @@ internal static class PeopleSchedulePolicy
             default:
                 return PickFallback(anchors, seed, TownAnchorKind.StreetStroll, TownAnchorKind.MarketSpot, TownAnchorKind.HomeDoor) ?? homeDoor;
         }
+    }
+
+    private static TownAnchor? PickUnassignedWorkAnchor(PersonRecord person, TownAnchorSet anchors, ulong seed)
+    {
+        TownAnchor[] outdoorWork = [.. anchors.ByKind(TownAnchorKind.WorkPost).Where(TownAnchorSet.IsOutdoorYardWorkPost)];
+        IReadOnlyList<TownAnchor> gardens = anchors.ByKind(TownAnchorKind.GardenSpot);
+        IReadOnlyList<TownAnchor> quays = anchors.ByKind(TownAnchorKind.Quay);
+
+        if (person.RoleId is "crofter" or "gardener")
+        {
+            if (gardens.Count > 0) return Pick(gardens, seed);
+            if (outdoorWork.Length > 0) return Pick(outdoorWork, seed);
+        }
+        else if (string.Equals(person.RoleId, "dockhand", StringComparison.Ordinal))
+        {
+            if (quays.Count > 0) return Pick(quays, seed);
+            if (outdoorWork.Length > 0) return Pick(outdoorWork, seed);
+        }
+        else
+        {
+            if (outdoorWork.Length > 0) return Pick(outdoorWork, seed);
+            if (gardens.Count > 0) return Pick(gardens, seed);
+            if (quays.Count > 0) return Pick(quays, seed);
+        }
+
+        return PickFallback(anchors, seed, TownAnchorKind.MarketSpot, TownAnchorKind.StreetStroll, TownAnchorKind.HomeDoor);
     }
 
     private static TownAnchor? PickFallback(TownAnchorSet anchors, ulong seed, params TownAnchorKind[] order)
