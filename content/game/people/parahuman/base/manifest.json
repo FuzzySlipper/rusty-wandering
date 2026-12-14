@@ -6,7 +6,7 @@
   "facesIndex": "faces/index.json",
   "garmentsIndex": "garments/index.json",
   "wardrobeIndex": "wardrobe/index.json",
-  "totalBytes": 25422926,
+  "totalBytes": 25597121,
   "fileCount": 32,
   "files": [
     {
@@ -29,8 +29,8 @@
     },
     {
       "path": "packs/garments.aspack",
-      "bytes": 6803142,
-      "sha256": "dd625141d580038e23671306f14ceb2264c2045a15b22b8d2e448df741dca914",
+      "bytes": 6977337,
+      "sha256": "a236fd351df9078646dad894f50dc89bbdd1eb606a34ae7757847835c0422b1e",
       "kind": "pack"
     },
     {

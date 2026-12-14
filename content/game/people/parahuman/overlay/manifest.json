@@ -1,6 +1,6 @@
 {
   "schema": "parahuman-overlay/1",
-  "exportedAt": "2026-12-14T03:06:22Z",
+  "exportedAt": "2026-12-14T03:36:13Z",
   "boneMap": "",
   "packsDir": "",
   "facesIndex": "faces/index.json",
@@ -1110,7 +1110,7 @@
     {
       "path": "garments/index.json",
       "bytes": 84439,
-      "sha256": "8fe9487955a251fe35f4772bd2ad751a97f7c1891a1b8ab37e24e40a13c5aefc",
+      "sha256": "a29240d73775e835c76975ad0b6ddee553fb858c25caa22b60f54e1722b7286a",
       "kind": "garment-texture"
     },
     {

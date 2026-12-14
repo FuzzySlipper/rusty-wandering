@@ -975,7 +975,7 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
       "updatedAt": "2026-12-13T15:40:07Z",
-      "uvLayout": "v1"
+      "uvLayout": "v2"
     },
     {
       "id": "wy-poncho-moss-wool-wrap",
@@ -1003,7 +1003,7 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
       "updatedAt": "2026-12-13T15:40:07Z",
-      "uvLayout": "v1"
+      "uvLayout": "v2"
     },
     {
       "id": "wy-poncho-oilskin-cape",
@@ -1027,7 +1027,7 @@
       "source": "nb3-4view-garment+vagrant-256-nearest",
       "updatedAt": "2026-12-13T13:20:01Z",
       "slot": "cloak",
-      "uvLayout": "v1",
+      "uvLayout": "v2",
       "shell": "cloak:poncho",
       "pixelated": true
     },
@@ -1055,7 +1055,7 @@
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T13:20:01Z",
       "slot": "cloak",
-      "uvLayout": "v1",
+      "uvLayout": "v2",
       "shell": "cloak:poncho",
       "pixelated": true
     },
@@ -1083,7 +1083,7 @@
       ],
       "source": "nb3-4view-garment+vagrant-256-nearest",
       "updatedAt": "2026-12-13T15:40:07Z",
-      "uvLayout": "v1"
+      "uvLayout": "v2"
     },
     {
       "id": "wy-poncho-plaid-shawl",
@@ -1107,7 +1107,7 @@
       "source": "nb3-4view-garment+vagrant-256-nearest",
       "updatedAt": "2026-12-13T13:20:01Z",
       "slot": "cloak",
-      "uvLayout": "v1",
+      "uvLayout": "v2",
       "shell": "cloak:poncho",
       "pixelated": true
     },
@@ -1132,7 +1132,7 @@
       "source": "nb3-4view-garment+vagrant-256-nearest",
       "updatedAt": "2026-12-13T13:20:01Z",
       "slot": "cloak",
-      "uvLayout": "v1",
+      "uvLayout": "v2",
       "shell": "cloak:poncho",
       "pixelated": true
     },
@@ -1159,7 +1159,7 @@
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T13:20:01Z",
       "slot": "cloak",
-      "uvLayout": "v1",
+      "uvLayout": "v2",
       "shell": "cloak:poncho",
       "pixelated": true
     },
@@ -1187,7 +1187,7 @@
       "source": "nb3-4view-garment+vagrant-256-nearest+neutral-silver",
       "updatedAt": "2026-12-13T13:20:01Z",
       "slot": "cloak",
-      "uvLayout": "v1",
+      "uvLayout": "v2",
       "shell": "cloak:poncho",
       "pixelated": true
     },
