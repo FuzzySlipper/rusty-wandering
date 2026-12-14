@@ -1667,18 +1667,22 @@ Check.Section("Townsfolk 3-tier animation catalog, validation & periodic idle va
 {
     PeopleAnimationsConfig anim = people.Animations;
     Check.Equal("people/parahuman/townsfolk.clips.glb", anim.ClipPackPath, "animations.json targets townsfolk.clips.glb");
-    Check.Equal(13, anim.Clips.Length, "animations.json declares all 13 audited Mixamo clips");
-    Check.That(anim.States.Count >= 9, $"expected at least 9 declarative states (got {anim.States.Count})");
+    Check.Equal(19, anim.Clips.Length, "animations.json declares all 19 audited Mixamo + retargeted UAL clips");
+    Check.That(anim.States.Count >= 13, $"expected at least 13 declarative states (got {anim.States.Count})");
     foreach (string requiredState in new[]
     {
         "locomotion.walk", "locomotion.stroll", "locomotion.hurry",
         "idle.default", "idle.work", "idle.errand", "idle.midday", "idle.evening-social", "idle.morning-yard",
+        "idle.talk", "idle.sit", "idle.kneel", "idle.lantern",
     })
     {
         Check.That(anim.States.ContainsKey(requiredState), $"missing required state '{requiredState}' in animations.json");
     }
 
-    foreach (string requiredLayer in new[] { "upper-body-work", "upper-body-crossed", "additive-idle-breathe" })
+    foreach (string requiredLayer in new[]
+    {
+        "upper-body-work", "upper-body-crossed", "upper-body-talk", "upper-body-interact", "upper-body-lantern", "additive-idle-breathe",
+    })
     {
         Check.That(anim.Layers.TryGetValue(requiredLayer, out PeopleAnimationLayerSpec? layer)
             && layer.JointWeights.Count > 0, $"missing or empty layer '{requiredLayer}' in animations.json");
@@ -1724,8 +1728,8 @@ Check.Section("Townsfolk 3-tier animation catalog, validation & periodic idle va
     (string walkClip, _, _) = PeoplePresence.SelectClip(walkSnap, anim, variantEpoch: 0);
     (string strollClip, _, _) = PeoplePresence.SelectClip(strollSnap, anim, variantEpoch: 0);
     (string hurryClip, _, _) = PeoplePresence.SelectClip(hurrySnap, anim, variantEpoch: 0);
-    Check.That(walkClip is "walk" or "walk_gentle" or "walk_easy", $"walk gait selected unexpected clip '{walkClip}'");
-    Check.That(strollClip is "stroll" or "stroll_gentle", $"stroll gait selected unexpected clip '{strollClip}'");
+    Check.That(walkClip is "walk" or "walk_gentle" or "walk_easy" or "walk_formal", $"walk gait selected unexpected clip '{walkClip}'");
+    Check.That(strollClip is "stroll" or "stroll_gentle" or "walk_formal", $"stroll gait selected unexpected clip '{strollClip}'");
     Check.Equal("hurry", hurryClip, "hurry stride threshold selects hurry clip");
 
     HashSet<string> idleVarieties = [];
@@ -1769,8 +1773,8 @@ Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, 
         Check.That(presence.OverlayLoaded, "PeoplePresence should layer Wandering Years 1840s overlay via ExtendBundle");
         Check.Equal(sample.Count, presence.ReadyBodyCount, "all sampled CharacterLod.Low bodies must build cleanly");
         Check.Equal(0, presence.FailedBodyCount, "no resident body build should fail");
-        Check.That(presence.Readout().Contains("clips=13", StringComparison.Ordinal),
-            $"PeoplePresence readout should report 13 clips (got: {presence.Readout()})");
+        Check.That(presence.Readout().Contains("clips=19", StringComparison.Ordinal),
+            $"PeoplePresence readout should report 19 clips (got: {presence.Readout()})");
 
         AppearanceFact[] facts = presence.Facts(visible: true);
         Check.Equal(sample.Count, facts.Length, "Facts emits one AppearanceFact per ready visible resident");

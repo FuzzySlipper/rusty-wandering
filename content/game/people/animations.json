@@ -25,7 +25,13 @@
     "walk_easy",
     "stroll",
     "stroll_gentle",
-    "hurry"
+    "hurry",
+    "talk",
+    "interact",
+    "kneel_work",
+    "sit_idle",
+    "hold_lantern",
+    "walk_formal"
   ],
   "states": {
     "locomotion.walk": {
@@ -33,9 +39,10 @@
       "minRate": 0.70,
       "maxRate": 1.25,
       "choices": [
-        { "clip": "walk", "weight": 1.2 },
+        { "clip": "walk", "weight": 1.1 },
         { "clip": "walk_gentle", "weight": 1.0 },
-        { "clip": "walk_easy", "weight": 0.9 }
+        { "clip": "walk_easy", "weight": 0.9 },
+        { "clip": "walk_formal", "weight": 0.8 }
       ]
     },
     "locomotion.stroll": {
@@ -43,8 +50,9 @@
       "minRate": 0.70,
       "maxRate": 1.15,
       "choices": [
-        { "clip": "stroll", "weight": 1.2 },
-        { "clip": "stroll_gentle", "weight": 1.0 }
+        { "clip": "stroll", "weight": 1.1 },
+        { "clip": "stroll_gentle", "weight": 1.0 },
+        { "clip": "walk_formal", "weight": 0.7 }
       ]
     },
     "locomotion.hurry": {
@@ -73,11 +81,12 @@
       "minRate": 0.90,
       "maxRate": 1.12,
       "choices": [
-        { "clip": "work", "weight": 1.6 },
-        { "clip": "crossed_arms", "weight": 1.1 },
-        { "clip": "idle_look", "weight": 0.9 },
-        { "clip": "relaxed_idle", "weight": 0.8 },
-        { "clip": "idle", "weight": 0.6 }
+        { "clip": "work", "weight": 1.4 },
+        { "clip": "interact", "weight": 1.0 },
+        { "clip": "crossed_arms", "weight": 1.0 },
+        { "clip": "idle_look", "weight": 0.8 },
+        { "clip": "relaxed_idle", "weight": 0.7 },
+        { "clip": "idle", "weight": 0.5 }
       ]
     },
     "idle.errand": {
@@ -85,10 +94,11 @@
       "minRate": 0.90,
       "maxRate": 1.12,
       "choices": [
-        { "clip": "idle_look", "weight": 1.3 },
-        { "clip": "relaxed_idle", "weight": 1.1 },
-        { "clip": "idle_shift", "weight": 1.0 },
-        { "clip": "crossed_arms", "weight": 0.8 }
+        { "clip": "idle_look", "weight": 1.2 },
+        { "clip": "talk", "weight": 1.0 },
+        { "clip": "relaxed_idle", "weight": 1.0 },
+        { "clip": "idle_shift", "weight": 0.9 },
+        { "clip": "crossed_arms", "weight": 0.7 }
       ]
     },
     "idle.midday": {
@@ -96,10 +106,11 @@
       "minRate": 0.85,
       "maxRate": 1.08,
       "choices": [
-        { "clip": "relaxed_idle", "weight": 1.3 },
-        { "clip": "idle_casual", "weight": 1.2 },
-        { "clip": "idle_shift", "weight": 1.1 },
-        { "clip": "crossed_arms", "weight": 0.9 }
+        { "clip": "talk", "weight": 1.2 },
+        { "clip": "relaxed_idle", "weight": 1.2 },
+        { "clip": "idle_casual", "weight": 1.1 },
+        { "clip": "idle_shift", "weight": 1.0 },
+        { "clip": "crossed_arms", "weight": 0.8 }
       ]
     },
     "idle.evening-social": {
@@ -107,10 +118,11 @@
       "minRate": 0.90,
       "maxRate": 1.12,
       "choices": [
-        { "clip": "relaxed_idle", "weight": 1.3 },
-        { "clip": "idle_look", "weight": 1.2 },
+        { "clip": "talk", "weight": 1.6 },
+        { "clip": "relaxed_idle", "weight": 1.1 },
+        { "clip": "idle_look", "weight": 1.0 },
         { "clip": "idle_casual", "weight": 1.0 },
-        { "clip": "work", "weight": 0.7 }
+        { "clip": "work", "weight": 0.6 }
       ]
     },
     "idle.morning-yard": {
@@ -118,10 +130,43 @@
       "minRate": 0.90,
       "maxRate": 1.12,
       "choices": [
-        { "clip": "work", "weight": 1.2 },
+        { "clip": "work", "weight": 1.1 },
+        { "clip": "interact", "weight": 0.9 },
         { "clip": "idle_shift", "weight": 1.0 },
-        { "clip": "idle_look", "weight": 1.0 },
-        { "clip": "idle", "weight": 0.8 }
+        { "clip": "idle_look", "weight": 0.9 },
+        { "clip": "idle", "weight": 0.7 }
+      ]
+    },
+    "idle.talk": {
+      "fadeSeconds": 0.24,
+      "minRate": 0.92,
+      "maxRate": 1.08,
+      "choices": [
+        { "clip": "talk", "weight": 1.0 }
+      ]
+    },
+    "idle.sit": {
+      "fadeSeconds": 0.32,
+      "minRate": 0.90,
+      "maxRate": 1.08,
+      "choices": [
+        { "clip": "sit_idle", "weight": 1.0 }
+      ]
+    },
+    "idle.kneel": {
+      "fadeSeconds": 0.30,
+      "minRate": 0.90,
+      "maxRate": 1.08,
+      "choices": [
+        { "clip": "kneel_work", "weight": 1.0 }
+      ]
+    },
+    "idle.lantern": {
+      "fadeSeconds": 0.26,
+      "minRate": 0.92,
+      "maxRate": 1.08,
+      "choices": [
+        { "clip": "hold_lantern", "weight": 1.0 }
       ]
     }
   },
@@ -155,6 +200,52 @@
         "mixamorig:LeftForeArm": 1.0,
         "mixamorig:LeftHand": 1.0,
         "mixamorig:RightShoulder": 1.0,
+        "mixamorig:RightArm": 1.0,
+        "mixamorig:RightForeArm": 1.0,
+        "mixamorig:RightHand": 1.0
+      }
+    },
+    "upper-body-talk": {
+      "mode": "override",
+      "clip": "talk",
+      "weight": 0.85,
+      "jointWeights": {
+        "mixamorig:Spine1": 0.30,
+        "mixamorig:Spine2": 0.65,
+        "mixamorig:LeftShoulder": 0.95,
+        "mixamorig:LeftArm": 1.0,
+        "mixamorig:LeftForeArm": 1.0,
+        "mixamorig:LeftHand": 1.0,
+        "mixamorig:RightShoulder": 0.95,
+        "mixamorig:RightArm": 1.0,
+        "mixamorig:RightForeArm": 1.0,
+        "mixamorig:RightHand": 1.0
+      }
+    },
+    "upper-body-interact": {
+      "mode": "override",
+      "clip": "interact",
+      "weight": 0.90,
+      "jointWeights": {
+        "mixamorig:Spine1": 0.35,
+        "mixamorig:Spine2": 0.75,
+        "mixamorig:LeftShoulder": 1.0,
+        "mixamorig:LeftArm": 1.0,
+        "mixamorig:LeftForeArm": 1.0,
+        "mixamorig:LeftHand": 1.0,
+        "mixamorig:RightShoulder": 1.0,
+        "mixamorig:RightArm": 1.0,
+        "mixamorig:RightForeArm": 1.0,
+        "mixamorig:RightHand": 1.0
+      }
+    },
+    "upper-body-lantern": {
+      "mode": "override",
+      "clip": "hold_lantern",
+      "weight": 0.95,
+      "jointWeights": {
+        "mixamorig:Spine2": 0.35,
+        "mixamorig:RightShoulder": 0.85,
         "mixamorig:RightArm": 1.0,
         "mixamorig:RightForeArm": 1.0,
         "mixamorig:RightHand": 1.0

@@ -30,8 +30,22 @@ COMP_FMT = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
 COMP_SIZE = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 TYPE_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 
-# Canonical Mixamo Z-up armature wrapper quaternion (+90 deg around X)
-CANONICAL_ARMATURE_ROT = (0.70710678, 0.0, 0.0, 0.70710678)
+# Canonical Parahuman Mixamo skeletons accept either identity Y-up (studio mixamo-22) or Blender's +90° X wrapper.
+CANONICAL_IDENTITY_ROT = (0.0, 0.0, 0.0, 1.0)
+CANONICAL_BLENDER_ROT = (0.70710678, 0.0, 0.0, 0.70710678)
+
+
+def quat_rotate_vec(q: tuple[float, float, float, float], v: tuple[float, float, float]) -> tuple[float, float, float]:
+    qx, qy, qz, qw = q
+    vx, vy, vz = v
+    tx = 2.0 * (qy * vz - qz * vy)
+    ty = 2.0 * (qz * vx - qx * vz)
+    tz = 2.0 * (qx * vy - qy * vx)
+    return (
+        vx + qw * tx + (qy * tz - qz * ty),
+        vy + qw * ty + (qz * tx - qx * tz),
+        vz + qw * tz + (qx * ty - qy * tx),
+    )
 
 
 def load_glb(path: Path) -> tuple[dict[str, Any], bytes]:
@@ -86,6 +100,17 @@ def load_core_joints(bone_map_path: Path) -> list[str]:
     return [j["id"] for j in bm["joints"] if not j.get("optional", False)]
 
 
+def quat_mul(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
 def extract_rest_rotations(gltf: dict[str, Any]) -> dict[str, tuple[float, float, float, float]]:
     out: dict[str, tuple[float, float, float, float]] = {}
     for node in gltf.get("nodes", []):
@@ -93,6 +118,12 @@ def extract_rest_rotations(gltf: dict[str, Any]) -> dict[str, tuple[float, float
         if name:
             r = node.get("rotation", [0.0, 0.0, 0.0, 1.0])
             out[name] = quat_norm((float(r[0]), float(r[1]), float(r[2]), float(r[3])))
+    # Fold armature wrapper rotation into mixamorig:Hips so canonical 0° Y-up and Blender +90°X compare in world space.
+    _, arm = find_armature_node(gltf)
+    if arm is not None and "mixamorig:Hips" in out:
+        r = arm.get("rotation", [0.0, 0.0, 0.0, 1.0])
+        arm_rot = quat_norm((float(r[0]), float(r[1]), float(r[2]), float(r[3])))
+        out["mixamorig:Hips"] = quat_norm(quat_mul(arm_rot, out["mixamorig:Hips"]))
     return out
 
 
@@ -130,11 +161,14 @@ def audit_glb(
             f"rig mismatch: missing {len(missing)}/{len(core_joints)} core mixamorig:* joints "
             f"(first 5: {missing[:5]})"
         )
+    elif not gltf.get("skins"):
+        errors.append("missing glTF skins[0] entry (required by Rusty Engine Characters.CreateBody restFrom)")
 
     # 2. Armature root pivot, axis-up rotation, and cm vs m scale
     arm_idx, arm = find_armature_node(gltf)
     arm_scale = 1.0
     arm_rot_err_deg = 0.0
+    arm_rot = CANONICAL_IDENTITY_ROT
     if arm is not None:
         s = arm.get("scale", [1.0, 1.0, 1.0])
         arm_scale = float(s[0])
@@ -150,9 +184,12 @@ def audit_glb(
             else:
                 errors.append(f"unexpected armature scale {s} (expected 1.0 metres or 0.01 cm)")
         r = arm.get("rotation", [0.0, 0.0, 0.0, 1.0])
-        arm_rot_err_deg = quat_angle_deg((r[0], r[1], r[2], r[3]), CANONICAL_ARMATURE_ROT)
+        arm_rot = (float(r[0]), float(r[1]), float(r[2]), float(r[3]))
+        err_id = quat_angle_deg(arm_rot, CANONICAL_IDENTITY_ROT)
+        err_bl = quat_angle_deg(arm_rot, CANONICAL_BLENDER_ROT)
+        arm_rot_err_deg = min(err_id, err_bl)
         if arm_rot_err_deg > 5.0:
-            errors.append(f"armature root pivot rotation off canonical Mixamo +90X by {arm_rot_err_deg:.1f} deg (R={[round(x,3) for x in r]})")
+            errors.append(f"armature root pivot rotation off canonical Y-up (0°) or Mixamo (+90°X) by {arm_rot_err_deg:.1f} deg (R={[round(x,3) for x in r]})")
         t = arm.get("translation", [0.0, 0.0, 0.0])
         if math.sqrt(sum(c * c for c in t)) > 0.05:
             warnings.append(f"armature root has non-zero translation offset {[round(x,3) for x in t]}")
@@ -184,6 +221,7 @@ def audit_glb(
         worst_spike_joint = ""
         max_seam_deg = 0.0
         worst_seam_joint = ""
+        antipodal_flips = 0
 
         for ch in anim.get("channels", []):
             node_idx = ch["target"].get("node")
@@ -201,23 +239,28 @@ def audit_glb(
                 animated_core.add(jname)
 
             if path_type == "translation" and jname == "mixamorig:Hips" and vals:
-                # Under canonical +90X Z-up armature wrapper, local -Z is +Y up (height), X is lateral, Y is forward/back.
-                xs = [v[0] * arm_scale for v in vals]
-                ys = [v[1] * arm_scale for v in vals]
-                hs = [-v[2] * arm_scale for v in vals]
+                # Transform Hips translation through armature wrapper into world Y-up metres.
+                world_pts = [quat_rotate_vec(arm_rot, (v[0] * arm_scale, v[1] * arm_scale, v[2] * arm_scale)) for v in vals]
+                xs = [p[0] for p in world_pts]
+                hs = [p[1] for p in world_pts]
+                zs = [p[2] for p in world_pts]
                 hips_height_range = [round(min(hs), 3), round(max(hs), 3)]
                 dx = max(xs) - min(xs)
-                dy = max(ys) - min(ys)
-                hips_drift_m = round(math.hypot(dx, dy), 3)
+                dz = max(zs) - min(zs)
+                hips_drift_m = round(math.hypot(dx, dz), 3)
                 if min(hs) < 0.25 or max(hs) > 1.85:
                     c_errors.append(f"hips height out of human bounds: {hips_height_range}m (scale trap or bad vertical pivot)")
                 if hips_drift_m > 0.60:
                     c_warnings.append(f"hips horizontal excursion {hips_drift_m:.2f}m (strip forward drift for in-place locomotion)")
             elif path_type == "rotation" and jname in core_joints and len(vals) >= 2:
-                # Check frame-to-frame angular velocity spikes
+                # Check frame-to-frame angular velocity spikes and antipodal quaternion sign flips.
                 for i in range(1, len(vals)):
+                    p0, p1 = vals[i - 1], vals[i]
+                    dot = p0[0] * p1[0] + p0[1] * p1[1] + p0[2] * p1[2] + p0[3] * p1[3]
+                    if dot < -1e-4:
+                        antipodal_flips += 1
                     dt = max(times[i] - times[i - 1], 1e-4)
-                    ang = quat_angle_deg(vals[i - 1], vals[i])  # type: ignore[arg-type]
+                    ang = quat_angle_deg(p0, p1)  # type: ignore[arg-type]
                     # Scale spike check per 30fps frame (~0.033s)
                     per_frame = ang * min(1.0, 0.0333 / dt)
                     if per_frame > max_step_deg:
@@ -228,6 +271,9 @@ def audit_glb(
                     if seam > max_seam_deg:
                         max_seam_deg = seam
                         worst_seam_joint = jname
+
+        if antipodal_flips > 0:
+            c_errors.append(f"{antipodal_flips} antipodal quaternion sign flip(s) (enforce sign continuity when packing)")
 
         if max_step_deg > 55.0:
             c_errors.append(f"angular spike {max_step_deg:.1f} deg/frame on {worst_spike_joint} (possible gimbal flip)")

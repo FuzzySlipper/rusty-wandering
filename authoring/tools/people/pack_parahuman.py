@@ -16,11 +16,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -67,6 +69,127 @@ MIXAMO_CLIPS = [
     ("stroll_gentle", "mixamo", "relaxed-stroll-gentle.glb", True),
     ("hurry", "mixamo-fbx", "running.glb", True),
 ]
+
+UAL_RETARGET_CLIPS = [
+    # (clip_id, source_clip_name_in_UAL1_Standard, strip_forward_motion)
+    ("talk", "Idle_Talking_Loop", False),
+    ("interact", "Interact", False),
+    ("kneel_work", "Fixing_Kneeling", False),
+    ("sit_idle", "Sitting_Idle_Loop", False),
+    ("hold_lantern", "Idle_Torch_Loop", False),
+    ("walk_formal", "Walk_Formal_Loop", True),
+]
+
+
+def quat_mul(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def quat_norm(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    n = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if n < 1e-12:
+        return (0.0, 0.0, 0.0, 1.0)
+    inv = 1.0 / n
+    return (q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv)
+
+
+def quat_rotate_vec(q: tuple[float, float, float, float], v: tuple[float, float, float]) -> tuple[float, float, float]:
+    qx, qy, qz, qw = q
+    vx, vy, vz = v
+    tx = 2.0 * (qy * vz - qz * vy)
+    ty = 2.0 * (qz * vx - qx * vz)
+    tz = 2.0 * (qx * vy - qy * vx)
+    return (
+        vx + qw * tx + (qy * tz - qz * ty),
+        vy + qw * ty + (qz * tx - qx * tz),
+        vz + qw * tz + (qx * ty - qy * tx),
+    )
+
+
+def quat_to_mat4_col_major(q: tuple[float, float, float, float], t: tuple[float, float, float]) -> list[float]:
+    """Packs rigid transform (unit quaternion q, translation t) as glTF column-major MAT4."""
+    x, y, z, w = quat_norm(q)
+    xx, yy, zz = x * x, y * y, z * z
+    xy, xz, yz = x * y, x * z, y * z
+    wx, wy, wz = w * x, w * y, w * z
+    r00, r01, r02 = 1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)
+    r10, r11, r12 = 2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)
+    r20, r21, r22 = 2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)
+    return [
+        r00, r10, r20, 0.0,
+        r01, r11, r21, 0.0,
+        r02, r12, r22, 0.0,
+        t[0], t[1], t[2], 1.0,
+    ]
+
+
+def build_skin_ibms(nodes: list[dict], joint_indices: list[int]) -> bytes:
+    """Computes column-major inverseBindMatrices for a unit-scale skeleton node hierarchy."""
+    parent_of: dict[int, int] = {}
+    for i, n in enumerate(nodes):
+        for c in n.get("children", []):
+            parent_of[c] = i
+
+    world_cache: dict[int, tuple[tuple[float, float, float, float], tuple[float, float, float]]] = {}
+
+    def world_pose(idx: int) -> tuple[tuple[float, float, float, float], tuple[float, float, float]]:
+        if idx in world_cache:
+            return world_cache[idx]
+        n = nodes[idx]
+        lr = n.get("rotation", [0.0, 0.0, 0.0, 1.0])
+        lt = n.get("translation", [0.0, 0.0, 0.0])
+        lq = quat_norm((float(lr[0]), float(lr[1]), float(lr[2]), float(lr[3])))
+        lv = (float(lt[0]), float(lt[1]), float(lt[2]))
+        p = parent_of.get(idx)
+        if p is None:
+            res = (lq, lv)
+        else:
+            pq, pv = world_pose(p)
+            rv = quat_rotate_vec(pq, lv)
+            res = (quat_norm(quat_mul(pq, lq)), (pv[0] + rv[0], pv[1] + rv[1], pv[2] + rv[2]))
+        world_cache[idx] = res
+        return res
+
+    buf = bytearray()
+    for j_idx in joint_indices:
+        wq, wt = world_pose(j_idx)
+        inv_q = (-wq[0], -wq[1], -wq[2], wq[3])
+        inv_t = quat_rotate_vec(inv_q, (-wt[0], -wt[1], -wt[2]))
+        m = quat_to_mat4_col_major(inv_q, inv_t)
+        buf.extend(struct.pack("<16f", *m))
+    return bytes(buf)
+
+
+def hips_ancestor_transform(gltf: dict, hips_idx: int | None) -> tuple[tuple[float, float, float, float], float]:
+    """Computes combined (rotation, uniform_scale) of all ancestor nodes above mixamorig:Hips."""
+    if hips_idx is None:
+        return (0.0, 0.0, 0.0, 1.0), 1.0
+    nodes = gltf.get("nodes", [])
+    parent_of: dict[int, int] = {}
+    for i, n in enumerate(nodes):
+        for c in n.get("children", []):
+            parent_of[c] = i
+    chain: list[int] = []
+    cur = parent_of.get(hips_idx)
+    while cur is not None:
+        chain.append(cur)
+        cur = parent_of.get(cur)
+    rot = (0.0, 0.0, 0.0, 1.0)
+    scale = 1.0
+    for idx in reversed(chain):
+        n = nodes[idx]
+        r = n.get("rotation", [0.0, 0.0, 0.0, 1.0])
+        s = n.get("scale", [1.0, 1.0, 1.0])
+        rot = quat_norm(quat_mul(rot, (float(r[0]), float(r[1]), float(r[2]), float(r[3]))))
+        scale *= float(s[0])
+    return rot, scale
 
 
 def sha256_file(path: Path) -> str:
@@ -231,195 +354,254 @@ def accessor_bytes(gltf: dict, bin_data: bytes, acc_idx: int) -> tuple[dict, byt
     return meta, raw
 
 
-def build_clip_pack(packs_root: Path, out_glb: Path, bone_map_path: Path) -> None:
-    """Packs skeleton-only Mixamo clips by joint name with metre normalization, in-place hips, and QA audit gate."""
-    first_gltf, first_bin = load_glb(packs_root / MIXAMO_CLIPS[0][1] / MIXAMO_CLIPS[0][2])
+def build_clip_pack(packs_root: Path, studio_bin: Path, out_glb: Path, bone_map_path: Path) -> None:
+    """Packs canonical 22-joint Y-up Mixamo + retargeted UAL clips with continuity cleanup and dual QA audit gates."""
+    hips_name = "mixamorig:Hips"
 
-    # Keep only skeleton nodes + armature root (drop Beta_Joints / Beta_Surface mesh nodes).
-    mesh_node_indices = {i for i, n in enumerate(first_gltf["nodes"]) if "mesh" in n}
-    old_to_new: dict[int, int] = {}
-    new_nodes: list[dict] = []
-    for i, node in enumerate(first_gltf["nodes"]):
-        if i in mesh_node_indices:
-            continue
-        old_to_new[i] = len(new_nodes)
-        copied = {k: v for k, v in node.items() if k not in ("mesh", "skin")}
-        new_nodes.append(copied)
+    with tempfile.TemporaryDirectory(prefix="wy_clips_") as tmp_dir:
+        ual_tmp = Path(tmp_dir) / "ual_mixamo22.glb"
+        ual_src = packs_root / "ual" / "UAL1_Standard.glb"
+        ual_clip_names = ",".join(src_name for _, src_name, _ in UAL_RETARGET_CLIPS)
+        subprocess.run(
+            [
+                str(studio_bin),
+                "motion",
+                "retarget",
+                str(ual_src),
+                "--clips",
+                ual_clip_names,
+                "--rig",
+                "mixamo-22",
+                "--out",
+                str(ual_tmp),
+            ],
+            check=True,
+        )
 
-    for node in new_nodes:
-        if "children" in node:
-            kept_children = [old_to_new[c] for c in node["children"] if c in old_to_new]
-            if kept_children:
-                node["children"] = kept_children
-            else:
-                del node["children"]
+        # Use the retargeted canonical mixamo-22 skeleton (22 exact joints, 0° Y-up identity Armature, 0 extra finger bones).
+        skel_gltf, skel_bin = load_glb(ual_tmp)
+        mesh_node_indices = {i for i, n in enumerate(skel_gltf["nodes"]) if "mesh" in n}
+        old_to_new: dict[int, int] = {}
+        new_nodes: list[dict] = []
+        for i, node in enumerate(skel_gltf["nodes"]):
+            if i in mesh_node_indices:
+                continue
+            old_to_new[i] = len(new_nodes)
+            copied = {k: v for k, v in node.items() if k not in ("mesh", "skin")}
+            new_nodes.append(copied)
 
-    dst_name_to_node = {n.get("name"): i for i, n in enumerate(new_nodes) if n.get("name")}
-    new_scene_nodes = [old_to_new[i] for i in first_gltf["scenes"][0]["nodes"] if i in old_to_new]
+        for node in new_nodes:
+            if "children" in node:
+                kept_children = [old_to_new[c] for c in node["children"] if c in old_to_new]
+                if kept_children:
+                    node["children"] = kept_children
+                else:
+                    del node["children"]
 
-    out_bin = bytearray()
-    out_buffer_views: list[dict] = []
-    out_accessors: list[dict] = []
+        dst_name_to_node = {n.get("name"): i for i, n in enumerate(new_nodes) if n.get("name")}
+        new_scene_nodes = [old_to_new[i] for i in skel_gltf["scenes"][0]["nodes"] if i in old_to_new]
 
-    def append_accessor(meta: dict, raw: bytes) -> int:
+        out_bin = bytearray()
+        out_buffer_views: list[dict] = []
+        out_accessors: list[dict] = []
+
+        def append_accessor(meta: dict, raw: bytes) -> int:
+            while len(out_bin) % 4 != 0:
+                out_bin.append(0)
+            offset = len(out_bin)
+            out_bin.extend(raw)
+            bv_idx = len(out_buffer_views)
+            out_buffer_views.append({
+                "buffer": 0,
+                "byteOffset": offset,
+                "byteLength": len(raw),
+            })
+            acc_idx = len(out_accessors)
+            acc = dict(meta)
+            acc["bufferView"] = bv_idx
+            out_accessors.append(acc)
+            return acc_idx
+
+        out_skins: list[dict] = []
+        if skel_gltf.get("skins"):
+            src_skin = skel_gltf["skins"][0]
+            skin_entry: dict = {
+                "name": src_skin.get("name", "Armature"),
+                "joints": [old_to_new[j] for j in src_skin["joints"] if j in old_to_new],
+            }
+            if "inverseBindMatrices" in src_skin:
+                ibm_meta, ibm_raw = accessor_bytes(skel_gltf, skel_bin, src_skin["inverseBindMatrices"])
+                skin_entry["inverseBindMatrices"] = append_accessor(ibm_meta, ibm_raw)
+            out_skins.append(skin_entry)
+        else:
+            # Skeleton-only exports (e.g. Three.js GLTFExporter) omit `skins[]`, but Rusty Engine's
+            # `Characters.CreateBody(..., restFrom)` discovers joints from `skins[0]`. Synthesize it from the 22 joints.
+            joint_indices = [i for i, n in enumerate(new_nodes) if str(n.get("name", "")).startswith("mixamorig:")]
+            ibm_raw = build_skin_ibms(new_nodes, joint_indices)
+            ibm_acc = append_accessor(
+                {"componentType": 5126, "count": len(joint_indices), "type": "MAT4"},
+                ibm_raw,
+            )
+            out_skins.append({
+                "name": "Armature",
+                "inverseBindMatrices": ibm_acc,
+                "joints": joint_indices,
+            })
+
+        out_animations: list[dict] = []
+        total_flips_fixed = 0
+
+        def pack_one_clip(clip_id: str, g: dict, b: bytes, anim: dict, strip_forward_motion: bool) -> None:
+            nonlocal total_flips_fixed
+            assert clip_id == clip_id.lower(), f"Clip ID must be lowercase: {clip_id}"
+            src_names = [n.get("name") for n in g["nodes"]]
+            hips_src_idx = next((i for i, nm in enumerate(src_names) if nm == hips_name), None)
+            src_arm_rot, src_arm_scale = hips_ancestor_transform(g, hips_src_idx)
+            has_arm_rot = abs(src_arm_rot[0]) > 1e-4 or abs(src_arm_rot[1]) > 1e-4 or abs(src_arm_rot[2]) > 1e-4
+
+            new_samplers: list[dict] = []
+            new_channels: list[dict] = []
+            input_map: dict[int, int] = {}
+
+            for ch in anim["channels"]:
+                src_node_idx = ch["target"].get("node")
+                if src_node_idx is None:
+                    continue
+                jname = src_names[src_node_idx]
+                if jname not in dst_name_to_node:
+                    continue
+                dst_node_idx = dst_name_to_node[jname]
+                path = ch["target"]["path"]
+                # Skip non-hips translation and scale channels so differing source bone lengths never deform Parahuman limbs.
+                if path == "scale" or (path == "translation" and jname != hips_name):
+                    continue
+                samp = anim["samplers"][ch["sampler"]]
+
+                in_idx = samp["input"]
+                if in_idx not in input_map:
+                    in_meta, in_raw = accessor_bytes(g, b, in_idx)
+                    times = list(struct.unpack(f"<{in_meta['count']}f", in_raw))
+                    t0 = times[0] if times else 0.0
+                    if t0 != 0.0:
+                        times = [t - t0 for t in times]
+                        in_raw = struct.pack(f"<{len(times)}f", *times)
+                    in_meta["min"] = [min(times)]
+                    in_meta["max"] = [max(times)]
+                    input_map[in_idx] = append_accessor(in_meta, in_raw)
+
+                out_meta, out_raw = accessor_bytes(g, b, samp["output"])
+                if path == "translation" and jname == hips_name:
+                    raw_vals = [struct.unpack_from("<fff", out_raw, i * 12) for i in range(out_meta["count"])]
+                    if raw_vals:
+                        # Fold source Armature scale + rotation into canonical Y-up metres (X=lateral, Y=height, Z=forward).
+                        vals = [
+                            list(quat_rotate_vec(src_arm_rot, (v[0] * src_arm_scale, v[1] * src_arm_scale, v[2] * src_arm_scale)))
+                            for v in raw_vals
+                        ]
+                        base_x = vals[0][0]
+                        base_z = vals[0][2]
+                        if strip_forward_motion:
+                            for v in vals:
+                                v[0] -= base_x
+                                v[2] = 0.0
+                        else:
+                            for v in vals:
+                                v[0] -= base_x
+                                v[2] -= base_z
+                        out_raw = b"".join(struct.pack("<fff", v[0], v[1], v[2]) for v in vals)
+                        out_meta["min"] = [min(v[k] for v in vals) for k in range(3)]
+                        out_meta["max"] = [max(v[k] for v in vals) for k in range(3)]
+                elif path == "rotation":
+                    raw_qs = [struct.unpack_from("<ffff", out_raw, i * 16) for i in range(out_meta["count"])]
+                    if raw_qs:
+                        qs: list[tuple[float, float, float, float]] = []
+                        for i, q in enumerate(raw_qs):
+                            qn = quat_norm(q)
+                            if jname == hips_name and has_arm_rot:
+                                qn = quat_norm(quat_mul(src_arm_rot, qn))
+                            if i > 0:
+                                prev = qs[i - 1]
+                                if (prev[0] * qn[0] + prev[1] * qn[1] + prev[2] * qn[2] + prev[3] * qn[3]) < 0.0:
+                                    qn = (-qn[0], -qn[1], -qn[2], -qn[3])
+                                    total_flips_fixed += 1
+                            qs.append(qn)
+                        out_raw = b"".join(struct.pack("<ffff", q[0], q[1], q[2], q[3]) for q in qs)
+                        out_meta["min"] = [min(q[k] for q in qs) for k in range(4)]
+                        out_meta["max"] = [max(q[k] for q in qs) for k in range(4)]
+
+                out_acc = append_accessor(out_meta, out_raw)
+                sampler_idx = len(new_samplers)
+                new_samplers.append({
+                    "input": input_map[in_idx],
+                    "interpolation": samp.get("interpolation", "LINEAR"),
+                    "output": out_acc,
+                })
+                new_channels.append({
+                    "sampler": sampler_idx,
+                    "target": {"node": dst_node_idx, "path": path},
+                })
+
+            out_animations.append({
+                "name": clip_id,
+                "channels": new_channels,
+                "samplers": new_samplers,
+            })
+
+        # 1. Pack canonical Mixamo + Mixamo-FBX clips (folded into Y-up canonical mixamo-22).
+        for clip_id, pack_sub, filename, strip_forward_motion in MIXAMO_CLIPS:
+            g, b = load_glb(packs_root / pack_sub / filename)
+            pack_one_clip(clip_id, g, b, g["animations"][0], strip_forward_motion)
+
+        # 2. Pack Studio-retargeted UAL town-life clips (already on canonical mixamo-22).
+        ual_anims_by_name = {a.get("name"): a for a in skel_gltf.get("animations", [])}
+        for clip_id, ual_name, strip_forward_motion in UAL_RETARGET_CLIPS:
+            if ual_name not in ual_anims_by_name:
+                raise KeyError(f"Retargeted UAL GLB missing expected clip '{ual_name}'")
+            pack_one_clip(clip_id, skel_gltf, skel_bin, ual_anims_by_name[ual_name], strip_forward_motion)
+
         while len(out_bin) % 4 != 0:
             out_bin.append(0)
-        offset = len(out_bin)
-        out_bin.extend(raw)
-        bv_idx = len(out_buffer_views)
-        out_buffer_views.append({
-            "buffer": 0,
-            "byteOffset": offset,
-            "byteLength": len(raw),
-        })
-        acc_idx = len(out_accessors)
-        acc = dict(meta)
-        acc["bufferView"] = bv_idx
-        out_accessors.append(acc)
-        return acc_idx
 
-    # Copy skin joints + inverseBindMatrices
-    src_skin = first_gltf["skins"][0]
-    ibm_meta, ibm_raw = accessor_bytes(first_gltf, first_bin, src_skin["inverseBindMatrices"])
-    ibm_acc = append_accessor(ibm_meta, ibm_raw)
-    out_skins = [{
-        "name": src_skin.get("name", "Armature"),
-        "inverseBindMatrices": ibm_acc,
-        "joints": [old_to_new[j] for j in src_skin["joints"]],
-    }]
+        out_gltf: dict = {
+            "asset": {"version": "2.0", "generator": "rusty-wandering pack_parahuman.py"},
+            "scene": 0,
+            "scenes": [{"name": "Scene", "nodes": new_scene_nodes}],
+            "nodes": new_nodes,
+            "animations": out_animations,
+            "accessors": out_accessors,
+            "bufferViews": out_buffer_views,
+            "buffers": [{"byteLength": len(out_bin)}],
+        }
+        if out_skins:
+            out_gltf["skins"] = out_skins
 
-    hips_name = "mixamorig:Hips"
-    out_animations: list[dict] = []
+        json_bytes = json.dumps(out_gltf, separators=(",", ":")).encode("utf-8")
+        while len(json_bytes) % 4 != 0:
+            json_bytes += b" "
 
-    for clip_id, pack_sub, filename, strip_forward_motion in MIXAMO_CLIPS:
-        assert clip_id == clip_id.lower(), f"Clip ID must be lowercase: {clip_id}"
-        src_path = packs_root / pack_sub / filename
-        g, b = load_glb(src_path)
-        src_names = [n.get("name") for n in g["nodes"]]
+        total_len = 12 + 8 + len(json_bytes) + 8 + len(out_bin)
+        out_glb.parent.mkdir(parents=True, exist_ok=True)
+        with out_glb.open("wb") as f:
+            f.write(struct.pack("<4sII", b"glTF", 2, total_len))
+            f.write(struct.pack("<II", len(json_bytes), 0x4E4F534A))
+            f.write(json_bytes)
+            f.write(struct.pack("<II", len(out_bin), 0x004E4942))
+            f.write(out_bin)
+        print(
+            f"Packed canonical mixamo-22 clip pack ({len(out_animations)} clips, "
+            f"{total_flips_fixed} antipodal flips fixed, {total_len / 1024:.1f} KB) -> {out_glb}"
+        )
 
-        # Detect source armature scale (e.g. 0.01 cm on mixamo-fbx vs 1.0 m on mixamo) to normalize Hips translations to metres.
-        hips_src_idx = next((i for i, nm in enumerate(src_names) if nm == hips_name), None)
-        arm_scale = 1.0
-        if hips_src_idx is not None:
-            for n in g["nodes"]:
-                if hips_src_idx in n.get("children", []):
-                    sc = n.get("scale", [1.0, 1.0, 1.0])
-                    arm_scale = float(sc[0])
-                    break
-
-        anim = g["animations"][0]
-        new_samplers: list[dict] = []
-        new_channels: list[dict] = []
-
-        # Cache converted input time accessors within each clip
-        input_map: dict[int, int] = {}
-
-        for ch in anim["channels"]:
-            src_node_idx = ch["target"].get("node")
-            if src_node_idx is None:
-                continue
-            jname = src_names[src_node_idx]
-            if jname not in dst_name_to_node:
-                continue
-            dst_node_idx = dst_name_to_node[jname]
-            path = ch["target"]["path"]
-            # Skip non-hips translation and scale channels so differing source bone lengths never deform Parahuman limbs.
-            if path == "scale" or (path == "translation" and jname != hips_name):
-                continue
-            samp = anim["samplers"][ch["sampler"]]
-
-            in_idx = samp["input"]
-            if in_idx not in input_map:
-                in_meta, in_raw = accessor_bytes(g, b, in_idx)
-                times = list(struct.unpack(f"<{in_meta['count']}f", in_raw))
-                t0 = times[0] if times else 0.0
-                if t0 != 0.0:
-                    times = [t - t0 for t in times]
-                    in_raw = struct.pack(f"<{len(times)}f", *times)
-                in_meta["min"] = [min(times)]
-                in_meta["max"] = [max(times)]
-                input_map[in_idx] = append_accessor(in_meta, in_raw)
-
-            out_meta, out_raw = accessor_bytes(g, b, samp["output"])
-            if path == "translation" and jname == hips_name:
-                vals = [list(struct.unpack_from("<fff", out_raw, i * 12)) for i in range(out_meta["count"])]
-                if vals:
-                    # Normalize source armature cm/m scale to target metres.
-                    if abs(arm_scale - 1.0) > 1e-4:
-                        for v in vals:
-                            v[0] *= arm_scale
-                            v[1] *= arm_scale
-                            v[2] *= arm_scale
-                    if strip_forward_motion:
-                        # Zero horizontal forward drift (local Y under Z-up Armature wrapper) while preserving
-                        # lateral sway (X) and vertical step bobbing (Z).
-                        base_x = vals[0][0]
-                        for v in vals:
-                            v[0] = v[0] - base_x
-                            v[1] = 0.0
-                    else:
-                        # Center resting horizontal offset on idle clips so residents stay centered on their anchor.
-                        base_x = vals[0][0]
-                        base_y = vals[0][1]
-                        for v in vals:
-                            v[0] = v[0] - base_x
-                            v[1] = v[1] - base_y
-                    out_raw = b"".join(struct.pack("<fff", v[0], v[1], v[2]) for v in vals)
-                    out_meta["min"] = [min(v[k] for v in vals) for k in range(3)]
-                    out_meta["max"] = [max(v[k] for v in vals) for k in range(3)]
-
-            out_acc = append_accessor(out_meta, out_raw)
-            sampler_idx = len(new_samplers)
-            new_samplers.append({
-                "input": input_map[in_idx],
-                "interpolation": samp.get("interpolation", "LINEAR"),
-                "output": out_acc,
-            })
-            new_channels.append({
-                "sampler": sampler_idx,
-                "target": {"node": dst_node_idx, "path": path},
-            })
-
-        out_animations.append({
-            "name": clip_id,
-            "channels": new_channels,
-            "samplers": new_samplers,
-        })
-
-    while len(out_bin) % 4 != 0:
-        out_bin.append(0)
-
-    out_gltf = {
-        "asset": {"version": "2.0", "generator": "rusty-wandering pack_parahuman.py"},
-        "scene": 0,
-        "scenes": [{"name": "Scene", "nodes": new_scene_nodes}],
-        "nodes": new_nodes,
-        "skins": out_skins,
-        "animations": out_animations,
-        "accessors": out_accessors,
-        "bufferViews": out_buffer_views,
-        "buffers": [{"byteLength": len(out_bin)}],
-    }
-
-    json_bytes = json.dumps(out_gltf, separators=(",", ":")).encode("utf-8")
-    while len(json_bytes) % 4 != 0:
-        json_bytes += b" "
-
-    total_len = 12 + 8 + len(json_bytes) + 8 + len(out_bin)
-    out_glb.parent.mkdir(parents=True, exist_ok=True)
-    with out_glb.open("wb") as f:
-        f.write(struct.pack("<4sII", b"glTF", 2, total_len))
-        f.write(struct.pack("<II", len(json_bytes), 0x4E4F534A))
-        f.write(json_bytes)
-        f.write(struct.pack("<II", len(out_bin), 0x004E4942))
-        f.write(out_bin)
-    print(f"Packed Mixamo clip pack ({len(out_animations)} clips: {[a['name'] for a in out_animations]}, {total_len / 1024:.1f} KB) -> {out_glb}")
-
-    # Mandatory Parahuman rig/pivot/scale QA audit gate on the packed output.
+    # Mandatory dual QA audit gates: local audit_clips.py + Studio full-FK audit-glb.
     audit_script = Path(__file__).resolve().with_name("audit_clips.py")
     if audit_script.exists() and bone_map_path.exists():
         subprocess.run(
             [sys.executable, str(audit_script), "--bone-map", str(bone_map_path), str(out_glb)],
+            check=True,
+        )
+    if studio_bin.exists():
+        subprocess.run(
+            [str(studio_bin), "motion", "audit-glb", str(out_glb), "--target-rig", "mixamo-22"],
             check=True,
         )
 
@@ -447,7 +629,7 @@ def main() -> int:
     if not args.clips_only:
         build_base_bundle(args.base_src, args.out_dir / "base")
         export_overlay(args.studio_bin, args.overlay_src, args.out_dir / "overlay")
-    build_clip_pack(args.packs_root, args.out_dir / "townsfolk.clips.glb", args.out_dir / "base" / "bone-map.json")
+    build_clip_pack(args.packs_root, args.studio_bin, args.out_dir / "townsfolk.clips.glb", args.out_dir / "base" / "bone-map.json")
     return 0
 
 
