@@ -178,6 +178,9 @@ internal sealed class TownAnchorSet
         if (string.Equals(postId, "assistant", StringComparison.Ordinal))
             return 1;
 
+        if (string.Equals(postId, "clerk", StringComparison.Ordinal))
+            return 2;
+
         int dash = postId.LastIndexOf('-');
         if (dash >= 0 && int.TryParse(postId[(dash + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int suffix) && suffix >= 0)
             return hasPrimaryKeeperPost ? suffix + 1 : suffix;

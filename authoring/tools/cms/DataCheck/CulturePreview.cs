@@ -87,10 +87,7 @@ internal static class CulturePreview
                     Ground = ground,
                     Walked = meta is not null,
                 };
-                plan = meta?.Cells is not null
-                    ? TownPlanner.FromCells(settlement, townContent, meta.PlanSource, meta.Columns, meta.Rows, meta.Cells, meta.Arrival)
-                        ?? TownPlanner.For(settlement, townContent)
-                    : TownPlanner.For(settlement, townContent);
+                plan = PeoplePreview.ResolvePlan(settlement, townContent, meta);
             }
 
             if (plan is not null && townContent is not null)

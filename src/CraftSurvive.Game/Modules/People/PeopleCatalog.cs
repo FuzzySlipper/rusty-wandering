@@ -54,7 +54,8 @@ internal sealed record PersonRoleSpec(
     IReadOnlyDictionary<Wealth, double> WealthAffinity,
     RoleBodyBias BodyBias,
     string[] WardrobeTags,
-    string[] TraitTags);
+    string[] TraitTags,
+    string[]? LookProfiles = null);
 
 /// <summary>Subtle schedule nudges carried by a cultural shading or tradition modifier.</summary>
 internal sealed record ScheduleNudges(double EveningSocial, double Devotional)
@@ -257,9 +258,9 @@ internal sealed class PeopleCatalog
         string? animationsJson = null)
     {
         PeopleSchedulesConfig schedules = ReadSchedules(schedulesJson);
-        IReadOnlyDictionary<string, PersonRoleSpec> roles = ReadRoles(rolesJson, schedules.Profiles);
-        PeopleSettlementsConfig settlements = ReadSettlements(settlementsJson, roles);
         PeopleLooksConfig looks = ReadLooks(looksJson, archetypes);
+        IReadOnlyDictionary<string, PersonRoleSpec> roles = ReadRoles(rolesJson, schedules.Profiles, looks.Profiles);
+        PeopleSettlementsConfig settlements = ReadSettlements(settlementsJson, roles);
         PeopleCulturesConfig cultures = ReadCultures(culturesJson, looks.Palettes, culture);
         IReadOnlyList<WorldNotableSpec> notables = notablesJson is null
             ? []
@@ -411,7 +412,10 @@ internal sealed class PeopleCatalog
         return new PeopleSchedulesConfig(innCapacity, new ReadOnlyDictionary<string, PeopleScheduleProfile>(profiles));
     }
 
-    private static IReadOnlyDictionary<string, PersonRoleSpec> ReadRoles(string json, IReadOnlyDictionary<string, PeopleScheduleProfile> schedules)
+    private static IReadOnlyDictionary<string, PersonRoleSpec> ReadRoles(
+        string json,
+        IReadOnlyDictionary<string, PeopleScheduleProfile> schedules,
+        IReadOnlyDictionary<string, LookProfileSpec> looks)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
         JsonElement root = RequireObject(doc.RootElement, RolesFile);
@@ -467,6 +471,14 @@ internal sealed class PeopleCatalog
 
             string[] wardrobeTags = ReadStringList(obj, "wardrobeTags", ctx, requiredNonEmpty: false);
             string[] traitTags = ReadStringList(obj, "traitTags", ctx, requiredNonEmpty: true);
+            string[] lookProfiles = obj.TryGetProperty("lookProfiles", out _)
+                ? ReadStringList(obj, "lookProfiles", ctx, requiredNonEmpty: false)
+                : [];
+            foreach (string profileId in lookProfiles)
+            {
+                if (!looks.ContainsKey(profileId))
+                    throw new InvalidDataException($"{ctx}.lookProfiles references unknown look profile '{profileId}' not in {LooksFile}.");
+            }
 
             roles[id] = new PersonRoleSpec(
                 id,
@@ -480,7 +492,8 @@ internal sealed class PeopleCatalog
                 new ReadOnlyDictionary<Wealth, double>(wealthAffinity),
                 bodyBias,
                 wardrobeTags,
-                traitTags);
+                traitTags,
+                lookProfiles);
         }
 
         if (roles.Values.All(role => !role.Placed))

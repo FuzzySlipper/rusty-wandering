@@ -25,7 +25,7 @@ internal readonly record struct PlanCell(string Block, int Turn, bool Flip)
 /// Everything a settlement's plan is laid from (#11452), which <see cref="TownPlanner.For"/> remembers it by: two settlements alike in all
 /// of it lay the same plan.
 /// </summary>
-internal readonly record struct PlanIdentity(string Key, SettlementKind Kind, TownGrid Grid, bool Inland, bool Capital, ulong WheelWater);
+internal readonly record struct PlanIdentity(string Key, SettlementKind Kind, SettlementReason Reason, TownGrid Grid, bool Inland, bool Capital, ulong WheelWater);
 
 /// <summary>
 /// A hand-laid plan (#11403, <c>content/game/towns/plans/</c>): the grid of a named town, Daggerfall's named-city route, read in rows
@@ -106,6 +106,8 @@ internal sealed record TownPlan(string Source, int Columns, int Rows, PlanCell[]
     IReadOnlyDictionary<(int Column, int Row, string Slot), string> Fills)
 {
     internal SettlementKind Kind { get; init; } = SettlementKind.Town;
+
+    internal SettlementReason Reason { get; init; } = SettlementReason.Mouth;
 
     internal bool Inland { get; init; }
 
@@ -229,7 +231,7 @@ internal static class TownPlanner
     /// </summary>
     internal static TownPlan? For(Settlement settlement, TownContent content) =>
         settlement.Kind == SettlementKind.Hold ? null
-        : content.Plans.GetOrAdd(new PlanIdentity(settlement.Key, settlement.Kind, settlement.Ground.Grid, settlement.Ground.Inland, settlement.Capital,
+        : content.Plans.GetOrAdd(new PlanIdentity(settlement.Key, settlement.Kind, settlement.Reason, settlement.Ground.Grid, settlement.Ground.Inland, settlement.Capital,
                 settlement.Ground.WheelWater),
             _ => Lay(settlement, content));
 
@@ -251,6 +253,7 @@ internal static class TownPlanner
         TownPlan shape = new(source, columns, rows, cells, arrival, 0, new Dictionary<(int, int, string), string>())
         {
             Kind = settlement.Kind,
+            Reason = settlement.Reason,
             Inland = settlement.Ground.Inland,
             WheelWater = settlement.Ground.WheelWater,
             Wealth = TownWealth.Of(settlement, identity),
@@ -311,7 +314,7 @@ internal static class TownPlanner
         TownPlan shape = new("rules", grid.Columns, grid.Rows, new PlanCell[grid.Columns * grid.Rows], BlockSide.North, 0,
             new Dictionary<(int, int, string), string>())
         {
-            Kind = settlement.Kind, Inland = settlement.Ground.Inland, WheelWater = settlement.Ground.WheelWater,
+            Kind = settlement.Kind, Reason = settlement.Reason, Inland = settlement.Ground.Inland, WheelWater = settlement.Ground.WheelWater,
             Wealth = TownWealth.Of(settlement, identity), Fortune = TownWealth.FortuneOf(settlement, identity),
         };
         // The capital's plan as laid; a further port (#11452) takes its kind's plan as laid or mirrored, drawn from its key, since the
@@ -342,13 +345,17 @@ internal static class TownPlanner
     }
 
     /// <summary>
-    /// Whether the rules lay a place with a Reckoning House office or quay signal house (#11727): every river town, and
-    /// every village with at least <see cref="VillageSignalHouseFromCells"/> blocks so rural villages show the austere
-    /// Reckoning signifier beside regional-folk village shops.
+    /// Whether the rules lay a place with a Reckoning House office or quay signal house (#11727): every river town, every
+    /// crossroads village (even on a compact 1×1 or 1×2 grid), and every village with at least
+    /// <see cref="VillageSignalHouseFromCells"/> blocks so rural villages show the austere Reckoning signifier beside
+    /// regional-folk village shops.
     /// </summary>
     internal static bool WantsReckoningOffice(TownPlan shape) =>
-        shape.Kind == SettlementKind.Town
-        || (shape.Village && shape.Columns * shape.Rows >= VillageSignalHouseFromCells);
+        WantsReckoningOffice(shape.Kind, shape.Reason, shape.Columns, shape.Rows);
+
+    internal static bool WantsReckoningOffice(SettlementKind kind, SettlementReason reason, int columns, int rows) =>
+        kind == SettlementKind.Town
+        || (kind == SettlementKind.Village && (columns * rows >= VillageSignalHouseFromCells || reason == SettlementReason.Crossroads));
 
     /// <summary>Whether a block keeps a Reckoning House office or quay signal house (#11727).</summary>
     internal static bool ReckoningOffice(TownBlock block) =>
@@ -665,7 +672,7 @@ internal static class TownPlanner
                 .Where(block => quayside ? block.Role == Quay : block.Role != Quay)
                 .Where(block => Fits(block, column, row))
                 .Where(block => Services.All(service => services(service) + block.Buildings.Count(building => building.Service == service) <= 1))
-                .Where(block => offices + (ReckoningOffice(block) ? 1 : 0) <= 1)
+                .Where(block => !ReckoningOffice(block) || (office && offices == 0))
                 .Where(block => block.Role != Market || (wantMarket && markets == 0 && row == shape.ArrivalRow && block.Edges[arrival] == BlockEdge.Street))
                 .Where(block => block.Role != Yard || (wantYard && yards == 0))
                 .Where(block => !Mill(block) || (mill && mills == 0 && WheelFits(shape, content, block, row)))

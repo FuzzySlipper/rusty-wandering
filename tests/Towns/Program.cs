@@ -1658,15 +1658,23 @@ Check.Section("small and medium river towns (2x2, 2x3, 3x2, 3x3) always include 
 Check.Section("Institutional classification, village quay signal house, and river-town forecasting offices (#11727)", () =>
 {
     bool hasVillageSignal = towns.Blocks.TryGetValue("village-signal-house", out TownBlock? villageSignal);
+    bool hasVillageSignalStore = towns.Blocks.TryGetValue("village-signal-store", out TownBlock? villageSignalStore);
+    bool hasVillageSignalInn = towns.Blocks.TryGetValue("village-signal-inn", out TownBlock? villageSignalInn);
     bool hasQuaySignal = towns.Blocks.TryGetValue("quay-signal-house", out TownBlock? quaySignal);
-    Check.That(hasVillageSignal && hasQuaySignal,
-        "village-signal-house and quay-signal-house blocks must be loaded in TownContent");
+    Check.That(hasVillageSignal && hasVillageSignalStore && hasVillageSignalInn && hasQuaySignal,
+        "village-signal-house, village-signal-store, village-signal-inn, and quay-signal-house blocks must be loaded in TownContent");
     Check.Equal(0, villageSignal!.Problems(towns.Kit, [.. towns.Services.Keys], towns.Interiors).Count,
         "village-signal-house must pass TownBlock.Problems cleanly");
+    Check.Equal(0, villageSignalStore!.Problems(towns.Kit, [.. towns.Services.Keys], towns.Interiors).Count,
+        "village-signal-store must pass TownBlock.Problems cleanly");
+    Check.Equal(0, villageSignalInn!.Problems(towns.Kit, [.. towns.Services.Keys], towns.Interiors).Count,
+        "village-signal-inn must pass TownBlock.Problems cleanly");
     Check.Equal(0, quaySignal!.Problems(towns.Kit, [.. towns.Services.Keys], towns.Interiors).Count,
         "quay-signal-house must pass TownBlock.Problems cleanly");
-    Check.That(villageSignal.Suits(SettlementKind.Village) && !villageSignal.Suits(SettlementKind.Town),
-        "village-signal-house suits only Village");
+    Check.That(villageSignal.Suits(SettlementKind.Village) && !villageSignal.Suits(SettlementKind.Town)
+        && villageSignalStore.Suits(SettlementKind.Village) && !villageSignalStore.Suits(SettlementKind.Town)
+        && villageSignalInn.Suits(SettlementKind.Village) && !villageSignalInn.Suits(SettlementKind.Town),
+        "village signal-house blocks suit only Village");
     Check.That(quaySignal.Suits(SettlementKind.Town) && !quaySignal.Suits(SettlementKind.Port) && !quaySignal.Suits(SettlementKind.Village),
         "quay-signal-house suits only Town");
 
@@ -1697,7 +1705,7 @@ Check.Section("Institutional classification, village quay signal house, and rive
         }
     }
 
-    // Every 4-block village (riverside and crossroads) lays a village-signal-house beside village shops.
+    // Every 4-block village (riverside and crossroads) lays a village signal house beside village shops.
     foreach (bool inland in new[] { false, true })
     {
         foreach (string name in new[] { "Hawkridge", "Marsh Gibbon", "Kettlewell", "Brookend" })
@@ -1708,8 +1716,25 @@ Check.Section("Institutional classification, village quay signal house, and rive
             };
             TownPlan plan = TownPlanner.For(settlement, towns)!;
             int offices = plan.All().Count(cell => TownPlanner.ReckoningOffice(towns.Variants[cell.Cell.Variant]));
-            Check.Equal(1, offices, $"2x2 village {name}{(inland ? " (inland)" : "")} lays village-signal-house ({plan.Describe})");
+            Check.Equal(1, offices, $"2x2 village {name}{(inland ? " (inland)" : "")} lays a signal house ({plan.Describe})");
         }
+    }
+
+    // Compact 1x1, 1x2, and 2x1 Crossroads villages (e.g. Belle Rive on seed 19, R11727-1) also get a staffed signal-house slot while retaining their required service.
+    foreach ((int columns, int rows) in new[] { (1, 1), (1, 2), (2, 1) })
+    {
+        Settlement belleRive = new("Belle Rive", SettlementKind.Village, 0, 0, -1, SettlementReason.Crossroads, 1)
+        {
+            Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(columns, rows, 10), Inland = true },
+        };
+        TownPlan plan = TownPlanner.For(belleRive, towns)!;
+        Check.That(plan is not null, $"Crossroads village Belle Rive on {columns}x{rows} must get a plan");
+        int offices = plan!.All().Count(cell => TownPlanner.ReckoningOffice(towns.Variants[cell.Cell.Variant]));
+        int services = plan.All().Sum(cell => towns.Variants[cell.Cell.Variant].Buildings.Count(b => b.Service is "inn" or "provisioner"));
+        Check.Equal(1, offices, $"Crossroads village Belle Rive ({columns}x{rows}) must lay a signal-house office ({plan.Describe})");
+        Check.That(services >= 1, $"Crossroads village Belle Rive ({columns}x{rows}) must retain its required service ({plan.Describe})");
+        Check.Equal(0, TownPlanner.Problems(plan, towns).Count, $"Belle Rive ({columns}x{rows}) passes TownPlanner.Problems");
+        Check.Equal(0, TownPlanner.RoleProblems(plan, towns).Count, $"Belle Rive ({columns}x{rows}) passes TownPlanner.RoleProblems");
     }
 
     // TownPlanner.Problems flags duplicate Reckoning offices.

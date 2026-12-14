@@ -704,11 +704,16 @@ internal static class WorldNotables
         if (tradition is not null)
             foreach (string t in tradition.WardrobeTags) tags.Add(t);
 
+        LookProfileSpec[] genderMatches = [.. looks.Profiles.Values.Where(p => p.Genders.Contains(spec.Gender))];
+        LookProfileSpec[] roleMatches = role.LookProfiles is { Length: > 0 } allowed
+            ? [.. genderMatches.Where(p => allowed.Contains(p.Id, StringComparer.Ordinal))]
+            : [];
+        LookProfileSpec[] pool = roleMatches.Length > 0 ? roleMatches : genderMatches;
+
         LookProfileSpec profile = spec.LookProfile is not null
             && looks.Profiles.TryGetValue(spec.LookProfile, out LookProfileSpec? pinned)
             ? pinned
-            : looks.Profiles.Values
-                .Where(p => p.Genders.Contains(spec.Gender))
+            : pool
                 .OrderByDescending(p => p.MatchTags.Count(t => tags.Contains(t)) + (p.Wealths.Contains(wealth) ? 1 : 0))
                 .ThenBy(p => p.Id, StringComparer.Ordinal)
                 .First();

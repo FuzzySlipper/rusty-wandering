@@ -89,6 +89,11 @@ Check.Section("people catalogs load and cross-validate cleanly against TownCultu
         PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson, looksJson.Replace("#4c6278", "not-a-color"), schedulesJson, culture),
         "looks with invalid hex colour must fail");
 
+    // Reject role referencing an unknown lookProfile in looks.json (#11727 R11727-2).
+    Check.Throws<InvalidDataException>(() =>
+        PeopleCatalog.Read(settlementsJson, rolesJson.Replace("\"townsman-scholar\"", "\"no-such-look-profile\""), culturesJson, looksJson, schedulesJson, culture),
+        "roles referencing unknown lookProfile must fail");
+
     // Reject role referencing an unknown schedule profile in schedules.json.
     Check.Throws<InvalidDataException>(() =>
         PeopleCatalog.Read(settlementsJson, rolesJson.Replace("\"shopkeeper\"", "\"no-such-schedule\""), culturesJson, looksJson, schedulesJson, culture),
@@ -3072,6 +3077,21 @@ Check.Section("Institutional austere culture, resident Reckoners on offices/sign
     Check.That(portReckoners.All(r => traditionsById[r.TraditionId].Austere),
         "Port Lee resident reckoners must belong to an austere Lee-wide tradition");
 
+    // Port Lee's resident Reckoning House clerk must stand at a distinct workplace position from both Gideon (chief) and Miriam (assistant) (R11727-4).
+    TownAnchorSet portAnchors11727 = TownAnchors.Build(portSite, towns, 0);
+    IReadOnlyList<ResolvedNotable> portNotables11727 = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
+    IReadOnlyList<PersonRecord> portVisitors11727 = WorldNotables.VisitorsAt(portSite, portAnchors11727, portNotables11727, TestWorldSeed, day: 1, people, null);
+    PersonRecord gideon11727 = portVisitors11727.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-chief-reckoner"));
+    PersonRecord miriam11727 = portVisitors11727.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-almanac-clerk"));
+    PersonRecord clerk11727 = portReckoners.First(r => r.Work is { Slot: "reckoning-house" });
+    TownAnchor gideonSpot = portAnchors11727.WorkAnchorFor(gideon11727.Work!, gideon11727.Id.Value)!;
+    TownAnchor miriamSpot = portAnchors11727.WorkAnchorFor(miriam11727.Work!, miriam11727.Id.Value)!;
+    TownAnchor clerkSpot = portAnchors11727.WorkAnchorFor(clerk11727.Work!, clerk11727.Id.Value)!;
+    double clerkToChief = double.Hypot(clerkSpot.WorldPos.X - gideonSpot.WorldPos.X, clerkSpot.WorldPos.Z - gideonSpot.WorldPos.Z);
+    double clerkToAssistant = double.Hypot(clerkSpot.WorldPos.X - miriamSpot.WorldPos.X, clerkSpot.WorldPos.Z - miriamSpot.WorldPos.Z);
+    Check.That(clerkToChief >= 0.8 && clerkToAssistant >= 0.8,
+        $"Port Lee resident clerk must have a distinct workplace position from chief ({clerkToChief:0.2} m) and assistant ({clerkToAssistant:0.2} m)");
+
     // 2. River town: quay-signal-house or reckoning-house draws austere tradition and staffs a resident reckoner with a grounded work anchor.
     Settlement riverTown = new("Alderford", SettlementKind.Town, 12_000, 4_000, 2, SettlementReason.Confluence, 1)
     {
@@ -3133,7 +3153,24 @@ Check.Section("Institutional austere culture, resident Reckoners on offices/sign
     Check.That(villageShops > 0 && villageRegionalShops > villageShops / 2,
         $"village shops must remain predominantly regional folkways beside austere signal houses ({villageRegionalShops}/{villageShops} regional)");
 
-    // 4. Working-professional look profiles for female & male Reckoners ("professionals, not professors").
+    // 3b. Compact 1x1 Crossroads village (Belle Rive fixture, R11727-1): retains its service AND staffs an austere signal-house reckoner.
+    Settlement belleRive = new("Belle Rive", SettlementKind.Village, 18_000, -12_000, -1, SettlementReason.Crossroads, 1)
+    {
+        Ground = new TownGround(18_000, -12_000, 1, 0, PadHeight) { Grid = TownGround.Unlevelled(1, 1, PadHeight), Inland = true },
+        Farmed = true,
+    };
+    TownSite belleSite = TownSite.For(belleRive, towns, Flat)!;
+    TownRoster belleRoster = TownPopulation.Resolve(TestWorldSeed, belleSite, towns, "cell:belle-rive", culture, people, ValleyGeography.Dry);
+    TownAnchorSet belleAnchors = TownAnchors.Build(belleSite, towns, 0);
+    HouseholdRecord[] belleOffices = [.. belleRoster.Households.Where(h => h.Home.Slot == "signal-house")];
+    Check.Equal(1, belleOffices.Length, "1x1 Crossroads village Belle Rive must host a signal-house household");
+    Check.That(traditionsById[belleOffices[0].TraditionId].Austere, "Belle Rive signal-house must draw an austere Lee-wide tradition");
+    PersonRecord[] belleReckoners = [.. belleRoster.People.Where(p => p.RoleId == "reckoner")];
+    Check.That(belleReckoners.Length >= 1, "Belle Rive signal-house must staff a live resident reckoner");
+    Check.That(belleReckoners.All(r => r.Work is { Slot: "signal-house", PostId: "reckoner" } && belleAnchors.WorkAnchorFor(r.Work, r.Id.Value) is not null),
+        "Belle Rive signal-house reckoner must resolve a grounded workplace anchor");
+
+    // 4. Working-professional look profiles for procedural & notable Reckoners ("professionals, not professors", R11727-2).
     LookProfileSpec femaleScholar = people.Looks.Profiles["townswoman-scholar"];
     LookProfileSpec maleScholar = people.Looks.Profiles["townsman-scholar"];
     Check.Equal("wy-townswoman", femaleScholar.ArchetypeId, "townswoman-scholar uses practical wy-townswoman rather than aristocratic wy-gentry-woman");
@@ -3144,6 +3181,33 @@ Check.Section("Institutional austere culture, resident Reckoners on offices/sign
     Check.That(people.Looks.Profiles.TryGetValue("townswoman-gentry", out LookProfileSpec? femaleGentry)
         && femaleGentry.ArchetypeId == "wy-gentry-woman",
         "townswoman-gentry preserves wy-gentry-woman for prosperous Rich townswomen");
+
+    // Verify procedural Reckoners across 40 seeds (explicitly including seed 14 Port Lee 1,0/reckoning-house/0, river town quay, and Belle Rive) never draw gentry/parlor looks.
+    string[] allowedReckonerProfiles = ["townsman-scholar", "townswoman-scholar"];
+    string[] forbiddenGentryEnsembles = ["parlor-pelisse", "equestrian-spencer", "carriage-mantle", "gentry-frock-formal", "gentry-parlor-waistcoat", "gentry-greatcoat"];
+    int checkedProceduralReckoners = 0;
+    for (ulong seed = 1; seed <= 40; seed++)
+    {
+        foreach ((TownSite site, string valley, ValleyGeography geo) in new[]
+        {
+            (portSite, "valley:Port Lee", ValleyGeography.Coastal),
+            (riverSite, "reach:alderford", ValleyGeography.River),
+            (belleSite, "cell:belle-rive", ValleyGeography.Dry),
+        })
+        {
+            TownRoster r = TownPopulation.Resolve(seed, site, towns, valley, culture, people, geo);
+            foreach (PersonRecord rec in r.People.Where(p => p.RoleId == "reckoner"))
+            {
+                checkedProceduralReckoners++;
+                Check.That(allowedReckonerProfiles.Contains(rec.Look.ProfileId),
+                    $"seed {seed} {site.Key} reckoner {rec.SlotKey} ({rec.Gender}, {rec.Wealth}) must use professional scholar look, got {rec.Look.ProfileId}");
+                Check.That(rec.Look.EnsembleId is null || !forbiddenGentryEnsembles.Contains(rec.Look.EnsembleId),
+                    $"seed {seed} {site.Key} reckoner {rec.SlotKey} must not draw aristocratic parlor ensemble, got {rec.Look.EnsembleId}");
+            }
+        }
+    }
+
+    Check.That(checkedProceduralReckoners >= 120, $"expected >= 120 procedural reckoners verified across 40 seeds (checked {checkedProceduralReckoners})");
 
     IReadOnlyList<ResolvedNotable> resolvedNotables = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
     ResolvedNotable miriamNotable = resolvedNotables.Single(n => n.Spec.Id == "port-lee-almanac-clerk");

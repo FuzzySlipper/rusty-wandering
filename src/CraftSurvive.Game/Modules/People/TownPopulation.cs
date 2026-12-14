@@ -315,9 +315,13 @@ internal static class TownPopulation
         string[] wardrobeTags,
         PeopleLooksConfig looks)
     {
-        LookProfileSpec[] candidates = [.. looks.Profiles.Values
+        LookProfileSpec[] genderMatches = [.. looks.Profiles.Values
             .Where(profile => profile.Genders.Contains(gender))
             .OrderBy(profile => profile.Id, StringComparer.Ordinal)];
+        LookProfileSpec[] roleMatches = role.LookProfiles is { Length: > 0 } allowed
+            ? [.. genderMatches.Where(profile => allowed.Contains(profile.Id, StringComparer.Ordinal))]
+            : [];
+        LookProfileSpec[] candidates = roleMatches.Length > 0 ? roleMatches : genderMatches;
 
         Dictionary<LookProfileSpec, double> scored = [];
         foreach (LookProfileSpec profile in candidates)

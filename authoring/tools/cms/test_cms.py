@@ -701,6 +701,7 @@ class DataCheckTests(unittest.TestCase):
                     {"key": "town:Port Lee", "name": "Port Lee", "kind": "Port", "reason": "Mouth", "x": 100, "z": 200, "reach": 0, "capital": True, "farmed": False},
                     {"key": "town:Alder Reach", "name": "Alder Reach", "kind": "Town", "reason": "Confluence", "x": -109078, "z": 138606.9, "reach": 0, "capital": False, "farmed": True},
                     {"key": "village:Kettlewell", "name": "Kettlewell", "kind": "Village", "reason": "StreamMeeting", "x": -4000, "z": 3000, "reach": 0, "capital": False, "farmed": True},
+                    {"key": "village:Belle Rive", "name": "Belle Rive", "kind": "Village", "reason": "Crossroads", "x": 4500, "z": -2000, "reach": -1, "capital": False, "farmed": True},
                     {"key": "tradingpost:Cairn Post", "name": "Cairn Post", "kind": "TradingPost", "reason": "PassFoot", "x": 9000, "z": -3000, "reach": -1, "capital": False, "farmed": False},
                 ],
             }))
@@ -710,8 +711,10 @@ class DataCheckTests(unittest.TestCase):
                 "towns": [
                     {"key": "town:Alder Reach", "slug": "alder-reach", "name": "Alder Reach", "kind": "Town", "columns": 3, "rows": 3, "fit": "Level"},
                     {"key": "village:Kettlewell", "slug": "kettlewell", "name": "Kettlewell", "kind": "Village", "columns": 2, "rows": 2, "fit": "Level"},
+                    {"key": "village:Belle Rive", "slug": "belle-rive", "name": "Belle Rive", "kind": "Village", "columns": 1, "rows": 1, "fit": "Level"},
                 ],
             }))
+            # Complete 2x2 village export WITH cells (including a superseded pre-#11727 layout) and 1x1 Crossroads village export WITH cells.
             (towns_dir / "kettlewell.json").write_text(json.dumps({
                 "key": "village:Kettlewell",
                 "slug": "kettlewell",
@@ -725,6 +728,29 @@ class DataCheckTests(unittest.TestCase):
                 "arrival": {"side": "south", "column": 0, "row": 1},
                 "grid": {"columns": 2, "rows": 2, "acrossMin": -32, "fit": "Level"},
                 "plan": {"source": "rules"},
+                "cells": [
+                    {"column": 0, "row": 0, "block": "village-houses", "turn": 0, "flip": False, "level": 8},
+                    {"column": 0, "row": 1, "block": "village-store", "turn": 0, "flip": False, "level": 8},
+                    {"column": 1, "row": 0, "block": "village-yard", "turn": 90, "flip": False, "level": 8},
+                    {"column": 1, "row": 1, "block": "village-inn", "turn": 90, "flip": False, "level": 8},
+                ],
+            }))
+            (towns_dir / "belle-rive.json").write_text(json.dumps({
+                "key": "village:Belle Rive",
+                "slug": "belle-rive",
+                "name": "Belle Rive",
+                "kind": "Village",
+                "inland": True,
+                "x": 4500,
+                "z": -2000,
+                "height": 10,
+                "facing": [1.0, 0.0],
+                "arrival": {"side": "south", "column": 0, "row": 0},
+                "grid": {"columns": 1, "rows": 1, "acrossMin": -16, "fit": "Level"},
+                "plan": {"source": "rules"},
+                "cells": [
+                    {"column": 0, "row": 0, "block": "village-inn", "turn": 0, "flip": False, "level": 10},
+                ],
             }))
             (towns_dir / "alder-reach.json").write_text(json.dumps({
                 "key": "town:Alder Reach",
@@ -752,22 +778,23 @@ class DataCheckTests(unittest.TestCase):
                 ],
             }))
             preview = DataCheck(Library(golden_dir=golden)).people_preview()
-            self.assertEqual(preview["totals"]["settlements"], 4)
+            culture_prev = DataCheck(Library(golden_dir=golden)).culture_preview()
+            self.assertEqual(preview["totals"]["settlements"], 5)
             self.assertGreater(preview["totals"]["people"], 0)
             self.assertGreater(preview["totals"]["households"], 0)
             reckoner_def = next(r for r in preview["roleDefs"] if r["id"] == "reckoner")
             self.assertTrue(reckoner_def["placed"], "reckoner role must be marked placed=true (#11727)")
-            self.assertGreaterEqual(preview["roles"].get("reckoner", 0), 2, "Port Lee and Kettlewell signal house must staff resident reckoners")
-            port = next(s for s in preview["settlements"] if s["key"] == "town:Port Lee")
-            self.assertGreater(port["peopleCount"], 0)
-            self.assertGreaterEqual(port["roles"].get("reckoner", 0), 1)
-            self.assertGreaterEqual(port["traditions"].get("steady-glass", 0), 1, "Port Lee offices must draw austere steady-glass")
-            kettlewell = next(s for s in preview["settlements"] if s["key"] == "village:Kettlewell")
-            self.assertGreaterEqual(kettlewell["roles"].get("reckoner", 0), 1, "2x2 village signal house must staff a resident reckoner")
-            self.assertGreaterEqual(kettlewell["traditions"].get("steady-glass", 0), 1, "2x2 village signal house must draw austere steady-glass")
+            self.assertGreaterEqual(preview["roles"].get("reckoner", 0), 4, "Port Lee, Alder Reach, Kettlewell, and Belle Rive must all staff resident reckoners")
+            for key in ("town:Port Lee", "town:Alder Reach", "village:Kettlewell", "village:Belle Rive"):
+                p_entry = next(s for s in preview["settlements"] if s["key"] == key)
+                c_entry = next(s for s in culture_prev["settlements"] if s["key"] == key)
+                self.assertGreaterEqual(p_entry["roles"].get("reckoner", 0), 1, f"{key} must staff a resident reckoner in people preview")
+                self.assertGreaterEqual(p_entry["traditions"].get("steady-glass", 0), 1, f"{key} must draw austere steady-glass in people preview")
+                self.assertGreaterEqual(c_entry["institutional"], 1, f"{key} must expose an institutional slot in culture preview")
+                self.assertGreaterEqual(c_entry["draws"].get("steady-glass", 0), 1, f"{key} must draw austere steady-glass in culture preview")
             alder = next(s for s in preview["settlements"] if s["key"] == "town:Alder Reach")
             self.assertGreater(alder["peopleCount"], 0)
-            self.assertGreaterEqual(alder["roles"].get("millwright", 0), 1, "exported river town with mill-quay must preserve millwright")
+            self.assertGreaterEqual(alder["roles"].get("millwright", 0), 1, "exported river town with mill-quay must preserve millwright even when replanned for office")
             self.assertGreaterEqual(preview["roles"].get("millwright", 0), 1)
             post = next(s for s in preview["settlements"] if s["key"] == "tradingpost:Cairn Post")
             self.assertGreater(post["peopleCount"], 0)

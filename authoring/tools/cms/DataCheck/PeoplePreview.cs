@@ -63,10 +63,7 @@ internal static class PeoplePreview
                 Walked = meta is not null,
             };
 
-            TownPlan? plan = meta?.Cells is not null
-                ? TownPlanner.FromCells(settlement, townContent, meta.PlanSource, meta.Columns, meta.Rows, meta.Cells, meta.Arrival)
-                    ?? TownPlanner.For(settlement, townContent)
-                : TownPlanner.For(settlement, townContent);
+            TownPlan? plan = ResolvePlan(settlement, townContent, meta);
             if (plan is null)
             {
                 // Hold or settlements without a laid block library yet still appear with zero resolved residents.
@@ -230,6 +227,26 @@ internal static class PeoplePreview
     private static JsonObject OrderedCounts(Dictionary<string, int> map) =>
         new(map.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value)));
+
+    internal static TownPlan? ResolvePlan(Settlement settlement, TownContent townContent, TownExportMeta? meta)
+    {
+        if (meta?.Cells is not null
+            && TownPlanner.FromCells(settlement, townContent, meta.PlanSource, meta.Columns, meta.Rows, meta.Cells, meta.Arrival) is TownPlan exported)
+        {
+            bool wantsOffice = TownPlanner.WantsReckoningOffice(settlement.Kind, settlement.Reason, meta.Columns, meta.Rows);
+            bool hasOffice = exported.All().Any(cell => TownPlanner.ReckoningOffice(townContent.Variants[cell.Cell.Variant]));
+            if (!wantsOffice || hasOffice)
+                return exported;
+
+            bool hadMill = exported.All().Any(cell => TownPlanner.Mill(townContent.Variants[cell.Cell.Variant]));
+            Settlement replanTarget = hadMill
+                ? settlement with { Ground = settlement.Ground with { WheelWater = ulong.MaxValue } }
+                : settlement;
+            return TownPlanner.For(replanTarget, townContent) ?? exported;
+        }
+
+        return TownPlanner.For(settlement, townContent);
+    }
 
     internal static TownGround BuildGround(SettlementKind kind, string key, double x, double z, TownExportMeta? meta)
     {

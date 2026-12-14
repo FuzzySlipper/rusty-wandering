@@ -217,6 +217,7 @@
       "wealthAffinity": { "Modest": 0.6, "Comfortable": 1.2, "Rich": 1.5 },
       "bodyBias": { "height": [-0.02, 0.03], "muscle": [-0.10, 0.0], "fat": [-0.06, 0.08] },
       "wardrobeTags": ["dark-coat", "waistcoat", "satchel", "boots"],
+      "lookProfiles": ["townsman-scholar", "townswoman-scholar"],
       "traitTags": ["methodical", "quiet", "observant"]
     },
     "traveller": {
