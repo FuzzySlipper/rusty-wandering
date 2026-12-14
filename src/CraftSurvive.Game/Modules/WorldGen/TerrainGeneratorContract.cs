@@ -262,9 +262,11 @@ internal readonly record struct TerrainGeneratorContract(ulong Seed, uint Versio
     /// version 109 aligns settlement names with deterministic valley settler shading (english, french, spanish) and restores
     /// Keld-anchored names (Keldmouth, Keld Crossing, Upper Keld, Keld Ford, Keld Bank) in content/game/settlements/names.json (#11726);
     /// version 110 places Keldmouth on Keld-estuary sites beside Port Lee and aligns TownSite architectural palettes with each
-    /// settlement's valley shading (#11726 R11726-1, R11726-2).
+    /// settlement's valley shading (#11726 R11726-1, R11726-2);
+    /// version 111 restricts Keldmouth anchoring strictly to the Keld estuary within 25 km of the Keld mouth shore beside
+    /// Port Lee so inland Keld tributaries cannot claim it, invalidating earlier version-110 saves (#11726 R11726-5, R11726-7).
     /// </summary>
-    internal const uint CurrentVersion = 110;
+    internal const uint CurrentVersion = 111;
 
     private const string GenerationScope = "craftsurvive.terrain";
 
