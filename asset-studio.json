@@ -415,7 +415,7 @@
         "kind": "pack",
         "path": "content/game/music/catalog.json",
         "collectionPath": "buckets",
-        "settingsKeys": ["version", "defaults", "thresholds", "regions"]
+        "settingsKeys": ["version", "defaults", "thresholds", "regions", "tracks", "buckets"]
       },
       "titleField": "label",
       "listColumns": ["group", "fallback"],

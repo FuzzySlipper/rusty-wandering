@@ -62,20 +62,6 @@ const BUCKET_GROUPS: ReadonlyArray<{ id: MusicBucketGroup; label: string }> = [
   { id: 'custom', label: 'Custom Overrides' },
 ];
 
-function diffSet<T>(next: Record<string, T>, prev: Record<string, T>) {
-  const added: string[] = [];
-  const changed: string[] = [];
-  const removed: string[] = [];
-  for (const k of Object.keys(next)) {
-    if (!(k in prev)) added.push(k);
-    else if (JSON.stringify(next[k]) !== JSON.stringify(prev[k])) changed.push(k);
-  }
-  for (const k of Object.keys(prev)) {
-    if (!(k in next)) removed.push(k);
-  }
-  return { added, changed, removed };
-}
-
 function trackMediaUrl(trackId: string, track: MusicTrack | undefined): string {
   if (!track) return '';
   if (track.sourceFile) {
@@ -262,70 +248,23 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
         return;
       }
 
-      const trackDiff = diffSet(catalog.tracks, savedCatalog.tracks);
-      for (const id of trackDiff.added) {
-        await studioRequest('/data/collections/music-tracks/records', {
-          method: 'POST',
-          headers,
-          body: { id, record: catalog.tracks[id] },
-        });
-      }
-      for (const id of trackDiff.changed) {
-        await studioRequest(`/data/collections/music-tracks/records/${encodeURIComponent(id)}`, {
-          method: 'PUT',
-          headers,
-          body: { id, record: catalog.tracks[id] },
-        });
-      }
-
-      const settingsChanged =
-        JSON.stringify(catalog.defaults) !== JSON.stringify(savedCatalog.defaults) ||
-        JSON.stringify(catalog.thresholds) !== JSON.stringify(savedCatalog.thresholds) ||
-        JSON.stringify(catalog.regions) !== JSON.stringify(savedCatalog.regions);
-
-      if (settingsChanged) {
-        await studioRequest('/data/collections/music-buckets/settings', {
-          method: 'PUT',
-          headers,
-          body: {
-            settings: {
-              version: catalog.version,
-              defaults: catalog.defaults,
-              thresholds: catalog.thresholds,
-              regions: catalog.regions,
-            },
+      // Persist the complete validated draft atomically through Asset Studio's collection settings route
+      // so cross-field edits (e.g. clearing a bucket override while tightening global defaults) never hit
+      // intermediate DataCheck rejections or leave partial mutations on disk.
+      await studioRequest('/data/collections/music-buckets/settings', {
+        method: 'PUT',
+        headers,
+        body: {
+          settings: {
+            version: catalog.version,
+            defaults: catalog.defaults,
+            thresholds: catalog.thresholds,
+            regions: catalog.regions,
+            tracks: catalog.tracks,
+            buckets: catalog.buckets,
           },
-        });
-      }
-
-      const bucketDiff = diffSet(catalog.buckets, savedCatalog.buckets);
-      for (const id of bucketDiff.removed) {
-        await studioRequest(`/data/collections/music-buckets/records/${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers,
-        });
-      }
-      for (const id of bucketDiff.added) {
-        await studioRequest('/data/collections/music-buckets/records', {
-          method: 'POST',
-          headers,
-          body: { id, record: catalog.buckets[id] },
-        });
-      }
-      for (const id of bucketDiff.changed) {
-        await studioRequest(`/data/collections/music-buckets/records/${encodeURIComponent(id)}`, {
-          method: 'PUT',
-          headers,
-          body: { id, record: catalog.buckets[id] },
-        });
-      }
-
-      for (const id of trackDiff.removed) {
-        await studioRequest(`/data/collections/music-tracks/records/${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers,
-        });
-      }
+        },
+      });
 
       savedCatalogRef.current = structuredClone(catalog);
       setSavedCatalog(structuredClone(catalog));

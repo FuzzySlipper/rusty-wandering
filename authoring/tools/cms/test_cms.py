@@ -513,13 +513,14 @@ class DataCheckTests(unittest.TestCase):
 
     def test_music_catalog_answers_to_the_product(self):
         path = "content/game/music/catalog.json"
-        catalog = json.loads(self.file(path))
-        self.assertEqual(self.check.validate({"path": path, "content": json.dumps(catalog)})["errors"], [])
+        saved_text = self.file(path)
+        catalog = json.loads(saved_text)
+        self.assertEqual(self.check.validate({"path": path, "content": saved_text})["errors"], [])
         catalog["defaults"]["fadeSeconds"] = -1
         result = self.check.validate({"path": path, "content": json.dumps(catalog)})
         self.assertFalse(result["ok"])
         self.assertIn("fadeSeconds", result["errors"][0]["message"])
-        whole_record_res = self.check.validate({"path": path, "recordId": "", "record": catalog, "content": "{}"})
+        whole_record_res = self.check.validate({"path": path, "recordId": "", "record": catalog, "content": saved_text})
         self.assertFalse(whole_record_res["ok"])
         self.assertIn("fadeSeconds", whole_record_res["errors"][0]["message"])
 

@@ -107,14 +107,14 @@ class DataCheck:
     def candidate(self, relative, content, record_id, record):
         """The whole file to check: `content` when it is the file, else the file as it stands with the record put in."""
         key = COLLECTIONS[relative][0]
+        if record_id in (None, "") and isinstance(record, dict) and key in record:
+            return json.dumps(record, ensure_ascii=False)
         try:
             sent = json.loads(content) if content else None
         except json.JSONDecodeError as error:
             raise BadRequestError(f"The content is not JSON: {error}")
         if isinstance(sent, dict) and key in sent:
             return content
-        if record_id in (None, "") and isinstance(record, dict) and key in record:
-            return json.dumps(record, ensure_ascii=False)
         if record_id in (None, ""):
             raise BadRequestError("Send the whole file, or a record with its id.")
         current = json.loads((self.library.repo / relative).read_text(encoding="utf-8"))
