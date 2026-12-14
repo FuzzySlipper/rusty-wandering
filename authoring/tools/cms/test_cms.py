@@ -506,6 +506,18 @@ class DataCheckTests(unittest.TestCase):
         result = self.check.validate({"path": path, "content": json.dumps(catalog)})
         self.assertIn("No Lee-wide tradition is austere", result["errors"][0]["message"])
 
+    def test_music_catalog_answers_to_the_product(self):
+        path = "content/game/music/catalog.json"
+        catalog = json.loads(self.file(path))
+        self.assertEqual(self.check.validate({"path": path, "content": json.dumps(catalog)})["errors"], [])
+        catalog["defaults"]["fadeSeconds"] = -1
+        result = self.check.validate({"path": path, "content": json.dumps(catalog)})
+        self.assertFalse(result["ok"])
+        self.assertIn("fadeSeconds", result["errors"][0]["message"])
+        whole_record_res = self.check.validate({"path": path, "recordId": "", "record": catalog, "content": "{}"})
+        self.assertFalse(whole_record_res["ok"])
+        self.assertIn("fadeSeconds", whole_record_res["errors"][0]["message"])
+
     def test_a_traditions_linked_art_names_a_catalog_asset_of_its_kind(self):
         path = "content/game/culture/catalog.json"
         catalog = json.loads(self.file(path))
@@ -726,11 +738,15 @@ class DataCheckTests(unittest.TestCase):
 
     def test_every_checked_collection_names_the_check(self):
         manifest = json.loads((StudioManifestTests.ROOT / "asset-studio.json").read_text())
-        checked = {c["source"]["path"]: c for c in manifest["dataCollections"] if c.get("validate")}
-        self.assertEqual(set(checked), set(COLLECTIONS))
-        for path, collection in checked.items():
+        checked_collections = [c for c in manifest["dataCollections"] if c.get("validate")]
+        self.assertEqual({c["source"]["path"] for c in checked_collections}, set(COLLECTIONS))
+        for collection in checked_collections:
+            path = collection["source"]["path"]
             self.assertEqual(collection["validate"], {"service": "wandering-api", "endpoint": "/api/data/validate"})
-            self.assertEqual(collection["source"]["collectionPath"], COLLECTIONS[path][0])
+            allowed_keys = {COLLECTIONS[path][0]}
+            if path == "content/game/music/catalog.json":
+                allowed_keys.add("tracks")
+            self.assertIn(collection["source"]["collectionPath"], allowed_keys)
 
 
 class StudioManifestTests(unittest.TestCase):

@@ -415,7 +415,8 @@
       },
       "titleField": "label",
       "listColumns": ["group", "fallback"],
-      "writable": true
+      "writable": true,
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
     },
     {
       "id": "music-tracks",
@@ -431,7 +432,8 @@
       },
       "titleField": "title",
       "listColumns": ["file", "durationSeconds", "gainDb"],
-      "writable": true
+      "writable": true,
+      "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
     }
   ],
   "plugins": [

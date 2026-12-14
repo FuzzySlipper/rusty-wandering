@@ -105,7 +105,7 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
   const [newBucketId, setNewBucketId] = useState('place:');
   const [newBucketLabel, setNewBucketLabel] = useState('');
   const [newBucketGroup, setNewBucketGroup] = useState<MusicBucketGroup>('place');
-  const [newBucketFallback, setNewBucketFallback] = useState<string>('settlement:default');
+  const [newBucketFallback, setNewBucketFallback] = useState<string>('');
   const [newBucketFallThrough, setNewBucketFallThrough] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [simPlace, setSimPlace] = useState<MusicPlaceInput>({
@@ -231,9 +231,17 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
     });
   };
 
+  const formatErrorMessage = (e: unknown): string => {
+    if (e instanceof ApiError && e.issues.length > 0) {
+      return e.issues.map(i => (i.path ? `${i.path}: ${i.message}` : i.message)).join('; ');
+    }
+    return e instanceof Error ? e.message : String(e);
+  };
+
   const saveCatalog = async () => {
     if (!catalog || !savedCatalog) return;
     if (validationErrors.length > 0) {
+      setError(validationErrors.join('; '));
       onToast(`Cannot save: ${validationErrors[0]}`);
       return;
     }
@@ -241,6 +249,35 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
     setError(null);
     const headers: Record<string, string> = allowMainEdit ? { 'X-Studio-Allow-Main-Edit': 'true' } : {};
     try {
+      // Validate the entire candidate catalog through DataCheck before changing the tracked file.
+      const valRes = await studioRequest<{ ok: boolean; errors?: Array<{ path?: string; message: string }> }>(
+        '/data/collections/music-buckets/validate',
+        { method: 'POST', body: { id: '', record: catalog } },
+      );
+      if (!valRes.ok) {
+        const problems = (valRes.errors ?? []).map(i => (i.path ? `${i.path}: ${i.message}` : i.message));
+        const summary = problems.join('; ') || 'DataCheck rejected the catalog';
+        setError(summary);
+        onToast(`Cannot save: ${problems[0] || summary}`);
+        return;
+      }
+
+      const trackDiff = diffSet(catalog.tracks, savedCatalog.tracks);
+      for (const id of trackDiff.added) {
+        await studioRequest('/data/collections/music-tracks/records', {
+          method: 'POST',
+          headers,
+          body: { id, record: catalog.tracks[id] },
+        });
+      }
+      for (const id of trackDiff.changed) {
+        await studioRequest(`/data/collections/music-tracks/records/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          headers,
+          body: { id, record: catalog.tracks[id] },
+        });
+      }
+
       const settingsChanged =
         JSON.stringify(catalog.defaults) !== JSON.stringify(savedCatalog.defaults) ||
         JSON.stringify(catalog.thresholds) !== JSON.stringify(savedCatalog.thresholds) ||
@@ -258,28 +295,6 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
               regions: catalog.regions,
             },
           },
-        });
-      }
-
-      const trackDiff = diffSet(catalog.tracks, savedCatalog.tracks);
-      for (const id of trackDiff.removed) {
-        await studioRequest(`/data/collections/music-tracks/records/${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers,
-        });
-      }
-      for (const id of trackDiff.added) {
-        await studioRequest('/data/collections/music-tracks/records', {
-          method: 'POST',
-          headers,
-          body: { id, record: catalog.tracks[id] },
-        });
-      }
-      for (const id of trackDiff.changed) {
-        await studioRequest(`/data/collections/music-tracks/records/${encodeURIComponent(id)}`, {
-          method: 'PUT',
-          headers,
-          body: { id, record: catalog.tracks[id] },
         });
       }
 
@@ -305,11 +320,18 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
         });
       }
 
+      for (const id of trackDiff.removed) {
+        await studioRequest(`/data/collections/music-tracks/records/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers,
+        });
+      }
+
       savedCatalogRef.current = structuredClone(catalog);
       setSavedCatalog(structuredClone(catalog));
       onToast('Saved content/game/music/catalog.json');
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = formatErrorMessage(e);
       setError(msg);
       onToast(`Save failed: ${msg}`);
     } finally {

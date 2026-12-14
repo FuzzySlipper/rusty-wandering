@@ -164,11 +164,14 @@ internal sealed class MusicDirector : IDisposable
     private readonly Func<double> nextUnitRandom;
     private readonly Dictionary<string, RetainedClip> retainedClips = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Queue<string>> shuffleBags = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string BucketId, long SiteSeed), Queue<string>> siteBags = [];
+    private readonly Dictionary<(string BucketId, long SiteSeed), int> siteCycles = [];
     private readonly Dictionary<string, string> lastTrackByBucket = new(StringComparer.Ordinal);
 
     private PlayingSlot? active;
     private PlayingSlot? fadingOut;
     private string? currentBucketId;
+    private long currentSiteSeed;
     private string? pendingBucketId;
     private double pendingSeconds;
     private double gapRemaining;
@@ -179,6 +182,7 @@ internal sealed class MusicDirector : IDisposable
 
     private string? cueTrackId;
     private string? interruptedBucketId;
+    private long interruptedSiteSeed;
     private string? forcedBucketId;
     private string? forcedTrackId;
     private MusicResolution lastResolution;
@@ -235,6 +239,7 @@ internal sealed class MusicDirector : IDisposable
 
         if (string.Equals(desiredBucket, currentBucketId, StringComparison.Ordinal))
         {
+            currentSiteSeed = place.SiteSeed;
             pendingBucketId = null;
             pendingSeconds = 0;
             return;
@@ -258,15 +263,18 @@ internal sealed class MusicDirector : IDisposable
         }
     }
 
-    internal bool Skip(long siteSeed = 0)
+    internal bool Skip(long? siteSeed = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (currentBucketId is null || !catalog.Buckets.ContainsKey(currentBucketId))
             return false;
 
+        if (siteSeed.HasValue)
+            currentSiteSeed = siteSeed.Value;
+
         inGap = false;
         gapRemaining = 0;
-        return StartNextTrackInBucket(currentBucketId, siteSeed);
+        return StartNextTrackInBucket(currentBucketId, currentSiteSeed);
     }
 
     internal bool ForceBucket(string bucketId, long siteSeed = 0)
@@ -315,18 +323,20 @@ internal sealed class MusicDirector : IDisposable
             return false;
 
         string? priorBucket = cueTrackId is null ? currentBucketId : interruptedBucketId;
+        long priorSeed = cueTrackId is null ? currentSiteSeed : interruptedSiteSeed;
         bool loopable = catalog.Tracks[trackId].Loopable;
         if (!StartTrack(trackId, loopable))
             return false;
 
         interruptedBucketId = priorBucket;
+        interruptedSiteSeed = priorSeed;
         cueTrackId = trackId;
         inGap = false;
         gapRemaining = 0;
         return true;
     }
 
-    internal void Resume(long siteSeed = 0)
+    internal void Resume(long? siteSeed = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (cueTrackId is null)
@@ -334,8 +344,10 @@ internal sealed class MusicDirector : IDisposable
 
         cueTrackId = null;
         string? restore = interruptedBucketId;
+        long restoreSeed = siteSeed ?? interruptedSiteSeed;
         interruptedBucketId = null;
-        CommitBucket(restore, siteSeed, forceTransition: true);
+        interruptedSiteSeed = 0;
+        CommitBucket(restore, restoreSeed, forceTransition: true);
     }
 
     internal string Readout()
@@ -410,6 +422,7 @@ internal sealed class MusicDirector : IDisposable
             return;
 
         currentBucketId = bucketId;
+        currentSiteSeed = siteSeed;
         inGap = false;
         gapRemaining = 0;
 
@@ -460,34 +473,68 @@ internal sealed class MusicDirector : IDisposable
             return playable[0];
         }
 
+        HashSet<string> playableSet = new(playable, StringComparer.Ordinal);
+        string? avoidFirst = lastTrackByBucket.GetValueOrDefault(bucket.Id);
+
         if (bucket.EffectivePick(catalog.Defaults) == MusicPickStrategy.SiteSeeded)
         {
-            string? previous = lastTrackByBucket.GetValueOrDefault(bucket.Id);
-            int start = SiteIndex(bucket.Id, siteSeed, playable.Count);
-            string candidate = playable[start];
-            if (string.Equals(candidate, previous, StringComparison.Ordinal))
-                candidate = playable[(start + 1) % playable.Count];
-            lastTrackByBucket[bucket.Id] = candidate;
-            return candidate;
+            (string BucketId, long SiteSeed) key = (bucket.Id, siteSeed);
+            if (!siteBags.TryGetValue(key, out Queue<string>? siteBag))
+            {
+                siteBag = new Queue<string>();
+                siteBags[key] = siteBag;
+            }
+
+            string? chosen = DequeueValid(siteBag, playableSet);
+            if (chosen is null)
+            {
+                int cycle = siteCycles.GetValueOrDefault(key);
+                siteCycles[key] = cycle + 1;
+                ulong state = SeedState(bucket.Id, siteSeed, cycle);
+                siteBag = BuildBag(playable, avoidFirst, () => NextSeededUnit(ref state));
+                siteBags[key] = siteBag;
+                chosen = siteBag.Dequeue();
+            }
+
+            lastTrackByBucket[bucket.Id] = chosen;
+            return chosen;
         }
 
-        if (!shuffleBags.TryGetValue(bucket.Id, out Queue<string>? bag) || bag.Count == 0)
+        if (!shuffleBags.TryGetValue(bucket.Id, out Queue<string>? bag))
         {
-            bag = BuildShuffleBag(playable, lastTrackByBucket.GetValueOrDefault(bucket.Id));
+            bag = new Queue<string>();
             shuffleBags[bucket.Id] = bag;
         }
 
-        string next = bag.Dequeue();
+        string? next = DequeueValid(bag, playableSet);
+        if (next is null)
+        {
+            bag = BuildBag(playable, avoidFirst, nextUnitRandom);
+            shuffleBags[bucket.Id] = bag;
+            next = bag.Dequeue();
+        }
+
         lastTrackByBucket[bucket.Id] = next;
         return next;
     }
 
-    private Queue<string> BuildShuffleBag(List<string> playable, string? avoidFirst)
+    private static string? DequeueValid(Queue<string> bag, HashSet<string> valid)
+    {
+        while (bag.Count > 0)
+        {
+            string candidate = bag.Dequeue();
+            if (valid.Contains(candidate))
+                return candidate;
+        }
+        return null;
+    }
+
+    private static Queue<string> BuildBag(List<string> playable, string? avoidFirst, Func<double> nextRandom)
     {
         List<string> items = [.. playable];
         for (int i = items.Count - 1; i > 0; i--)
         {
-            int j = (int)Math.Floor(Math.Clamp(nextUnitRandom(), 0d, 0.999999d) * (i + 1));
+            int j = (int)Math.Floor(Math.Clamp(nextRandom(), 0d, 0.999999d) * (i + 1));
             (items[i], items[j]) = (items[j], items[i]);
         }
 
@@ -596,7 +643,7 @@ internal sealed class MusicDirector : IDisposable
                 inGap = false;
                 gapRemaining = 0;
                 if (currentBucketId is not null)
-                    StartNextTrackInBucket(currentBucketId, siteSeed: 0);
+                    StartNextTrackInBucket(currentBucketId, currentSiteSeed);
             }
         }
     }
@@ -616,7 +663,7 @@ internal sealed class MusicDirector : IDisposable
             if (inGap) return;
         }
 
-        StartNextTrackInBucket(currentBucketId, siteSeed: 0);
+        StartNextTrackInBucket(currentBucketId, currentSiteSeed);
     }
 
     private void MoveActiveToFadeOut()
@@ -682,14 +729,26 @@ internal sealed class MusicDirector : IDisposable
         }
     }
 
-    private static int SiteIndex(string bucketId, long siteSeed, int count)
+    private static ulong SeedState(string bucketId, long siteSeed, int cycle)
     {
-        uint hash = 2166136261u;
+        ulong h = 14695981039346656037UL;
         foreach (char ch in bucketId)
-            hash = unchecked((hash ^ ch) * 16777619u);
-        ulong mixed = (ulong)siteSeed;
-        for (int shift = 0; shift < 64; shift += 8)
-            hash = unchecked((hash ^ (byte)(mixed >> shift)) * 16777619u);
-        return (int)(hash % (uint)count);
+            h = (h ^ ch) * 1099511628211UL;
+        h = (h ^ unchecked((ulong)siteSeed)) * 1099511628211UL;
+        h = (h ^ unchecked((ulong)cycle)) * 1099511628211UL;
+        h += 0x9e3779b97f4a7c15UL;
+        h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9UL;
+        h = (h ^ (h >> 27)) * 0x94d049bb133111ebUL;
+        return h ^ (h >> 31);
+    }
+
+    private static double NextSeededUnit(ref ulong state)
+    {
+        state += 0x9e3779b97f4a7c15UL;
+        ulong z = state;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9UL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebUL;
+        z ^= z >> 31;
+        return (z >> 11) * (1.0 / (1UL << 53));
     }
 }

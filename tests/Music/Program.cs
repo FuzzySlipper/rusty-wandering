@@ -75,8 +75,10 @@ Check.Section("resolver obeys 6-tier priority, canyon family, night over rain, a
         ("t-ruin-canyon", "t-ruin-canyon.ogg", 60, 0f, false),
         ("t-port", "t-port.ogg", 60, 0f, false),
         ("t-port-night", "t-port-night.ogg", 60, 0f, false),
+        ("t-settle", "t-settle.ogg", 60, 0f, false),
         ("t-inn", "t-inn.ogg", 60, 0f, false),
         ("t-sump", "t-sump.ogg", 60, 0f, false),
+        ("t-cave-night", "t-cave-night.ogg", 60, 0f, false),
         ("t-title", "t-title.ogg", 60, 0f, false),
         ("t-glass", "t-glass.ogg", 60, 0f, false));
 
@@ -124,10 +126,42 @@ Check.Section("resolver obeys 6-tier priority, canyon family, night over rain, a
         MusicResolver.Resolve(catalog, new MusicPlace(SettlementKindId: "port", IsNight: true)).EffectiveBucketId,
         "optional /night sibling wins at night");
 
-    // Underground hard boundary: empty cave isolates to silence rather than sunny overworld
+    // Empty Port Lee override falls through to contextual inn and night settlement cues (R11719-6)
+    Check.Equal("building:inn",
+        MusicResolver.Resolve(catalog, new MusicPlace(NamedPlaceId: "port-lee", BuildingService: "inn", SettlementKindId: "port")).EffectiveBucketId,
+        "empty place:port-lee falls through to inn");
+    Check.Equal("settlement:port/night",
+        MusicResolver.Resolve(catalog, new MusicPlace(NamedPlaceId: "port-lee", SettlementKindId: "port", IsNight: true)).EffectiveBucketId,
+        "empty place:port-lee falls through to settlement:port/night outdoors at night");
+    Check.Equal("settlement:port/night",
+        MusicResolver.Resolve(catalog, new MusicPlace(NamedPlaceId: "port-lee", BuildingService: "butcher", SettlementKindId: "port", IsNight: true)).EffectiveBucketId,
+        "empty building:butcher at Port Lee falls through building:default to settlement:port/night");
+    Check.Equal("settlement:port",
+        MusicResolver.Resolve(catalog, new MusicPlace(NamedPlaceId: "port-lee", BuildingService: "butcher", SettlementKindId: "port")).EffectiveBucketId,
+        "empty building:butcher at Port Lee falls through building:default to settlement:port");
+
+    // Empty poi:ruin-canyon at night in canyon falls through to region:default/night (never region:canyon/sunny)
+    Check.Equal("region:default/night",
+        MusicResolver.Resolve(
+            catalog,
+            new MusicPlace(Biome: MapBiome.Desert, InCanyon: true, PoiKindId: "ruin-canyon", IsNight: true),
+            id => id != "poi:ruin-canyon" && catalog.Buckets.TryGetValue(id, out MusicBucket? b) && b.Tracks.Count > 0).EffectiveBucketId,
+        "empty poi:ruin-canyon at night falls through to night overworld");
+
+    // Underground hard boundary: empty cave isolates to silence rather than sunny overworld;
+    // optional underground:<kind>/night sibling selects at night without leaking (R11719-4).
     Check.Equal((string?)null,
         MusicResolver.Resolve(catalog, new MusicPlace(UndergroundKind: "cave", Biome: MapBiome.TemperateForest)).EffectiveBucketId,
         "empty cave isolates to silence");
+    Check.Equal((string?)null,
+        MusicResolver.Resolve(
+            catalog,
+            new MusicPlace(UndergroundKind: "cave", Biome: MapBiome.TemperateForest, IsNight: true),
+            id => id != "underground:cave/night" && catalog.Buckets.TryGetValue(id, out MusicBucket? b) && b.Tracks.Count > 0).EffectiveBucketId,
+        "empty cave at night isolates to silence without leaking");
+    Check.Equal("underground:cave/night",
+        MusicResolver.Resolve(catalog, new MusicPlace(UndergroundKind: "cave", Biome: MapBiome.TemperateForest, IsNight: true)).EffectiveBucketId,
+        "underground:cave/night selects when IsNight=true");
     Check.Equal("underground:foul-sump",
         MusicResolver.Resolve(catalog, new MusicPlace(UndergroundKind: "foul-sump", Biome: MapBiome.TemperateForest)).EffectiveBucketId,
         "foul-sump plays underground track");
@@ -245,6 +279,71 @@ Check.Section("director handles dwell hysteresis, two-voice crossfade, clip/voic
     Check.Equal(0, director.RetainedClipCount, "cue over silence releases clip after fade");
 });
 
+Check.Section("site-seeded playlists preserve siteSeed at rotation and visit all playable tracks (R11719-9)", () =>
+{
+    MusicCatalog catalog = BuildPopulatedCatalog(
+        ("t-cave-1", "t-cave-1.ogg", 5, 0f, false),
+        ("t-cave-2", "t-cave-2.ogg", 5, 0f, false),
+        ("t-cave-3", "t-cave-3.ogg", 5, 0f, false));
+    FakeTrackSource source = new(["t-cave-1.ogg", "t-cave-2.ogg", "t-cave-3.ogg"]);
+    FakeVoiceSink sink = new();
+    using MusicDirector director = new(catalog, source, sink, () => 0.0);
+
+    MusicPlace caveA = new(UndergroundKind: "cave", SiteSeed: 987654321L);
+    director.Update(0.1, caveA, ducked: false);
+    Check.Equal("underground:cave", director.CurrentBucketId, "site-seeded cave starts");
+    List<string> firstCycleA = [director.CurrentTrackId!];
+
+    for (int cycle = 0; cycle < 2; cycle++)
+    {
+        for (int i = 0; i < 60; i++) director.Update(0.1, caveA, ducked: false); // finish 5s track -> enters gap
+        for (int i = 0; i < 130; i++) director.Update(0.1, caveA, ducked: false); // finish 12s gap -> starts next track
+        firstCycleA.Add(director.CurrentTrackId!);
+    }
+
+    Check.Equal(3, firstCycleA.Distinct(StringComparer.Ordinal).Count(),
+        $"all 3 tracks visited in site-seeded cave playlist (played: {string.Join(",", firstCycleA)})");
+
+    // Replaying with the exact same site seed reproduces the exact same deterministic order;
+    // changing siteSeed yields its own deterministic order without losing seed across rotations.
+    List<string> repeatA = [];
+    {
+        using MusicDirector mirror = new(catalog, source, new FakeVoiceSink(), () => 0.0);
+        mirror.Update(0.1, caveA, ducked: false);
+        repeatA.Add(mirror.CurrentTrackId!);
+        for (int cycle = 0; cycle < 2; cycle++)
+        {
+            for (int i = 0; i < 60; i++) mirror.Update(0.1, caveA, ducked: false);
+            for (int i = 0; i < 130; i++) mirror.Update(0.1, caveA, ducked: false);
+            repeatA.Add(mirror.CurrentTrackId!);
+        }
+    }
+    Check.Equal(string.Join(",", firstCycleA), string.Join(",", repeatA), "site-seeded playlist sequence is deterministic for same seed");
+
+    // Verify finding a seed whose sequence differs from firstCycleA
+    bool foundDistinctOrder = false;
+    for (long altSeed = 1; altSeed <= 20; altSeed++)
+    {
+        using MusicDirector alt = new(catalog, source, new FakeVoiceSink(), () => 0.0);
+        MusicPlace placeAlt = new(UndergroundKind: "cave", SiteSeed: altSeed);
+        alt.Update(0.1, placeAlt, ducked: false);
+        List<string> seqAlt = [alt.CurrentTrackId!];
+        for (int cycle = 0; cycle < 2; cycle++)
+        {
+            for (int i = 0; i < 60; i++) alt.Update(0.1, placeAlt, ducked: false);
+            for (int i = 0; i < 130; i++) alt.Update(0.1, placeAlt, ducked: false);
+            seqAlt.Add(alt.CurrentTrackId!);
+        }
+        Check.Equal(3, seqAlt.Distinct(StringComparer.Ordinal).Count(), $"alt seed {altSeed} visits all 3 tracks");
+        if (!seqAlt.SequenceEqual(firstCycleA))
+        {
+            foundDistinctOrder = true;
+            break;
+        }
+    }
+    Check.That(foundDistinctOrder, "different site seeds produce distinct deterministic rotations");
+});
+
 Check.Section("missing music.rpak stays silent without throwing", () =>
 {
     MusicCatalog catalog = BuildPopulatedCatalog(("t-sunny", "t-sunny.ogg", 60, 0f, false));
@@ -270,6 +369,15 @@ static MusicCatalog BuildPopulatedCatalog(params (string Id, string File, double
         ["group"] = "settlement",
         ["fallback"] = "settlement:port",
         ["fallThrough"] = true,
+        ["tracks"] = new JsonArray(),
+    };
+
+    buckets["underground:cave/night"] = new JsonObject
+    {
+        ["label"] = "Cave · Night",
+        ["group"] = "underground",
+        ["fallback"] = "underground:default",
+        ["fallThrough"] = false,
         ["tracks"] = new JsonArray(),
     };
 
@@ -300,7 +408,12 @@ static MusicCatalog BuildPopulatedCatalog(params (string Id, string File, double
     Assign("poi:ruin-canyon", "t-ruin-canyon");
     Assign("settlement:port", "t-port");
     Assign("settlement:port/night", "t-port-night");
+    Assign("settlement:default", "t-settle");
     Assign("building:inn", "t-inn");
+    Assign("underground:cave", "t-cave-1");
+    Assign("underground:cave", "t-cave-2");
+    Assign("underground:cave", "t-cave-3");
+    Assign("underground:cave/night", "t-cave-night");
     Assign("underground:foul-sump", "t-sump");
     Assign("event:title", "t-title");
     Assign("weather:glass", "t-glass");

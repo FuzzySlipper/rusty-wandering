@@ -56,8 +56,9 @@ internal static class MusicResolver
                 continue;
 
             bool blocked = false;
+            HashSet<string> chainVisited = new(StringComparer.Ordinal);
             MusicBucket? cursor = start;
-            while (cursor is not null)
+            while (cursor is not null && chainVisited.Add(cursor.Id))
             {
                 if (seen.Add(cursor.Id))
                     tried.Add(cursor.Id);

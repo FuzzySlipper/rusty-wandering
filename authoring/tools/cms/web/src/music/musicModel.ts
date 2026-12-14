@@ -203,7 +203,10 @@ export function resolveMusicPlace(
   for (const candidate of candidates) {
     let cursor: string | null = candidate;
     let blocked = false;
+    const chainVisited = new Set<string>();
     while (cursor) {
+      if (chainVisited.has(cursor)) break;
+      chainVisited.add(cursor);
       const bucket: MusicBucket | undefined = catalog.buckets[cursor];
       if (!bucket) break;
       if (!seen.has(cursor)) {
@@ -243,20 +246,85 @@ export function resolveFallbackPreview(catalog: MusicCatalog, bucketId: string):
   return { via: null, count: 0 };
 }
 
+function checkNonNegativeFinite(value: unknown, label: string, errors: string[]): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    errors.push(`${label} must be a non-negative finite number`);
+    return null;
+  }
+  return value;
+}
+
+function checkRangeFinite(value: unknown, min: number, max: number, label: string, errors: string[]): void {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    errors.push(`${label} must be between ${min} and ${max}`);
+  }
+}
+
 export function validateMusicCatalog(catalog: MusicCatalog): string[] {
   const errors: string[] = [];
   if (catalog.version !== 1) errors.push(`Unsupported version ${catalog.version}`);
   if (!catalog.buckets['region:default/sunny']) errors.push('Missing required bucket region:default/sunny');
-  if (catalog.defaults.gapSecondsMin > catalog.defaults.gapSecondsMax) {
+
+  const d = catalog.defaults;
+  if (d.mode !== 'playlist' && d.mode !== 'loop') errors.push(`defaults.mode '${d.mode}' is invalid`);
+  if (d.pick !== 'shuffle' && d.pick !== 'site-seeded') errors.push(`defaults.pick '${d.pick}' is invalid`);
+  const dGapMin = checkNonNegativeFinite(d.gapSecondsMin, 'defaults.gapSecondsMin', errors);
+  const dGapMax = checkNonNegativeFinite(d.gapSecondsMax, 'defaults.gapSecondsMax', errors);
+  if (dGapMin !== null && dGapMax !== null && dGapMin > dGapMax) {
     errors.push('defaults.gapSecondsMin must not exceed defaults.gapSecondsMax');
   }
+  checkNonNegativeFinite(d.fadeSeconds, 'defaults.fadeSeconds', errors);
+  checkNonNegativeFinite(d.environmentalDwellSeconds, 'defaults.environmentalDwellSeconds', errors);
+  checkNonNegativeFinite(d.discreteDwellSeconds, 'defaults.discreteDwellSeconds', errors);
+  checkRangeFinite(d.duckGain, 0, 1, 'defaults.duckGain', errors);
+  checkRangeFinite(d.musicVolume, 0.001, 1, 'defaults.musicVolume', errors);
+
+  const th = catalog.thresholds;
+  checkRangeFinite(th.rainPrecipitation, 0, 1, 'thresholds.rainPrecipitation', errors);
+  checkRangeFinite(th.snowPrecipitation, 0, 1, 'thresholds.snowPrecipitation', errors);
+  checkRangeFinite(th.specialWeatherStrength, 0, 1, 'thresholds.specialWeatherStrength', errors);
+  checkRangeFinite(th.poiRadiusMetres, 1, 2000, 'thresholds.poiRadiusMetres', errors);
+
+  for (const [biome, family] of Object.entries(catalog.regions)) {
+    if (!family || !family.trim()) errors.push(`regions.${biome} must not be empty`);
+  }
+
+  for (const [id, track] of Object.entries(catalog.tracks)) {
+    if (!id.trim()) errors.push('Track ID must not be empty');
+    if (!track.title || !track.title.trim()) errors.push(`tracks.${id}.title must not be empty`);
+    if (!track.file || !track.file.trim() || track.file.includes('/') || track.file.includes('\\') || track.file.includes('..')) {
+      errors.push(`tracks.${id}.file '${track.file}' must be a container filename without paths`);
+    }
+    if (typeof track.durationSeconds !== 'number' || !Number.isFinite(track.durationSeconds) || track.durationSeconds <= 0) {
+      errors.push(`tracks.${id}.durationSeconds must be positive`);
+    }
+    if (track.gainDb !== undefined) {
+      checkRangeFinite(track.gainDb, -60, 24, `tracks.${id}.gainDb`, errors);
+    }
+  }
+
   for (const [id, bucket] of Object.entries(catalog.buckets)) {
+    if (!bucket.label || !bucket.label.trim()) errors.push(`buckets.${id}.label must not be empty`);
+    if (bucket.mode !== undefined && bucket.mode !== null && bucket.mode !== 'playlist' && bucket.mode !== 'loop') {
+      errors.push(`buckets.${id}.mode '${bucket.mode}' is invalid`);
+    }
+    if (bucket.pick !== undefined && bucket.pick !== null && bucket.pick !== 'shuffle' && bucket.pick !== 'site-seeded') {
+      errors.push(`buckets.${id}.pick '${bucket.pick}' is invalid`);
+    }
     for (const trackId of bucket.tracks) {
       if (!catalog.tracks[trackId]) errors.push(`Bucket '${id}' references missing track '${trackId}'`);
     }
-    const gMin = bucket.gapSecondsMin ?? catalog.defaults.gapSecondsMin;
-    const gMax = bucket.gapSecondsMax ?? catalog.defaults.gapSecondsMax;
-    if (gMin > gMax) errors.push(`Bucket '${id}' has gapSecondsMin > gapSecondsMax`);
+    if (bucket.gapSecondsMin !== undefined && bucket.gapSecondsMin !== null) {
+      checkNonNegativeFinite(bucket.gapSecondsMin, `buckets.${id}.gapSecondsMin`, errors);
+    }
+    if (bucket.gapSecondsMax !== undefined && bucket.gapSecondsMax !== null) {
+      checkNonNegativeFinite(bucket.gapSecondsMax, `buckets.${id}.gapSecondsMax`, errors);
+    }
+    const gMin = bucket.gapSecondsMin ?? d.gapSecondsMin;
+    const gMax = bucket.gapSecondsMax ?? d.gapSecondsMax;
+    if (Number.isFinite(gMin) && Number.isFinite(gMax) && gMin > gMax) {
+      errors.push(`Bucket '${id}' has gapSecondsMin > gapSecondsMax`);
+    }
 
     const visited = new Set<string>([id]);
     let cursor = bucket.fallback;

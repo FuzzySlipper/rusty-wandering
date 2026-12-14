@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -191,4 +193,102 @@ test('upload path builders and assignUploadedMastersToBucket map dropped files t
   );
   assert.deepEqual(res.assignedTrackIds, ['shrine-bell']);
   assert.deepEqual(res.catalog.buckets['place:custom-shrine'].tracks, ['shrine-bell']);
+});
+
+test('fallback cycles terminate immediately in resolveMusicPlace while validateMusicCatalog catches them (R11719-5)', () => {
+  const cyclic = structuredClone(shippedCatalog);
+  cyclic.buckets['region:default/sunny'].fallback = 'region:temperate/sunny';
+  const errors = validateMusicCatalog(cyclic);
+  assert.ok(errors.some(e => e.includes('Fallback cycle detected')));
+
+  const resolved = resolveMusicPlace(cyclic, { biome: 'TemperateForest' });
+  assert.equal(resolved.desiredBucketId, 'region:temperate/sunny');
+  assert.equal(resolved.effectiveBucketId, null);
+  assert.ok(resolved.candidatesTried.includes('region:temperate/sunny'));
+});
+
+test('empty Port Lee override falls through cleanly to inn and night settlement cues (R11719-6)', () => {
+  const cat = structuredClone(shippedCatalog);
+  cat.tracks['t-inn'] = { title: 'Inn', file: 't-inn.ogg', durationSeconds: 60, gainDb: 0, loopable: true };
+  cat.tracks['t-port'] = { title: 'Port', file: 't-port.ogg', durationSeconds: 60, gainDb: 0, loopable: false };
+  cat.tracks['t-port-night'] = { title: 'Port Night', file: 't-port-night.ogg', durationSeconds: 60, gainDb: 0, loopable: false };
+  cat.buckets['settlement:port/night'] = {
+    label: 'Port · Night',
+    group: 'settlement',
+    fallback: 'settlement:port',
+    fallThrough: true,
+    tracks: ['t-port-night'],
+  };
+  let populated = assignTrackToBucket(cat, 't-inn', 'building:inn');
+  populated = assignTrackToBucket(populated, 't-port', 'settlement:port');
+
+  assert.equal(
+    resolveMusicPlace(populated, { namedPlaceId: 'port-lee', buildingService: 'inn', settlementKindId: 'port' }).effectiveBucketId,
+    'building:inn',
+  );
+  assert.equal(
+    resolveMusicPlace(populated, { namedPlaceId: 'port-lee', settlementKindId: 'port', isNight: true }).effectiveBucketId,
+    'settlement:port/night',
+  );
+  assert.equal(
+    resolveMusicPlace(populated, { namedPlaceId: 'port-lee', settlementKindId: 'port' }).effectiveBucketId,
+    'settlement:port',
+  );
+});
+
+test('validateMusicCatalog rejects negative/out-of-range pacing and track values matching MusicCatalog.Parse (R11719-7)', () => {
+  const badFade = structuredClone(shippedCatalog);
+  badFade.defaults.fadeSeconds = -1;
+  assert.ok(validateMusicCatalog(badFade).some(e => e.includes('defaults.fadeSeconds')));
+
+  const badGap = structuredClone(shippedCatalog);
+  badGap.defaults.gapSecondsMin = -5;
+  assert.ok(validateMusicCatalog(badGap).some(e => e.includes('defaults.gapSecondsMin')));
+
+  const badVol = structuredClone(shippedCatalog);
+  badVol.defaults.musicVolume = 0;
+  assert.ok(validateMusicCatalog(badVol).some(e => e.includes('defaults.musicVolume')));
+
+  const badDuck = structuredClone(shippedCatalog);
+  badDuck.defaults.duckGain = 1.5;
+  assert.ok(validateMusicCatalog(badDuck).some(e => e.includes('defaults.duckGain')));
+
+  const badTrack = structuredClone(shippedCatalog);
+  badTrack.tracks['t-bad'] = { title: 'Bad', file: '../bad.ogg', durationSeconds: 0, gainDb: -90, loopable: false };
+  const trackErrors = validateMusicCatalog(badTrack);
+  assert.ok(trackErrors.some(e => e.includes('file')));
+  assert.ok(trackErrors.some(e => e.includes('durationSeconds')));
+  assert.ok(trackErrors.some(e => e.includes('gainDb')));
+});
+
+test('Scan Masters only infers bucket membership for newly discovered tracks (R11719-8)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'music-scan-test-'));
+  try {
+    const mastersDir = path.join(tmp, 'authoring/assets/music/masters/region/canyon/sunny');
+    const catalogPath = path.join(tmp, 'content/game/music/catalog.json');
+    fs.mkdirSync(mastersDir, { recursive: true });
+    fs.mkdirSync(path.dirname(catalogPath), { recursive: true });
+    fs.writeFileSync(catalogPath, JSON.stringify(shippedCatalog, null, 2));
+
+    const wavPath = path.join(mastersDir, 'move-me.wav');
+    execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=0.5', '-ar', '44100', '-ac', '1', wavPath], { stdio: 'ignore' });
+
+    const tool = path.join(repoRoot, 'authoring/tools/music/music-tool.mjs');
+    execFileSync(process.execPath, [tool, 'scan', '--root', tmp, '--no-validate'], { stdio: 'pipe' });
+
+    const afterFirstScan = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+    assert.deepEqual(afterFirstScan.buckets['region:canyon/sunny'].tracks, ['move-me']);
+
+    // Move track from region:canyon/sunny -> building:inn and save
+    const moved = moveTrackBetweenBuckets(afterFirstScan, 'move-me', 'region:canyon/sunny', 'building:inn');
+    fs.writeFileSync(catalogPath, JSON.stringify(moved, null, 2));
+
+    // Re-running Scan Masters must NOT re-add 'move-me' back into region:canyon/sunny
+    execFileSync(process.execPath, [tool, 'scan', '--root', tmp, '--no-validate'], { stdio: 'pipe' });
+    const afterSecondScan = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+    assert.deepEqual(afterSecondScan.buckets['region:canyon/sunny'].tracks, []);
+    assert.deepEqual(afterSecondScan.buckets['building:inn'].tracks, ['move-me']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

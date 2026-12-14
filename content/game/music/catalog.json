@@ -275,14 +275,14 @@
     "place:port-lee": {
       "label": "Port Lee (Capital)",
       "group": "place",
-      "fallback": "settlement:port",
+      "fallback": null,
       "fallThrough": true,
       "tracks": []
     },
     "building:default": {
       "label": "Building \u00b7 Default",
       "group": "building",
-      "fallback": "settlement:default",
+      "fallback": null,
       "fallThrough": true,
       "mode": "loop",
       "tracks": []
@@ -426,7 +426,7 @@
     "poi:ruin-canyon": {
       "label": "POI \u00b7 Ruin Canyon",
       "group": "poi",
-      "fallback": "region:canyon/sunny",
+      "fallback": null,
       "fallThrough": true,
       "tracks": []
     },

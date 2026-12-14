@@ -215,6 +215,13 @@ function runScan(root, validate) {
       bySourceFile.set(rel, trackId);
       added++;
       console.log(`added track '${trackId}' (${durationSeconds.toFixed(2)}s) from ${rel}`);
+
+      const inferredBucket = inferBucketFromRelativeMaster(rel, catalog.buckets);
+      if (inferredBucket && !catalog.buckets[inferredBucket].tracks.includes(trackId)) {
+        catalog.buckets[inferredBucket].tracks.push(trackId);
+        assigned++;
+        console.log(`assigned '${trackId}' -> ${inferredBucket}`);
+      }
     } else {
       let changed = false;
       if (existing.durationSeconds !== durationSeconds) {
@@ -230,13 +237,6 @@ function runScan(root, validate) {
         changed = true;
       }
       if (changed) updated++;
-    }
-
-    const inferredBucket = inferBucketFromRelativeMaster(rel, catalog.buckets);
-    if (inferredBucket && !catalog.buckets[inferredBucket].tracks.includes(trackId)) {
-      catalog.buckets[inferredBucket].tracks.push(trackId);
-      assigned++;
-      console.log(`assigned '${trackId}' -> ${inferredBucket}`);
     }
   }
 

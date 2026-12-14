@@ -1,4 +1,4 @@
-/* @asset-studio 174a01e52216 */
+/* @asset-studio 81da1b549d28 */
 var Ut=`/* Scoped under the plugins' root (host/mount.ts), so nothing here reaches Studio's own page. */
 .wandering-cms {
 & {

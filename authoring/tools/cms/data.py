@@ -61,7 +61,7 @@ class Checker:
 PRODUCT = Checker("The data check", "authoring/tools/cms/DataCheck", "authoring/tools/cms/DataCheck/bin/Release/net10.0/DataCheck.dll",
                   ("authoring/tools/cms/DataCheck", "src/CraftSurvive.Game/Modules/Towns", "src/CraftSurvive.Game/Modules/People",
                    "src/CraftSurvive.Game/Modules/WorldGen", "src/CraftSurvive.Game/Modules/Wildlife",
-                   "src/CraftSurvive.Game/Modules/Birds", "Directory.Build.props"),
+                   "src/CraftSurvive.Game/Modules/Birds", "src/CraftSurvive.Game/Modules/Audio", "Directory.Build.props"),
                   lambda repo, path, candidate: [str(repo / CONTENT), path.removeprefix(CONTENT), str(candidate)])
 GLOBE = Checker("The globe names check", "authoring/tools/WorldSketch", "authoring/tools/WorldSketch/bin/Release/net10.0/WorldSketch.dll",
                 ("authoring/tools/WorldSketch",),
@@ -80,6 +80,7 @@ COLLECTIONS = {
     "content/game/people/notables.json": ("notables", PRODUCT),
     "content/game/wildlife/kinds.json": ("kinds", PRODUCT),
     "content/game/birds/birds.json": ("kinds", PRODUCT),
+    "content/game/music/catalog.json": ("buckets", PRODUCT),
     "authoring/tools/WorldSketch/designs/wandering-globe.names.json": ("labels", GLOBE),
 }
 
@@ -112,6 +113,8 @@ class DataCheck:
             raise BadRequestError(f"The content is not JSON: {error}")
         if isinstance(sent, dict) and key in sent:
             return content
+        if record_id in (None, "") and isinstance(record, dict) and key in record:
+            return json.dumps(record, ensure_ascii=False)
         if record_id in (None, ""):
             raise BadRequestError("Send the whole file, or a record with its id.")
         current = json.loads((self.library.repo / relative).read_text(encoding="utf-8"))

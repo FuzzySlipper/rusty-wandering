@@ -1035,6 +1035,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             return new MusicPlace(OnTitle: true);
 
         System.Numerics.Vector3 feet = player.WorldFeetPosition;
+        bool isNight = WorldClock.IsNight(conditions.Time.DayFraction);
         string? buildingService = town.Open ? town.Selected?.Service : null;
         string? undergroundKind = dungeons.ActiveUndergroundMusicKind(feet);
         if (undergroundKind is not null)
@@ -1042,6 +1043,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             return new MusicPlace(
                 BuildingService: buildingService,
                 UndergroundKind: undergroundKind,
+                IsNight: isNight,
                 SiteSeed: dungeons.ActiveUndergroundSeed);
         }
 
@@ -1093,7 +1095,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         EnvironmentSample sample = weather.Here;
         WeatherLook look = sky.Look;
-        bool isNight = WorldClock.IsNight(conditions.Time.DayFraction);
         string? specialWeather = null;
         if (look.Fall == WeatherFall.Glitter || sample.Channels.Arcane >= music.Thresholds.SpecialWeatherStrength)
             specialWeather = "glass";
