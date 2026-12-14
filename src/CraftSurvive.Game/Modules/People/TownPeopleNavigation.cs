@@ -63,6 +63,7 @@ internal sealed class TownPeopleNavigation
     private const double AnchorLevelSlackMetres = 1.8;
     private const double WaterCloseDepthMetres = 0.5;
     private const double WaterUnderBedMetres = 1.0;
+    private const double ResidencyRepublishDebounceSeconds = 1.5;
 
     private readonly IEngineContext engine;
     private readonly Func<SpatialSession> getSession;
@@ -76,6 +77,13 @@ internal sealed class TownPeopleNavigation
 
     private string? publishedTownKey;
     private object? publishedCollisionRevision;
+    private long publishedResidencyRevision;
+    private long latestResidencyRevision;
+    private int latestPendingResidencyAdmissions;
+    private long lastPublishTimestamp;
+    private TownAnchorSet? lastAnchors;
+    private Vector3 lastFocusWorld;
+    private object? lastCollisionRevision;
     private Vector3 publishedMinimumLocal;
     private Vector3 publishedMaximumLocal;
     private Vector3 publishedCenterWorld;
@@ -127,25 +135,45 @@ internal sealed class TownPeopleNavigation
     internal int ClosedWaterCells { get; private set; }
 
     /// <summary>
-    /// Ensures Engine collision navigation is published for the active town when the town, collision revision, or focus shifts.
+    /// Ensures Engine collision navigation is published for the active town when the town, collision revision, focus,
+    /// or streamed terrain chunk residency shifts (#11707). Residency-only changes are debounced while chunks are still
+    /// streaming (<paramref name="pendingResidencyAdmissions"/> &gt; 0) and republished immediately once streaming settles.
     /// Returns true if a new publication ran.
     /// </summary>
     internal bool EnsurePublished(
         TownAnchorSet anchors,
         Vector3 focusWorld,
         object collisionRevision,
-        bool force = false)
+        bool force = false,
+        long residencyRevision = 0,
+        int pendingResidencyAdmissions = 0)
     {
         ArgumentNullException.ThrowIfNull(anchors);
 
-        if (!force
-            && published
-            && string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal)
-            && Equals(publishedCollisionRevision, collisionRevision)
-            && Vector2.Distance(new(publishedCenterWorld.X, publishedCenterWorld.Z), new(focusWorld.X, focusWorld.Z)) <= RepublishMoveMetres
-            && CoversWorld(focusWorld))
+        lastAnchors = anchors;
+        lastFocusWorld = focusWorld;
+        lastCollisionRevision = collisionRevision;
+        latestResidencyRevision = residencyRevision;
+        latestPendingResidencyAdmissions = Math.Max(0, pendingResidencyAdmissions);
+
+        bool hardChange = force
+            || !published
+            || !string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal)
+            || !Equals(publishedCollisionRevision, collisionRevision)
+            || Vector2.Distance(new(publishedCenterWorld.X, publishedCenterWorld.Z), new(focusWorld.X, focusWorld.Z)) > RepublishMoveMetres
+            || !CoversWorld(focusWorld);
+
+        if (!hardChange)
         {
-            return false;
+            if (residencyRevision == publishedResidencyRevision)
+                return false;
+
+            if (pendingResidencyAdmissions > 0
+                && lastPublishTimestamp != 0
+                && Stopwatch.GetElapsedTime(lastPublishTimestamp).TotalSeconds < ResidencyRepublishDebounceSeconds)
+            {
+                return false;
+            }
         }
 
         // Compute world AABB across all town anchors (and fallback arrival), clamped around focusWorld to stay within Engine cell budgets.
@@ -222,6 +250,8 @@ internal sealed class TownPeopleNavigation
         publishedCenterWorld = focusWorld;
         publishedTownKey = anchors.SettlementKey;
         publishedCollisionRevision = collisionRevision;
+        publishedResidencyRevision = residencyRevision;
+        lastPublishTimestamp = Stopwatch.GetTimestamp();
         published = true;
         PublishRevision++;
         anchorCache.Clear();
@@ -240,6 +270,12 @@ internal sealed class TownPeopleNavigation
         published = false;
         publishedTownKey = null;
         publishedCollisionRevision = null;
+        publishedResidencyRevision = 0;
+        latestResidencyRevision = 0;
+        latestPendingResidencyAdmissions = 0;
+        lastPublishTimestamp = 0;
+        lastAnchors = null;
+        lastCollisionRevision = null;
         streetHubWorld = null;
         anchorCache.Clear();
         ClosedWaterCells = 0;
@@ -297,24 +333,67 @@ internal sealed class TownPeopleNavigation
     internal Vector3? NearestSupport(Vector3 worldPos, int ringCells = AnchorSearchRingCells) =>
         NearestConnectedSupport(worldPos, ringCells);
 
+    /// <summary>
+    /// Returns the nearest Engine-certified, street-connected walkable support cell centre within <paramref name="ringCells"/>
+    /// of <paramref name="worldPos"/> that is not already claimed according to <paramref name="isOccupied"/> (#11707).
+    /// Breaks equal-distance ties deterministically from <paramref name="seedKey"/> so co-located residents fan out cleanly.
+    /// </summary>
+    internal Vector3? FindNearestFreeSupport(
+        Vector3 worldPos,
+        int ringCells,
+        Func<Vector3, bool> isOccupied,
+        ulong seedKey)
+    {
+        ArgumentNullException.ThrowIfNull(isOccupied);
+        List<Vector3> candidates = CollectSupports(worldPos, ringCells);
+        if (candidates.Count == 0) return null;
+
+        // Preserve distance ordering while breaking near-equal distance rings deterministically per resident.
+        candidates.Sort((a, b) =>
+        {
+            float da = Vector2.Distance(new(a.X, a.Z), new(worldPos.X, worldPos.Z));
+            float db = Vector2.Distance(new(b.X, b.Z), new(worldPos.X, worldPos.Z));
+            int band = MathF.Round(da * 4f).CompareTo(MathF.Round(db * 4f));
+            if (band != 0) return band;
+            double ua = TownPopulation.Unit($"free-cell|{seedKey}|{(long)MathF.Floor(a.X)},{(long)MathF.Floor(a.Z)}");
+            double ub = TownPopulation.Unit($"free-cell|{seedKey}|{(long)MathF.Floor(b.X)},{(long)MathF.Floor(b.Z)}");
+            return ua.CompareTo(ub);
+        });
+
+        foreach (Vector3 candidate in candidates)
+        {
+            if (isOccupied(candidate)) continue;
+            if (IsConnectedToHub(candidate))
+                return candidate;
+        }
+
+        return null;
+    }
+
+    private bool IsConnectedToHub(Vector3 candidate)
+    {
+        if (streetHubWorld is not Vector3 hub) return true;
+        if (Vector2.Distance(new(candidate.X, candidate.Z), new(hub.X, hub.Z)) <= 1.2f)
+            return true;
+        // Require bidirectional reachability with the open street hub so one-way drops (porches/crates/ledges)
+        // are never chosen as destinations residents cannot climb back up to.
+        NavigationStepResult toHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+            Session, toLocal(candidate), toLocal(hub), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+        if (toHub.Outcome != NavigationPathOutcome.Reached) return false;
+        NavigationStepResult fromHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+            Session, toLocal(hub), toLocal(candidate), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+        return fromHub.Outcome == NavigationPathOutcome.Reached;
+    }
+
     private Vector3? NearestConnectedSupport(Vector3 worldPos, int ringCells)
     {
         List<Vector3> candidates = CollectSupports(worldPos, ringCells);
         if (candidates.Count == 0) return null;
-        if (streetHubWorld is not Vector3 hub) return candidates[0];
+        if (streetHubWorld is not Vector3) return candidates[0];
 
         foreach (Vector3 candidate in candidates)
         {
-            if (Vector2.Distance(new(candidate.X, candidate.Z), new(hub.X, hub.Z)) <= 1.2f)
-                return candidate;
-            // Require bidirectional reachability with the open street hub so one-way drops (porches/crates/ledges)
-            // are never chosen as destinations residents cannot climb back up to.
-            NavigationStepResult toHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-                Session, toLocal(candidate), toLocal(hub), QueryStepMetres, AnchorConnectMaxVisited, gridId));
-            if (toHub.Outcome != NavigationPathOutcome.Reached) continue;
-            NavigationStepResult fromHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-                Session, toLocal(hub), toLocal(candidate), QueryStepMetres, AnchorConnectMaxVisited, gridId));
-            if (fromHub.Outcome == NavigationPathOutcome.Reached)
+            if (IsConnectedToHub(candidate))
                 return candidate;
         }
 
@@ -431,6 +510,24 @@ internal sealed class TownPeopleNavigation
             }
         }
 
+        // If newly streamed terrain chunks committed during the residency debounce window, republish immediately and retry once (#11707).
+        if (result.Outcome != NavigationPathOutcome.Reached
+            && latestResidencyRevision != publishedResidencyRevision
+            && lastAnchors is not null
+            && lastCollisionRevision is not null)
+        {
+            EnsurePublished(
+                lastAnchors,
+                lastFocusWorld,
+                lastCollisionRevision,
+                force: true,
+                residencyRevision: latestResidencyRevision,
+                pendingResidencyAdmissions: latestPendingResidencyAdmissions);
+            start = NearestConnectedSupport(fromWorld, AnchorSearchRingCells) ?? fromWorld;
+            goal = NearestConnectedSupport(toWorld, AnchorSearchRingCells) ?? toWorld;
+            result = QueryStep(start, goal);
+        }
+
         if (result.Outcome != NavigationPathOutcome.Reached)
         {
             FailedQueries++;
@@ -459,9 +556,15 @@ internal sealed class TownPeopleNavigation
         return new TownNavRoute(NavigationPathOutcome.Reached, waypoints);
     }
 
-    internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"grid={gridId} published={published} rev={PublishRevision} walkable={LastWalkableCells} " +
-        $"publishMs={LastPublishMilliseconds:F1} queries={Queries} failed={FailedQueries} waterClosed={ClosedWaterCells}");
+    internal string Readout()
+    {
+        string summary = string.Create(CultureInfo.InvariantCulture,
+            $"grid={gridId} published={published} rev={PublishRevision} walkable={LastWalkableCells} " +
+            $"publishMs={LastPublishMilliseconds:F1} queries={Queries} failed={FailedQueries} waterClosed={ClosedWaterCells}");
+        return FailedQueries > 0 && !string.IsNullOrEmpty(LastFailure)
+            ? $"{summary} lastFailure=({LastFailure})"
+            : summary;
+    }
 
     /// <summary>
     /// Samples walkable support cells, blocked columns, and blocked links between supported adjacent cells on this

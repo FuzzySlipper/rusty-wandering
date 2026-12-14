@@ -468,7 +468,8 @@ internal sealed class TerrainWorld : IDisposable
             presentation.ConfigureGround(session);
             ui.Open(ProductUiPublisher.StreamName, ProductUiPublisher.StreamContract, WorldFacts);
             overlayStore.Restore();
-            streamer.Synchronize(session, FixedResidencyCenter);
+            if (streamer.Synchronize(session, FixedResidencyCenter))
+                ResidencyRevision++;
             presentation.Project(session);
             farField = new FarField(engine, content, recipe, () => Session, Water, waterSurfaces.FarMaterial) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres, Season = farmSeason };
             vegetationTiles = new VegetationTiles(engine, recipe, session, () => overlayStore.Overlay, lastCentre);
@@ -501,6 +502,7 @@ internal sealed class TerrainWorld : IDisposable
         EnsureStarted();
         if (streamer.Synchronize(Session, FixedResidencyCenter))
         {
+            ResidencyRevision++;
             presentation.Refresh();
             ui.Publish();
         }
@@ -658,6 +660,7 @@ internal sealed class TerrainWorld : IDisposable
         EngineMs += streamer.LastEngineMs;
         if (changed)
         {
+            ResidencyRevision++;
             long refreshing = System.Diagnostics.Stopwatch.GetTimestamp();
             presentation.Refresh();
             EngineMs += System.Diagnostics.Stopwatch.GetElapsedTime(refreshing).TotalMilliseconds;
@@ -767,6 +770,16 @@ internal sealed class TerrainWorld : IDisposable
     /// navigation republishes when it moves, as it does for edits.
     /// </summary>
     internal long StaticCollisionRevision { get; private set; }
+
+    /// <summary>
+    /// How many times terrain chunk residency has committed new or evicted chunks (#11707):
+    /// town navigation watches this alongside <see cref="PendingResidencyAdmissions"/> so streamed
+    /// ground chunks enter the published nav grid instead of staying frozen on an arrival snapshot.
+    /// </summary>
+    internal long ResidencyRevision { get; private set; }
+
+    /// <summary>Requested terrain chunks still waiting to be admitted around the player (#11707).</summary>
+    internal int PendingResidencyAdmissions => streamer.PendingAdmissions;
 
     /// <summary>
     /// Replaces the built work's part of the walking session's static collision and moves the revision. The

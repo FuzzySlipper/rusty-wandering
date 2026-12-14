@@ -68,6 +68,9 @@ internal sealed class TownPeopleSim
     private const float WaypointArrivalMetres = 0.50f;
     private const float GoalArrivalMetres = 0.60f;
     private const float SeparationRadiusMetres = 0.90f;
+    private const float MinPersonalAnchorSpacingMetres = 0.75f;
+    private const int PersonalAnchorFreeRingCells = 2;
+    private const float FallbackAnchorRingRadiusMetres = 0.80f;
     private const float PlayerYieldRadiusMetres = 1.35f;
     private const float MaxYieldPushSpeed = 0.65f;
     private const float PlayerGreetRadiusMetres = 3.5f;
@@ -238,7 +241,9 @@ internal sealed class TownPeopleSim
         object collisionRevision,
         double deltaSeconds,
         bool enforceRange = true,
-        IReadOnlyList<ResolvedNotable>? notables = null)
+        IReadOnlyList<ResolvedNotable>? notables = null,
+        long residencyRevision = 0,
+        int pendingResidencyAdmissions = 0)
     {
         ArgumentNullException.ThrowIfNull(resolveRoster);
 
@@ -259,7 +264,12 @@ internal sealed class TownPeopleSim
             ? playerWorldPos
             : new Vector3((float)site.Arrival.X, (float)groundAt(site.Arrival.X, site.Arrival.Z), (float)site.Arrival.Z);
 
-        navigation.EnsurePublished(activeAnchors!, navFocus, collisionRevision);
+        navigation.EnsurePublished(
+            activeAnchors!,
+            navFocus,
+            collisionRevision,
+            residencyRevision: residencyRevision,
+            pendingResidencyAdmissions: pendingResidencyAdmissions);
 
         long nowMinute = PeopleWeatherShelterClock.TotalMinutes(time);
         bool timeJumped = !reconciled
@@ -363,6 +373,7 @@ internal sealed class TownPeopleSim
     {
         IReadOnlyList<ScheduledActivity> activities = PeopleSchedulePolicy.EvaluateTown(
             activeRoster!, activeAnchors!, peopleCatalog, ledger, time, weather, elapsed);
+        List<Vector3> claimedSpots = new(people.Count);
 
         for (int i = 0; i < people.Count; i++)
         {
@@ -397,7 +408,8 @@ internal sealed class TownPeopleSim
                 continue;
             }
 
-            Vector3 anchorPos = ResolvePersonalAnchorPosition(live.Person, act.Anchor);
+            Vector3 anchorPos = ResolvePersonalAnchorPosition(live.Person, act.Anchor, candidate => HasNearbySpot(claimedSpots, candidate));
+            claimedSpots.Add(anchorPos);
             live.State = TownPersonState.Anchored;
             live.OccupiedDoorAnchor = null;
             live.WorldPos = anchorPos;
@@ -447,7 +459,7 @@ internal sealed class TownPeopleSim
                 }
                 else
                 {
-                    Vector3 spot = ResolvePersonalAnchorPosition(live.Person, next.Anchor);
+                    Vector3 spot = ResolvePersonalAnchorPosition(live.Person, next.Anchor, candidate => IsSpotClaimedByOther(i, candidate));
                     live.State = TownPersonState.Anchored;
                     live.OccupiedDoorAnchor = null;
                     live.WorldPos = spot;
@@ -516,7 +528,7 @@ internal sealed class TownPeopleSim
                 live.OccupiedDoorAnchor = null;
                 live.DoorAnchor = next.DoorAnchor;
                 live.TargetAnchor = next.Anchor;
-                DispatchRoute(live, ResolvePersonalAnchorPosition(live.Person, next.Anchor), enteringIndoors: false);
+                DispatchRoute(live, ResolvePersonalAnchorPosition(live.Person, next.Anchor, candidate => IsSpotClaimedByOther(i, candidate)), enteringIndoors: false);
                 continue;
             }
 
@@ -526,7 +538,7 @@ internal sealed class TownPeopleSim
             if (targetChanged)
             {
                 live.TargetAnchor = next.Anchor;
-                DispatchRoute(live, ResolvePersonalAnchorPosition(live.Person, next.Anchor), enteringIndoors: false);
+                DispatchRoute(live, ResolvePersonalAnchorPosition(live.Person, next.Anchor, candidate => IsSpotClaimedByOther(i, candidate)), enteringIndoors: false);
             }
         }
     }
@@ -773,20 +785,78 @@ internal sealed class TownPeopleSim
         return (push / len) * clamped;
     }
 
-    private Vector3 ResolvePersonalAnchorPosition(PersonRecord person, TownAnchor anchor)
+    private Vector3 ResolvePersonalAnchorPosition(PersonRecord person, TownAnchor anchor, Func<Vector3, bool> isOccupied)
     {
         Vector3 basePos = navigation.ResolveWalkableAnchor(anchor);
-        // Shared open spots (market, street, quay, garden) fan out slightly per person so residents don't stack on one pixel.
+
+        // Counter keepers stay pinned behind their authored counter box (separated from street walkability).
+        if (anchor.Kind == TownAnchorKind.Counter)
+            return basePos;
+
+        // Open communal spots (market, street, quay, garden) fan out slightly per person even when alone.
+        Vector3 preferred = basePos;
         if (anchor.Kind is TownAnchorKind.MarketSpot or TownAnchorKind.StreetStroll or TownAnchorKind.Quay or TownAnchorKind.GardenSpot)
         {
             double angle = TownPopulation.Unit($"spot-angle|{person.Id.Value}|{anchor.Id}") * Math.PI * 2.0;
             double radius = 0.25 + (TownPopulation.Unit($"spot-rad|{person.Id.Value}|{anchor.Id}") * 0.55);
             Vector3 candidate = Grounded(basePos.X + (float)(Math.Cos(angle) * radius), basePos.Z + (float)(Math.Sin(angle) * radius));
             if (navigation.CoversWorld(candidate))
-                return navigation.NearestSupport(candidate, ringCells: 1) ?? basePos;
+                preferred = navigation.NearestSupport(candidate, ringCells: 1) ?? basePos;
         }
 
-        return basePos;
+        if (!isOccupied(preferred))
+            return preferred;
+
+        // Co-located WorkPost, Shrine, HomeDoor, or crowded communal anchors fan out onto the nearest unoccupied
+        // Engine-certified, street-connected support cell so two residents never collapse onto one 1 m cell centre (#11707).
+        if (navigation.FindNearestFreeSupport(basePos, PersonalAnchorFreeRingCells, isOccupied, person.Id.Value) is Vector3 freeCell)
+            return freeCell;
+
+        // Fallback when ground chunks have not finished streaming or all nearby cells are claimed: deterministic ring offset.
+        double startAngle = TownPopulation.Unit($"spot-fallback|{person.Id.Value}") * Math.PI * 2.0;
+        for (int step = 0; step < 6; step++)
+        {
+            double theta = startAngle + (step * (Math.PI / 3.0));
+            Vector3 offset = Grounded(
+                basePos.X + (float)(Math.Cos(theta) * FallbackAnchorRingRadiusMetres),
+                basePos.Z + (float)(Math.Sin(theta) * FallbackAnchorRingRadiusMetres));
+            if (!isOccupied(offset))
+                return offset;
+        }
+
+        return preferred;
+    }
+
+    private bool IsSpotClaimedByOther(int selfIndex, Vector3 candidate)
+    {
+        for (int j = 0; j < people.Count; j++)
+        {
+            if (j == selfIndex) continue;
+            LivePerson other = people[j];
+            if (other.State == TownPersonState.Anchored)
+            {
+                if (HorizontalDistance(other.WorldPos, candidate) < MinPersonalAnchorSpacingMetres)
+                    return true;
+            }
+            else if (other.State == TownPersonState.Walking && !other.EnteringIndoors)
+            {
+                if (HorizontalDistance(other.GoalWorldPos, candidate) < MinPersonalAnchorSpacingMetres)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasNearbySpot(List<Vector3> claimed, Vector3 candidate)
+    {
+        for (int i = 0; i < claimed.Count; i++)
+        {
+            if (HorizontalDistance(claimed[i], candidate) < MinPersonalAnchorSpacingMetres)
+                return true;
+        }
+
+        return false;
     }
 
     private Vector3 Grounded(float x, float z) => new(x, (float)groundAt(x, z), z);

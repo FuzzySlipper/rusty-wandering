@@ -174,7 +174,9 @@ public sealed partial class CraftSurviveProduct
             player.WorldFeetPosition,
             collisionRevision,
             deltaSeconds,
-            notables: notables);
+            notables: notables,
+            residencyRevision: terrain.ResidencyRevision,
+            pendingResidencyAdmissions: terrain.PendingResidencyAdmissions);
     }
 
     /// <summary>Synchronizes <see cref="PeoplePresence"/> and 3D portraits once per rendered frame (#11641, #11666).</summary>

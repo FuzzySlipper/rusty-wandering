@@ -2404,6 +2404,213 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
     });
 });
 
+Check.Section("TownPeopleNavigation republishes on terrain residency streaming, retries failed routes, and surfaces LastFailure (#11707)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownAnchorSet anchors = TownAnchors.Build(site, towns);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    // Pick a far anchor at least 20m away from arrival so a small partial slab around arrival leaves it unwalkable.
+    TownAnchor farAnchor = anchors.All
+        .Where(a => a.Kind is TownAnchorKind.HomeDoor or TownAnchorKind.WorkPost or TownAnchorKind.StreetStroll)
+        .OrderByDescending(a => double.Hypot(a.WorldPos.X - arrival.X, a.WorldPos.Z - arrival.Z))
+        .First();
+    Vector3 farPos = new((float)farAnchor.WorldPos.X, (float)PadHeight, (float)farAnchor.WorldPos.Z);
+    Check.That(Vector2.Distance(new(arrival.X, arrival.Z), new(farPos.X, farPos.Z)) >= 16f,
+        "expected far anchor at least 16m from arrival for partial-residency test");
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+
+        // 1. Initial partial ground: only a small 14x14m slab right under arrival (simulating initial chunk streaming).
+        TownCollision partialCollision = new(content);
+        List<StaticMeshAsset> pAssets = [];
+        List<Vector3> pVerts = [];
+        List<Triangle> pTris = [];
+        List<StaticMeshInstance> pInsts = [];
+        partialCollision.Add(
+            [new TownSolid(TownCollision.Box, (arrival.X, PadHeight - 1.0, arrival.Z), Quaternion.Identity, new Vector3(14f, 2f, 14f))],
+            pAssets, pVerts, pTris, pInsts);
+        for (int i = 0; i < pInsts.Count; i++)
+            pInsts[i] = pInsts[i] with { Transform = pInsts[i].Transform with { Translation = pInsts[i].Transform.Translation - origin } };
+        engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(session, pAssets.ToArray(), pVerts.ToArray(), pTris.ToArray(), pInsts.ToArray()));
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        Check.That(nav.EnsurePublished(anchors, arrival, collisionRevision: 1, residencyRevision: 1, pendingResidencyAdmissions: 12),
+            "initial publish runs with partial ground");
+        ulong partialWalkable = nav.LastWalkableCells;
+        long revAfterPartial = nav.PublishRevision;
+
+        // Route to far unstreamed anchor must fail and surface LastFailure in Readout().
+        TownNavRoute failedRoute = nav.PlanRoute(arrival, farPos);
+        Check.That(failedRoute.Outcome != NavigationPathOutcome.Reached, "route onto unstreamed far ground fails");
+        Check.That(nav.FailedQueries >= 1 && !string.IsNullOrEmpty(nav.LastFailure), "failed query populates LastFailure");
+        Check.That(nav.Readout().Contains("lastFailure=(", StringComparison.Ordinal),
+            $"Readout() must surface LastFailure when FailedQueries > 0 (got: {nav.Readout()})");
+
+        // 2. Full town ground streams in while hard collisionRevision stays unchanged (still 1).
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        // While pendingResidencyAdmissions > 0 inside the debounce window, EnsurePublished defers republishing...
+        Check.That(!nav.EnsurePublished(anchors, arrival, collisionRevision: 1, residencyRevision: 2, pendingResidencyAdmissions: 8),
+            "residency-only change during active streaming is debounced inside the debounce window");
+        Check.Equal(revAfterPartial, nav.PublishRevision, "debounced EnsurePublished leaves PublishRevision unchanged");
+
+        // ...but a PlanRoute failure when residencyRevision > publishedResidencyRevision forces an immediate republish and succeeds!
+        TownNavRoute recoveredRoute = nav.PlanRoute(arrival, farPos);
+        Check.Equal(NavigationPathOutcome.Reached, recoveredRoute.Outcome,
+            $"PlanRoute must force-republish newly streamed residency and succeed (readout: {nav.Readout()})");
+        Check.That(nav.PublishRevision > revAfterPartial && nav.LastWalkableCells > partialWalkable * 2,
+            $"forced residency republish grew walkable cells ({partialWalkable} -> {nav.LastWalkableCells})");
+
+        // 3. When streaming settles (pendingResidencyAdmissions == 0) with a newer residencyRevision, EnsurePublished republishes immediately.
+        long revBeforeSettle = nav.PublishRevision;
+        Check.That(!nav.EnsurePublished(anchors, arrival, collisionRevision: 1, residencyRevision: 3, pendingResidencyAdmissions: 4),
+            "subsequent streaming tick inside debounce window stays debounced");
+        Check.That(nav.EnsurePublished(anchors, arrival, collisionRevision: 1, residencyRevision: 3, pendingResidencyAdmissions: 0),
+            "settling to pendingResidencyAdmissions=0 republishes immediately");
+        Check.Equal(revBeforeSettle + 1, nav.PublishRevision, "settled residency republish advances PublishRevision");
+    });
+});
+
+Check.Section("Stepped multi-tier Alder Reach (@10/@9/@8 terrace-steps) navigates cleanly and fans out co-located anchors (#11707)", () =>
+{
+    double[] levels = [9, 10, 9, 8, 9, 9, 8, 8, 8];
+    TownGround baseGround = TownGround.Stood(SettlementKind.Town, "town:Alder Reach", -109_078, 138_607, -0.4423, -0.8969, 8);
+    TownGround steppedGround = baseGround with
+    {
+        Grid = baseGround.Grid with { Levels = levels, Fit = TownFit.Level },
+        Inland = false,
+        WheelWater = ulong.MaxValue,
+    };
+    Settlement alder = new("Alder Reach", SettlementKind.Town, -109_078, 138_607, 0, SettlementReason.Confluence, 1)
+    {
+        Farmed = true,
+        Walked = true,
+        Ground = steppedGround,
+    };
+    double SteppedGroundAt(double x, double z) => steppedGround.Level(8, x, z) + 1.0;
+    TownSite site = TownSite.For(alder, towns, SteppedGroundAt)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "reach:-123000:112000", culture, people);
+    double drawn = TownStanding.Drawn(steppedGround, SteppedGroundAt);
+    TownAnchorSet anchors = TownAnchors.Build(site, towns, drawn);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)SteppedGroundAt(site.Arrival.X, site.Arrival.Z), (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        TownCollision townCollision = new(content);
+        List<StaticMeshAsset> assets = [];
+        List<Vector3> vertices = [];
+        List<Triangle> triangles = [];
+        List<StaticMeshInstance> instances = [];
+
+        List<TownSolid> solids =
+        [
+            new TownSolid(TownCollision.Box, (site.Frame.X, 9.0 - 2.0, site.Frame.Z), Quaternion.Identity, new Vector3(220, 4, 220)),
+        ];
+        Quaternion frameTurn = site.Frame.Turn(0);
+        for (int c = 0; c < steppedGround.Grid.Columns; c++)
+        for (int r = 0; r < steppedGround.Grid.Rows; r++)
+        {
+            double along = steppedGround.Landward + ((c + 0.5) * TownGround.BlockMetres);
+            double across = steppedGround.Grid.AcrossMin + ((r + 0.5) * TownGround.BlockMetres);
+            (double wx, double wz) = steppedGround.World(along, across);
+            double topY = steppedGround.Grid.Level(c, r) + drawn;
+            solids.Add(new TownSolid(TownCollision.Box, (wx, topY - 2.0, wz), frameTurn,
+                new Vector3((float)TownGround.BlockMetres, 4f, (float)TownGround.BlockMetres)));
+        }
+
+        foreach (StoodPiece piece in TownStanding.Pieces(site, towns.Kit, drawn))
+            solids.Add(new TownSolid(piece.Kit.Mesh, piece.Origin, piece.Turn));
+        foreach (StoodPiece edge in TownStanding.Edges(site, towns.Kit, drawn))
+            solids.Add(new TownSolid(edge.Kit.Mesh, edge.Origin, edge.Turn));
+
+        townCollision.Add(solids, assets, vertices, triangles, instances);
+        for (int i = 0; i < instances.Count; i++)
+            instances[i] = instances[i] with { Transform = instances[i].Transform with { Translation = instances[i].Transform.Translation - origin } };
+        engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(session, assets.ToArray(), vertices.ToArray(), triangles.ToArray(), instances.ToArray()));
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, SteppedGroundAt);
+        nav.EnsurePublished(anchors, arrival, collisionRevision: 1);
+
+        // 1. Every HomeDoor and WorkPost across @8/@9/@10 routes cleanly to and from the elevated @10 inn-yard@90 across terrace-steps.
+        TownAnchor innDoor = anchors.ByKind(TownAnchorKind.InnDoor)[0];
+        Vector3 innPos = nav.ResolveWalkableAnchor(innDoor);
+        foreach (TownAnchor a in anchors.ByKind(TownAnchorKind.HomeDoor).Concat(anchors.ByKind(TownAnchorKind.WorkPost)))
+        {
+            Vector3 p = nav.ResolveWalkableAnchor(a);
+            TownNavRoute toInn = nav.PlanRoute(p, innPos);
+            TownNavRoute fromInn = nav.PlanRoute(innPos, p);
+            Check.Equal(NavigationPathOutcome.Reached, toInn.Outcome, $"route {a.Id} -> {innDoor.Id} failed ({nav.LastFailure})");
+            Check.Equal(NavigationPathOutcome.Reached, fromInn.Outcome, $"route {innDoor.Id} -> {a.Id} failed ({nav.LastFailure})");
+        }
+
+        // 2. Run live sim across dawn (06:30), work (10:30), heavy rain shelter, and clear recovery:
+        //    verify 0 stuck recoveries, zero co-located anchored stacking (< 0.35m), and Counter keepers stay pinned.
+        TownPeopleSim sim = new(towns, people, nav, SteppedGroundAt);
+        PeopleLedger ledger = new();
+        void AssertNoAnchoredStackingAndCountersPinned(string stage)
+        {
+            ActiveTownPersonSnapshot[] anchored = [.. sim.VisiblePeople().Where(p => p.State == TownPersonState.Anchored)];
+            for (int i = 0; i < anchored.Length; i++)
+            {
+                if (anchored[i].TargetAnchor.Kind == TownAnchorKind.Counter)
+                {
+                    double dc = double.Hypot(
+                        anchored[i].WorldPos.X - anchored[i].TargetAnchor.WorldPos.X,
+                        anchored[i].WorldPos.Z - anchored[i].TargetAnchor.WorldPos.Z);
+                    Check.That(dc <= 0.05, $"{stage}: counter keeper {anchored[i].Person.FullName} drifted {dc:F2}m from {anchored[i].TargetAnchor.Id}");
+                }
+
+                for (int j = i + 1; j < anchored.Length; j++)
+                {
+                    double d = double.Hypot(anchored[i].WorldPos.X - anchored[j].WorldPos.X, anchored[i].WorldPos.Z - anchored[j].WorldPos.Z);
+                    Check.That(d >= 0.35,
+                        $"{stage}: anchored residents {anchored[i].Person.FullName} ({anchored[i].TargetAnchor.Id}) and {anchored[j].Person.FullName} ({anchored[j].TargetAnchor.Id}) stacked at {d:F2}m");
+                }
+            }
+        }
+
+        // Reconcile at 06:30 (dawn shrine worshippers + household door pairs) and 10:30 (multi-post inn/mill/counter workers).
+        sim.Update(site, _ => roster, ledger, new WorldTime(1, 6.5 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        AssertNoAnchoredStackingAndCountersPinned("06:30 reconcile");
+
+        sim.Update(site, _ => roster, ledger, new WorldTime(1, 10.5 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        AssertNoAnchoredStackingAndCountersPinned("10:30 reconcile");
+        Check.That(sim.VisiblePeople().Any(p => p.TargetAnchor.Kind == TownAnchorKind.Counter),
+            "Alder Reach at 10:30 must include at least one active Counter keeper");
+
+        // Live heavy rain shelter + clear recovery across the stepped @10/@9/@8 town.
+        EnvironmentChannels storm = SimulationTimeControl.HeavyRainChannels;
+        for (int minuteOffset = 1; minuteOffset <= 25; minuteOffset++)
+        {
+            WorldTime t = new(1, (630.0 + minuteOffset) / 1440.0);
+            for (int tick = 0; tick < 20; tick++)
+                sim.Update(site, _ => roster, ledger, t, storm, arrival, 1, 0.25, enforceRange: false);
+        }
+
+        Check.Equal(0, sim.StuckRecoveries, $"Alder Reach stepped rain shelter must have 0 stuck recoveries ({nav.Readout()})");
+        Check.That(sim.IndoorsCount > 0, "heavy rain must shelter residents indoors");
+
+        for (int minuteOffset = 26; minuteOffset <= 55; minuteOffset++)
+        {
+            WorldTime t = new(1, (630.0 + minuteOffset) / 1440.0);
+            for (int tick = 0; tick < 20; tick++)
+                sim.Update(site, _ => roster, ledger, t, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+        }
+
+        Check.Equal(0, sim.StuckRecoveries, $"Alder Reach stepped clear recovery must have 0 stuck recoveries ({nav.Readout()})");
+        AssertNoAnchoredStackingAndCountersPinned("post-rain clear recovery");
+    });
+});
+
 return Check.Finish("People");
 
 /// <summary>Minimal <see cref="IProductModule"/> running real <see cref="SurvivalRules.Advance"/> and <see cref="ProductSaveSlot{SurvivalState}"/> autosaves every 300 steps (#11666).</summary>
