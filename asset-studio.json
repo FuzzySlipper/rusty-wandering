@@ -35,6 +35,7 @@
       {"id": "textures", "label": "Textures", "runtime": "content/game/textures", "groupBy": "file"},
       {"id": "towns", "label": "Towns", "runtime": "content/game/towns", "groupBy": "file"},
       {"id": "audio", "label": "Audio", "runtime": "content/game/audio", "groupBy": "file"},
+      {"id": "music", "label": "Music", "runtime": "authoring/assets/music/masters", "authoring": "authoring/assets/music/masters", "groupBy": "file"},
       {"id": "flora", "label": "Flora", "runtime": "content/game/flora", "groupBy": "file"},
       {"id": "data", "label": "Game data", "runtime": "content/game/wildlife", "groupBy": "file"},
       {"id": "data", "label": "Game data", "runtime": "content/game/birds", "groupBy": "file"},
@@ -42,7 +43,8 @@
       {"id": "data", "label": "Game data", "runtime": "content/game/shaders", "groupBy": "file"},
       {"id": "data", "label": "Game data", "runtime": "content/game/sky", "groupBy": "file"},
       {"id": "data", "label": "Game data", "runtime": "content/game/settlements", "groupBy": "file"},
-      {"id": "data", "label": "Game data", "runtime": "content/game/culture", "groupBy": "file"}
+      {"id": "data", "label": "Game data", "runtime": "content/game/culture", "groupBy": "file"},
+      {"id": "data", "label": "Game data", "runtime": "content/game/music", "groupBy": "file"}
     ]
   },
   "services": {
@@ -114,6 +116,22 @@
         {"key": "detail", "flag": "--detail", "kind": "choice", "choices": ["2048", "4096", "5120"]},
         {"key": "out", "flag": "--out", "kind": "path", "required": true, "roots": ["{worktree}/authoring/assets/worldsketch-out"]}
       ]
+    },
+    {
+      "id": "music-scan",
+      "label": "Music: Scan Masters",
+      "command": ["node", "authoring/tools/music/music-tool.mjs", "scan"],
+      "lockKey": "music",
+      "lockMode": "reject",
+      "timeoutSeconds": 180
+    },
+    {
+      "id": "music-pack",
+      "label": "Music: Encode & Pack music.rpak",
+      "command": ["node", "authoring/tools/music/music-tool.mjs", "pack"],
+      "lockKey": "music",
+      "lockMode": "reject",
+      "timeoutSeconds": 600
     }
   ],
   "linkifiers": [
@@ -370,6 +388,39 @@
       "writable": true,
       "wiki": ["wandering-years/towns-and-explorers"],
       "validate": {"service": "wandering-api", "endpoint": "/api/data/validate"}
+    },
+    {
+      "id": "music-buckets",
+      "label": "Music buckets",
+      "description": "Contextual music buckets, fallback chains, pacing defaults and biome region families.",
+      "icon": "🎼",
+      "group": "Audio",
+      "sidebar": false,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/music/catalog.json",
+        "collectionPath": "buckets",
+        "settingsKeys": ["version", "defaults", "thresholds", "regions"]
+      },
+      "titleField": "label",
+      "listColumns": ["group", "fallback"],
+      "writable": true
+    },
+    {
+      "id": "music-tracks",
+      "label": "Music tracks",
+      "description": "Registered music tracks, container filenames, durations and optional gainDb trims.",
+      "icon": "🎵",
+      "group": "Audio",
+      "sidebar": false,
+      "source": {
+        "kind": "pack",
+        "path": "content/game/music/catalog.json",
+        "collectionPath": "tracks"
+      },
+      "titleField": "title",
+      "listColumns": ["file", "durationSeconds", "gainDb"],
+      "writable": true
     }
   ],
   "plugins": [
@@ -417,6 +468,14 @@
       "uiModule": "plugin/towns.mjs",
       "slots": ["tab"],
       "apiProxy": {"service": "wandering-api"}
+    },
+    {
+      "id": "music",
+      "label": "Music",
+      "tabLabel": "Music",
+      "group": "Audio",
+      "uiModule": "authoring/tools/cms/web/dist/music.mjs",
+      "slots": ["tab"]
     },
     {
       "id": "wandering-inspector",

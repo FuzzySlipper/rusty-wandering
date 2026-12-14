@@ -747,8 +747,12 @@ class StudioManifestTests(unittest.TestCase):
         manifest = json.loads((self.ROOT / "asset-studio.json").read_text())
         for plugin in manifest["plugins"]:
             module = plugin["uiModule"]
-            self.assertTrue(module.startswith("plugin/"), module)
-            self.assertTrue((PLUGINS / module.removeprefix("plugin/")).is_file(), module)
+            if plugin.get("apiProxy"):
+                self.assertTrue(module.startswith("plugin/"), module)
+                self.assertTrue((PLUGINS / module.removeprefix("plugin/")).is_file(), module)
+            else:
+                self.assertTrue(module.startswith("authoring/tools/cms/web/dist/"), module)
+                self.assertTrue((self.ROOT / module).is_file(), module)
 
     def test_the_stylesheet_stays_inside_the_plugin_root(self):
         css = re.sub(r"/\*.*?\*/", "", (Path(__file__).parent / "web/style.css").read_text(), flags=re.S)

@@ -7,8 +7,8 @@ namespace CraftSurvive.Game.Modules.Towns;
 internal sealed class TownAudio : IDisposable
 {
     private const double ArrivalSeconds = 1.2, DepartureSeconds = .65, MixSeconds = .15;
-    private const float MusicLevel = .12f, RiverLevel = .17f, HearthLevel = .075f, ActivityLevel = .20f;
-    private const float OverlayAmbience = .55f, OverlayMusic = .42f, OverlayHearth = 1.5f;
+    private const float RiverLevel = .17f, HearthLevel = .075f, ActivityLevel = .20f;
+    private const float OverlayAmbience = .55f, OverlayHearth = 1.5f;
     private const float LevelEpsilon = .001f;
     /// <summary>A port's open water is quieter than a landing's river; its quays are busier.</summary>
     private const float PortWater = .85f, RiverWater = 1, PortActivity = 1, RiverActivity = .6f;
@@ -30,7 +30,7 @@ internal sealed class TownAudio : IDisposable
         foreach ((string name, AudioBus bus, float pan) in new[]
         {
             ("river", AudioBus.Ambient, .25f), ("hearth", AudioBus.Ambient, -.1f),
-            ("activity", AudioBus.Ambient, -.4f), ("shelter-music", AudioBus.Music, 0f),
+            ("activity", AudioBus.Ambient, -.4f),
         })
         {
             AudioClip? clip = null;
@@ -62,8 +62,7 @@ internal sealed class TownAudio : IDisposable
             {
                 "river" => RiverLevel * (port ? PortWater : RiverWater) * (overlay ? OverlayAmbience : 1),
                 "hearth" => HearthLevel * (overlay ? OverlayHearth : 1),
-                "activity" => ActivityLevel * (port ? PortActivity : RiverActivity) * (overlay ? OverlayAmbience : 1),
-                _ => MusicLevel * (overlay ? OverlayMusic : 1),
+                _ => ActivityLevel * (port ? PortActivity : RiverActivity) * (overlay ? OverlayAmbience : 1),
             };
             float target = desired * Presence;
             float blend = (float)(1 - Math.Exp(-seconds / MixSeconds));

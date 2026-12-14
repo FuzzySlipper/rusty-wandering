@@ -162,6 +162,34 @@ internal sealed partial class DungeonModule : IProductModule
     /// <summary>How many requests to enter or leave were refused, so a caller can tell a refusal from its answer.</summary>
     internal long Refused => refused;
 
+    /// <summary>Which underground music kind applies where the player stands, or null when above ground.</summary>
+    internal string? ActiveUndergroundMusicKind(Vector3 worldFeet)
+    {
+        if (state == DungeonState.Inside && player.InSeparateSpace)
+        {
+            if (InSumpMist(worldFeet)) return "foul-sump";
+            if (space?.Layout.RuinMouth is not null) return "prime-ruin";
+            return "cave";
+        }
+
+        if (!player.InSeparateSpace && terrain.Caves.Below > CaveLanternBelow)
+        {
+            if (InSumpMist(worldFeet)) return "foul-sump";
+            if (dressedCave is not null)
+            {
+                if (dressedCave.Key.StartsWith("tower-", StringComparison.Ordinal)) return "tower";
+                if (dressedCave.Key.StartsWith("structure-", StringComparison.Ordinal))
+                    return dressedCave.Ready?.Layout.RuinMouth is not null ? "prime-ruin" : "sluicer";
+            }
+            return "cave";
+        }
+
+        return null;
+    }
+
+    internal long ActiveUndergroundSeed =>
+        player.InSeparateSpace ? unchecked((long)entranceSeed) : unchecked((long)(dressedCave?.Seed ?? 0UL));
+
     public void Start()
     {
         // The cave kit's stone shader is opened with the world, behind its loading, not when the first cave is dressed (#10889).

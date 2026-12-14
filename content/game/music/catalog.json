@@ -1,0 +1,469 @@
+{
+  "version": 1,
+  "defaults": {
+    "mode": "playlist",
+    "gapSecondsMin": 12,
+    "gapSecondsMax": 28,
+    "pick": "shuffle",
+    "fadeSeconds": 2.5,
+    "environmentalDwellSeconds": 4.5,
+    "discreteDwellSeconds": 0.6,
+    "duckGain": 0.42,
+    "musicVolume": 0.8
+  },
+  "thresholds": {
+    "rainPrecipitation": 0.2,
+    "snowPrecipitation": 0.15,
+    "specialWeatherStrength": 0.35,
+    "poiRadiusMetres": 90
+  },
+  "regions": {
+    "TemperateForest": "temperate",
+    "Grassland": "temperate",
+    "BorealForest": "boreal",
+    "Tundra": "boreal",
+    "ColdSteppe": "boreal",
+    "Alpine": "alpine",
+    "IceField": "alpine",
+    "Desert": "arid",
+    "Shrubland": "arid",
+    "Rainforest": "rainforest",
+    "Sea": "coast"
+  },
+  "tracks": {},
+  "buckets": {
+    "region:default/sunny": {
+      "label": "Default \u00b7 Sunny",
+      "group": "overworld",
+      "fallback": null,
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:default/rain": {
+      "label": "Default \u00b7 Rain",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:default/snow": {
+      "label": "Default \u00b7 Snow",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:default/night": {
+      "label": "Default \u00b7 Night",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:temperate/sunny": {
+      "label": "Temperate \u00b7 Sunny",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:temperate/rain": {
+      "label": "Temperate \u00b7 Rain",
+      "group": "overworld",
+      "fallback": "region:default/rain",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:temperate/snow": {
+      "label": "Temperate \u00b7 Snow",
+      "group": "overworld",
+      "fallback": "region:default/snow",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:temperate/night": {
+      "label": "Temperate \u00b7 Night",
+      "group": "overworld",
+      "fallback": "region:default/night",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:boreal/sunny": {
+      "label": "Boreal \u00b7 Sunny",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:boreal/rain": {
+      "label": "Boreal \u00b7 Rain",
+      "group": "overworld",
+      "fallback": "region:default/rain",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:boreal/snow": {
+      "label": "Boreal \u00b7 Snow",
+      "group": "overworld",
+      "fallback": "region:default/snow",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:boreal/night": {
+      "label": "Boreal \u00b7 Night",
+      "group": "overworld",
+      "fallback": "region:default/night",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:alpine/sunny": {
+      "label": "Alpine \u00b7 Sunny",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:alpine/rain": {
+      "label": "Alpine \u00b7 Rain",
+      "group": "overworld",
+      "fallback": "region:default/rain",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:alpine/snow": {
+      "label": "Alpine \u00b7 Snow",
+      "group": "overworld",
+      "fallback": "region:default/snow",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:alpine/night": {
+      "label": "Alpine \u00b7 Night",
+      "group": "overworld",
+      "fallback": "region:default/night",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:arid/sunny": {
+      "label": "Arid \u00b7 Sunny",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:arid/rain": {
+      "label": "Arid \u00b7 Rain",
+      "group": "overworld",
+      "fallback": "region:default/rain",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:arid/snow": {
+      "label": "Arid \u00b7 Snow",
+      "group": "overworld",
+      "fallback": "region:default/snow",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:arid/night": {
+      "label": "Arid \u00b7 Night",
+      "group": "overworld",
+      "fallback": "region:default/night",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:rainforest/sunny": {
+      "label": "Rainforest \u00b7 Sunny",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:rainforest/rain": {
+      "label": "Rainforest \u00b7 Rain",
+      "group": "overworld",
+      "fallback": "region:default/rain",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:rainforest/snow": {
+      "label": "Rainforest \u00b7 Snow",
+      "group": "overworld",
+      "fallback": "region:default/snow",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:rainforest/night": {
+      "label": "Rainforest \u00b7 Night",
+      "group": "overworld",
+      "fallback": "region:default/night",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:coast/sunny": {
+      "label": "Coast & Sea \u00b7 Sunny",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:coast/rain": {
+      "label": "Coast & Sea \u00b7 Rain",
+      "group": "overworld",
+      "fallback": "region:default/rain",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:coast/snow": {
+      "label": "Coast & Sea \u00b7 Snow",
+      "group": "overworld",
+      "fallback": "region:default/snow",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:coast/night": {
+      "label": "Coast & Sea \u00b7 Night",
+      "group": "overworld",
+      "fallback": "region:default/night",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:canyon/sunny": {
+      "label": "Canyon \u00b7 Sunny",
+      "group": "overworld",
+      "fallback": "region:default/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:canyon/rain": {
+      "label": "Canyon \u00b7 Rain",
+      "group": "overworld",
+      "fallback": "region:default/rain",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:canyon/snow": {
+      "label": "Canyon \u00b7 Snow",
+      "group": "overworld",
+      "fallback": "region:default/snow",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "region:canyon/night": {
+      "label": "Canyon \u00b7 Night",
+      "group": "overworld",
+      "fallback": "region:default/night",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "event:title": {
+      "label": "Title Screen",
+      "group": "event",
+      "fallback": null,
+      "fallThrough": false,
+      "mode": "loop",
+      "tracks": []
+    },
+    "event:wintering": {
+      "label": "Wintering",
+      "group": "event",
+      "fallback": null,
+      "fallThrough": true,
+      "mode": "loop",
+      "tracks": []
+    },
+    "place:port-lee": {
+      "label": "Port Lee (Capital)",
+      "group": "place",
+      "fallback": "settlement:port",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "building:default": {
+      "label": "Building \u00b7 Default",
+      "group": "building",
+      "fallback": "settlement:default",
+      "fallThrough": true,
+      "mode": "loop",
+      "tracks": []
+    },
+    "building:inn": {
+      "label": "Building \u00b7 Inn",
+      "group": "building",
+      "fallback": "building:default",
+      "fallThrough": true,
+      "mode": "loop",
+      "tracks": []
+    },
+    "building:provisioner": {
+      "label": "Building \u00b7 Provisioner",
+      "group": "building",
+      "fallback": "building:default",
+      "fallThrough": true,
+      "mode": "loop",
+      "tracks": []
+    },
+    "building:butcher": {
+      "label": "Building \u00b7 Butcher",
+      "group": "building",
+      "fallback": "building:default",
+      "fallThrough": true,
+      "mode": "loop",
+      "tracks": []
+    },
+    "building:goods": {
+      "label": "Building \u00b7 Goods",
+      "group": "building",
+      "fallback": "building:default",
+      "fallThrough": true,
+      "mode": "loop",
+      "tracks": []
+    },
+    "settlement:default": {
+      "label": "Settlement \u00b7 Default",
+      "group": "settlement",
+      "fallback": null,
+      "fallThrough": true,
+      "tracks": []
+    },
+    "settlement:port": {
+      "label": "Settlement \u00b7 Port",
+      "group": "settlement",
+      "fallback": "settlement:default",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "settlement:town": {
+      "label": "Settlement \u00b7 River Town",
+      "group": "settlement",
+      "fallback": "settlement:default",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "settlement:hold": {
+      "label": "Settlement \u00b7 Hold",
+      "group": "settlement",
+      "fallback": "settlement:default",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "settlement:village": {
+      "label": "Settlement \u00b7 Village",
+      "group": "settlement",
+      "fallback": "settlement:default",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "settlement:hamlet": {
+      "label": "Settlement \u00b7 Hamlet",
+      "group": "settlement",
+      "fallback": "settlement:default",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "settlement:farmstead": {
+      "label": "Settlement \u00b7 Farmstead",
+      "group": "settlement",
+      "fallback": "settlement:default",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "settlement:trading-post": {
+      "label": "Settlement \u00b7 Trading Post",
+      "group": "settlement",
+      "fallback": "settlement:default",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "underground:default": {
+      "label": "Underground \u00b7 Default",
+      "group": "underground",
+      "fallback": null,
+      "fallThrough": false,
+      "pick": "site-seeded",
+      "tracks": []
+    },
+    "underground:cave": {
+      "label": "Underground \u00b7 Cave",
+      "group": "underground",
+      "fallback": "underground:default",
+      "fallThrough": false,
+      "pick": "site-seeded",
+      "tracks": []
+    },
+    "underground:foul-sump": {
+      "label": "Underground \u00b7 Foul Sump",
+      "group": "underground",
+      "fallback": "underground:default",
+      "fallThrough": false,
+      "pick": "site-seeded",
+      "tracks": []
+    },
+    "underground:prime-ruin": {
+      "label": "Underground \u00b7 Prime Ruin",
+      "group": "underground",
+      "fallback": "underground:default",
+      "fallThrough": false,
+      "pick": "site-seeded",
+      "tracks": []
+    },
+    "underground:sluicer": {
+      "label": "Underground \u00b7 Sluicer Works",
+      "group": "underground",
+      "fallback": "underground:default",
+      "fallThrough": false,
+      "pick": "site-seeded",
+      "tracks": []
+    },
+    "underground:tower": {
+      "label": "Underground \u00b7 Prime Tower",
+      "group": "underground",
+      "fallback": "underground:default",
+      "fallThrough": false,
+      "pick": "site-seeded",
+      "tracks": []
+    },
+    "poi:ruin-canyon": {
+      "label": "POI \u00b7 Ruin Canyon",
+      "group": "poi",
+      "fallback": "region:canyon/sunny",
+      "fallThrough": true,
+      "tracks": []
+    },
+    "poi:standing-stones": {
+      "label": "POI \u00b7 Standing Stones",
+      "group": "poi",
+      "fallback": null,
+      "fallThrough": true,
+      "tracks": []
+    },
+    "poi:ruin": {
+      "label": "POI \u00b7 Surface Ruin",
+      "group": "poi",
+      "fallback": null,
+      "fallThrough": true,
+      "tracks": []
+    },
+    "poi:spring": {
+      "label": "POI \u00b7 Spring Grotto",
+      "group": "poi",
+      "fallback": null,
+      "fallThrough": true,
+      "tracks": []
+    },
+    "weather:glass": {
+      "label": "Special Weather \u00b7 Glass Storm",
+      "group": "weather",
+      "fallback": null,
+      "fallThrough": true,
+      "tracks": []
+    },
+    "weather:sand": {
+      "label": "Special Weather \u00b7 Sandstorm",
+      "group": "weather",
+      "fallback": null,
+      "fallThrough": true,
+      "tracks": []
+    }
+  }
+}

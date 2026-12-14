@@ -19,6 +19,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Audio;
 using CraftSurvive.Game.Modules.Birds;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Towns;
@@ -33,6 +34,7 @@ const string NamesFile = "settlements/names.json";
 const string CultureFile = "culture/catalog.json";
 const string WildlifeFile = "wildlife/kinds.json";
 const string BirdsFile = "birds/birds.json";
+const string MusicFile = "music/catalog.json";
 string[] peopleFiles = [PeopleCatalog.SettlementsFile, PeopleCatalog.RolesFile, PeopleCatalog.CulturesFile, PeopleCatalog.LooksFile, PeopleCatalog.SchedulesFile, PeopleCatalog.NotablesFile, PeopleCatalog.AnimationsFile];
 
 if (args.Length == 3 && args[0] == "people")
@@ -152,6 +154,10 @@ try
     {
         BirdCatalog.Parse(candidate);
         PartyCatalog.Parse(candidate);
+    }
+    else if (file == MusicFile)
+    {
+        MusicCatalog.Parse(candidate);
     }
     else
     {

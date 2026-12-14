@@ -1375,7 +1375,7 @@ host.Call(engine =>
         uint voices = engine.Audio.Read().ActiveVoices;
         for (int i = 0; i < 120; i++) town.Present(Step, inTown: true);
         Check.That(town.OutdoorGain < Tolerance, "walking into the town brings up its soundscape");
-        Check.Equal(voices + 4, engine.Audio.Read().ActiveVoices, "one soundscape owns its four voices");
+        Check.Equal(voices + 3, engine.Audio.Read().ActiveVoices, "one soundscape owns its three ambient voices");
 
         Vector3 Local((double X, double Y, double Z) world) => frame.ToLocal(world.X, world.Y, world.Z);
         (Vector3 Eye, Vector3 Forward) Facing(PlacedService service, float metres)

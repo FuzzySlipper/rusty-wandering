@@ -17,6 +17,8 @@
     <!-- Only what the game reads is staged: content/game. The rest of content/ is authoring
          source and user-owned assets, which the product does not load. -->
     <RustyEngineProductContentRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../content/game'))</RustyEngineProductContentRoot>
+    <!-- Optional installed containers (such as local/data/music.rpak) sit beside the product under rusty dev. -->
+    <RustyEngineProductInstalledContent>../../local/data</RustyEngineProductInstalledContent>
     <RustyEngineProductUiEntry>main.js</RustyEngineProductUiEntry>
     <!-- Node is retained only to compile the product-owned DOM companion. It
          never assembles or copies Engine browser/runtime infrastructure. The

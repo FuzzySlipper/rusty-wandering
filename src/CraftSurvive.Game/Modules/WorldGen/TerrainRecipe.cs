@@ -240,6 +240,16 @@ internal sealed class TerrainRecipe : ITerrainColumns
 
     CanyonInfluence? ITerrainColumns.CanyonAt(double x, double z) => regions is null ? null : regions.CanyonAt(x, z);
 
+    /// <summary>Whether <paramref name="x"/>, <paramref name="z"/> lies in a canyon and whether that canyon is a ruin canyon.</summary>
+    internal (bool InCanyon, bool IsRuin) CanyonKindAt(double x, double z)
+    {
+        if (regions?.CanyonAt(x, z) is not CanyonInfluence ci)
+            return (false, false);
+        IReadOnlyList<Canyon> canyons = regions.Canyons.Canyons;
+        bool isRuin = ci.Canyon >= 0 && ci.Canyon < canyons.Count && canyons[ci.Canyon].Source == CanyonSource.Ruin;
+        return (true, isRuin);
+    }
+
     IReadOnlyList<RiverCrossingCandidate>? ITerrainColumns.RiverCandidatesInCell(long cellX, long cellZ)
     {
         if (regions is null)

@@ -112,6 +112,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>The cues gameplay raises each update, and the one owner that plays them and the ambience.</summary>
     private Cues cues = new();
     private FeedbackModule feedback = null!;
+    private readonly MusicSystem music;
+    private readonly List<PoiSite> musicPois = [];
 
     /// <summary>The player-facing UI's action claims, turned into blast and build requests.</summary>
     private PlayerActionModule actions = null!;
@@ -152,6 +154,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         peopleCatalog = Modules.People.PeopleCatalog.Read(context.Content, townCulture);
         town = new TownModule(engine, townContent, ui.PublishTown);
         townCollision = new TownCollision(context.Content);
+        music = new MusicSystem(engine, context.Content);
         optionsStore = new GameOptionsStore(context.Engine);
         gameOptions = optionsStore.Load();
         ui.PublishOptions(gameOptions.Describe());
@@ -533,6 +536,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new DungeonDebugModule(() => Owner(dungeons))));
         RequireRegistration(registrar.Register(new Modules.Debugging.UpdateTimesDebugModule(() => walkingUpdates)));
         RequireRegistration(registrar.Register(new FeedbackDebugModule(() => Owner(feedback))));
+        RequireRegistration(registrar.Register(new MusicDebugModule(() => music)));
         RequireRegistration(registrar.Register(new ChemistryDebugModule(() => Owner(chemistry),
             () => { System.Numerics.Vector3 at = Owner(player).WorldPosition; return (at.X, at.Z); }, () => Owner(casting))));
         RequireRegistration(registrar.Register(CraftPlaytest.Create(() => Owner(player))));
@@ -554,6 +558,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
         catch
         {
+            music.Dispose();
             ui.Dispose();
             store.Dispose();
             optionsStore.Dispose();
@@ -564,7 +569,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     public ProductUpdateResult Update(ProductUpdate update)
     {
         RequireState(ProductLifecycleState.Running, nameof(Update));
+        if (HasMusicCatalogReload(update.ContentChanges))
+            music.Reload(context.Content);
         town.Present(update.Facts.HostElapsedSeconds, InTown());
+        music.Present(update.Facts.HostElapsedSeconds, CurrentMusicPlace(), town.Open);
         if (worldBuilt) feedback.SceneGain(town.OutdoorGain);
         bool watching = engine.CameraView.ReadSurface().Watching;
         watched = watching;
@@ -823,6 +831,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
         town.Dispose();
+        music.Dispose();
         mapView?.Dispose();
         if (worldBuilt)
         {
@@ -1009,6 +1018,111 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     }
 
     private readonly List<AppearanceFact> snapshotFacts = [];
+
+    private static bool HasMusicCatalogReload(ReadOnlySpan<ContentChange> changes)
+    {
+        foreach (ContentChange change in changes)
+        {
+            if (string.Equals(change.Path, MusicCatalog.ContentPath, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    private MusicPlace CurrentMusicPlace()
+    {
+        if (!worldBuilt || OnTitle)
+            return new MusicPlace(OnTitle: true);
+
+        System.Numerics.Vector3 feet = player.WorldFeetPosition;
+        string? buildingService = town.Open ? town.Selected?.Service : null;
+        string? undergroundKind = dungeons.ActiveUndergroundMusicKind(feet);
+        if (undergroundKind is not null)
+        {
+            return new MusicPlace(
+                BuildingService: buildingService,
+                UndergroundKind: undergroundKind,
+                SiteSeed: dungeons.ActiveUndergroundSeed);
+        }
+
+        string? settlementKind = null;
+        string? namedPlace = null;
+        long siteSeed = 0;
+        if (InTown() && town.Site is TownSite site)
+        {
+            settlementKind = site.Settlement.Kind == SettlementKind.TradingPost
+                ? "trading-post"
+                : site.Settlement.Kind.ToString().ToLowerInvariant();
+            if (site.Settlement.Capital)
+                namedPlace = "port-lee";
+            siteSeed = StableSeed(site.Key);
+        }
+
+        (bool inCanyon, bool isRuinCanyon) = terrain.Recipe.CanyonKindAt(feet.X, feet.Z);
+        string? poiKind = null;
+        if (isRuinCanyon)
+        {
+            poiKind = "ruin-canyon";
+        }
+        else if (settlementKind is null)
+        {
+            musicPois.Clear();
+            double poiRadius = music.Thresholds.PoiRadiusMetres;
+            terrain.Recipe.Placement.CollectSitesNear((long)Math.Floor(feet.X), (long)Math.Floor(feet.Z), poiRadius, musicPois);
+            double bestSq = poiRadius * poiRadius;
+            foreach (PoiSite candidate in musicPois)
+            {
+                string? mapped = candidate.Kind switch
+                {
+                    PoiKind.StandingStones => "standing-stones",
+                    PoiKind.Ruin => "ruin",
+                    PoiKind.Spring => "spring",
+                    _ => null,
+                };
+                if (mapped is null) continue;
+                double dx = candidate.X - feet.X, dz = candidate.Z - feet.Z;
+                double sq = (dx * dx) + (dz * dz);
+                if (sq < bestSq)
+                {
+                    bestSq = sq;
+                    poiKind = mapped;
+                    siteSeed = StableSeed(candidate.Id);
+                }
+            }
+        }
+
+        EnvironmentSample sample = weather.Here;
+        WeatherLook look = sky.Look;
+        bool isNight = WorldClock.IsNight(conditions.Time.DayFraction);
+        string? specialWeather = null;
+        if (look.Fall == WeatherFall.Glitter || sample.Channels.Arcane >= music.Thresholds.SpecialWeatherStrength)
+            specialWeather = "glass";
+        else if (look.Fall == WeatherFall.Dust)
+            specialWeather = "sand";
+
+        MapBiome biome = MapBiomes.Classify(worlds.Current.Map.Sample(feet.X, feet.Z));
+        return new MusicPlace(
+            NamedPlaceId: namedPlace,
+            BuildingService: buildingService,
+            PoiKindId: poiKind,
+            SettlementKindId: settlementKind,
+            SpecialWeatherId: specialWeather,
+            Biome: biome,
+            InCanyon: inCanyon,
+            IsNight: isNight,
+            Raining: look.Fall == WeatherFall.Rain,
+            Snowing: look.Fall == WeatherFall.Snow,
+            Precipitation: sample.Channels.Precipitation,
+            SiteSeed: siteSeed);
+    }
+
+    private static long StableSeed(string value)
+    {
+        ulong hash = 14695981039346656037UL;
+        foreach (char ch in value)
+            hash = (hash ^ ch) * 1099511628211UL;
+        return unchecked((long)hash);
+    }
 
     private enum ProductLifecycleState
     {

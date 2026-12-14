@@ -23,10 +23,11 @@ export type Route =
   | { page: 'globe'; folder?: string }
   | { page: 'culture'; tradition?: string }
   | { page: 'people'; settlement?: string }
-  | { page: 'wildlife'; kind?: string };
+  | { page: 'wildlife'; kind?: string }
+  | { page: 'music'; bucket?: string };
 
 /** The project's plugins (asset-studio.json). */
-export const PLUGINS = { world: 'world', towns: 'towns', globe: 'globe', culture: 'culture-map', people: 'people-census', inspector: 'wandering-inspector' } as const;
+export const PLUGINS = { world: 'world', towns: 'towns', globe: 'globe', culture: 'culture-map', people: 'people-census', music: 'music', inspector: 'wandering-inspector' } as const;
 export type PluginId = (typeof PLUGINS)[keyof typeof PLUGINS];
 export const SIBLINGS: readonly string[] = Object.values(PLUGINS);
 
@@ -42,6 +43,8 @@ export function pluginOf(page: Route['page']): PluginId {
       return PLUGINS.culture;
     case 'people':
       return PLUGINS.people;
+    case 'music':
+      return PLUGINS.music;
     default:
       return PLUGINS.world;
   }
@@ -71,6 +74,7 @@ export const cultureUrl = (tradition?: string): string => link(PLUGINS.culture, 
 export const peopleUrl = (settlement?: string): string => link(PLUGINS.people, settlement ? `/people/${encode(settlement)}` : '/people');
 /** The wildlife chart on the golden seed (#10616), optionally focused on one kind. */
 export const wildlifeUrl = (kind?: string): string => world(kind ? `/wildlife/${encode(kind)}` : '/wildlife');
+export const musicUrl = (bucket?: string): string => link(PLUGINS.music, bucket ? `/music/${encode(bucket)}` : '/music');
 /** The relief view (#11263), looking at x, z (world metres) from km away. */
 export const reliefUrl = (view?: { x: number; z: number; km: number }): string =>
   world(view ? `/relief/${Math.round(view.x)},${Math.round(view.z)},${Math.round(view.km)}` : '/relief');
@@ -113,6 +117,8 @@ export function parseView(view: string): Route | null {
       return { page: 'people', settlement: tail || undefined };
     case 'wildlife':
       return { page: 'wildlife', kind: tail || undefined };
+    case 'music':
+      return { page: 'music', bucket: tail || undefined };
     case 'system': {
       const level = decodeURIComponent(rest[0] ?? 'fine');
       const id = decodeURIComponent(rest.slice(1).join('/'));

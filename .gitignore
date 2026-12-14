@@ -35,3 +35,6 @@ __pycache__/
 
 # Asset Studio state (review store, concept images)
 .asset-studio/
+
+# Packed local runtime containers and build staging (synced via authoring/tools/music/sync.sh)
+/local/
