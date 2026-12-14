@@ -108,7 +108,7 @@ public sealed partial class CraftSurviveProduct
                 return sample.Wet ? (sample.Top, sample.Depth, sample.Ice) : null;
             });
         townPeople = new TownPeopleSim(townContent, peopleCatalog, nav, TownGroundAt);
-        peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world), peopleCatalog.Archetypes);
+        peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world), peopleCatalog.Archetypes, peopleCatalog.Animations);
         peoplePortrait = new PeoplePortraitView(engine);
         worldNotables = null;
         cachedKeeperSite = null;

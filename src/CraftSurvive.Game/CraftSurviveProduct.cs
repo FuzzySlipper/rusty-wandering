@@ -716,7 +716,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Mark("terrain");
         creatureStyle.Advance(update.Facts.HostElapsedSeconds);
         PublishSled();
-        PublishAppearanceSnapshot();
+        PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);
         debugOverlays.Publish(CurrentOverlayContext());
         walkingUpdates.Mark("snapshot");
         walkingUpdates.End(step.Step);
@@ -948,7 +948,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private IEnumerable<AppearanceFact> StyleFacts() => player.InSeparateSpace ? [] : [.. creatureStyle.Facts, .. placeStudy.Facts];
 
     /// <summary>The product's one complete appearance snapshot: every object it publishes.</summary>
-    private void PublishAppearanceSnapshot()
+    private void PublishAppearanceSnapshot(double deltaSeconds = 0d)
     {
         if (!worldBuilt)
         {
@@ -998,7 +998,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         terrain.AfterAppearanceSnapshot();
         chemistry.AfterAppearanceSnapshot();
         townPresence?.AfterAppearanceSnapshot();
-        peoplePresence?.AfterAppearanceSnapshot(drawn: watched && (town.Open || !mapOpen || mapView is null));
+        peoplePresence?.AfterAppearanceSnapshot(
+            drawn: watched && (town.Open || !mapOpen || mapView is null),
+            deltaSeconds: deltaSeconds > 0d ? deltaSeconds : 1d / 60d);
         peoplePortrait?.AfterAppearanceSnapshot(peoplePresence);
         creatureStyle.AfterAppearanceSnapshot();
         if (mapOpen) mapView?.AfterAppearanceSnapshot();

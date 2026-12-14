@@ -5,33 +5,44 @@ using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>Read-only runtime parahuman body and clip playback state for one resident (#11668).</summary>
+/// <summary>Read-only runtime parahuman body and clip playback state for one resident (#11668, #11720).</summary>
 internal readonly record struct PersonPresenceDebugState(
     bool Ready,
     bool Failed,
     bool Playing,
     string? Clip,
-    float Speed)
+    float Speed,
+    string? ActiveLayer = null,
+    bool LookAtActive = false)
 {
     internal string DescribeClip()
     {
         if (Failed) return "failed";
         if (!Ready) return "preparing";
-        if (Playing && !string.IsNullOrEmpty(Clip))
-            return string.Create(CultureInfo.InvariantCulture, $"{Clip}@{Speed:F1}x");
-        if (!string.IsNullOrEmpty(Clip))
-            return $"paused({Clip})";
-        return "ready(no-clip)";
+        string baseDesc = Playing && !string.IsNullOrEmpty(Clip)
+            ? string.Create(CultureInfo.InvariantCulture, $"{Clip}@{Speed:F1}x")
+            : !string.IsNullOrEmpty(Clip)
+                ? $"paused({Clip})"
+                : "ready(no-clip)";
+        if (!string.IsNullOrEmpty(ActiveLayer))
+            baseDesc += $"+{ActiveLayer}";
+        if (LookAtActive)
+            baseDesc += "+look";
+        return baseDesc;
     }
 }
 
 /// <summary>
-/// Decoupled runtime <c>rusty-parahuman</c> presentation for the single active stood town (#11641).
+/// Decoupled runtime <c>rusty-parahuman</c> presentation for the single active stood town (#11641, #11720).
 /// Consumes <see cref="TownPeopleSim"/>'s live <see cref="ActiveTownPersonSnapshot"/> poses and
 /// <see cref="PersonLookSpec"/> (never branching on gameplay roles), builds <see cref="CharacterLod.Low"/>
-/// crowd bodies via <see cref="ICharactersService"/> with Wandering Years' 1840s overlay, plays direct
-/// lowercase Mixamo-22 clips with zero foot IK and visibility/distance gating, and exposes the
-/// <see cref="CharacterLod.Medium"/> + <see cref="CharacterPortraitRequest"/> 3D portrait seam.
+/// crowd bodies via <see cref="ICharactersService"/> with Wandering Years' 1840s overlay, and drives a 3-tier
+/// animation stack from <see cref="PeopleAnimationsConfig"/> (<c>content/game/people/animations.json</c>):
+/// <list type="number">
+/// <item>Tier 1: Base full-body clip playback with smooth <c>FadeSeconds</c> crossfades and gentle periodic idle cycling.</item>
+/// <item>Tier 2: Masked upper-body override &amp; additive posture layers via <c>SetLayers</c> (<c>AnimationLayersRequest</c>).</item>
+/// <item>Tier 3: Distance-gated head/neck look-at <c>JointOverride</c> via <c>SetPose</c> within nearby range.</item>
+/// </list>
 /// </summary>
 internal sealed class PeoplePresence : IDisposable
 {
@@ -46,16 +57,34 @@ internal sealed class PeoplePresence : IDisposable
     internal const string ClipStroll = "stroll";
 
     private const string HipsJoint = "mixamorig:Hips";
+    private const string NeckJointName = "mixamorig:Neck";
+    private const string HeadJointName = "mixamorig:Head";
+    private const string AmbientBreatheLayerId = "additive-idle-breathe";
     private const string ClipProducer = "Studio Motion Builder Mixamo";
     private const string ClipLicense = "Local / Mixamo";
     private const uint CrowdSkinTextureSize = 256U;
     private const uint PortraitSkinTextureSize = 256U;
-    private const float AnimateDistanceMetres = 75f;
     private const float WalkStrideThreshold = 0.08f;
-    private const float ClipFadeSeconds = 0.18f;
     private const float SpeedQuantizeStep = 0.10f;
+    private const float LookAtEngageFovDegrees = 75f;
+    private const float LookAtSmoothRate = 5.5f;
+    private const float LookAtActiveEpsilon = 0.01f;
 
-    private static readonly string[] AllClips = [ClipIdle, ClipRelaxedIdle, ClipWork, ClipWalk, ClipStroll];
+    private sealed class ResolvedLayer(
+        string id,
+        uint clipIndex,
+        bool additive,
+        float weight,
+        float referenceTime,
+        AnimationJointWeight[] jointWeights)
+    {
+        internal string Id { get; } = id;
+        internal uint ClipIndex { get; } = clipIndex;
+        internal bool Additive { get; } = additive;
+        internal float Weight { get; } = weight;
+        internal float ReferenceTime { get; } = referenceTime;
+        internal AnimationJointWeight[] JointWeights { get; } = jointWeights;
+    }
 
     private sealed class ResidentBody(PersonId personId, ulong objectId, CharacterBody body, ulong recipeSeed)
     {
@@ -71,6 +100,20 @@ internal sealed class PeoplePresence : IDisposable
         internal string? PlayingClip { get; set; }
         internal float PlayingSpeed { get; set; }
         internal bool Playing { get; set; }
+        internal int IdleVariantEpoch { get; set; }
+        internal double NextIdleVariationAt { get; set; }
+        internal string? LastActivity { get; set; }
+        internal uint? NeckJoint { get; set; }
+        internal uint? HeadJoint { get; set; }
+        internal Dictionary<string, ResolvedLayer>? Layers { get; set; }
+        internal string? ActiveLayerId { get; set; }
+        internal string? RequestedLayerId { get; set; }
+        internal float RequestedLayerWeight { get; set; } = 1f;
+        internal float RequestedLayerTime { get; set; }
+        internal float LookAtWeight { get; set; }
+        internal float LookAtYawRad { get; set; }
+        internal float LookAtPitchRad { get; set; }
+        internal bool LookAtApplied { get; set; }
         internal ActiveTownPersonSnapshot LastSnapshot { get; set; }
     }
 
@@ -138,12 +181,15 @@ internal sealed class PeoplePresence : IDisposable
     private readonly IEngineContext engine;
     private readonly Func<Vector3, Vector3> toLocal;
     private readonly ParahumanArchetypeCatalog? archetypes;
+    private readonly PeopleAnimationsConfig animations;
     private readonly bool deferredBodies;
     private readonly bool includeGarments;
     private readonly AppearanceIdPool idPool;
     private readonly Dictionary<PersonId, ResidentBody> residents = [];
     private readonly List<RetiredResources> retired = [];
     private readonly HashSet<PersonId> seenThisFrame = [];
+    private readonly JointOverride[] lookAtScratch = new JointOverride[2];
+    private readonly AnimationClipLayer[] layerScratch = new AnimationClipLayer[1];
 
     private CharacterBundleHandle? bundle;
     private RenderResource? clipPack;
@@ -152,12 +198,14 @@ internal sealed class PeoplePresence : IDisposable
     private string? initError;
     private string? activeTownKey;
     private Vector3 lastPlayerWorldPos;
+    private double animClockSeconds;
     private bool disposed;
 
     internal PeoplePresence(
         IEngineContext engine,
         Func<Vector3, Vector3> toLocal,
         ParahumanArchetypeCatalog? archetypes = null,
+        PeopleAnimationsConfig? animations = null,
         bool deferredBodies = true,
         bool includeGarments = true,
         int slotLimit = ProductIds.PeopleAppearanceLimit)
@@ -165,6 +213,7 @@ internal sealed class PeoplePresence : IDisposable
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
         this.archetypes = archetypes;
+        this.animations = animations ?? PeopleAnimationsConfig.Default;
         this.deferredBodies = deferredBodies;
         this.includeGarments = includeGarments;
         if (slotLimit <= 0 || slotLimit > ProductIds.PeopleAppearanceLimit)
@@ -179,19 +228,52 @@ internal sealed class PeoplePresence : IDisposable
     internal int ReadyBodyCount => residents.Values.Count(r => r.Ready);
     internal int PreparingBodyCount => residents.Values.Count(r => !r.Ready && !r.Failed);
     internal int AnimatingCount => residents.Values.Count(r => r.Playing);
+    internal int LayeredCount => residents.Values.Count(r => r.ActiveLayerId is not null);
+    internal int LookAtCount => residents.Values.Count(r => r.LookAtApplied);
     internal int FailedBodyCount => residents.Values.Count(r => r.Failed);
 
-    /// <summary>Looks up one resident's live runtime parahuman body and clip playback state for debug inspection (#11668).</summary>
+    /// <summary>Looks up one resident's live runtime parahuman body and clip playback state for debug inspection (#11668, #11720).</summary>
     internal bool TryGetDebugState(PersonId personId, out PersonPresenceDebugState state)
     {
         if (!disposed && residents.TryGetValue(personId, out ResidentBody? entry))
         {
-            state = new PersonPresenceDebugState(entry.Ready, entry.Failed, entry.Playing, entry.PlayingClip, entry.PlayingSpeed);
+            state = new PersonPresenceDebugState(
+                entry.Ready,
+                entry.Failed,
+                entry.Playing,
+                entry.PlayingClip,
+                entry.PlayingSpeed,
+                entry.ActiveLayerId,
+                entry.LookAtApplied);
             return true;
         }
 
         state = default;
         return false;
+    }
+
+    /// <summary>
+    /// Requests a named masked override or additive layer from <c>animations.json</c> onto one ready resident (#11720),
+    /// applied on the next <see cref="AfterAppearanceSnapshot"/> call (pass <c>null</c> to clear).
+    /// </summary>
+    internal bool TrySetLayer(PersonId personId, string? layerId, float timeSeconds = 0f, float weightScale = 1f)
+    {
+        if (disposed || !residents.TryGetValue(personId, out ResidentBody? entry))
+            return false;
+
+        if (string.IsNullOrEmpty(layerId))
+        {
+            entry.RequestedLayerId = null;
+            return true;
+        }
+
+        if (!animations.Layers.ContainsKey(layerId))
+            return false;
+
+        entry.RequestedLayerId = layerId;
+        entry.RequestedLayerTime = MathF.Max(0f, timeSeconds);
+        entry.RequestedLayerWeight = Math.Clamp(weightScale, 0f, 1f);
+        return true;
     }
 
     /// <summary>
@@ -292,10 +374,11 @@ internal sealed class PeoplePresence : IDisposable
     }
 
     /// <summary>
-    /// Creates animation instances for newly published bodies, drives direct lowercase clip playback gated by
-    /// visibility and player distance (zero foot IK), and disposes retired resources safely after the snapshot.
+    /// Creates animation instances for newly published bodies, drives the 3-tier townsfolk animation stack
+    /// (declarative base crossfades + periodic idle variation, masked/additive layers, and distance-gated
+    /// head/neck look-at <c>SetPose</c>), and disposes retired resources safely after the snapshot (#11641, #11720).
     /// </summary>
-    internal void AfterAppearanceSnapshot(bool drawn)
+    internal void AfterAppearanceSnapshot(bool drawn, double deltaSeconds = 1d / 60d)
     {
         if (disposed) return;
 
@@ -304,7 +387,14 @@ internal sealed class PeoplePresence : IDisposable
 
         if (!ResourcesReady) return;
 
-        // 2. Drive direct clip playback ONLY for bodies currently drawn and within AnimateDistanceMetres.
+        double dt = Math.Clamp(deltaSeconds, 0d, 0.25d);
+        if (drawn) animClockSeconds += dt;
+
+        float animDistSq = animations.Defaults.AnimateDistanceMetres * animations.Defaults.AnimateDistanceMetres;
+        float lookMaxDist = animations.PoseControls.LookAtMaxDistanceMetres;
+        float lookMaxDistSq = lookMaxDist * lookMaxDist;
+
+        // 2. Drive 3-tier animation ONLY for bodies currently drawn and within AnimateDistanceMetres.
         foreach (ResidentBody entry in residents.Values)
         {
             if (!entry.Ready || entry.Appearance is not Appearance appearance) continue;
@@ -316,7 +406,7 @@ internal sealed class PeoplePresence : IDisposable
             }
 
             float distSq = Vector3.DistanceSquared(entry.LastSnapshot.WorldPos, lastPlayerWorldPos);
-            if (distSq > AnimateDistanceMetres * AnimateDistanceMetres)
+            if (distSq > animDistSq)
             {
                 PauseEntry(entry);
                 continue;
@@ -324,7 +414,23 @@ internal sealed class PeoplePresence : IDisposable
 
             entry.Instance ??= engine.Animation.CreateInstance(new AnimationInstanceRequest(appearance, entry.ObjectId));
 
-            (string desiredClip, float desiredSpeed) = SelectClip(entry.LastSnapshot);
+            // Advance periodic idle variation timer so anchored townsfolk naturally shift posture over time.
+            bool walking = entry.LastSnapshot.State == TownPersonState.Walking
+                && entry.LastSnapshot.Stride >= WalkStrideThreshold;
+            if (!string.Equals(entry.LastActivity, entry.LastSnapshot.Activity, StringComparison.Ordinal))
+            {
+                entry.LastActivity = entry.LastSnapshot.Activity;
+                entry.NextIdleVariationAt = animClockSeconds + NextIdleVariationDuration(entry.PersonId, entry.IdleVariantEpoch);
+            }
+            else if (!walking && animClockSeconds >= entry.NextIdleVariationAt)
+            {
+                entry.IdleVariantEpoch++;
+                entry.NextIdleVariationAt = animClockSeconds + NextIdleVariationDuration(entry.PersonId, entry.IdleVariantEpoch);
+            }
+
+            // Tier 1: Declarative base full-body clip playback with smooth FadeSeconds crossfade.
+            (string desiredClip, float desiredSpeed, float fadeSeconds) = SelectClip(
+                entry.LastSnapshot, animations, entry.IdleVariantEpoch);
             float quantizedSpeed = MathF.Round(desiredSpeed / SpeedQuantizeStep) * SpeedQuantizeStep;
             bool changed = !entry.Playing
                 || !string.Equals(entry.PlayingClip, desiredClip, StringComparison.Ordinal)
@@ -333,7 +439,7 @@ internal sealed class PeoplePresence : IDisposable
             if (changed)
             {
                 float phase = entry.Playing ? 0f : (float)TownPopulation.Unit($"clip-phase|{entry.PersonId.Value}");
-                float fade = entry.Playing ? ClipFadeSeconds : 0f;
+                float fade = entry.Playing ? fadeSeconds : 0f;
                 engine.Animation.SetPlayback(new AnimationPlaybackRequest(
                     entry.Instance,
                     AnimationPlaybackKind.Play,
@@ -349,6 +455,12 @@ internal sealed class PeoplePresence : IDisposable
                 entry.PlayingClip = desiredClip;
                 entry.PlayingSpeed = quantizedSpeed;
             }
+
+            // Tier 2: Masked upper-body override / additive posture layers via SetLayers.
+            UpdateLayers(entry, walking, distSq <= lookMaxDistSq);
+
+            // Tier 3: Distance-gated head/neck look-at JointOverride via SetPose.
+            UpdateLookAt(entry, distSq, lookMaxDist, (float)dt);
         }
     }
 
@@ -398,7 +510,8 @@ internal sealed class PeoplePresence : IDisposable
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
         $"town={activeTownKey ?? "none"} ready={ReadyBodyCount}/{ActiveBodyCount} preparing={PreparingBodyCount} " +
-        $"animating={AnimatingCount} failed={FailedBodyCount} overlay={overlayLoaded} bundle={(ResourcesReady ? "open" : initError ?? "unopened")}");
+        $"animating={AnimatingCount} clips={animations.Clips.Length} layered={LayeredCount} lookAt={LookAtCount} " +
+        $"failed={FailedBodyCount} overlay={overlayLoaded} bundle={(ResourcesReady ? "open" : initError ?? "unopened")}");
 
     public void Dispose()
     {
@@ -427,7 +540,7 @@ internal sealed class PeoplePresence : IDisposable
         resourcesInitialized = true;
         try
         {
-            using ContentReference clipsRef = engine.Content.OpenReference(new(ClipsPath));
+            using ContentReference clipsRef = engine.Content.OpenReference(new(animations.ClipPackPath));
             clipPack = engine.Animation.OpenAnimationClipPackFromContent(new(clipsRef));
 
             CharacterBundleHandle opened = engine.Characters.OpenBundle(new CharacterBundleRequest(BaseBundlePath));
@@ -465,7 +578,12 @@ internal sealed class PeoplePresence : IDisposable
         CharacterBodyRequest request = new(
             bundle!.Value, recipe, CharacterLod.Low, clipPack!, CrowdSkinTextureSize, Nearest: true, Deferred: deferredBodies, SoftSlots: "");
         CharacterBody body = engine.Characters.CreateBody(request);
-        ResidentBody entry = new(snap.Person.Id, objectId, body, snap.Person.RecipeSeed) { LastSnapshot = snap };
+        ResidentBody entry = new(snap.Person.Id, objectId, body, snap.Person.RecipeSeed)
+        {
+            LastSnapshot = snap,
+            LastActivity = snap.Activity,
+            NextIdleVariationAt = animClockSeconds + NextIdleVariationDuration(snap.Person.Id, 0),
+        };
         if (body.Ready)
             FinalizeReadyBody(entry, body);
         return entry;
@@ -490,19 +608,203 @@ internal sealed class PeoplePresence : IDisposable
     {
         engine.Animation.AssociateAnimationClipPackByJointNames(new(built.Mesh, clipPack!, ClipProducer, ClipLicense));
         Vector3 hipsScale = new(built.HipsScale, built.HipsScale, built.HipsScale);
-        foreach (string clip in AllClips)
+        foreach (string clip in animations.Clips)
             engine.Animation.FitAnimationClipTranslation(new(built.Mesh, clipPack!, clip, HipsJoint, hipsScale, Vector3.Zero));
+
+        // Cache clip and joint indices once per ready body so Tier 2 SetLayers & Tier 3 SetPose run with zero lookups.
+        CacheRigIndices(entry, built.Mesh);
+
         entry.Appearance = engine.Animation.CreateAnimatedMeshAppearance(new(built.Mesh));
         entry.Ready = true;
     }
 
+    private void CacheRigIndices(ResidentBody entry, RenderResource mesh)
+    {
+        Dictionary<string, uint> jointByName = new(StringComparer.Ordinal);
+        ReadOnlySpan<AnimationJointInfo> joints = engine.Animation.ReadJoints(mesh).Span;
+        for (int i = 0; i < joints.Length; i++)
+            jointByName[joints[i].Id] = (uint)i;
+
+        if (jointByName.TryGetValue(NeckJointName, out uint neck)) entry.NeckJoint = neck;
+        if (jointByName.TryGetValue(HeadJointName, out uint head)) entry.HeadJoint = head;
+
+        if (animations.Layers.Count == 0) return;
+
+        Dictionary<string, uint> clipByName = new(StringComparer.Ordinal);
+        ReadOnlySpan<AnimationClipInfo> clips = engine.Animation.ReadClips(mesh).Span;
+        for (int i = 0; i < clips.Length; i++)
+            clipByName[clips[i].Name] = (uint)i;
+
+        Dictionary<string, ResolvedLayer> resolved = new(StringComparer.Ordinal);
+        foreach (PeopleAnimationLayerSpec spec in animations.Layers.Values)
+        {
+            if (!clipByName.TryGetValue(spec.ClipId, out uint clipIdx)) continue;
+            List<AnimationJointWeight> weights = [];
+            foreach (KeyValuePair<string, float> kv in spec.JointWeights)
+            {
+                if (jointByName.TryGetValue(kv.Key, out uint jIdx))
+                    weights.Add(new AnimationJointWeight(jIdx, kv.Value));
+            }
+
+            resolved[spec.Id] = new ResolvedLayer(
+                spec.Id,
+                clipIdx,
+                spec.Mode == PeopleAnimationLayerMode.Additive,
+                spec.Weight,
+                spec.ReferenceTime,
+                [.. weights]);
+        }
+
+        entry.Layers = resolved;
+    }
+
+    private void UpdateLayers(ResidentBody entry, bool walking, bool nearby)
+    {
+        if (entry.Instance is null || entry.Layers is null) return;
+
+        string? desiredId = entry.RequestedLayerId;
+        float weightScale = entry.RequestedLayerWeight;
+        float timeSeconds = entry.RequestedLayerTime;
+
+        // When no explicit gameplay layer is requested, apply a subtle additive breathing/posture layer on nearby anchored idles.
+        if (desiredId is null && nearby && !walking && entry.PlayingClip is ClipIdle or ClipRelaxedIdle
+            && entry.Layers.ContainsKey(AmbientBreatheLayerId))
+        {
+            desiredId = AmbientBreatheLayerId;
+            weightScale = 1f;
+            float phaseOffset = (float)(TownPopulation.Unit($"layer-phase|{entry.PersonId.Value}") * 6.0);
+            timeSeconds = (float)((animClockSeconds + phaseOffset) % 9.5);
+        }
+
+        if (desiredId is not null && entry.Layers.TryGetValue(desiredId, out ResolvedLayer? layer))
+        {
+            float w = Math.Clamp(layer.Weight * weightScale, 0f, 1f);
+            layerScratch[0] = new AnimationClipLayer(
+                layer.ClipIndex,
+                timeSeconds,
+                false,
+                w,
+                layer.Additive,
+                layer.ReferenceTime,
+                0U,
+                (uint)layer.JointWeights.Length);
+            engine.Animation.SetLayers(new AnimationLayersRequest(entry.Instance, layerScratch, layer.JointWeights));
+            entry.ActiveLayerId = desiredId;
+        }
+        else if (entry.ActiveLayerId is not null)
+        {
+            engine.Animation.SetLayers(new AnimationLayersRequest(
+                entry.Instance, ReadOnlyMemory<AnimationClipLayer>.Empty, ReadOnlyMemory<AnimationJointWeight>.Empty));
+            entry.ActiveLayerId = null;
+        }
+    }
+
+    private void UpdateLookAt(ResidentBody entry, float distSq, float maxDist, float dt)
+    {
+        if (entry.Instance is null || entry.HeadJoint is null) return;
+
+        PeoplePoseControlsSpec cfg = animations.PoseControls;
+        float targetWeight = 0f;
+        float targetYaw = 0f;
+        float targetPitch = 0f;
+
+        if (maxDist > 0f && distSq <= maxDist * maxDist && distSq > 0.04f)
+        {
+            Vector3 toPlayer = lastPlayerWorldPos - entry.LastSnapshot.WorldPos;
+            float dist = MathF.Sqrt(distSq);
+            float sinY = MathF.Sin(entry.LastSnapshot.YawRadians);
+            float cosY = MathF.Cos(entry.LastSnapshot.YawRadians);
+            // Local +Z is forward (sinY, cosY); local +X is character-left (cosY, -sinY).
+            float fwdDot = (toPlayer.X * sinY) + (toPlayer.Z * cosY);
+            float leftDot = (toPlayer.X * cosY) - (toPlayer.Z * sinY);
+            float relYawRad = MathF.Atan2(leftDot, fwdDot);
+            float engageRad = LookAtEngageFovDegrees * (MathF.PI / 180f);
+
+            if (MathF.Abs(relYawRad) <= engageRad)
+            {
+                float maxYawRad = cfg.LookAtMaxYawDegrees * (MathF.PI / 180f);
+                float maxPitchRad = cfg.LookAtMaxPitchDegrees * (MathF.PI / 180f);
+                float horiz = MathF.Sqrt((toPlayer.X * toPlayer.X) + (toPlayer.Z * toPlayer.Z));
+                float dy = (lastPlayerWorldPos.Y + cfg.LookAtEyeHeightMetres) - (entry.LastSnapshot.WorldPos.Y + cfg.LookAtEyeHeightMetres);
+                targetYaw = Math.Clamp(relYawRad, -maxYawRad, maxYawRad);
+                targetPitch = Math.Clamp(-MathF.Atan2(dy, MathF.Max(horiz, 0.25f)), -maxPitchRad, maxPitchRad);
+
+                float distFade = dist <= cfg.LookAtFadeStartMetres
+                    ? 1f
+                    : Math.Clamp((maxDist - dist) / MathF.Max(0.1f, maxDist - cfg.LookAtFadeStartMetres), 0f, 1f);
+                float fovFade = 1f - Math.Clamp((MathF.Abs(relYawRad) - maxYawRad) / MathF.Max(0.1f, engageRad - maxYawRad), 0f, 1f);
+                targetWeight = distFade * fovFade;
+            }
+        }
+
+        float alpha = dt <= 0f ? 1f : 1f - MathF.Exp(-LookAtSmoothRate * dt);
+        entry.LookAtWeight += (targetWeight - entry.LookAtWeight) * alpha;
+        entry.LookAtYawRad += (targetYaw - entry.LookAtYawRad) * alpha;
+        entry.LookAtPitchRad += (targetPitch - entry.LookAtPitchRad) * alpha;
+
+        if (entry.LookAtWeight > LookAtActiveEpsilon)
+        {
+            int count = 0;
+            if (entry.NeckJoint is uint neck && cfg.LookAtNeckWeight > 0f)
+            {
+                Quaternion qNeck = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LookAtYawRad * cfg.LookAtNeckWeight)
+                    * Quaternion.CreateFromAxisAngle(Vector3.UnitX, entry.LookAtPitchRad * cfg.LookAtNeckWeight);
+                lookAtScratch[count++] = JointOverride.AddLocalRotation(neck, qNeck, entry.LookAtWeight);
+            }
+
+            if (cfg.LookAtHeadWeight > 0f)
+            {
+                Quaternion qHead = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LookAtYawRad * cfg.LookAtHeadWeight)
+                    * Quaternion.CreateFromAxisAngle(Vector3.UnitX, entry.LookAtPitchRad * cfg.LookAtHeadWeight);
+                lookAtScratch[count++] = JointOverride.AddLocalRotation(entry.HeadJoint.Value, qHead, entry.LookAtWeight);
+            }
+
+            engine.Animation.SetPose(new AnimationPoseRequest(
+                entry.Instance, ReadOnlyMemory<TwoBoneIk>.Empty, lookAtScratch.AsMemory(0, count)));
+            entry.LookAtApplied = true;
+        }
+        else if (entry.LookAtApplied)
+        {
+            engine.Animation.SetPose(new AnimationPoseRequest(
+                entry.Instance, ReadOnlyMemory<TwoBoneIk>.Empty, ReadOnlyMemory<JointOverride>.Empty));
+            entry.LookAtWeight = 0f;
+            entry.LookAtApplied = false;
+        }
+    }
+
+    private double NextIdleVariationDuration(PersonId id, int epoch)
+    {
+        double lo = animations.Defaults.IdleVariationMinSeconds;
+        double hi = animations.Defaults.IdleVariationMaxSeconds;
+        double u = TownPopulation.Unit($"idle-dur|{id.Value}|{epoch}");
+        return lo + ((hi - lo) * u);
+    }
+
     private void PauseEntry(ResidentBody entry)
     {
-        if (!entry.Playing || entry.Instance is null) return;
-        engine.Animation.SetPlayback(new AnimationPlaybackRequest(
-            entry.Instance, AnimationPlaybackKind.Stop, "", AnimationLoopMode.Once, 1f, 0f, false, 0f, false, 0f));
-        entry.Playing = false;
-        entry.PlayingClip = null;
+        if (entry.Instance is null) return;
+        if (entry.Playing)
+        {
+            engine.Animation.SetPlayback(new AnimationPlaybackRequest(
+                entry.Instance, AnimationPlaybackKind.Stop, "", AnimationLoopMode.Once, 1f, 0f, false, 0f, false, 0f));
+            entry.Playing = false;
+            entry.PlayingClip = null;
+        }
+
+        if (entry.ActiveLayerId is not null)
+        {
+            engine.Animation.SetLayers(new AnimationLayersRequest(
+                entry.Instance, ReadOnlyMemory<AnimationClipLayer>.Empty, ReadOnlyMemory<AnimationJointWeight>.Empty));
+            entry.ActiveLayerId = null;
+        }
+
+        if (entry.LookAtApplied)
+        {
+            engine.Animation.SetPose(new AnimationPoseRequest(
+                entry.Instance, ReadOnlyMemory<TwoBoneIk>.Empty, ReadOnlyMemory<JointOverride>.Empty));
+            entry.LookAtWeight = 0f;
+            entry.LookAtApplied = false;
+        }
     }
 
     private void RetireAll()
@@ -525,6 +827,8 @@ internal sealed class PeoplePresence : IDisposable
         entry.Appearance = null;
         entry.InSnapshot = false;
         entry.Playing = false;
+        entry.ActiveLayerId = null;
+        entry.LookAtApplied = false;
     }
 
     private void FlushRetired()
@@ -541,25 +845,55 @@ internal sealed class PeoplePresence : IDisposable
         retired.Clear();
     }
 
-    /// <summary>Selects a lowercase clip ID and speed purely from live locomotion/activity state (zero role branching).</summary>
+    /// <summary>Backwards-compatible clip selector delegating to <see cref="PeopleAnimationsConfig.Default"/>.</summary>
     internal static (string ClipId, float Speed) SelectClip(ActiveTownPersonSnapshot snap)
+    {
+        (string clip, float speed, _) = SelectClip(snap, PeopleAnimationsConfig.Default, variantEpoch: 0);
+        return (clip, speed);
+    }
+
+    /// <summary>Selects a declarative lowercase clip ID, speed, and crossfade duration purely from live state &amp; <c>animations.json</c> (zero role branching).</summary>
+    internal static (string ClipId, float Speed, float FadeSeconds) SelectClip(
+        ActiveTownPersonSnapshot snap,
+        PeopleAnimationsConfig config,
+        int variantEpoch)
     {
         if (snap.State == TownPersonState.Walking && snap.Stride >= WalkStrideThreshold)
         {
-            string walkClip = snap.Activity == "stroll" ? ClipStroll : ClipWalk;
-            float speed = Math.Clamp(0.65f + (snap.Stride * 0.55f), 0.65f, 1.30f);
-            return (walkClip, speed);
+            string locoKey = snap.Stride >= config.Defaults.HurryStrideThreshold && config.States.ContainsKey("locomotion.hurry")
+                ? "locomotion.hurry"
+                : snap.Activity == "stroll"
+                    ? "locomotion.stroll"
+                    : "locomotion.walk";
+            PeopleAnimationStateSpec state = config.States[locoKey];
+            string clip = PickWeightedClip(state.Choices, TownPopulation.Unit($"loco-clip|{snap.Person.Id.Value}|{locoKey}"));
+            float speed = Math.Clamp(0.65f + (snap.Stride * 0.55f), state.MinRate, state.MaxRate);
+            return (clip, speed, state.FadeSeconds);
         }
 
-        double pick = TownPopulation.Unit($"idle-clip|{snap.Person.Id.Value}|{snap.Activity}");
-        float rate = 0.90f + ((float)TownPopulation.Unit($"idle-rate|{snap.Person.Id.Value}") * 0.20f);
-        if (snap.Activity == "work")
+        string idleKey = $"idle.{snap.Activity}";
+        if (!config.States.TryGetValue(idleKey, out PeopleAnimationStateSpec? idleState))
+            idleState = config.States["idle.default"];
+
+        double pick = TownPopulation.Unit($"idle-clip|{snap.Person.Id.Value}|{snap.Activity}|{variantEpoch}");
+        string idleClip = PickWeightedClip(idleState.Choices, pick);
+        float rate = idleState.MinRate + ((float)TownPopulation.Unit($"idle-rate|{snap.Person.Id.Value}|{variantEpoch}") * (idleState.MaxRate - idleState.MinRate));
+        return (idleClip, rate, idleState.FadeSeconds);
+    }
+
+    private static string PickWeightedClip(PeopleAnimationChoice[] choices, double unit)
+    {
+        double total = 0;
+        for (int i = 0; i < choices.Length; i++) total += choices[i].Weight;
+        if (total <= 0) return choices[0].ClipId;
+        double target = Math.Clamp(unit, 0d, 0.9999999d) * total;
+        double acc = 0;
+        for (int i = 0; i < choices.Length; i++)
         {
-            string workClip = pick < 0.45 ? ClipWork : pick < 0.75 ? ClipRelaxedIdle : ClipIdle;
-            return (workClip, rate);
+            acc += choices[i].Weight;
+            if (target <= acc) return choices[i].ClipId;
         }
 
-        string idleClip = pick < 0.5 ? ClipIdle : ClipRelaxedIdle;
-        return (idleClip, rate);
+        return choices[^1].ClipId;
     }
 }

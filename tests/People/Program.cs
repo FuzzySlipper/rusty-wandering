@@ -1663,6 +1663,77 @@ Check.Section("Coherent data-driven archetype ensembles: all 12 archetypes, 2400
     }
 });
 
+Check.Section("Townsfolk 3-tier animation catalog, validation & periodic idle variety (#11720)", () =>
+{
+    PeopleAnimationsConfig anim = people.Animations;
+    Check.Equal("people/parahuman/townsfolk.clips.glb", anim.ClipPackPath, "animations.json targets townsfolk.clips.glb");
+    Check.Equal(13, anim.Clips.Length, "animations.json declares all 13 audited Mixamo clips");
+    Check.That(anim.States.Count >= 9, $"expected at least 9 declarative states (got {anim.States.Count})");
+    foreach (string requiredState in new[]
+    {
+        "locomotion.walk", "locomotion.stroll", "locomotion.hurry",
+        "idle.default", "idle.work", "idle.errand", "idle.midday", "idle.evening-social", "idle.morning-yard",
+    })
+    {
+        Check.That(anim.States.ContainsKey(requiredState), $"missing required state '{requiredState}' in animations.json");
+    }
+
+    foreach (string requiredLayer in new[] { "upper-body-work", "upper-body-crossed", "additive-idle-breathe" })
+    {
+        Check.That(anim.Layers.TryGetValue(requiredLayer, out PeopleAnimationLayerSpec? layer)
+            && layer.JointWeights.Count > 0, $"missing or empty layer '{requiredLayer}' in animations.json");
+    }
+
+    Check.That(anim.PoseControls.LookAtMaxDistanceMetres > 5f && anim.PoseControls.LookAtMaxYawDegrees is > 10f and <= 60f,
+        "poseControls look-at bounds must be sensible");
+
+    // Validation guard: undeclared clip references must fail fast.
+    bool threwBadClip = false;
+    try
+    {
+        PeopleAnimationsConfig.Read("""
+        {
+          "clipPack": "people/parahuman/townsfolk.clips.glb",
+          "defaults": { "fadeSeconds": 0.2, "animateDistanceMetres": 75, "idleVariationMinSeconds": 9, "idleVariationMaxSeconds": 18, "hurryStrideThreshold": 1.35 },
+          "clips": ["idle"],
+          "states": {
+            "locomotion.walk": { "fadeSeconds": 0.2, "minRate": 0.8, "maxRate": 1.2, "choices": [{ "clip": "missing_clip", "weight": 1 }] },
+            "locomotion.stroll": { "fadeSeconds": 0.2, "minRate": 0.8, "maxRate": 1.2, "choices": [{ "clip": "idle", "weight": 1 }] },
+            "idle.default": { "fadeSeconds": 0.2, "minRate": 0.8, "maxRate": 1.2, "choices": [{ "clip": "idle", "weight": 1 }] }
+          },
+          "layers": {},
+          "poseControls": { "lookAtEnabled": true, "lookAtMaxDistanceMetres": 14, "lookAtMaxYawDegrees": 38, "lookAtMaxPitchDegrees": 18, "lookAtNeckShare": 0.35, "lookAtHeadShare": 0.65, "lookAtBlendSpeed": 5.5 }
+        }
+        """);
+    }
+    catch (InvalidDataException) { threwBadClip = true; }
+    Check.That(threwBadClip, "PeopleAnimationsConfig.Read must reject undeclared clip IDs");
+
+    // Locomotion & periodic idle variation check (zero role branching).
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    var resident = roster.People[0];
+
+    TownAnchor anchor = default!;
+    ActiveTownPersonSnapshot walkSnap = new(resident, TownPersonState.Walking, Vector3.Zero, 0f, 1.0f, "errand", "", anchor, anchor);
+    ActiveTownPersonSnapshot strollSnap = new(resident, TownPersonState.Walking, Vector3.Zero, 0f, 0.85f, "stroll", "", anchor, anchor);
+    ActiveTownPersonSnapshot hurrySnap = new(resident, TownPersonState.Walking, Vector3.Zero, 0f, 1.60f, "errand", "", anchor, anchor);
+    ActiveTownPersonSnapshot workIdleSnap = new(resident, TownPersonState.Anchored, Vector3.Zero, 0f, 0f, "work", "", anchor, anchor);
+
+    (string walkClip, _, _) = PeoplePresence.SelectClip(walkSnap, anim, variantEpoch: 0);
+    (string strollClip, _, _) = PeoplePresence.SelectClip(strollSnap, anim, variantEpoch: 0);
+    (string hurryClip, _, _) = PeoplePresence.SelectClip(hurrySnap, anim, variantEpoch: 0);
+    Check.That(walkClip is "walk" or "walk_gentle" or "walk_easy", $"walk gait selected unexpected clip '{walkClip}'");
+    Check.That(strollClip is "stroll" or "stroll_gentle", $"stroll gait selected unexpected clip '{strollClip}'");
+    Check.Equal("hurry", hurryClip, "hurry stride threshold selects hurry clip");
+
+    HashSet<string> idleVarieties = [];
+    for (int epoch = 0; epoch < 24; epoch++)
+        idleVarieties.Add(PeoplePresence.SelectClip(workIdleSnap, anim, variantEpoch: epoch).ClipId);
+    Check.That(idleVarieties.Count >= 3, $"periodic idle cycling should vary across clips (got [{string.Join(", ", idleVarieties)}])");
+});
+
 Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, animates visible Low crowds, and builds Medium 3D portraits (#11641)", () =>
 {
     Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
@@ -1687,15 +1758,19 @@ Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, 
 
         // Cap test sample to 4 visible residents (male + female mix) so EngineTestHost stays fast in CI while testing real crowd flow.
         List<ActiveTownPersonSnapshot> sample = [.. visible.Take(4)];
-        Vector3 nearPlayer = sample[0].WorldPos + new Vector3(2f, 0f, 2f);
+        // Place player 3 m in front of sample[0] along its facing yaw so Tier 3 head/neck look-at engages cleanly (#11720).
+        Vector3 facing0 = new(MathF.Sin(sample[0].YawRadians), 0f, MathF.Cos(sample[0].YawRadians));
+        Vector3 nearPlayer = sample[0].WorldPos + (facing0 * 3f) + new Vector3(0.75f, 0f, 0f);
 
-        using PeoplePresence presence = new(engine, w => w - origin, people.Archetypes, deferredBodies: false, includeGarments: true);
+        using PeoplePresence presence = new(engine, w => w - origin, people.Archetypes, people.Animations, deferredBodies: false, includeGarments: true);
         presence.Sync(site.Key, sample, nearPlayer);
 
         Check.That(presence.ResourcesReady, $"PeoplePresence should open base bundle & clip pack cleanly (err={presence.InitError})");
         Check.That(presence.OverlayLoaded, "PeoplePresence should layer Wandering Years 1840s overlay via ExtendBundle");
         Check.Equal(sample.Count, presence.ReadyBodyCount, "all sampled CharacterLod.Low bodies must build cleanly");
         Check.Equal(0, presence.FailedBodyCount, "no resident body build should fail");
+        Check.That(presence.Readout().Contains("clips=13", StringComparison.Ordinal),
+            $"PeoplePresence readout should report 13 clips (got: {presence.Readout()})");
 
         AppearanceFact[] facts = presence.Facts(visible: true);
         Check.Equal(sample.Count, facts.Length, "Facts emits one AppearanceFact per ready visible resident");
@@ -1703,19 +1778,36 @@ Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, 
             && f.ObjectId < ProductIds.PeopleAppearanceBase + (ulong)ProductIds.PeopleAppearanceLimit),
             "people appearance IDs must stay inside ProductIds.PeopleAppearanceBase range");
 
-        // Publish snapshot and drive direct clip playback while visible/watched.
+        // Publish snapshot and drive Tier 1 base playback + Tier 3 head/neck look-at while visible/watched (#11720).
         engine.Graphics.PublishSnapshot(facts);
-        presence.AfterAppearanceSnapshot(drawn: true);
+        presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: 0.25);
         Check.Equal(sample.Count, presence.AnimatingCount, "all nearby visible residents should play direct lowercase clips");
+        Check.That(presence.LookAtCount >= 1, $"nearby resident facing player within 14 m should engage Tier 3 SetPose look-at (readout: {presence.Readout()})");
+
+        // Tier 2 masked upper-body layer via SetLayers (#11720).
+        Check.That(presence.TrySetLayer(sample[0].Person.Id, "upper-body-crossed", timeSeconds: 0.4f, weightScale: 0.75f),
+            "TrySetLayer should accept declared upper-body-crossed layer");
+        presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: 0.25);
+        Check.That(presence.LayeredCount >= 1, "active masked layer must register on resident");
+        Check.That(presence.TryGetDebugState(sample[0].Person.Id, out PersonPresenceDebugState st0)
+            && st0.ActiveLayer == "upper-body-crossed" && st0.LookAtActive,
+            $"debug state must reflect active layer and look-at (layer={st0.ActiveLayer}, lookAt={st0.LookAtActive})");
+        Check.That(presence.TrySetLayer(sample[0].Person.Id, null), "TrySetLayer(null) clears explicit layer override");
+        presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: 0.25);
+        Check.That(presence.TryGetDebugState(sample[0].Person.Id, out PersonPresenceDebugState st0Cleared)
+            && st0Cleared.ActiveLayer != "upper-body-crossed",
+            $"clearing explicit layer must drop upper-body-crossed (got '{st0Cleared.ActiveLayer}')");
 
         // Visibility gating (#10569/#10014): when not drawn (e.g. map open / unwatched), animation pauses immediately.
         presence.AfterAppearanceSnapshot(drawn: false);
         Check.Equal(0, presence.AnimatingCount, "animation must pause when scene is not drawn");
 
-        // Distance gating: moving player > 75 m away pauses distant crowd animation even while drawn.
+        // Distance gating: moving player > 75 m away pauses distant crowd animation & clears layers/look-at even while drawn.
         presence.Sync(site.Key, sample, nearPlayer + new Vector3(150f, 0f, 0f));
-        presence.AfterAppearanceSnapshot(drawn: true);
+        presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: 0.25);
         Check.Equal(0, presence.AnimatingCount, "animation must pause beyond AnimateDistanceMetres");
+        Check.Equal(0, presence.LayeredCount, "Tier 2 layers must clear when player moves beyond AnimateDistanceMetres");
+        Check.Equal(0, presence.LookAtCount, "Tier 3 look-at must clear when player moves beyond LookAtMaxDistanceMetres");
 
         // Reserved 3D Portrait Seam (#11641): Medium body carries 8 facial morph targets and accepts SetPortrait + SetGaze.
         CharacterBody? portraitBody = presence.CreatePortraitBody(sample[0].Person, withGarments: true);

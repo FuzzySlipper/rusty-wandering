@@ -52,11 +52,20 @@ BASE_WARDROBE_IDS = {
 }
 
 MIXAMO_CLIPS = [
-    ("idle", "standing-idle.glb", False),
-    ("relaxed_idle", "relaxed-idle.glb", False),
-    ("work", "hands-on-hips-idle.glb", False),
-    ("walk", "walking.glb", True),
-    ("stroll", "relaxed-stroll.glb", True),
+    # (clip_id, pack_subdir, filename, strip_forward_motion)
+    ("idle", "mixamo", "standing-idle.glb", False),
+    ("relaxed_idle", "mixamo", "relaxed-idle.glb", False),
+    ("work", "mixamo", "hands-on-hips-idle.glb", False),
+    ("crossed_arms", "mixamo", "crossed-arms-idle.glb", False),
+    ("idle_shift", "mixamo-fbx", "idle-2.glb", False),
+    ("idle_look", "mixamo-fbx", "idle-3.glb", False),
+    ("idle_casual", "mixamo-fbx", "idle-5.glb", False),
+    ("walk", "mixamo", "walking.glb", True),
+    ("walk_gentle", "mixamo", "walking-gentle.glb", True),
+    ("walk_easy", "mixamo", "walking-easy.glb", True),
+    ("stroll", "mixamo", "relaxed-stroll.glb", True),
+    ("stroll_gentle", "mixamo", "relaxed-stroll-gentle.glb", True),
+    ("hurry", "mixamo-fbx", "running.glb", True),
 ]
 
 
@@ -222,9 +231,9 @@ def accessor_bytes(gltf: dict, bin_data: bytes, acc_idx: int) -> tuple[dict, byt
     return meta, raw
 
 
-def build_clip_pack(mixamo_dir: Path, out_glb: Path) -> None:
-    """Packs skeleton-only Mixamo clips with lowercase names and in-place hips translation."""
-    first_gltf, first_bin = load_glb(mixamo_dir / MIXAMO_CLIPS[0][1])
+def build_clip_pack(packs_root: Path, out_glb: Path, bone_map_path: Path) -> None:
+    """Packs skeleton-only Mixamo clips by joint name with metre normalization, in-place hips, and QA audit gate."""
+    first_gltf, first_bin = load_glb(packs_root / MIXAMO_CLIPS[0][1] / MIXAMO_CLIPS[0][2])
 
     # Keep only skeleton nodes + armature root (drop Beta_Joints / Beta_Surface mesh nodes).
     mesh_node_indices = {i for i, n in enumerate(first_gltf["nodes"]) if "mesh" in n}
@@ -245,6 +254,7 @@ def build_clip_pack(mixamo_dir: Path, out_glb: Path) -> None:
             else:
                 del node["children"]
 
+    dst_name_to_node = {n.get("name"): i for i, n in enumerate(new_nodes) if n.get("name")}
     new_scene_nodes = [old_to_new[i] for i in first_gltf["scenes"][0]["nodes"] if i in old_to_new]
 
     out_bin = bytearray()
@@ -281,10 +291,22 @@ def build_clip_pack(mixamo_dir: Path, out_glb: Path) -> None:
     hips_name = "mixamorig:Hips"
     out_animations: list[dict] = []
 
-    for clip_id, filename, strip_forward_motion in MIXAMO_CLIPS:
+    for clip_id, pack_sub, filename, strip_forward_motion in MIXAMO_CLIPS:
         assert clip_id == clip_id.lower(), f"Clip ID must be lowercase: {clip_id}"
-        g, b = load_glb(mixamo_dir / filename)
+        src_path = packs_root / pack_sub / filename
+        g, b = load_glb(src_path)
         src_names = [n.get("name") for n in g["nodes"]]
+
+        # Detect source armature scale (e.g. 0.01 cm on mixamo-fbx vs 1.0 m on mixamo) to normalize Hips translations to metres.
+        hips_src_idx = next((i for i, nm in enumerate(src_names) if nm == hips_name), None)
+        arm_scale = 1.0
+        if hips_src_idx is not None:
+            for n in g["nodes"]:
+                if hips_src_idx in n.get("children", []):
+                    sc = n.get("scale", [1.0, 1.0, 1.0])
+                    arm_scale = float(sc[0])
+                    break
+
         anim = g["animations"][0]
         new_samplers: list[dict] = []
         new_channels: list[dict] = []
@@ -294,16 +316,21 @@ def build_clip_pack(mixamo_dir: Path, out_glb: Path) -> None:
 
         for ch in anim["channels"]:
             src_node_idx = ch["target"].get("node")
-            if src_node_idx is None or src_node_idx not in old_to_new:
+            if src_node_idx is None:
                 continue
-            dst_node_idx = old_to_new[src_node_idx]
+            jname = src_names[src_node_idx]
+            if jname not in dst_name_to_node:
+                continue
+            dst_node_idx = dst_name_to_node[jname]
             path = ch["target"]["path"]
+            # Skip non-hips translation and scale channels so differing source bone lengths never deform Parahuman limbs.
+            if path == "scale" or (path == "translation" and jname != hips_name):
+                continue
             samp = anim["samplers"][ch["sampler"]]
 
             in_idx = samp["input"]
             if in_idx not in input_map:
                 in_meta, in_raw = accessor_bytes(g, b, in_idx)
-                # Normalize clip start time to 0.0 so looping clips start cleanly at t=0
                 times = list(struct.unpack(f"<{in_meta['count']}f", in_raw))
                 t0 = times[0] if times else 0.0
                 if t0 != 0.0:
@@ -314,16 +341,29 @@ def build_clip_pack(mixamo_dir: Path, out_glb: Path) -> None:
                 input_map[in_idx] = append_accessor(in_meta, in_raw)
 
             out_meta, out_raw = accessor_bytes(g, b, samp["output"])
-            if strip_forward_motion and path == "translation" and src_names[src_node_idx] == hips_name:
-                # Zero horizontal forward drift (local Y under Z-up Armature wrapper) while preserving
-                # lateral sway (X) and vertical step bobbing (Z).
+            if path == "translation" and jname == hips_name:
                 vals = [list(struct.unpack_from("<fff", out_raw, i * 12)) for i in range(out_meta["count"])]
                 if vals:
-                    base_x = vals[0][0]
-                    base_y = 0.0
-                    for v in vals:
-                        v[0] = v[0] - base_x
-                        v[1] = base_y
+                    # Normalize source armature cm/m scale to target metres.
+                    if abs(arm_scale - 1.0) > 1e-4:
+                        for v in vals:
+                            v[0] *= arm_scale
+                            v[1] *= arm_scale
+                            v[2] *= arm_scale
+                    if strip_forward_motion:
+                        # Zero horizontal forward drift (local Y under Z-up Armature wrapper) while preserving
+                        # lateral sway (X) and vertical step bobbing (Z).
+                        base_x = vals[0][0]
+                        for v in vals:
+                            v[0] = v[0] - base_x
+                            v[1] = 0.0
+                    else:
+                        # Center resting horizontal offset on idle clips so residents stay centered on their anchor.
+                        base_x = vals[0][0]
+                        base_y = vals[0][1]
+                        for v in vals:
+                            v[0] = v[0] - base_x
+                            v[1] = v[1] - base_y
                     out_raw = b"".join(struct.pack("<fff", v[0], v[1], v[2]) for v in vals)
                     out_meta["min"] = [min(v[k] for v in vals) for k in range(3)]
                     out_meta["max"] = [max(v[k] for v in vals) for k in range(3)]
@@ -375,6 +415,14 @@ def build_clip_pack(mixamo_dir: Path, out_glb: Path) -> None:
         f.write(out_bin)
     print(f"Packed Mixamo clip pack ({len(out_animations)} clips: {[a['name'] for a in out_animations]}, {total_len / 1024:.1f} KB) -> {out_glb}")
 
+    # Mandatory Parahuman rig/pivot/scale QA audit gate on the packed output.
+    audit_script = Path(__file__).resolve().with_name("audit_clips.py")
+    if audit_script.exists() and bone_map_path.exists():
+        subprocess.run(
+            [sys.executable, str(audit_script), "--bone-map", str(bone_map_path), str(out_glb)],
+            check=True,
+        )
+
 
 def export_overlay(studio_bin: Path, overlay_src: Path, overlay_dst: Path) -> None:
     if overlay_dst.exists():
@@ -390,14 +438,16 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-src", type=Path, default=Path("/home/agent/dev/rusty-parahuman/data"))
     parser.add_argument("--overlay-src", type=Path, default=repo / "authoring/assets/parahuman-overlay")
-    parser.add_argument("--mixamo-dir", type=Path, default=Path("/home/agent/dev/asset-studio/packages/motion-data/packs/mixamo"))
+    parser.add_argument("--packs-root", type=Path, default=Path("/home/agent/dev/asset-studio/packages/motion-data/packs"))
     parser.add_argument("--studio-bin", type=Path, default=Path("/home/agent/dev/asset-studio/bin/studio"))
     parser.add_argument("--out-dir", type=Path, default=repo / "content/game/people/parahuman")
+    parser.add_argument("--clips-only", action="store_true", help="Only rebuild and audit townsfolk.clips.glb.")
     args = parser.parse_args()
 
-    build_base_bundle(args.base_src, args.out_dir / "base")
-    export_overlay(args.studio_bin, args.overlay_src, args.out_dir / "overlay")
-    build_clip_pack(args.mixamo_dir, args.out_dir / "townsfolk.clips.glb")
+    if not args.clips_only:
+        build_base_bundle(args.base_src, args.out_dir / "base")
+        export_overlay(args.studio_bin, args.overlay_src, args.out_dir / "overlay")
+    build_clip_pack(args.packs_root, args.out_dir / "townsfolk.clips.glb", args.out_dir / "base" / "bone-map.json")
     return 0
 
 

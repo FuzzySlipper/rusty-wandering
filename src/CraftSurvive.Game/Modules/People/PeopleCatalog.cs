@@ -189,6 +189,7 @@ internal sealed class PeopleCatalog
     internal const string LooksFile = Root + "looks.json";
     internal const string SchedulesFile = Root + "schedules.json";
     internal const string NotablesFile = Root + "notables.json";
+    internal const string AnimationsFile = Root + "animations.json";
 
     private const string IdCharacters = "abcdefghijklmnopqrstuvwxyz0123456789-.";
     private const double MinFortuneDensity = 0.1, MaxFortuneDensity = 4.0;
@@ -208,7 +209,8 @@ internal sealed class PeopleCatalog
         PeopleLooksConfig looks,
         PeopleSchedulesConfig schedules,
         IReadOnlyList<WorldNotableSpec> notables,
-        ParahumanArchetypeCatalog? archetypes)
+        ParahumanArchetypeCatalog? archetypes,
+        PeopleAnimationsConfig animations)
     {
         Settlements = settlements;
         Roles = roles;
@@ -217,6 +219,7 @@ internal sealed class PeopleCatalog
         Schedules = schedules;
         Notables = notables;
         Archetypes = archetypes;
+        Animations = animations;
     }
 
     internal PeopleSettlementsConfig Settlements { get; }
@@ -226,8 +229,9 @@ internal sealed class PeopleCatalog
     internal PeopleSchedulesConfig Schedules { get; }
     internal IReadOnlyList<WorldNotableSpec> Notables { get; }
     internal ParahumanArchetypeCatalog? Archetypes { get; }
+    internal PeopleAnimationsConfig Animations { get; }
 
-    /// <summary>Reads and cross-validates all six people config files plus staged parahuman archetypes from staged product content.</summary>
+    /// <summary>Reads and cross-validates all people config files plus staged parahuman archetypes &amp; animations from staged product content.</summary>
     internal static PeopleCatalog Read(ProductContent content, TownCulture? culture = null) =>
         Read(
             content.ReadText(SettlementsFile),
@@ -237,7 +241,8 @@ internal sealed class PeopleCatalog
             content.ReadText(SchedulesFile),
             culture,
             content.ReadText(NotablesFile),
-            ParahumanArchetypeCatalog.TryRead(content));
+            ParahumanArchetypeCatalog.TryRead(content),
+            content.TryReadFile(AnimationsFile, out _) ? content.ReadText(AnimationsFile) : null);
 
     /// <summary>Reads and cross-validates all people config files from raw JSON text.</summary>
     internal static PeopleCatalog Read(
@@ -248,7 +253,8 @@ internal sealed class PeopleCatalog
         string schedulesJson,
         TownCulture? culture = null,
         string? notablesJson = null,
-        ParahumanArchetypeCatalog? archetypes = null)
+        ParahumanArchetypeCatalog? archetypes = null,
+        string? animationsJson = null)
     {
         PeopleSchedulesConfig schedules = ReadSchedules(schedulesJson);
         IReadOnlyDictionary<string, PersonRoleSpec> roles = ReadRoles(rolesJson, schedules.Profiles);
@@ -258,7 +264,10 @@ internal sealed class PeopleCatalog
         IReadOnlyList<WorldNotableSpec> notables = notablesJson is null
             ? []
             : ReadNotables(notablesJson, roles, cultures, looks, archetypes, culture);
-        return new PeopleCatalog(settlements, roles, cultures, looks, schedules, notables, archetypes);
+        PeopleAnimationsConfig animations = animationsJson is null
+            ? PeopleAnimationsConfig.Default
+            : PeopleAnimationsConfig.Read(animationsJson, AnimationsFile);
+        return new PeopleCatalog(settlements, roles, cultures, looks, schedules, notables, archetypes, animations);
     }
 
     private static IReadOnlyList<WorldNotableSpec> ReadNotables(

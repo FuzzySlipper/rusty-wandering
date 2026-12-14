@@ -33,7 +33,7 @@ const string NamesFile = "settlements/names.json";
 const string CultureFile = "culture/catalog.json";
 const string WildlifeFile = "wildlife/kinds.json";
 const string BirdsFile = "birds/birds.json";
-string[] peopleFiles = [PeopleCatalog.SettlementsFile, PeopleCatalog.RolesFile, PeopleCatalog.CulturesFile, PeopleCatalog.LooksFile, PeopleCatalog.SchedulesFile, PeopleCatalog.NotablesFile];
+string[] peopleFiles = [PeopleCatalog.SettlementsFile, PeopleCatalog.RolesFile, PeopleCatalog.CulturesFile, PeopleCatalog.LooksFile, PeopleCatalog.SchedulesFile, PeopleCatalog.NotablesFile, PeopleCatalog.AnimationsFile];
 
 if (args.Length == 3 && args[0] == "people")
 {
@@ -186,6 +186,10 @@ static PeopleCatalog ReadPeopleCatalog(string contentRoot, TownCulture? culture,
     string Text(string relative) => string.Equals(relative, overrideFile, StringComparison.Ordinal)
         ? overrideJson!
         : File.ReadAllText(Path.Combine(contentRoot, relative));
+    string animPath = Path.Combine(contentRoot, PeopleCatalog.AnimationsFile);
+    string? animJson = string.Equals(PeopleCatalog.AnimationsFile, overrideFile, StringComparison.Ordinal)
+        ? overrideJson
+        : File.Exists(animPath) ? File.ReadAllText(animPath) : null;
     ParahumanArchetypeCatalog? archetypes = ParahumanArchetypeCatalog.TryReadFromDirectory(
         Path.Combine(contentRoot, "people", "parahuman", "overlay"));
     return PeopleCatalog.Read(
@@ -196,5 +200,6 @@ static PeopleCatalog ReadPeopleCatalog(string contentRoot, TownCulture? culture,
         Text(PeopleCatalog.SchedulesFile),
         culture,
         Text(PeopleCatalog.NotablesFile),
-        archetypes);
+        archetypes,
+        animJson);
 }
