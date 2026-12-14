@@ -186,6 +186,7 @@ WorldMap goldenMap = GreatRiverChecks.GoldenMap;
 MapRegions.For(goldenMap).Capacity = 64;
 Check.Section("the great river's trunk on the golden seed (#11426)", GreatRiverChecks.Golden);
 Check.Section("settlement names (#11519)", SettlementNameChecks.Run);
+Check.Section("Keld estuary and trunk settlement anchors on the golden seed (#11726)", () => SettlementChecks.KeldAnchors(goldenMap));
 Check.Section("design areas' rock and dryness on a continent", () => InfluenceChecks.Continent(goldenMap));
 Check.Section("the range network and its peaks", PeakChecks.Design);
 Check.Section("ancient tower peaks on the golden continent", () => PeakChecks.Continent(goldenMap));

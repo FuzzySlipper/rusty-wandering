@@ -212,13 +212,10 @@ internal static class SettlementChecks
         string[] twice = [.. places.GroupBy(p => p.Name).Where(g => g.Count() > 1).Select(g => g.Key)];
         Check.That(twice.Length == 0, $"seed {seed}: every place's name, its key, is its own ({string.Join(", ", twice)} twice)");
 
-        // Settlement names align with their valley's primary settler shading, and Keld-anchored sites draw both Keldmouth and Keld Crossing (#11726, R11726-1).
+        // Settlement names align with their valley's primary settler shading, and Keld-anchored sites draw both Keldmouth (at the Keld estuary) and Keld Crossing (on the Keld main stem) (#11726, R11726-1, R11726-5).
         MapDrainage drainage = MapRegions.For(map).Drainage;
         int keldMouth = WorldValley.KeldMouthReach(map, drainage);
-        Check.That(places.Any(p => p.Name == "Keldmouth"),
-            $"seed {seed}: Keld-estuary site places Keldmouth (#11726 R11726-1)");
-        Check.That(places.Any(p => p.Name == "Keld Crossing"),
-            $"seed {seed}: Keld-trunk site places Keld Crossing (#11726 R11726-1)");
+        AssertKeldAnchors(map, drainage, places);
         List<string> shadingMismatches = [];
         foreach (Settlement place in places)
         {
@@ -262,5 +259,41 @@ internal static class SettlementChecks
             $"seed {seed}: a port is farmed where its land bears farming and not otherwise ({string.Join(", ", ports.Select(p => $"{p.Name} {p.Farmed}/{Bears(p)}"))})");
         Check.That(places.Where(p => p.Kind == SettlementKind.Farmstead).All(f => places.Any(p => p.Name == f.Parent && p.Farmed)),
             $"seed {seed}: every farmstead gathers about a farmed place");
+    }
+
+    internal static void KeldAnchors(WorldMap map)
+    {
+        MapDrainage drainage = MapRegions.For(map).Drainage;
+        Settlement[] places = [.. SettledLand.All(map)];
+        AssertKeldAnchors(map, drainage, places);
+    }
+
+    private static void AssertKeldAnchors(WorldMap map, MapDrainage drainage, Settlement[] places)
+    {
+        ulong seed = map.Configuration.Seed;
+        WaterNetwork network = drainage.Network;
+        MapGrid grid = network.Grid;
+        Settlement start = places.Single(p => p.Capital);
+        int keldMouth = WorldValley.KeldMouthReach(map, drainage);
+        HashSet<int> keldTrunk = WorldValley.KeldTrunkReaches(map, drainage);
+        double keldMouthX = keldMouth >= 0 && keldMouth < network.Reaches.Count ? grid.X(SettledLand.Shore(network.Reaches[keldMouth])) : start.X;
+        double keldMouthZ = keldMouth >= 0 && keldMouth < network.Reaches.Count ? grid.Z(SettledLand.Shore(network.Reaches[keldMouth])) : start.Z;
+
+        Settlement? keldmouth = places.FirstOrDefault(p => p.Name == "Keldmouth");
+        Check.That(keldmouth is not null,
+            $"seed {seed}: Keld-estuary site places Keldmouth (#11726 R11726-1)");
+        if (keldmouth is not null)
+        {
+            double distKm = double.Hypot(keldmouth.X - keldMouthX, keldmouth.Z - keldMouthZ) / 1000.0;
+            double maxKm = SettledLand.KeldEstuaryRadiusMetres / 1000.0;
+            ResolvedValley kmValley = WorldValley.Resolve(map, drainage, keldMouth, keldmouth.Reach, keldmouth.X, keldmouth.Z);
+            Console.WriteLine($"Keldmouth, seed {seed}: {keldmouth.Kind} at ({keldmouth.X:0}, {keldmouth.Z:0}), reach={keldmouth.Reach}, parent={keldmouth.Parent}, {distKm:0.0} km from Keld mouth ({keldMouth}), geography={kmValley.Geography}");
+            Check.That(distKm <= maxKm && kmValley.Geography.HasFlag(ValleyGeography.Keld) && keldmouth.Parent == start.Name,
+                $"seed {seed}: Keldmouth must stand at the Keld estuary beside {start.Name} (got {distKm:0.0} km from Keld mouth, parent={keldmouth.Parent}, geography={kmValley.Geography}, reach={keldmouth.Reach})");
+        }
+
+        Settlement? keldCrossing = places.FirstOrDefault(p => p.Name == "Keld Crossing");
+        Check.That(keldCrossing is not null && keldCrossing.Reach >= 0 && keldTrunk.Contains(keldCrossing.Reach),
+            $"seed {seed}: Keld Crossing must stand on the Keld main stem (found={keldCrossing is not null}, reach={keldCrossing?.Reach})");
     }
 }

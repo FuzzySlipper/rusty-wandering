@@ -201,6 +201,9 @@ internal static class SettledLand
     internal static IEnumerable<(double X, double Z)> LakeShores(WorldMap continent) =>
         continent.Lakes.Where(lake => lake.Nodes.Length > 0).Select(lake => (continent.Grid.X(lake.Nodes[0]), continent.Grid.Z(lake.Nodes[0])));
 
+    /// <summary>Maximum distance from the Keld mouth shore (m) for a Keld-basin village to take the Keldmouth estuary name (#11726).</summary>
+    internal const double KeldEstuaryRadiusMetres = 25_000;
+
     /// <summary>Lays the settled land about a continent's seated ports and towns.</summary>
     internal static SettledCountry Lay(WorldMap continent, ContinentDesign design, MapDrainage drainage, IReadOnlyList<Settlement> towns)
     {
@@ -243,15 +246,20 @@ internal static class SettledLand
 
         int keldMouth = WorldValley.KeldMouthReach(continent, drainage);
         HashSet<int> keldTrunk = WorldValley.KeldTrunkReaches(continent, drainage);
+        Settlement? capital = placed.FirstOrDefault(s => s.Capital);
+        (double keldMouthX, double keldMouthZ) = keldMouth >= 0 && keldMouth < network.Reaches.Count
+            ? (grid.X(Shore(network.Reaches[keldMouth])), grid.Z(Shore(network.Reaches[keldMouth])))
+            : capital is not null ? (capital.X, capital.Z) : (double.NaN, double.NaN);
         HashSet<string> usedNames = new(placed.Select(s => s.Name), StringComparer.Ordinal);
         (string Name, string Shading) IdentityFor(SettlementKind kind, Settlement? about, double x, double z, int reach, ulong nameSeed, bool allowKeld)
         {
             ResolvedValley valley = WorldValley.Resolve(continent, drainage, keldMouth, reach, x, z);
+            bool nearKeldMouth = keldMouth >= 0 && !double.IsNaN(keldMouthX)
+                && Distance(x, z, keldMouthX, keldMouthZ) <= KeldEstuaryRadiusMetres;
             bool keldMouthAnchored = allowKeld && kind switch
             {
-                SettlementKind.Port => valley.Geography.HasFlag(ValleyGeography.Keld),
-                SettlementKind.Village => (about?.Capital == true && (valley.Geography.HasFlag(ValleyGeography.Keld) || valley.Geography.HasFlag(ValleyGeography.Coastal)))
-                    || (valley.Geography.HasFlag(ValleyGeography.Keld) && valley.Geography.HasFlag(ValleyGeography.Coastal)),
+                SettlementKind.Port => nearKeldMouth && valley.Geography.HasFlag(ValleyGeography.Keld),
+                SettlementKind.Village => nearKeldMouth && valley.Geography.HasFlag(ValleyGeography.Keld) && about?.Capital == true,
                 _ => false,
             };
             bool keldAnchored = allowKeld && kind switch
