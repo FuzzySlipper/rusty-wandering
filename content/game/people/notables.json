@@ -1,5 +1,5 @@
 {
-  "about": "Wandering Years' initial world-scope notables and wandering fellow explorers (#11642): resolved lazily from world seed, settlement list, and overland trails without pre-baking town residents. Reckoning House figures anchor to the world's Capital Port (Port Lee); trail travellers circulate analytically between settlements along day-based itineraries with zero save bytes until diverged in PeopleLedger.",
+  "about": "Wandering Years' initial world-scope notables and wandering fellow explorers (#11642, #11711): resolved lazily from world seed, settlement list, and overland trails without pre-baking town residents. Reckoning House figures anchor to the world's Capital Port (Port Lee); optional lookProfile and ensemble pins guarantee recognizable, coherent 1840s signature attire.",
   "wiki": [
     "wandering-years/towns-and-explorers",
     "wandering-years/visual-direction"
@@ -21,6 +21,8 @@
       "transitDays": 0,
       "workSlot": "reckoning-house",
       "workPost": "chief",
+      "lookProfile": "townsman-scholar",
+      "ensemble": "chief-reckoner-frock",
       "summary": "Chief Reckoner of the Leeward March's Reckoning House at Port Lee; keeps the almanac tables, survey instruments, and charter ledger."
     },
     {
@@ -39,6 +41,8 @@
       "transitDays": 0,
       "workSlot": "reckoning-house",
       "workPost": "assistant",
+      "lookProfile": "townswoman-scholar",
+      "ensemble": "parlor-pelisse",
       "summary": "Senior clerk and hydrographer at the Reckoning House; collates river-stage soundings and coastal bearings from returning expeditions."
     },
     {
@@ -57,6 +61,8 @@
       "transitDays": 0,
       "workSlot": "harbour-office",
       "workPost": "chief",
+      "lookProfile": "townsman-scholar",
+      "ensemble": "harbor-warden-peacoat",
       "summary": "Port Lee's senior wharf factor, overseeing customs tallies, dry-store shipments, and coastal packet departures."
     },
     {
@@ -73,6 +79,8 @@
       "itinerant": true,
       "stayDays": 2,
       "transitDays": 1,
+      "lookProfile": "explorer-female",
+      "ensemble": "field-naturalist",
       "summary": "Field botanist and fellow explorer circulating between river towns and ports to press upland specimens and trade trail notes."
     },
     {
@@ -89,6 +97,8 @@
       "itinerant": true,
       "stayDays": 2,
       "transitDays": 1,
+      "lookProfile": "explorer-rider",
+      "ensemble": "oilskin-duster-rider",
       "summary": "Frontier surveyor and fellow explorer travelling between Port Lee, inland river towns, and distant trading posts."
     },
     {
@@ -105,6 +115,8 @@
       "itinerant": true,
       "stayDays": 2,
       "transitDays": 1,
+      "lookProfile": "explorer-male",
+      "ensemble": "surveyor-traveler",
       "summary": "River-packet cartographer making circuits between valley villages and landings along the overland trails."
     }
   ]

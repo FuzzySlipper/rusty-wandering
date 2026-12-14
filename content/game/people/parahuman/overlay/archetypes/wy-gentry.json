@@ -508,5 +508,427 @@
       "nearest": true,
       "irisPx": 9
     }
+  ],
+  "ensembles": [
+    {
+      "id": "gentry-frock-formal",
+      "label": "Gentleman's Frock Coat & Stovepipe",
+      "weight": 1.3,
+      "tags": [
+        "gentry",
+        "formal",
+        "merchant"
+      ],
+      "fit": 0.64,
+      "fullness": 0.36,
+      "belt": "cinched",
+      "colorways": [
+        "magistrate-claret",
+        "apothecary-slate",
+        "banker-espresso",
+        "spruce-gentry"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.4,
+          "texture": "wy-pleated-dress-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.1,
+          "hemLength": 0.0
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-folded-shirt-tintable",
+          "neckline": "folded",
+          "sleeveLength": 1.08,
+          "hemLength": -0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.2,
+          "texture": "wy-pinstripe-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.2,
+          "texture": "wy-striped-morning-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.9,
+          "texture": "wy-herringbone-tweed-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.7,
+          "texture": "wy-trousers-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.3,
+          "texture": "wy-black-frock-coat",
+          "hemLength": 0.14
+        },
+        {
+          "style": "coat",
+          "weight": 1.0,
+          "texture": "wy-olive-frock-coat",
+          "hemLength": 0.1
+        },
+        {
+          "style": "coat",
+          "weight": 1.1,
+          "texture": "wy-frock-coat-tintable",
+          "hemLength": 0.08
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "stovepipe-hat",
+            "weight": 0.4
+          },
+          {
+            "id": "bowler-felt",
+            "weight": 0.3
+          },
+          {
+            "id": "wide-brim-preacher",
+            "weight": 0.15
+          },
+          {
+            "id": null,
+            "weight": 0.15
+          }
+        ],
+        "neck": [
+          {
+            "id": "silk-cravat",
+            "weight": 0.75
+          },
+          {
+            "id": null,
+            "weight": 0.25
+          }
+        ],
+        "eyewear": [
+          {
+            "id": "pince-nez-spectacles",
+            "weight": 0.25
+          },
+          {
+            "id": "round-spectacles",
+            "weight": 0.2
+          },
+          {
+            "id": null,
+            "weight": 0.55
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-riding-boots",
+            "weight": 1.0
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gentry-parlor-waistcoat",
+      "label": "Banker Brocade & Striped Silk Waistcoat",
+      "weight": 1.1,
+      "tags": [
+        "gentry",
+        "parlor",
+        "merchant"
+      ],
+      "fit": 0.64,
+      "fullness": 0.36,
+      "belt": "cinched",
+      "colorways": [
+        "banker-espresso",
+        "magistrate-claret",
+        "spruce-gentry"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.3,
+          "texture": "wy-pleated-dress-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.1,
+          "hemLength": 0.0
+        },
+        {
+          "style": "shirt",
+          "weight": 0.9,
+          "texture": "wy-tattersall-check-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.08,
+          "hemLength": 0.0
+        },
+        {
+          "style": "shirt",
+          "weight": 0.8,
+          "texture": "wy-folded-shirt-tintable",
+          "neckline": "folded",
+          "sleeveLength": 1.08,
+          "hemLength": -0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-pinstripe-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-striped-morning-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.7,
+          "texture": "wy-corduroy-trousers-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "waistcoat",
+          "weight": 1.2,
+          "texture": "wy-brocade-waistcoat"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 1.1,
+          "texture": "wy-brocade-waistcoat-tintable"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 1.1,
+          "texture": "wy-striped-silk-waistcoat"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 1.0,
+          "texture": "wy-double-breasted-waistcoat"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 0.9,
+          "texture": "wy-db-waistcoat-tintable"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "bowler-felt",
+            "weight": 0.32
+          },
+          {
+            "id": "straw-boater",
+            "weight": 0.24
+          },
+          {
+            "id": "round-crown-hat",
+            "weight": 0.2
+          },
+          {
+            "id": null,
+            "weight": 0.24
+          }
+        ],
+        "neck": [
+          {
+            "id": "silk-cravat",
+            "weight": 0.65
+          },
+          {
+            "id": null,
+            "weight": 0.35
+          }
+        ],
+        "eyewear": [
+          {
+            "id": "pince-nez-spectacles",
+            "weight": 0.22
+          },
+          {
+            "id": "round-spectacles",
+            "weight": 0.22
+          },
+          {
+            "id": null,
+            "weight": 0.56
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.8
+          },
+          {
+            "id": "wy-work-boots",
+            "weight": 0.2
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gentry-greatcoat",
+      "label": "Gentleman's Greatcoat & Tweed",
+      "weight": 0.9,
+      "tags": [
+        "gentry",
+        "outerwear"
+      ],
+      "fit": 0.62,
+      "fullness": 0.38,
+      "belt": "cinched",
+      "colorways": [
+        "apothecary-slate",
+        "spruce-gentry",
+        "banker-espresso"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-folded-shirt-tintable",
+          "neckline": "folded",
+          "sleeveLength": 1.06,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 0.9,
+          "texture": "wy-tattersall-check-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.06,
+          "hemLength": 0.0
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.2,
+          "texture": "wy-herringbone-tweed-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-tweed-trousers-tintable"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.8,
+          "texture": "wy-charcoal-duck-trousers"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.2,
+          "texture": "wy-heavy-greatcoat-tintable",
+          "hemLength": 0.1
+        },
+        {
+          "style": "coat",
+          "weight": 1.1,
+          "texture": "wy-charcoal-greatcoat",
+          "hemLength": 0.1
+        },
+        {
+          "style": "coat",
+          "weight": 1.0,
+          "texture": "wy-tweed-sack-coat",
+          "hemLength": -0.06
+        },
+        {
+          "style": "long",
+          "weight": 0.6,
+          "texture": "wy-fur-lined-winter-cloak"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "stovepipe-hat",
+            "weight": 0.3
+          },
+          {
+            "id": "bowler-felt",
+            "weight": 0.35
+          },
+          {
+            "id": "round-crown-hat",
+            "weight": 0.25
+          },
+          {
+            "id": null,
+            "weight": 0.1
+          }
+        ],
+        "neck": [
+          {
+            "id": "silk-cravat",
+            "weight": 0.45
+          },
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.3
+          },
+          {
+            "id": null,
+            "weight": 0.25
+          }
+        ],
+        "eyewear": [
+          {
+            "id": "round-spectacles",
+            "weight": 0.22
+          },
+          {
+            "id": "pince-nez-spectacles",
+            "weight": 0.18
+          },
+          {
+            "id": null,
+            "weight": 0.6
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-riding-boots",
+            "weight": 1.0
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    }
   ]
 }

@@ -621,5 +621,470 @@
       "nearest": true,
       "irisPx": 9
     }
+  ],
+  "ensembles": [
+    {
+      "id": "surveyor-traveler",
+      "label": "Field Surveyor Sack Coat & Satchel",
+      "weight": 1.3,
+      "tags": [
+        "traveler",
+        "explorer",
+        "surveyor"
+      ],
+      "fit": 0.6,
+      "fullness": 0.4,
+      "belt": "cinched",
+      "colorways": [
+        "pine-moss",
+        "river-slate",
+        "ridge-umber",
+        "trail-olive"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-tattersall-check-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.06,
+          "hemLength": -0.04
+        },
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-folded-shirt-tintable",
+          "neckline": "folded",
+          "sleeveLength": 1.06,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 0.8,
+          "texture": "wy-bib-front-shirt-tintable",
+          "neckline": "slit",
+          "sleeveLength": 1.0,
+          "hemLength": -0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-riding-breeches"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-espresso-corduroy-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-herringbone-tweed-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.9,
+          "texture": "wy-patched-moleskin-trousers"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.3,
+          "texture": "wy-waxed-barn-coat"
+        },
+        {
+          "style": "coat",
+          "weight": 1.1,
+          "texture": "wy-tweed-sack-coat"
+        },
+        {
+          "style": "coat",
+          "weight": 0.9,
+          "texture": "wy-heavy-greatcoat-tintable"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "slouch-felt",
+            "weight": 0.4
+          },
+          {
+            "id": "round-crown-hat",
+            "weight": 0.28
+          },
+          {
+            "id": "wide-brim-preacher",
+            "weight": 0.18
+          },
+          {
+            "id": null,
+            "weight": 0.14
+          }
+        ],
+        "neck": [
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.4
+          },
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.2
+          },
+          {
+            "id": null,
+            "weight": 0.4
+          }
+        ],
+        "satchel": [
+          {
+            "id": "surveyor-satchel",
+            "weight": 0.8
+          },
+          {
+            "id": null,
+            "weight": 0.2
+          }
+        ],
+        "pack": [
+          {
+            "id": "canvas-rucksack",
+            "weight": 0.45
+          },
+          {
+            "id": null,
+            "weight": 0.55
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.75
+          },
+          {
+            "id": "wy-work-boots",
+            "weight": 0.25
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "cloaked-wayfarer",
+      "label": "Cloaked Wayfarer & Rucksack",
+      "weight": 1.1,
+      "tags": [
+        "traveler",
+        "cloak",
+        "trail"
+      ],
+      "fit": 0.6,
+      "fullness": 0.4,
+      "belt": "cinched",
+      "colorways": [
+        "river-slate",
+        "pine-moss",
+        "ridge-umber"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-oatmeal-folded-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.04,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-herringbone-tweed-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.04,
+          "hemLength": -0.04
+        },
+        {
+          "style": "shirt",
+          "weight": 0.9,
+          "texture": "wy-bib-front-frontier-shirt",
+          "neckline": "slit",
+          "sleeveLength": 1.0,
+          "hemLength": -0.04
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-charcoal-duck-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-riding-breeches"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-corduroy-trousers-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "long",
+          "weight": 1.2,
+          "texture": "wy-moss-riding-cloak"
+        },
+        {
+          "style": "long",
+          "weight": 1.1,
+          "texture": "wy-riding-cloak-tintable"
+        },
+        {
+          "style": "long",
+          "weight": 1.0,
+          "texture": "wy-oilskin-storm-cloak"
+        },
+        {
+          "style": "short",
+          "weight": 0.9,
+          "texture": "wy-coachman-wool-capelet"
+        },
+        {
+          "style": "poncho",
+          "weight": 0.9,
+          "texture": "wy-poncho-serape",
+          "hemLength": -0.12
+        },
+        {
+          "style": "poncho",
+          "weight": 0.8,
+          "texture": "wy-poncho-oilskin-cape",
+          "hemLength": -0.12
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "slouch-felt",
+            "weight": 0.42
+          },
+          {
+            "id": "wide-brim-preacher",
+            "weight": 0.26
+          },
+          {
+            "id": "round-crown-hat",
+            "weight": 0.2
+          },
+          {
+            "id": null,
+            "weight": 0.12
+          }
+        ],
+        "neck": [
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.35
+          },
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.25
+          },
+          {
+            "id": null,
+            "weight": 0.4
+          }
+        ],
+        "satchel": [
+          {
+            "id": "surveyor-satchel",
+            "weight": 0.65
+          },
+          {
+            "id": null,
+            "weight": 0.35
+          }
+        ],
+        "pack": [
+          {
+            "id": "canvas-rucksack",
+            "weight": 0.55
+          },
+          {
+            "id": null,
+            "weight": 0.45
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.7
+          },
+          {
+            "id": "wy-work-boots",
+            "weight": 0.3
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "frontier-trader-vest",
+      "label": "Frontier Factor Suede Vest & Capote",
+      "weight": 0.9,
+      "tags": [
+        "traveler",
+        "trader",
+        "frontier"
+      ],
+      "fit": 0.6,
+      "fullness": 0.42,
+      "belt": "cinched",
+      "colorways": [
+        "ridge-umber",
+        "trail-olive",
+        "pine-moss"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-bib-front-frontier-shirt",
+          "neckline": "slit",
+          "sleeveLength": 1.0,
+          "hemLength": -0.04
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-checked-flannel-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.04,
+          "hemLength": -0.04
+        },
+        {
+          "style": "shirt",
+          "weight": 0.9,
+          "texture": "wy-folded-shirt-tintable",
+          "neckline": "folded",
+          "sleeveLength": 1.04,
+          "hemLength": -0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-buckskin-legging-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-patched-moleskin-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.9,
+          "texture": "wy-ochre-canvas-trousers"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "waistcoat",
+          "weight": 1.3,
+          "texture": "wy-suede-frontier-vest"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 1.0,
+          "texture": "wy-quilted-winter-waistcoat"
+        },
+        {
+          "style": "coat",
+          "weight": 1.0,
+          "texture": "wy-blanket-capote-coat"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "slouch-felt",
+            "weight": 0.38
+          },
+          {
+            "id": "coonskin-cap",
+            "weight": 0.22
+          },
+          {
+            "id": "round-crown-hat",
+            "weight": 0.22
+          },
+          {
+            "id": null,
+            "weight": 0.18
+          }
+        ],
+        "neck": [
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.45
+          },
+          {
+            "id": null,
+            "weight": 0.55
+          }
+        ],
+        "bandolier": [
+          {
+            "id": "leather-cross-strap",
+            "weight": 0.4
+          },
+          {
+            "id": null,
+            "weight": 0.6
+          }
+        ],
+        "satchel": [
+          {
+            "id": "surveyor-satchel",
+            "weight": 0.6
+          },
+          {
+            "id": null,
+            "weight": 0.4
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.65
+          },
+          {
+            "id": "wy-work-boots",
+            "weight": 0.35
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    }
   ]
 }

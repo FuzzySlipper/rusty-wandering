@@ -17,9 +17,9 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     // Keep the portrait stage close to local origin (under terrain, hidden from the main camera) so world distance fog
     // never washes out the portrait while remaining well isolated from town geometry.
     private static readonly Vector3 StageOrigin = new(0f, -24f, 0f);
-    private static readonly Vector3 PortraitKeyColour = new(1.0f, 0.94f, 0.86f);
-    private const float PortraitKeyIntensity = 4.5f;
-    private const float PortraitKeyRange = 4.0f;
+    private static readonly Vector3 PortraitKeyColour = new(1.0f, 0.93f, 0.84f);
+    private const float PortraitKeyIntensity = 2.85f;
+    private const float PortraitKeyRange = 4.2f;
     private const float PortraitKeyDecay = 1.6f;
     private const float PortraitDistance = 0.66f;
     private const float PortraitEyeDrop = 0.14f;
@@ -27,6 +27,12 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     private const float PortraitNear = 0.05f;
     private const float PortraitFar = 8f;
     private const float TalkingSpeechLevel = 0.65f;
+    private const float PortraitGazeYawDegrees = 2.0f;
+    private const float PortraitGazePitchDegrees = -3.0f;
+
+    // Gentle upper-eyelid relaxation + subtle warmth so Neutral/talking portraits read calm and grounded rather than wide-eyed (#11711).
+    // Positional weights: blink_L, blink_R, MouthOpen, MouthOh, MouthSmile, MouthFrown, BrowUp, BrowFurrow.
+    private static readonly CharacterExpression RelaxedPortraitExpression = new(0.18f, 0.18f, 0f, 0f, 0.12f, 0f, 0f, 0f);
 
     // Fallback normalized viewport matching TownPortraitView's 3x window on 1920x1080 when no page reports the anchor.
     private static readonly CameraViewport FallbackViewport = new(409d / 1920d, 87d / 1080d, 381d / 1920d, 381d / 1080d);
@@ -88,7 +94,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         mood = portraitMood;
 
         if (instance is not null && stateChanged)
-            presence.ApplyPortrait(instance, mood, talking ? TalkingSpeechLevel : 0f, autoBlink: true, gazeYawDegrees: 3f, gazePitchDegrees: -1f);
+            presence.ApplyPortrait(instance, mood, talking ? TalkingSpeechLevel : 0f, RelaxedPortraitExpression, autoBlink: true, gazeYawDegrees: PortraitGazeYawDegrees, gazePitchDegrees: PortraitGazePitchDegrees);
 
         if (mainCamera is not null && portraitCamera is not null && !composed)
         {
@@ -141,7 +147,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         if (instance is null)
         {
             instance = engine.Animation.CreateInstance(new AnimationInstanceRequest(look, ProductIds.PeoplePortraitId));
-            presence.ApplyPortrait(instance, mood, talking ? TalkingSpeechLevel : 0f, autoBlink: true, gazeYawDegrees: 3f, gazePitchDegrees: -1f);
+            presence.ApplyPortrait(instance, mood, talking ? TalkingSpeechLevel : 0f, RelaxedPortraitExpression, autoBlink: true, gazeYawDegrees: PortraitGazeYawDegrees, gazePitchDegrees: PortraitGazePitchDegrees);
         }
     }
 
@@ -187,7 +193,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
             engine.CameraView.UpdateCamera(new(portraitCamera, descriptor));
         }
 
-        Vector3 lightPos = new(StageOrigin.X + 0.45f, eyeY + 0.25f, StageOrigin.Z + 1.05f);
+        Vector3 lightPos = new(StageOrigin.X + 0.62f, eyeY + 0.34f, StageOrigin.Z + 0.88f);
         LightDescriptor key = new(LightKind.Point, PortraitKeyColour, PortraitKeyIntensity, true, lightPos, -Vector3.UnitZ,
             true, PortraitKeyRange, PortraitKeyDecay, 0, 0, LightShadowIntent.Disabled, 0, 1, true);
         LightRequest request = new(ProductIds.PeoplePortraitLightId, false, 0, key);

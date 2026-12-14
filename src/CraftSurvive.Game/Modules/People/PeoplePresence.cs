@@ -137,6 +137,7 @@ internal sealed class PeoplePresence : IDisposable
 
     private readonly IEngineContext engine;
     private readonly Func<Vector3, Vector3> toLocal;
+    private readonly ParahumanArchetypeCatalog? archetypes;
     private readonly bool deferredBodies;
     private readonly bool includeGarments;
     private readonly AppearanceIdPool idPool;
@@ -156,12 +157,14 @@ internal sealed class PeoplePresence : IDisposable
     internal PeoplePresence(
         IEngineContext engine,
         Func<Vector3, Vector3> toLocal,
+        ParahumanArchetypeCatalog? archetypes = null,
         bool deferredBodies = true,
         bool includeGarments = true,
         int slotLimit = ProductIds.PeopleAppearanceLimit)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
+        this.archetypes = archetypes;
         this.deferredBodies = deferredBodies;
         this.includeGarments = includeGarments;
         if (slotLimit <= 0 || slotLimit > ProductIds.PeopleAppearanceLimit)
@@ -360,7 +363,7 @@ internal sealed class PeoplePresence : IDisposable
         if (disposed || !EnsureResourcesLoaded() || bundle is not CharacterBundleHandle b || clipPack is not RenderResource pack)
             return null;
 
-        byte[] recipe = PersonRecipeBuilder.BuildUtf8(person, withGarments);
+        byte[] recipe = PersonRecipeBuilder.BuildUtf8(person, archetypes, withGarments);
         CharacterBody body = engine.Characters.CreateBody(
             new CharacterBodyRequest(b, recipe, CharacterLod.Medium, pack, PortraitSkinTextureSize, Nearest: true, Deferred: false, SoftSlots: ""));
         engine.Animation.AssociateAnimationClipPackByJointNames(new(body.Mesh, pack, ClipProducer, ClipLicense));
@@ -458,7 +461,7 @@ internal sealed class PeoplePresence : IDisposable
 
     private ResidentBody CreateResidentBody(ActiveTownPersonSnapshot snap, ulong objectId)
     {
-        byte[] recipe = PersonRecipeBuilder.BuildUtf8(snap.Person, includeGarments);
+        byte[] recipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments);
         CharacterBodyRequest request = new(
             bundle!.Value, recipe, CharacterLod.Low, clipPack!, CrowdSkinTextureSize, Nearest: true, Deferred: deferredBodies, SoftSlots: "");
         CharacterBody body = engine.Characters.CreateBody(request);

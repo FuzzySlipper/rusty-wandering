@@ -628,5 +628,448 @@
       "nearest": true,
       "irisPx": 9
     }
+  ],
+  "ensembles": [
+    {
+      "id": "merchant-sack-coat",
+      "label": "Townsman Sack Coat & Corduroy",
+      "weight": 1.3,
+      "tags": [
+        "townsman",
+        "merchant",
+        "coat"
+      ],
+      "fit": 0.6,
+      "fullness": 0.4,
+      "belt": "cinched",
+      "colorways": [
+        "harbor-slate",
+        "river-olive",
+        "claret-factor",
+        "snuff-yeoman"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-folded-shirt-tintable",
+          "neckline": "folded",
+          "sleeveLength": 1.08,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-oatmeal-folded-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.08,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 0.9,
+          "texture": "wy-tattersall-check-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.08,
+          "hemLength": 0.0
+        },
+        {
+          "style": "shirt",
+          "weight": 0.7,
+          "texture": "wy-striped-workshirt",
+          "neckline": "folded",
+          "sleeveLength": 1.06,
+          "hemLength": -0.04
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-corduroy-trousers-tintable"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-espresso-corduroy-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-herringbone-tweed-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.9,
+          "texture": "wy-trousers-tintable"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.8,
+          "texture": "wy-charcoal-duck-trousers"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.2,
+          "texture": "wy-tweed-sack-coat",
+          "hemLength": -0.06
+        },
+        {
+          "style": "coat",
+          "weight": 1.1,
+          "texture": "wy-sack-coat-tintable",
+          "hemLength": -0.08
+        },
+        {
+          "style": "coat",
+          "weight": 0.9,
+          "texture": "wy-frock-coat-tintable",
+          "hemLength": 0.06
+        },
+        {
+          "style": "coat",
+          "weight": 0.8,
+          "texture": "wy-olive-frock-coat",
+          "hemLength": 0.06
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "bowler-felt",
+            "weight": 0.28
+          },
+          {
+            "id": "round-crown-hat",
+            "weight": 0.26
+          },
+          {
+            "id": "flat-cap",
+            "weight": 0.22
+          },
+          {
+            "id": "straw-boater",
+            "weight": 0.12
+          },
+          {
+            "id": null,
+            "weight": 0.12
+          }
+        ],
+        "neck": [
+          {
+            "id": "silk-cravat",
+            "weight": 0.35
+          },
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.15
+          },
+          {
+            "id": null,
+            "weight": 0.5
+          }
+        ],
+        "eyewear": [
+          {
+            "id": "round-spectacles",
+            "weight": 0.16
+          },
+          {
+            "id": "pince-nez-spectacles",
+            "weight": 0.1
+          },
+          {
+            "id": null,
+            "weight": 0.74
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 0.55
+          },
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.45
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "shopkeeper-waistcoat",
+      "label": "Shopkeeper Waistcoat & Folded Shirt",
+      "weight": 1.2,
+      "tags": [
+        "townsman",
+        "shopkeeper",
+        "waistcoat"
+      ],
+      "fit": 0.6,
+      "fullness": 0.4,
+      "belt": "cinched",
+      "colorways": [
+        "river-olive",
+        "harbor-slate",
+        "meadow-moss",
+        "claret-factor"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-oatmeal-folded-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.08,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-folded-shirt-tintable",
+          "neckline": "folded",
+          "sleeveLength": 1.08,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 0.9,
+          "texture": "wy-striped-workshirt",
+          "neckline": "folded",
+          "sleeveLength": 1.06,
+          "hemLength": -0.04
+        },
+        {
+          "style": "shirt",
+          "weight": 0.8,
+          "texture": "wy-tattersall-check-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.06,
+          "hemLength": 0.0
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-trousers-tintable"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-corduroy-trousers-tintable"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.8,
+          "texture": "wy-patched-moleskin-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.9,
+          "texture": "wy-tweed-trousers-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "waistcoat",
+          "weight": 1.2,
+          "texture": "wy-waistcoat-tintable"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 1.1,
+          "texture": "wy-herringbone-wool-waistcoat"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 0.9,
+          "texture": "wy-plaid-waistcoat"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 0.9,
+          "texture": "wy-db-waistcoat-tintable"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "flat-cap",
+            "weight": 0.3
+          },
+          {
+            "id": "round-crown-hat",
+            "weight": 0.24
+          },
+          {
+            "id": "bowler-felt",
+            "weight": 0.18
+          },
+          {
+            "id": "straw-boater",
+            "weight": 0.12
+          },
+          {
+            "id": null,
+            "weight": 0.16
+          }
+        ],
+        "neck": [
+          {
+            "id": "silk-cravat",
+            "weight": 0.28
+          },
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.18
+          },
+          {
+            "id": null,
+            "weight": 0.54
+          }
+        ],
+        "eyewear": [
+          {
+            "id": "round-spectacles",
+            "weight": 0.18
+          },
+          {
+            "id": null,
+            "weight": 0.82
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 0.65
+          },
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.35
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "innkeeper-apron",
+      "label": "Innkeeper / Grocer Striped Apron & Rolled Sleeves",
+      "weight": 0.9,
+      "tags": [
+        "townsman",
+        "innkeeper",
+        "apron"
+      ],
+      "fit": 0.6,
+      "fullness": 0.42,
+      "belt": "none",
+      "colorways": [
+        "snuff-yeoman",
+        "meadow-moss",
+        "harbor-slate"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.3,
+          "texture": "wy-rolled-linen-workshirt",
+          "neckline": "folded",
+          "sleeveLength": 0.58,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-rolled-workshirt-tintable",
+          "neckline": "folded",
+          "sleeveLength": 0.58,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 0.8,
+          "texture": "wy-oatmeal-folded-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.02,
+          "hemLength": -0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-charcoal-duck-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-espresso-corduroy-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.9,
+          "texture": "wy-trousers-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "apron",
+          "weight": 1.2,
+          "texture": "wy-butcher-striped-apron"
+        },
+        {
+          "style": "apron",
+          "weight": 1.0,
+          "texture": "wy-apron-tintable"
+        },
+        {
+          "style": "apron",
+          "weight": 0.9,
+          "texture": "wy-linen-pinafore-apron"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "flat-cap",
+            "weight": 0.35
+          },
+          {
+            "id": null,
+            "weight": 0.65
+          }
+        ],
+        "neck": [
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.25
+          },
+          {
+            "id": null,
+            "weight": 0.75
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 1.0
+          }
+        ]
+      }
+    }
   ]
 }

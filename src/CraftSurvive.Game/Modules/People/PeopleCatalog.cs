@@ -101,7 +101,8 @@ internal sealed record LookProfileSpec(
     FloatRange HeightRange,
     FloatRange MuscleRange,
     FloatRange FatRange,
-    IReadOnlyDictionary<string, string> GarmentSlots);
+    IReadOnlyDictionary<string, string> GarmentSlots,
+    string[] PreferredEnsembles);
 
 /// <summary>Decoupled visual and <c>rusty-parahuman</c> recipe catalog read from <c>content/game/people/looks.json</c>.</summary>
 internal sealed record PeopleLooksConfig(
@@ -170,7 +171,9 @@ internal sealed record WorldNotableSpec(
     int TransitDays,
     string Summary,
     string? WorkSlot = null,
-    string? WorkPost = null);
+    string? WorkPost = null,
+    string? LookProfile = null,
+    string? Ensemble = null);
 
 /// <summary>
 /// All six composable people config catalogs (<c>content/game/people/*.json</c>) validated together (#11637, #11639, #11642).
@@ -204,7 +207,8 @@ internal sealed class PeopleCatalog
         PeopleCulturesConfig cultures,
         PeopleLooksConfig looks,
         PeopleSchedulesConfig schedules,
-        IReadOnlyList<WorldNotableSpec> notables)
+        IReadOnlyList<WorldNotableSpec> notables,
+        ParahumanArchetypeCatalog? archetypes)
     {
         Settlements = settlements;
         Roles = roles;
@@ -212,6 +216,7 @@ internal sealed class PeopleCatalog
         Looks = looks;
         Schedules = schedules;
         Notables = notables;
+        Archetypes = archetypes;
     }
 
     internal PeopleSettlementsConfig Settlements { get; }
@@ -220,8 +225,9 @@ internal sealed class PeopleCatalog
     internal PeopleLooksConfig Looks { get; }
     internal PeopleSchedulesConfig Schedules { get; }
     internal IReadOnlyList<WorldNotableSpec> Notables { get; }
+    internal ParahumanArchetypeCatalog? Archetypes { get; }
 
-    /// <summary>Reads and cross-validates all six people config files from staged product content.</summary>
+    /// <summary>Reads and cross-validates all six people config files plus staged parahuman archetypes from staged product content.</summary>
     internal static PeopleCatalog Read(ProductContent content, TownCulture? culture = null) =>
         Read(
             content.ReadText(SettlementsFile),
@@ -230,7 +236,8 @@ internal sealed class PeopleCatalog
             content.ReadText(LooksFile),
             content.ReadText(SchedulesFile),
             culture,
-            content.ReadText(NotablesFile));
+            content.ReadText(NotablesFile),
+            ParahumanArchetypeCatalog.TryRead(content));
 
     /// <summary>Reads and cross-validates all people config files from raw JSON text.</summary>
     internal static PeopleCatalog Read(
@@ -240,23 +247,26 @@ internal sealed class PeopleCatalog
         string looksJson,
         string schedulesJson,
         TownCulture? culture = null,
-        string? notablesJson = null)
+        string? notablesJson = null,
+        ParahumanArchetypeCatalog? archetypes = null)
     {
         PeopleSchedulesConfig schedules = ReadSchedules(schedulesJson);
         IReadOnlyDictionary<string, PersonRoleSpec> roles = ReadRoles(rolesJson, schedules.Profiles);
         PeopleSettlementsConfig settlements = ReadSettlements(settlementsJson, roles);
-        PeopleLooksConfig looks = ReadLooks(looksJson);
+        PeopleLooksConfig looks = ReadLooks(looksJson, archetypes);
         PeopleCulturesConfig cultures = ReadCultures(culturesJson, looks.Palettes, culture);
         IReadOnlyList<WorldNotableSpec> notables = notablesJson is null
             ? []
-            : ReadNotables(notablesJson, roles, cultures, culture);
-        return new PeopleCatalog(settlements, roles, cultures, looks, schedules, notables);
+            : ReadNotables(notablesJson, roles, cultures, looks, archetypes, culture);
+        return new PeopleCatalog(settlements, roles, cultures, looks, schedules, notables, archetypes);
     }
 
     private static IReadOnlyList<WorldNotableSpec> ReadNotables(
         string json,
         IReadOnlyDictionary<string, PersonRoleSpec> roles,
         PeopleCulturesConfig cultures,
+        PeopleLooksConfig looks,
+        ParahumanArchetypeCatalog? archetypes,
         TownCulture? townCulture)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
@@ -301,9 +311,29 @@ internal sealed class PeopleCatalog
             string? workPost = obj.TryGetProperty("workPost", out JsonElement wpEl) && wpEl.ValueKind == JsonValueKind.String
                 ? ValidateId(wpEl.GetString()!, $"{ctx}.workPost")
                 : null;
+            string? lookProfile = obj.TryGetProperty("lookProfile", out JsonElement lpEl) && lpEl.ValueKind == JsonValueKind.String
+                ? ValidateId(lpEl.GetString()!, $"{ctx}.lookProfile")
+                : null;
+            string? ensemble = obj.TryGetProperty("ensemble", out JsonElement ensEl) && ensEl.ValueKind == JsonValueKind.String
+                ? ValidateId(ensEl.GetString()!, $"{ctx}.ensemble")
+                : null;
+
+            if (lookProfile is not null)
+            {
+                if (!looks.Profiles.TryGetValue(lookProfile, out LookProfileSpec? prof))
+                    throw new InvalidDataException($"{ctx}.lookProfile: references unknown look profile '{lookProfile}'.");
+                if (!prof.Genders.Contains(gender))
+                    throw new InvalidDataException($"{ctx}.lookProfile: profile '{lookProfile}' does not support gender '{gender}'.");
+                if (ensemble is not null && archetypes is not null
+                    && archetypes.TryGet(prof.ArchetypeId, out ParahumanArchetype arch)
+                    && !arch.Ensembles.ContainsKey(ensemble))
+                {
+                    throw new InvalidDataException($"{ctx}.ensemble: unknown ensemble '{ensemble}' on archetype '{prof.ArchetypeId}'.");
+                }
+            }
 
             result.Add(new WorldNotableSpec(id, given, surname, gender, age, roleId, shading, tradition,
-                homeKind, preferCapital, itinerant, stayDays, transitDays, summary, workSlot, workPost));
+                homeKind, preferCapital, itinerant, stayDays, transitDays, summary, workSlot, workPost, lookProfile, ensemble));
         }
 
         return new ReadOnlyCollection<WorldNotableSpec>(result);
@@ -539,7 +569,7 @@ internal sealed class PeopleCatalog
             new ReadOnlyDictionary<SettlementKind, SettlementPopulationSpec>(settlements));
     }
 
-    private static PeopleLooksConfig ReadLooks(string json)
+    private static PeopleLooksConfig ReadLooks(string json, ParahumanArchetypeCatalog? archetypes)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
         JsonElement root = RequireObject(doc.RootElement, LooksFile);
@@ -593,6 +623,20 @@ internal sealed class PeopleCatalog
                 }
             }
 
+            string[] preferredEnsembles = obj.TryGetProperty("preferredEnsembles", out JsonElement peEl)
+                ? ReadStringList(obj, "preferredEnsembles", ctx, requiredNonEmpty: false)
+                : [];
+            if (archetypes is not null)
+            {
+                if (!archetypes.TryGet(archetype, out ParahumanArchetype arch))
+                    throw new InvalidDataException($"{ctx}.archetype: references unknown overlay archetype '{archetype}'.");
+                foreach (string ensId in preferredEnsembles)
+                {
+                    if (!arch.Ensembles.ContainsKey(ensId))
+                        throw new InvalidDataException($"{ctx}.preferredEnsembles: unknown ensemble '{ensId}' on archetype '{archetype}'.");
+                }
+            }
+
             profiles[id] = new LookProfileSpec(
                 id,
                 label,
@@ -603,7 +647,8 @@ internal sealed class PeopleCatalog
                 heightRange,
                 muscleRange,
                 fatRange,
-                new ReadOnlyDictionary<string, string>(garments));
+                new ReadOnlyDictionary<string, string>(garments),
+                preferredEnsembles);
         }
 
         foreach (PersonGender gender in Enum.GetValues<PersonGender>())

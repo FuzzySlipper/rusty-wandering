@@ -95,7 +95,8 @@ internal sealed record PersonLookSpec(
     string PaletteId,
     string AccentColour,
     IReadOnlyDictionary<string, string> GarmentSlots,
-    string[] WardrobeTags);
+    string[] WardrobeTags,
+    string? EnsembleId = null);
 
 /// <summary>One resolved household anchored to a housing building container in a settlement (#11637).</summary>
 internal sealed record HouseholdRecord(

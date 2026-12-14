@@ -704,11 +704,18 @@ internal static class WorldNotables
         if (tradition is not null)
             foreach (string t in tradition.WardrobeTags) tags.Add(t);
 
-        LookProfileSpec profile = looks.Profiles.Values
-            .Where(p => p.Genders.Contains(spec.Gender))
-            .OrderByDescending(p => p.MatchTags.Count(t => tags.Contains(t)) + (p.Wealths.Contains(wealth) ? 1 : 0))
-            .ThenBy(p => p.Id, StringComparer.Ordinal)
-            .First();
+        LookProfileSpec profile = spec.LookProfile is not null
+            && looks.Profiles.TryGetValue(spec.LookProfile, out LookProfileSpec? pinned)
+            ? pinned
+            : looks.Profiles.Values
+                .Where(p => p.Genders.Contains(spec.Gender))
+                .OrderByDescending(p => p.MatchTags.Count(t => tags.Contains(t)) + (p.Wealths.Contains(wealth) ? 1 : 0))
+                .ThenBy(p => p.Id, StringComparer.Ordinal)
+                .First();
+        string? ensembleId = spec.Ensemble
+            ?? (profile.PreferredEnsembles.Length > 0
+                ? profile.PreferredEnsembles[(int)(TownPopulation.Hash($"notable-ens|{seed}") % (ulong)profile.PreferredEnsembles.Length)]
+                : null);
 
         string[] palettePool = [.. (tradition?.PaletteBias ?? []).Concat(shading.PaletteBias).Distinct(StringComparer.Ordinal)];
         if (palettePool.Length == 0) palettePool = [.. looks.Palettes.Keys.Order(StringComparer.Ordinal)];
@@ -739,7 +746,8 @@ internal static class WorldNotables
             paletteId,
             accentColour,
             profile.GarmentSlots,
-            [.. tags.Order(StringComparer.Ordinal)]);
+            [.. tags.Order(StringComparer.Ordinal)],
+            ensembleId);
     }
 
     private static string PickWeighted(IReadOnlyDictionary<string, double> weights, double unit)

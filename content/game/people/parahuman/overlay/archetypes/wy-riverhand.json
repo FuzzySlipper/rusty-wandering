@@ -564,5 +564,396 @@
       "nearest": true,
       "irisPx": 9
     }
+  ],
+  "ensembles": [
+    {
+      "id": "quay-reefer-jacket",
+      "label": "Stevedore Reefer Jacket & Sailcloth Trousers",
+      "weight": 1.3,
+      "tags": [
+        "riverhand",
+        "dockhand",
+        "maritime"
+      ],
+      "fit": 0.58,
+      "fullness": 0.42,
+      "belt": "cinched",
+      "colorways": [
+        "river-navy",
+        "barge-olive",
+        "dockside-rust"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-dyed-indigo-workshirt",
+          "neckline": "slit",
+          "sleeveLength": 0.94,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-striped-workshirt",
+          "neckline": "folded",
+          "sleeveLength": 1.02,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-henley-wool-undershirt",
+          "neckline": "slit",
+          "sleeveLength": 0.9,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 0.9,
+          "texture": "wy-oatmeal-slit-workshirt",
+          "neckline": "slit",
+          "sleeveLength": 0.92,
+          "hemLength": -0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.4,
+          "texture": "wy-indigo-sailcloth-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-charcoal-duck-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-ochre-canvas-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.9,
+          "texture": "wy-duck-work-trousers-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.3,
+          "texture": "wy-cropped-reefer-jacket"
+        },
+        {
+          "style": "coat",
+          "weight": 1.1,
+          "texture": "wy-reefer-jacket-tintable"
+        },
+        {
+          "style": "coat",
+          "weight": 1.0,
+          "texture": "wy-naval-pea-coat"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "mariner-cap",
+            "weight": 0.36
+          },
+          {
+            "id": "knit-watchcap",
+            "weight": 0.34
+          },
+          {
+            "id": "flat-cap",
+            "weight": 0.18
+          },
+          {
+            "id": null,
+            "weight": 0.12
+          }
+        ],
+        "neck": [
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.38
+          },
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.22
+          },
+          {
+            "id": null,
+            "weight": 0.4
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 0.85
+          },
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.15
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "deckhand-rolled-shirt",
+      "label": "Deckhand Rolled Workshirt & Canvas Trousers",
+      "weight": 1.1,
+      "tags": [
+        "riverhand",
+        "dockhand",
+        "labourer"
+      ],
+      "fit": 0.58,
+      "fullness": 0.42,
+      "belt": "cinched",
+      "colorways": [
+        "barge-olive",
+        "straw-harvest",
+        "river-navy",
+        "dockside-rust"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.3,
+          "texture": "wy-rolled-chambray-shirt",
+          "neckline": "slit",
+          "sleeveLength": 0.58,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-rolled-workshirt-tintable",
+          "neckline": "slit",
+          "sleeveLength": 0.58,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-dyed-indigo-workshirt",
+          "neckline": "slit",
+          "sleeveLength": 0.92,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 0.8,
+          "texture": "wy-bib-front-frontier-shirt",
+          "neckline": "slit",
+          "sleeveLength": 0.94,
+          "hemLength": -0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.3,
+          "texture": "wy-indigo-sailcloth-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-patched-moleskin-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-suspender-work-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.9,
+          "texture": "wy-ochre-canvas-trousers"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "waistcoat",
+          "weight": 1.0,
+          "texture": "wy-waistcoat-tintable"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 0.8,
+          "texture": "wy-quilted-winter-waistcoat"
+        },
+        {
+          "style": "none",
+          "weight": 1.2
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "knit-watchcap",
+            "weight": 0.36
+          },
+          {
+            "id": "mariner-cap",
+            "weight": 0.3
+          },
+          {
+            "id": "flat-cap",
+            "weight": 0.2
+          },
+          {
+            "id": null,
+            "weight": 0.14
+          }
+        ],
+        "neck": [
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.45
+          },
+          {
+            "id": null,
+            "weight": 0.55
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 1.0
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "storm-oilskin-boatman",
+      "label": "Storm Oilskin Cloak & Watchcap",
+      "weight": 0.8,
+      "tags": [
+        "riverhand",
+        "oilskin",
+        "rain"
+      ],
+      "fit": 0.58,
+      "fullness": 0.42,
+      "belt": "cinched",
+      "colorways": [
+        "river-navy",
+        "barge-olive"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-henley-wool-undershirt",
+          "neckline": "slit",
+          "sleeveLength": 0.94,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-oatmeal-slit-workshirt",
+          "neckline": "slit",
+          "sleeveLength": 0.94,
+          "hemLength": -0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.2,
+          "texture": "wy-charcoal-duck-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-indigo-sailcloth-trousers"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "long",
+          "weight": 1.3,
+          "texture": "wy-oilskin-storm-cloak"
+        },
+        {
+          "style": "coat",
+          "weight": 1.0,
+          "texture": "wy-waxed-barn-coat"
+        },
+        {
+          "style": "poncho",
+          "weight": 1.0,
+          "texture": "wy-poncho-oilskin-cape",
+          "hemLength": -0.12
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "knit-watchcap",
+            "weight": 0.42
+          },
+          {
+            "id": "mariner-cap",
+            "weight": 0.32
+          },
+          {
+            "id": "slouch-felt",
+            "weight": 0.16
+          },
+          {
+            "id": null,
+            "weight": 0.1
+          }
+        ],
+        "neck": [
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.35
+          },
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.3
+          },
+          {
+            "id": null,
+            "weight": 0.35
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 0.7
+          },
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.3
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    }
   ]
 }

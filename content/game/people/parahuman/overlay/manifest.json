@@ -1,84 +1,84 @@
 {
   "schema": "parahuman-overlay/1",
-  "exportedAt": "2026-12-14T03:36:13Z",
+  "exportedAt": "2026-12-14T06:49:01Z",
   "boneMap": "",
   "packsDir": "",
   "facesIndex": "faces/index.json",
   "garmentsIndex": "garments/index.json",
   "wardrobeIndex": "wardrobe/index.json",
-  "totalBytes": 49401934,
+  "totalBytes": 49506854,
   "fileCount": 372,
   "files": [
     {
       "path": "archetypes/wy-craftsman.json",
-      "bytes": 11875,
-      "sha256": "ca2eeca60eb4570666caad25c6fc5ebd65d8c35a3ca52013c8a3c0d576dd8fc0",
+      "bytes": 19610,
+      "sha256": "44c50eadfd2f2d0adbd7a7361e5f39febecbe0734b04dd8b2e643b67e7e1ea53",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-frontier-rider.json",
-      "bytes": 9535,
-      "sha256": "73a254f780ca08295ec7a341adaec5ab225c881c343623d17a159aac4632b7db",
+      "bytes": 15104,
+      "sha256": "28a3f55cd86367fdc20ac0d45086f2c8f4de45e31dcce0b9f18874def6440a20",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-gentry-woman.json",
-      "bytes": 10913,
-      "sha256": "5a27885a80ea414f957549595522c030d102194cfe557930edea558f9753d9a7",
+      "bytes": 19950,
+      "sha256": "f094cff8ff21ebd30af0187662dbbc86011afd97176aeae86a6e10e19da15048",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-gentry.json",
-      "bytes": 11009,
-      "sha256": "a05dc60dd79d8b8682e3daac785f5b5a12276a7b3af5262b0ac798924e168ed2",
+      "bytes": 20289,
+      "sha256": "4c9eb7dca4ef2b6938cc782a8ad3197c8d1c6fe6e0dd76f6a27bde110f895d91",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-homestead-woman.json",
-      "bytes": 11494,
-      "sha256": "615288dce8e3dd9e257e1a1c1cc098efa1d6efcc5b2d3021ee439d13a6178130",
+      "bytes": 18907,
+      "sha256": "708eb05441ca119b24557cc3033ab5e231e1328ffc23da8cf386947e043b1b28",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-riverhand.json",
-      "bytes": 12499,
-      "sha256": "4d0a33007b32066a374b1e6fa0a9e79a890582e5ae2acad42ad98f7295e25072",
+      "bytes": 21157,
+      "sha256": "426d729d7fe824710492a2bb5464631354f703e4e1145c21b6ffbdc0f10230b1",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-town-official.json",
-      "bytes": 10012,
-      "sha256": "731e9fb9671046f76424d264fc12232efeb3fd19968b3b17e2154b5dc4afe8db",
+      "bytes": 19455,
+      "sha256": "17927125cea7427d52ff5649c3bc2e1f454d25df41ff52a45e3a221273d03f5a",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-townsman.json",
-      "bytes": 13744,
-      "sha256": "abfbbef27e45c4c8f917975be58d8364459f47e73c48676ebf0d45b0cddf44ff",
+      "bytes": 23641,
+      "sha256": "c34bf93b7958ea37478a10fa79934dc819bbdcd2ab4448c25241c0372db47fbb",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-townswoman.json",
-      "bytes": 14424,
-      "sha256": "38da67b4c984e2fc1bcb919425d25f02e3b39edd659cd4d72ca5e2931bfcbbc3",
+      "bytes": 26656,
+      "sha256": "6b69eb02bca46241e40a32f85631756f99c4c70ab214d1027f26ac1f01de9f0a",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-traveler.json",
-      "bytes": 13511,
-      "sha256": "f2d433d09a7da34f84632b741f8d08dfc769b37631f4409a1fad40a554031d8f",
+      "bytes": 23656,
+      "sha256": "e3907a8c7be505a78750059187b172f635dd1e49a4dec29066e9362559641418",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-winter-traveler.json",
-      "bytes": 11969,
-      "sha256": "3d6fdee2b6de088727dbb6929c27e0e5e3e09398eabead73e4dd22907256d2b5",
+      "bytes": 18372,
+      "sha256": "92d928c55f35b1f373a8c9cca1f84d056b55788f1ebf38ccf3eaca633bfebbe1",
       "kind": "asset"
     },
     {
       "path": "archetypes/wy-woodsman.json",
-      "bytes": 12069,
-      "sha256": "a79bdc507355b8b27ad0ce082df7723c406096d3220d4cad37f4c1b133f6ad24",
+      "bytes": 21177,
+      "sha256": "cf3ea80b7398aab9a3a3290bf78002c01dc240b4c9e33594315d8fa7854ae4e7",
       "kind": "asset"
     },
     {

@@ -1,5 +1,5 @@
 {
-  "about": "Wandering Years' decoupled visual and rusty-parahuman recipe mapping (#11637): translates a resolved person's gender, age band, role tags, cultural modifiers and wealth tier into a PersonLookSpec (and runtime parahuman/1 recipe inputs in #11641). Missing garment/wardrobe slots are cleanly omitted until overlay assets land.",
+  "about": "Wandering Years' decoupled visual and rusty-parahuman recipe mapping (#11637, #11711): translates a resolved person's gender, age band, role tags, cultural modifiers and wealth tier into a PersonLookSpec pointing at one of our 12 authored 1840s parahuman-archetype/1 definitions and optional preferred ensemble subsets.",
   "wiki": [
     "wandering-years/visual-direction",
     "wandering-years/towns-and-explorers"
@@ -29,18 +29,19 @@
   },
   "profiles": {
     "townsman-working": {
-      "label": "Working townsman (1840s)",
-      "archetype": "wy-townsman",
+      "label": "Working craftsman & tradesman (1840s)",
+      "archetype": "wy-craftsman",
+      "preferredEnsembles": ["forge-leather-apron", "butcher-striped-apron", "miller-work-smock"],
       "genders": ["male"],
       "matchTags": ["work-shirt", "apron", "cap", "boots"],
       "wealths": ["Modest", "Comfortable"],
       "heightRange": [1.69, 1.84],
-      "muscleRange": [0.36, 0.62],
+      "muscleRange": [0.38, 0.64],
       "fatRange": [0.14, 0.36],
       "garmentSlots": {
         "top": "shirt",
         "bottom": "trousers",
-        "cloak": "waistcoat",
+        "cloak": "apron",
         "hat": "flat-cap",
         "shoes": "boots"
       }
@@ -48,9 +49,10 @@
     "townsman-merchant": {
       "label": "Merchant or townsman (1840s)",
       "archetype": "wy-townsman",
+      "preferredEnsembles": ["merchant-sack-coat", "shopkeeper-waistcoat", "innkeeper-apron"],
       "genders": ["male"],
-      "matchTags": ["coat", "waistcoat", "hat", "dark-coat"],
-      "wealths": ["Comfortable", "Rich"],
+      "matchTags": ["coat", "waistcoat", "shirt", "hat"],
+      "wealths": ["Modest", "Comfortable"],
       "heightRange": [1.70, 1.84],
       "muscleRange": [0.30, 0.54],
       "fatRange": [0.18, 0.42],
@@ -58,15 +60,34 @@
         "top": "shirt",
         "bottom": "trousers",
         "cloak": "coat",
-        "hat": "slouch-felt",
+        "hat": "round-crown-hat",
+        "shoes": "boots"
+      }
+    },
+    "townsman-gentry": {
+      "label": "Prosperous townsman or banker (1840s)",
+      "archetype": "wy-gentry",
+      "preferredEnsembles": ["gentry-frock-formal", "gentry-parlor-waistcoat", "gentry-greatcoat"],
+      "genders": ["male"],
+      "matchTags": ["coat", "waistcoat", "hat", "dark-coat"],
+      "wealths": ["Rich"],
+      "heightRange": [1.71, 1.85],
+      "muscleRange": [0.28, 0.50],
+      "fatRange": [0.18, 0.42],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "trousers",
+        "cloak": "coat",
+        "hat": "stovepipe-hat",
         "shoes": "boots"
       }
     },
     "townsman-dockside": {
-      "label": "Dockside or frontier hand (1840s)",
-      "archetype": "wy-townsman",
+      "label": "Dockside or river hand (1840s)",
+      "archetype": "wy-riverhand",
+      "preferredEnsembles": ["quay-reefer-jacket", "deckhand-rolled-shirt", "storm-oilskin-boatman"],
       "genders": ["male"],
-      "matchTags": ["oilskin", "satchel", "wide-brim", "work-shirt"],
+      "matchTags": ["oilskin", "cap"],
       "wealths": ["Modest", "Comfortable"],
       "heightRange": [1.71, 1.86],
       "muscleRange": [0.42, 0.68],
@@ -75,13 +96,50 @@
         "top": "shirt",
         "bottom": "trousers",
         "cloak": "coat",
+        "hat": "mariner-cap",
+        "shoes": "boots"
+      }
+    },
+    "townsman-woodsman": {
+      "label": "Crofter, trapper or woodsman (1840s)",
+      "archetype": "wy-woodsman",
+      "preferredEnsembles": ["crofter-flannel", "buckskin-trapper", "capote-blanket-woodsman"],
+      "genders": ["male"],
+      "matchTags": ["work-shirt", "hat", "wide-brim", "wool"],
+      "wealths": ["Modest"],
+      "heightRange": [1.71, 1.86],
+      "muscleRange": [0.42, 0.68],
+      "fatRange": [0.12, 0.30],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "trousers",
+        "cloak": "coat",
         "hat": "slouch-felt",
         "shoes": "boots"
       }
     },
+    "townsman-winter": {
+      "label": "High-pass or winter frontier hand (1840s)",
+      "archetype": "wy-winter-traveler",
+      "preferredEnsembles": ["winter-capote-fur", "winter-sheepskin-jerkin"],
+      "genders": ["male"],
+      "matchTags": ["fur", "winter"],
+      "wealths": ["Modest", "Comfortable"],
+      "heightRange": [1.72, 1.86],
+      "muscleRange": [0.40, 0.66],
+      "fatRange": [0.16, 0.34],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "trousers",
+        "cloak": "coat",
+        "hat": "fur-cap",
+        "shoes": "boots"
+      }
+    },
     "townswoman-working": {
-      "label": "Working townswoman (1840s)",
-      "archetype": "wy-townswoman",
+      "label": "Homestead & working woman in day-dress (1840s)",
+      "archetype": "wy-homestead-woman",
+      "preferredEnsembles": ["homestead-pinafore-dress", "parlor-day-dress", "hearth-shawl-dress"],
       "genders": ["female"],
       "matchTags": ["apron", "work-shirt", "kerchief", "boots"],
       "wealths": ["Modest", "Comfortable"],
@@ -89,8 +147,8 @@
       "muscleRange": [0.26, 0.48],
       "fatRange": [0.16, 0.38],
       "garmentSlots": {
-        "top": "shirt",
-        "bottom": "skirt:long",
+        "top": "robe",
+        "bottom": "none",
         "cloak": "apron",
         "shoes": "boots"
       }
@@ -98,9 +156,10 @@
     "townswoman-merchant": {
       "label": "Merchant or townswoman (1840s)",
       "archetype": "wy-townswoman",
+      "preferredEnsembles": ["parlor-spencer", "market-apron", "shawl-stroll"],
       "genders": ["female"],
-      "matchTags": ["coat", "waistcoat", "shawl", "hat", "dark-coat"],
-      "wealths": ["Comfortable", "Rich"],
+      "matchTags": ["coat", "waistcoat", "shawl", "hat", "shirt"],
+      "wealths": ["Modest", "Comfortable"],
       "heightRange": [1.57, 1.72],
       "muscleRange": [0.22, 0.44],
       "fatRange": [0.18, 0.40],
@@ -113,61 +172,64 @@
     },
     "townswoman-frontier": {
       "label": "Frontier or farm woman (1840s)",
-      "archetype": "wy-townswoman",
+      "archetype": "wy-homestead-woman",
+      "preferredEnsembles": ["homestead-pinafore-dress", "hearth-shawl-dress"],
       "genders": ["female"],
-      "matchTags": ["satchel", "wide-brim", "oilskin", "hat"],
+      "matchTags": ["satchel", "wide-brim", "oilskin", "hat", "apron"],
       "wealths": ["Modest", "Comfortable"],
       "heightRange": [1.58, 1.73],
       "muscleRange": [0.30, 0.54],
       "fatRange": [0.14, 0.34],
       "garmentSlots": {
-        "top": "shirt",
-        "bottom": "skirt:long",
-        "cloak": "coat",
-        "hat": "slouch-felt",
+        "top": "robe",
+        "bottom": "none",
+        "cloak": "apron",
+        "hat": "sun-bonnet",
         "shoes": "boots"
       }
     },
     "townsman-scholar": {
-      "label": "Reckoner or clerk (1840s)",
-      "archetype": "wy-townsman",
+      "label": "Reckoner, official or clerk (1840s)",
+      "archetype": "wy-town-official",
+      "preferredEnsembles": ["chief-reckoner-frock", "clerk-waistcoat", "harbor-warden-peacoat"],
       "genders": ["male"],
-      "matchTags": ["dark-coat", "waistcoat", "satchel", "spectacles", "boots"],
+      "matchTags": ["dark-coat", "satchel", "spectacles", "austere-trim"],
       "wealths": ["Comfortable", "Rich"],
-      "heightRange": [1.70, 1.83],
-      "muscleRange": [0.24, 0.44],
+      "heightRange": [1.70, 1.84],
+      "muscleRange": [0.26, 0.50],
       "fatRange": [0.16, 0.36],
       "garmentSlots": {
         "top": "shirt",
         "bottom": "trousers",
         "cloak": "coat",
-        "hat": "round-crown-hat",
+        "hat": "bowler-felt",
         "satchel": "surveyor-satchel",
         "shoes": "boots"
       }
     },
     "townswoman-scholar": {
-      "label": "Reckoner or archivist (1840s)",
-      "archetype": "wy-townswoman",
+      "label": "Gentry townswoman, reckoner or archivist (1840s)",
+      "archetype": "wy-gentry-woman",
+      "preferredEnsembles": ["parlor-pelisse", "equestrian-spencer", "carriage-mantle"],
       "genders": ["female"],
-      "matchTags": ["dark-coat", "waistcoat", "satchel", "spectacles", "boots"],
-      "wealths": ["Comfortable", "Rich"],
+      "matchTags": ["dark-coat", "waistcoat", "satchel", "spectacles", "coat", "shawl"],
+      "wealths": ["Rich"],
       "heightRange": [1.58, 1.72],
       "muscleRange": [0.20, 0.38],
-      "fatRange": [0.16, 0.34],
+      "fatRange": [0.16, 0.36],
       "garmentSlots": {
         "top": "shirt",
         "bottom": "skirt:long",
         "cloak": "coat",
-        "satchel": "surveyor-satchel",
         "shoes": "boots"
       }
     },
     "explorer-male": {
-      "label": "Fellow explorer (male, 1840s)",
-      "archetype": "wy-townsman",
+      "label": "Fellow explorer or trail surveyor (male, 1840s)",
+      "archetype": "wy-traveler",
+      "preferredEnsembles": ["surveyor-traveler", "cloaked-wayfarer", "frontier-trader-vest"],
       "genders": ["male"],
-      "matchTags": ["coat", "hat", "satchel", "boots", "pack", "oilskin"],
+      "matchTags": ["satchel", "pack", "wide-brim"],
       "wealths": ["Modest", "Comfortable", "Rich"],
       "heightRange": [1.72, 1.86],
       "muscleRange": [0.40, 0.64],
@@ -181,9 +243,29 @@
         "shoes": "boots"
       }
     },
+    "explorer-rider": {
+      "label": "Frontier rider or courier in oilskin duster (1840s)",
+      "archetype": "wy-frontier-rider",
+      "preferredEnsembles": ["oilskin-duster-rider", "postrider-capelet"],
+      "genders": ["male"],
+      "matchTags": ["satchel", "wide-brim", "oilskin", "pack"],
+      "wealths": ["Modest", "Comfortable", "Rich"],
+      "heightRange": [1.72, 1.86],
+      "muscleRange": [0.40, 0.64],
+      "fatRange": [0.12, 0.28],
+      "garmentSlots": {
+        "top": "robe",
+        "bottom": "trousers",
+        "cloak": "none",
+        "hat": "slouch-felt",
+        "satchel": "surveyor-satchel",
+        "shoes": "boots"
+      }
+    },
     "explorer-female": {
-      "label": "Fellow explorer (female, 1840s)",
+      "label": "Fellow explorer or field naturalist (female, 1840s)",
       "archetype": "wy-townswoman",
+      "preferredEnsembles": ["field-naturalist"],
       "genders": ["female"],
       "matchTags": ["coat", "hat", "satchel", "boots", "pack", "oilskin"],
       "wealths": ["Modest", "Comfortable", "Rich"],
@@ -194,7 +276,7 @@
         "top": "shirt",
         "bottom": "skirt:long",
         "cloak": "coat",
-        "hat": "sun-bonnet",
+        "hat": "ladies-riding-hat",
         "satchel": "surveyor-satchel",
         "shoes": "boots"
       }

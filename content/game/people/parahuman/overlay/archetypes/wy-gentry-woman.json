@@ -490,5 +490,410 @@
       "nearest": true,
       "irisPx": 9
     }
+  ],
+  "ensembles": [
+    {
+      "id": "parlor-pelisse",
+      "label": "Fur-Trimmed Pelisse & Tiered Skirt",
+      "weight": 1.3,
+      "tags": [
+        "gentry",
+        "parlor",
+        "winter"
+      ],
+      "fit": 0.62,
+      "fullness": 0.36,
+      "belt": "cinched",
+      "colorways": [
+        "spruce-fur-pelisse",
+        "claret-carriage",
+        "slate-winter-wrap"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.3,
+          "texture": "wy-lace-collar-blouse",
+          "neckline": "crew",
+          "sleeveLength": 0.92,
+          "hemLength": -0.14
+        },
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-velvet-trimmed-bodice",
+          "neckline": "crew",
+          "sleeveLength": 0.92,
+          "hemLength": -0.14
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-tailored-bodice-tintable",
+          "neckline": "crew",
+          "sleeveLength": 0.92,
+          "hemLength": -0.14
+        },
+        {
+          "style": "shirt",
+          "weight": 0.8,
+          "texture": "wy-fichu-bodice",
+          "neckline": "crew",
+          "sleeveLength": 0.92,
+          "hemLength": -0.14
+        }
+      ],
+      "bottom": [
+        {
+          "style": "long-skirt",
+          "weight": 1.3,
+          "texture": "wy-tiered-gentry-skirt"
+        },
+        {
+          "style": "long-skirt",
+          "weight": 1.1,
+          "texture": "wy-tiered-skirt-tintable"
+        },
+        {
+          "style": "long-skirt",
+          "weight": 1.0,
+          "texture": "wy-quilted-petticoat-skirt"
+        },
+        {
+          "style": "long-skirt",
+          "weight": 0.9,
+          "texture": "wy-quilted-skirt-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.3,
+          "texture": "wy-fur-trimmed-pelisse"
+        },
+        {
+          "style": "coat",
+          "weight": 1.2,
+          "texture": "wy-claret-winter-pelisse"
+        },
+        {
+          "style": "coat",
+          "weight": 1.0,
+          "texture": "wy-fur-pelisse-tintable"
+        },
+        {
+          "style": "coat",
+          "weight": 0.9,
+          "texture": "wy-pelisse-coat-tintable"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "poke-bonnet",
+            "weight": 0.35
+          },
+          {
+            "id": "ladies-riding-hat",
+            "weight": 0.25
+          },
+          {
+            "id": "straw-boater",
+            "weight": 0.15
+          },
+          {
+            "id": null,
+            "weight": 0.25
+          }
+        ],
+        "neck": [
+          {
+            "id": "fur-trapper-mantle",
+            "weight": 0.25
+          },
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.2
+          },
+          {
+            "id": null,
+            "weight": 0.55
+          }
+        ],
+        "eyewear": [
+          {
+            "id": "pince-nez-spectacles",
+            "weight": 0.18
+          },
+          {
+            "id": "round-spectacles",
+            "weight": 0.16
+          },
+          {
+            "id": null,
+            "weight": 0.66
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-walking-shoes",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "equestrian-spencer",
+      "label": "Riding Habit Jacket & Plaid Wool Skirt",
+      "weight": 1.1,
+      "tags": [
+        "gentry",
+        "riding",
+        "town"
+      ],
+      "fit": 0.62,
+      "fullness": 0.36,
+      "belt": "cinched",
+      "colorways": [
+        "spruce-fur-pelisse",
+        "claret-carriage",
+        "slate-winter-wrap"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-lace-collar-blouse",
+          "neckline": "crew",
+          "sleeveLength": 0.92,
+          "hemLength": -0.14
+        },
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-tailored-bodice-tintable",
+          "neckline": "crew",
+          "sleeveLength": 0.92,
+          "hemLength": -0.14
+        },
+        {
+          "style": "shirt",
+          "weight": 0.8,
+          "texture": "wy-paisley-chintz-blouse",
+          "neckline": "crew",
+          "sleeveLength": 0.92,
+          "hemLength": -0.14
+        }
+      ],
+      "bottom": [
+        {
+          "style": "long-skirt",
+          "weight": 1.1,
+          "texture": "wy-tartan-winter-skirt"
+        },
+        {
+          "style": "long-skirt",
+          "weight": 1.0,
+          "texture": "wy-plaid-wool-skirt"
+        },
+        {
+          "style": "long-skirt",
+          "weight": 1.0,
+          "texture": "wy-tiered-skirt-tintable"
+        },
+        {
+          "style": "long-skirt",
+          "weight": 0.9,
+          "texture": "wy-long-skirt-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.3,
+          "texture": "wy-riding-habit-jacket"
+        },
+        {
+          "style": "coat",
+          "weight": 1.1,
+          "texture": "wy-spencer-jacket-tintable"
+        },
+        {
+          "style": "coat",
+          "weight": 0.9,
+          "texture": "wy-sage-spencer-jacket"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "ladies-riding-hat",
+            "weight": 0.42
+          },
+          {
+            "id": "poke-bonnet",
+            "weight": 0.24
+          },
+          {
+            "id": "straw-boater",
+            "weight": 0.16
+          },
+          {
+            "id": null,
+            "weight": 0.18
+          }
+        ],
+        "eyewear": [
+          {
+            "id": "pince-nez-spectacles",
+            "weight": 0.16
+          },
+          {
+            "id": "round-spectacles",
+            "weight": 0.16
+          },
+          {
+            "id": null,
+            "weight": 0.68
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-walking-shoes",
+            "weight": 0.8
+          },
+          {
+            "id": "wy-work-boots",
+            "weight": 0.2
+          }
+        ]
+      }
+    },
+    {
+      "id": "carriage-mantle",
+      "label": "Carriage Mantle or Paisley Parlor Shawl",
+      "weight": 0.9,
+      "tags": [
+        "gentry",
+        "shawl",
+        "mantle"
+      ],
+      "fit": 0.62,
+      "fullness": 0.44,
+      "belt": "cinched",
+      "colorways": [
+        "claret-carriage",
+        "slate-winter-wrap",
+        "spruce-fur-pelisse"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-velvet-trimmed-bodice",
+          "neckline": "crew",
+          "sleeveLength": 1.04,
+          "hemLength": -0.14
+        },
+        {
+          "style": "shirt",
+          "weight": 1.1,
+          "texture": "wy-lace-collar-blouse",
+          "neckline": "crew",
+          "sleeveLength": 1.04,
+          "hemLength": -0.14
+        },
+        {
+          "style": "shirt",
+          "weight": 0.9,
+          "texture": "wy-fichu-bodice",
+          "neckline": "crew",
+          "sleeveLength": 1.04,
+          "hemLength": -0.14
+        }
+      ],
+      "bottom": [
+        {
+          "style": "long-skirt",
+          "weight": 1.2,
+          "texture": "wy-tiered-gentry-skirt"
+        },
+        {
+          "style": "long-skirt",
+          "weight": 1.1,
+          "texture": "wy-quilted-petticoat-skirt"
+        },
+        {
+          "style": "long-skirt",
+          "weight": 0.8,
+          "texture": "wy-calico-floral-skirt"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "long",
+          "weight": 1.2,
+          "texture": "wy-burgundy-velvet-mantle"
+        },
+        {
+          "style": "long",
+          "weight": 1.0,
+          "texture": "wy-fur-lined-winter-cloak"
+        },
+        {
+          "style": "short",
+          "weight": 1.0,
+          "texture": "wy-cranberry-wool-shawl"
+        },
+        {
+          "style": "poncho",
+          "weight": 1.1,
+          "texture": "wy-poncho-paisley-shawl",
+          "hemLength": -0.2
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "poke-bonnet",
+            "weight": 0.36
+          },
+          {
+            "id": "straw-sunhat",
+            "weight": 0.22
+          },
+          {
+            "id": "sun-bonnet",
+            "weight": 0.14
+          },
+          {
+            "id": null,
+            "weight": 0.28
+          }
+        ],
+        "satchel": [
+          {
+            "id": "market-basket",
+            "weight": 0.3
+          },
+          {
+            "id": null,
+            "weight": 0.7
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-walking-shoes",
+            "weight": 1.0
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-narrow-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    }
   ]
 }

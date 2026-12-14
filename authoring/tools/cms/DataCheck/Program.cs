@@ -186,6 +186,8 @@ static PeopleCatalog ReadPeopleCatalog(string contentRoot, TownCulture? culture,
     string Text(string relative) => string.Equals(relative, overrideFile, StringComparison.Ordinal)
         ? overrideJson!
         : File.ReadAllText(Path.Combine(contentRoot, relative));
+    ParahumanArchetypeCatalog? archetypes = ParahumanArchetypeCatalog.TryReadFromDirectory(
+        Path.Combine(contentRoot, "people", "parahuman", "overlay"));
     return PeopleCatalog.Read(
         Text(PeopleCatalog.SettlementsFile),
         Text(PeopleCatalog.RolesFile),
@@ -193,5 +195,6 @@ static PeopleCatalog ReadPeopleCatalog(string contentRoot, TownCulture? culture,
         Text(PeopleCatalog.LooksFile),
         Text(PeopleCatalog.SchedulesFile),
         culture,
-        Text(PeopleCatalog.NotablesFile));
+        Text(PeopleCatalog.NotablesFile),
+        archetypes);
 }

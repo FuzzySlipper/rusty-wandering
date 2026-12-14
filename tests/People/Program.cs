@@ -1511,9 +1511,9 @@ Check.Section("PersonRecipeBuilder emits deterministic ~1 KB parahuman/1 JSON re
     PersonRecord? female = roster.People.FirstOrDefault(p => p.Gender == PersonGender.Female);
     Check.That(male is not null && female is not null, "expected both male and female residents in Cedar Run");
 
-    byte[] clothedA = PersonRecipeBuilder.BuildUtf8(male!, includeGarments: true);
-    byte[] clothedB = PersonRecipeBuilder.BuildUtf8(male!, includeGarments: true);
-    byte[] minimal = PersonRecipeBuilder.BuildUtf8(female!, includeGarments: false);
+    byte[] clothedA = PersonRecipeBuilder.BuildUtf8(male!, people.Archetypes, includeGarments: true);
+    byte[] clothedB = PersonRecipeBuilder.BuildUtf8(male!, people.Archetypes, includeGarments: true);
+    byte[] minimal = PersonRecipeBuilder.BuildUtf8(female!, people.Archetypes, includeGarments: false);
 
     Check.That(clothedA.SequenceEqual(clothedB), "recipe builder must be byte-for-byte deterministic");
     Check.That(clothedA.Length is > 400 and < 2048, $"parahuman/1 recipe should be ~1 KB (got {clothedA.Length} bytes)");
@@ -1541,7 +1541,7 @@ Check.Section("PersonRecipeBuilder emits deterministic ~1 KB parahuman/1 JSON re
     int tintedWardrobeCount = 0;
     foreach (PersonRecord p in roster.People)
     {
-        using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(PersonRecipeBuilder.BuildUtf8(p, includeGarments: true));
+        using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(PersonRecipeBuilder.BuildUtf8(p, people.Archetypes, includeGarments: true));
         System.Text.Json.JsonElement root = doc.RootElement;
         if (root.TryGetProperty("garmentTextures", out System.Text.Json.JsonElement gt))
         {
@@ -1562,6 +1562,105 @@ Check.Section("PersonRecipeBuilder emits deterministic ~1 KB parahuman/1 JSON re
     }
     Check.That(tintableGarmentCount > 0, "roster should exercise runtime dye-tinted -tintable 1840s garments (#11654)");
     Check.That(tintedWardrobeCount > 0, "roster should exercise runtime dye-tinted hats/neckwear via wardrobeTints (#11654)");
+});
+
+Check.Section("Coherent data-driven archetype ensembles: all 12 archetypes, 2400 seeds, 0 collisions & notable pinning (#11711)", () =>
+{
+    Check.That(people.Archetypes is not null, "PeopleCatalog.Read(ProductContent) must load staged overlay archetypes");
+    ParahumanArchetypeCatalog archetypes = people.Archetypes!;
+    Check.Equal(12, archetypes.All.Count, "all 12 1840s archetypes must be loaded from staged overlay");
+
+    // Every profile in looks.json must resolve to a real staged archetype and valid preferred ensembles.
+    foreach (LookProfileSpec prof in people.Looks.Profiles.Values)
+    {
+        Check.That(archetypes.TryGet(prof.ArchetypeId, out ParahumanArchetype arch),
+            $"looks.json profile '{prof.Id}' references unknown archetype '{prof.ArchetypeId}'");
+        foreach (string ensId in prof.PreferredEnsembles)
+            Check.That(arch.Ensembles.ContainsKey(ensId), $"profile '{prof.Id}' references unknown ensemble '{ensId}' on '{prof.ArchetypeId}'");
+    }
+
+    // Stress-test 200 seeds per archetype (2,400 rolls total): verify 0 collisions, valid asset IDs, tintable coverage, and no poncho leak while pre-0801b43d5.
+    int checkedRolls = 0;
+    foreach (ParahumanArchetype arch in archetypes.All.Values.OrderBy(a => a.Id, StringComparer.Ordinal))
+    {
+        Check.That(arch.EnsembleList.Length >= 2, $"archetype '{arch.Id}' should define at least 2 coherent ensembles");
+        for (ulong s = 1; s <= 200; s++)
+        {
+            PersonLookSpec synthLook = new(
+                ProfileId: $"stress-{arch.Id}",
+                ArchetypeId: arch.Id,
+                SkinMode: "amiga-pixel",
+                IrisPx: 9,
+                HeightMetres: arch.Gender == PersonGender.Male ? 1.78 : 1.64,
+                AgeParam: (s % 5) switch { 0 => 0.20, 4 => 0.78, _ => 0.42 },
+                MuscleParam: 0.45,
+                FatParam: 0.25,
+                SkinTone: "#ddb496",
+                HairColour: "#3b2a1e",
+                EyeColour: "#4d6a7a",
+                PaletteId: "slate-blue",
+                AccentColour: "#4c6278",
+                GarmentSlots: new Dictionary<string, string>(),
+                WardrobeTags: []);
+
+            byte[] bytes = PersonRecipeBuilder.BuildUtf8(synthLook, arch.Gender, (s * 2654435761UL) ^ (ulong)arch.Id.GetHashCode(StringComparison.Ordinal), archetypes, includeGarments: true);
+            Check.That(bytes.Length is > 350 and < 2048, $"recipe size out of range for {arch.Id} seed {s}: {bytes.Length}B");
+
+            using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(bytes);
+            System.Text.Json.JsonElement root = doc.RootElement;
+            System.Text.Json.JsonElement prm = root.GetProperty("params");
+            string top = prm.GetProperty("outfit.top").GetString()!;
+            string bottom = prm.GetProperty("outfit.bottom").GetString()!;
+            string cloak = prm.GetProperty("outfit.cloak").GetString()!;
+            string belt = prm.GetProperty("outfit.belt").GetString()!;
+            bool hasRigidBelt = root.GetProperty("wardrobe").TryGetProperty("belt", out _);
+
+            Check.That(!(top == "robe" && (bottom == "long-skirt" || cloak is "coat" or "waistcoat")),
+                $"robe collision on {arch.Id} seed {s}: top={top} bottom={bottom} cloak={cloak}");
+            Check.That(!(cloak == "apron" && (belt != "none" || hasRigidBelt)),
+                $"apron belt collision on {arch.Id} seed {s}: belt={belt} rigidBelt={hasRigidBelt}");
+            Check.That(!(top == "robe" && arch.Gender == PersonGender.Female && hasRigidBelt),
+                $"female robe dress must omit rigid 3D belt on {arch.Id} seed {s}");
+            Check.That(cloak != "poncho", $"poncho cloak must remain guarded until Engine pair 0801b43d5 ({arch.Id} seed {s})");
+
+            if (root.TryGetProperty("garmentTextures", out System.Text.Json.JsonElement gt))
+            {
+                bool hasTints = root.TryGetProperty("garmentTints", out System.Text.Json.JsonElement tints);
+                foreach (System.Text.Json.JsonProperty slot in gt.EnumerateObject())
+                {
+                    string texId = slot.Value.GetString()!;
+                    Check.That(archetypes.KnownGarments.Contains(texId), $"unknown garment texture '{texId}' on {arch.Id}");
+                    if (archetypes.IsGarmentTintable(texId))
+                        Check.That(hasTints && tints.TryGetProperty(slot.Name, out _), $"missing garmentTints.{slot.Name} for '{texId}'");
+                }
+            }
+
+            foreach (System.Text.Json.JsonProperty wSlot in root.GetProperty("wardrobe").EnumerateObject())
+            {
+                string pieceId = wSlot.Value.GetString()!;
+                Check.That(archetypes.KnownWardrobe.Contains(pieceId), $"unknown wardrobe piece '{pieceId}' on {arch.Id}");
+            }
+
+            checkedRolls++;
+        }
+    }
+    Check.Equal(2400, checkedRolls, "expected 2,400 archetype rolls validated");
+
+    // Notable signature pinning: Chief Reckoner Gideon Caldwell must always wear formal official attire (never flannel) across 50 world seeds.
+    Settlement portLee = Seated("Port Lee", SettlementKind.Port, -183_801, 133_434, capital: true);
+    for (ulong ws = 1; ws <= 50; ws++)
+    {
+        IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(ws, [portLee], people);
+        ResolvedNotable gideon = notables.First(n => n.Spec.Id == "port-lee-chief-reckoner");
+        Check.Equal("townsman-scholar", gideon.Notable.Look.ProfileId, "Gideon Caldwell pinned to townsman-scholar");
+        Check.Equal("wy-town-official", gideon.Notable.Look.ArchetypeId, "Gideon Caldwell uses wy-town-official");
+        Check.Equal("chief-reckoner-frock", gideon.Notable.Look.EnsembleId, "Gideon Caldwell pinned to chief-reckoner-frock");
+        string gideonJson = Encoding.UTF8.GetString(PersonRecipeBuilder.BuildUtf8(gideon.Notable.Look, gideon.Notable.Gender, gideon.Notable.RecipeSeed, archetypes, includeGarments: true));
+        Check.That(!gideonJson.Contains("flannel", StringComparison.OrdinalIgnoreCase),
+            $"Chief Reckoner Gideon Caldwell must never roll lumberjack flannel (seed {ws})");
+        Check.That(gideonJson.Contains("\"outfit.cloak\":\"coat\"", StringComparison.Ordinal),
+            $"Chief Reckoner Gideon Caldwell must wear formal frock coat (seed {ws})");
+    }
 });
 
 Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, animates visible Low crowds, and builds Medium 3D portraits (#11641)", () =>
@@ -1590,7 +1689,7 @@ Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, 
         List<ActiveTownPersonSnapshot> sample = [.. visible.Take(4)];
         Vector3 nearPlayer = sample[0].WorldPos + new Vector3(2f, 0f, 2f);
 
-        using PeoplePresence presence = new(engine, w => w - origin, deferredBodies: false, includeGarments: true);
+        using PeoplePresence presence = new(engine, w => w - origin, people.Archetypes, deferredBodies: false, includeGarments: true);
         presence.Sync(site.Key, sample, nearPlayer);
 
         Check.That(presence.ResourcesReady, $"PeoplePresence should open base bundle & clip pack cleanly (err={presence.InitError})");
@@ -1980,7 +2079,7 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             CameraViewports.Full));
         engine.CameraView.SetActiveCamera(mainCamera);
 
-        using PeoplePresence presence = new(engine, w => w - origin, deferredBodies: false, includeGarments: true);
+        using PeoplePresence presence = new(engine, w => w - origin, people.Archetypes, deferredBodies: false, includeGarments: true);
         using PeoplePortraitView portraitView = new(engine);
         portraitView.Show(presence, innKeeper, isTalking: true, mainCamera);
         Check.That(portraitView.Active && portraitView.ShownPersonId == innKeeper.Id && portraitView.Readout == "parahuman:talk",

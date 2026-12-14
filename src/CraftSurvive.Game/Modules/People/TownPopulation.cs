@@ -308,15 +308,18 @@ internal static class TownPopulation
         Dictionary<LookProfileSpec, double> scored = [];
         foreach (LookProfileSpec profile in candidates)
         {
-            double score = 1.0;
+            int matchedTags = 0;
             foreach (string tag in profile.MatchTags)
-                if (wardrobeTags.Contains(tag, StringComparer.Ordinal)) score += 1.5;
-            if (profile.Wealths.Length == 0 || profile.Wealths.Contains(wealth))
-                score += 1.25;
+                if (wardrobeTags.Contains(tag, StringComparer.Ordinal)) matchedTags++;
+            bool wealthMatch = profile.Wealths.Length == 0 || profile.Wealths.Contains(wealth);
+            double score = 0.25 + (matchedTags * 2.5) + (wealthMatch ? 1.75 : 0.0);
             scored[profile] = score;
         }
 
         LookProfileSpec chosen = WeightedPick(scored, Unit($"{memberKey}|look-profile"));
+        string? ensembleId = chosen.PreferredEnsembles.Length > 0
+            ? Pick(chosen.PreferredEnsembles, Unit($"{memberKey}|ensemble"))
+            : null;
 
         double height = Math.Clamp(
             chosen.HeightRange.Sample(Unit($"{memberKey}|height")) + role.BodyBias.Height.Sample(Unit($"{memberKey}|height-bias")),
@@ -355,7 +358,8 @@ internal static class TownPopulation
             paletteId,
             accentColour,
             chosen.GarmentSlots,
-            wardrobeTags);
+            wardrobeTags,
+            ensembleId);
     }
 
     private static string ResolveBuildingContainerKey(

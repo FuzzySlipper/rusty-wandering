@@ -553,5 +553,421 @@
       "nearest": true,
       "irisPx": 9
     }
+  ],
+  "ensembles": [
+    {
+      "id": "buckskin-trapper",
+      "label": "Frontier Buckskin Hunting Shirt & Fur Cap",
+      "weight": 1.2,
+      "tags": [
+        "woodsman",
+        "trapper",
+        "frontier"
+      ],
+      "fit": 0.58,
+      "fullness": 0.44,
+      "belt": "cinched",
+      "colorways": [
+        "cedar-bark",
+        "spruce-blanket",
+        "hudson-oat"
+      ],
+      "top": [
+        {
+          "style": "tunic",
+          "weight": 1.4,
+          "texture": "wy-buckskin-hunting-shirt",
+          "neckline": "slit",
+          "sleeveLength": 1.02,
+          "hemLength": 0.06
+        },
+        {
+          "style": "tunic",
+          "weight": 1.0,
+          "texture": "wy-buckskin-tunic-tintable",
+          "neckline": "slit",
+          "sleeveLength": 1.02,
+          "hemLength": 0.06
+        },
+        {
+          "style": "tunic",
+          "weight": 0.9,
+          "texture": "wy-frontier-smock-tintable",
+          "neckline": "slit",
+          "sleeveLength": 1.0,
+          "hemLength": 0.04
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.3,
+          "texture": "wy-buckskin-legging-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-corduroy-trousers-tintable"
+        },
+        {
+          "style": "trousers",
+          "weight": 0.8,
+          "texture": "wy-herringbone-tweed-trousers"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "waistcoat",
+          "weight": 1.1,
+          "texture": "wy-suede-frontier-vest"
+        },
+        {
+          "style": "coat",
+          "weight": 1.0,
+          "texture": "wy-blanket-capote-coat"
+        },
+        {
+          "style": "none",
+          "weight": 1.0
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "coonskin-cap",
+            "weight": 0.32
+          },
+          {
+            "id": "fur-cap",
+            "weight": 0.28
+          },
+          {
+            "id": "slouch-felt",
+            "weight": 0.26
+          },
+          {
+            "id": null,
+            "weight": 0.14
+          }
+        ],
+        "neck": [
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.35
+          },
+          {
+            "id": "fur-trapper-mantle",
+            "weight": 0.25
+          },
+          {
+            "id": null,
+            "weight": 0.4
+          }
+        ],
+        "pack": [
+          {
+            "id": "canvas-rucksack",
+            "weight": 0.45
+          },
+          {
+            "id": null,
+            "weight": 0.55
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 0.65
+          },
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.35
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "crofter-flannel",
+      "label": "Crofter Flannel / Bib-Front Shirt & Barn Coat",
+      "weight": 1.3,
+      "tags": [
+        "woodsman",
+        "crofter",
+        "rural"
+      ],
+      "fit": 0.58,
+      "fullness": 0.42,
+      "belt": "cinched",
+      "colorways": [
+        "spruce-blanket",
+        "cedar-bark",
+        "deep-indigo"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.3,
+          "texture": "wy-checked-flannel-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.04,
+          "hemLength": -0.04
+        },
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-bib-front-frontier-shirt",
+          "neckline": "slit",
+          "sleeveLength": 1.0,
+          "hemLength": -0.04
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-bib-front-shirt-tintable",
+          "neckline": "slit",
+          "sleeveLength": 1.0,
+          "hemLength": -0.04
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-herringbone-tweed-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.02,
+          "hemLength": -0.04
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.2,
+          "texture": "wy-corduroy-trousers-tintable"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-herringbone-tweed-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-trousers-tintable"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.2,
+          "texture": "wy-waxed-barn-coat"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 1.0,
+          "texture": "wy-quilted-winter-waistcoat"
+        },
+        {
+          "style": "waistcoat",
+          "weight": 0.9,
+          "texture": "wy-suede-frontier-vest"
+        },
+        {
+          "style": "none",
+          "weight": 0.8
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "slouch-felt",
+            "weight": 0.4
+          },
+          {
+            "id": "flat-cap",
+            "weight": 0.25
+          },
+          {
+            "id": "fur-cap",
+            "weight": 0.15
+          },
+          {
+            "id": null,
+            "weight": 0.2
+          }
+        ],
+        "neck": [
+          {
+            "id": "frontier-kerchief",
+            "weight": 0.4
+          },
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.18
+          },
+          {
+            "id": null,
+            "weight": 0.42
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 0.8
+          },
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.2
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "capote-blanket-woodsman",
+      "label": "Hudson's Bay Capote Coat & Blanket Wrap",
+      "weight": 0.9,
+      "tags": [
+        "woodsman",
+        "capote",
+        "winter"
+      ],
+      "fit": 0.58,
+      "fullness": 0.44,
+      "belt": "cinched",
+      "colorways": [
+        "hudson-oat",
+        "spruce-blanket",
+        "deep-indigo"
+      ],
+      "top": [
+        {
+          "style": "shirt",
+          "weight": 1.2,
+          "texture": "wy-henley-wool-undershirt",
+          "neckline": "slit",
+          "sleeveLength": 0.96,
+          "hemLength": -0.06
+        },
+        {
+          "style": "shirt",
+          "weight": 1.0,
+          "texture": "wy-checked-flannel-shirt",
+          "neckline": "folded",
+          "sleeveLength": 1.04,
+          "hemLength": -0.04
+        }
+      ],
+      "bottom": [
+        {
+          "style": "trousers",
+          "weight": 1.1,
+          "texture": "wy-corduroy-trousers-tintable"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-buckskin-legging-trousers"
+        },
+        {
+          "style": "trousers",
+          "weight": 1.0,
+          "texture": "wy-herringbone-tweed-trousers"
+        }
+      ],
+      "cloak": [
+        {
+          "style": "coat",
+          "weight": 1.5,
+          "texture": "wy-blanket-capote-coat"
+        },
+        {
+          "style": "long",
+          "weight": 1.0,
+          "texture": "wy-tartan-traveler-cloak"
+        },
+        {
+          "style": "poncho",
+          "weight": 1.0,
+          "texture": "wy-poncho-indigo-blanket",
+          "hemLength": -0.12
+        },
+        {
+          "style": "poncho",
+          "weight": 0.8,
+          "texture": "wy-poncho-serape",
+          "hemLength": -0.12
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "coonskin-cap",
+            "weight": 0.34
+          },
+          {
+            "id": "fur-cap",
+            "weight": 0.3
+          },
+          {
+            "id": "slouch-felt",
+            "weight": 0.24
+          },
+          {
+            "id": null,
+            "weight": 0.12
+          }
+        ],
+        "neck": [
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.35
+          },
+          {
+            "id": "fur-trapper-mantle",
+            "weight": 0.25
+          },
+          {
+            "id": null,
+            "weight": 0.4
+          }
+        ],
+        "pack": [
+          {
+            "id": "canvas-rucksack",
+            "weight": 0.4
+          },
+          {
+            "id": null,
+            "weight": 0.6
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-work-boots",
+            "weight": 0.6
+          },
+          {
+            "id": "wy-riding-boots",
+            "weight": 0.4
+          }
+        ],
+        "belt": [
+          {
+            "id": "wy-leather-belt",
+            "weight": 1.0
+          }
+        ]
+      }
+    }
   ]
 }

@@ -518,5 +518,348 @@
       "nearest": true,
       "irisPx": 9
     }
+  ],
+  "ensembles": [
+    {
+      "id": "homestead-pinafore-dress",
+      "label": "Calico or Gingham Day-Dress with Linen Pinafore",
+      "weight": 1.3,
+      "tags": [
+        "homestead",
+        "working",
+        "apron",
+        "dress"
+      ],
+      "fit": 0.62,
+      "fullness": 0.5,
+      "belt": "none",
+      "colorways": [
+        "indigo-meadow",
+        "spruce-parlor",
+        "ochre-frontier"
+      ],
+      "top": [
+        {
+          "style": "robe",
+          "weight": 1.3,
+          "texture": "wy-calico-day-dress",
+          "neckline": "square",
+          "sleeveLength": 1.18,
+          "hemLength": 0.06
+        },
+        {
+          "style": "robe",
+          "weight": 1.2,
+          "texture": "wy-gingham-prairie-dress",
+          "neckline": "folded",
+          "sleeveLength": 1.16,
+          "hemLength": 0.04
+        },
+        {
+          "style": "robe",
+          "weight": 1.1,
+          "texture": "wy-homespun-day-dress",
+          "neckline": "folded",
+          "sleeveLength": 1.16,
+          "hemLength": 0.04
+        },
+        {
+          "style": "robe",
+          "weight": 1.0,
+          "texture": "wy-day-dress-tintable",
+          "neckline": "square",
+          "sleeveLength": 1.18,
+          "hemLength": 0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "none",
+          "weight": 1.0
+        }
+      ],
+      "cloak": [
+        {
+          "style": "apron",
+          "weight": 1.4,
+          "texture": "wy-linen-pinafore-apron"
+        },
+        {
+          "style": "apron",
+          "weight": 1.0,
+          "texture": "wy-apron-tintable"
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "sun-bonnet",
+            "weight": 0.34
+          },
+          {
+            "id": "mob-cap",
+            "weight": 0.28
+          },
+          {
+            "id": "straw-sunhat",
+            "weight": 0.18
+          },
+          {
+            "id": null,
+            "weight": 0.2
+          }
+        ],
+        "satchel": [
+          {
+            "id": "market-basket",
+            "weight": 0.32
+          },
+          {
+            "id": null,
+            "weight": 0.68
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-walking-shoes",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "parlor-day-dress",
+      "label": "One-Piece Cotton or Silk Day-Dress",
+      "weight": 1.1,
+      "tags": [
+        "homestead",
+        "parlor",
+        "dress"
+      ],
+      "fit": 0.62,
+      "fullness": 0.5,
+      "belt": "cinched",
+      "colorways": [
+        "spruce-parlor",
+        "claret-hearth",
+        "indigo-meadow"
+      ],
+      "top": [
+        {
+          "style": "robe",
+          "weight": 1.2,
+          "texture": "wy-striped-cotton-dress",
+          "neckline": "square",
+          "sleeveLength": 1.2,
+          "hemLength": 0.06
+        },
+        {
+          "style": "robe",
+          "weight": 1.0,
+          "texture": "wy-gentry-silk-day-dress",
+          "neckline": "square",
+          "sleeveLength": 1.2,
+          "hemLength": 0.08
+        },
+        {
+          "style": "robe",
+          "weight": 1.0,
+          "texture": "wy-gentry-dress-tintable",
+          "neckline": "square",
+          "sleeveLength": 1.2,
+          "hemLength": 0.08
+        },
+        {
+          "style": "robe",
+          "weight": 1.0,
+          "texture": "wy-calico-day-dress",
+          "neckline": "square",
+          "sleeveLength": 1.2,
+          "hemLength": 0.06
+        },
+        {
+          "style": "robe",
+          "weight": 0.5,
+          "texture": "wy-mourning-wool-dress",
+          "neckline": "folded",
+          "sleeveLength": 1.18,
+          "hemLength": 0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "none",
+          "weight": 1.0
+        }
+      ],
+      "cloak": [
+        {
+          "style": "none",
+          "weight": 1.0
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "poke-bonnet",
+            "weight": 0.28
+          },
+          {
+            "id": "straw-boater",
+            "weight": 0.22
+          },
+          {
+            "id": "sun-bonnet",
+            "weight": 0.2
+          },
+          {
+            "id": null,
+            "weight": 0.3
+          }
+        ],
+        "eyewear": [
+          {
+            "id": "round-spectacles",
+            "weight": 0.14
+          },
+          {
+            "id": null,
+            "weight": 0.86
+          }
+        ],
+        "satchel": [
+          {
+            "id": "market-basket",
+            "weight": 0.25
+          },
+          {
+            "id": null,
+            "weight": 0.75
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-walking-shoes",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "hearth-shawl-dress",
+      "label": "Day-Dress with Wool Shawl or Mantle",
+      "weight": 1.0,
+      "tags": [
+        "homestead",
+        "shawl",
+        "winter",
+        "dress"
+      ],
+      "fit": 0.62,
+      "fullness": 0.5,
+      "belt": "cinched",
+      "colorways": [
+        "claret-hearth",
+        "ochre-frontier",
+        "spruce-parlor"
+      ],
+      "top": [
+        {
+          "style": "robe",
+          "weight": 1.2,
+          "texture": "wy-homespun-day-dress",
+          "neckline": "folded",
+          "sleeveLength": 1.18,
+          "hemLength": 0.04
+        },
+        {
+          "style": "robe",
+          "weight": 1.1,
+          "texture": "wy-day-dress-tintable",
+          "neckline": "square",
+          "sleeveLength": 1.2,
+          "hemLength": 0.06
+        },
+        {
+          "style": "robe",
+          "weight": 1.0,
+          "texture": "wy-striped-cotton-dress",
+          "neckline": "square",
+          "sleeveLength": 1.2,
+          "hemLength": 0.06
+        }
+      ],
+      "bottom": [
+        {
+          "style": "none",
+          "weight": 1.0
+        }
+      ],
+      "cloak": [
+        {
+          "style": "short",
+          "weight": 1.1,
+          "texture": "wy-wool-shawl-tintable"
+        },
+        {
+          "style": "long",
+          "weight": 0.9,
+          "texture": "wy-moss-riding-cloak"
+        },
+        {
+          "style": "long",
+          "weight": 0.8,
+          "texture": "wy-burgundy-velvet-mantle"
+        },
+        {
+          "style": "poncho",
+          "weight": 1.0,
+          "texture": "wy-poncho-plaid-shawl",
+          "hemLength": -0.2
+        },
+        {
+          "style": "poncho",
+          "weight": 0.9,
+          "texture": "wy-poncho-moss-wool-wrap",
+          "hemLength": -0.2
+        }
+      ],
+      "wardrobe": {
+        "hat": [
+          {
+            "id": "poke-bonnet",
+            "weight": 0.3
+          },
+          {
+            "id": "sun-bonnet",
+            "weight": 0.26
+          },
+          {
+            "id": "straw-sunhat",
+            "weight": 0.18
+          },
+          {
+            "id": null,
+            "weight": 0.26
+          }
+        ],
+        "neck": [
+          {
+            "id": "wool-muffler-scarf",
+            "weight": 0.25
+          },
+          {
+            "id": null,
+            "weight": 0.75
+          }
+        ],
+        "boots": [
+          {
+            "id": "wy-walking-shoes",
+            "weight": 1.0
+          }
+        ]
+      }
+    }
   ]
 }
