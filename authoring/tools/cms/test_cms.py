@@ -563,6 +563,10 @@ class DataCheckTests(unittest.TestCase):
         self.assertEqual(len(preview["trunks"]), 1)
         port = next(s for s in preview["settlements"] if s["kind"] == "Port")
         self.assertGreater(port["leeWide"], port["slots"] / 2)
+        self.assertGreaterEqual(port["institutional"], 2, "Port Lee must expose institutional Reckoning/harbour offices in culture preview")
+        self.assertGreaterEqual(port["draws"].get("steady-glass", 0), 2, "Port Lee offices must draw austere steady-glass tradition")
+        steady = next(t for t in preview["traditions"] if t["id"] == "steady-glass")
+        self.assertGreaterEqual(steady["byKind"].get("Port", 0), 2)
         with tempfile.TemporaryDirectory() as temp, self.assertRaises(NotFoundError):
             DataCheck(Library(golden_dir=Path(temp))).culture_preview()
 
@@ -696,6 +700,7 @@ class DataCheckTests(unittest.TestCase):
                 "settlements": [
                     {"key": "town:Port Lee", "name": "Port Lee", "kind": "Port", "reason": "Mouth", "x": 100, "z": 200, "reach": 0, "capital": True, "farmed": False},
                     {"key": "town:Alder Reach", "name": "Alder Reach", "kind": "Town", "reason": "Confluence", "x": -109078, "z": 138606.9, "reach": 0, "capital": False, "farmed": True},
+                    {"key": "village:Kettlewell", "name": "Kettlewell", "kind": "Village", "reason": "StreamMeeting", "x": -4000, "z": 3000, "reach": 0, "capital": False, "farmed": True},
                     {"key": "tradingpost:Cairn Post", "name": "Cairn Post", "kind": "TradingPost", "reason": "PassFoot", "x": 9000, "z": -3000, "reach": -1, "capital": False, "farmed": False},
                 ],
             }))
@@ -704,7 +709,22 @@ class DataCheckTests(unittest.TestCase):
             (towns_dir / "index.json").write_text(json.dumps({
                 "towns": [
                     {"key": "town:Alder Reach", "slug": "alder-reach", "name": "Alder Reach", "kind": "Town", "columns": 3, "rows": 3, "fit": "Level"},
+                    {"key": "village:Kettlewell", "slug": "kettlewell", "name": "Kettlewell", "kind": "Village", "columns": 2, "rows": 2, "fit": "Level"},
                 ],
+            }))
+            (towns_dir / "kettlewell.json").write_text(json.dumps({
+                "key": "village:Kettlewell",
+                "slug": "kettlewell",
+                "name": "Kettlewell",
+                "kind": "Village",
+                "inland": False,
+                "x": -4000,
+                "z": 3000,
+                "height": 8,
+                "facing": [1.0, 0.0],
+                "arrival": {"side": "south", "column": 0, "row": 1},
+                "grid": {"columns": 2, "rows": 2, "acrossMin": -32, "fit": "Level"},
+                "plan": {"source": "rules"},
             }))
             (towns_dir / "alder-reach.json").write_text(json.dumps({
                 "key": "town:Alder Reach",
@@ -732,11 +752,19 @@ class DataCheckTests(unittest.TestCase):
                 ],
             }))
             preview = DataCheck(Library(golden_dir=golden)).people_preview()
-            self.assertEqual(preview["totals"]["settlements"], 3)
+            self.assertEqual(preview["totals"]["settlements"], 4)
             self.assertGreater(preview["totals"]["people"], 0)
             self.assertGreater(preview["totals"]["households"], 0)
+            reckoner_def = next(r for r in preview["roleDefs"] if r["id"] == "reckoner")
+            self.assertTrue(reckoner_def["placed"], "reckoner role must be marked placed=true (#11727)")
+            self.assertGreaterEqual(preview["roles"].get("reckoner", 0), 2, "Port Lee and Kettlewell signal house must staff resident reckoners")
             port = next(s for s in preview["settlements"] if s["key"] == "town:Port Lee")
             self.assertGreater(port["peopleCount"], 0)
+            self.assertGreaterEqual(port["roles"].get("reckoner", 0), 1)
+            self.assertGreaterEqual(port["traditions"].get("steady-glass", 0), 1, "Port Lee offices must draw austere steady-glass")
+            kettlewell = next(s for s in preview["settlements"] if s["key"] == "village:Kettlewell")
+            self.assertGreaterEqual(kettlewell["roles"].get("reckoner", 0), 1, "2x2 village signal house must staff a resident reckoner")
+            self.assertGreaterEqual(kettlewell["traditions"].get("steady-glass", 0), 1, "2x2 village signal house must draw austere steady-glass")
             alder = next(s for s in preview["settlements"] if s["key"] == "town:Alder Reach")
             self.assertGreater(alder["peopleCount"], 0)
             self.assertGreaterEqual(alder["roles"].get("millwright", 0), 1, "exported river town with mill-quay must preserve millwright")

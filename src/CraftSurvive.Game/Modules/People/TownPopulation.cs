@@ -116,7 +116,7 @@ internal static class TownPopulation
                     string shading = ValleyRegion.DrawHouseholdShading(
                         worldSeed, buildingKey, settlement.Kind, settlement.Capital, valley, geography, catalog.Cultures.MixedWeights);
                     CulturalShadingSpec shadingSpec = catalog.Cultures.Shadings[shading];
-                    CultureBuilding cultureBuilding = building.Service is not null ? CultureBuilding.Shop : CultureBuilding.Home;
+                    CultureBuilding cultureBuilding = TownCulture.Classify(building);
                     CultureTradition tradition = culture.Draw(settlement.Kind, valley, blockKey, buildingKey, cultureBuilding, geography, shading);
 
                     int count = DrawHouseholdSize(worldSeed, buildingKey, container.Housing, fortuneScale * wealthScale);

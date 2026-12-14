@@ -164,7 +164,8 @@ internal sealed class TownAnchorSet
     {
         if (string.IsNullOrWhiteSpace(postId)
             || string.Equals(postId, "keeper", StringComparison.Ordinal)
-            || string.Equals(postId, "chief", StringComparison.Ordinal))
+            || string.Equals(postId, "chief", StringComparison.Ordinal)
+            || string.Equals(postId, "reckoner", StringComparison.Ordinal))
             return 0;
 
         bool hasPrimaryKeeperPost = string.Equals(containerKey, "service.inn", StringComparison.Ordinal)

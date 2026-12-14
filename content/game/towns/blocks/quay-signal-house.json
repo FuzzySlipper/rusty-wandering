@@ -1,0 +1,100 @@
+{
+ "key": "quay-signal-house",
+ "role": "quay",
+ "settlements": [
+  "Town"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "water",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYYW",
+  "YYYYYYYYYYYYYYSW",
+  "YYYYYYYYYYYYYYSW",
+  "YYYYYYYYYYYYYYSW",
+  "SSSSSSSSSSSSSSSW",
+  "SSSSSSSSSSSSSSSW",
+  "YYYYYYYSSYYSSSSW",
+  "YYYYYYYSSYYSYYYW",
+  "YYYYYYYSSYYSYYYW",
+  "YYYYYYYSSYYSSSSW",
+  "YYYYYYYSSYYYYYYW",
+  "YYYYYYYSSYYYYYYW",
+  "YYYYYYYSSYYYYYYW"
+ ],
+ "buildings": [
+  {
+   "slot": "signal-house",
+   "type": "office",
+   "at": [7, 8],
+   "yaw": 0,
+   "footprint": [9, 11.5],
+   "fill": [
+    "town-house-grey-slate",
+    "town-house-grey-slate-2",
+    "town-house-ochre-terracotta",
+    "town-house-ochre-terracotta-2",
+    "town-house-limewash-shakes",
+    "town-house-limewash-shakes-2",
+    "town-house-fieldstone-shakes",
+    "town-house-fieldstone-shakes-2",
+    "cottage-ochre-terracotta",
+    "cottage-ochre-terracotta-2",
+    "cottage-ochre-terracotta-3",
+    "cottage-grey-slate",
+    "cottage-grey-slate-2",
+    "cottage-grey-slate-3",
+    "cottage-limewash-shakes",
+    "cottage-limewash-shakes-2",
+    "cottage-limewash-shakes-3",
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "quay-wall",
+   "at": [29.5, 16],
+   "attached": true
+  },
+  {
+   "piece": "pier-short",
+   "at": [30, 16],
+   "attached": true,
+   "pier": true
+  },
+  {
+   "piece": "beacon",
+   "at": [27, 23],
+   "attached": true
+  },
+  {
+   "piece": "landing-bell",
+   "at": [25.5, 9],
+   "yaw": 270
+  },
+  {
+   "piece": "crates",
+   "at": [19, 5]
+  },
+  {
+   "piece": "barrel",
+   "at": [21, 5]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [22, 18]
+  }
+ ]
+}

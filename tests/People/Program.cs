@@ -50,7 +50,7 @@ Check.Section("people catalogs load and cross-validate cleanly against TownCultu
 {
     Check.That(people.Roles.Count >= 15, "expected at least 15 defined roles");
     Check.That(people.Roles.ContainsKey("keeper"), "expected counter keeper role");
-    Check.That(!people.Roles["reckoner"].Placed && !people.Roles["traveller"].Placed, "reckoner and traveller stay unplaced until #11642");
+    Check.That(people.Roles["reckoner"].Placed && !people.Roles["traveller"].Placed, "reckoner is placed on offices (#11727); traveller stays unplaced for itinerant notables");
     Check.That(people.Cultures.Shadings.ContainsKey("english")
         && people.Cultures.Shadings.ContainsKey("french")
         && people.Cultures.Shadings.ContainsKey("spanish"), "expected english, french and spanish shadings");
@@ -66,7 +66,7 @@ Check.Section("people catalogs load and cross-validate cleanly against TownCultu
 
     // Reject referencing an unplaced role inside settlements.json.
     Check.Throws<InvalidDataException>(() =>
-        PeopleCatalog.Read(settlementsJson.Replace("\"dockhand\"", "\"reckoner\""), rolesJson, culturesJson, looksJson, schedulesJson, culture),
+        PeopleCatalog.Read(settlementsJson.Replace("\"dockhand\"", "\"traveller\""), rolesJson, culturesJson, looksJson, schedulesJson, culture),
         "settlements referencing placed=false role must fail");
 
     // Reject unknown TownCulture tradition in cultures.json.
@@ -344,10 +344,10 @@ Check.Section("WorldNotable contract builds stable notable IDs without requiring
         SettlementKind.Port,
         HomeSettlementKey: null,
         people.Roles["reckoner"].Placed
-            ? throw new InvalidOperationException("reckoner should remain unplaced")
-            : new PersonLookSpec("townsman-merchant", "wy-townsman", people.Looks.SkinMode, people.Looks.IrisPx,
+            ? new PersonLookSpec("townsman-scholar", "wy-town-official", people.Looks.SkinMode, people.Looks.IrisPx,
                 1.78, 0.56, 0.35, 0.25, "#ddb496", "#3b2a1e", "#4d6a7a", "charcoal", "#35393e",
-                new Dictionary<string, string>(), ["dark-coat"]),
+                new Dictionary<string, string>(), ["dark-coat"])
+            : throw new InvalidOperationException("reckoner should be placed (#11727)"),
         TownPopulation.NonZeroHash("notable|port-lee-reckoner-chief"));
 
     Check.That(notable.Id == TownPopulation.NotablePersonId("port-lee-reckoner-chief") && notable.FullName == "Gideon Caldwell",
@@ -3049,6 +3049,106 @@ Check.Section("Villages and hamlets expose garden, outdoor craft workpost, and g
             session.Dispose();
         }
     });
+});
+
+Check.Section("Institutional austere culture, resident Reckoners on offices/signal houses, and working-professional look profiles (#11727)", () =>
+{
+    Dictionary<string, CultureTradition> traditionsById = culture.All.ToDictionary(t => t.Id, StringComparer.Ordinal);
+
+    // 1. Port Lee: reckoning-house and harbour-office containers draw austere Lee-wide traditions, and reckoning-house staffs a live resident reckoner.
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite portSite = TownSite.For(port, towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    HouseholdRecord[] portOffices = [.. portRoster.Households.Where(h => h.Home.BuildingType == "office")];
+    Check.That(portOffices.Length >= 2, $"Port Lee must have at least 2 institutional office households (got {portOffices.Length})");
+    foreach (HouseholdRecord office in portOffices)
+    {
+        Check.That(traditionsById[office.TraditionId].Austere,
+            $"Port Lee office {office.Home.Key} ({office.Home.ContainerKey}) must draw an austere Lee-wide tradition (got {office.TraditionId})");
+    }
+
+    PersonRecord[] portReckoners = [.. portRoster.People.Where(p => p.RoleId == "reckoner")];
+    Check.That(portReckoners.Length >= 1, "Port Lee reckoning-house must staff at least one resident reckoner");
+    Check.That(portReckoners.All(r => traditionsById[r.TraditionId].Austere),
+        "Port Lee resident reckoners must belong to an austere Lee-wide tradition");
+
+    // 2. River town: quay-signal-house or reckoning-house draws austere tradition and staffs a resident reckoner with a grounded work anchor.
+    Settlement riverTown = new("Alderford", SettlementKind.Town, 12_000, 4_000, 2, SettlementReason.Confluence, 1)
+    {
+        Ground = new TownGround(12_000, 4_000, 1, 0, PadHeight) { Grid = TownGround.Unlevelled(2, 2, PadHeight) },
+        Farmed = true,
+    };
+    TownSite riverSite = TownSite.For(riverTown, towns, Flat)!;
+    TownRoster riverRoster = TownPopulation.Resolve(TestWorldSeed, riverSite, towns, "reach:alderford", culture, people, ValleyGeography.River);
+    TownAnchorSet riverAnchors = TownAnchors.Build(riverSite, towns, 0);
+    PersonRecord[] riverReckoners = [.. riverRoster.People.Where(p => p.RoleId == "reckoner")];
+    Check.That(riverReckoners.Length >= 1, $"River town {riverTown.Name} must staff a resident reckoner on its signal house/office");
+    foreach (PersonRecord rec in riverReckoners)
+    {
+        Check.That(traditionsById[rec.TraditionId].Austere, $"River town reckoner {rec.FullName} must carry an austere tradition (got {rec.TraditionId})");
+        Check.That(rec.Work is not null && riverAnchors.WorkAnchorFor(rec.Work, rec.Id.Value) is not null,
+            $"River town reckoner {rec.FullName} must resolve a live workplace anchor");
+    }
+
+    // 3. Rural 2x2 villages: signal-house draws austere Lee-wide tradition and staffs a live reckoner, contrasting with regional-folk village shops.
+    int villageSignalOffices = 0, villageReckoners = 0, villageShops = 0, villageRegionalShops = 0;
+    foreach (string name in new[] { "Hawkridge", "Marsh Gibbon", "Kettlewell", "Brookend", "Ashby", "Fenwick", "Sedgewick", "Oakhurst" })
+    {
+        Settlement village = new(name, SettlementKind.Village, 24_000, 8_000, 3, SettlementReason.StreamMeeting, 1)
+        {
+            Ground = new TownGround(24_000, 8_000, 1, 0, PadHeight) { Grid = TownGround.Unlevelled(2, 2, PadHeight) },
+            Farmed = true,
+        };
+        TownSite villageSite = TownSite.For(village, towns, Flat)!;
+        TownRoster villageRoster = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, $"reach:{name}", culture, people, ValleyGeography.River | ValleyGeography.Wet);
+        TownAnchorSet villageAnchors = TownAnchors.Build(villageSite, towns, 0);
+
+        HouseholdRecord[] signalHouses = [.. villageRoster.Households.Where(h => h.Home.Slot == "signal-house")];
+        Check.Equal(1, signalHouses.Length, $"2x2 village {name} must have 1 signal-house household");
+        villageSignalOffices += signalHouses.Length;
+        Check.That(traditionsById[signalHouses[0].TraditionId].Austere,
+            $"Village {name} signal-house must draw an austere Lee-wide tradition (got {signalHouses[0].TraditionId})");
+
+        PersonRecord[] recs = [.. villageRoster.People.Where(p => p.RoleId == "reckoner")];
+        Check.That(recs.Length >= 1, $"Village {name} signal-house must staff at least one resident reckoner");
+        villageReckoners += recs.Length;
+        foreach (PersonRecord rec in recs)
+        {
+            Check.That(rec.Work is { Slot: "signal-house", PostId: "reckoner" }, $"Village reckoner {rec.FullName} must staff signal-house/reckoner");
+            TownAnchor? workAnchor = villageAnchors.WorkAnchorFor(rec.Work!, rec.Id.Value);
+            Check.That(workAnchor is not null, $"Village reckoner {rec.FullName} must resolve a grounded signal-house anchor");
+        }
+
+        foreach (HouseholdRecord shop in villageRoster.Households.Where(h => h.Home.Service is not null))
+        {
+            villageShops++;
+            CultureTradition shopTradition = traditionsById[shop.TraditionId];
+            Check.That(!shopTradition.Austere, $"Village shop {shop.Home.Key} must never draw austere institutional tradition");
+            if (shopTradition.Scope == CultureScope.Regional) villageRegionalShops++;
+        }
+    }
+
+    Check.Equal(8, villageSignalOffices, "all 8 sampled 2x2 villages must host a signal-house");
+    Check.That(villageReckoners >= 8, $"all 8 sampled 2x2 villages must staff resident reckoners (got {villageReckoners})");
+    Check.That(villageShops > 0 && villageRegionalShops > villageShops / 2,
+        $"village shops must remain predominantly regional folkways beside austere signal houses ({villageRegionalShops}/{villageShops} regional)");
+
+    // 4. Working-professional look profiles for female & male Reckoners ("professionals, not professors").
+    LookProfileSpec femaleScholar = people.Looks.Profiles["townswoman-scholar"];
+    LookProfileSpec maleScholar = people.Looks.Profiles["townsman-scholar"];
+    Check.Equal("wy-townswoman", femaleScholar.ArchetypeId, "townswoman-scholar uses practical wy-townswoman rather than aristocratic wy-gentry-woman");
+    Check.That(femaleScholar.PreferredEnsembles.Contains("field-naturalist") && femaleScholar.PreferredEnsembles.Contains("parlor-spencer"),
+        "townswoman-scholar uses working field-naturalist / parlor-spencer ensembles");
+    Check.That(femaleScholar.Wealths.Contains(Wealth.Modest) && maleScholar.Wealths.Contains(Wealth.Modest),
+        "scholar/reckoner look profiles cover Modest rural signal-house wealth as well as Comfortable and Rich");
+    Check.That(people.Looks.Profiles.TryGetValue("townswoman-gentry", out LookProfileSpec? femaleGentry)
+        && femaleGentry.ArchetypeId == "wy-gentry-woman",
+        "townswoman-gentry preserves wy-gentry-woman for prosperous Rich townswomen");
+
+    IReadOnlyList<ResolvedNotable> resolvedNotables = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
+    ResolvedNotable miriamNotable = resolvedNotables.Single(n => n.Spec.Id == "port-lee-almanac-clerk");
+    Check.Equal("wy-townswoman", miriamNotable.Notable.Look.ArchetypeId, "Miriam Delacroix resolves on practical wy-townswoman archetype");
+    Check.Equal("parlor-spencer", miriamNotable.Notable.Look.EnsembleId, "Miriam Delacroix resolves to parlor-spencer ensemble");
 });
 
 return Check.Finish("People");

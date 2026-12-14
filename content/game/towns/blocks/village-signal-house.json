@@ -1,0 +1,110 @@
+{
+ "key": "village-signal-house",
+ "role": "civic",
+ "settlements": [
+  "Village"
+ ],
+ "size": [1, 1],
+ "edges": {
+  "north": "open",
+  "east": "open",
+  "south": "street",
+  "west": "street"
+ },
+ "ground": [
+  "YYYYYYYYYYYYRRRR",
+  "YYYYYYYYYYYYRRRR",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "YYYYYYYYYYYYYYYY",
+  "LLLLLLLLLYYYYYYY",
+  "LLLLLLLLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "YYYYYYYLLYYYYYYY",
+  "GGGGYYYLLYYYYYYY",
+  "GGGGYYYLLYYYYYYY",
+  "GGGGYYYLLYYYYYYY"
+ ],
+ "buildings": [
+  {
+   "slot": "signal-house",
+   "type": "office",
+   "at": [7, 8],
+   "yaw": 0,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3"
+   ]
+  },
+  {
+   "slot": "house-southeast",
+   "type": "house",
+   "at": [24.5, 24],
+   "yaw": 270,
+   "footprint": [9, 11.5],
+   "fill": [
+    "cottage-fieldstone-shakes",
+    "cottage-fieldstone-shakes-2",
+    "cottage-fieldstone-shakes-3",
+    "cottage-tarred-thatch",
+    "cottage-tarred-thatch-2",
+    "cottage-tarred-thatch-3"
+   ]
+  }
+ ],
+ "pieces": [
+  {
+   "piece": "beacon",
+   "at": [24, 9]
+  },
+  {
+   "piece": "landing-bell",
+   "at": [24, 15],
+   "yaw": 270
+  },
+  {
+   "piece": "crates",
+   "at": [15.5, 5]
+  },
+  {
+   "piece": "barrel",
+   "at": [17.5, 5.5]
+  },
+  {
+   "piece": "barrel",
+   "at": [11, 22]
+  },
+  {
+   "piece": "sacks",
+   "at": [11, 24]
+  },
+  {
+   "piece": "garden-roots",
+   "at": [2, 28]
+  },
+  {
+   "piece": "garden-greens",
+   "at": [6, 28]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [2, 25.5]
+  },
+  {
+   "piece": "wattle-fence",
+   "at": [6, 25.5]
+  }
+ ],
+ "markers": [
+  {
+   "kind": "lamp",
+   "at": [13, 13]
+  }
+ ]
+}

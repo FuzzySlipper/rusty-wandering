@@ -200,7 +200,16 @@ class DataCheck:
         if missing:
             raise NotFoundError(f"The golden-seed export has no {', '.join(missing)}: run the golden-seed export first.")
         dll = ensure_built(self.code, PRODUCT.project, PRODUCT.dll, PRODUCT.sources, self.build_lock, PRODUCT.what)
-        stamp = tuple(path.stat().st_mtime_ns for path in [self.library.repo / CULTURE_CATALOG, dll, *(golden / name for name in CULTURE_EXPORT)])
+        watched = [
+            self.library.repo / CULTURE_CATALOG,
+            dll,
+            *(golden / name for name in CULTURE_EXPORT),
+            *sorted((self.library.content / "towns" / "blocks").glob("*.json")),
+        ]
+        towns_index = golden / "towns" / "index.json"
+        if towns_index.is_file():
+            watched.append(towns_index)
+        stamp = tuple((str(path), path.stat().st_mtime_ns) for path in watched)
         with self.preview_lock:
             if self.preview[0] == stamp:
                 return self.preview[1]

@@ -130,6 +130,25 @@ internal sealed class TownCulture
     internal static bool Urban(SettlementKind kind) => kind is SettlementKind.Port or SettlementKind.Town or SettlementKind.Hold;
 
     /// <summary>
+    /// Whether a town building slot represents a Lee-wide institutional office (Reckoning House, quay signal house,
+    /// harbour office, or civic office container) that carries an austere Lee-wide signifier (#11727).
+    /// </summary>
+    internal static bool IsInstitutional(BlockBuilding building) =>
+        string.Equals(building.Type, "office", StringComparison.Ordinal)
+        || building.Slot is "reckoning-house" or "signal-house" or "harbour-office";
+
+    /// <summary>
+    /// Classifies a building slot for cultural tradition resolution (#11727): institutional offices draw austere
+    /// Lee-wide traditions, shops/services draw as shops, and domestic buildings draw as homes.
+    /// </summary>
+    internal static CultureBuilding Classify(BlockBuilding building)
+    {
+        if (IsInstitutional(building)) return CultureBuilding.Institutional;
+        if (building.Service is not null || building.Type is "shop" or "stall") return CultureBuilding.Shop;
+        return CultureBuilding.Home;
+    }
+
+    /// <summary>
     /// A settlement's valley: the reach where its water first meets a trunk, followed down from <paramref name="reach"/>, named
     /// by that reach's key; a settlement with no reach (below 0) takes its square of the map.
     /// </summary>

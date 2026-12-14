@@ -59,7 +59,10 @@ if (args.Length == 3 && args[0] == "culture")
 {
     try
     {
-        Console.WriteLine(CulturePreview.Run(TownCulture.Read(File.ReadAllText(Path.Combine(args[1], CultureFile))), args[2]));
+        string rootDir = Path.GetFullPath(args[1]);
+        TownContent townContent = ReadTownContent(rootDir, unread);
+        TownCulture culture = TownCulture.Read(File.ReadAllText(Path.Combine(rootDir, CultureFile)));
+        Console.WriteLine(CulturePreview.Run(culture, args[2], townContent));
         return 0;
     }
     catch (Exception error) when (error is InvalidDataException or JsonException or KeyNotFoundException or IOException)

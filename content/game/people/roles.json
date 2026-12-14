@@ -208,9 +208,9 @@
     },
     "reckoner": {
       "name": "Reckoner",
-      "summary": "Credentialed forecaster and almanac clerk of the Reckoning House; defined now and placed once institutional offices land (#11642).",
+      "summary": "Credentialed forecaster, barometer reader, and almanac clerk of the Reckoning House posted to port offices, river towns, and village signal houses.",
       "schedule": "scholar",
-      "placed": false,
+      "placed": true,
       "femaleWeight": 0.9,
       "maleWeight": 1.1,
       "ageWeights": { "child": 0, "youngAdult": 1.0, "adult": 3.2, "middleAged": 3.5, "elder": 2.0 },

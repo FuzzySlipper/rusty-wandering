@@ -161,8 +161,8 @@ internal sealed record TownPlan(string Source, int Columns, int Rows, PlanCell[]
 /// </summary>
 internal static class TownPlanner
 {
-    /// <summary>The block roles the rules lay: a village's working yard (#11452) besides a town's.</summary>
-    internal const string Quay = "quay", Market = "market", Houses = "houses", Garden = "garden", Yard = "yard";
+    /// <summary>The block roles the rules lay: a village's working yard (#11452) and civic signal/reckoning blocks (#11727) besides a town's.</summary>
+    internal const string Quay = "quay", Market = "market", Houses = "houses", Garden = "garden", Yard = "yard", Civic = "civic";
 
     /// <summary>The services every town keeps.</summary>
     internal static readonly string[] Services = [Inn, Provisioner];
@@ -181,10 +181,11 @@ internal static class TownPlanner
 
     /// <summary>
     /// A village (#11452; den-wiki wandering-years/world-and-setting, "On foot") keeps one or two of the services, an inn or a
-    /// provisioner or both; from this many blocks, a working yard; and from <see cref="VillageMarketFromCells"/>, sometimes a market,
-    /// one village in <see cref="VillageMarketOneIn"/> drawn from its key.
+    /// provisioner or both; from this many blocks, a working yard; from <see cref="VillageMarketFromCells"/>, sometimes a market,
+    /// one village in <see cref="VillageMarketOneIn"/> drawn from its key; and from <see cref="VillageSignalHouseFromCells"/>,
+    /// a modest Reckoning signal house (#11727).
     /// </summary>
-    internal const int VillageYardFromCells = 2, VillageMarketFromCells = 3, VillageMarketOneIn = 2;
+    internal const int VillageYardFromCells = 2, VillageMarketFromCells = 3, VillageMarketOneIn = 2, VillageSignalHouseFromCells = 3;
 
     /// <summary>
     /// A river town keeps a mill on its waterfront, a bank mill (#11487; Patch, 2026-12-10); a village beside its water has one in
@@ -322,14 +323,36 @@ internal static class TownPlanner
         if (laid is not null && Cut(laid, grid, shape, content, identity) is TownPlan cut && Problems(cut, content).Count == 0)
             return cut;
         // The side the traveller comes in from is drawn; where the library lays nothing from there, the other side is tried. A place
-        // that keeps a mill is laid with it from either side first, then without.
+        // that keeps a mill or a Reckoning office/signal house (#11727) is laid with them first, falling back gracefully if a tight grid cannot fit one.
         BlockSide arrival = Draw(identity, "arrival") % 2 == 0 ? BlockSide.North : BlockSide.South;
-        foreach (bool mill in WantsMill(shape, identity) ? new[] { true, false } : [false])
-            if ((Search(shape with { Arrival = arrival }, identity, content, mill)
-                ?? Search(shape with { Arrival = arrival == BlockSide.North ? BlockSide.South : BlockSide.North }, identity, content, mill)) is TownPlan laidOut)
+        bool wantsMill = WantsMill(shape, identity);
+        bool wantsOffice = WantsReckoningOffice(shape);
+        (bool Mill, bool Office)[] attempts = (wantsMill, wantsOffice) switch
+        {
+            (true, true) => [(true, true), (true, false), (false, true), (false, false)],
+            (true, false) => [(true, false), (false, false)],
+            (false, true) => [(false, true), (false, false)],
+            _ => [(false, false)],
+        };
+        foreach ((bool mill, bool office) in attempts)
+            if ((Search(shape with { Arrival = arrival }, identity, content, mill, office)
+                ?? Search(shape with { Arrival = arrival == BlockSide.North ? BlockSide.South : BlockSide.North }, identity, content, mill, office)) is TownPlan laidOut)
                 return laidOut;
         return null;
     }
+
+    /// <summary>
+    /// Whether the rules lay a place with a Reckoning House office or quay signal house (#11727): every river town, and
+    /// every village with at least <see cref="VillageSignalHouseFromCells"/> blocks so rural villages show the austere
+    /// Reckoning signifier beside regional-folk village shops.
+    /// </summary>
+    internal static bool WantsReckoningOffice(TownPlan shape) =>
+        shape.Kind == SettlementKind.Town
+        || (shape.Village && shape.Columns * shape.Rows >= VillageSignalHouseFromCells);
+
+    /// <summary>Whether a block keeps a Reckoning House office or quay signal house (#11727).</summary>
+    internal static bool ReckoningOffice(TownBlock block) =>
+        block.Buildings.Any(building => building.Slot is "reckoning-house" or "signal-house");
 
     /// <summary>
     /// Whether the rules lay a place with a mill (#11487): every river town; a village beside its water with room for its working
@@ -476,6 +499,8 @@ internal static class TownPlanner
 
         int mills = Count(block => block.Buildings.Count(building => building.Type == TownBlock.MillType));
         if (mills > 1) problems.Add($"{plan.Source}: keeps {mills} mills, not one at most");
+        int offices = Count(block => ReckoningOffice(block) ? 1 : 0);
+        if (offices > 1) problems.Add($"{plan.Source}: keeps {offices} Reckoning offices, not one at most");
         foreach ((int column, int row, _) in plan.All().Where(cell => Mill(Block(cell.Column, cell.Row))))
             if (!WheelFits(plan, content, Block(column, row), row))
                 problems.Add($"{plan.Source}: its mill at {column},{row} stands its wheel where no water was measured deep enough");
@@ -574,7 +599,7 @@ internal static class TownPlanner
     /// its settlement type in an order drawn from the town's key. A village (#11452) has no waterfront to lay first, and draws from its
     /// key whether it has a market. With <paramref name="mill"/> (#11487) the plan keeps one mill on its waterfront; without, none.
     /// </summary>
-    private static TownPlan? Search(TownPlan shape, ulong identity, TownContent content, bool mill)
+    private static TownPlan? Search(TownPlan shape, ulong identity, TownContent content, bool mill, bool office)
     {
         int columns = shape.Columns, rows = shape.Rows;
         BlockSide arrival = shape.Arrival;
@@ -590,6 +615,8 @@ internal static class TownPlanner
             : land >= MarketFromCells;
         bool wantHouses = !rural && land >= TownHousesFromCells;
         bool wantYard = village && cells >= VillageYardFromCells;
+        int baseTownLandOwed = Services.Sum(service => LeastKept(shape.Kind, service)) + (wantMarket ? 1 : 0) + (wantHouses ? 1 : 0);
+        bool landHasOfficeRoom = !rural && land > baseTownLandOwed;
         // A block authored only to swap in (#11407) is never laid by the rules: a town is laid as it was before any swap.
         TownBlock[] library = [.. content.Variants.Values.Where(block => block.Suits(shape.Kind) && block.SwapOf is null)];
         TownBlock?[] chosen = new TownBlock?[columns * rows];
@@ -628,25 +655,32 @@ internal static class TownPlanner
             int houses = chosen.OfType<TownBlock>().Count(block => block.Role == Houses);
             int yards = chosen.OfType<TownBlock>().Count(block => block.Role == Yard);
             int mills = chosen.OfType<TownBlock>().Count(Mill);
-            // A plan with its mill lays it on the waterfront: the last waterfront cell left takes it.
+            int offices = chosen.OfType<TownBlock>().Count(ReckoningOffice);
+            // A plan with its mill or waterfront signal house leaves room on the waterfront for every owed waterfront block.
             int waterfrontLeft = order.Count(cell => cell.Column == columns - 1 && chosen[(cell.Column * rows) + cell.Row] is null);
-            bool owesMill = mill && mills == 0 && column == columns - 1 && waterfrontLeft == 1;
-            // The cells still to fill on the land side, this one included, must leave room for the services, the market and a village's yard.
+            bool needsWaterfrontOffice = !rural && office && offices == 0 && !landHasOfficeRoom;
+            // The cells still to fill on the land side, this one included, must leave room for the services, the market, a village's yard and any owed office.
             int landLeft = order.Count(cell => !Quayside(cell.Column) && chosen[(cell.Column * rows) + cell.Row] is null);
             return library
                 .Where(block => quayside ? block.Role == Quay : block.Role != Quay)
                 .Where(block => Fits(block, column, row))
                 .Where(block => Services.All(service => services(service) + block.Buildings.Count(building => building.Service == service) <= 1))
+                .Where(block => offices + (ReckoningOffice(block) ? 1 : 0) <= 1)
                 .Where(block => block.Role != Market || (wantMarket && markets == 0 && row == shape.ArrivalRow && block.Edges[arrival] == BlockEdge.Street))
                 .Where(block => block.Role != Yard || (wantYard && yards == 0))
-                .Where(block => Mill(block) ? mill && mills == 0 && WheelFits(shape, content, block, row) : !owesMill)
+                .Where(block => !Mill(block) || (mill && mills == 0 && WheelFits(shape, content, block, row)))
+                .Where(block => !quayside || waterfrontLeft - 1 >= WaterfrontOwed(block))
                 .Where(block => !block.Buildings.Any(building => building.Service == Inn) || OnArrivalSide(shape, row))
                 .Where(block => block.Role != Houses || rows == 1 || row != shape.ArrivalRow)
                 .Where(block => block.Role != Garden || column == 0)
                 .Where(block => quayside || landLeft - 1 >= Owed(block))
                 .OrderBy(block => Draw(identity, $"cell/{column}/{row}/{block.Key}"));
 
-            // The blocks still owed once this one is laid: its type's services, the market, a town's houses block and a village's yard.
+            int WaterfrontOwed(TownBlock block) =>
+                (mill && mills == 0 && !Mill(block) ? 1 : 0)
+                + (needsWaterfrontOffice && !ReckoningOffice(block) ? 1 : 0);
+
+            // The blocks still owed once this one is laid: its type's services, the market, a town's houses block, a village's yard and any owed Reckoning office.
             int Owed(TownBlock block)
             {
                 int kept(string service) => services(service) + block.Buildings.Count(building => building.Service == service);
@@ -654,7 +688,8 @@ internal static class TownPlanner
                 int unserved = Math.Max(0, LeastServed(shape.Kind) - Services.Sum(kept));
                 return Math.Max(missing, unserved) + (wantMarket && markets == 0 && block.Role != Market ? 1 : 0)
                     + (wantHouses && houses == 0 && block.Role != Houses ? 1 : 0)
-                    + (wantYard && yards == 0 && block.Role != Yard ? 1 : 0);
+                    + (wantYard && yards == 0 && block.Role != Yard ? 1 : 0)
+                    + (office && offices == 0 && !ReckoningOffice(block) ? 1 : 0);
             }
         }
 

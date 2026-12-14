@@ -194,7 +194,7 @@
       "preferredEnsembles": ["chief-reckoner-frock", "clerk-waistcoat", "harbor-warden-peacoat"],
       "genders": ["male"],
       "matchTags": ["dark-coat", "satchel", "spectacles", "austere-trim"],
-      "wealths": ["Comfortable", "Rich"],
+      "wealths": ["Modest", "Comfortable", "Rich"],
       "heightRange": [1.70, 1.84],
       "muscleRange": [0.26, 0.50],
       "fatRange": [0.16, 0.36],
@@ -207,12 +207,12 @@
         "shoes": "boots"
       }
     },
-    "townswoman-scholar": {
-      "label": "Gentry townswoman, reckoner or archivist (1840s)",
+    "townswoman-gentry": {
+      "label": "Prosperous townswoman or gentlewoman (1840s)",
       "archetype": "wy-gentry-woman",
       "preferredEnsembles": ["parlor-pelisse", "equestrian-spencer", "carriage-mantle"],
       "genders": ["female"],
-      "matchTags": ["dark-coat", "waistcoat", "satchel", "spectacles", "coat", "shawl"],
+      "matchTags": ["coat", "waistcoat", "shawl", "hat"],
       "wealths": ["Rich"],
       "heightRange": [1.58, 1.72],
       "muscleRange": [0.20, 0.38],
@@ -221,6 +221,24 @@
         "top": "shirt",
         "bottom": "skirt:long",
         "cloak": "coat",
+        "shoes": "boots"
+      }
+    },
+    "townswoman-scholar": {
+      "label": "Reckoner, official or clerk (1840s)",
+      "archetype": "wy-townswoman",
+      "preferredEnsembles": ["field-naturalist", "parlor-spencer"],
+      "genders": ["female"],
+      "matchTags": ["dark-coat", "satchel", "spectacles", "austere-trim"],
+      "wealths": ["Modest", "Comfortable", "Rich"],
+      "heightRange": [1.58, 1.72],
+      "muscleRange": [0.24, 0.44],
+      "fatRange": [0.15, 0.35],
+      "garmentSlots": {
+        "top": "shirt",
+        "bottom": "skirt:long",
+        "cloak": "coat",
+        "satchel": "surveyor-satchel",
         "shoes": "boots"
       }
     },

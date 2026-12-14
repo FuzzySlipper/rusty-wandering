@@ -1655,6 +1655,73 @@ Check.Section("small and medium river towns (2x2, 2x3, 3x2, 3x3) always include 
         "TownPlanner.Problems flags a town plan with fewer than TownLeastHouses house slots");
 });
 
+Check.Section("Institutional classification, village quay signal house, and river-town forecasting offices (#11727)", () =>
+{
+    bool hasVillageSignal = towns.Blocks.TryGetValue("village-signal-house", out TownBlock? villageSignal);
+    bool hasQuaySignal = towns.Blocks.TryGetValue("quay-signal-house", out TownBlock? quaySignal);
+    Check.That(hasVillageSignal && hasQuaySignal,
+        "village-signal-house and quay-signal-house blocks must be loaded in TownContent");
+    Check.Equal(0, villageSignal!.Problems(towns.Kit, [.. towns.Services.Keys], towns.Interiors).Count,
+        "village-signal-house must pass TownBlock.Problems cleanly");
+    Check.Equal(0, quaySignal!.Problems(towns.Kit, [.. towns.Services.Keys], towns.Interiors).Count,
+        "quay-signal-house must pass TownBlock.Problems cleanly");
+    Check.That(villageSignal.Suits(SettlementKind.Village) && !villageSignal.Suits(SettlementKind.Town),
+        "village-signal-house suits only Village");
+    Check.That(quaySignal.Suits(SettlementKind.Town) && !quaySignal.Suits(SettlementKind.Port) && !quaySignal.Suits(SettlementKind.Village),
+        "quay-signal-house suits only Town");
+
+    // TownCulture.Classify distinguishes institutional offices, shops/services, and homes.
+    BlockBuilding signalOffice = villageSignal.Buildings.Single(b => b.Slot == "signal-house");
+    BlockBuilding villageHouse = villageSignal.Buildings.Single(b => b.Slot == "house-southeast");
+    BlockBuilding reckoningOffice = towns.Blocks["reckoning-house"].Buildings.Single(b => b.Slot == "reckoning-house");
+    BlockBuilding harbourOffice = towns.Blocks["reckoning-house"].Buildings.Single(b => b.Slot == "harbour-office");
+    BlockBuilding villageShop = towns.Blocks["village-store"].Buildings.Single(b => b.Slot == "provisioner");
+    Check.Equal(CultureBuilding.Institutional, TownCulture.Classify(signalOffice), "signal-house classifies as Institutional");
+    Check.Equal(CultureBuilding.Institutional, TownCulture.Classify(reckoningOffice), "reckoning-house classifies as Institutional");
+    Check.Equal(CultureBuilding.Institutional, TownCulture.Classify(harbourOffice), "harbour-office classifies as Institutional");
+    Check.Equal(CultureBuilding.Shop, TownCulture.Classify(villageShop), "village-store provisioner classifies as Shop");
+    Check.Equal(CultureBuilding.Home, TownCulture.Classify(villageHouse), "village cottage classifies as Home");
+
+    // Every river town grid lays a Reckoning office (quay-signal-house or reckoning-house), and at most one.
+    foreach ((int columns, int rows) in new[] { (2, 2), (2, 3), (3, 2), (3, 3) })
+    {
+        foreach (string name in new[] { "Wending", "Two Waters", "Millbrook", "Otterholt" })
+        {
+            Settlement settlement = new(name, SettlementKind.Town, 0, 0, 0, SettlementReason.Mouth, 1)
+            {
+                Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(columns, rows, 10) },
+            };
+            TownPlan plan = TownPlanner.For(settlement, towns)!;
+            int offices = plan.All().Count(cell => TownPlanner.ReckoningOffice(towns.Variants[cell.Cell.Variant]));
+            Check.Equal(1, offices, $"river town {name} ({columns}x{rows}) lays exactly one Reckoning office ({plan.Describe})");
+        }
+    }
+
+    // Every 4-block village (riverside and crossroads) lays a village-signal-house beside village shops.
+    foreach (bool inland in new[] { false, true })
+    {
+        foreach (string name in new[] { "Hawkridge", "Marsh Gibbon", "Kettlewell", "Brookend" })
+        {
+            Settlement settlement = new(name, SettlementKind.Village, 0, 0, 0, SettlementReason.StreamMeeting, 1)
+            {
+                Ground = new TownGround(0, 0, 1, 0, 10) { Grid = TownGround.Unlevelled(2, 2, 10), Inland = inland },
+            };
+            TownPlan plan = TownPlanner.For(settlement, towns)!;
+            int offices = plan.All().Count(cell => TownPlanner.ReckoningOffice(towns.Variants[cell.Cell.Variant]));
+            Check.Equal(1, offices, $"2x2 village {name}{(inland ? " (inland)" : "")} lays village-signal-house ({plan.Describe})");
+        }
+    }
+
+    // TownPlanner.Problems flags duplicate Reckoning offices.
+    TownPlan dupOffices = new("dup-offices", 2, 2,
+    [
+        PlanCell.Parse("village-signal-house"), PlanCell.Parse("village-signal-house"),
+        PlanCell.Parse("village-store"), PlanCell.Parse("village-yard"),
+    ], BlockSide.South, 0, new Dictionary<(int, int, string), string>()) { Kind = SettlementKind.Village };
+    Check.That(TownPlanner.Problems(dupOffices, towns).Any(p => p.Contains("Reckoning offices", StringComparison.Ordinal)),
+        "TownPlanner.Problems rejects duplicate Reckoning offices");
+});
+
 return Check.Finish("towns");
 
 // Whether a triangle meets a box, by the separating axes: the box's three, the triangle's normal and the nine edge crosses.

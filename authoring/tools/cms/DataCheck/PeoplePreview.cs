@@ -231,7 +231,7 @@ internal static class PeoplePreview
         new(map.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value)));
 
-    private static TownGround BuildGround(SettlementKind kind, string key, double x, double z, TownExportMeta? meta)
+    internal static TownGround BuildGround(SettlementKind kind, string key, double x, double z, TownExportMeta? meta)
     {
         double defaultHeight = GenerationConstants.WaterLevel + TownGround.QuayMetres;
         if (meta is null)
@@ -249,7 +249,7 @@ internal static class PeoplePreview
         };
     }
 
-    private static Dictionary<string, TownExportMeta> ReadExportedTownMeta(string golden)
+    internal static Dictionary<string, TownExportMeta> ReadExportedTownMeta(string golden)
     {
         Dictionary<string, TownExportMeta> result = new(StringComparer.Ordinal);
         string indexPath = Path.Combine(golden, "towns", "index.json");
@@ -383,7 +383,7 @@ internal static class PeoplePreview
         return result;
     }
 
-    private sealed record TownExportMeta(
+    internal sealed record TownExportMeta(
         int Columns,
         int Rows,
         bool Inland,
