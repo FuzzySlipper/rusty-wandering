@@ -68,17 +68,17 @@ Check.Section("catalog rejects invalid refs, cycles, unknown biomes, bad bounds"
 Check.Section("resolver obeys 6-tier priority, canyon family, night over rain, and underground isolation", () =>
 {
     MusicCatalog catalog = BuildPopulatedCatalog(
-        ("t-sunny", "t-sunny.ogg", 60, 0f),
-        ("t-night", "t-night.ogg", 60, 0f),
-        ("t-snow", "t-snow.ogg", 60, 0f),
-        ("t-canyon", "t-canyon.ogg", 60, 0f),
-        ("t-ruin-canyon", "t-ruin-canyon.ogg", 60, 0f),
-        ("t-port", "t-port.ogg", 60, 0f),
-        ("t-port-night", "t-port-night.ogg", 60, 0f),
-        ("t-inn", "t-inn.ogg", 60, 0f),
-        ("t-sump", "t-sump.ogg", 60, 0f),
-        ("t-title", "t-title.ogg", 60, 0f),
-        ("t-glass", "t-glass.ogg", 60, 0f));
+        ("t-sunny", "t-sunny.ogg", 60, 0f, false),
+        ("t-night", "t-night.ogg", 60, 0f, false),
+        ("t-snow", "t-snow.ogg", 60, 0f, false),
+        ("t-canyon", "t-canyon.ogg", 60, 0f, false),
+        ("t-ruin-canyon", "t-ruin-canyon.ogg", 60, 0f, false),
+        ("t-port", "t-port.ogg", 60, 0f, false),
+        ("t-port-night", "t-port-night.ogg", 60, 0f, false),
+        ("t-inn", "t-inn.ogg", 60, 0f, false),
+        ("t-sump", "t-sump.ogg", 60, 0f, false),
+        ("t-title", "t-title.ogg", 60, 0f, false),
+        ("t-glass", "t-glass.ogg", 60, 0f, false));
 
     // Title overrides everything
     Check.Equal("event:title", MusicResolver.Resolve(catalog, new MusicPlace(OnTitle: true, SettlementKindId: "port")).EffectiveBucketId, "title wins");
@@ -136,13 +136,14 @@ Check.Section("resolver obeys 6-tier priority, canyon family, night over rain, a
 Check.Section("director handles dwell hysteresis, two-voice crossfade, clip/voice disposal, gaps, and ducking", () =>
 {
     MusicCatalog catalog = BuildPopulatedCatalog(
-        ("t-sunny-1", "t-sunny-1.ogg", 10, 0f),
-        ("t-sunny-2", "t-sunny-2.ogg", 10, 0f),
-        ("t-trimmed", "t-trimmed.ogg", 10, -6f),
-        ("t-canyon", "t-canyon.ogg", 12, 0f),
-        ("t-inn", "t-inn.ogg", 12, 0f));
+        ("t-sunny-1", "t-sunny-1.ogg", 10, 0f, false),
+        ("t-sunny-2", "t-sunny-2.ogg", 10, 0f, false),
+        ("t-trimmed", "t-trimmed.ogg", 5, -6f, false),
+        ("t-cue-loop", "t-cue-loop.ogg", 4, 0f, true),
+        ("t-canyon", "t-canyon.ogg", 12, 0f, false),
+        ("t-inn", "t-inn.ogg", 12, 0f, false));
 
-    FakeTrackSource source = new(["t-sunny-1.ogg", "t-sunny-2.ogg", "t-trimmed.ogg", "t-canyon.ogg", "t-inn.ogg"]);
+    FakeTrackSource source = new(["t-sunny-1.ogg", "t-sunny-2.ogg", "t-trimmed.ogg", "t-cue-loop.ogg", "t-canyon.ogg", "t-inn.ogg"]);
     FakeVoiceSink sink = new();
     // Deterministic 0.0 -> gap = gapMin (12s), shuffle picks deterministically
     using MusicDirector director = new(catalog, source, sink, () => 0.0);
@@ -191,18 +192,62 @@ Check.Section("director handles dwell hysteresis, two-voice crossfade, clip/voic
     float expectedDucked = catalog.Defaults.MusicVolume * catalog.Defaults.DuckGain;
     Check.That(Math.Abs(sink.LatestVolume - expectedDucked) < 0.01f, $"ducked volume ({sink.LatestVolume:F3}) approaches {expectedDucked:F3}");
 
-    // Cue interrupts and Resume restores
+    // Cue interrupts and explicit Resume restores contextual playback & disposes cue voice/clip (R11719-2)
     Check.That(director.Cue("t-trimmed"), "cue starts");
+    Check.Equal("t-trimmed", director.CurrentTrackId, "cue becomes active track");
     for (int i = 0; i < 30; i++) director.Update(0.1, inn, ducked: false);
     float expectedTrimmed = catalog.Defaults.MusicVolume * MathF.Pow(10f, -6f / 20f);
     Check.That(Math.Abs(sink.LatestVolume - expectedTrimmed) < 0.02f, $"gainDb=-6 attenuates ({sink.LatestVolume:F3} vs {expectedTrimmed:F3})");
     director.Resume();
-    Check.Equal("building:inn", director.CurrentBucketId, "resume restores interrupted bucket");
+    Check.Equal("building:inn", director.CurrentBucketId, "resume keeps interrupted bucket");
+    Check.Equal("t-inn", director.CurrentTrackId, "resume immediately starts interrupted bucket track");
+    for (int i = 0; i < 26; i++) director.Update(0.1, inn, ducked: false);
+    Check.Equal(1u, sink.ActiveVoices, "cue voice disposed after resume crossfade");
+    Check.Equal(1, director.RetainedClipCount, "cue clip released after resume crossfade");
+    Check.Equal("t-inn.ogg", string.Join(",", sink.ActiveFiles), "only restored inn file remains active after resume");
+
+    // Looping cue stays active past duration until Resume, then restores contextual playback & disposes loop cue
+    Check.That(director.Cue("t-cue-loop"), "looping cue starts");
+    Check.Equal("t-cue-loop", director.CurrentTrackId, "looping cue becomes active track");
+    Check.That(sink.LatestLooping, "looping cue opens voice with loop=true");
+    for (int i = 0; i < 50; i++) director.Update(0.1, inn, ducked: false); // > 4s duration
+    Check.Equal("t-cue-loop", director.CurrentTrackId, "looping cue stays playing past duration while active");
+    director.Resume();
+    Check.Equal("t-inn", director.CurrentTrackId, "resume stops looping cue and starts inn track");
+    for (int i = 0; i < 26; i++) director.Update(0.1, inn, ducked: false);
+    Check.Equal(1u, sink.ActiveVoices, "looping cue voice disposed after resume crossfade");
+    Check.Equal(1, director.RetainedClipCount, "looping cue clip released after resume crossfade");
+    Check.Equal("t-inn.ogg", string.Join(",", sink.ActiveFiles), "only restored inn file remains active after looping cue");
+
+    // Natural completion of non-looping cue immediately disposes cue and restores interrupted music
+    Check.That(director.Cue("t-trimmed"), "finite cue starts");
+    for (int i = 0; i < 26; i++) director.Update(0.1, inn, ducked: false); // finish fade-out of inn before cue ends
+    for (int i = 0; i < 25; i++) director.Update(0.1, inn, ducked: false); // 5.1s > 5.0s cue duration
+    Check.Equal("building:inn", director.CurrentBucketId, "finite cue restores interrupted bucket on natural end");
+    Check.Equal("t-inn", director.CurrentTrackId, "finite cue immediately restores interrupted track on natural end");
+    Check.Equal(1u, sink.ActiveVoices, "finished cue voice immediately disposed");
+    Check.Equal(1, director.RetainedClipCount, "finished cue clip immediately released");
+    Check.Equal("t-inn.ogg", string.Join(",", sink.ActiveFiles), "only restored inn file active after natural cue completion");
+
+    // Cue interrupting silence restores cleanly to silence on Resume
+    MusicPlace silentCave = new(UndergroundKind: "cave", Biome: MapBiome.TemperateForest);
+    for (int i = 0; i < 7; i++) director.Update(0.1, silentCave, ducked: false);
+    for (int i = 0; i < 26; i++) director.Update(0.1, silentCave, ducked: false);
+    Check.Equal((string?)null, director.CurrentBucketId, "underground cave isolates to silence");
+    Check.Equal(0u, sink.ActiveVoices, "no voices active in silent cave");
+    Check.That(director.Cue("t-cue-loop"), "cue starts over silence");
+    Check.Equal("t-cue-loop", director.CurrentTrackId, "cue plays over silence");
+    director.Resume();
+    Check.Equal((string?)null, director.CurrentBucketId, "resume restores silent bucket");
+    Check.Equal((string?)null, director.CurrentTrackId, "resume clears active cue track when restoring silence");
+    for (int i = 0; i < 26; i++) director.Update(0.1, silentCave, ducked: false);
+    Check.Equal(0u, sink.ActiveVoices, "cue over silence disposes voice after fade");
+    Check.Equal(0, director.RetainedClipCount, "cue over silence releases clip after fade");
 });
 
 Check.Section("missing music.rpak stays silent without throwing", () =>
 {
-    MusicCatalog catalog = BuildPopulatedCatalog(("t-sunny", "t-sunny.ogg", 60, 0f));
+    MusicCatalog catalog = BuildPopulatedCatalog(("t-sunny", "t-sunny.ogg", 60, 0f, false));
     FakeVoiceSink sink = new();
     using MusicDirector director = new(catalog, source: null, sink);
     director.Update(0.1, new MusicPlace(Biome: MapBiome.Grassland), ducked: false);
@@ -212,7 +257,7 @@ Check.Section("missing music.rpak stays silent without throwing", () =>
 
 return Check.Finish("music");
 
-static MusicCatalog BuildPopulatedCatalog(params (string Id, string File, double Duration, float GainDb)[] tracks)
+static MusicCatalog BuildPopulatedCatalog(params (string Id, string File, double Duration, float GainDb, bool Loopable)[] tracks)
 {
     string raw = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Content", "music", "catalog.json"));
     JsonObject root = JsonNode.Parse(raw)!.AsObject();
@@ -228,7 +273,7 @@ static MusicCatalog BuildPopulatedCatalog(params (string Id, string File, double
         ["tracks"] = new JsonArray(),
     };
 
-    foreach ((string id, string file, double duration, float gainDb) in tracks)
+    foreach ((string id, string file, double duration, float gainDb, bool loopable) in tracks)
     {
         trackObj[id] = new JsonObject
         {
@@ -236,7 +281,7 @@ static MusicCatalog BuildPopulatedCatalog(params (string Id, string File, double
             ["file"] = file,
             ["durationSeconds"] = duration,
             ["gainDb"] = gainDb,
-            ["loopable"] = false,
+            ["loopable"] = loopable,
         };
     }
 
@@ -278,25 +323,31 @@ sealed class FakeVoiceSink : IMusicVoiceSink
 {
     private readonly List<FakeVoice> voices = [];
     public float LatestVolume { get; private set; }
+    public bool LatestLooping { get; private set; }
     public uint ActiveVoices => (uint)voices.Count(v => !v.Disposed);
+    public IReadOnlyList<string> ActiveFiles => [.. voices.Where(v => !v.Disposed).Select(v => v.File)];
 
-    public IMusicClipHandle? OpenClip(string file) => new FakeClip();
+    public IMusicClipHandle? OpenClip(string file) => new FakeClip(file);
 
     public IMusicVoiceHandle? CreateVoice(IMusicClipHandle clip, float volume, bool looping)
     {
-        FakeVoice voice = new(this, volume);
+        string file = clip is FakeClip fc ? fc.File : string.Empty;
+        FakeVoice voice = new(this, file, volume);
         voices.Add(voice);
         LatestVolume = volume;
+        LatestLooping = looping;
         return voice;
     }
 
-    private sealed class FakeClip : IMusicClipHandle
+    private sealed class FakeClip(string file) : IMusicClipHandle
     {
+        internal string File { get; } = file;
         public void Dispose() { }
     }
 
-    private sealed class FakeVoice(FakeVoiceSink owner, float volume) : IMusicVoiceHandle
+    private sealed class FakeVoice(FakeVoiceSink owner, string file, float volume) : IMusicVoiceHandle
     {
+        internal string File { get; } = file;
         internal bool Disposed { get; private set; }
         public void SetVolume(float next)
         {

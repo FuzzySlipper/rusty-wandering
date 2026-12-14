@@ -352,3 +352,93 @@ export function formatDuration(seconds: number): string {
   const s = total % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
 }
+
+const TRACK_MERGE_FIELDS: ReadonlyArray<keyof MusicTrack> = [
+  'title',
+  'file',
+  'durationSeconds',
+  'gainDb',
+  'loopable',
+  'sourceFile',
+];
+
+function jsonEqual(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * Three-way merges refreshed disk catalog state (`diskCatalog`, e.g. after Scan Masters)
+ * with unsaved browser draft edits (`draft` relative to `baseSaved`) so pending bucket
+ * assignments, pacing settings, and track trims survive alongside newly scanned tracks.
+ */
+export function mergeScannedCatalog(
+  draft: MusicCatalog,
+  baseSaved: MusicCatalog,
+  diskCatalog: MusicCatalog,
+): MusicCatalog {
+  const mergedTracks: Record<string, MusicTrack> = structuredClone(diskCatalog.tracks);
+  for (const id of Object.keys(baseSaved.tracks)) {
+    if (!(id in draft.tracks) && id in mergedTracks && jsonEqual(mergedTracks[id], baseSaved.tracks[id])) {
+      delete mergedTracks[id];
+    }
+  }
+  for (const [id, draftTrack] of Object.entries(draft.tracks)) {
+    const baseTrack = baseSaved.tracks[id];
+    if (!baseTrack) {
+      mergedTracks[id] = structuredClone(draftTrack);
+      continue;
+    }
+    if (!jsonEqual(draftTrack, baseTrack)) {
+      const target: MusicTrack = structuredClone(mergedTracks[id] ?? baseTrack);
+      for (const field of TRACK_MERGE_FIELDS) {
+        if (!jsonEqual(draftTrack[field], baseTrack[field])) {
+          (target as unknown as Record<string, unknown>)[field] = structuredClone(draftTrack[field]);
+        }
+      }
+      mergedTracks[id] = target;
+    }
+  }
+
+  const mergedBuckets: Record<string, MusicBucket> = structuredClone(diskCatalog.buckets);
+  for (const id of Object.keys(baseSaved.buckets)) {
+    if (!(id in draft.buckets) && id in mergedBuckets && jsonEqual(mergedBuckets[id], baseSaved.buckets[id])) {
+      delete mergedBuckets[id];
+    }
+  }
+  for (const [id, draftBucket] of Object.entries(draft.buckets)) {
+    const baseBucket = baseSaved.buckets[id];
+    if (!baseBucket) {
+      mergedBuckets[id] = structuredClone(draftBucket);
+      continue;
+    }
+    if (!jsonEqual(draftBucket, baseBucket)) {
+      const diskBucket = mergedBuckets[id] ?? baseBucket;
+      const removedByUser = new Set(baseBucket.tracks.filter(t => !draftBucket.tracks.includes(t)));
+      const mergedBucketTracks = [...draftBucket.tracks];
+      for (const trackId of diskBucket.tracks) {
+        if (!removedByUser.has(trackId) && !mergedBucketTracks.includes(trackId)) {
+          mergedBucketTracks.push(trackId);
+        }
+      }
+      mergedBuckets[id] = {
+        ...structuredClone(draftBucket),
+        tracks: mergedBucketTracks,
+      };
+    }
+  }
+
+  return {
+    version: diskCatalog.version,
+    defaults: jsonEqual(draft.defaults, baseSaved.defaults)
+      ? structuredClone(diskCatalog.defaults)
+      : structuredClone(draft.defaults),
+    thresholds: jsonEqual(draft.thresholds, baseSaved.thresholds)
+      ? structuredClone(diskCatalog.thresholds)
+      : structuredClone(draft.thresholds),
+    regions: jsonEqual(draft.regions, baseSaved.regions)
+      ? structuredClone(diskCatalog.regions)
+      : structuredClone(draft.regions),
+    tracks: mergedTracks,
+    buckets: mergedBuckets,
+  };
+}

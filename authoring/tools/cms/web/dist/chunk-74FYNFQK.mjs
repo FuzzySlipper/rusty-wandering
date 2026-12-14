@@ -216,6 +216,7 @@ tr.selected td { background: rgba(228, 178, 130, .12); }
 .wildlife-species-row .toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wildlife-mini { min-height: 20px; padding: 0 6px; font-size: .72rem; color: var(--muted); }
 .music-cms { display: grid; gap: 12px; padding-bottom: 72px; }
+.music-lock-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .music-toolbar { padding: 12px 0 4px; }
 .music-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
 .music-main { display: grid; gap: 12px; min-width: 0; }

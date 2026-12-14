@@ -7,6 +7,7 @@ import {
   BIOME_OPTIONS,
   computeCoverage,
   formatDuration,
+  mergeScannedCatalog,
   moveTrackBetweenBuckets,
   OVERWORLD_FAMILIES,
   OVERWORLD_MOODS,
@@ -106,18 +107,42 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
   });
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const catalogRef = useRef<MusicCatalog | null>(null);
+  const savedCatalogRef = useRef<MusicCatalog | null>(null);
+  catalogRef.current = catalog;
+  savedCatalogRef.current = savedCatalog;
 
-  const loadAll = async () => {
+  const editingLocked = runningJob !== null || saving;
+
+  const editCatalog = (next: MusicCatalog) => {
+    if (editingLocked) return;
+    catalogRef.current = next;
+    setCatalog(next);
+  };
+
+  const loadAll = async (opts?: { preserveDraft?: boolean }): Promise<{ preservedUnsaved: boolean }> => {
     setError(null);
+    let preservedUnsaved = false;
     try {
       const [packRes, colsRes, catRes] = await Promise.all([
         studioRequest<{ data: MusicCatalog }>('/packs?path=content/game/music/catalog.json'),
         studioRequest<{ collections?: DataCollectionStatus[] }>('/data/collections').catch(() => ({ collections: [] })),
         studioRequest<{ records?: CatalogAssetRecord[] }>('/catalog').catch(() => ({ records: [] })),
       ]);
-      const cloned = structuredClone(packRes.data);
-      setCatalog(cloned);
-      setSavedCatalog(structuredClone(packRes.data));
+      const diskCatalog = structuredClone(packRes.data);
+      if (opts?.preserveDraft && catalogRef.current && savedCatalogRef.current) {
+        const merged = mergeScannedCatalog(catalogRef.current, savedCatalogRef.current, diskCatalog);
+        preservedUnsaved = JSON.stringify(merged) !== JSON.stringify(diskCatalog);
+        catalogRef.current = merged;
+        savedCatalogRef.current = structuredClone(diskCatalog);
+        setCatalog(merged);
+        setSavedCatalog(structuredClone(diskCatalog));
+      } else {
+        catalogRef.current = diskCatalog;
+        savedCatalogRef.current = structuredClone(diskCatalog);
+        setCatalog(diskCatalog);
+        setSavedCatalog(structuredClone(diskCatalog));
+      }
       const info = colsRes.collections?.find(c => c.id === 'music-buckets') ?? null;
       setCollectionInfo(info);
 
@@ -135,6 +160,7 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+    return { preservedUnsaved };
   };
 
   useEffect(() => {
@@ -249,6 +275,7 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
         });
       }
 
+      savedCatalogRef.current = structuredClone(catalog);
       setSavedCatalog(structuredClone(catalog));
       onToast('Saved content/game/music/catalog.json');
     } catch (e) {
@@ -262,6 +289,8 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
 
   const runJob = async (toolId: 'music-scan' | 'music-pack', label: string) => {
     setRunningJob(toolId);
+    setDragPayload(null);
+    setDropTarget(null);
     setJobLog([`Starting ${label}...`]);
     try {
       const job = await runStudioToolJob(toolId, {}, label);
@@ -271,8 +300,8 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
       if (end.status !== 'done') {
         throw new Error(end.error || `${label} ${end.status}`);
       }
-      onToast(`${label} finished`);
-      await loadAll();
+      const { preservedUnsaved } = await loadAll({ preserveDraft: true });
+      onToast(preservedUnsaved ? `${label} finished (unsaved edits preserved)` : `${label} finished`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setJobLog(prev => [...prev, `ERROR: ${msg}`]);
@@ -282,16 +311,24 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
     }
   };
 
+  const discardChanges = () => {
+    if (editingLocked || !savedCatalog) return;
+    const reverted = structuredClone(savedCatalog);
+    catalogRef.current = reverted;
+    setCatalog(reverted);
+    onToast('Discarded unsaved catalog changes');
+  };
+
   const handleDropOnBucket = (targetBucketId: string) => {
     setDropTarget(null);
-    if (!dragPayload || !catalog) return;
-    setCatalog(moveTrackBetweenBuckets(catalog, dragPayload.trackId, dragPayload.fromBucket, targetBucketId));
+    if (editingLocked || !dragPayload || !catalog) return;
+    editCatalog(moveTrackBetweenBuckets(catalog, dragPayload.trackId, dragPayload.fromBucket, targetBucketId));
     setSelectedBucket(targetBucketId);
     setDragPayload(null);
   };
 
   const handleAddOverride = () => {
-    if (!catalog) return;
+    if (editingLocked || !catalog) return;
     const id = newBucketId.trim();
     if (!id || catalog.buckets[id]) {
       onToast(id ? `Bucket '${id}' already exists` : 'Enter a bucket ID');
@@ -304,7 +341,7 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
       fallThrough: newBucketFallThrough,
       tracks: [],
     };
-    setCatalog(addOverrideBucket(catalog, id, bucket));
+    editCatalog(addOverrideBucket(catalog, id, bucket));
     setSelectedBucket(id);
     setShowAddBucket(false);
     setNewBucketId('place:');
@@ -344,13 +381,21 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
           <button type="button" onClick={() => setShowGlobals(v => !v)}>
             {showGlobals ? 'Hide Pacing Defaults' : 'Pacing & Gaps'}
           </button>
-          <button type="button" disabled={runningJob !== null} onClick={() => void runJob('music-scan', 'Scan Masters')}>
+          <button
+            type="button"
+            disabled={editingLocked}
+            title="Scan authoring/assets/music/masters/ for new audio files (preserves unsaved edits)"
+            onClick={() => void runJob('music-scan', 'Scan Masters')}
+          >
             {runningJob === 'music-scan' ? 'Scanning…' : 'Scan Masters'}
           </button>
-          <button type="button" disabled={runningJob !== null || dirty} title={dirty ? 'Save catalog before packing' : 'Encode .ogg and pack local/data/music.rpak'} onClick={() => void runJob('music-pack', 'Pack music.rpak')}>
+          <button type="button" disabled={editingLocked || dirty} title={dirty ? 'Save catalog before packing' : 'Encode .ogg and pack local/data/music.rpak'} onClick={() => void runJob('music-pack', 'Pack music.rpak')}>
             {runningJob === 'music-pack' ? 'Packing…' : 'Pack music.rpak'}
           </button>
-          <button type="button" class="primary" disabled={!dirty || saving || validationErrors.length > 0} onClick={() => void saveCatalog()}>
+          <button type="button" disabled={!dirty || editingLocked} onClick={discardChanges}>
+            Discard
+          </button>
+          <button type="button" class="primary" disabled={!dirty || editingLocked || validationErrors.length > 0} onClick={() => void saveCatalog()}>
             {saving ? 'Saving…' : 'Save Catalog'}
           </button>
         </div>
@@ -377,90 +422,92 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
       {showGlobals ? (
         <section class="panel music-globals">
           <h3>Global Pacing, Gaps &amp; Transitions</h3>
-          <div class="music-form-grid">
-            <label>
-              <span>Default mode</span>
-              <select
-                value={catalog.defaults.mode}
-                onChange={e => setCatalog({ ...catalog, defaults: { ...catalog.defaults, mode: (e.target as HTMLSelectElement).value as MusicPlayMode } })}
-              >
-                <option value="playlist">playlist (with gaps)</option>
-                <option value="loop">loop</option>
-              </select>
-            </label>
-            <label>
-              <span>Gap min (s)</span>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={catalog.defaults.gapSecondsMin}
-                onChange={e => setCatalog({ ...catalog, defaults: { ...catalog.defaults, gapSecondsMin: Number((e.target as HTMLInputElement).value) } })}
-              />
-            </label>
-            <label>
-              <span>Gap max (s)</span>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={catalog.defaults.gapSecondsMax}
-                onChange={e => setCatalog({ ...catalog, defaults: { ...catalog.defaults, gapSecondsMax: Number((e.target as HTMLInputElement).value) } })}
-              />
-            </label>
-            <label>
-              <span>Crossfade (s)</span>
-              <input
-                type="number"
-                min="0"
-                step="0.25"
-                value={catalog.defaults.fadeSeconds}
-                onChange={e => setCatalog({ ...catalog, defaults: { ...catalog.defaults, fadeSeconds: Number((e.target as HTMLInputElement).value) } })}
-              />
-            </label>
-            <label>
-              <span>Biome/Weather dwell (s)</span>
-              <input
-                type="number"
-                min="0"
-                step="0.5"
-                value={catalog.defaults.environmentalDwellSeconds}
-                onChange={e => setCatalog({ ...catalog, defaults: { ...catalog.defaults, environmentalDwellSeconds: Number((e.target as HTMLInputElement).value) } })}
-              />
-            </label>
-            <label>
-              <span>Building/Cave dwell (s)</span>
-              <input
-                type="number"
-                min="0"
-                step="0.1"
-                value={catalog.defaults.discreteDwellSeconds}
-                onChange={e => setCatalog({ ...catalog, defaults: { ...catalog.defaults, discreteDwellSeconds: Number((e.target as HTMLInputElement).value) } })}
-              />
-            </label>
-            <label>
-              <span>Conversation duck gain</span>
-              <input
-                type="number"
-                min="0"
-                max="1"
-                step="0.05"
-                value={catalog.defaults.duckGain}
-                onChange={e => setCatalog({ ...catalog, defaults: { ...catalog.defaults, duckGain: Number((e.target as HTMLInputElement).value) } })}
-              />
-            </label>
-            <label>
-              <span>Music bus volume</span>
-              <input
-                type="number"
-                min="0.05"
-                max="1"
-                step="0.05"
-                value={catalog.defaults.musicVolume}
-                onChange={e => setCatalog({ ...catalog, defaults: { ...catalog.defaults, musicVolume: Number((e.target as HTMLInputElement).value) } })}
-              />
-            </label>
-          </div>
+          <fieldset class="music-lock-fieldset" disabled={editingLocked}>
+            <div class="music-form-grid">
+              <label>
+                <span>Default mode</span>
+                <select
+                  value={catalog.defaults.mode}
+                  onChange={e => editCatalog({ ...catalog, defaults: { ...catalog.defaults, mode: (e.target as HTMLSelectElement).value as MusicPlayMode } })}
+                >
+                  <option value="playlist">playlist (with gaps)</option>
+                  <option value="loop">loop</option>
+                </select>
+              </label>
+              <label>
+                <span>Gap min (s)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={catalog.defaults.gapSecondsMin}
+                  onChange={e => editCatalog({ ...catalog, defaults: { ...catalog.defaults, gapSecondsMin: Number((e.target as HTMLInputElement).value) } })}
+                />
+              </label>
+              <label>
+                <span>Gap max (s)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={catalog.defaults.gapSecondsMax}
+                  onChange={e => editCatalog({ ...catalog, defaults: { ...catalog.defaults, gapSecondsMax: Number((e.target as HTMLInputElement).value) } })}
+                />
+              </label>
+              <label>
+                <span>Crossfade (s)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.25"
+                  value={catalog.defaults.fadeSeconds}
+                  onChange={e => editCatalog({ ...catalog, defaults: { ...catalog.defaults, fadeSeconds: Number((e.target as HTMLInputElement).value) } })}
+                />
+              </label>
+              <label>
+                <span>Biome/Weather dwell (s)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={catalog.defaults.environmentalDwellSeconds}
+                  onChange={e => editCatalog({ ...catalog, defaults: { ...catalog.defaults, environmentalDwellSeconds: Number((e.target as HTMLInputElement).value) } })}
+                />
+              </label>
+              <label>
+                <span>Building/Cave dwell (s)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={catalog.defaults.discreteDwellSeconds}
+                  onChange={e => editCatalog({ ...catalog, defaults: { ...catalog.defaults, discreteDwellSeconds: Number((e.target as HTMLInputElement).value) } })}
+                />
+              </label>
+              <label>
+                <span>Conversation duck gain</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={catalog.defaults.duckGain}
+                  onChange={e => editCatalog({ ...catalog, defaults: { ...catalog.defaults, duckGain: Number((e.target as HTMLInputElement).value) } })}
+                />
+              </label>
+              <label>
+                <span>Music bus volume</span>
+                <input
+                  type="number"
+                  min="0.05"
+                  max="1"
+                  step="0.05"
+                  value={catalog.defaults.musicVolume}
+                  onChange={e => editCatalog({ ...catalog, defaults: { ...catalog.defaults, musicVolume: Number((e.target as HTMLInputElement).value) } })}
+                />
+              </label>
+            </div>
+          </fieldset>
         </section>
       ) : null}
 
@@ -518,8 +565,8 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                                     <span
                                       key={trackId}
                                       class={`music-pill${auditionTrackId === trackId ? ' is-playing' : ''}`}
-                                      draggable
-                                      onDragStart={() => setDragPayload({ trackId, fromBucket: bucketId })}
+                                      draggable={!editingLocked}
+                                      onDragStart={() => { if (!editingLocked) setDragPayload({ trackId, fromBucket: bucketId }); }}
                                     >
                                       <button type="button" class="music-pill-play" onClick={ev => { ev.stopPropagation(); playTrack(trackId); }}>
                                         {t?.title ?? trackId}
@@ -528,7 +575,8 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                                         type="button"
                                         class="music-pill-x"
                                         title="Remove from bucket"
-                                        onClick={ev => { ev.stopPropagation(); setCatalog(removeTrackFromBucket(catalog, trackId, bucketId)); }}
+                                        disabled={editingLocked}
+                                        onClick={ev => { ev.stopPropagation(); editCatalog(removeTrackFromBucket(catalog, trackId, bucketId)); }}
                                       >
                                         ×
                                       </button>
@@ -557,26 +605,28 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                 <h3>Overrides (Locations, Buildings, Settlements, Underground, Events)</h3>
                 <small class="muted">Underground buckets stop at silence rather than falling back to sunny overworld.</small>
               </div>
-              <button type="button" onClick={() => setShowAddBucket(v => !v)}>+ Add Override Bucket</button>
+              <button type="button" disabled={editingLocked} onClick={() => setShowAddBucket(v => !v)}>+ Add Override Bucket</button>
             </div>
 
             {showAddBucket ? (
-              <div class="music-add-bucket">
-                <input value={newBucketId} placeholder="place:my-landmark" onInput={e => setNewBucketId((e.target as HTMLInputElement).value)} />
-                <input value={newBucketLabel} placeholder="Display Label" onInput={e => setNewBucketLabel((e.target as HTMLInputElement).value)} />
-                <select value={newBucketGroup} onChange={e => setNewBucketGroup((e.target as HTMLSelectElement).value as MusicBucketGroup)}>
-                  {BUCKET_GROUPS.map(g => <option key={g.id} value={g.id}>{g.label}</option>)}
-                </select>
-                <select value={newBucketFallback} onChange={e => setNewBucketFallback((e.target as HTMLSelectElement).value)}>
-                  <option value="">(no fallback)</option>
-                  {Object.keys(catalog.buckets).map(id => <option key={id} value={id}>{id}</option>)}
-                </select>
-                <label class="toggle">
-                  <input type="checkbox" checked={newBucketFallThrough} onChange={e => setNewBucketFallThrough((e.target as HTMLInputElement).checked)} />
-                  <span>Fall through to lower tier</span>
-                </label>
-                <button type="button" class="primary" onClick={handleAddOverride}>Create</button>
-              </div>
+              <fieldset class="music-lock-fieldset" disabled={editingLocked}>
+                <div class="music-add-bucket">
+                  <input value={newBucketId} placeholder="place:my-landmark" onInput={e => setNewBucketId((e.target as HTMLInputElement).value)} />
+                  <input value={newBucketLabel} placeholder="Display Label" onInput={e => setNewBucketLabel((e.target as HTMLInputElement).value)} />
+                  <select value={newBucketGroup} onChange={e => setNewBucketGroup((e.target as HTMLSelectElement).value as MusicBucketGroup)}>
+                    {BUCKET_GROUPS.map(g => <option key={g.id} value={g.id}>{g.label}</option>)}
+                  </select>
+                  <select value={newBucketFallback} onChange={e => setNewBucketFallback((e.target as HTMLSelectElement).value)}>
+                    <option value="">(no fallback)</option>
+                    {Object.keys(catalog.buckets).map(id => <option key={id} value={id}>{id}</option>)}
+                  </select>
+                  <label class="toggle">
+                    <input type="checkbox" checked={newBucketFallThrough} onChange={e => setNewBucketFallThrough((e.target as HTMLInputElement).checked)} />
+                    <span>Fall through to lower tier</span>
+                  </label>
+                  <button type="button" class="primary" onClick={handleAddOverride}>Create</button>
+                </div>
+              </fieldset>
             ) : null}
 
             <div class="music-override-groups">
@@ -610,8 +660,8 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                                   <span
                                     key={trackId}
                                     class={`music-pill${auditionTrackId === trackId ? ' is-playing' : ''}`}
-                                    draggable
-                                    onDragStart={() => setDragPayload({ trackId, fromBucket: bucketId })}
+                                    draggable={!editingLocked}
+                                    onDragStart={() => { if (!editingLocked) setDragPayload({ trackId, fromBucket: bucketId }); }}
                                   >
                                     <button type="button" class="music-pill-play" onClick={ev => { ev.stopPropagation(); playTrack(trackId); }}>
                                       {catalog.tracks[trackId]?.title ?? trackId}
@@ -619,7 +669,8 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                                     <button
                                       type="button"
                                       class="music-pill-x"
-                                      onClick={ev => { ev.stopPropagation(); setCatalog(removeTrackFromBucket(catalog, trackId, bucketId)); }}
+                                      disabled={editingLocked}
+                                      onClick={ev => { ev.stopPropagation(); editCatalog(removeTrackFromBucket(catalog, trackId, bucketId)); }}
                                     >
                                       ×
                                     </button>
@@ -647,121 +698,123 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
             <section class="panel">
               <h3>Bucket: {activeBucket.label}</h3>
               <code>{selectedBucket}</code>
-              <div class="music-inspector">
-                <label>
-                  <span>Mode</span>
-                  <select
-                    value={activeBucket.mode ?? ''}
-                    onChange={e => {
-                      const val = (e.target as HTMLSelectElement).value;
-                      setCatalog({
+              <fieldset class="music-lock-fieldset" disabled={editingLocked}>
+                <div class="music-inspector">
+                  <label>
+                    <span>Mode</span>
+                    <select
+                      value={activeBucket.mode ?? ''}
+                      onChange={e => {
+                        const val = (e.target as HTMLSelectElement).value;
+                        editCatalog({
+                          ...catalog,
+                          buckets: {
+                            ...catalog.buckets,
+                            [selectedBucket]: { ...activeBucket, mode: val ? (val as MusicPlayMode) : null },
+                          },
+                        });
+                      }}
+                    >
+                      <option value="">Default ({catalog.defaults.mode})</option>
+                      <option value="playlist">playlist (with gaps)</option>
+                      <option value="loop">loop</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Pick</span>
+                    <select
+                      value={activeBucket.pick ?? ''}
+                      onChange={e => {
+                        const val = (e.target as HTMLSelectElement).value;
+                        editCatalog({
+                          ...catalog,
+                          buckets: {
+                            ...catalog.buckets,
+                            [selectedBucket]: { ...activeBucket, pick: val ? (val as MusicPickStrategy) : null },
+                          },
+                        });
+                      }}
+                    >
+                      <option value="">Default ({catalog.defaults.pick})</option>
+                      <option value="shuffle">shuffle</option>
+                      <option value="site-seeded">site-seeded</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Gap min (s)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder={String(catalog.defaults.gapSecondsMin)}
+                      value={activeBucket.gapSecondsMin ?? ''}
+                      onChange={e => {
+                        const raw = (e.target as HTMLInputElement).value;
+                        editCatalog({
+                          ...catalog,
+                          buckets: {
+                            ...catalog.buckets,
+                            [selectedBucket]: { ...activeBucket, gapSecondsMin: raw === '' ? null : Number(raw) },
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span>Gap max (s)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder={String(catalog.defaults.gapSecondsMax)}
+                      value={activeBucket.gapSecondsMax ?? ''}
+                      onChange={e => {
+                        const raw = (e.target as HTMLInputElement).value;
+                        editCatalog({
+                          ...catalog,
+                          buckets: {
+                            ...catalog.buckets,
+                            [selectedBucket]: { ...activeBucket, gapSecondsMax: raw === '' ? null : Number(raw) },
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span>Fallback bucket</span>
+                    <select
+                      value={activeBucket.fallback ?? ''}
+                      onChange={e => {
+                        const val = (e.target as HTMLSelectElement).value;
+                        editCatalog({
+                          ...catalog,
+                          buckets: {
+                            ...catalog.buckets,
+                            [selectedBucket]: { ...activeBucket, fallback: val || null },
+                          },
+                        });
+                      }}
+                    >
+                      <option value="">(none)</option>
+                      {Object.keys(catalog.buckets)
+                        .filter(id => id !== selectedBucket)
+                        .map(id => <option key={id} value={id}>{id}</option>)}
+                    </select>
+                  </label>
+                  <label class="toggle">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activeBucket.fallThrough)}
+                      onChange={e => editCatalog({
                         ...catalog,
                         buckets: {
                           ...catalog.buckets,
-                          [selectedBucket]: { ...activeBucket, mode: val ? (val as MusicPlayMode) : null },
+                          [selectedBucket]: { ...activeBucket, fallThrough: (e.target as HTMLInputElement).checked },
                         },
-                      });
-                    }}
-                  >
-                    <option value="">Default ({catalog.defaults.mode})</option>
-                    <option value="playlist">playlist (with gaps)</option>
-                    <option value="loop">loop</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Pick</span>
-                  <select
-                    value={activeBucket.pick ?? ''}
-                    onChange={e => {
-                      const val = (e.target as HTMLSelectElement).value;
-                      setCatalog({
-                        ...catalog,
-                        buckets: {
-                          ...catalog.buckets,
-                          [selectedBucket]: { ...activeBucket, pick: val ? (val as MusicPickStrategy) : null },
-                        },
-                      });
-                    }}
-                  >
-                    <option value="">Default ({catalog.defaults.pick})</option>
-                    <option value="shuffle">shuffle</option>
-                    <option value="site-seeded">site-seeded</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Gap min (s)</span>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder={String(catalog.defaults.gapSecondsMin)}
-                    value={activeBucket.gapSecondsMin ?? ''}
-                    onChange={e => {
-                      const raw = (e.target as HTMLInputElement).value;
-                      setCatalog({
-                        ...catalog,
-                        buckets: {
-                          ...catalog.buckets,
-                          [selectedBucket]: { ...activeBucket, gapSecondsMin: raw === '' ? null : Number(raw) },
-                        },
-                      });
-                    }}
-                  />
-                </label>
-                <label>
-                  <span>Gap max (s)</span>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder={String(catalog.defaults.gapSecondsMax)}
-                    value={activeBucket.gapSecondsMax ?? ''}
-                    onChange={e => {
-                      const raw = (e.target as HTMLInputElement).value;
-                      setCatalog({
-                        ...catalog,
-                        buckets: {
-                          ...catalog.buckets,
-                          [selectedBucket]: { ...activeBucket, gapSecondsMax: raw === '' ? null : Number(raw) },
-                        },
-                      });
-                    }}
-                  />
-                </label>
-                <label>
-                  <span>Fallback bucket</span>
-                  <select
-                    value={activeBucket.fallback ?? ''}
-                    onChange={e => {
-                      const val = (e.target as HTMLSelectElement).value;
-                      setCatalog({
-                        ...catalog,
-                        buckets: {
-                          ...catalog.buckets,
-                          [selectedBucket]: { ...activeBucket, fallback: val || null },
-                        },
-                      });
-                    }}
-                  >
-                    <option value="">(none)</option>
-                    {Object.keys(catalog.buckets)
-                      .filter(id => id !== selectedBucket)
-                      .map(id => <option key={id} value={id}>{id}</option>)}
-                  </select>
-                </label>
-                <label class="toggle">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeBucket.fallThrough)}
-                    onChange={e => setCatalog({
-                      ...catalog,
-                      buckets: {
-                        ...catalog.buckets,
-                        [selectedBucket]: { ...activeBucket, fallThrough: (e.target as HTMLInputElement).checked },
-                      },
-                    })}
-                  />
-                  <span>Fall through to lower tier if empty</span>
-                </label>
-              </div>
+                      })}
+                    />
+                    <span>Fall through to lower tier if empty</span>
+                  </label>
+                </div>
+              </fieldset>
             </section>
           ) : null}
 
@@ -873,8 +926,8 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                   <div
                     key={trackId}
                     class={`music-track-row${isUnassigned ? ' is-unassigned' : ''}`}
-                    draggable
-                    onDragStart={() => setDragPayload({ trackId, fromBucket: null })}
+                    draggable={!editingLocked}
+                    onDragStart={() => { if (!editingLocked) setDragPayload({ trackId, fromBucket: null }); }}
                   >
                     <div class="music-track-head">
                       <button type="button" onClick={() => playTrack(trackId)}>
@@ -890,8 +943,9 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                           min="-30"
                           max="12"
                           step="0.5"
+                          disabled={editingLocked}
                           value={track.gainDb ?? 0}
-                          onChange={e => setCatalog({
+                          onChange={e => editCatalog({
                             ...catalog,
                             tracks: {
                               ...catalog.tracks,
@@ -901,7 +955,7 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
                         />
                       </label>
                       {activeBucket ? (
-                        <button type="button" onClick={() => setCatalog(assignTrackToBucket(catalog, trackId, selectedBucket))}>
+                        <button type="button" disabled={editingLocked} onClick={() => editCatalog(assignTrackToBucket(catalog, trackId, selectedBucket))}>
                           + {selectedBucket}
                         </button>
                       ) : null}

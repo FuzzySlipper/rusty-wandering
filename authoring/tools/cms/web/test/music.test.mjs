@@ -7,6 +7,7 @@ import {
   addOverrideBucket,
   assignTrackToBucket,
   computeCoverage,
+  mergeScannedCatalog,
   moveTrackBetweenBuckets,
   OVERWORLD_FAMILIES,
   OVERWORLD_MOODS,
@@ -93,4 +94,48 @@ test('music resolver enforces 6-tier precedence, canyon family, night over rain,
   });
   assert.ok(withCustom.buckets['place:custom-shrine']);
   assert.equal(computeCoverage(withCustom).trackCount, 6);
+});
+
+test('mergeScannedCatalog preserves unsaved assignments, pacing, and gainDb across Scan Masters', () => {
+  const baseSaved = structuredClone(shippedCatalog);
+  baseSaved.tracks['t-inn'] = { title: 'Hearthside', file: 't-inn.ogg', durationSeconds: 60, gainDb: 0, loopable: true, sourceFile: 'building/inn/hearth.wav' };
+  baseSaved.tracks['t-field'] = { title: 'Meadow', file: 't-field.ogg', durationSeconds: 90, gainDb: 0, loopable: false, sourceFile: 'region/default/meadow.wav' };
+  baseSaved.buckets['building:inn'].tracks = ['t-inn'];
+
+  // Simulate user making unsaved assignment, bucket gap, default gap, and track gainDb edits before Scan Masters
+  let draft = assignTrackToBucket(baseSaved, 't-field', 'region:canyon/sunny');
+  draft = {
+    ...draft,
+    defaults: { ...draft.defaults, gapSecondsMin: 18, gapSecondsMax: 42 },
+    tracks: {
+      ...draft.tracks,
+      't-inn': { ...draft.tracks['t-inn'], gainDb: -3.5, title: 'Hearthside (Trimmed)' },
+    },
+    buckets: {
+      ...draft.buckets,
+      'region:canyon/sunny': { ...draft.buckets['region:canyon/sunny'], mode: 'playlist', gapSecondsMin: 10, gapSecondsMax: 25 },
+    },
+  };
+
+  // Simulate Scan Masters writing a new discovered master and updating an untouched track duration on disk
+  const diskCatalog = structuredClone(baseSaved);
+  diskCatalog.tracks['t-inn'].durationSeconds = 62.5;
+  diskCatalog.tracks['t-new-master'] = { title: 'Red Canyon', file: 't-new-master.ogg', durationSeconds: 110, gainDb: 0, loopable: false, sourceFile: 'region/canyon/sunny/red-canyon.wav' };
+  diskCatalog.buckets['region:canyon/sunny'].tracks = ['t-new-master'];
+
+  const merged = mergeScannedCatalog(draft, baseSaved, diskCatalog);
+
+  // Unsaved draft edits AND newly scanned bucket assignment both survive
+  assert.deepEqual(merged.buckets['region:canyon/sunny'].tracks, ['t-field', 't-new-master']);
+  assert.equal(merged.buckets['region:canyon/sunny'].gapSecondsMin, 10);
+  assert.equal(merged.buckets['region:canyon/sunny'].gapSecondsMax, 25);
+  assert.equal(merged.defaults.gapSecondsMin, 18);
+  assert.equal(merged.defaults.gapSecondsMax, 42);
+  assert.equal(merged.tracks['t-inn'].gainDb, -3.5);
+  assert.equal(merged.tracks['t-inn'].title, 'Hearthside (Trimmed)');
+
+  // Disk updates from Scan Masters are still incorporated for unedited tracks/new masters
+  assert.equal(merged.tracks['t-inn'].durationSeconds, 62.5);
+  assert.ok(merged.tracks['t-new-master']);
+  assert.notEqual(JSON.stringify(merged), JSON.stringify(diskCatalog));
 });

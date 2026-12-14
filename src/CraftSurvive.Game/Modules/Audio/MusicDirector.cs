@@ -314,13 +314,16 @@ internal sealed class MusicDirector : IDisposable
         if (!catalog.Tracks.ContainsKey(trackId))
             return false;
 
-        if (cueTrackId is null)
-            interruptedBucketId = currentBucketId;
+        string? priorBucket = cueTrackId is null ? currentBucketId : interruptedBucketId;
+        bool loopable = catalog.Tracks[trackId].Loopable;
+        if (!StartTrack(trackId, loopable))
+            return false;
 
+        interruptedBucketId = priorBucket;
         cueTrackId = trackId;
         inGap = false;
         gapRemaining = 0;
-        return StartTrack(trackId, catalog.Tracks[trackId].Loopable);
+        return true;
     }
 
     internal void Resume(long siteSeed = 0)
@@ -332,7 +335,7 @@ internal sealed class MusicDirector : IDisposable
         cueTrackId = null;
         string? restore = interruptedBucketId;
         interruptedBucketId = null;
-        CommitBucket(restore, siteSeed);
+        CommitBucket(restore, siteSeed, forceTransition: true);
     }
 
     internal string Readout()
@@ -399,9 +402,11 @@ internal sealed class MusicDirector : IDisposable
             StartTrack(forcedTrackId, catalog.Tracks[forcedTrackId].Loopable);
     }
 
-    private void CommitBucket(string? bucketId, long siteSeed)
+    private void CommitBucket(string? bucketId, long siteSeed, bool forceTransition = false)
     {
-        if (string.Equals(currentBucketId, bucketId, StringComparison.Ordinal) && (active is not null || inGap || bucketId is null))
+        if (!forceTransition
+            && string.Equals(currentBucketId, bucketId, StringComparison.Ordinal)
+            && (active is not null || inGap || bucketId is null))
             return;
 
         currentBucketId = bucketId;
@@ -414,13 +419,13 @@ internal sealed class MusicDirector : IDisposable
             return;
         }
 
-        if (!StartNextTrackInBucket(bucketId, siteSeed))
+        if (!StartNextTrackInBucket(bucketId, siteSeed, allowReuseActive: !forceTransition))
         {
             MoveActiveToFadeOut();
         }
     }
 
-    private bool StartNextTrackInBucket(string bucketId, long siteSeed)
+    private bool StartNextTrackInBucket(string bucketId, long siteSeed, bool allowReuseActive = true)
     {
         if (!catalog.Buckets.TryGetValue(bucketId, out MusicBucket? bucket) || source is null || !source.Available)
             return false;
@@ -436,10 +441,14 @@ internal sealed class MusicDirector : IDisposable
             return false;
 
         string chosen = ChooseTrack(bucket, playable, siteSeed);
-        if (active is not null && string.Equals(active.TrackId, chosen, StringComparison.Ordinal) && playable.Count == 1)
+        bool looping = bucket.EffectiveMode(catalog.Defaults) == MusicPlayMode.Loop;
+        if (allowReuseActive
+            && active is not null
+            && string.Equals(active.TrackId, chosen, StringComparison.Ordinal)
+            && active.Looping == looping
+            && playable.Count == 1)
             return true;
 
-        bool looping = bucket.EffectiveMode(catalog.Defaults) == MusicPlayMode.Loop;
         return StartTrack(chosen, looping);
     }
 
@@ -568,6 +577,7 @@ internal sealed class MusicDirector : IDisposable
             {
                 if (cueTrackId is not null)
                 {
+                    RetireSlotImmediately(ref active);
                     Resume();
                     return;
                 }
