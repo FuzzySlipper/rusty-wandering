@@ -294,6 +294,14 @@
       {
         "id": null,
         "weight": 0.22
+      },
+      {
+        "id": "ladies-riding-hat",
+        "weight": 0.6
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.25
       }
     ],
     "neck": [
@@ -318,6 +326,10 @@
       {
         "id": null,
         "weight": 0.82
+      },
+      {
+        "id": "pince-nez-spectacles",
+        "weight": 0.18
       }
     ],
     "hair": [

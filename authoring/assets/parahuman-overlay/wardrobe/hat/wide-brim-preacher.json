@@ -1,0 +1,74 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "wide-brim-preacher",
+  "slot": "hat",
+  "label": "1840s Wide-Brim Quaker & Circuit-Preacher Felt Hat",
+  "tags": [
+    "male",
+    "1840s",
+    "hat",
+    "preacher",
+    "quaker",
+    "wide-brim",
+    "felt",
+    "gentry",
+    "townsman",
+    "traveler",
+    "wandering-years",
+    "vagrant-drawn"
+  ],
+  "file": "hat/wide-brim-preacher.glb",
+  "mirror": false,
+  "tintable": false,
+  "source": "pixal3d-mv+vagrant-drawn-4view-nb3",
+  "prompt": "",
+  "tris": 3200,
+  "verts": 1798,
+  "glbBytes": 143688,
+  "boundsMin": [
+    -0.4446,
+    -0.2463,
+    -0.4655
+  ],
+  "boundsMax": [
+    0.4446,
+    0.2463,
+    0.4655
+  ],
+  "fit": {
+    "offsetM": [
+      0.0,
+      -0.002,
+      -0.004
+    ],
+    "rotDeg": [
+      -12.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.14,
+      1.08,
+      1.14
+    ],
+    "hairPolicy": "tuck-crown"
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.195,
+      0.088,
+      -0.205
+    ],
+    "boxMaxM": [
+      0.195,
+      0.235,
+      0.195
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.088,
+    "tuckCrownScale": 0.78
+  },
+  "updatedAt": "2026-12-14T01:08:41Z"
+}

@@ -394,6 +394,14 @@
       {
         "id": null,
         "weight": 0.3
+      },
+      {
+        "id": "ladies-riding-hat",
+        "weight": 0.35
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.3
       }
     ],
     "hair": [
@@ -438,6 +446,10 @@
       {
         "id": null,
         "weight": 0.86
+      },
+      {
+        "id": "pince-nez-spectacles",
+        "weight": 0.1
       }
     ],
     "satchel": [

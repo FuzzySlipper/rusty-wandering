@@ -253,6 +253,10 @@
       {
         "id": null,
         "weight": 0.1
+      },
+      {
+        "id": "wide-brim-preacher",
+        "weight": 0.3
       }
     ],
     "bandolier": [
@@ -315,6 +319,16 @@
       {
         "id": "wy-leather-belt",
         "weight": 1.0
+      }
+    ],
+    "eyewear": [
+      {
+        "id": null,
+        "weight": 0.8
+      },
+      {
+        "id": "pince-nez-spectacles",
+        "weight": 0.25
       }
     ]
   },

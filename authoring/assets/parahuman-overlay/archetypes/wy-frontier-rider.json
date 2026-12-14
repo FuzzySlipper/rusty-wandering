@@ -200,6 +200,10 @@
       {
         "id": null,
         "weight": 0.05
+      },
+      {
+        "id": "wide-brim-preacher",
+        "weight": 0.45
       }
     ],
     "neck": [

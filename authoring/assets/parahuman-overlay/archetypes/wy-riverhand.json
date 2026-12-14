@@ -346,6 +346,10 @@
       {
         "id": "forage-kepi",
         "weight": 0.22
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.45
       }
     ],
     "neck": [

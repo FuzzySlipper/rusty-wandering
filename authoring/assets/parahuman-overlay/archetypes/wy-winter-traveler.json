@@ -336,6 +336,14 @@
       {
         "id": null,
         "weight": 0.1
+      },
+      {
+        "id": "coonskin-cap",
+        "weight": 0.45
+      },
+      {
+        "id": "wide-brim-preacher",
+        "weight": 0.25
       }
     ],
     "neck": [

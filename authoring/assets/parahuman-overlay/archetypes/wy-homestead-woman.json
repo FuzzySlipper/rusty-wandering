@@ -274,6 +274,10 @@
       {
         "id": null,
         "weight": 0.3
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.25
       }
     ],
     "hair": [

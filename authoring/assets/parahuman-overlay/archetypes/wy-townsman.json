@@ -326,6 +326,14 @@
       {
         "id": null,
         "weight": 0.14
+      },
+      {
+        "id": "wide-brim-preacher",
+        "weight": 0.35
+      },
+      {
+        "id": "straw-boater",
+        "weight": 0.4
       }
     ],
     "hair": [
@@ -416,6 +424,10 @@
       {
         "id": null,
         "weight": 0.86
+      },
+      {
+        "id": "pince-nez-spectacles",
+        "weight": 0.14
       }
     ]
   },

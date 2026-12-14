@@ -1,0 +1,71 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "ladies-riding-hat",
+  "slot": "hat",
+  "label": "1840s Ladies' Plumed Spruce Riding & Promenade Hat",
+  "tags": [
+    "female",
+    "1840s",
+    "hat",
+    "riding-hat",
+    "plume",
+    "gentry",
+    "townswoman",
+    "wandering-years",
+    "vagrant-drawn"
+  ],
+  "file": "hat/ladies-riding-hat.glb",
+  "mirror": false,
+  "tintable": false,
+  "source": "pixal3d-mv+vagrant-drawn-4view-nb3",
+  "prompt": "",
+  "tris": 3600,
+  "verts": 2044,
+  "glbBytes": 157476,
+  "boundsMin": [
+    -0.3935,
+    -0.2531,
+    -0.4043
+  ],
+  "boundsMax": [
+    0.3935,
+    0.2531,
+    0.4043
+  ],
+  "fit": {
+    "offsetM": [
+      0.0,
+      0.0,
+      -0.004
+    ],
+    "rotDeg": [
+      -12.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      1.08,
+      1.06,
+      1.08
+    ],
+    "hairPolicy": "tuck-crown"
+  },
+  "attach": {
+    "mode": "bone-box",
+    "bone": "head",
+    "boxMinM": [
+      -0.165,
+      0.088,
+      -0.175
+    ],
+    "boxMaxM": [
+      0.165,
+      0.235,
+      0.165
+    ],
+    "hairPolicy": "tuck-crown",
+    "tuckCrownYM": 0.088,
+    "tuckCrownScale": 0.78
+  },
+  "updatedAt": "2026-12-14T01:08:41Z"
+}

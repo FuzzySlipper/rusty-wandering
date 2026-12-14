@@ -280,6 +280,51 @@
       "updatedAt": "2026-12-12T14:15:17Z"
     },
     {
+      "id": "pince-nez-spectacles",
+      "slot": "eyewear",
+      "label": "1840s Antique Brass Oval Pince-Nez Spectacles",
+      "tags": [
+        "1840s",
+        "frontier",
+        "eyewear",
+        "spectacles",
+        "pince-nez",
+        "glasses",
+        "brass",
+        "gentry",
+        "official",
+        "scholar",
+        "wandering-years"
+      ],
+      "file": "eyewear/pince-nez-spectacles.glb",
+      "mirror": false,
+      "tintable": false,
+      "tris": 1476,
+      "verts": 1264,
+      "glbBytes": 50960,
+      "fit": {
+        "rotDeg": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scaleMult": [
+          0.82,
+          0.82,
+          0.16
+        ],
+        "offsetM": [
+          0.0,
+          0.002,
+          0.002
+        ]
+      },
+      "attach": {
+        "bone": "head"
+      },
+      "updatedAt": "2026-12-14T01:04:00Z"
+    },
+    {
       "id": "round-spectacles",
       "slot": "eyewear",
       "label": "1840s Antique Brass Round Spectacles",
@@ -660,6 +705,65 @@
       "defaultTint": "#2d3035"
     },
     {
+      "id": "coonskin-cap",
+      "slot": "hat",
+      "label": "1840s Frontier Ringed-Tail Coonskin Cap",
+      "tags": [
+        "male",
+        "1840s",
+        "hat",
+        "coonskin",
+        "fur",
+        "frontier",
+        "woodsman",
+        "winter",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "file": "hat/coonskin-cap.glb",
+      "mirror": false,
+      "tintable": false,
+      "tris": 3800,
+      "verts": 2061,
+      "glbBytes": 182152,
+      "fit": {
+        "offsetM": [
+          0.0,
+          -0.004,
+          -0.01
+        ],
+        "rotDeg": [
+          -4.0,
+          0.0,
+          0.0
+        ],
+        "scaleMult": [
+          1.1,
+          1.18,
+          1.12
+        ],
+        "hairPolicy": "tuck-crown"
+      },
+      "attach": {
+        "mode": "bone-box",
+        "bone": "head",
+        "boxMinM": [
+          -0.13,
+          -0.04,
+          -0.175
+        ],
+        "boxMaxM": [
+          0.13,
+          0.235,
+          0.145
+        ],
+        "hairPolicy": "tuck-crown",
+        "tuckCrownYM": 0.088,
+        "tuckCrownScale": 0.78
+      },
+      "updatedAt": "2026-12-14T01:08:41Z"
+    },
+    {
       "id": "flat-cap",
       "slot": "hat",
       "label": "1840s Wool Tweed Flat Cap",
@@ -758,6 +862,64 @@
       "updatedAt": "2026-12-13T01:48:43Z",
       "tintable": true,
       "defaultTint": "#3d4652"
+    },
+    {
+      "id": "ladies-riding-hat",
+      "slot": "hat",
+      "label": "1840s Ladies' Plumed Spruce Riding & Promenade Hat",
+      "tags": [
+        "female",
+        "1840s",
+        "hat",
+        "riding-hat",
+        "plume",
+        "gentry",
+        "townswoman",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "file": "hat/ladies-riding-hat.glb",
+      "mirror": false,
+      "tintable": false,
+      "tris": 3600,
+      "verts": 2044,
+      "glbBytes": 157476,
+      "fit": {
+        "offsetM": [
+          0.0,
+          0.0,
+          -0.004
+        ],
+        "rotDeg": [
+          -12.0,
+          0.0,
+          0.0
+        ],
+        "scaleMult": [
+          1.08,
+          1.06,
+          1.08
+        ],
+        "hairPolicy": "tuck-crown"
+      },
+      "attach": {
+        "mode": "bone-box",
+        "bone": "head",
+        "boxMinM": [
+          -0.165,
+          0.088,
+          -0.175
+        ],
+        "boxMaxM": [
+          0.165,
+          0.235,
+          0.165
+        ],
+        "hairPolicy": "tuck-crown",
+        "tuckCrownYM": 0.088,
+        "tuckCrownScale": 0.78
+      },
+      "updatedAt": "2026-12-14T01:08:41Z"
     },
     {
       "id": "mariner-cap",
@@ -907,6 +1069,66 @@
       "defaultTint": "#2b2d32"
     },
     {
+      "id": "straw-boater",
+      "slot": "hat",
+      "label": "1840s Riverboat Braided Straw Boater Hat",
+      "tags": [
+        "unisex",
+        "1840s",
+        "hat",
+        "boater",
+        "straw",
+        "summer",
+        "riverhand",
+        "townsman",
+        "gentry",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "file": "hat/straw-boater.glb",
+      "mirror": false,
+      "tintable": false,
+      "tris": 3000,
+      "verts": 1658,
+      "glbBytes": 213300,
+      "fit": {
+        "offsetM": [
+          0.0,
+          0.002,
+          -0.002
+        ],
+        "rotDeg": [
+          -14.0,
+          0.0,
+          0.0
+        ],
+        "scaleMult": [
+          1.1,
+          1.06,
+          1.1
+        ],
+        "hairPolicy": "tuck-crown"
+      },
+      "attach": {
+        "mode": "bone-box",
+        "bone": "head",
+        "boxMinM": [
+          -0.175,
+          0.092,
+          -0.185
+        ],
+        "boxMaxM": [
+          0.175,
+          0.228,
+          0.175
+        ],
+        "hairPolicy": "tuck-crown",
+        "tuckCrownYM": 0.088,
+        "tuckCrownScale": 0.78
+      },
+      "updatedAt": "2026-12-14T01:08:41Z"
+    },
+    {
       "id": "straw-sunhat",
       "slot": "hat",
       "label": "1840s Braided Straw Wide-Brim Sun Hat",
@@ -951,6 +1173,67 @@
       "updatedAt": "2026-12-12T14:54:43Z",
       "tintable": true,
       "defaultTint": "#c8bfa8"
+    },
+    {
+      "id": "wide-brim-preacher",
+      "slot": "hat",
+      "label": "1840s Wide-Brim Quaker & Circuit-Preacher Felt Hat",
+      "tags": [
+        "male",
+        "1840s",
+        "hat",
+        "preacher",
+        "quaker",
+        "wide-brim",
+        "felt",
+        "gentry",
+        "townsman",
+        "traveler",
+        "wandering-years",
+        "vagrant-drawn"
+      ],
+      "file": "hat/wide-brim-preacher.glb",
+      "mirror": false,
+      "tintable": false,
+      "tris": 3200,
+      "verts": 1798,
+      "glbBytes": 143688,
+      "fit": {
+        "offsetM": [
+          0.0,
+          -0.002,
+          -0.004
+        ],
+        "rotDeg": [
+          -12.0,
+          0.0,
+          0.0
+        ],
+        "scaleMult": [
+          1.14,
+          1.08,
+          1.14
+        ],
+        "hairPolicy": "tuck-crown"
+      },
+      "attach": {
+        "mode": "bone-box",
+        "bone": "head",
+        "boxMinM": [
+          -0.195,
+          0.088,
+          -0.205
+        ],
+        "boxMaxM": [
+          0.195,
+          0.235,
+          0.195
+        ],
+        "hairPolicy": "tuck-crown",
+        "tuckCrownYM": 0.088,
+        "tuckCrownScale": 0.78
+      },
+      "updatedAt": "2026-12-14T01:08:41Z"
     },
     {
       "id": "frontier-kerchief",

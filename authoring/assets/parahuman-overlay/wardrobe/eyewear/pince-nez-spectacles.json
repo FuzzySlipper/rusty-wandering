@@ -1,0 +1,58 @@
+{
+  "schema": "parahuman-wardrobe-piece/1",
+  "id": "pince-nez-spectacles",
+  "slot": "eyewear",
+  "label": "1840s Antique Brass Oval Pince-Nez Spectacles",
+  "tags": [
+    "1840s",
+    "frontier",
+    "eyewear",
+    "spectacles",
+    "pince-nez",
+    "glasses",
+    "brass",
+    "gentry",
+    "official",
+    "scholar",
+    "wandering-years"
+  ],
+  "file": "eyewear/pince-nez-spectacles.glb",
+  "mirror": false,
+  "tintable": false,
+  "source": "procedural-wire-brass",
+  "prompt": "",
+  "tris": 1476,
+  "verts": 1264,
+  "glbBytes": 50960,
+  "boundsMin": [
+    -0.4953,
+    -0.1555,
+    -0.0685
+  ],
+  "boundsMax": [
+    0.5225,
+    0.1555,
+    0.087
+  ],
+  "fit": {
+    "rotDeg": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "scaleMult": [
+      0.82,
+      0.82,
+      0.16
+    ],
+    "offsetM": [
+      0.0,
+      0.002,
+      0.002
+    ]
+  },
+  "attach": {
+    "bone": "head"
+  },
+  "updatedAt": "2026-12-14T01:04:00Z"
+}

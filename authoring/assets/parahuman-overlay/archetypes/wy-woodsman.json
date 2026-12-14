@@ -325,6 +325,10 @@
       {
         "id": null,
         "weight": 0.1
+      },
+      {
+        "id": "coonskin-cap",
+        "weight": 0.55
       }
     ],
     "neck": [
