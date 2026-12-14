@@ -225,17 +225,15 @@ internal static class ValleyRegion
     }
 
     /// <summary>
-    /// Deterministic primary settler shading (<c>english</c>, <c>french</c>, or <c>spanish</c>) for a valley, derived from
-    /// its key and geography rather than from any religious tradition.
+    /// Single authoritative deterministic primary settler shading (<c>english</c>, <c>french</c>, or <c>spanish</c>) for a
+    /// valley, derived from its key and geography rather than from any religious tradition or editable cosmopolitan mix
+    /// (#11726, R11726-3). Shared identically by settlement naming, town architecture, anchored households, and previews.
     /// </summary>
-    internal static string PrimaryShading(
-        string valleyKey,
-        ValleyGeography geography = ValleyGeography.None,
-        IReadOnlyDictionary<string, double>? mixedWeights = null)
+    internal static string PrimaryShading(string valleyKey, ValleyGeography geography = ValleyGeography.None)
     {
-        double english = ReadWeight(mixedWeights, "english", DefaultEnglishWeight);
-        double french = ReadWeight(mixedWeights, "french", DefaultFrenchWeight);
-        double spanish = ReadWeight(mixedWeights, "spanish", DefaultSpanishWeight);
+        double english = DefaultEnglishWeight;
+        double french = DefaultFrenchWeight;
+        double spanish = DefaultSpanishWeight;
 
         if (geography.HasFlag(ValleyGeography.Dry))
         {
@@ -250,7 +248,6 @@ internal static class ValleyRegion
             french *= RiverFrenchBoost;
 
         double total = english + french + spanish;
-        if (total <= 0) return "english";
         double target = Unit($"{valleyKey}|valley-shading") * total;
         if (target < english) return "english";
         if (target < english + french) return "french";
@@ -288,7 +285,7 @@ internal static class ValleyRegion
     {
         double anchor = ValleyAnchorShare(kind, capital);
         if (anchor > 0 && Unit($"{worldSeed}|{key}|valley-anchor") < anchor)
-            return PrimaryShading(valleyKey, geography, mixedWeights);
+            return PrimaryShading(valleyKey, geography);
 
         return WeightedConcreteShading(mixedWeights, Unit($"{worldSeed}|{key}|cosmopolitan-shading"));
     }
@@ -312,9 +309,6 @@ internal static class ValleyRegion
 
         return last;
     }
-
-    private static double ReadWeight(IReadOnlyDictionary<string, double>? weights, string key, double fallback) =>
-        weights is not null && weights.TryGetValue(key, out double value) && value >= 0 ? value : fallback;
 
     /// <summary>Keyed draw in [0, 1): FNV-1a with SplitMix64 finish, matching <c>TownCulture.Unit</c> and <c>TownPopulation.Unit</c>.</summary>
     internal static double Unit(string key)

@@ -265,12 +265,29 @@ internal sealed class TownCulture
             string Optional(string field) => value.TryGetProperty(field, out JsonElement e) && e.ValueKind == JsonValueKind.String ? e.GetString()! : "";
             string[] Texts(string field, bool required)
             {
-                string[] texts = value.TryGetProperty(field, out JsonElement e) && e.ValueKind == JsonValueKind.Array
-                    ? [.. e.EnumerateArray().Select(item => item.GetString() ?? "")]
-                    : [];
-                if (texts.Any(text => text.Trim().Length == 0)) throw new InvalidDataException($"{id} has a blank entry in {field}.");
-                if (required && texts.Length == 0) throw new InvalidDataException($"{id} needs at least one of {field}.");
-                return texts;
+                if (!value.TryGetProperty(field, out JsonElement e))
+                {
+                    if (required) throw new InvalidDataException($"{id} needs at least one of {field}.");
+                    return [];
+                }
+
+                if (e.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException($"{id}'s {field} must be a JSON array of strings.");
+
+                List<string> texts = [];
+                foreach (JsonElement item in e.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String)
+                        throw new InvalidDataException($"{id}'s {field} entries must be strings.");
+                    string text = item.GetString()!;
+                    if (text.Trim().Length == 0)
+                        throw new InvalidDataException($"{id} has a blank entry in {field}.");
+                    texts.Add(text);
+                }
+
+                if (required && texts.Count == 0)
+                    throw new InvalidDataException($"{id} needs at least one of {field}.");
+                return [.. texts];
             }
 
             double Number(string field, double maximum)

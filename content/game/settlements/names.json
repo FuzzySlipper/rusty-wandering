@@ -4,9 +4,6 @@
   "Port": {
    "label": "Ports: chartered, maritime, the oldest layer",
    "capital": "Port Lee",
-   "keld": [
-    "Keldmouth"
-   ],
    "english": [
     "Saltgate",
     "Eastbreak",
@@ -69,6 +66,9 @@
   },
   "Village": {
    "label": "Villages: fords, creeks, trail junctions",
+   "keldMouth": [
+    "Keldmouth"
+   ],
    "keld": [
     "Keld Ford",
     "Keld Bank"

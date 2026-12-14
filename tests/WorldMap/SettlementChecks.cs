@@ -212,18 +212,22 @@ internal static class SettlementChecks
         string[] twice = [.. places.GroupBy(p => p.Name).Where(g => g.Count() > 1).Select(g => g.Key)];
         Check.That(twice.Length == 0, $"seed {seed}: every place's name, its key, is its own ({string.Join(", ", twice)} twice)");
 
-        // Settlement names align with their valley's primary settler shading, and Keld-anchored sites draw Keld-derived names (#11726).
+        // Settlement names align with their valley's primary settler shading, and Keld-anchored sites draw both Keldmouth and Keld Crossing (#11726, R11726-1).
         MapDrainage drainage = MapRegions.For(map).Drainage;
         int keldMouth = WorldValley.KeldMouthReach(map, drainage);
-        Check.That(places.Any(p => p.Name.Contains("Keld", StringComparison.Ordinal)),
-            $"seed {seed}: Keld-anchored settlements include a Keld-derived name (#11726)");
+        Check.That(places.Any(p => p.Name == "Keldmouth"),
+            $"seed {seed}: Keld-estuary site places Keldmouth (#11726 R11726-1)");
+        Check.That(places.Any(p => p.Name == "Keld Crossing"),
+            $"seed {seed}: Keld-trunk site places Keld Crossing (#11726 R11726-1)");
         List<string> shadingMismatches = [];
         foreach (Settlement place in places)
         {
+            ResolvedValley valley = WorldValley.Resolve(map, drainage, keldMouth, place.Reach, place.X, place.Z);
+            if (!string.Equals(place.Shading, valley.PrimaryShading, StringComparison.Ordinal))
+                shadingMismatches.Add($"{place.Kind} {place.Name} (settlement.Shading={place.Shading} != valley {valley.PrimaryShading})");
             if (place.Capital || !SettlementNames.Named.Contains(place.Kind)) continue;
             string? pool = SettlementNames.Shared.PoolOf(place.Name);
             if (pool is null or "keld") continue;
-            ResolvedValley valley = WorldValley.Resolve(map, drainage, keldMouth, place.Reach, place.X, place.Z);
             if (!string.Equals(pool, valley.PrimaryShading, StringComparison.Ordinal))
             {
                 // Only allowed if that kind's valley shading pool was completely exhausted on this seed.

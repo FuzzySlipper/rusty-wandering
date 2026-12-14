@@ -214,7 +214,7 @@ Check.Section("valley shading drives household composition decoupled from religi
     for (int v = 0; v < 500 && (englishValley is null || frenchValley is null || spanishValley is null); v++)
     {
         string valley = $"reach:{v * 1000}:0";
-        string primary = ValleyRegion.PrimaryShading(valley, ValleyGeography.River | ValleyGeography.Wet, people.Cultures.MixedWeights);
+        string primary = ValleyRegion.PrimaryShading(valley, ValleyGeography.River | ValleyGeography.Wet);
         if (englishValley is null && primary == "english") englishValley = valley;
         if (frenchValley is null && primary == "french") frenchValley = valley;
         if (spanishValley is null && primary == "spanish") spanishValley = valley;
@@ -235,6 +235,27 @@ Check.Section("valley shading drives household composition decoupled from religi
     Check.That(frenchCount > frenchRoster.People.Count / 2, $"village in a french-shaded valley should have a french majority ({frenchCount}/{frenchRoster.People.Count})");
     Check.That(spanishRoster.People.Select(p => p.FullName).SequenceEqual(frenchRoster.People.Select(p => p.FullName)) == false,
         "different valley shadings must change resolved resident names/cultural composition");
+
+    // Editing people/cultures.json mixedWeights adjusts cosmopolitan draws without changing any valley's primary shading (#11726 R11726-3).
+    // Verify specifically on a wet river valley near the English/French boundary (seed 19 Saint-Luc: reach:-31500:217000, draw ~0.6014).
+    const string SaintLucValley = "reach:-31500:217000";
+    ValleyGeography saintLucGeo = ValleyGeography.Wet | ValleyGeography.River | ValleyGeography.Coastal;
+    Check.Equal("french", ValleyRegion.PrimaryShading(SaintLucValley, saintLucGeo), "Saint-Luc's wet river valley is authoritatively french");
+    string editedCulturesJson = content.ReadText(PeopleCatalog.CulturesFile)
+        .Replace("\"english\": 0.62", "\"english\": 0.67")
+        .Replace("\"french\": 0.22", "\"french\": 0.19")
+        .Replace("\"spanish\": 0.16", "\"spanish\": 0.14");
+    PeopleCatalog editedPeople = PeopleCatalog.Read(
+        content.ReadText(PeopleCatalog.SettlementsFile),
+        content.ReadText(PeopleCatalog.RolesFile),
+        editedCulturesJson,
+        content.ReadText(PeopleCatalog.LooksFile),
+        content.ReadText(PeopleCatalog.SchedulesFile),
+        culture);
+    TownRoster saintLucEdited = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, SaintLucValley, culture, editedPeople, saintLucGeo);
+    Check.Equal("french", saintLucEdited.ValleyShading, "editing mixedWeights must not flip Saint-Luc's authoritative valley primary shading");
+    Check.That(saintLucEdited.People.Count(p => p.Shading == "french") > saintLucEdited.People.Count / 2,
+        "anchored village households in Saint-Luc's valley stay french-majority after editing cosmopolitan mixedWeights");
 
     // Cosmopolitan capital port: mixes english, french, and spanish households regardless of Lee-wide traditions.
     TownSite capitalSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;

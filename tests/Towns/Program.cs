@@ -1567,6 +1567,45 @@ Check.Section("culture: the catalog reads, and towns draw Lee-wide, valleys thei
     edited = Catalog();
     edited["traditions"]!["salt-saints"]!["affinities"] = new JsonArray("dry", "dry");
     Check.That(Refused(edited.ToJsonString(), "lists 'dry' more than once"), "duplicate geography affinity tags are refused");
+    // Malformed non-array or non-string affinities must fail rather than silently collapsing to empty (#11726 R11726-4).
+    edited = Catalog();
+    edited["traditions"]!["salt-saints"]!["affinities"] = "dry";
+    Check.That(Refused(edited.ToJsonString(), "affinities must be a JSON array"), "string affinities is refused");
+    edited = Catalog();
+    edited["traditions"]!["salt-saints"]!["affinities"] = 42;
+    Check.That(Refused(edited.ToJsonString(), "affinities must be a JSON array"), "numeric affinities is refused");
+    edited = Catalog();
+    edited["traditions"]!["salt-saints"]!["affinities"] = null;
+    Check.That(Refused(edited.ToJsonString(), "affinities must be a JSON array"), "null affinities is refused");
+    edited = Catalog();
+    edited["traditions"]!["salt-saints"]!["affinities"] = new JsonArray(123);
+    Check.That(Refused(edited.ToJsonString(), "affinities entries must be strings"), "non-string affinity entry is refused");
+    edited = Catalog();
+    edited["traditions"]!["salt-saints"]!["affinities"] = new JsonArray();
+    Check.That(TownCulture.Read(edited.ToJsonString()).All.Single(t => t.Id == "salt-saints").Affinities.Length == 0,
+        "empty affinities array remains valid");
+    edited = Catalog();
+    edited["traditions"]!["salt-saints"]!.AsObject().Remove("affinities");
+    Check.That(TownCulture.Read(edited.ToJsonString()).All.Single(t => t.Id == "salt-saints").Affinities.Length == 0,
+        "omitted affinities remains valid");
+
+    // Architectural palette selection respects the settlement's valley shading (#11726 R11726-2).
+    foreach (string sh in ValleyRegion.ConcreteShadings)
+    {
+        string[] eligible = towns.PalettesFor(sh);
+        Check.That(eligible.Length > 0, $"palettes.json defines eligible architectural treatments for '{sh}'");
+        Settlement sample = Seated($"Sample-{sh}", SettlementKind.Town, 0, 0, 0) with { Shading = sh };
+        TownSite shadedSite = TownSite.For(sample, towns, Flat)!;
+        Check.That(eligible.Contains(shadedSite.Palette),
+            $"TownSite palette '{shadedSite.Palette}' for '{sh}' settlement must be one of [{string.Join(", ", eligible)}]");
+    }
+
+    Settlement samePlace = Seated("Santa Clara", SettlementKind.Town, 0, 0, 0);
+    TownSite asEnglish = TownSite.For(samePlace with { Shading = "english" }, towns, Flat)!;
+    TownSite asFrench = TownSite.For(samePlace with { Shading = "french" }, towns, Flat)!;
+    TownSite asSpanish = TownSite.For(samePlace with { Shading = "spanish" }, towns, Flat)!;
+    Check.That(asEnglish.Palette != asFrench.Palette && asEnglish.Palette != asSpanish.Palette && asFrench.Palette != asSpanish.Palette,
+        $"english ({asEnglish.Palette}), french ({asFrench.Palette}), and spanish ({asSpanish.Palette}) shadings produce distinct architectural treatments");
 });
 
 Check.Section("small and medium river towns (2x2, 2x3, 3x2, 3x3) always include residential housing (#11708)", () =>

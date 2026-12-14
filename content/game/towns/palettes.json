@@ -1,5 +1,5 @@
 {
- "about": "Timber treatments shared by every building in a town (#9894, #9895). Each colour multiplies the named material's texture (linear RGBA), applied at runtime; a palette that names nothing keeps the kit's own colours.",
+ "about": "Timber treatments shared by every building in a town (#9894, #9895, #11726). Each colour multiplies the named material's texture (linear RGBA), applied at runtime; a palette that names nothing keeps the kit's own colours. shadings maps each valley settler shading (english, french, spanish) to its eligible treatments.",
  "palettes": {
   "teal": {},
   "umber": {
@@ -9,6 +9,52 @@
     0.18,
     1
    ]
+  },
+  "slate-blue": {
+   "painted-timber": [
+    0.58,
+    0.68,
+    0.78,
+    1
+   ]
+  },
+  "pewter": {
+   "painted-timber": [
+    0.72,
+    0.74,
+    0.76,
+    1
+   ]
+  },
+  "terracotta": {
+   "painted-timber": [
+    0.92,
+    0.48,
+    0.3,
+    1
+   ]
+  },
+  "ochre": {
+   "painted-timber": [
+    0.94,
+    0.74,
+    0.38,
+    1
+   ]
   }
+ },
+ "shadings": {
+  "english": [
+   "teal",
+   "umber"
+  ],
+  "french": [
+   "slate-blue",
+   "pewter"
+  ],
+  "spanish": [
+   "terracotta",
+   "ochre"
+  ]
  }
 }

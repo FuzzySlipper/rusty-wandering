@@ -49,7 +49,7 @@ internal static class PeoplePreview
             bool capital = place.TryGetProperty("capital", out JsonElement cap) && cap.ValueKind == JsonValueKind.True;
             bool farmed = place.TryGetProperty("farmed", out JsonElement frm) && frm.ValueKind == JsonValueKind.True;
             (string valley, ValleyGeography geography) = goldenValley.Resolve(reach, x, z);
-            string valleyShading = ValleyRegion.PrimaryShading(valley, geography, people.Cultures.MixedWeights);
+            string valleyShading = ValleyRegion.PrimaryShading(valley, geography);
             JsonArray geoArray = new([.. ValleyRegion.ToTagNames(geography).Select(tag => (JsonNode)tag)]);
 
             TownExportMeta? meta = townMeta.GetValueOrDefault(key);
@@ -58,6 +58,7 @@ internal static class PeoplePreview
             {
                 Capital = capital,
                 Farmed = farmed,
+                Shading = valleyShading,
                 Ground = ground,
                 Walked = meta is not null,
             };

@@ -510,6 +510,11 @@ class DataCheckTests(unittest.TestCase):
         catalog["traditions"]["salt-saints"]["affinities"] = ["bogus-biome"]
         result = self.check.validate({"path": path, "content": json.dumps(catalog)})
         self.assertIn("unknown tag 'bogus-biome'", result["errors"][0]["message"])
+        catalog = json.loads(self.file(path))
+        catalog["traditions"]["salt-saints"]["affinities"] = "dry"
+        result = self.check.validate({"path": path, "content": json.dumps(catalog)})
+        self.assertFalse(result["ok"])
+        self.assertIn("affinities must be a JSON array", result["errors"][0]["message"])
 
     def test_music_catalog_answers_to_the_product(self):
         path = "content/game/music/catalog.json"

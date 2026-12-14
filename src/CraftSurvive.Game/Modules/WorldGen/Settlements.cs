@@ -621,9 +621,11 @@ internal static class Settlements
         {
             if (Stand(grid, Shore(reach), Usable, StandCells(network, reach.Id)) is not int site) continue;
             // The start port is the capital (#11482), the one port set above every other.
-            Settlement chosenPort = new(SettlementNames.Shared.Capital, SettlementKind.Port, grid.X(site), grid.Z(site), reach.Id, SettlementReason.Mouth, score,
+            double px = grid.X(site), pz = grid.Z(site);
+            ResolvedValley portValley = WorldValley.Resolve(continent, drainage, keldMouth, reach.Id, px, pz);
+            Settlement chosenPort = new(SettlementNames.Shared.Capital, SettlementKind.Port, px, pz, reach.Id, SettlementReason.Mouth, score,
                 shelter, flat, reach.Flow >= largestFlow)
-            { Capital = true, Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Port, site) };
+            { Capital = true, Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Port, site), Shading = portValley.PrimaryShading };
             if (!Seatable(chosenPort)) continue;
             chosen.Add(chosenPort);
             port = reach;
@@ -669,7 +671,7 @@ internal static class Settlements
             bool keldAnchored = keldTrunk.Contains(reach);
             string name = SettlementNames.Shared.PreviewPick(SettlementKind.Town, valley.PrimaryShading, keldAnchored, seed, usedNames);
             Settlement town = new(name, SettlementKind.Town, sx, sz, reach, reason, score)
-            { Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Town, site) };
+            { Farmed = SettledLand.Farms(field?.Design, field, SettlementKind.Town, site), Shading = valley.PrimaryShading };
             if (!Seatable(town)) continue;
             usedNames.Add(name);
             chosen.Add(town);

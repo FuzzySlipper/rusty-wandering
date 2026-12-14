@@ -107,6 +107,22 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
     /// <summary>The hand-laid town plans (#11403), the start port's among them.</summary>
     internal IReadOnlyList<HandLaidPlan> HandLaid { get; init; } = [];
 
+    /// <summary>Eligible architectural palette names per valley settler shading (<c>english</c>, <c>french</c>, <c>spanish</c>) (#11726).</summary>
+    internal IReadOnlyDictionary<string, string[]> ShadingPalettes { get; init; } = new Dictionary<string, string[]>();
+
+    /// <summary>Returns the ordered architectural palettes eligible for <paramref name="shading"/>, falling back to all palettes.</summary>
+    internal string[] PalettesFor(string? shading)
+    {
+        if (!string.IsNullOrWhiteSpace(shading)
+            && ShadingPalettes.TryGetValue(shading, out string[]? eligible)
+            && eligible.Length > 0)
+        {
+            return [.. eligible.Order(StringComparer.Ordinal)];
+        }
+
+        return [.. Palettes.Keys.Order(StringComparer.Ordinal)];
+    }
+
     /// <summary>The plans laid so far, by what each is laid from (<see cref="TownPlanner.For"/>): read on the terrain's workers too.</summary>
     internal System.Collections.Concurrent.ConcurrentDictionary<PlanIdentity, TownPlan?> Plans { get; } = new();
     private const string KitPath = Root + "kit.json", ServicesPath = Root + "services.json", PalettesPath = Root + "palettes.json";
@@ -124,6 +140,7 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
         Dictionary<string, IReadOnlyDictionary<string, Color>> treatments = palettes.RootElement.GetProperty("palettes").EnumerateObject()
             .ToDictionary(palette => palette.Name, palette => (IReadOnlyDictionary<string, Color>)palette.Value.EnumerateObject()
                 .ToDictionary(tint => tint.Name, tint => Colour(tint.Value)));
+        Dictionary<string, string[]> shadingPalettes = ReadShadingPalettes(palettes.RootElement, treatments);
 
         Dictionary<string, TownBlock> blocks = TownBlock.ReadAll(content);
         Dictionary<string, TownInterior> interiors = TownInterior.ReadAll(content);
@@ -133,6 +150,7 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
             Interiors = interiors,
             Variants = TownPlanner.VariantsOf(blocks, kit, definitions.Keys, interiors),
             HandLaid = HandLaidPlan.ReadAll(content),
+            ShadingPalettes = shadingPalettes,
         };
         read = read with { SwapGroups = TownDevelopment.GroupsOf(read.Variants) };
         read.Check();
@@ -159,6 +177,43 @@ internal sealed record TownContent(IReadOnlyDictionary<string, KitPiece> Kit,
                 if (!Kit.ContainsKey(piece.Piece)) throw new InvalidDataException($"Town interior '{interior.Key}' places unknown piece '{piece.Piece}'.");
             if (!Services.ContainsKey(interior.Trade)) throw new InvalidDataException($"Town interior '{interior.Key}' is for unknown trade '{interior.Trade}'.");
         }
+    }
+
+    private static Dictionary<string, string[]> ReadShadingPalettes(
+        JsonElement root,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, Color>> treatments)
+    {
+        Dictionary<string, string[]> result = new(StringComparer.Ordinal);
+        if (!root.TryGetProperty("shadings", out JsonElement shadingsEl)) return result;
+        if (shadingsEl.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("palettes.json 'shadings' must be a JSON object.");
+
+        foreach (JsonProperty entry in shadingsEl.EnumerateObject())
+        {
+            if (!ValleyRegion.ConcreteShadings.Contains(entry.Name, StringComparer.Ordinal))
+                throw new InvalidDataException($"palettes.json shadings has unknown shading '{entry.Name}': one of {string.Join(", ", ValleyRegion.ConcreteShadings)}.");
+            if (entry.Value.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException($"palettes.json shadings.{entry.Name} must be a JSON array of palette names.");
+            List<string> list = [];
+            foreach (JsonElement item in entry.Value.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                    throw new InvalidDataException($"palettes.json shadings.{entry.Name} entries must be palette name strings.");
+                string name = item.GetString()!;
+                if (!treatments.ContainsKey(name))
+                    throw new InvalidDataException($"palettes.json shadings.{entry.Name} references unknown palette '{name}'.");
+                list.Add(name);
+            }
+
+            if (list.Count == 0)
+                throw new InvalidDataException($"palettes.json shadings.{entry.Name} must list at least one palette.");
+            result[entry.Name] = [.. list.Distinct(StringComparer.Ordinal)];
+        }
+
+        foreach (string required in ValleyRegion.ConcreteShadings)
+            if (!result.ContainsKey(required))
+                throw new InvalidDataException($"palettes.json shadings must define '{required}'.");
+        return result;
     }
 
     private static Dictionary<string, KitPiece> ReadKit(ProductContent content)

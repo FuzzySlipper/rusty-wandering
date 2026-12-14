@@ -102,12 +102,13 @@ internal sealed record TownSite(Settlement Settlement, TownPlan Plan, TownFrame 
     /// <paramref name="swaps"/> are its development (#11407), laid over the plan the rules laid (<see cref="TownDevelopment.Developed"/>).
     /// </summary>
     internal static TownSite? For(Settlement settlement, TownContent content, Func<double, double, double> groundAt,
-        Func<double, double, double>? depthAt = null, IReadOnlyList<TownSwap>? swaps = null)
+        Func<double, double, double>? depthAt = null, IReadOnlyList<TownSwap>? swaps = null, string? shading = null)
     {
         if (TownPlanner.For(settlement, content) is not TownPlan laid) return null;
         ulong identity = Hash(settlement.Key);
         TownPlan plan = TownDevelopment.Developed(laid, swaps ?? [], content, TownPlanner.Hash(settlement.Key));
-        string[] palettes = [.. content.Palettes.Keys.Order(StringComparer.Ordinal)];
+        string effectiveShading = string.IsNullOrWhiteSpace(shading) ? settlement.Shading : shading;
+        string[] palettes = content.PalettesFor(effectiveShading);
         TownGround ground = settlement.Ground;
         TownFrame frame = new(ground.X, ground.Height, ground.Z, ground.FacingX, ground.FacingZ);
         List<TownPiece> pieces = [];

@@ -311,9 +311,10 @@ internal sealed class WorldExport
                 writer.WriteNumber("reach", settlement.Reach);
                 writer.WriteNumber("field", Math.Round(settlement.Field, 3));
                 if (settlement.Parent is not null) writer.WriteString("parent", settlement.Parent);
-                // Whether it is farmed, and the one capital (#11482).
+                // Whether it is farmed, the one capital (#11482), and its valley shading (#11726).
                 writer.WriteBoolean("farmed", settlement.Farmed);
                 if (settlement.Capital) writer.WriteBoolean("capital", true);
+                writer.WriteString("shading", settlement.Shading);
                 writer.WriteEndObject();
             }
 

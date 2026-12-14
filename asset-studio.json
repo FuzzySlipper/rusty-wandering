@@ -166,7 +166,8 @@
       "fields": [
         {"path": "label", "label": "Kind", "readOnly": true},
         {"path": "capital", "label": "Capital (the start port)"},
-        {"path": "keld", "label": "Keld-anchored names", "widget": "tags", "help": "Optional names reserved for settlements standing directly on the Keld (e.g. Keldmouth, Keld Crossing)."},
+        {"path": "keldMouth", "label": "Keld-mouth / estuary names", "widget": "tags", "help": "Optional names reserved for settlements standing at the Keld mouth/estuary beside the capital (e.g. Keldmouth)."},
+        {"path": "keld", "label": "Keld-anchored names", "widget": "tags", "help": "Optional names reserved for settlements standing directly on the Keld (e.g. Keld Crossing, Upper Keld, Keld Ford)."},
         {"path": "english", "label": "English-shaded names", "widget": "tags", "help": "Names drawn for settlements in English-shaded valleys; no name may repeat across the file."},
         {"path": "french", "label": "French-shaded names", "widget": "tags", "help": "Names drawn for settlements in French-shaded valleys; no name may repeat across the file."},
         {"path": "spanish", "label": "Spanish-shaded names", "widget": "tags", "help": "Names drawn for settlements in Spanish-shaded valleys; no name may repeat across the file."}

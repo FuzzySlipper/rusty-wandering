@@ -284,6 +284,8 @@ internal static class NetworkChecks
         {
             if (TownSite.For(settlement, towns, GroundAt, DepthAt) is not TownSite site) continue;
             stood++;
+            Check.That(towns.PalettesFor(settlement.Shading).Contains(site.Palette),
+                $"{site.Name} ({settlement.Shading}): town architectural palette '{site.Palette}' is eligible for its valley shading (#11726 R11726-2)");
             IReadOnlyList<string> problems = TownStanding.Problems(site, towns.Kit, GroundAt, DepthAt);
             Check.That(problems.Count == 0, problems.Count == 0
                 ? $"{site.Name}: its buildings stand on one block each, its doors, keepers and arrival on its ground"

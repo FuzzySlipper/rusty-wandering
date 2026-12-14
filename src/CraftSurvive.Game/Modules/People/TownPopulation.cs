@@ -83,7 +83,7 @@ internal static class TownPopulation
         ArgumentNullException.ThrowIfNull(culture);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        string valleyShading = ValleyRegion.PrimaryShading(valley, geography, catalog.Cultures.MixedWeights);
+        string valleyShading = ValleyRegion.PrimaryShading(valley, geography);
         SettlementPopulationSpec settlementSpec = catalog.Settlements.Settlements[settlement.Kind];
         double fortuneScale = catalog.Settlements.FortuneDensity[plan.Fortune];
         double wealthScale = settlementSpec.WealthMultipliers[plan.Wealth];

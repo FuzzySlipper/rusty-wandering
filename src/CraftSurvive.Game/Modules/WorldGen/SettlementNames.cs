@@ -46,6 +46,12 @@ internal sealed class SettlementNames
         foreach (SettlementKind kind in Named)
         {
             KindPools pools = kinds[kind];
+            foreach (string name in pools.KeldMouth)
+            {
+                lookup[name] = "keld";
+                lines.Add($"{kind}:keldMouth={name}");
+            }
+
             foreach (string name in pools.Keld)
             {
                 lookup[name] = "keld";
@@ -87,7 +93,7 @@ internal sealed class SettlementNames
     internal string[] Of(SettlementKind kind)
     {
         KindPools pools = PoolsOf(kind);
-        return [.. pools.Keld, .. Shadings.SelectMany(shading => pools.ByShading[shading])];
+        return [.. pools.KeldMouth, .. pools.Keld, .. Shadings.SelectMany(shading => pools.ByShading[shading])];
     }
 
     /// <summary>A kind's names for one concrete shading (<c>english</c>, <c>french</c>, or <c>spanish</c>).</summary>
@@ -99,6 +105,9 @@ internal sealed class SettlementNames
             : pools.ByShading["english"];
     }
 
+    /// <summary>A kind's optional Keld-mouth / estuary names (empty when none are defined for that kind).</summary>
+    internal string[] KeldMouthOf(SettlementKind kind) => PoolsOf(kind).KeldMouth;
+
     /// <summary>A kind's optional Keld-anchored names (empty when none are defined for that kind).</summary>
     internal string[] KeldOf(SettlementKind kind) => PoolsOf(kind).Keld;
 
@@ -107,11 +116,11 @@ internal sealed class SettlementNames
 
     /// <summary>
     /// Chooses a deterministic unused name for <paramref name="kind"/> aligned with <paramref name="shading"/> (or from its
-    /// <c>keld</c> pool when <paramref name="keldAnchored"/> holds) and records it in <paramref name="used"/>.
+    /// <c>keldMouth</c> / <c>keld</c> pool when anchored on the Keld) and records it in <paramref name="used"/>.
     /// </summary>
-    internal string Pick(SettlementKind kind, string shading, bool keldAnchored, ulong seed, HashSet<string> used)
+    internal string Pick(SettlementKind kind, string shading, bool keldAnchored, ulong seed, HashSet<string> used, bool keldMouthAnchored = false)
     {
-        string chosen = PreviewPick(kind, shading, keldAnchored, seed, used);
+        string chosen = PreviewPick(kind, shading, keldAnchored, seed, used, keldMouthAnchored);
         used.Add(chosen);
         return chosen;
     }
@@ -119,9 +128,16 @@ internal sealed class SettlementNames
     /// <summary>
     /// Like <see cref="Pick"/>, without mutating <paramref name="used"/>—for callers that test seatability before committing.
     /// </summary>
-    internal string PreviewPick(SettlementKind kind, string shading, bool keldAnchored, ulong seed, IReadOnlySet<string> used)
+    internal string PreviewPick(SettlementKind kind, string shading, bool keldAnchored, ulong seed, IReadOnlySet<string> used, bool keldMouthAnchored = false)
     {
         KindPools pools = PoolsOf(kind);
+
+        // Keld-mouth / estuary sites claim Keld-mouth names (such as Keldmouth) unconditionally so the Keld estuary always carries its name.
+        if (keldMouthAnchored && pools.KeldMouth.Length > 0)
+        {
+            foreach (string mouthName in pools.KeldMouth)
+                if (!used.Contains(mouthName)) return mouthName;
+        }
 
         // Keld-anchored sites claim Keld-derived names first (always for the first Keld name of this kind, and for
         // subsequent Keld names when the valley's primary shading is English so French/Spanish valleys still keep their voice).
@@ -238,19 +254,20 @@ internal sealed class SettlementNames
                 return items;
             }
 
+            string[] keldMouth = ReadList(obj, "keldMouth", kind, required: false);
             string[] keld = ReadList(obj, "keld", kind, required: false);
             Dictionary<string, string[]> byShading = new(StringComparer.Ordinal);
             foreach (string shading in Shadings)
                 byShading[shading] = ReadList(obj, shading, kind, required: true);
 
-            parsed[kind] = new KindPools(keld, byShading);
+            parsed[kind] = new KindPools(keldMouth, keld, byShading);
         }
 
         foreach (SettlementKind kind in Named.Where(kind => !parsed.ContainsKey(kind)))
             throw new InvalidDataException($"No names for {kind}.");
 
         IEnumerable<string> allNames = parsed.Values
-            .SelectMany(pools => pools.Keld.Concat(Shadings.SelectMany(s => pools.ByShading[s])))
+            .SelectMany(pools => pools.KeldMouth.Concat(pools.Keld).Concat(Shadings.SelectMany(s => pools.ByShading[s])))
             .Prepend(capital);
         string[] twice = [.. allNames.GroupBy(name => name, StringComparer.Ordinal)
             .Where(group => group.Count() > 1)
@@ -261,5 +278,5 @@ internal sealed class SettlementNames
         return new SettlementNames(capital, parsed);
     }
 
-    private sealed record KindPools(string[] Keld, IReadOnlyDictionary<string, string[]> ByShading);
+    private sealed record KindPools(string[] KeldMouth, string[] Keld, IReadOnlyDictionary<string, string[]> ByShading);
 }
