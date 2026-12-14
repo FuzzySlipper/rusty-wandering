@@ -10,6 +10,7 @@ import {
   computeCoverage,
   formatDuration,
   isSupportedAudioFile,
+  mergeCatalogDraft,
   mergeScannedCatalog,
   moveTrackBetweenBuckets,
   OVERWORLD_FAMILIES,
@@ -235,12 +236,47 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
     setError(null);
     const headers: Record<string, string> = allowMainEdit ? { 'X-Studio-Allow-Main-Edit': 'true' } : {};
     try {
-      // Validate the entire candidate catalog through DataCheck before changing the tracked file.
+      // Check the latest on-disk catalog first so an older open tab never overwrites tracks,
+      // assignments, or settings added since this tab loaded (e.g. via CLI Scan Masters).
+      const latestPack = await studioRequest<{ data: MusicCatalog }>('/packs?path=content/game/music/catalog.json');
+      const latestDisk = structuredClone(latestPack.data);
+      const { catalog: toSave, conflicts, diskChanged } = mergeCatalogDraft(catalog, savedCatalog, latestDisk);
+
+      if (conflicts.length > 0) {
+        savedCatalogRef.current = structuredClone(latestDisk);
+        setSavedCatalog(structuredClone(latestDisk));
+        const msg = `Catalog changed on disk since load (conflicts: ${conflicts.join(', ')}). Click Save Catalog again to keep your edits, or Discard to accept disk changes.`;
+        setError(msg);
+        onToast('Save paused: conflicting disk edits detected');
+        return;
+      }
+
+      if (diskChanged) {
+        const mergedErrors = validateMusicCatalog(toSave);
+        if (mergedErrors.length > 0) {
+          catalogRef.current = structuredClone(toSave);
+          savedCatalogRef.current = structuredClone(latestDisk);
+          setCatalog(structuredClone(toSave));
+          setSavedCatalog(structuredClone(latestDisk));
+          const summary = mergedErrors.join('; ');
+          setError(`Merged external disk changes produced validation issues: ${summary}`);
+          onToast(`Cannot save: ${mergedErrors[0]}`);
+          return;
+        }
+      }
+
+      // Validate the complete candidate catalog through DataCheck before changing the tracked file.
       const valRes = await studioRequest<{ ok: boolean; errors?: Array<{ path?: string; message: string }> }>(
         '/data/collections/music-buckets/validate',
-        { method: 'POST', body: { id: '', record: catalog } },
+        { method: 'POST', body: { id: '', record: toSave } },
       );
       if (!valRes.ok) {
+        if (diskChanged) {
+          catalogRef.current = structuredClone(toSave);
+          savedCatalogRef.current = structuredClone(latestDisk);
+          setCatalog(structuredClone(toSave));
+          setSavedCatalog(structuredClone(latestDisk));
+        }
         const problems = (valRes.errors ?? []).map(i => (i.path ? `${i.path}: ${i.message}` : i.message));
         const summary = problems.join('; ') || 'DataCheck rejected the catalog';
         setError(summary);
@@ -248,27 +284,28 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
         return;
       }
 
-      // Persist the complete validated draft atomically through Asset Studio's collection settings route
-      // so cross-field edits (e.g. clearing a bucket override while tightening global defaults) never hit
-      // intermediate DataCheck rejections or leave partial mutations on disk.
+      // Persist the complete merged & validated draft atomically through Asset Studio's collection settings route
+      // so cross-field edits never hit intermediate DataCheck rejections or erase external additions on disk.
       await studioRequest('/data/collections/music-buckets/settings', {
         method: 'PUT',
         headers,
         body: {
           settings: {
-            version: catalog.version,
-            defaults: catalog.defaults,
-            thresholds: catalog.thresholds,
-            regions: catalog.regions,
-            tracks: catalog.tracks,
-            buckets: catalog.buckets,
+            version: toSave.version,
+            defaults: toSave.defaults,
+            thresholds: toSave.thresholds,
+            regions: toSave.regions,
+            tracks: toSave.tracks,
+            buckets: toSave.buckets,
           },
         },
       });
 
-      savedCatalogRef.current = structuredClone(catalog);
-      setSavedCatalog(structuredClone(catalog));
-      onToast('Saved content/game/music/catalog.json');
+      catalogRef.current = structuredClone(toSave);
+      savedCatalogRef.current = structuredClone(toSave);
+      setCatalog(structuredClone(toSave));
+      setSavedCatalog(structuredClone(toSave));
+      onToast(diskChanged ? 'Saved content/game/music/catalog.json (merged external disk changes)' : 'Saved content/game/music/catalog.json');
     } catch (e) {
       const msg = formatErrorMessage(e);
       setError(msg);

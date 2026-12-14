@@ -12,6 +12,7 @@ import {
   buildMasterUploadRelPath,
   computeCoverage,
   isSupportedAudioFile,
+  mergeCatalogDraft,
   mergeScannedCatalog,
   moveTrackBetweenBuckets,
   OVERWORLD_FAMILIES,
@@ -291,4 +292,40 @@ test('Scan Masters only infers bucket membership for newly discovered tracks (R1
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('mergeCatalogDraft preserves CLI Scan Masters additions when saving an older CMS tab and flags true field conflicts (R11719-12)', () => {
+  const baseSaved = structuredClone(shippedCatalog);
+
+  // Older open tab changes only Crossfade (fadeSeconds: 1.5)
+  const staleDraft = structuredClone(baseSaved);
+  staleDraft.defaults.fadeSeconds = 1.5;
+
+  // Meanwhile CLI Scan Masters adds a canyon track + assignment and another user updates gapSecondsMax
+  const diskCatalog = structuredClone(baseSaved);
+  diskCatalog.defaults.gapSecondsMax = 24;
+  diskCatalog.tracks['canyon-wind'] = {
+    title: 'Canyon Wind',
+    file: 'canyon-wind.ogg',
+    durationSeconds: 95,
+    gainDb: 0,
+    loopable: false,
+    sourceFile: 'region/canyon/sunny/canyon-wind.wav',
+  };
+  diskCatalog.buckets['region:canyon/sunny'].tracks = ['canyon-wind'];
+
+  const merged = mergeCatalogDraft(staleDraft, baseSaved, diskCatalog);
+  assert.equal(merged.diskChanged, true);
+  assert.deepEqual(merged.conflicts, []);
+  assert.equal(merged.catalog.defaults.fadeSeconds, 1.5);
+  assert.equal(merged.catalog.defaults.gapSecondsMax, 24);
+  assert.ok(merged.catalog.tracks['canyon-wind']);
+  assert.deepEqual(merged.catalog.buckets['region:canyon/sunny'].tracks, ['canyon-wind']);
+
+  // Conflicting edit on the same field (both draft and disk changed fadeSeconds differently) is flagged cleanly
+  const conflictingDisk = structuredClone(diskCatalog);
+  conflictingDisk.defaults.fadeSeconds = 4.0;
+  const conflictRes = mergeCatalogDraft(staleDraft, baseSaved, conflictingDisk);
+  assert.equal(conflictRes.diskChanged, true);
+  assert.deepEqual(conflictRes.conflicts, ['defaults.fadeSeconds']);
 });

@@ -491,6 +491,25 @@ export function formatDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+const DEFAULT_MERGE_FIELDS: ReadonlyArray<keyof MusicDefaults> = [
+  'mode',
+  'gapSecondsMin',
+  'gapSecondsMax',
+  'pick',
+  'fadeSeconds',
+  'environmentalDwellSeconds',
+  'discreteDwellSeconds',
+  'duckGain',
+  'musicVolume',
+];
+
+const THRESHOLD_MERGE_FIELDS: ReadonlyArray<keyof MusicThresholds> = [
+  'rainPrecipitation',
+  'snowPrecipitation',
+  'specialWeatherStrength',
+  'poiRadiusMetres',
+];
+
 const TRACK_MERGE_FIELDS: ReadonlyArray<keyof MusicTrack> = [
   'title',
   'file',
@@ -500,8 +519,180 @@ const TRACK_MERGE_FIELDS: ReadonlyArray<keyof MusicTrack> = [
   'sourceFile',
 ];
 
+const BUCKET_SCALAR_FIELDS: ReadonlyArray<keyof Omit<MusicBucket, 'tracks'>> = [
+  'label',
+  'group',
+  'fallback',
+  'fallThrough',
+  'mode',
+  'gapSecondsMin',
+  'gapSecondsMax',
+  'pick',
+];
+
 function jsonEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function mergeObjectFields<T extends object>(
+  draftObj: T,
+  baseObj: T,
+  diskObj: T,
+  fields: ReadonlyArray<keyof T>,
+  section: string,
+  conflicts: string[],
+): T {
+  const out = structuredClone(diskObj);
+  for (const field of fields) {
+    const dVal = draftObj[field];
+    const bVal = baseObj[field];
+    const kVal = diskObj[field];
+    if (jsonEqual(dVal, bVal)) continue;
+    if (!jsonEqual(kVal, bVal) && !jsonEqual(kVal, dVal)) {
+      conflicts.push(`${section}.${String(field)}`);
+    }
+    (out as Record<string, unknown>)[String(field)] = structuredClone(dVal);
+  }
+  return out;
+}
+
+/**
+ * Field-level 3-way merge of unsaved browser edits (`draft` relative to `baseSaved`)
+ * with on-disk catalog state (`diskCatalog`), reporting true field conflicts when both changed
+ * the same property to different values.
+ */
+export function mergeCatalogDraft(
+  draft: MusicCatalog,
+  baseSaved: MusicCatalog,
+  diskCatalog: MusicCatalog,
+): { catalog: MusicCatalog; conflicts: string[]; diskChanged: boolean } {
+  const diskChanged = !jsonEqual(baseSaved, diskCatalog);
+  if (!diskChanged) {
+    return { catalog: structuredClone(draft), conflicts: [], diskChanged: false };
+  }
+
+  const conflicts: string[] = [];
+  const defaults = mergeObjectFields(draft.defaults, baseSaved.defaults, diskCatalog.defaults, DEFAULT_MERGE_FIELDS, 'defaults', conflicts);
+  const thresholds = mergeObjectFields(
+    draft.thresholds,
+    baseSaved.thresholds,
+    diskCatalog.thresholds,
+    THRESHOLD_MERGE_FIELDS,
+    'thresholds',
+    conflicts,
+  );
+
+  const regions: Record<string, string> = structuredClone(diskCatalog.regions);
+  const regionKeys = new Set([...Object.keys(draft.regions), ...Object.keys(baseSaved.regions), ...Object.keys(diskCatalog.regions)]);
+  for (const key of regionKeys) {
+    const dVal = draft.regions[key];
+    const bVal = baseSaved.regions[key];
+    const kVal = diskCatalog.regions[key];
+    if (dVal === bVal) continue;
+    if (kVal !== bVal && kVal !== dVal) {
+      conflicts.push(`regions.${key}`);
+    }
+    if (dVal === undefined) delete regions[key];
+    else regions[key] = dVal;
+  }
+
+  const mergedTracks: Record<string, MusicTrack> = structuredClone(diskCatalog.tracks);
+  for (const id of Object.keys(baseSaved.tracks)) {
+    if (!(id in draft.tracks) && id in mergedTracks) {
+      if (jsonEqual(mergedTracks[id], baseSaved.tracks[id])) {
+        delete mergedTracks[id];
+      } else {
+        conflicts.push(`tracks.${id}`);
+      }
+    }
+  }
+  for (const [id, draftTrack] of Object.entries(draft.tracks)) {
+    const baseTrack = baseSaved.tracks[id];
+    const diskTrack = diskCatalog.tracks[id];
+    if (!baseTrack) {
+      if (diskTrack && !jsonEqual(diskTrack, draftTrack)) {
+        conflicts.push(`tracks.${id}`);
+      }
+      mergedTracks[id] = structuredClone(draftTrack);
+      continue;
+    }
+    if (!jsonEqual(draftTrack, baseTrack)) {
+      if (!diskTrack) {
+        conflicts.push(`tracks.${id}`);
+        mergedTracks[id] = structuredClone(draftTrack);
+      } else {
+        mergedTracks[id] = mergeObjectFields(draftTrack, baseTrack, diskTrack, TRACK_MERGE_FIELDS, `tracks.${id}`, conflicts);
+      }
+    }
+  }
+
+  const mergedBuckets: Record<string, MusicBucket> = structuredClone(diskCatalog.buckets);
+  for (const id of Object.keys(baseSaved.buckets)) {
+    if (!(id in draft.buckets) && id in mergedBuckets) {
+      if (jsonEqual(mergedBuckets[id], baseSaved.buckets[id])) {
+        delete mergedBuckets[id];
+      } else {
+        conflicts.push(`buckets.${id}`);
+      }
+    }
+  }
+  for (const [id, draftBucket] of Object.entries(draft.buckets)) {
+    const baseBucket = baseSaved.buckets[id];
+    const diskBucket = diskCatalog.buckets[id];
+    if (!baseBucket) {
+      if (diskBucket && !jsonEqual(diskBucket, draftBucket)) {
+        conflicts.push(`buckets.${id}`);
+      }
+      mergedBuckets[id] = structuredClone(draftBucket);
+      continue;
+    }
+    if (!jsonEqual(draftBucket, baseBucket)) {
+      if (!diskBucket) {
+        conflicts.push(`buckets.${id}`);
+        mergedBuckets[id] = structuredClone(draftBucket);
+        continue;
+      }
+      const scalarMerged = mergeObjectFields(
+        draftBucket,
+        baseBucket,
+        diskBucket,
+        BUCKET_SCALAR_FIELDS,
+        `buckets.${id}`,
+        conflicts,
+      );
+      let mergedTracksList: string[];
+      if (jsonEqual(diskBucket.tracks, baseBucket.tracks)) {
+        mergedTracksList = [...draftBucket.tracks];
+      } else if (jsonEqual(draftBucket.tracks, baseBucket.tracks)) {
+        mergedTracksList = [...diskBucket.tracks];
+      } else {
+        const removedOnDisk = new Set(baseBucket.tracks.filter(t => !diskBucket.tracks.includes(t)));
+        mergedTracksList = draftBucket.tracks.filter(t => !removedOnDisk.has(t));
+        for (const t of diskBucket.tracks) {
+          if (!baseBucket.tracks.includes(t) && !mergedTracksList.includes(t)) {
+            mergedTracksList.push(t);
+          }
+        }
+      }
+      mergedBuckets[id] = {
+        ...scalarMerged,
+        tracks: mergedTracksList,
+      };
+    }
+  }
+
+  return {
+    catalog: {
+      version: diskCatalog.version,
+      defaults,
+      thresholds,
+      regions,
+      tracks: mergedTracks,
+      buckets: mergedBuckets,
+    },
+    conflicts,
+    diskChanged: true,
+  };
 }
 
 /**
@@ -514,69 +705,5 @@ export function mergeScannedCatalog(
   baseSaved: MusicCatalog,
   diskCatalog: MusicCatalog,
 ): MusicCatalog {
-  const mergedTracks: Record<string, MusicTrack> = structuredClone(diskCatalog.tracks);
-  for (const id of Object.keys(baseSaved.tracks)) {
-    if (!(id in draft.tracks) && id in mergedTracks && jsonEqual(mergedTracks[id], baseSaved.tracks[id])) {
-      delete mergedTracks[id];
-    }
-  }
-  for (const [id, draftTrack] of Object.entries(draft.tracks)) {
-    const baseTrack = baseSaved.tracks[id];
-    if (!baseTrack) {
-      mergedTracks[id] = structuredClone(draftTrack);
-      continue;
-    }
-    if (!jsonEqual(draftTrack, baseTrack)) {
-      const target: MusicTrack = structuredClone(mergedTracks[id] ?? baseTrack);
-      for (const field of TRACK_MERGE_FIELDS) {
-        if (!jsonEqual(draftTrack[field], baseTrack[field])) {
-          (target as unknown as Record<string, unknown>)[field] = structuredClone(draftTrack[field]);
-        }
-      }
-      mergedTracks[id] = target;
-    }
-  }
-
-  const mergedBuckets: Record<string, MusicBucket> = structuredClone(diskCatalog.buckets);
-  for (const id of Object.keys(baseSaved.buckets)) {
-    if (!(id in draft.buckets) && id in mergedBuckets && jsonEqual(mergedBuckets[id], baseSaved.buckets[id])) {
-      delete mergedBuckets[id];
-    }
-  }
-  for (const [id, draftBucket] of Object.entries(draft.buckets)) {
-    const baseBucket = baseSaved.buckets[id];
-    if (!baseBucket) {
-      mergedBuckets[id] = structuredClone(draftBucket);
-      continue;
-    }
-    if (!jsonEqual(draftBucket, baseBucket)) {
-      const diskBucket = mergedBuckets[id] ?? baseBucket;
-      const removedByUser = new Set(baseBucket.tracks.filter(t => !draftBucket.tracks.includes(t)));
-      const mergedBucketTracks = [...draftBucket.tracks];
-      for (const trackId of diskBucket.tracks) {
-        if (!removedByUser.has(trackId) && !mergedBucketTracks.includes(trackId)) {
-          mergedBucketTracks.push(trackId);
-        }
-      }
-      mergedBuckets[id] = {
-        ...structuredClone(draftBucket),
-        tracks: mergedBucketTracks,
-      };
-    }
-  }
-
-  return {
-    version: diskCatalog.version,
-    defaults: jsonEqual(draft.defaults, baseSaved.defaults)
-      ? structuredClone(diskCatalog.defaults)
-      : structuredClone(draft.defaults),
-    thresholds: jsonEqual(draft.thresholds, baseSaved.thresholds)
-      ? structuredClone(diskCatalog.thresholds)
-      : structuredClone(draft.thresholds),
-    regions: jsonEqual(draft.regions, baseSaved.regions)
-      ? structuredClone(diskCatalog.regions)
-      : structuredClone(draft.regions),
-    tracks: mergedTracks,
-    buckets: mergedBuckets,
-  };
+  return mergeCatalogDraft(draft, baseSaved, diskCatalog).catalog;
 }
