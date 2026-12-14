@@ -10,11 +10,11 @@ import {
   computeCoverage,
   formatDuration,
   isSupportedAudioFile,
-  mergeCatalogDraft,
   mergeScannedCatalog,
   moveTrackBetweenBuckets,
   OVERWORLD_FAMILIES,
   OVERWORLD_MOODS,
+  prepareCatalogSave,
   removeTrackFromBucket,
   resolveFallbackPreview,
   resolveMusicPlace,
@@ -240,12 +240,15 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
       // assignments, or settings added since this tab loaded (e.g. via CLI Scan Masters).
       const latestPack = await studioRequest<{ data: MusicCatalog }>('/packs?path=content/game/music/catalog.json');
       const latestDisk = structuredClone(latestPack.data);
-      const { catalog: toSave, conflicts, diskChanged } = mergeCatalogDraft(catalog, savedCatalog, latestDisk);
+      const prep = prepareCatalogSave(catalog, savedCatalog, latestDisk);
+      const { draftCatalog: toSave, savedCatalog: nextSavedBaseline, conflicts, diskChanged } = prep;
 
-      if (conflicts.length > 0) {
-        savedCatalogRef.current = structuredClone(latestDisk);
-        setSavedCatalog(structuredClone(latestDisk));
-        const msg = `Catalog changed on disk since load (conflicts: ${conflicts.join(', ')}). Click Save Catalog again to keep your edits, or Discard to accept disk changes.`;
+      if (prep.status === 'conflict') {
+        catalogRef.current = structuredClone(toSave);
+        savedCatalogRef.current = structuredClone(nextSavedBaseline);
+        setCatalog(structuredClone(toSave));
+        setSavedCatalog(structuredClone(nextSavedBaseline));
+        const msg = `Catalog changed on disk since load (conflicts: ${conflicts.join(', ')}). Non-conflicting disk changes were merged into your draft; click Save Catalog again to keep your conflicting values, or Discard to accept disk changes.`;
         setError(msg);
         onToast('Save paused: conflicting disk edits detected');
         return;
@@ -255,9 +258,9 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
         const mergedErrors = validateMusicCatalog(toSave);
         if (mergedErrors.length > 0) {
           catalogRef.current = structuredClone(toSave);
-          savedCatalogRef.current = structuredClone(latestDisk);
+          savedCatalogRef.current = structuredClone(nextSavedBaseline);
           setCatalog(structuredClone(toSave));
-          setSavedCatalog(structuredClone(latestDisk));
+          setSavedCatalog(structuredClone(nextSavedBaseline));
           const summary = mergedErrors.join('; ');
           setError(`Merged external disk changes produced validation issues: ${summary}`);
           onToast(`Cannot save: ${mergedErrors[0]}`);
@@ -273,9 +276,9 @@ export function MusicPage({ initialBucket, onToast }: { initialBucket?: string; 
       if (!valRes.ok) {
         if (diskChanged) {
           catalogRef.current = structuredClone(toSave);
-          savedCatalogRef.current = structuredClone(latestDisk);
+          savedCatalogRef.current = structuredClone(nextSavedBaseline);
           setCatalog(structuredClone(toSave));
-          setSavedCatalog(structuredClone(latestDisk));
+          setSavedCatalog(structuredClone(nextSavedBaseline));
         }
         const problems = (valRes.errors ?? []).map(i => (i.path ? `${i.path}: ${i.message}` : i.message));
         const summary = problems.join('; ') || 'DataCheck rejected the catalog';

@@ -707,3 +707,29 @@ export function mergeScannedCatalog(
 ): MusicCatalog {
   return mergeCatalogDraft(draft, baseSaved, diskCatalog).catalog;
 }
+
+/**
+ * Prepares an atomic catalog save against `latestDisk`. Even when field conflicts pause the
+ * first attempt, `draftCatalog` merges all non-conflicting external disk changes with the author's
+ * edits so confirming Save Catalog a second time never drops unrelated tracks or settings.
+ */
+export function prepareCatalogSave(
+  draft: MusicCatalog,
+  baseSaved: MusicCatalog,
+  latestDisk: MusicCatalog,
+): {
+  status: 'ready' | 'conflict';
+  draftCatalog: MusicCatalog;
+  savedCatalog: MusicCatalog;
+  conflicts: string[];
+  diskChanged: boolean;
+} {
+  const { catalog: merged, conflicts, diskChanged } = mergeCatalogDraft(draft, baseSaved, latestDisk);
+  return {
+    status: conflicts.length > 0 ? 'conflict' : 'ready',
+    draftCatalog: merged,
+    savedCatalog: structuredClone(latestDisk),
+    conflicts,
+    diskChanged,
+  };
+}

@@ -17,6 +17,7 @@ import {
   moveTrackBetweenBuckets,
   OVERWORLD_FAMILIES,
   OVERWORLD_MOODS,
+  prepareCatalogSave,
   resolveMusicPlace,
   sanitizeUploadFileName,
   sourceFileFromUploadPath,
@@ -322,10 +323,26 @@ test('mergeCatalogDraft preserves CLI Scan Masters additions when saving an olde
   assert.ok(merged.catalog.tracks['canyon-wind']);
   assert.deepEqual(merged.catalog.buckets['region:canyon/sunny'].tracks, ['canyon-wind']);
 
-  // Conflicting edit on the same field (both draft and disk changed fadeSeconds differently) is flagged cleanly
+  // Conflicting edit on the same field (both draft and disk changed fadeSeconds differently) is flagged cleanly,
+  // and confirming Save Catalog a second time preserves all non-conflicting disk additions alongside the confirmed value (R11719-13).
   const conflictingDisk = structuredClone(diskCatalog);
   conflictingDisk.defaults.fadeSeconds = 4.0;
-  const conflictRes = mergeCatalogDraft(staleDraft, baseSaved, conflictingDisk);
-  assert.equal(conflictRes.diskChanged, true);
-  assert.deepEqual(conflictRes.conflicts, ['defaults.fadeSeconds']);
+  const step1 = prepareCatalogSave(staleDraft, baseSaved, conflictingDisk);
+  assert.equal(step1.status, 'conflict');
+  assert.equal(step1.diskChanged, true);
+  assert.deepEqual(step1.conflicts, ['defaults.fadeSeconds']);
+  assert.equal(step1.draftCatalog.defaults.fadeSeconds, 1.5);
+  assert.equal(step1.draftCatalog.defaults.gapSecondsMax, 24);
+  assert.ok(step1.draftCatalog.tracks['canyon-wind']);
+  assert.deepEqual(step1.draftCatalog.buckets['region:canyon/sunny'].tracks, ['canyon-wind']);
+
+  // Second Save attempt after conflict confirmation must remain valid and retain canyon-wind & gapSecondsMax
+  const step2 = prepareCatalogSave(step1.draftCatalog, step1.savedCatalog, conflictingDisk);
+  assert.equal(step2.status, 'ready');
+  assert.deepEqual(step2.conflicts, []);
+  assert.deepEqual(validateMusicCatalog(step2.draftCatalog), []);
+  assert.equal(step2.draftCatalog.defaults.fadeSeconds, 1.5);
+  assert.equal(step2.draftCatalog.defaults.gapSecondsMax, 24);
+  assert.ok(step2.draftCatalog.tracks['canyon-wind']);
+  assert.deepEqual(step2.draftCatalog.buckets['region:canyon/sunny'].tracks, ['canyon-wind']);
 });
