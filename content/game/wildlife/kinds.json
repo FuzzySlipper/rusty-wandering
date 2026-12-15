@@ -550,7 +550,7 @@
     {
       "id": "needle-mouth",
       "name": "Needle-mouth",
-      "$comment": "The first fog foe (#10985), settled with Patch on den-wiki wandering-years/fog-wildlife ('Roster and rules'): a solid ribbon-eel that swims a mist sump's air about a metre over the floor and never leaves the mist. It hunts by sound, not sight: sightMetres is how far it hears a full-loudness noise (a run, a swing, a hard landing). It comes mouth first in long lunges at its flee pace, bites, and circles off before it comes again; its teeth click faster as it nears. Its body is faded into the mist and turns solid head first as it attacks (#10984). Placed by test aid only: placement through the sumps stays with #10174.",
+      "$comment": "The first fog foe (#10985), settled with Patch on den-wiki wandering-years/fog-wildlife ('Roster and rules'): a solid ribbon-eel that swims a foul-sump's air about a metre over the floor and never leaves the mist. It hunts by sound, not sight: sightMetres is how far it hears a full-loudness noise (a run, a swing, a hard landing). It comes mouth first in long lunges at its flee pace, bites, and circles off before it comes again; its teeth click faster as it nears. Its body is faded into the mist and turns solid head first as it attacks (#10984). Placed by test aid only: placement through the sumps stays with #10174.",
       "habitat": {},
       "social": { "shape": "solitary", "groupMinimum": 1, "groupMaximum": 1, "spacingMetres": 6 },
       "body": { "lengthMetres": 4.0, "heightMetres": 0.55, "widthMetres": 0.2, "sizeClass": "human", "colour": "#d8d0e0" },
@@ -579,7 +579,7 @@
     {
       "id": "fade-ribbon",
       "name": "Fade-ribbon",
-      "$comment": "The fog foe that cuts the line (#10986), settled with Patch on den-wiki wandering-years/fog-wildlife ('Roster and rules'): a broad, paper-thin membrane 5 m long that swims a mist sump's air behind a long needle head, its rear always fading out, and never leaves the mist. Until the line (#10173) exists it hunts the player as a darter: hearing them in the mist it loops round them, and darts in to bite only when they come at it, then circles away. It flutters whenever it swims, so it is heard before it is seen. Placed by test aid only: placement through the sumps stays with #10174.",
+      "$comment": "The fog foe that cuts the line (#10986), settled with Patch on den-wiki wandering-years/fog-wildlife ('Roster and rules'): a broad, paper-thin membrane 5 m long that swims a foul-sump's air behind a long needle head, its rear always fading out, and never leaves the mist. Until the line (#10173) exists it hunts the player as a darter: hearing them in the mist it loops round them, and darts in to bite only when they come at it, then circles away. It flutters whenever it swims, so it is heard before it is seen. Placed by test aid only: placement through the sumps stays with #10174.",
       "habitat": {},
       "social": { "shape": "solitary", "groupMinimum": 1, "groupMaximum": 1, "spacingMetres": 6 },
       "body": { "lengthMetres": 5.0, "heightMetres": 0.6, "widthMetres": 0.09, "sizeClass": "human", "colour": "#ddd4e6" },
@@ -1096,7 +1096,7 @@
     {
       "id": "channel-sifter",
       "name": "Channel sifter",
-      "$comment": "A ruin tender (#10960): it wades the Ancients' water channels on three legs, sifting with the comb fan under its hood. Tenders threaten indirectly: when it sees the player within 6 m it rears and puffs glowing amber spores from its pods (breath), and the cloud marks a player in it for other ruin life (#10971, hunt.marks). It never strikes.",
+      "$comment": "A ruin tender (#10960): it wades the Primaries' water channels on three legs, sifting with the comb fan under its hood. Tenders threaten indirectly: when it sees the player within 6 m it rears and puffs glowing amber spores from its pods (breath), and the cloud marks a player in it for other ruin life (#10971, hunt.marks). It never strikes.",
       "habitat": {},
       "social": { "shape": "solitary", "groupMinimum": 1, "groupMaximum": 1, "spacingMetres": 4 },
       "body": { "lengthMetres": 1.6, "heightMetres": 1.8, "widthMetres": 1.1, "sizeClass": "human", "colour": "#d8c4a4" },

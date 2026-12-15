@@ -65,7 +65,7 @@
     },
     "trader": {
       "name": "Frontier trader",
-      "summary": "Factor or barterer at a trading post dealing in pelts, timber, salt, and Prime scraps.",
+      "summary": "Factor or barterer at a trading post dealing in Prime relics, field specimens, timber, salt, and expedition gear.",
       "schedule": "shopkeeper",
       "placed": true,
       "femaleWeight": 0.7,
@@ -129,8 +129,8 @@
       "traitTags": ["weathered", "boisterous", "tired"]
     },
     "crofter": {
-      "name": "Crofter",
-      "summary": "Smallholder and farmhand tending grain plots, root crops, fences, and yard livestock.",
+      "name": "Homesteader",
+      "summary": "Smallholder and farmer tending grain plots, root crops, fences, and yard livestock.",
       "schedule": "farm-dawn",
       "placed": true,
       "femaleWeight": 1.0,

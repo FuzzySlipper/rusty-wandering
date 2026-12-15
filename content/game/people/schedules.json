@@ -61,7 +61,7 @@
       ]
     },
     "farm-dawn": {
-      "name": "Crofter & kitchen gardener",
+      "name": "Homesteader & kitchen gardener",
       "summary": "Up before sunrise to tend barns and plots, midday rest at the door or market, early to bed after dusk.",
       "jitterMinutes": 25,
       "shelterRainThreshold": 0.55,

@@ -8,7 +8,8 @@
      "The Harbour Lamp",
      "The Anchor",
      "The Tidewater",
-     "La Posada"
+     "La Posada",
+     "Auberge du Quai"
     ],
     "Town": [
      "The Landing",
@@ -185,7 +186,7 @@
     "Village": [
      "The Village Store",
      "Crossways Stores",
-     "The Corn Chandler"
+     "The Feed & Dry Store"
     ],
     "TradingPost": [
      "The Trading Post",
@@ -256,13 +257,14 @@
      "The Cleaver"
     ],
     "Town": [
-     "The Shambles",
+     "The Meat Market",
      "Riverside Meats",
-     "The Hook and Block"
+     "The Hook and Block",
+     "Boucherie du Pont"
     ],
     "Village": [
-     "The Village Shambles",
-     "The Flitch",
+     "The Smoke House",
+     "The Salt & Smoke",
      "The Market Block"
     ]
    },
@@ -306,15 +308,17 @@
     "Port": [
      "The Net Loft",
      "Harbour Goods",
-     "The Sail Store"
+     "The Sail Store",
+     "Magasin du Port"
     ],
     "Town": [
      "The Peddler’s Stall",
      "Ferry Goods",
-     "The Cord and Candle"
+     "The Cord and Candle",
+     "Tienda del Rio"
     ],
     "Village": [
-     "The Village Pedlar",
+     "The General Counter",
      "The Basket and Bale",
      "The Market Cart"
     ]

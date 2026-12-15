@@ -101,7 +101,7 @@
       }
     },
     "townsman-woodsman": {
-      "label": "Crofter, trapper or woodsman (1840s)",
+      "label": "Homesteader, hunter or woodsman (1840s)",
       "archetype": "wy-woodsman",
       "preferredEnsembles": ["crofter-flannel", "buckskin-trapper", "capote-blanket-woodsman"],
       "genders": ["male"],
