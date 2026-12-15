@@ -78,7 +78,7 @@ internal sealed class BlastModule : IProductModule
         int entitiesBefore = entities.Count;
         TerrainWorldEditResult result = charge.Cleared.Count == 0
             ? TerrainWorldEditResult.CastMiss
-            : terrain.TryEditCells(charge.Cleared, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial, null);
+            : terrain.TryEditCells(charge.Cleared, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial, null, TerrainEditStrength.Blast);
         lastResolveMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if (charge.Cleared.Count == 0)
         {
@@ -115,7 +115,8 @@ internal sealed class BlastModule : IProductModule
         BlastCharge charge = BlastCharge.Plan(
             new VoxelAddress((int)x, (int)y, (int)z),
             (int)Math.Clamp(radius, 0, MaximumRadius),
-            terrain.MaterialAt);
+            terrain.MaterialAt,
+            terrain.HardnessAt);
         if (!charge.Admission.Applies)
         {
             refused++;

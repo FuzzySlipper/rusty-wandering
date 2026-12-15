@@ -239,10 +239,23 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         dungeons = new DungeonModule(context.Engine, terrain, player, conditions, sky, ui);
         // An assisted hold (craft.tower, craft.cave.resume) waits on the walking update: it says so while that rests (#11291).
         dungeons.WalkingRests = WalkingRests;
-        // An ancient tower's gate (#11260): its shell opens from inside a tower with an underway, and from nowhere else.
+        // An ancient tower's gate (#11260) and Ancient masonry hardness (#11289): tower walls, ruin stone, and sealed
+        // gate shells carry unbreakable hardness; from inside a tower with an underway, its gate opens cleanly.
         TowerGates gates = new(() => terrain.Recipe.Underground, () => player.WorldFeetPosition);
         terrain.GateDependents = gates.Dependents;
         terrain.Unyielding = gates.Unyielding;
+        terrain.MaterialHardnessOverride = (cell, slot) => gates.HardnessOverride(cell, slot, terrain.Recipe.Caves, dungeons.IsCaveRuinCell);
+        player.ExternalFooting = (feet, inSeparateSpace) =>
+        {
+            FootingSample best = dungeons.FootingAt(feet, inSeparateSpace);
+            if (!inSeparateSpace && best.Kind != FootingKind.Ice)
+            {
+                best = FootingSample.Stronger(best, PlayerFooting.FromWeather(weather.GroundWetness, weather.FrozenPuddleShare));
+                if (chemistry.PlayerGroundMoisture >= PlayerConstants.WetChemistryThreshold)
+                    best = FootingSample.Stronger(best, FootingSample.Wet("chemistry-wet"));
+            }
+            return best;
+        };
         // The caves under the world hold their own animals (#10876): wildlife places them from what each cave offers.
         wildlife.CavesNear = dungeons.CaveSitesNear;
         // Their ruins' doorways are what a mender there seals (#11097).
@@ -356,7 +369,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     }
 
     private DebugOverlayContext CurrentOverlayContext() =>
-        new(observerCamera.Active ? observerCamera.FocusWorldPos : player.WorldFeetPosition, world => frame.ToLocal(world));
+        new(observerCamera.Active ? observerCamera.FocusWorldPos : player.WorldFeetPosition,
+            world => worldBuilt && player.InSeparateSpace ? world : frame.ToLocal(world));
 
     private (System.Numerics.Vector3 CentreWorld, float ReachMetres)? ActiveTownBounds()
     {
@@ -374,6 +388,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (on && worldBuilt) debugOverlays.PublishLayer(name, CurrentOverlayContext());
         });
         debugOverlays.Register(creatures.LabelsOverlay);
+        debugOverlays.Register(new DelegateDebugOverlayLayer(
+            "debug.rooms",
+            "Debug Rooms",
+            "Labels and zone outlines inside artificial debug testing rooms.",
+            (_, items) =>
+            {
+                if (worldBuilt && player.ActiveDebugRoom is DebugRoomSession room)
+                    room.CollectOverlay(items);
+            }));
         foreach (IDebugOverlayLayer layer in CreatePeopleDebugOverlays())
             debugOverlays.Register(layer);
         if (lifecycle == ProductLifecycleState.Running)
@@ -487,6 +510,45 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             TitleReadout,
             () => startupMenu.DescribePresetsJson(),
             LaunchDebugStartCommand)));
+        RequireRegistration(registrar.Register(new DebugRoomDebugModule(
+            listRooms: () => string.Join(" | ", DebugRoomCatalog.All.Select(r => $"{r.Id}: {r.Label}")),
+            enterRoom: id =>
+            {
+                if (!worldBuilt) return "no world";
+                if (DebugRoomCatalog.Find(id) is not DebugRoomSpec spec)
+                    return $"refused: unknown debug room '{id}' (available: {string.Join(", ", DebugRoomCatalog.All.Select(r => r.Id))})";
+                DebugStartPlan plan = startupMenu.ResolveLaunch(spec.Id);
+                return RequestDebugStart(plan);
+            },
+            leaveRoom: () =>
+            {
+                if (!worldBuilt || player.ActiveDebugRoom is null) return "not in a debug room";
+                string left = player.ActiveDebugRoom.Spec.Id;
+                player.ReturnFromSeparateSpace();
+                PublishAppearanceSnapshot();
+                PublishMenu();
+                return $"left debug room {left}";
+            },
+            resetRoom: () =>
+            {
+                if (!worldBuilt || !player.ResetDebugRoom()) return "not in a debug room";
+                PublishAppearanceSnapshot();
+                PublishMenu();
+                return player.DebugRoomReadout();
+            },
+            readout: () => worldBuilt ? player.DebugRoomReadout() : "no world",
+            digStrength: value =>
+            {
+                if (!worldBuilt) return "no world";
+                string trimmed = (value ?? "read").Trim();
+                if (!string.Equals(trimmed, "read", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!DebugRoomDebugModule.TryParseDigStrength(trimmed, out float parsed, out _))
+                        return $"refused: expected read, reset, soft, timber, pick, or a non-negative number (not '{value}')";
+                    player.DigStrength = parsed;
+                }
+                return FormattableString.Invariant($"digStrength={player.DigStrength:0.#}");
+            })));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
@@ -977,6 +1039,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             // Wildlife draws its herds in the walking session and hostile animals in whatever space they live in (#10876).
             Gather("wildlife", () => wildlife.AppearanceFacts);
             Gather("dungeons", () => dungeons.AppearanceFacts);
+            if (player.ActiveDebugRoom is DebugRoomSession activeDebugRoom)
+                Gather("debugRoom", () => activeDebugRoom.AppearanceFacts);
             Gather("sled", SledFacts);
             Gather("boat", BoatFacts);
             AddOverworldFacts(snapshotFacts);

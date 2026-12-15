@@ -33,7 +33,8 @@ internal sealed class BlastCharge
     /// Plans a charge. A refused charge is planned and reported rather than silently shrunk, so the
     /// caller can say why nothing happened.
     /// </summary>
-    internal static BlastCharge Plan(VoxelAddress centre, int radius, Func<VoxelAddress, ushort> materialAt)
+    internal static BlastCharge Plan(VoxelAddress centre, int radius, Func<VoxelAddress, ushort> materialAt,
+        Func<VoxelAddress, CellHardness>? hardnessAt = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(radius);
         ArgumentNullException.ThrowIfNull(materialAt);
@@ -48,6 +49,11 @@ internal sealed class BlastCharge
         List<VoxelAddress> cleared = [];
         foreach (VoxelAddress cell in sphere)
         {
+            if (hardnessAt is not null && hardnessAt(cell).Resists(TerrainEditStrength.Blast))
+            {
+                continue;
+            }
+
             if (BlockRegistry.TryGetBySlot(materialAt(cell), out BlockDefinition block)
                 && BlastPolicy.Breaks(block, Distance(centre, cell), radius))
             {

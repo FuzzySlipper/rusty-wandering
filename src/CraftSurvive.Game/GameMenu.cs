@@ -25,7 +25,9 @@ public sealed partial class CraftSurviveProduct
         MenuResumeAction = "menu-resume",
         MenuPlayAction = "menu-play",
         MenuTitleAction = "menu-title",
-        DebugStartAction = "debug-start";
+        DebugStartAction = "debug-start",
+        DebugRoomLeaveAction = "debug-room-leave",
+        DebugRoomResetAction = "debug-room-reset";
 
     private const string QuitUnavailable = "Close the browser tab to quit; the world saves as you play.";
 
@@ -86,7 +88,8 @@ public sealed partial class CraftSurviveProduct
         OnTitle: startupMenu.OnTitle,
         HasWorld: worldBuilt,
         DebugStartsJson: startupMenu.DescribePresetsJson(),
-        OverlayLayersJson: debugOverlays.DescribeJson()));
+        OverlayLayersJson: debugOverlays.DescribeJson(),
+        ActiveDebugRoom: worldBuilt ? player.ActiveDebugRoom?.Spec.Id ?? "" : ""));
 
     private bool QuitAvailable => engine.Host.Read().ExitAvailable;
 
@@ -234,6 +237,7 @@ public sealed partial class CraftSurviveProduct
                         player.ReturnFromSeparateSpace();
                 },
                 VisitLandscape: target => player.VisitLandscape(target),
+                EnterDebugRoom: target => DebugRoomCatalog.Find(target) is DebugRoomSpec room && player.EnterDebugRoom(room),
                 GotoTown: target =>
                 {
                     TownSite? site = TownNamed(target)

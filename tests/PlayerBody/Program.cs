@@ -396,6 +396,165 @@ host.Call(engine =>
         Console.WriteLine(FormattableString.Invariant($"bodies asked for no walk: stood at {onSlab:F2}, floor gone, landed at {landed:F2}, {Drift():F3} m from where it stood"));
         Check.That(Math.Abs(landed - Low) < Tolerance && Drift() < Tolerance, $"it falls straight down to the floor below, feet at {landed:F2} over {Low}");
     });
+
+    // Slippery footing (#11275): ice slides on and turns wide while staying controllable and climbable on gentle slopes;
+    // wet rock applies a milder slickness than ice without breaking traversal.
+    Check.Section("slippery footing (#11275): ice slides and turns wide, wet slips gently, and gentle ice slopes stay walkable", () =>
+    {
+        // Pure footing classification checks.
+        Check.Equal(FootingKind.Normal, PlayerFooting.FromBlock(BlockId.Stone).Kind, "dry stone is normal footing");
+        Check.Equal(FootingKind.Wet, PlayerFooting.FromBlock(BlockId.SlimyRock).Kind, "slimy rock is wet footing");
+        Check.Equal(FootingKind.Wet, PlayerFooting.FromBlock(BlockId.WashedRock).Kind, "washed rock is wet footing");
+        Check.Equal(FootingKind.Wet, PlayerFooting.FromBlock(BlockId.Flowstone).Kind, "flowstone is wet footing");
+        Check.Equal(FootingKind.Ice, PlayerFooting.FromOverworldWater(wet: true, ice: true, surfaceTop: 10d, feetY: 10.05d).Kind, "frozen overworld lake surface is ice footing");
+        Check.Equal(FootingKind.Wet, PlayerFooting.FromOverworldWater(wet: true, ice: false, surfaceTop: 10d, feetY: 10.2d).Kind, "wet river/lake shore is wet footing");
+        Check.Equal(FootingKind.Ice, FootingSample.Stronger(FootingSample.Wet("shore"), FootingSample.Ice("overworld-ice")).Kind, "ice overrides wet when overlapping");
+
+        // Build a 4-chunk-long (64 m) flat stone runway + gentle ~12° static-mesh ice slope in the real Engine.
+        using SpatialSession runway = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.GreedyCubes));
+        engine.Voxel.ConfigureMaterialCollision(new VoxelMaterialCollisionRequest(runway, new[] { new VoxelMaterialCollision(StoneSlot, true) }));
+        uint[] chunkBlocks = new uint[Edge * Edge * Edge];
+        for (int z = 0; z < Edge; z++)
+        for (int y = 0; y < StoneTop; y++)
+        for (int x = 0; x < Edge; x++)
+            chunkBlocks[(z * Edge * Edge) + (y * Edge) + x] = StoneSlot;
+
+        VoxelResidencyOperation[] ops = new VoxelResidencyOperation[4];
+        uint[] allBlocks = new uint[chunkBlocks.Length * 4];
+        for (int c = 0; c < 4; c++)
+        {
+            Array.Copy(chunkBlocks, 0, allBlocks, c * chunkBlocks.Length, chunkBlocks.Length);
+            ops[c] = new VoxelResidencyOperation(VoxelResidencyOperationKind.Admit, new VoxelChunkIdentity(0, 0, c), (uint)(c * chunkBlocks.Length), (uint)chunkBlocks.Length);
+        }
+        engine.Voxel.ApplyResidency(new VoxelResidencyTransaction(runway, ops, allBlocks));
+
+        // Add a ~12° sloped ice ramp in x=[10..15], z=[24..38] rising from y=StoneTop at z=38 up to y=StoneTop+3 at z=24.
+        Vector3[] rampVerts =
+        [
+            new Vector3(10f, StoneTop + 3f, 24f),
+            new Vector3(15f, StoneTop + 3f, 24f),
+            new Vector3(15f, StoneTop, 38f),
+            new Vector3(10f, StoneTop, 38f),
+            new Vector3(10f, StoneTop + 3f, 16f),
+            new Vector3(15f, StoneTop + 3f, 16f),
+        ];
+        Triangle[] rampTris =
+        [
+            new Triangle(0, 3, 2),
+            new Triangle(0, 2, 1),
+            new Triangle(4, 0, 1),
+            new Triangle(4, 1, 5),
+        ];
+        engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(
+            runway,
+            new[] { new StaticMeshAsset(1UL, 0u, (uint)rampVerts.Length, 0u, (uint)rampTris.Length) },
+            rampVerts,
+            rampTris,
+            new[] { new StaticMeshInstance(1UL, 1UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One)) }));
+
+        const float Step = (float)PlayerConstants.ControllerStepSeconds;
+        ulong seq = 0;
+
+        (float RunDist, float StopDist, float TurnForwardDrift, float PeakSpeed) MeasureSurface(FootingKind footing)
+        {
+            CharacterControllerConfig cfg = PlayerBody.WithFooting(body, footing);
+            Vector3 at = new(4.5f, StoneTop + (height / 2f) + PlayerConstants.SpawnClearance, 58f);
+            CharacterMotion m = PlayerBody.AtRest(at);
+            float peak = 0f;
+
+            // Settle for 0.1 s.
+            for (int i = 0; i < (int)(0.1f / Step); i++)
+            {
+                CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    runway, at, m, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, cfg,
+                    new CharacterControllerCommand(Vector2.Zero, 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+                at = r.Transform.Translation;
+                m = r.Motion;
+            }
+
+            float startZ = at.Z;
+            // Run forward (-Z) for 1.5 s.
+            for (int i = 0; i < (int)(1.5f / Step); i++)
+            {
+                CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    runway, at, m, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, cfg,
+                    new CharacterControllerCommand(new Vector2(0f, 1f), 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+                at = r.Transform.Translation;
+                m = r.Motion;
+                peak = MathF.Max(peak, new Vector2(m.ControlledVelocity.X, m.ControlledVelocity.Z).Length());
+            }
+
+            float releaseZ = at.Z;
+            // Release input and coast/brake for 3.0 s.
+            for (int i = 0; i < (int)(3.0f / Step); i++)
+            {
+                CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    runway, at, m, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, cfg,
+                    new CharacterControllerCommand(Vector2.Zero, 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+                at = r.Transform.Translation;
+                m = r.Motion;
+            }
+            float stopDist = releaseZ - at.Z;
+
+            // Turn test: run forward 1.2 s, then switch to pure right strafe (+X) for 0.8 s and measure residual forward (-Z) slide.
+            at = new(4.5f, StoneTop + (height / 2f) + PlayerConstants.SpawnClearance, 58f);
+            m = PlayerBody.AtRest(at);
+            for (int i = 0; i < (int)(1.2f / Step); i++)
+            {
+                CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    runway, at, m, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, cfg,
+                    new CharacterControllerCommand(new Vector2(0f, 1f), 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+                at = r.Transform.Translation;
+                m = r.Motion;
+            }
+            float turnStartZ = at.Z;
+            for (int i = 0; i < (int)(0.8f / Step); i++)
+            {
+                CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    runway, at, m, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, cfg,
+                    new CharacterControllerCommand(new Vector2(1f, 0f), 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+                at = r.Transform.Translation;
+                m = r.Motion;
+            }
+            float forwardDrift = turnStartZ - at.Z;
+
+            return (startZ - releaseZ, stopDist, forwardDrift, peak);
+        }
+
+        var dry = MeasureSurface(FootingKind.Normal);
+        var wet = MeasureSurface(FootingKind.Wet);
+        var ice = MeasureSurface(FootingKind.Ice);
+        Console.WriteLine(FormattableString.Invariant(
+            $"footing: dry(stop={dry.StopDist:F2}m turnDrift={dry.TurnForwardDrift:F2}m peak={dry.PeakSpeed:F2}) wet(stop={wet.StopDist:F2}m turnDrift={wet.TurnForwardDrift:F2}m peak={wet.PeakSpeed:F2}) ice(stop={ice.StopDist:F2}m turnDrift={ice.TurnForwardDrift:F2}m peak={ice.PeakSpeed:F2})"));
+
+        Check.That(dry.StopDist > 0f && dry.StopDist < 1.2f, $"dry stone stops crisply ({dry.StopDist:F2} m)");
+        Check.That(wet.StopDist > dry.StopDist * 1.4f && wet.StopDist < ice.StopDist * 0.65f,
+            $"wet rock stops farther than dry ({dry.StopDist:F2} m) but stays tighter than ice ({ice.StopDist:F2} m): got {wet.StopDist:F2} m");
+        Check.That(ice.StopDist > dry.StopDist * 3.0f && ice.StopDist < 15f,
+            $"ice slides noticeably past dry stone while remaining bounded/controllable: got {ice.StopDist:F2} m");
+        Check.That(ice.TurnForwardDrift > wet.TurnForwardDrift && wet.TurnForwardDrift > dry.TurnForwardDrift,
+            $"turning widens progressively from dry ({dry.TurnForwardDrift:F2} m) to wet ({wet.TurnForwardDrift:F2} m) to ice ({ice.TurnForwardDrift:F2} m)");
+
+        // Gentle ~12° ice slope traversal check: player walks smoothly up from y=StoneTop to top terrace y=StoneTop+3 on ice footing.
+        CharacterControllerConfig iceCfg = PlayerBody.WithFooting(body, FootingKind.Ice);
+        Vector3 slopePos = new(12.5f, StoneTop + (height / 2f) + PlayerConstants.SpawnClearance, 40f);
+        CharacterMotion slopeMotion = PlayerBody.AtRest(slopePos);
+        float maxSlopeFeetY = 0f;
+        for (int i = 0; i < (int)(5.0f / Step) && slopePos.Z > 20f; i++)
+        {
+            CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                runway, slopePos, slopeMotion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, iceCfg,
+                new CharacterControllerCommand(new Vector2(0f, 1f), 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+            slopePos = r.Transform.Translation;
+            slopeMotion = r.Motion;
+            maxSlopeFeetY = MathF.Max(maxSlopeFeetY, slopePos.Y - (height / 2f));
+        }
+        float slopeFeetY = slopePos.Y - (height / 2f);
+        Console.WriteLine(FormattableString.Invariant($"ice slope climb: ended at z={slopePos.Z:F2}, feetY={slopeFeetY:F2}, maxFeetY={maxSlopeFeetY:F2} (target >= {StoneTop + 2.8f:F2})"));
+        Check.That(slopePos.Z <= 21f && slopeFeetY >= StoneTop + 2.8f,
+            $"gentle ice ramp must remain climbable to the upper terrace (z={slopePos.Z:F2}, feetY={slopeFeetY:F2})");
+    });
 });
 
 return Check.Finish("PlayerBody");

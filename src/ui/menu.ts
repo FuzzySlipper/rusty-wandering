@@ -1,4 +1,5 @@
 import type { RustyApplicationUiInputPort, RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
+import { mountDebugStarts } from './debugStarts.js';
 import { button, element, isolateEvents } from './dom.js';
 import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
@@ -28,7 +29,7 @@ const ENTRY = 'display:block;width:100%;margin:.4rem 0;padding:.6rem .8rem;font:
 /** An entry that is not offered here: still readable, so it shows where it will be. */
 const UNOFFERED = 'background:transparent;color:#a99f88;border:1px dashed #84775c;border-radius:.2rem;cursor:not-allowed;';
 
-type Page = 'main' | 'world' | 'options';
+type Page = 'main' | 'debug' | 'world' | 'options';
 
 /** What the menu can do beside its own pages. */
 export interface Menu {
@@ -47,7 +48,7 @@ export interface Menu {
  */
 export function mountMenu(host: Element, input: RustyApplicationUiInputPort | undefined, intents: RustyApplicationUiIntentsPort | undefined,
   projection: RustyApplicationUiProjectionView | undefined, openDeveloper: () => void): Menu {
-  const claim = (data: Readonly<Record<string, string | number>>): void => {
+  const claim = (data: Readonly<Record<string, string | number | boolean>>): void => {
     intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data });
   };
 
@@ -77,6 +78,7 @@ export function mountMenu(host: Element, input: RustyApplicationUiInputPort | un
     return control;
   };
   entry('Continue', () => claim({ action: MENU_RESUME }));
+  entry('Debug starts', () => show('debug'));
   entry('New world', () => show('world'));
   const load = entry('Load', () => {});
   load.disabled = true; load.title = LOAD_LATER; load.style.cssText = ENTRY + UNOFFERED;
@@ -110,6 +112,12 @@ export function mountMenu(host: Element, input: RustyApplicationUiInputPort | un
   world.append(seedLabel, sizeLabel, element('p', 'font-size:.85rem;opacity:.75;margin:0;', 'Starts a fresh expedition and replaces your active world.'), create, back());
   world.addEventListener('submit', (event) => { event.preventDefault(); claim({ action: 'create', seed: seed.value, size: Number(size.value) }); });
 
+  // Debug starts & artificial debug rooms (shared with Title Screen).
+  const debugHost = element('div', '');
+  const debugStarts = mountDebugStarts(debugHost, claim);
+  const debugPage = element('div', '');
+  debugPage.append(debugHost, back());
+
   // The options: the Engine's video options with the game's own.
   const settings = element('div', '');
   const options = mountOptions(settings, intents, projection, status);
@@ -117,7 +125,7 @@ export function mountMenu(host: Element, input: RustyApplicationUiInputPort | un
   const optionsPage = element('div', '');
   optionsPage.append(settings, settingsBack);
 
-  panel.append(heading, main, world, optionsPage, status);
+  panel.append(heading, main, debugPage, world, optionsPage, status);
 
   let page: Page = 'main';
   let paused = false;
@@ -125,10 +133,15 @@ export function mountMenu(host: Element, input: RustyApplicationUiInputPort | un
   const show = (next: Page): void => {
     page = next;
     main.hidden = page !== 'main';
+    debugPage.hidden = page !== 'debug';
     world.hidden = page !== 'world';
     optionsPage.hidden = page !== 'options';
-    heading.textContent = page === 'world' ? 'New world' : page === 'options' ? 'Options' : 'Paused';
-    panel.style.width = page === 'options' ? 'min(30rem,calc(100vw - 2rem))' : 'min(19rem,calc(100vw - 2rem))';
+    heading.textContent = page === 'debug' ? 'Debug starts' : page === 'world' ? 'New world' : page === 'options' ? 'Options' : 'Paused';
+    panel.style.width = page === 'debug'
+      ? 'min(36rem,calc(100vw - 2rem))'
+      : page === 'options'
+        ? 'min(30rem,calc(100vw - 2rem))'
+        : 'min(19rem,calc(100vw - 2rem))';
     status.hidden = true;
     if (page === 'options') options.show();
     if (page === 'world') seed.focus();
@@ -140,9 +153,10 @@ export function mountMenu(host: Element, input: RustyApplicationUiInputPort | un
     const now = number(values, 'menuPaused') === 1;
     const canQuit = number(values, 'menuQuit') === 1;
     quit.disabled = !canQuit; quit.title = canQuit ? '' : QUIT_HERE; quit.style.cssText = ENTRY + (canQuit ? '' : UNOFFERED);
-    // A refused new world or quit says why on the menu.
+    debugStarts.render(values);
+    // A refused new world, debug launch, or quit says why on the menu.
     const said = text(values, 'worldMessage') ?? '';
-    if (now && said !== message && page === 'world') { status.textContent = said; status.hidden = said.length === 0; }
+    if (now && said !== message && (page === 'world' || page === 'debug')) { status.textContent = said; status.hidden = said.length === 0; }
     message = said;
     if (now === paused) return;
     paused = now;
@@ -178,6 +192,7 @@ export function mountMenu(host: Element, input: RustyApplicationUiInputPort | un
       unsubscribe?.();
       unsubscribeInput?.();
       window.removeEventListener('keydown', onKey, true);
+      debugStarts.dispose();
       options.dispose();
       openLayer('menu', false);
       overlay.remove();

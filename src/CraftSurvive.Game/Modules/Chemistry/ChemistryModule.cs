@@ -49,7 +49,11 @@ internal sealed class ChemistryModule : IProductModule
     private readonly QuantityOverlay overlay;
     private readonly CastWatch watch;
     private readonly CastLook castLook;
-    private readonly int burntMaterial, heatQuantity, smokeQuantity;
+    private readonly int burntMaterial, heatQuantity, smokeQuantity, moistureQuantity;
+    private float playerGroundMoisture;
+
+    /// <summary>Cached chemistry moisture (0..1) of the ground cell beneath the player, sampled safely between worker steps (#11275).</summary>
+    internal float PlayerGroundMoisture => playerGroundMoisture;
     private readonly ushort[] chunkMaterials = new ushort[CellsPerChunk], chunkBlocks = new ushort[CellsPerChunk];
 
     /// <summary>A chemistry chunk is a terrain chunk: 16 cells, so a cell's chunk is its coordinate shifted by four.</summary>
@@ -97,6 +101,7 @@ internal sealed class ChemistryModule : IProductModule
         burntMaterial = pack.Material(settings.Fires.Burnt);
         heatQuantity = pack.Quantity("heat");
         smokeQuantity = pack.Quantity("smoke");
+        moistureQuantity = pack.Quantity("moisture");
         Formulas = Formula.ReadList(content.ReadText(settings.Casting.FormulasPath), pack, settings.Casting.FormulasPath);
         foreach (OverlaySetting shown in settings.Overlays)
         {
@@ -226,7 +231,9 @@ internal sealed class ChemistryModule : IProductModule
         }
 
         Part(UpdatePart.Write, ref mark);
-        // No step runs here, so the overlay may read the field.
+        // No step runs here, so the overlay and player footing sensor may read the field safely.
+        Cell underFeet = new((int)MathF.Floor(player.X), (int)MathF.Floor(player.Y - 1.15f), (int)MathF.Floor(player.Z));
+        playerGroundMoisture = field.IsLoaded(underFeet) ? field.Quantity(underFeet, moistureQuantity) : 0f;
         overlay.Refresh(field);
         Part(UpdatePart.Overlay, ref mark);
 

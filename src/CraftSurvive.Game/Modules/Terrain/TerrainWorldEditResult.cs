@@ -16,7 +16,7 @@ internal abstract record TerrainWorldEditResult
         TerrainWorldEditCastMiss => "outcome=cast-miss",
         TerrainWorldEditPickMiss => "outcome=pick-miss",
         TerrainWorldEditRejected rejected => string.Create(CultureInfo.InvariantCulture,
-            $"outcome=rejected;target={Voxel(rejected.Target)};reason={rejected.Rejection.Reason};rejected={Voxel(rejected.Rejection.Address)}"),
+            $"outcome=rejected;target={Voxel(rejected.Target)};reason={rejected.Rejection.Reason};rejected={Voxel(rejected.Rejection.Address)}{(string.IsNullOrEmpty(rejected.Rejection.Detail) ? "" : $";detail={rejected.Rejection.Detail}")}"),
         TerrainWorldEditNoChanges noChanges => string.Create(CultureInfo.InvariantCulture,
             $"outcome=no-changes;kind={noChanges.Kind};picked={Voxel(noChanges.Picked)};face={noChanges.Face};target={Voxel(noChanges.Target)};beforePresent={noChanges.TargetBefore.Present};beforeMaterial={noChanges.TargetBefore.MaterialSlot};sceneRevision={noChanges.SceneBefore.SourceRevision};spatialRevision={noChanges.SpatialBefore.SourceRevision};currentRevision={noChanges.Receipt.AcceptedRevision}"),
         TerrainWorldEditApplied applied => string.Create(CultureInfo.InvariantCulture,

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
@@ -136,6 +137,28 @@ internal sealed class PlayerController : IDisposable
     private SeparateSpace? away;
     private LandscapeSampleSpace? landscapeSpace;
     private bool landscapeEntered;
+    private DebugRoomSession? debugRoom;
+
+    /// <summary>The active artificial debug room, if the player is currently inside one.</summary>
+    internal DebugRoomSession? ActiveDebugRoom => debugRoom;
+
+    /// <summary>Current player dig tool strength for material hardness admission (#11289).</summary>
+    internal float DigStrength { get; set; } = TerrainEditStrength.DefaultDig;
+
+    /// <summary>Surface footing last resolved under the player's feet (#11275).</summary>
+    internal FootingSample Footing { get; private set; } = FootingSample.Normal;
+
+    /// <summary>External footing cues (caves, weather, chemistry) evaluated at world feet coordinates (#11275).</summary>
+    internal Func<Vector3, bool, FootingSample>? ExternalFooting { get; set; }
+
+    /// <summary>Player-facing notice from the most recent refused edit (e.g. Ancient masonry / hardness, #11289).</summary>
+    internal string LastEditNotice { get; private set; } = string.Empty;
+
+    /// <summary>Monotonic counter incremented on every edit refusal so repeated refusals re-trigger the HUD toast.</summary>
+    internal long EditNoticeSequence { get; private set; }
+
+    /// <summary>Horizontal speed on the ground from the latest character step (m/s).</summary>
+    internal Vector3 Velocity => motion.ControlledVelocity;
 
     /// <summary>The session the player stands in: a separate space's, or the open world's.</summary>
     private SpatialSession Session => away?.Session ?? terrain.Session;
@@ -366,7 +389,19 @@ internal sealed class PlayerController : IDisposable
         }
 
         Pieces?.Steer(EyePosition(), lookReceipt.Forward, frame.PieceSteps, frame.MaterialSteps, frame.BuildModeToggle, active: away is null);
-        if (away is null && frame.Edit is TerrainEditKind edit
+        if (debugRoom is DebugRoomSession activeRoom && activeRoom.AllowEditing && frame.Edit is TerrainEditKind roomEdit)
+        {
+            lastTerrainEdit = activeRoom.TryEditFromView(
+                EyePosition(),
+                lookReceipt.Forward,
+                roomEdit,
+                PlayerConstants.PlaceMaterial,
+                frame.BrushRadius,
+                DigStrength,
+                OverlapsVoxel);
+            NoteTerrainEditOutcome(lastTerrainEdit);
+        }
+        else if (away is null && frame.Edit is TerrainEditKind edit
             && Pieces?.TryEdit(edit, EyePosition(), lookReceipt.Forward) != true)
         {
             lastTerrainEdit = terrain.TryEditFromView(
@@ -375,7 +410,9 @@ internal sealed class PlayerController : IDisposable
                 edit,
                 PlayerConstants.PlaceMaterial,
                 frame.BrushRadius,
-                OverlapsVoxel);
+                OverlapsVoxel,
+                DigStrength);
+            NoteTerrainEditOutcome(lastTerrainEdit);
         }
 
         long publishing = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -542,16 +579,57 @@ internal sealed class PlayerController : IDisposable
     internal void ReturnFromSeparateSpace()
     {
         EnsureStarted();
+        bool wasDebugRoom = debugRoom is not null;
         if (away is SeparateSpace space)
         {
             away = null;
             climbsNaturalRock = false;
             Place(space.Return);
         }
+        if (wasDebugRoom)
+        {
+            debugRoom?.Dispose();
+            debugRoom = null;
+            terrain.DrawOpenWorld(true);
+        }
         landscapeSpace?.Dispose();
         landscapeSpace = null;
         landscapeEntered = false;
     }
+
+    /// <summary>Warps the player immediately into an artificial debug room (#11275, #11289).</summary>
+    internal bool EnterDebugRoom(DebugRoomSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        EnsureStarted();
+        if (InSeparateSpace)
+            ReturnFromSeparateSpace();
+
+        DebugRoomSession session = new(engine, terrain, spec);
+        debugRoom = session;
+        terrain.DrawOpenWorld(false);
+        EnterSeparateSpace(session.Session, session.SpawnFeet, naturalRock: false);
+        look = new LookState(session.SpawnYawRadians, session.SpawnPitchRadians);
+        camera.Cut();
+        camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
+        ui.PublishPlayer(ToUiFacts());
+        PublishRuntimeComponent();
+        return true;
+    }
+
+    /// <summary>Rebuilds the active debug room cleanly (restoring dug blocks and spawn pose).</summary>
+    internal bool ResetDebugRoom()
+    {
+        if (debugRoom is not DebugRoomSession current) return false;
+        DebugRoomSpec spec = current.Spec;
+        return EnterDebugRoom(spec);
+    }
+
+    /// <summary>Diagnostic readout for the currently active debug room.</summary>
+    internal string DebugRoomReadout() =>
+        debugRoom is DebugRoomSession room
+            ? room.Readout(WorldFeetPosition, motion.ControlledVelocity, Footing, DigStrength, lastTerrainEdit)
+            : "room=none";
 
     /// <summary>What was restored at start and how the continuation save is going.</summary>
     internal string ContinuationReadout() => string.Create(CultureInfo.InvariantCulture,
@@ -571,7 +649,7 @@ internal sealed class PlayerController : IDisposable
             $"intent={PlayerInputDiagnostics.Format(input.LastFrame.PlanarIntent)};lookDelta={PlayerInputDiagnostics.Format(input.LastFrame.LookDelta)};jump={input.LastFrame.JumpHeld};crouch={input.LastFrame.CrouchRequested};sprint={input.LastFrame.SprintRequested};")
             + string.Create(CultureInfo.InvariantCulture,
             $"before={PlayerInputDiagnostics.Format(lastUpdatePositionBefore)};after={PlayerInputDiagnostics.Format(lastUpdatePositionAfter)};yaw={Angles.ToDegrees(look.YawRadians):F2};pitch={Angles.ToDegrees(look.PitchRadians):F2};grounded={motion.Grounded};stance={motion.Stance};")
-            + $"{camera.Readout()};cameraPosition={PlayerInputDiagnostics.Format(EyePosition())};step=[{stepReadout}];lastMovement=[{diagnostics.MovementReadout()}];water=[{water.LastCheck}];climb=[{climb.LastRail?.ToString() ?? "none"}];climbHeld={climbHeld};swim=[current={swimCurrent.Current.X:F2},{swimCurrent.Current.Y:F2} exposure={swimCurrent.Exposure:F2}s share={swimCurrent.Share:F2} push={swimCurrent.Push.X:F2},{swimCurrent.Push.Y:F2} stroke={swimCurrent.Stroke:F2}];aboard={aboard};seated={Carrier?.Seated == true};platform=[{(lastStepReceipt is CharacterStepReceipt last ? string.Create(CultureInfo.InvariantCulture, $"{last.Platform.Present}:{last.Platform.Entity}:{PlayerInputDiagnostics.Format(last.Platform.CarriedDisplacement)}") : "none")}];stamina={Stamina.Current.ToString("F1", CultureInfo.InvariantCulture)}/{Stamina.Maximum};hazards=[{Hazards.Readout()}];recoveries={recoveries};lastRecovery=[{lastRecovery}];landscape=[{landscapeSpace?.Readout ?? "overworld"}];bounds=[{(Bound is null ? "none" : string.Create(CultureInfo.InvariantCulture, $"turnBacks={TurnBacks};last={TurnedBack?.Side.ToString() ?? "none"}@{TurnedBack?.Step ?? -1}"))}]";
+            + $"{camera.Readout()};cameraPosition={PlayerInputDiagnostics.Format(EyePosition())};step=[{stepReadout}];lastMovement=[{diagnostics.MovementReadout()}];water=[{water.LastCheck}];footing={Footing};speed={new Vector2(motion.ControlledVelocity.X, motion.ControlledVelocity.Z).Length():F2};climb=[{climb.LastRail?.ToString() ?? "none"}];climbHeld={climbHeld};swim=[current={swimCurrent.Current.X:F2},{swimCurrent.Current.Y:F2} exposure={swimCurrent.Exposure:F2}s share={swimCurrent.Share:F2} push={swimCurrent.Push.X:F2},{swimCurrent.Push.Y:F2} stroke={swimCurrent.Stroke:F2}];aboard={aboard};seated={Carrier?.Seated == true};platform=[{(lastStepReceipt is CharacterStepReceipt last ? string.Create(CultureInfo.InvariantCulture, $"{last.Platform.Present}:{last.Platform.Entity}:{PlayerInputDiagnostics.Format(last.Platform.CarriedDisplacement)}") : "none")}];stamina={Stamina.Current.ToString("F1", CultureInfo.InvariantCulture)}/{Stamina.Maximum};hazards=[{Hazards.Readout()}];recoveries={recoveries};lastRecovery=[{lastRecovery}];landscape=[{landscapeSpace?.Readout ?? "overworld"}];debugRoom=[{debugRoom?.Spec.Id ?? "none"}];digStrength={DigStrength:0.#};bounds=[{(Bound is null ? "none" : string.Create(CultureInfo.InvariantCulture, $"turnBacks={TurnBacks};last={TurnedBack?.Side.ToString() ?? "none"}@{TurnedBack?.Step ?? -1}"))}]";
     }
 
     /// <summary>Returns the latest product interaction outcome without retaining Engine gameplay state.</summary>
@@ -590,7 +668,7 @@ internal sealed class PlayerController : IDisposable
     internal PlayerRuntimeComponent? Teleport(double x, double y, double z)
     {
         EnsureStarted();
-        if (landscapeSpace is not null) ReturnFromSeparateSpace();
+        if (landscapeSpace is not null || debugRoom is not null) ReturnFromSeparateSpace();
         PlayerWorldPosition asked = PlayerWorldPosition.FromWorld(x, y, z);
         PlayerWorldPosition onGround = StandingAt(x, terrain.GroundAt(x, z), z);
         PlayerWorldPosition? target = Fits(asked) ? asked : Fits(onGround) ? onGround : null;
@@ -658,7 +736,7 @@ internal sealed class PlayerController : IDisposable
     internal PlayerRuntimeComponent? TeleportToGround(double x, double z)
     {
         EnsureStarted();
-        if (landscapeSpace is not null) ReturnFromSeparateSpace();
+        if (landscapeSpace is not null || debugRoom is not null) ReturnFromSeparateSpace();
         PlayerWorldPosition onGround = StandingAt(x, terrain.GroundAt(x, z), z);
         if (!Fits(onGround)) return null;
         away = null;
@@ -697,12 +775,12 @@ internal sealed class PlayerController : IDisposable
     /// <summary>Visits an authored terrain study through the ordinary relocation path.</summary>
     internal bool VisitLandscape(string name)
     {
-        if (InSeparateSpace && landscapeSpace is null) return false;
+        if (InSeparateSpace && landscapeSpace is null && debugRoom is null) return false;
         const string FullSuffix = "full";
         bool full = name.EndsWith(FullSuffix, StringComparison.Ordinal);
         string id = full ? name[..^FullSuffix.Length] : name;
         if (Modules.WorldGen.LandscapeStudies.Find(id) is not { } study) return false;
-        if (landscapeSpace is not null) ReturnFromSeparateSpace();
+        if (landscapeSpace is not null || debugRoom is not null) ReturnFromSeparateSpace();
         landscapeSpace = terrain.CreateLandscapeStudy(study);
         return true;
     }
@@ -771,6 +849,8 @@ internal sealed class PlayerController : IDisposable
             continuation.Save(Continuation(), CurrentStep);
         }
 
+        debugRoom?.Dispose();
+        debugRoom = null;
         landscapeSpace?.Dispose();
         landscapeSpace = null;
         camera.Dispose();
@@ -789,10 +869,15 @@ internal sealed class PlayerController : IDisposable
         lastStepReceipt = null;
         while (controllerStepAccumulator + PlayerConstants.ControllerStepEpsilon >= PlayerConstants.ControllerStepSeconds)
         {
+            // Surface footing (#11275): read under the feet when grounded on land/ice/wet rock, never while swimming or climbing.
+            Footing = motion.Grounded && !climbHeld && !water.LastCheck.InWater && !aboard
+                ? ResolveFooting()
+                : FootingSample.Normal;
             // A numbed body (#10963) cannot sprint, nor can a spent one, and one held by a fixture struggles instead.
             CharacterControllerConfig stepConfig = frame.SprintRequested && !frame.CrouchRequested && Stamina.CanSprint && Hazards.SeizedBy is null
                 ? PlayerBody.WithSprintSpeed(controllerConfig)
                 : controllerConfig;
+            stepConfig = PlayerBody.WithFooting(stepConfig, Footing.Kind);
             commandSequence = checked(commandSequence + 1UL);
             // A boat moves first, by this step's paddle, and stands in the step as a collider that carries whoever is on it (#9879).
             IPlayerCarrier? carrier = away is null ? Carrier : null;
@@ -1126,7 +1211,53 @@ internal sealed class PlayerController : IDisposable
         SporeMarkSeconds = Hazards.Spores.Left,
         SporeMarkShare = Hazards.Spores.Share,
         Building = away is null ? Pieces?.HudLine ?? string.Empty : string.Empty,
+        Footing = Footing.Kind == FootingKind.Normal ? string.Empty : Footing.ToString(),
+        LastEditNotice = LastEditNotice,
+        EditNoticeSequence = EditNoticeSequence,
+        DebugRoom = debugRoom?.Spec.Id ?? string.Empty,
     };
+
+    private FootingSample ResolveFooting()
+    {
+        Vector3 feet = WorldFeetPosition;
+        if (debugRoom is DebugRoomSession room)
+            return room.FootingAt(feet);
+
+        FootingSample best = FootingSample.Normal;
+        if (away is null)
+        {
+            Water.WaterSample sample = water.LastSample ?? terrain.Water.Sample(feet.X, feet.Z);
+            best = FootingSample.Stronger(best, PlayerFooting.FromOverworldWater(sample.Wet, sample.Ice, sample.Top, feet.Y));
+            if (best.Kind == FootingKind.Ice) return best;
+
+            TerrainVoxelAddress underfoot = new((long)Math.Floor(feet.X), (long)Math.Floor(feet.Y - 0.15d), (long)Math.Floor(feet.Z));
+            best = FootingSample.Stronger(best, PlayerFooting.FromBlock((BlockId)terrain.MaterialAt(underfoot)));
+        }
+        else
+        {
+            Rusty.Engine.VoxelAddress underfoot = new((long)Math.Floor(feet.X), (long)Math.Floor(feet.Y - 0.15d), (long)Math.Floor(feet.Z));
+            VoxelReadout read = engine.Voxel.Read(new VoxelReadRequest(Session, underfoot));
+            if (read.Present)
+                best = FootingSample.Stronger(best, PlayerFooting.FromBlock((BlockId)read.MaterialSlot));
+        }
+
+        if (ExternalFooting is not null)
+            best = FootingSample.Stronger(best, ExternalFooting(feet, away is not null));
+
+        return best;
+    }
+
+    private void NoteTerrainEditOutcome(TerrainWorldEditResult result)
+    {
+        if (result is TerrainWorldEditRejected { Rejection: TerrainEditRejected rejection }
+            && rejection.Reason is TerrainEditRejectionReason.Unyielding or TerrainEditRejectionReason.TooHard)
+        {
+            LastEditNotice = rejection.Detail ?? (rejection.Reason == TerrainEditRejectionReason.Unyielding
+                ? "Ancient masonry does not yield to your tool."
+                : "That material is too hard for this tool.");
+            EditNoticeSequence++;
+        }
+    }
 
     private void PublishRuntimeComponent()
     {

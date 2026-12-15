@@ -104,5 +104,76 @@ internal static class OverlayChecks
 
             Console.WriteLine($"Overlay: capacity refused at admission at {TerrainConstants.MaximumOverlayEntries} entries; chunk index and cached snapshot agree.");
         }
+
+        // Material hardness and Ancient masonry protection (#11289): every block declares a hardness tier,
+        // modification actions carry a strength, and Ancient masonry & bedrock resist every finite strength.
+        {
+            Check.Equal(MaterialHardness.None, BlockRegistry.Get(BlockId.Air).Hardness, "air has zero hardness");
+            Check.Equal(MaterialHardness.None, BlockRegistry.Get(BlockId.Water).Hardness, "water has zero hardness");
+            Check.Equal(MaterialHardness.Soft, BlockRegistry.Get(BlockId.Dirt).Hardness, "dirt is soft hardness");
+            Check.Equal(MaterialHardness.Timber, BlockRegistry.Get(BlockId.Log).Hardness, "log is timber hardness");
+            Check.Equal(MaterialHardness.Stone, BlockRegistry.Get(BlockId.Stone).Hardness, "stone is stone hardness");
+            Check.Equal(MaterialHardness.Unbreakable, BlockRegistry.Get(BlockId.Bedrock).Hardness, "bedrock is unbreakable");
+
+            VoxelAddress dirtCell = new(1, 20, 1);
+            VoxelAddress timberCell = new(2, 20, 1);
+            VoxelAddress stoneCell = new(3, 20, 1);
+            VoxelAddress ancientCell = new(4, 20, 1);
+            VoxelAddress bedrockCell = new(5, 20, 1);
+
+            CellHardness Hardness(VoxelAddress cell) =>
+                cell == dirtCell ? CellHardness.FromBlock(BlockRegistry.Get(BlockId.Dirt))
+                : cell == timberCell ? CellHardness.FromBlock(BlockRegistry.Get(BlockId.Log))
+                : cell == stoneCell ? CellHardness.FromBlock(BlockRegistry.Get(BlockId.Stone))
+                : cell == ancientCell ? CellHardness.AncientMasonry("Ancient tower gate")
+                : cell == bedrockCell ? CellHardness.FromBlock(BlockRegistry.Get(BlockId.Bedrock))
+                : CellHardness.None;
+
+            // Soft tool (1.5): breaks dirt, refuses timber & stone.
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(dirtCell, 0, TerrainEditStrength.SoftTool), cellHardness: Hardness) is TerrainEditAccepted,
+                "soft tool breaks soft earth");
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(timberCell, 0, TerrainEditStrength.SoftTool), cellHardness: Hardness) is TerrainEditRejected { Reason: TerrainEditRejectionReason.TooHard } timberRefusal
+                && !string.IsNullOrWhiteSpace(timberRefusal.Detail),
+                "soft tool is refused by timber with TooHard and readable detail");
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(stoneCell, 0, TerrainEditStrength.SoftTool), cellHardness: Hardness) is TerrainEditRejected { Reason: TerrainEditRejectionReason.TooHard },
+                "soft tool is refused by stone");
+
+            // Timber tool (2.5): breaks dirt & timber, refuses stone.
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(timberCell, 0, TerrainEditStrength.TimberTool), cellHardness: Hardness) is TerrainEditAccepted,
+                "timber tool breaks timber");
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(stoneCell, 0, TerrainEditStrength.TimberTool), cellHardness: Hardness) is TerrainEditRejected { Reason: TerrainEditRejectionReason.TooHard },
+                "timber tool is refused by stone");
+
+            // Default dig / pick (3.5): breaks dirt, timber, and stone; refuses Ancient masonry & bedrock.
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(stoneCell, 0, TerrainEditStrength.DefaultDig), cellHardness: Hardness) is TerrainEditAccepted,
+                "default pick dig breaks ordinary stone");
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(ancientCell, 0, TerrainEditStrength.DefaultDig), cellHardness: Hardness) is TerrainEditRejected { Reason: TerrainEditRejectionReason.Unyielding } ancientRefusal
+                && ancientRefusal.Detail is not null && ancientRefusal.Detail.Contains("Ancient", StringComparison.OrdinalIgnoreCase),
+                "default pick dig is refused by Ancient masonry with Unyielding and readable detail");
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(bedrockCell, 0, TerrainEditStrength.DefaultDig), cellHardness: Hardness) is TerrainEditRejected { Reason: TerrainEditRejectionReason.TooHard },
+                "default pick dig is refused by bedrock");
+
+            // Even a massive finite tool strength (1000) never nicks Ancient masonry or bedrock.
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(ancientCell, 0, 1000f), cellHardness: Hardness) is TerrainEditRejected { Reason: TerrainEditRejectionReason.Unyielding },
+                "no finite tool strength overcomes Ancient masonry");
+            Check.That(TerrainEditAdmission.Admit(TerrainEditRequest.Clear(bedrockCell, 0, 1000f), cellHardness: Hardness) is TerrainEditRejected { Reason: TerrainEditRejectionReason.TooHard },
+                "no finite tool strength overcomes bedrock");
+
+            // BlastCharge.Plan respects cell hardness: nearby dirt & stone break while Ancient masonry stays intact.
+            BlastCharge blast = BlastCharge.Plan(
+                stoneCell,
+                radius: 2,
+                materialAt: c => c == dirtCell ? (ushort)BlockId.Dirt
+                    : c == timberCell ? (ushort)BlockId.Log
+                    : c == stoneCell ? (ushort)BlockId.Stone
+                    : c == ancientCell ? (ushort)BlockId.Brick
+                    : c == bedrockCell ? (ushort)BlockId.Bedrock
+                    : (ushort)BlockId.Air,
+                hardnessAt: Hardness);
+            Check.That(blast.Cleared.Contains(stoneCell) && blast.Cleared.Contains(timberCell), "blast still clears ordinary stone and timber");
+            Check.That(!blast.Cleared.Contains(ancientCell) && !blast.Cleared.Contains(bedrockCell), "blast never includes Ancient masonry or bedrock");
+
+            Console.WriteLine("Hardness (#11289): tool strength thresholds, Ancient masonry Unyielding refusal, and blast protection verified.");
+        }
     }
 }

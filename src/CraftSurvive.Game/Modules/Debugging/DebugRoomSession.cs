@@ -1,0 +1,415 @@
+using System.Globalization;
+using System.Numerics;
+using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+using EngineVoxelAddress = Rusty.Engine.VoxelAddress;
+using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
+
+namespace CraftSurvive.Game.Modules.Debugging;
+
+/// <summary>
+/// Active runtime instance of one artificial debug room: its own small finite <see cref="SpatialSession"/>
+/// projected with the world's block materials, optional ice sheet meshes + static collision, optional
+/// room-local ephemeral editing through <see cref="TerrainEditAdmission"/>, and 3D overlay annotations.
+/// </summary>
+internal sealed class DebugRoomSession : IDisposable
+{
+    /// <summary>
+    /// Room vertical offset in its own spatial session: disjoint from the overworld, <c>LandscapeSampleSpace</c>
+    /// (-3072), and <c>DungeonSpace</c>. Kept a multiple of 16 for clean chunk alignment.
+    /// </summary>
+    internal const int OriginY = -4096;
+
+    private const float MinimumDensity = 0.001f;
+    private const ulong StaticAssetBase = 0xD000_0000UL;
+    private const ulong StaticInstanceBase = 0xD100_0000UL;
+
+    private readonly IEngineContext engine;
+    private readonly TerrainWorld terrain;
+    private readonly DebugRoomSpec spec;
+    private readonly DebugRoomBlueprint blueprint;
+    private readonly Dictionary<(int X, int Y, int Z), ushort> localEdits = [];
+    private readonly List<(MeshResource Mesh, Appearance Look)> customMeshes = [];
+    private readonly List<Light> lights = [];
+    private VoxelScenePresentation? projection;
+    private bool disposed;
+
+    internal DebugRoomSession(IEngineContext engine, TerrainWorld terrain, DebugRoomSpec spec)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.terrain = terrain ?? throw new ArgumentNullException(nameof(terrain));
+        this.spec = spec ?? throw new ArgumentNullException(nameof(spec));
+        blueprint = spec.BuildBlueprint();
+
+        Session = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize,
+            TerrainConstants.VoxelChunkSize,
+            spec.SurfaceMode));
+        try
+        {
+            TerrainSurfaces.Apply(engine, Session);
+            VoxelMaterialRules.Apply(engine, Session);
+            AdmitAllChunks();
+            BuildIceMeshesAndCollision();
+            PlaceLights();
+            projection = terrain.ProjectSeparateSpace(Session);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    internal DebugRoomSpec Spec => spec;
+    internal DebugRoomBlueprint Blueprint => blueprint;
+    internal SpatialSession Session { get; }
+    internal bool AllowEditing => spec.AllowEditing;
+    internal Vector3 SpawnFeet => new(blueprint.SpawnFeet.X, OriginY + blueprint.SpawnFeet.Y, blueprint.SpawnFeet.Z);
+    internal float SpawnYawRadians => Angles.ToRadians(blueprint.SpawnYawDegrees);
+    internal float SpawnPitchRadians => Angles.ToRadians(blueprint.SpawnPitchDegrees);
+    internal int EditCount => localEdits.Count;
+
+    /// <summary>Appearance facts contributed by custom meshes (e.g. reflective ice sheets) in this room.</summary>
+    internal IEnumerable<AppearanceFact> AppearanceFacts
+    {
+        get
+        {
+            for (int i = 0; i < customMeshes.Count && i < ProductIds.DebugRoomAppearanceLimit; i++)
+            {
+                yield return new AppearanceFact(
+                    ProductIds.DebugRoomAppearanceBase + (ulong)i,
+                    false,
+                    0UL,
+                    new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One),
+                    customMeshes[i].Look,
+                    true,
+                    RenderLayer.Scene);
+            }
+        }
+    }
+
+    /// <summary>Reads surface footing at session-space feet coordinates (#11275).</summary>
+    internal FootingSample FootingAt(Vector3 sessionFeet)
+    {
+        Vector3 roomFeet = new(sessionFeet.X, sessionFeet.Y - OriginY, sessionFeet.Z);
+        return blueprint.FootingAt(roomFeet, MaterialAtLocal);
+    }
+
+    /// <summary>Reads material slot at session-space voxel coordinates.</summary>
+    internal ushort MaterialAt(TerrainVoxelAddress cell) =>
+        MaterialAtLocal((int)cell.X, (int)(cell.Y - OriginY), (int)cell.Z);
+
+    /// <summary>Reads resolved material hardness at session-space voxel coordinates (#11289).</summary>
+    internal CellHardness HardnessAt(TerrainVoxelAddress cell)
+    {
+        int rx = (int)cell.X, ry = (int)(cell.Y - OriginY), rz = (int)cell.Z;
+        return blueprint.HardnessAt(rx, ry, rz, MaterialAtLocal(rx, ry, rz));
+    }
+
+    /// <summary>
+    /// Applies a player aimed dig/place inside an editable debug room using the exact same
+    /// <see cref="TerrainEditAdmission"/> and hardness rules as the overworld (ephemeral; never saved).
+    /// </summary>
+    internal TerrainWorldEditResult TryEditFromView(Vector3 eye, Vector3 forward, TerrainEditKind kind,
+        ushort material, int radius, float strength, Func<TerrainVoxelAddress, bool> playerOverlaps)
+    {
+        if (!spec.AllowEditing)
+            return TerrainWorldEditResult.CastMiss;
+
+        SpatialHit cast = engine.Spatial.CastRay(new SpatialRaycastRequest(
+            Session,
+            eye,
+            forward,
+            TerrainConstants.EditReach,
+            new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
+            ReadOnlyMemory<SpatialEntityCollider>.Empty,
+            ReadOnlyMemory<ulong>.Empty,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+        if (!cast.Present || cast.Kind != SpatialHitKind.Voxel)
+            return TerrainWorldEditResult.CastMiss;
+
+        SpatialHit picked = engine.Spatial.PickVoxel(new SpatialPickRequest(Session, eye, forward, TerrainConstants.EditReach));
+        if (!picked.Present || picked.Kind != SpatialHitKind.Voxel)
+            return TerrainWorldEditResult.PickMiss;
+
+        TerrainVoxelAddress target = new(picked.VoxelX, picked.VoxelY, picked.VoxelZ);
+        TerrainVoxelAddress center = kind == TerrainEditKind.Set ? Adjacent(target, picked.Face) : target;
+        TerrainEditRequest request = kind == TerrainEditKind.Set
+            ? TerrainEditRequest.Set(center, material, radius, strength)
+            : TerrainEditRequest.Clear(center, radius, strength);
+        return ApplyEdit(request, target, center, picked.Face, playerOverlaps);
+    }
+
+    /// <summary>Applies a cell-list edit inside an editable debug room through <see cref="TerrainEditAdmission"/>.</summary>
+    internal TerrainWorldEditResult TryEditCells(IReadOnlyList<TerrainVoxelAddress> cells, TerrainEditKind kind,
+        ushort material, float strength = TerrainEditStrength.DefaultDig, Func<TerrainVoxelAddress, bool>? playerOverlaps = null)
+    {
+        if (!spec.AllowEditing || cells.Count == 0)
+            return TerrainWorldEditResult.CastMiss;
+
+        TerrainEditRequest request = TerrainEditRequest.FromCells(cells, kind, material, strength);
+        return ApplyEdit(request, request.Center, request.Center, SpatialFace.PosY, playerOverlaps);
+    }
+
+    /// <summary>Appends this room's 3D labels and zone boxes to the <c>debug.rooms</c> overlay layer.</summary>
+    internal void CollectOverlay(List<OverlayItem> items)
+    {
+        OverlayPlace world = new(OverlaySpace.World, 0, 0);
+        foreach (DebugRoomMarker marker in blueprint.Markers)
+        {
+            Vector3 pos = new(marker.Position.X, OriginY + marker.Position.Y, marker.Position.Z);
+            items.Add(OverlayItem.Marker(world, pos, 0.18f, marker.Color, onTop: true));
+            items.Add(OverlayItem.Label(world, pos + new Vector3(0f, 0.35f, 0f), marker.Label, marker.Color, onTop: true));
+        }
+
+        foreach (DebugRoomZoneBox box in blueprint.ZoneBoxes)
+        {
+            Vector3 min = new(box.Min.X, OriginY + box.Min.Y, box.Min.Z);
+            Vector3 max = new(box.Max.X, OriginY + box.Max.Y, box.Max.Z);
+            Vector3 centre = (min + max) * 0.5f;
+            Vector3 halfExtents = (max - min) * 0.5f;
+            items.Add(OverlayItem.WireBox(world, centre, halfExtents, Quaternion.Identity, box.Color, onTop: false));
+        }
+    }
+
+    internal string Readout(Vector3 sessionFeet, Vector3 velocity, FootingSample footing, float digStrength, TerrainWorldEditResult? lastEdit)
+    {
+        Vector3 localFeet = new(sessionFeet.X, sessionFeet.Y - OriginY, sessionFeet.Z);
+        float horizontalSpeed = new Vector2(velocity.X, velocity.Z).Length();
+        return string.Create(CultureInfo.InvariantCulture,
+            $"room={spec.Id} editable={spec.AllowEditing} edits={localEdits.Count} feet={localFeet.X:F2},{localFeet.Y:F2},{localFeet.Z:F2} speed={horizontalSpeed:F2}m/s footing={footing} digStrength={digStrength:0.#} lastEdit=[{TerrainWorldEditResult.Format(lastEdit)}]");
+    }
+
+    private TerrainWorldEditResult ApplyEdit(TerrainEditRequest request, TerrainVoxelAddress target,
+        TerrainVoxelAddress center, SpatialFace face, Func<TerrainVoxelAddress, bool>? playerOverlaps)
+    {
+        TerrainEditAdmissionResult admission = TerrainEditAdmission.Admit(
+            request,
+            playerOverlaps: playerOverlaps,
+            overlay: null,
+            dependents: null,
+            unyielding: null,
+            cellHardness: HardnessAt);
+
+        if (admission is TerrainEditRejected rejected)
+            return new TerrainWorldEditRejected(center, rejected);
+
+        TerrainEditAccepted accepted = (TerrainEditAccepted)admission;
+        VoxelSceneReadout sceneBefore = engine.Voxel.ReadScene(new VoxelSceneReadRequest(Session));
+        VoxelReadout targetBefore = engine.Voxel.Read(new VoxelReadRequest(Session, ToEngine(center)));
+        SpatialProjectionReadout spatialBefore = engine.Spatial.ReadProjection(new SpatialProjectionReadRequest(Session));
+
+        VoxelEdit[] engineEdits = new VoxelEdit[accepted.Edits.Count];
+        for (int i = 0; i < accepted.Edits.Count; i++)
+        {
+            TerrainVoxelEdit edit = accepted.Edits[i];
+            engineEdits[i] = edit.Material == TerrainConstants.EmptyMaterial
+                ? new VoxelEdit(VoxelEditKind.Clear, ToEngine(edit.Address), 0)
+                : new VoxelEdit(VoxelEditKind.Set, ToEngine(edit.Address), edit.Material);
+        }
+
+        VoxelEditReceipt receipt = engine.Voxel.ApplyEdits(new VoxelEditTransaction(Session, engineEdits));
+        if (receipt.Status == VoxelEditStatus.NoChanges)
+            return new TerrainWorldEditNoChanges(request.Kind, target, face, center, targetBefore, spatialBefore, sceneBefore, receipt);
+
+        foreach (TerrainVoxelEdit edit in accepted.Edits)
+        {
+            int rx = (int)edit.Address.X, ry = (int)(edit.Address.Y - OriginY), rz = (int)edit.Address.Z;
+            localEdits[(rx, ry, rz)] = edit.Material;
+        }
+
+        VoxelScenePresentationReadout refreshed = projection is not null
+            ? engine.VoxelScenePresentation.RefreshScene(projection)
+            : default;
+        return new TerrainWorldEditApplied(center, receipt, refreshed);
+    }
+
+    private ushort MaterialAtLocal(int x, int y, int z)
+    {
+        if (localEdits.TryGetValue((x, y, z), out ushort edited))
+            return edited;
+        return (ushort)blueprint.BlockAt(x, y, z);
+    }
+
+    private void AdmitAllChunks()
+    {
+        const int Edge = TerrainConstants.ChunkEdgeLength;
+        int chunksX = blueprint.SizeX / Edge;
+        int chunksY = blueprint.SizeY / Edge;
+        int chunksZ = blueprint.SizeZ / Edge;
+        int baseChunkY = OriginY / Edge;
+
+        List<VoxelResidencyOperation> operations = new(chunksX * chunksY * chunksZ);
+        List<uint> materials = new(chunksX * chunksY * chunksZ * TerrainConstants.ChunkVolume);
+        bool useDensities = spec.SurfaceMode == VoxelSurfaceMode.DualContouring;
+        List<float>? densities = useDensities ? new(chunksX * chunksY * chunksZ * TerrainConstants.ChunkVolume) : null;
+
+        for (int cz = 0; cz < chunksZ; cz++)
+        for (int cy = 0; cy < chunksY; cy++)
+        for (int cx = 0; cx < chunksX; cx++)
+        {
+            uint offset = (uint)materials.Count;
+            for (int lz = 0; lz < Edge; lz++)
+            for (int ly = 0; ly < Edge; ly++)
+            for (int lx = 0; lx < Edge; lx++)
+            {
+                BlockId block = blueprint.BlockAt((cx * Edge) + lx, (cy * Edge) + ly, (cz * Edge) + lz);
+                materials.Add((uint)block);
+                if (densities is not null)
+                    densities.Add(block == BlockId.Air ? MinimumDensity : -MinimumDensity);
+            }
+
+            if (densities is not null)
+            {
+                operations.Add(new VoxelResidencyOperation(
+                    VoxelResidencyOperationKind.Admit,
+                    new VoxelChunkIdentity(cx, baseChunkY + cy, cz),
+                    offset,
+                    TerrainConstants.ChunkVolume,
+                    offset,
+                    TerrainConstants.ChunkVolume));
+            }
+            else
+            {
+                operations.Add(new VoxelResidencyOperation(
+                    VoxelResidencyOperationKind.Admit,
+                    new VoxelChunkIdentity(cx, baseChunkY + cy, cz),
+                    offset,
+                    TerrainConstants.ChunkVolume));
+            }
+        }
+
+        if (densities is not null)
+        {
+            engine.Voxel.ApplyResidency(new VoxelResidencyTransaction(
+                ReadOnlyMemory<uint>.Empty, Session, operations.ToArray(), materials.ToArray(), densities.ToArray()));
+        }
+        else
+        {
+            engine.Voxel.ApplyResidency(new VoxelResidencyTransaction(
+                Session, operations.ToArray(), materials.ToArray()));
+        }
+    }
+
+    private void BuildIceMeshesAndCollision()
+    {
+        if (blueprint.IceSheets.Count == 0)
+            return;
+
+        List<StaticMeshAsset> assets = [];
+        List<Vector3> colVerts = [];
+        List<Triangle> colTris = [];
+        List<StaticMeshInstance> instances = [];
+
+        Material iceMaterial = terrain.Ice.LakeSheet;
+        Color white = new(1f, 1f, 1f, 1f);
+
+        for (int s = 0; s < blueprint.IceSheets.Count; s++)
+        {
+            DebugRoomIceSheet sheet = blueprint.IceSheets[s];
+            float y00 = OriginY + sheet.SurfaceYAt(sheet.MinX, sheet.MinZ);
+            float y10 = OriginY + sheet.SurfaceYAt(sheet.MaxX, sheet.MinZ);
+            float y11 = OriginY + sheet.SurfaceYAt(sheet.MaxX, sheet.MaxZ);
+            float y01 = OriginY + sheet.SurfaceYAt(sheet.MinX, sheet.MaxZ);
+
+            Vector3 p00 = new(sheet.MinX, y00, sheet.MinZ);
+            Vector3 p10 = new(sheet.MaxX, y10, sheet.MinZ);
+            Vector3 p11 = new(sheet.MaxX, y11, sheet.MaxZ);
+            Vector3 p01 = new(sheet.MinX, y01, sheet.MaxZ);
+            Vector3 normal = Vector3.Normalize(Vector3.Cross(p01 - p00, p10 - p00));
+            if (normal.Y < 0f) normal = -normal;
+
+            Vector3[] positions = [p00, p10, p11, p01];
+            Vector3[] normals = [normal, normal, normal, normal];
+            Vector2[] uvs = [new(0f, 0f), new(sheet.MaxX - sheet.MinX, 0f), new(sheet.MaxX - sheet.MinX, sheet.MaxZ - sheet.MinZ), new(0f, sheet.MaxZ - sheet.MinZ)];
+            Color[] colors = [white, white, white, white];
+            uint[] indices = [0, 3, 2, 0, 2, 1];
+
+            MeshResource mesh = engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+                positions, normals, uvs, colors, indices,
+                new[] { new MeshGroup(0, 0, (uint)indices.Length) },
+                new[] { new MeshMaterialBinding(0, iceMaterial) }));
+            Appearance look = engine.Graphics.CreateMeshAppearance(mesh);
+            customMeshes.Add((mesh, look));
+
+            uint firstVert = (uint)colVerts.Count;
+            uint firstTri = (uint)colTris.Count;
+            colVerts.AddRange(positions);
+            colTris.Add(new Triangle(0, 3, 2));
+            colTris.Add(new Triangle(0, 2, 1));
+            ulong assetId = StaticAssetBase + (ulong)s;
+            assets.Add(new StaticMeshAsset(assetId, firstVert, 4u, firstTri, 2u));
+            instances.Add(new StaticMeshInstance(StaticInstanceBase + (ulong)s, assetId, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One)));
+        }
+
+        engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(
+            Session,
+            assets.ToArray(),
+            colVerts.ToArray(),
+            colTris.ToArray(),
+            instances.ToArray()));
+    }
+
+    private void PlaceLights()
+    {
+        int count = Math.Min(blueprint.Lights.Count, ProductIds.DebugRoomLightLimit);
+        for (int i = 0; i < count; i++)
+        {
+            DebugRoomLight light = blueprint.Lights[i];
+            ulong id = ProductIds.DebugRoomLightBase + (ulong)i;
+            Vector3 pos = new(light.Position.X, OriginY + light.Position.Y, light.Position.Z);
+            LightDescriptor descriptor = new(
+                LightKind.Point,
+                new Vector3(light.Color.R, light.Color.G, light.Color.B),
+                light.Intensity,
+                true,
+                pos,
+                -Vector3.UnitY,
+                true,
+                light.Range,
+                1f,
+                0f,
+                0f,
+                LightShadowIntent.Disabled,
+                0u,
+                0,
+                false);
+            lights.Add(engine.Graphics.CreateLight(new LightRequest(id, false, 0UL, descriptor)));
+        }
+    }
+
+    private static EngineVoxelAddress ToEngine(TerrainVoxelAddress address) => new(address.X, address.Y, address.Z);
+
+    private static TerrainVoxelAddress Adjacent(TerrainVoxelAddress target, SpatialFace face) => face switch
+    {
+        SpatialFace.PosX => target with { X = target.X + 1 },
+        SpatialFace.NegX => target with { X = target.X - 1 },
+        SpatialFace.PosY => target with { Y = target.Y + 1 },
+        SpatialFace.NegY => target with { Y = target.Y - 1 },
+        SpatialFace.PosZ => target with { Z = target.Z + 1 },
+        SpatialFace.NegZ => target with { Z = target.Z - 1 },
+        _ => target,
+    };
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        foreach (Light light in lights)
+            light.Dispose();
+        lights.Clear();
+        foreach ((MeshResource mesh, Appearance look) in customMeshes)
+        {
+            look.Dispose();
+            mesh.Dispose();
+        }
+        customMeshes.Clear();
+        projection?.Dispose();
+        projection = null;
+        Session.Dispose();
+    }
+}

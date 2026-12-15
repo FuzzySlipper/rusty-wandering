@@ -44,7 +44,7 @@ public sealed partial class CraftSurviveProduct
                     throw new FormatException("Choose a world action.");
                 // World/travel/cargo mutations behind the town would change the expedition
                 // while a service view owns input. Menu and title actions remain available.
-                if (town.Open && action.GetString() is not (MenuPauseAction or MenuResumeAction or MenuPlayAction or MenuTitleAction or DebugStartAction or "quit"))
+                if (town.Open && action.GetString() is not (MenuPauseAction or MenuResumeAction or MenuPlayAction or MenuTitleAction or DebugStartAction or DebugRoomLeaveAction or DebugRoomResetAction or "quit"))
                 {
                     worldMessage = LeaveTownFirst;
                     PublishWorld();
@@ -106,6 +106,27 @@ public sealed partial class CraftSurviveProduct
                         RequestDebugStart(plan);
                         break;
                     }
+                    case DebugRoomLeaveAction:
+                        if (worldBuilt && player.ActiveDebugRoom is not null)
+                        {
+                            player.ReturnFromSeparateSpace();
+                            paused = false;
+                            worldMessage = "Returned to overworld.";
+                            PublishAppearanceSnapshot();
+                            PublishMenu();
+                            PublishWorld();
+                        }
+                        break;
+                    case DebugRoomResetAction:
+                        if (worldBuilt && player.ResetDebugRoom())
+                        {
+                            paused = false;
+                            worldMessage = $"Reset {player.ActiveDebugRoom?.Spec.Label}.";
+                            PublishAppearanceSnapshot();
+                            PublishMenu();
+                            PublishWorld();
+                        }
+                        break;
                     case "quit":
                         Quit();
                         break;

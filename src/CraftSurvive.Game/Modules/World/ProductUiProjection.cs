@@ -43,6 +43,7 @@ internal static class ProductUiProjection
             values.Add("menuHasWorld", paused.HasWorld ? 1 : 0);
             if (paused.DebugStartsJson.Length > 0) values.AddText("menuDebugStarts", paused.DebugStartsJson);
             if (paused.OverlayLayersJson.Length > 0) values.AddText("menuOverlayLayers", paused.OverlayLayersJson);
+            values.AddText("menuDebugRoom", paused.ActiveDebugRoom ?? string.Empty);
         }
         if (town is TownUiFacts visit)
         {
@@ -92,6 +93,10 @@ internal static class ProductUiProjection
             values.Add("sporeMark", facts.SporeMarkSeconds);
             values.Add("sporeMarkShare", facts.SporeMarkShare);
             values.AddText("building", facts.Building ?? string.Empty);
+            values.AddText("footing", facts.Footing ?? string.Empty);
+            values.AddText("lastEditNotice", facts.LastEditNotice ?? string.Empty);
+            values.Add("editNoticeSeq", facts.EditNoticeSequence);
+            values.AddText("debugRoom", facts.DebugRoom ?? string.Empty);
         }
         if (discovery is DiscoveryUiFacts journal)
         {

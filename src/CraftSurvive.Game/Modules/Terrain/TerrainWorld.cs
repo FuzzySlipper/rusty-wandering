@@ -96,7 +96,8 @@ internal sealed class TerrainWorld : IDisposable
         edits = new TerrainEditService(engine, overlayStore, policy, streamer, presentation, ui.Publish,
             committed => Edited?.Invoke(committed),
             requested => GateDependents is { } gate ? [.. TreeFelling.Dependents(requested, recipe, MaterialAt), .. gate(requested)] : TreeFelling.Dependents(requested, recipe, MaterialAt),
-            requested => Unyielding?.Invoke(requested));
+            requested => Unyielding?.Invoke(requested),
+            HardnessAt);
     }
 
     /// <summary>Cells an edit takes with it beyond a felled tree's: an ancient tower's whole gate shell, opened from inside (#11260).</summary>
@@ -104,6 +105,20 @@ internal sealed class TerrainWorld : IDisposable
 
     /// <summary>The first cell of an edit no edit may change from where it is asked (a gate's shell from outside, #11260), or null.</summary>
     internal Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? Unyielding { get; set; }
+
+    /// <summary>Structural hardness override for Ancient masonry (towers, ruins, sealed gate shells, #11289), or null for base block hardness.</summary>
+    internal Func<VoxelAddress, ushort, CellHardness?>? MaterialHardnessOverride { get; set; }
+
+    /// <summary>Resolved material hardness of one world voxel (#11289).</summary>
+    internal CellHardness HardnessAt(VoxelAddress address)
+    {
+        ushort slot = MaterialAt(address);
+        if (MaterialHardnessOverride?.Invoke(address, slot) is CellHardness overridden)
+            return overridden;
+        return BlockRegistry.TryGetBySlot(slot, out BlockDefinition block)
+            ? CellHardness.FromBlock(block)
+            : CellHardness.None;
+    }
 
     /// <summary>Accepted final cell states, after the Engine and overlay agree on the edit.</summary>
     internal event Action<IReadOnlyList<TerrainVoxelEdit>>? Edited;
@@ -1303,7 +1318,7 @@ internal sealed class TerrainWorld : IDisposable
     /// shape of a stamp, or the exact undo of something just built.
     /// </summary>
     internal TerrainWorldEditResult TryEditCells(IReadOnlyList<VoxelAddress> cells, TerrainEditKind kind,
-        ushort material, Func<VoxelAddress, bool>? playerOverlaps = null)
+        ushort material, Func<VoxelAddress, bool>? playerOverlaps = null, float strength = TerrainEditStrength.DefaultDig)
     {
         ArgumentNullException.ThrowIfNull(cells);
         if (cells.Count == 0)
@@ -1311,16 +1326,17 @@ internal sealed class TerrainWorld : IDisposable
             return TerrainWorldEditResult.CastMiss;
         }
 
-        TerrainEditRequest request = TerrainEditRequest.FromCells(cells, kind, material);
+        TerrainEditRequest request = TerrainEditRequest.FromCells(cells, kind, material, strength);
         return edits.Apply(Session, request, request.Center, request.Center, SpatialFace.PosY, playerOverlaps, currentStep);
     }
 
     /// <summary>Applies an aimed brush edit along the player's view.</summary>
     internal TerrainWorldEditResult TryEditFromView(Vector3 origin, Vector3 direction,
-        TerrainEditKind kind, ushort material, int radius, Func<VoxelAddress, bool>? playerOverlaps)
+        TerrainEditKind kind, ushort material, int radius, Func<VoxelAddress, bool>? playerOverlaps,
+        float strength = TerrainEditStrength.DefaultDig)
     {
         EnsureStarted();
-        return edits.ApplyFromView(Session, origin, direction, kind, material, radius, playerOverlaps, currentStep);
+        return edits.ApplyFromView(Session, origin, direction, kind, material, radius, playerOverlaps, currentStep, strength);
     }
 
     /// <summary>Where the view from this origin first meets the ground, within edit reach: point and normal in the walking frame.</summary>

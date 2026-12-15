@@ -14,10 +14,32 @@ internal enum BlockTransparency
 }
 
 /// <summary>
+/// Named material hardness tiers (#11289): a modification action must meet or exceed a cell's hardness
+/// to alter it. Natural stone yields to an ordinary pick; Ancient masonry and bedrock never yield.
+/// </summary>
+internal static class MaterialHardness
+{
+    /// <summary>Air, water, and freely replaceable cells.</summary>
+    internal const float None = 0f;
+
+    /// <summary>Loose soils, turf, sand, gravel, mud, snow, glass, and lamps.</summary>
+    internal const float Soft = 1f;
+
+    /// <summary>Timber, planks, tree cores, breakdown rubble, and moonmilk.</summary>
+    internal const float Timber = 2f;
+
+    /// <summary>Natural stone, cave rock, cobblestone, brick, and street paving.</summary>
+    internal const float Stone = 3f;
+
+    /// <summary>Bedrock and Ancient masonry (tower walls, ruin kit stone, sealed gate shells): no tool overcomes this.</summary>
+    internal const float Unbreakable = float.PositiveInfinity;
+}
+
+/// <summary>
 /// One block's product meaning. The atlas catalog projects these facts onto the
 /// Engine's authored-material fields, so this is the single place a block's
 /// behaviour is declared rather than a parallel model beside the Engine's.
-/// Properties that later slices read - replaceability, blast resistance, light
+/// Properties that later slices read - replaceability, blast resistance, hardness, light
 /// attenuation, whether a face can be climbed - are declared here from the start instead of
 /// appearing as scattered constants the first time a slice needs them.
 /// </summary>
@@ -34,7 +56,8 @@ internal readonly record struct BlockDefinition(
     float BlastResistance,
     float LightEmission,
     float LightAttenuation,
-    bool Climbable = false)
+    bool Climbable = false,
+    float Hardness = MaterialHardness.Soft)
 {
     /// <summary>The world's material slot for this block.</summary>
     internal ushort Slot => (ushort)Id;

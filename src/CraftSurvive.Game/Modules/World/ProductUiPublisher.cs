@@ -43,6 +43,18 @@ internal readonly record struct PlayerUiFacts(
 
     /// <summary>What placing builds now and the keys that change it (#9729); empty where nothing can be built.</summary>
     internal string Building { get; init; } = string.Empty;
+
+    /// <summary>Active surface footing under the player's feet when slippery (e.g. ice/wet, #11275); empty on normal dry ground.</summary>
+    internal string Footing { get; init; } = string.Empty;
+
+    /// <summary>Most recent material hardness / Ancient masonry refusal message (#11289).</summary>
+    internal string LastEditNotice { get; init; } = string.Empty;
+
+    /// <summary>Monotonic counter incremented on every edit refusal notice (#11289).</summary>
+    internal long EditNoticeSequence { get; init; }
+
+    /// <summary>Id of the active artificial debug room, or empty in the open world.</summary>
+    internal string DebugRoom { get; init; } = string.Empty;
 }
 
 /// <summary>What the player's UI requests came to, and the build palette it may name, for the UI projection.</summary>
@@ -115,7 +127,8 @@ internal readonly record struct GameMenuUiFacts(
     bool OnTitle = false,
     bool HasWorld = false,
     string DebugStartsJson = "",
-    string OverlayLayersJson = "");
+    string OverlayLayersJson = "",
+    string ActiveDebugRoom = "");
 
 /// <summary>
 /// Talking in a walked town (#9895, #11405): whether a conversation is open, the service and its place, the conversation's

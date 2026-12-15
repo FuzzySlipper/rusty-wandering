@@ -19,6 +19,7 @@ internal enum DebugStartDestinationKind
 {
     Town,
     LandscapeStudy,
+    DebugRoom,
 }
 
 /// <summary>Initial camera posture applied when launching a <see cref="DebugStartPreset"/> (#11669).</summary>
@@ -80,7 +81,8 @@ internal sealed record DebugStartHostHooks(
     Action ClearPlayerInput,
     Action RestorePlayerCamera,
     Func<DebugOverlayContext> CurrentOverlayContext,
-    Action<string> OnLaunched);
+    Action<string> OnLaunched,
+    Func<string, bool>? EnterDebugRoom = null);
 
 /// <summary>
 /// Production Debug Start launch orchestrator shared by <see cref="CraftSurviveProduct"/> and managed tests (#11669).
@@ -122,7 +124,13 @@ internal sealed class DebugStartLauncher
 
         DebugStartTownArrival? targetTown = null;
         string destinationSummary;
-        if (plan.Preset.DestinationKind == DebugStartDestinationKind.LandscapeStudy)
+        if (plan.Preset.DestinationKind == DebugStartDestinationKind.DebugRoom)
+        {
+            if (host.EnterDebugRoom is null || !host.EnterDebugRoom(plan.Preset.DestinationTarget))
+                throw new FormatException($"Unknown debug room '{plan.Preset.DestinationTarget}'.");
+            destinationSummary = $"room:{plan.Preset.DestinationTarget}";
+        }
+        else if (plan.Preset.DestinationKind == DebugStartDestinationKind.LandscapeStudy)
         {
             if (!host.VisitLandscape(plan.Preset.DestinationTarget))
                 throw new FormatException($"Unknown landscape study '{plan.Preset.DestinationTarget}'.");
@@ -200,100 +208,128 @@ internal sealed class StartupMenu
     internal const string StudyUplandsId = "study-uplands";
     internal const string StudyTundraId = "study-tundra";
 
-    internal static readonly IReadOnlyList<DebugStartPreset> DefaultPresets =
-    [
-        new(
-            Id: PortLeeObserverId,
-            Label: "Port Lee — Overhead People Observer",
-            Group: "Towns",
-            Description: "Overhead camera above Port Lee at dawn with people beacons, town anchors, and 15x fast-forward ready to watch daily routines unfold.",
-            DestinationKind: DebugStartDestinationKind.Town,
-            DestinationTarget: "Port Lee",
-            Camera: DebugStartCameraKind.OverheadTown,
-            DefaultOverlays: ["people.actors", "people.anchors"],
-            DefaultTimeScale: 15d,
-            DefaultHour: 6.0,
-            DefaultWeather: "auto",
-            DefaultSchematic: false),
-        new(
-            Id: PortLeeWalkId,
-            Label: "Port Lee — Street Walk",
-            Group: "Towns",
-            Description: "First-person arrival at Port Lee harbour & market square at mid-morning.",
-            DestinationKind: DebugStartDestinationKind.Town,
-            DestinationTarget: "Port Lee",
-            Camera: DebugStartCameraKind.FirstPerson,
-            DefaultOverlays: [],
-            DefaultTimeScale: 1d,
-            DefaultHour: 10.0,
-            DefaultWeather: "auto",
-            DefaultSchematic: false),
-        new(
-            Id: AlderReachId,
-            Label: "Alder Reach — River Town",
-            Group: "Towns",
-            Description: "First-person arrival at Alder Reach river town (mill and townsfolk routines).",
-            DestinationKind: DebugStartDestinationKind.Town,
-            DestinationTarget: "Alder Reach",
-            Camera: DebugStartCameraKind.FirstPerson,
-            DefaultOverlays: [],
-            DefaultTimeScale: 1d,
-            DefaultHour: 10.0,
-            DefaultWeather: "auto",
-            DefaultSchematic: false),
-        new(
-            Id: CedarRunId,
-            Label: "Cedar Run — Village",
-            Group: "Towns",
-            Description: "First-person arrival at Cedar Run village (crofters, market, and lane routines).",
-            DestinationKind: DebugStartDestinationKind.Town,
-            DestinationTarget: "Cedar Run",
-            Camera: DebugStartCameraKind.FirstPerson,
-            DefaultOverlays: [],
-            DefaultTimeScale: 1d,
-            DefaultHour: 10.0,
-            DefaultWeather: "auto",
-            DefaultSchematic: false),
-        new(
-            Id: StudyCanyonId,
-            Label: "Ochre Canyon — Landscape Study",
-            Group: "Landscape Studies",
-            Description: "Authored ochre canyon terrain and material study space.",
-            DestinationKind: DebugStartDestinationKind.LandscapeStudy,
-            DestinationTarget: "canyon",
-            Camera: DebugStartCameraKind.FirstPerson,
-            DefaultOverlays: [],
-            DefaultTimeScale: 1d,
-            DefaultHour: null,
-            DefaultWeather: "auto",
-            DefaultSchematic: false),
-        new(
-            Id: StudyUplandsId,
-            Label: "Sage Uplands — Landscape Study",
-            Group: "Landscape Studies",
-            Description: "Authored sage uplands terrain and flora study space.",
-            DestinationKind: DebugStartDestinationKind.LandscapeStudy,
-            DestinationTarget: "uplands",
-            Camera: DebugStartCameraKind.FirstPerson,
-            DefaultOverlays: [],
-            DefaultTimeScale: 1d,
-            DefaultHour: null,
-            DefaultWeather: "auto",
-            DefaultSchematic: false),
-        new(
-            Id: StudyTundraId,
-            Label: "Frost Ridge — Landscape Study",
-            Group: "Landscape Studies",
-            Description: "Authored frost ridge snow and cold-exposure study space.",
-            DestinationKind: DebugStartDestinationKind.LandscapeStudy,
-            DestinationTarget: "tundra",
-            Camera: DebugStartCameraKind.FirstPerson,
-            DefaultOverlays: [],
-            DefaultTimeScale: 1d,
-            DefaultHour: null,
-            DefaultWeather: "auto",
-            DefaultSchematic: false),
-    ];
+    internal static readonly IReadOnlyList<DebugStartPreset> DefaultPresets = BuildDefaultPresets();
+
+    private static IReadOnlyList<DebugStartPreset> BuildDefaultPresets()
+    {
+        List<DebugStartPreset> items =
+        [
+            new(
+                Id: PortLeeObserverId,
+                Label: "Port Lee — Overhead People Observer",
+                Group: "Towns",
+                Description: "Overhead camera above Port Lee at dawn with people beacons, town anchors, and 15x fast-forward ready to watch daily routines unfold.",
+                DestinationKind: DebugStartDestinationKind.Town,
+                DestinationTarget: "Port Lee",
+                Camera: DebugStartCameraKind.OverheadTown,
+                DefaultOverlays: ["people.actors", "people.anchors"],
+                DefaultTimeScale: 15d,
+                DefaultHour: 6.0,
+                DefaultWeather: "auto",
+                DefaultSchematic: false),
+            new(
+                Id: PortLeeWalkId,
+                Label: "Port Lee — Street Walk",
+                Group: "Towns",
+                Description: "First-person arrival at Port Lee harbour & market square at mid-morning.",
+                DestinationKind: DebugStartDestinationKind.Town,
+                DestinationTarget: "Port Lee",
+                Camera: DebugStartCameraKind.FirstPerson,
+                DefaultOverlays: [],
+                DefaultTimeScale: 1d,
+                DefaultHour: 10.0,
+                DefaultWeather: "auto",
+                DefaultSchematic: false),
+            new(
+                Id: AlderReachId,
+                Label: "Alder Reach — River Town",
+                Group: "Towns",
+                Description: "First-person arrival at Alder Reach river town (mill and townsfolk routines).",
+                DestinationKind: DebugStartDestinationKind.Town,
+                DestinationTarget: "Alder Reach",
+                Camera: DebugStartCameraKind.FirstPerson,
+                DefaultOverlays: [],
+                DefaultTimeScale: 1d,
+                DefaultHour: 10.0,
+                DefaultWeather: "auto",
+                DefaultSchematic: false),
+            new(
+                Id: CedarRunId,
+                Label: "Cedar Run — Village",
+                Group: "Towns",
+                Description: "First-person arrival at Cedar Run village (crofters, market, and lane routines).",
+                DestinationKind: DebugStartDestinationKind.Town,
+                DestinationTarget: "Cedar Run",
+                Camera: DebugStartCameraKind.FirstPerson,
+                DefaultOverlays: [],
+                DefaultTimeScale: 1d,
+                DefaultHour: 10.0,
+                DefaultWeather: "auto",
+                DefaultSchematic: false),
+        ];
+
+        // Automatically surface every C#-declared artificial testing room under "Debug Rooms".
+        foreach (DebugRoomSpec room in DebugRoomCatalog.All)
+        {
+            items.Add(new DebugStartPreset(
+                Id: room.Id,
+                Label: room.Label,
+                Group: "Debug Rooms",
+                Description: room.Description,
+                DestinationKind: DebugStartDestinationKind.DebugRoom,
+                DestinationTarget: room.Id,
+                Camera: DebugStartCameraKind.FirstPerson,
+                DefaultOverlays: ["debug.rooms"],
+                DefaultTimeScale: 1d,
+                DefaultHour: room.DefaultHour,
+                DefaultWeather: room.DefaultWeather,
+                DefaultSchematic: false));
+        }
+
+        items.AddRange([
+            new(
+                Id: StudyCanyonId,
+                Label: "Ochre Canyon — Landscape Study",
+                Group: "Landscape Studies",
+                Description: "Authored ochre canyon terrain and material study space.",
+                DestinationKind: DebugStartDestinationKind.LandscapeStudy,
+                DestinationTarget: "canyon",
+                Camera: DebugStartCameraKind.FirstPerson,
+                DefaultOverlays: [],
+                DefaultTimeScale: 1d,
+                DefaultHour: null,
+                DefaultWeather: "auto",
+                DefaultSchematic: false),
+            new(
+                Id: StudyUplandsId,
+                Label: "Sage Uplands — Landscape Study",
+                Group: "Landscape Studies",
+                Description: "Authored sage uplands terrain and flora study space.",
+                DestinationKind: DebugStartDestinationKind.LandscapeStudy,
+                DestinationTarget: "uplands",
+                Camera: DebugStartCameraKind.FirstPerson,
+                DefaultOverlays: [],
+                DefaultTimeScale: 1d,
+                DefaultHour: null,
+                DefaultWeather: "auto",
+                DefaultSchematic: false),
+            new(
+                Id: StudyTundraId,
+                Label: "Frost Ridge — Landscape Study",
+                Group: "Landscape Studies",
+                Description: "Authored frost ridge snow and cold-exposure study space.",
+                DestinationKind: DebugStartDestinationKind.LandscapeStudy,
+                DestinationTarget: "tundra",
+                Camera: DebugStartCameraKind.FirstPerson,
+                DefaultOverlays: [],
+                DefaultTimeScale: 1d,
+                DefaultHour: null,
+                DefaultWeather: "auto",
+                DefaultSchematic: false),
+        ]);
+
+        return items;
+    }
 
     private readonly IReadOnlyList<DebugStartPreset> presets;
     private readonly string presetsJson;

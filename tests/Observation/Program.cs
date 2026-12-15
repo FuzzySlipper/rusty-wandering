@@ -1,7 +1,10 @@
 using System.Numerics;
+using System.Text;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
@@ -384,13 +387,16 @@ Check.Section("StartupMenu boots on Title, resolves DebugStartPresets, and publi
     Check.That(menu.ReturnToTitle() && menu.OnTitle && menu.Phase == StartupPhase.Title, "ReturnToTitle transitions Playing -> Title");
 
     // Verify all product-declared default presets resolve case-insensitively and serialize to valid JSON.
-    Check.Equal(7, menu.Presets.Count, "DefaultPresets declares 7 everyday town & landscape debug starts");
+    int expectedPresetCount = 7 + DebugRoomCatalog.All.Count;
+    Check.Equal(expectedPresetCount, menu.Presets.Count, $"DefaultPresets declares 7 town/study presets + {DebugRoomCatalog.All.Count} Debug Rooms");
     foreach (string id in new[]
     {
         StartupMenu.PortLeeObserverId,
         StartupMenu.PortLeeWalkId,
         StartupMenu.AlderReachId,
         StartupMenu.CedarRunId,
+        DebugRoomCatalog.FootingLabId,
+        DebugRoomCatalog.HardnessLabId,
         StartupMenu.StudyCanyonId,
         StartupMenu.StudyUplandsId,
         StartupMenu.StudyTundraId,
@@ -403,7 +409,7 @@ Check.Section("StartupMenu boots on Title, resolves DebugStartPresets, and publi
     using (JsonDocument doc = JsonDocument.Parse(menu.DescribePresetsJson()))
     {
         JsonElement arr = doc.RootElement.GetProperty("presets");
-        Check.Equal(7, arr.GetArrayLength(), "DescribePresetsJson lists all 7 presets");
+        Check.Equal(expectedPresetCount, arr.GetArrayLength(), $"DescribePresetsJson lists all {expectedPresetCount} presets");
         JsonElement first = arr[0];
         Check.Equal(StartupMenu.PortLeeObserverId, first.GetProperty("id").GetString(), "first preset is Port Lee Overhead Observer");
         Check.Equal("overhead", first.GetProperty("camera").GetString(), "observer preset reports overhead camera");
@@ -727,6 +733,125 @@ Check.Section("SimulationTickDriver preserves monotonic 60 Hz fixed-tick Step un
         Check.That(Math.Abs(peopleElapsed - probe.TotalElapsedSeconds) < 1e-9,
             "TownPeopleSim received identical elapsed seconds as simulation modules");
     });
+});
+
+Check.Section("DebugRoomCatalog blueprints, StartupMenu Debug Rooms integration, and dig-strength parsing (#11275, #11289)", () =>
+{
+    Check.That(DebugRoomCatalog.All.Count >= 2, "DebugRoomCatalog ships footing-lab and hardness-lab");
+
+    // 1. Footing Lab blueprint (#11275): dry control, flat ice, sloped ice ramp, and wet cave rock lanes.
+    DebugRoomBlueprint footing = DebugRoomCatalog.FootingLab.BuildBlueprint();
+    Check.Equal(FootingKind.Normal, footing.FootingAt(new Vector3(7.5f, 2.0f, 25f)).Kind, "Lane 1 dry cobblestone reads Normal");
+    Check.Equal(FootingKind.Ice, footing.FootingAt(new Vector3(17f, 2.0f, 25f)).Kind, "Lane 2 flat ice sheet reads Ice");
+    Check.Equal(FootingKind.Ice, footing.FootingAt(new Vector3(26f, 3.5f, 23f)).Kind, "Lane 3 sloped ice ramp midpoint reads Ice");
+    Check.Equal(FootingKind.Ice, footing.FootingAt(new Vector3(26f, 5.0f, 12f)).Kind, "Lane 3 upper ice terrace reads Ice");
+    Check.Equal(FootingKind.Wet, footing.FootingAt(new Vector3(35f, 2.0f, 25f)).Kind, "Lane 4 wet cave rock reads Wet");
+    Check.That(footing.IceSheets.Count >= 3 && footing.Markers.Count >= 5 && footing.Lights.Count >= 2,
+        "Footing Lab declares ice sheets, markers, and lights");
+
+    // 2. Hardness Lab blueprint (#11289): 5 bays covering Soft (1), Timber (2), Stone (3), Ancient masonry + gate (∞), Bedrock (∞).
+    DebugRoomBlueprint hardness = DebugRoomCatalog.HardnessLab.BuildBlueprint();
+    Check.That(DebugRoomCatalog.HardnessLab.AllowEditing, "Hardness Lab enables ephemeral room editing");
+    Check.Equal(MaterialHardness.Soft, hardness.HardnessAt(4, 2, 12, (ushort)hardness.BlockAt(4, 2, 12)).Hardness, "Bay 1 dirt has Soft hardness");
+    Check.Equal(MaterialHardness.Timber, hardness.HardnessAt(9, 2, 12, (ushort)hardness.BlockAt(9, 2, 12)).Hardness, "Bay 2 log has Timber hardness");
+    Check.Equal(MaterialHardness.Stone, hardness.HardnessAt(14, 2, 12, (ushort)hardness.BlockAt(14, 2, 12)).Hardness, "Bay 3 stone has Stone hardness");
+    CellHardness gate = hardness.HardnessAt(20, 3, 12, (ushort)hardness.BlockAt(20, 3, 12));
+    Check.That(gate.IsAncientMasonry && float.IsPositiveInfinity(gate.Hardness), "Bay 4 sealed gate shell is unbreakable Ancient masonry");
+    CellHardness wall = hardness.HardnessAt(18, 3, 12, (ushort)hardness.BlockAt(18, 3, 12));
+    Check.That(wall.IsAncientMasonry && float.IsPositiveInfinity(wall.Hardness), "Bay 4 surround wall is unbreakable Ancient masonry");
+    CellHardness breachDirt = hardness.HardnessAt(21, 2, 14, (ushort)hardness.BlockAt(21, 2, 14));
+    Check.That(!breachDirt.IsAncientMasonry && breachDirt.Hardness == MaterialHardness.Soft, "Bay 4 breach dirt beside gate stays diggable");
+    Check.Equal(MaterialHardness.Unbreakable, hardness.HardnessAt(26, 2, 12, (ushort)hardness.BlockAt(26, 2, 12)).Hardness, "Bay 5 bedrock is unbreakable");
+
+    // 3. StartupMenu & DebugStartLauncher wire DebugRoom presets cleanly and publish menuDebugRoom + footing + lastEditNotice.
+    StartupMenu menu = new();
+    DebugStartPlan roomPlan = menu.ResolveLaunch(DebugRoomCatalog.HardnessLabId);
+    Check.Equal(DebugStartDestinationKind.DebugRoom, roomPlan.Preset.DestinationKind, "hardness-lab targets DebugRoom");
+    Check.That(roomPlan.Overlays.SequenceEqual(["debug.rooms"]), "DebugRoom presets enable debug.rooms overlay by default");
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SimulationTimeControl time = new();
+        using ObserverCamera observer = new(engine, w => w);
+        DebugOverlayHost overlays = new(_ => { });
+        overlays.Register(new DelegateDebugOverlayLayer("debug.rooms", "Debug Rooms", "Room labels", (_, _) => { }));
+        string? enteredRoom = null;
+        bool allowEnter = true;
+        DebugStartLauncher launcher = new(
+            menu, time, observer, overlays,
+            new DebugStartHostHooks(
+                CloseTransientSurfaces: () => { },
+                IsInSeparateSpace: () => enteredRoom is not null,
+                LeaveSeparateSpace: () => enteredRoom = null,
+                VisitLandscape: _ => false,
+                GotoTown: _ => null,
+                SetHour: _ => { },
+                ApplyWeatherOverride: _ => { },
+                SyncSavePolicy: () => { },
+                SetSchematicClutterHidden: _ => { },
+                ClearPlayerInput: () => { },
+                RestorePlayerCamera: () => { },
+                CurrentOverlayContext: () => new DebugOverlayContext(Vector3.Zero, w => w),
+                OnLaunched: _ => { },
+                EnterDebugRoom: id =>
+                {
+                    if (!allowEnter) return false;
+                    enteredRoom = id;
+                    return true;
+                }));
+
+        string launched = launcher.Execute(roomPlan);
+        Check.Equal(DebugRoomCatalog.HardnessLabId, enteredRoom, "DebugStartLauncher invokes EnterDebugRoom");
+        Check.That(launched.Contains("dest=room:hardness-lab", StringComparison.Ordinal), $"launch summary records room destination ({launched})");
+        Check.That(overlays.IsEnabled("debug.rooms"), "debug.rooms overlay enabled on room launch");
+        Check.That(!menu.OnTitle, "menu enters Playing after DebugRoom launch");
+
+        // Coherent failure check when EnterDebugRoom refuses.
+        menu.ReturnToTitle();
+        allowEnter = false;
+        Check.Throws<FormatException>(() => launcher.Execute(menu.ResolveLaunch(DebugRoomCatalog.FootingLabId)), "refused EnterDebugRoom throws FormatException");
+        Check.That(menu.OnTitle, "refused DebugRoom launch leaves menu coherently on Title");
+
+        // ProductUiProjection publishes menuDebugRoom, footing, lastEditNotice, editNoticeSeq, and debugRoom.
+        UiValue projected = ProductUiProjection.Create(
+            sceneFacts: null,
+            player: new PlayerUiFacts(1, 2, 3, 0, 0, true, false)
+            {
+                Footing = "ice(debug-ice)",
+                LastEditNotice = "Ancient tower gate does not yield to your tool.",
+                EditNoticeSequence = 2,
+                DebugRoom = DebugRoomCatalog.HardnessLabId,
+            },
+            discovery: null, actions: null, conditions: null, survival: null, inventory: null, dungeon: null,
+            menu: new GameMenuUiFacts(Paused: true, QuitAvailable: false, OnTitle: false, HasWorld: true,
+                DebugStartsJson: menu.DescribePresetsJson(), OverlayLayersJson: overlays.DescribeJson(), ActiveDebugRoom: DebugRoomCatalog.HardnessLabId));
+        Dictionary<string, string> strFields = [];
+        Dictionary<string, double> numFields = [];
+        ReadOnlySpan<StructuredValueNode> nodes = projected.Nodes.Span;
+        ReadOnlySpan<byte> utf8 = projected.Utf8.Span;
+        for (int i = 1; i < nodes.Length; i++)
+        {
+            StructuredValueNode node = nodes[i];
+            string key = Encoding.UTF8.GetString(utf8.Slice((int)node.KeyOffset, (int)node.KeyLen));
+            if (node.Kind == StructuredValueKind.String)
+                strFields[key] = Encoding.UTF8.GetString(utf8.Slice((int)node.TextOffset, (int)node.TextLen));
+            else if (node.Kind == StructuredValueKind.Number)
+                numFields[key] = node.NumberValue;
+        }
+        Check.Equal(DebugRoomCatalog.HardnessLabId, strFields["menuDebugRoom"], "menuDebugRoom projected for Pause Menu");
+        Check.Equal("ice(debug-ice)", strFields["footing"], "footing projected");
+        Check.Equal("Ancient tower gate does not yield to your tool.", strFields["lastEditNotice"], "lastEditNotice projected");
+        Check.Equal(2d, numFields["editNoticeSeq"], "editNoticeSeq projected");
+        Check.Equal(DebugRoomCatalog.HardnessLabId, strFields["debugRoom"], "debugRoom projected");
+    });
+
+    // Dig strength parser check.
+    Check.That(DebugRoomDebugModule.TryParseDigStrength("soft", out float s1, out _) && s1 == TerrainEditStrength.SoftTool, "soft -> 1.5");
+    Check.That(DebugRoomDebugModule.TryParseDigStrength("timber", out float s2, out _) && s2 == TerrainEditStrength.TimberTool, "timber -> 2.5");
+    Check.That(DebugRoomDebugModule.TryParseDigStrength("pick", out float s3, out _) && s3 == TerrainEditStrength.DefaultDig, "pick -> 3.5");
+    Check.That(DebugRoomDebugModule.TryParseDigStrength("10", out float s4, out _) && s4 == 10f, "custom numeric strength parses");
+    Check.That(!DebugRoomDebugModule.TryParseDigStrength("-1", out _, out _) && !DebugRoomDebugModule.TryParseDigStrength("bogus", out _, out _), "invalid strengths rejected");
 });
 
 return Check.Finish("Observation");

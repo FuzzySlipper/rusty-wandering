@@ -174,7 +174,7 @@ export function mountOverlay(root: Element, projection: RustyApplicationUiProjec
   };
 
   // What was last drawn: a first projection sets these without flashing or announcing anything.
-  let drawn: { hits: number; toasts: Map<string, string> } | null = null;
+  let drawn: { hits: number; editSeq: number; toasts: Map<string, string> } | null = null;
 
   const draw = (values: Values | null): void => {
     layer.style.display = values === null ? 'none' : 'block';
@@ -202,6 +202,8 @@ export function mountOverlay(root: Element, projection: RustyApplicationUiProjec
     expedition.textContent = reminder;
 
     const hits = number(values, 'hitsTaken') ?? 0;
+    const editSeq = number(values, 'editNoticeSeq') ?? 0;
+    const editNotice = text(values, 'lastEditNotice') ?? '';
     const now = new Map(TOASTS.map((source) => [source.key, text(values, source.key) ?? '']));
     if (drawn !== null) {
       if (hits > drawn.hits) {
@@ -212,13 +214,16 @@ export function mountOverlay(root: Element, projection: RustyApplicationUiProjec
         flash.style.transition = `opacity ${FLASH_MS}ms ease-out`;
         flash.style.opacity = '0';
       }
+      if (editSeq > drawn.editSeq && editNotice !== '') {
+        toast(editNotice);
+      }
       for (const source of TOASTS) {
         const value = now.get(source.key) ?? '';
         const message = value !== drawn.toasts.get(source.key) ? source.show(value) : null;
         if (message !== null) toast(message);
       }
     }
-    drawn = { hits, toasts: now };
+    drawn = { hits, editSeq, toasts: now };
   };
 
   draw(projectionValues(projection.current()));

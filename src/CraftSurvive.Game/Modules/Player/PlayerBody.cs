@@ -1,7 +1,59 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Content;
 using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Player;
+
+/// <summary>Surface grip kind read under the player's feet (#11275).</summary>
+internal enum FootingKind
+{
+    Normal = 0,
+    Wet = 1,
+    Ice = 2,
+}
+
+/// <summary>Resolved surface footing under the player's feet with its diagnostic source (#11275).</summary>
+internal readonly record struct FootingSample(FootingKind Kind, string Source)
+{
+    internal static FootingSample Normal { get; } = new(FootingKind.Normal, "dry");
+
+    internal static FootingSample Wet(string source) => new(FootingKind.Wet, source);
+
+    internal static FootingSample Ice(string source) => new(FootingKind.Ice, source);
+
+    /// <summary>Keeps the slipperier surface when multiple cues overlap (Ice &gt; Wet &gt; Normal).</summary>
+    internal static FootingSample Stronger(FootingSample a, FootingSample b) => b.Kind > a.Kind ? b : a;
+
+    public override string ToString() => Kind == FootingKind.Normal ? "normal" : $"{Kind.ToString().ToLowerInvariant()}({Source})";
+}
+
+/// <summary>Pure product rules mapping underfoot blocks and water cues to <see cref="FootingSample"/> (#11275).</summary>
+internal static class PlayerFooting
+{
+    internal static FootingSample FromBlock(BlockId block) => block switch
+    {
+        BlockId.SlimyRock => FootingSample.Wet("slimy-rock"),
+        BlockId.WashedRock => FootingSample.Wet("washed-rock"),
+        BlockId.Flowstone => FootingSample.Wet("flowstone"),
+        _ => FootingSample.Normal,
+    };
+
+    internal static FootingSample FromOverworldWater(bool wet, bool ice, double surfaceTop, double feetY)
+    {
+        if (ice && feetY >= surfaceTop - PlayerConstants.IceFootingToleranceBelow && feetY <= surfaceTop + PlayerConstants.IceFootingToleranceAbove)
+            return FootingSample.Ice("overworld-ice");
+        if (wet && !ice && Math.Abs(feetY - surfaceTop) <= PlayerConstants.WetShoreBandMetres)
+            return FootingSample.Wet("shore");
+        return FootingSample.Normal;
+    }
+
+    internal static FootingSample FromWeather(float groundWetness, float frozenPuddleShare)
+    {
+        if (groundWetness >= PlayerConstants.WetWeatherThreshold)
+            return frozenPuddleShare >= 0.5f ? FootingSample.Wet("glazed-ground") : FootingSample.Wet("rain-wet");
+        return FootingSample.Normal;
+    }
+}
 
 /// <summary>
 /// The player's body as the character controller sees it: its configuration, its stance
@@ -57,6 +109,30 @@ internal static class PlayerBody
             BackwardSpeed = PlayerConstants.SprintSpeed,
             StrafeSpeed = PlayerConstants.SprintSpeed,
         },
+    };
+
+    /// <summary>Modulates ground acceleration, braking, and friction for wet rock or ice (#11275).</summary>
+    internal static CharacterControllerConfig WithFooting(CharacterControllerConfig baseline, FootingKind footing) => footing switch
+    {
+        FootingKind.Ice => baseline with
+        {
+            Ground = baseline.Ground with
+            {
+                Acceleration = PlayerConstants.IceGroundAcceleration,
+                Braking = PlayerConstants.IceGroundBraking,
+                Friction = PlayerConstants.IceGroundFriction,
+            },
+        },
+        FootingKind.Wet => baseline with
+        {
+            Ground = baseline.Ground with
+            {
+                Acceleration = PlayerConstants.WetGroundAcceleration,
+                Braking = PlayerConstants.WetGroundBraking,
+                Friction = PlayerConstants.WetGroundFriction,
+            },
+        },
+        _ => baseline,
     };
 
     internal static LookConfig Look { get; } = new(

@@ -43,6 +43,12 @@ internal sealed class WeatherModule : IProductModule
     /// <summary>How much of the puddles is ice, 0 to 1.</summary>
     private float ice;
 
+    /// <summary>How wet the outdoor ground currently is (0 dry to 1 soaked), for footing and HUD (#11275).</summary>
+    internal float GroundWetness => groundWetness;
+
+    /// <summary>How much of the outdoor ground's puddles stand frozen (0..1), for footing (#11275).</summary>
+    internal float FrozenPuddleShare => ice;
+
     /// <summary>Whether the air over the player is freezing (#10068), as the snow cover last read it: rain falls as snow, and the wet freezes.</summary>
     internal Func<bool> Freezing { get; set; } = static () => false;
 

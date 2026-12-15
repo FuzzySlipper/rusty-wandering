@@ -17,169 +17,179 @@ internal static class BlockRegistry
     [
         new(BlockId.Air, "air", string.Empty, null, BlockTransparency.Opaque,
             Solid: false, Collidable: false, Occludes: false, Replaceable: true,
-            BlastResistance: 0f, LightEmission: 0f, LightAttenuation: 0f),
+            BlastResistance: 0f, LightEmission: 0f, LightAttenuation: 0f,
+            Hardness: MaterialHardness.None),
 
         new(BlockId.Grass, "grass", "grass-side", "grass-top", BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 0.6f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Soft),
 
         new(BlockId.Dirt, "dirt", "dirt", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Soft),
 
         new(BlockId.Stone, "stone", "stone", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.Sand, "sand", "sand", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
-            BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f),
+            BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f,
+            Hardness: MaterialHardness.Soft),
 
         new(BlockId.Gravel, "gravel", "gravel", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
-            BlastResistance: 0.6f, LightEmission: 0f, LightAttenuation: 1f),
+            BlastResistance: 0.6f, LightEmission: 0f, LightAttenuation: 1f,
+            Hardness: MaterialHardness.Soft),
 
         new(BlockId.Cobblestone, "cobblestone", "cobblestone", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 2f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.Brick, "brick", "brick", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 2f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.Log, "log", "log", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.2f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Timber),
 
         new(BlockId.Planks, "planks", "planks", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Timber),
 
         // A generated tree's trunk core: the tree is drawn as a mesh standing on it, so the core
         // is solid to bodies but draws nothing (its atlas tile is fully transparent), hides no
         // neighbour and passes light. Blasting it fells the tree.
         new(BlockId.TreeCore, "tree-core", "tree-core", null, BlockTransparency.Cutout,
             Solid: true, Collidable: true, Occludes: false, Replaceable: false,
-            BlastResistance: 1.2f, LightEmission: 0f, LightAttenuation: 0f),
+            BlastResistance: 1.2f, LightEmission: 0f, LightAttenuation: 0f,
+            Hardness: MaterialHardness.Timber),
 
         // Water is a volume, not an obstacle: nothing collides with it and the
         // player's interaction with it is Engine swim mode over a product volume.
         new(BlockId.Water, "water", "water", null, BlockTransparency.Translucent,
             Solid: false, Collidable: false, Occludes: false, Replaceable: true,
-            BlastResistance: 0f, LightEmission: 0f, LightAttenuation: 0.3f),
+            BlastResistance: 0f, LightEmission: 0f, LightAttenuation: 0.3f,
+            Hardness: MaterialHardness.None),
 
         new(BlockId.Glass, "glass", "glass", null, BlockTransparency.Translucent,
             Solid: true, Collidable: true, Occludes: false, Replaceable: false,
-            BlastResistance: 0.3f, LightEmission: 0f, LightAttenuation: 0.1f),
+            BlastResistance: 0.3f, LightEmission: 0f, LightAttenuation: 0.1f,
+            Hardness: MaterialHardness.Soft),
 
         // A lit lamp's own glow stays under white so its fire (Fires) reads over it under bloom.
         new(BlockId.Lamp, "lamp", "lamp", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
-            BlastResistance: 0.3f, LightEmission: 0.35f, LightAttenuation: 1f),
+            BlastResistance: 0.3f, LightEmission: 0.35f, LightAttenuation: 1f,
+            Hardness: MaterialHardness.Soft),
 
         // Bedrock is the world's floor and border: placeable by generation only.
         new(BlockId.Bedrock, "bedrock", "bedrock", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: float.MaxValue, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Unbreakable),
 
         new(BlockId.Snow, "snow", "snow", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
-            BlastResistance: 0.3f, LightEmission: 0f, LightAttenuation: 1f),
+            BlastResistance: 0.3f, LightEmission: 0f, LightAttenuation: 1f,
+            Hardness: MaterialHardness.Soft),
 
         new(BlockId.DryGrass, "dry-grass", "dry-grass", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 0.6f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Soft),
 
         // Ground a grass fire burnt (#10296): placeable by the chemistry field only, and grown back over days.
         new(BlockId.BurntGround, "burnt-ground", "burnt-ground", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 0.6f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Soft),
 
         // The cave's own rock (#10095): drawn in caves by the cave materials; their atlas tiles (tinted stone) are
         // stand-ins, as they are never placed in the open world.
         new(BlockId.WashedRock, "washed-rock", "washed-rock", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.PatinatedRock, "patinated-rock", "patinated-rock", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.Flowstone, "flowstone", "flowstone", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.2f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.Rubble, "rubble", "rubble", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Timber),
 
         // The cave's growth (#10129): rock coated in life; their atlas tiles are stand-ins as the cave rock's are.
         new(BlockId.MossyRock, "mossy-rock", "mossy-rock", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.SlimyRock, "slimy-rock", "slimy-rock", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.Moonmilk, "moonmilk", "moonmilk", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Timber),
 
         // The cave's own ground in the overworld's session (#10889): drawn by the cave materials; their atlas tiles are
         // stand-ins, as the cave rock's are.
         new(BlockId.CaveLimestone, "cave-limestone", "cave-limestone", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.CaveMud, "cave-mud", "cave-mud", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Soft),
 
         new(BlockId.CaveSilt, "cave-silt", "cave-silt", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
-            BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f),
+            BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f,
+            Hardness: MaterialHardness.Soft),
 
         // A canyon's walls (#11288): rock as stone is, drawn in its beds by the bedded rock's material.
         new(BlockId.BeddedSandstone, "bedded-sandstone", "bedded-sandstone", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         new(BlockId.BeddedLimestone, "bedded-limestone", "bedded-limestone", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         // A town's streets (#11403): laid by its plan, drawn in the kit's masonry as terrain.
         new(BlockId.Paving, "paving", "paving", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
             BlastResistance: 1.5f, LightEmission: 0f, LightAttenuation: 1f,
-            Climbable: true),
+            Climbable: true, Hardness: MaterialHardness.Stone),
 
         // A town's trodden earth (#11423): its lanes, working yards and gardens, laid by its plan; earth as dirt is.
         new(BlockId.TrodEarth, "trodden-earth", "trodden-earth", null, BlockTransparency.Opaque,
             Solid: true, Collidable: true, Occludes: true, Replaceable: false,
-            BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f),
+            BlastResistance: 0.5f, LightEmission: 0f, LightAttenuation: 1f,
+            Hardness: MaterialHardness.Soft),
     ];
 
     /// <summary>Every block, air first, in definition order (by and large slot order; burnt ground sits with the ground blocks).</summary>

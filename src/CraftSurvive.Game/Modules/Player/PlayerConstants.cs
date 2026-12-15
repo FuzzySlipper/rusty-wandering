@@ -67,6 +67,21 @@ internal static class PlayerConstants
     internal const float GroundAcceleration = 48f;
     internal const float GroundBraking = 58f;
     internal const float GroundFriction = 9f;
+
+    // Surface footing tuning (#11275): wet rock trims grip slightly without breaking cave routes;
+    // ice drops acceleration, braking, and friction for a classic controllable slide and wide turns.
+    internal const float WetGroundAcceleration = 24f;
+    internal const float WetGroundBraking = 22f;
+    internal const float WetGroundFriction = 4.2f;
+    internal const float IceGroundAcceleration = 7.5f;
+    internal const float IceGroundBraking = 3.5f;
+    internal const float IceGroundFriction = 1.15f;
+    internal const double IceFootingToleranceAbove = 0.65d;
+    internal const double IceFootingToleranceBelow = 0.45d;
+    internal const double WetShoreBandMetres = 0.55d;
+    internal const float WetWeatherThreshold = 0.65f;
+    internal const float WetKitMoistureThreshold = 0.72f;
+    internal const float WetChemistryThreshold = 0.45f;
     internal const float AirAcceleration = 10f;
     internal const float Gravity = 24f;
     internal const float JumpSpeed = 8.5f;

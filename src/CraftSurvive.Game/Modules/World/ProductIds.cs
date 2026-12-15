@@ -287,6 +287,16 @@ internal static class ProductIds
 
     internal const int DungeonDecals = 0x400;
 
+    /// <summary>Artificial debug test rooms' custom meshes (ice sheets, fixtures); up to <see cref="DebugRoomAppearanceLimit"/> objects.</summary>
+    internal const ulong DebugRoomAppearanceBase = 0xA_9000UL;
+
+    internal const int DebugRoomAppearanceLimit = 0x400;
+
+    /// <summary>Artificial debug test rooms' retained point lights; up to <see cref="DebugRoomLightLimit"/> lights.</summary>
+    internal const ulong DebugRoomLightBase = 0x980UL;
+
+    internal const int DebugRoomLightLimit = 0x40;
+
     /// <summary>Entity-store component keys.</summary>
     internal const uint PlayerRuntimeComponent = 1U;
 

@@ -1,4 +1,59 @@
+using System.Globalization;
+using CraftSurvive.Game.Modules.Content;
+
 namespace CraftSurvive.Game.Modules.Terrain;
+
+/// <summary>
+/// Named modification strengths (#11289): an edit changes a cell only when its strength meets or exceeds
+/// the cell's hardness. No finite tool or blast strength overcomes <see cref="MaterialHardness.Unbreakable"/>.
+/// </summary>
+internal static class TerrainEditStrength
+{
+    /// <summary>Shovel / loose-earth tool: breaks soils, sand, gravel, snow (hardness 1).</summary>
+    internal const float SoftTool = 1.5f;
+
+    /// <summary>Axe / hatchet: breaks earth and timber/rubble (hardness up to 2).</summary>
+    internal const float TimberTool = 2.5f;
+
+    /// <summary>Default player dig / brush pick: breaks earth, timber, and ordinary stone (hardness up to 3).</summary>
+    internal const float DefaultDig = 3.5f;
+
+    /// <summary>Explosive charge: finite strength that still never nicks Ancient masonry or bedrock.</summary>
+    internal const float Blast = 4.5f;
+
+    /// <summary>Internal system maintenance (chemistry scars, study cleanup, build undo); never used for player digging.</summary>
+    internal const float System = float.PositiveInfinity;
+}
+
+/// <summary>
+/// Resolved hardness of one world cell (#11289): its threshold, human-readable material label, and whether
+/// it belongs to Ancient masonry (tower walls, ruin kit stone, sealed gate shells).
+/// </summary>
+internal readonly record struct CellHardness(float Hardness, string Label, bool IsAncientMasonry = false)
+{
+    internal static CellHardness None { get; } = new(MaterialHardness.None, "air", false);
+
+    internal static CellHardness FromBlock(BlockDefinition block) =>
+        new(block.Hardness, block.Name.Replace('-', ' '), false);
+
+    internal static CellHardness AncientMasonry(string label = "Ancient masonry") =>
+        new(MaterialHardness.Unbreakable, label, IsAncientMasonry: true);
+
+    internal bool Resists(float editStrength) =>
+        Hardness > MaterialHardness.None
+        && !float.IsPositiveInfinity(editStrength)
+        && (float.IsPositiveInfinity(Hardness) || editStrength < Hardness);
+
+    internal string RefusalMessage(float editStrength)
+    {
+        if (IsAncientMasonry)
+            return $"{Label} does not yield to your tool.";
+        if (float.IsPositiveInfinity(Hardness))
+            return $"{Label} cannot be broken.";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"Too hard: {Label} (hardness {Hardness:0.#}) resists tool strength {editStrength:0.#}.");
+    }
+}
 
 internal enum TerrainEditKind
 {
@@ -7,13 +62,13 @@ internal enum TerrainEditKind
 }
 
 internal sealed record TerrainEditRequest(VoxelAddress Center, TerrainEditKind Kind, ushort Material, int Radius,
-    IReadOnlyList<VoxelAddress>? Cells = null)
+    IReadOnlyList<VoxelAddress>? Cells = null, float Strength = TerrainEditStrength.DefaultDig)
 {
-    internal static TerrainEditRequest Clear(VoxelAddress center, int radius) =>
-        new(center, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial, radius);
+    internal static TerrainEditRequest Clear(VoxelAddress center, int radius, float strength = TerrainEditStrength.DefaultDig) =>
+        new(center, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial, radius, null, strength);
 
-    internal static TerrainEditRequest Set(VoxelAddress center, ushort material, int radius) =>
-        new(center, TerrainEditKind.Set, material, radius);
+    internal static TerrainEditRequest Set(VoxelAddress center, ushort material, int radius, float strength = TerrainEditStrength.DefaultDig) =>
+        new(center, TerrainEditKind.Set, material, radius, null, strength);
 
     /// <summary>
     /// An edit whose cells the caller has already decided on - the volume of a charge, the shape
@@ -24,8 +79,8 @@ internal sealed record TerrainEditRequest(VoxelAddress Center, TerrainEditKind K
     /// rim. Here the cells are the request.
     /// </summary>
     internal static TerrainEditRequest FromCells(IReadOnlyList<VoxelAddress> cells, TerrainEditKind kind,
-        ushort material) =>
-        new(cells.Count == 0 ? default : cells[0], kind, material, 0, cells);
+        ushort material, float strength = TerrainEditStrength.DefaultDig) =>
+        new(cells.Count == 0 ? default : cells[0], kind, material, 0, cells, strength);
 }
 
 internal readonly record struct TerrainVoxelEdit(VoxelAddress Address, ushort Material);
@@ -131,10 +186,16 @@ internal static class TerrainEditAdmission
     /// The first cell of the batch (dependents included) that no edit may change, or null: an ancient tower's gate shell, which
     /// opens only from inside a tower with an underway (TowerGates, #11260).
     /// </param>
+    /// <param name="cellHardness">
+    /// Hardness of each touched cell (#11289). Any cell whose hardness exceeds <see cref="TerrainEditRequest.Strength"/>
+    /// refuses the edit before it reaches the Engine (Ancient masonry returns <see cref="TerrainEditRejectionReason.Unyielding"/>;
+    /// other materials above strength return <see cref="TerrainEditRejectionReason.TooHard"/>).
+    /// </param>
     internal static TerrainEditAdmissionResult Admit(TerrainEditRequest request,
         Func<VoxelAddress, bool>? playerOverlaps = null, TerrainOverlayState? overlay = null,
         Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? dependents = null,
-        Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? unyielding = null)
+        Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? unyielding = null,
+        Func<VoxelAddress, CellHardness>? cellHardness = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         TerrainVoxelEdit[] edits = TerrainBrushPolicy.Expand(request);
@@ -154,7 +215,22 @@ internal static class TerrainEditAdmission
 
         if (unyielding?.Invoke(edits) is VoxelAddress held)
         {
-            return new TerrainEditRejected(TerrainEditRejectionReason.Unyielding, held);
+            return new TerrainEditRejected(TerrainEditRejectionReason.Unyielding, held, "Prime masonry does not yield from this side.");
+        }
+
+        if (cellHardness is not null)
+        {
+            foreach (TerrainVoxelEdit edit in edits)
+            {
+                CellHardness cell = cellHardness(edit.Address);
+                if (cell.Resists(request.Strength))
+                {
+                    TerrainEditRejectionReason reason = cell.IsAncientMasonry
+                        ? TerrainEditRejectionReason.Unyielding
+                        : TerrainEditRejectionReason.TooHard;
+                    return new TerrainEditRejected(reason, edit.Address, cell.RefusalMessage(request.Strength));
+                }
+            }
         }
 
         if (request.Kind == TerrainEditKind.Set && playerOverlaps is not null)
@@ -183,7 +259,7 @@ internal abstract record TerrainEditAdmissionResult;
 
 internal sealed record TerrainEditAccepted(IReadOnlyList<TerrainVoxelEdit> Edits) : TerrainEditAdmissionResult;
 
-internal sealed record TerrainEditRejected(TerrainEditRejectionReason Reason, VoxelAddress Address)
+internal sealed record TerrainEditRejected(TerrainEditRejectionReason Reason, VoxelAddress Address, string? Detail = null)
     : TerrainEditAdmissionResult;
 
 internal enum TerrainEditRejectionReason
@@ -194,6 +270,9 @@ internal enum TerrainEditRejectionReason
     /// <summary>The overlay already holds its maximum of player edits.</summary>
     OverlayFull,
 
-    /// <summary>A cell no edit changes from where it was asked: an ancient tower's gate shell from outside (#11260).</summary>
+    /// <summary>Ancient masonry: tower walls, ruin kit stone, or a sealed gate shell (#11260, #11289).</summary>
     Unyielding,
+
+    /// <summary>A material whose hardness exceeds the modification action's strength (#11289).</summary>
+    TooHard,
 }

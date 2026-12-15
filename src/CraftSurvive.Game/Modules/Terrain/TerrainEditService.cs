@@ -50,7 +50,8 @@ internal sealed class TerrainEditService(
     Action publishUi,
     Action<IReadOnlyList<TerrainVoxelEdit>> committed,
     Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? dependents = null,
-    Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? unyielding = null)
+    Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? unyielding = null,
+    Func<VoxelAddress, CellHardness>? cellHardness = null)
 {
     private TerrainEditTiming? lastTiming;
 
@@ -91,7 +92,7 @@ internal sealed class TerrainEditService(
                 VoxelEditStatus.NoChanges => false,
                 _ => throw new InvalidOperationException($"Engine returned unsupported voxel edit status '{applyReceipt.Status}'."),
             };
-        }, committed, dependents, unyielding);
+        }, committed, dependents, unyielding, cellHardness);
 
         switch (outcome)
         {
@@ -129,7 +130,8 @@ internal sealed class TerrainEditService(
 
     /// <summary>Casts along the view, picks the voxel it meets, and edits there or on its open face.</summary>
     internal TerrainWorldEditResult ApplyFromView(SpatialSession session, Vector3 origin, Vector3 direction,
-        TerrainEditKind kind, ushort material, int radius, Func<VoxelAddress, bool>? playerOverlaps, long step)
+        TerrainEditKind kind, ushort material, int radius, Func<VoxelAddress, bool>? playerOverlaps, long step,
+        float strength = TerrainEditStrength.DefaultDig)
     {
         TerrainPick pick = Pick(session, origin, direction);
         if (pick.Outcome != TerrainPickOutcome.Picked)
@@ -139,8 +141,8 @@ internal sealed class TerrainEditService(
 
         VoxelAddress center = kind == TerrainEditKind.Set ? pick.Adjacent : pick.Target;
         TerrainEditRequest request = kind == TerrainEditKind.Set
-            ? TerrainEditRequest.Set(center, material, radius)
-            : TerrainEditRequest.Clear(center, radius);
+            ? TerrainEditRequest.Set(center, material, radius, strength)
+            : TerrainEditRequest.Clear(center, radius, strength);
         return Apply(session, request, pick.Target, center, pick.Face, playerOverlaps, step);
     }
 
