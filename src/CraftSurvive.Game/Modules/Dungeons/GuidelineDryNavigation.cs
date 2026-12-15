@@ -37,6 +37,8 @@ internal sealed class GuidelineDryNavigation : IDisposable
     private SpatialSession? publishedSession;
     private Vector3 publishedInnerMin;
     private Vector3 publishedInnerMax;
+    private (PlanarNavCell Start, PlanarNavCell Goal)? cachedCellPair;
+    private GuidelineBankRelation cachedCellRelation;
     private bool disposed;
 
     internal GuidelineDryNavigation(IEngineContext engine)
@@ -79,6 +81,9 @@ internal sealed class GuidelineDryNavigation : IDisposable
         if (startSupport.Cell == goalSupport.Cell)
             return GuidelineBankRelation.StartingBank;
 
+        if (cachedCellPair is { } pair && pair.Start == startSupport.Cell && pair.Goal == goalSupport.Cell)
+            return cachedCellRelation;
+
         NavigationStepResult result = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
             session,
             startSupport.Pos,
@@ -86,14 +91,18 @@ internal sealed class GuidelineDryNavigation : IDisposable
             QueryStepMetres,
             QueryMaxVisited,
             GridId));
-        return result.Outcome == NavigationPathOutcome.Reached
+        GuidelineBankRelation relation = result.Outcome == NavigationPathOutcome.Reached
             ? GuidelineBankRelation.StartingBank
             : GuidelineBankRelation.FarBank;
+        cachedCellPair = (startSupport.Cell, goalSupport.Cell);
+        cachedCellRelation = relation;
+        return relation;
     }
 
     /// <summary>Clears any published dry-bank navigation grid on the last active session.</summary>
     internal void Clear()
     {
+        cachedCellPair = null;
         if (publishedSession is SpatialSession session)
         {
             publishedSession = null;
@@ -168,6 +177,7 @@ internal sealed class GuidelineDryNavigation : IDisposable
         publishedSession = session;
         publishedInnerMin = new Vector3(minX + CacheInnerMarginMetres, minY + 2f, minZ + CacheInnerMarginMetres);
         publishedInnerMax = new Vector3(maxX - CacheInnerMarginMetres, maxY - 2f, maxZ - CacheInnerMarginMetres);
+        cachedCellPair = null;
     }
 
     private void ApplyMistTraversalMask(

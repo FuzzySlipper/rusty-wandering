@@ -833,6 +833,33 @@ host.Call(engine =>
             GuidelineSimulation airAnchor = new();
             Check.Equal(GuidelineEvent.AnchorBlocked, airAnchor.ToggleAt(jumpApex, LowBridgeMist(jumpApex + Vector3.UnitY), LowBridgeClassify),
                 "R10173-5: pressing L mid-jump above low mist while Inactive is blocked");
+
+            // 1d. R10173-6: Jumping from the mist lip (24,2,21) onto the far bank (24,2,20.8) and stopping after landing
+            // must secure immediately once Grounded becomes true, without needing another step outside a cache radius.
+            bool grounded = true;
+            GuidelineBankRelation GroundedBridgeClassify(Vector3 a, Vector3 b) =>
+                !grounded ? GuidelineBankRelation.NoDryGround : BridgeClassify(a, b);
+            GuidelineSimulation jumpToFar = new();
+            Check.Equal(GuidelineEvent.Anchored, jumpToFar.ToggleAt(new Vector3(24f, 2f, 44f), false, GroundedBridgeClassify),
+                "R10173-6: anchor at (24,2,44)");
+            for (int i = 0; i < 160; i++)
+            {
+                Vector3 p = new(24f, 2f, 44f - (23f * ((i + 1) / 160f))); // walk to mist lip (24,2,21)
+                jumpToFar.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, GroundedBridgeClassify);
+            }
+            Check.Equal(GuidelineStatus.Laying, jumpToFar.Status, "R10173-6: still Laying at mist lip (24,2,21)");
+            // Airborne over far bank just 8 cm above landing spot (24, 2.08, 20.8): must stay Laying while !grounded!
+            grounded = false;
+            Vector3 airborneJustAboveLanding = new(24f, 2.08f, 20.8f);
+            GuidelineEvent airEv = jumpToFar.Step(1d / 60d, airborneJustAboveLanding, BridgeMist(airborneJustAboveLanding + Vector3.UnitY), BridgeMist, null, GroundedBridgeClassify);
+            Check.That(!airEv.HasFlag(GuidelineEvent.Secured) && jumpToFar.Status == GuidelineStatus.Laying,
+                "R10173-6: airborne frame 8 cm above far bank stays Laying");
+            // Land at (24, 2.0, 20.8) — only 8 cm away — and stop moving: MUST secure immediately on the landing frame!
+            grounded = true;
+            Vector3 landedSpot = new(24f, 2f, 20.8f);
+            GuidelineEvent landEv = jumpToFar.Step(1d / 60d, landedSpot, BridgeMist(landedSpot + Vector3.UnitY), BridgeMist, null, GroundedBridgeClassify);
+            Check.That(landEv.HasFlag(GuidelineEvent.Secured) && jumpToFar.Status == GuidelineStatus.Secured && !jumpToFar.IsAttackable,
+                $"R10173-6: landing on dry far bank (24,2,20.8) after airborne frame secures immediately without another step (event={landEv}, status={jumpToFar.Status})");
         }
 
         // 2. Starting bank divided by a 26-degree walkable ridge (x=24.5..33.5, peak y=4.2 at x=29, z=46..62) (R10173-2).

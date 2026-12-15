@@ -124,9 +124,6 @@ internal sealed class GuidelineSimulation
     private Vector3? entryMistPoint;
     private Vector3? lastMistPoint;
     private float anchorBlockedAge = float.PositiveInfinity;
-    private Vector3? cachedBankQuery;
-    private Vector3 cachedBankAnchor;
-    private GuidelineBankRelation cachedBankRelation;
     private float mistLengthMetres;
     private float totalLengthMetres;
     private float maxTugDeflectionMetres;
@@ -186,9 +183,6 @@ internal sealed class GuidelineSimulation
         entryMistPoint = null;
         lastMistPoint = null;
         anchorBlockedAge = float.PositiveInfinity;
-        cachedBankQuery = null;
-        cachedBankAnchor = Vector3.Zero;
-        cachedBankRelation = GuidelineBankRelation.NoDryGround;
         mistLengthMetres = 0f;
         totalLengthMetres = 0f;
         maxTugDeflectionMetres = 0f;
@@ -262,7 +256,7 @@ internal sealed class GuidelineSimulation
                 return false;
             }
         }
-        else if (classifyBank is not null && ClassifyBankCached(playerFeet, playerFeet, classifyBank) == GuidelineBankRelation.NoDryGround)
+        else if (classifyBank is not null && classifyBank(playerFeet, playerFeet) == GuidelineBankRelation.NoDryGround)
         {
             anchorBlockedAge = 0f;
             return false;
@@ -480,7 +474,6 @@ internal sealed class GuidelineSimulation
         }
 
         waveStrength = 0f;
-        cachedBankQuery = null;
         RecomputeLengths();
         return GuidelineEvent.Severed;
     }
@@ -626,7 +619,7 @@ internal sealed class GuidelineSimulation
         }
 
         if (classifyBank is not null)
-            return ClassifyBankCached(playerFeet, anchorFeet, classifyBank) == GuidelineBankRelation.FarBank;
+            return classifyBank(playerFeet, anchorFeet) == GuidelineBankRelation.FarBank;
 
         return true;
     }
@@ -643,7 +636,7 @@ internal sealed class GuidelineSimulation
             return true;
         if (classifyBank is null)
             return HorizontalDistance(playerFeet, anchorFeet) <= GuidelineConstants.MinimumFarBankDistanceMetres;
-        return ClassifyBankCached(playerFeet, anchorFeet, classifyBank) == GuidelineBankRelation.StartingBank;
+        return classifyBank(playerFeet, anchorFeet) == GuidelineBankRelation.StartingBank;
     }
 
     internal string HudSummary(Vector3 playerFeet, bool playerInMist = false)
@@ -804,25 +797,6 @@ internal sealed class GuidelineSimulation
             if (nodes[i].IsPiton) return i;
         }
         return -1;
-    }
-
-    private GuidelineBankRelation ClassifyBankCached(
-        Vector3 playerFeet,
-        Vector3 anchorFeet,
-        Func<Vector3, Vector3, GuidelineBankRelation> classifyBank)
-    {
-        if (cachedBankQuery is Vector3 prev
-            && Vector3.DistanceSquared(prev, playerFeet) < 0.0225f
-            && Vector3.DistanceSquared(cachedBankAnchor, anchorFeet) < 0.0225f)
-        {
-            return cachedBankRelation;
-        }
-
-        GuidelineBankRelation result = classifyBank(playerFeet, anchorFeet);
-        cachedBankQuery = playerFeet;
-        cachedBankAnchor = anchorFeet;
-        cachedBankRelation = result;
-        return result;
     }
 
     private static float HorizontalDistance(Vector3 a, Vector3 b) =>
