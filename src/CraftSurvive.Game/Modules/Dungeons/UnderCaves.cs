@@ -76,12 +76,12 @@ internal static class UnderCaves
                 int i = (cx * edge) + (index % edge), j = (cy * edge) + (index / edge % edge), k = (cz * edge) + (index / (edge * edge));
                 int at = (((k * volume.SizeY) + j) * volume.SizeX) + i;
                 BlockId block = (BlockId)slots[index];
-                // Preserve pre-prepare Ancient masonry identity before CaveMaterials.Underground remaps Brick/Cobblestone to Rubble
-                // and Stone to CaveLimestone (#11289 R11289-2). Natural caves mark surviving ruin masonry (Brick/Cobblestone) only,
-                // never loose natural Rubble or natural Stone.
+                // Preserve pre-prepare Ancient masonry identity before CaveMaterials.Underground remaps Brick/Cobblestone/Planks to Rubble
+                // and Stone to CaveLimestone (#11289 R11289-2, R11289-5). Natural caves mark surviving ruin masonry (DungeonSurfaces.RuinMasonry:
+                // Brick, Cobblestone, and Planks-slot ruin slabs) only, never loose natural Rubble or natural Stone.
                 bool ancient = isAncientMasonry is not null
                     ? isAncientMasonry(i, j, k, block)
-                    : block is BlockId.Brick or BlockId.Cobblestone;
+                    : DungeonSurfaces.RuinMasonry(block);
                 if (ancient)
                 {
                     ancientMasonry ??= CaveInterior.CreateMask(materials.Length);

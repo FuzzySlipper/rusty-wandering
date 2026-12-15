@@ -71,7 +71,7 @@ internal static class TowerTiers
         Built built = Build(tower, index, gateLeadsOut);
         UndergroundCave cave = UnderCaves.Prepare(built.Candidate, placement,
             isAncientMasonry: (i, j, k, block) => built.Authored[(((k * SizeY) + j) * SizeX) + i]
-                && block is BlockId.Stone or BlockId.Brick or BlockId.Cobblestone);
+                && (block == BlockId.Stone || DungeonSurfaces.RuinMasonry(block)));
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
         {

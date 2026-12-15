@@ -107,11 +107,11 @@ internal static class MegastructureBoxes
     {
         Built built = Build(structure, box, ground);
         DungeonCandidate candidate = preKit ? built.Candidate with { Layout = built.Candidate.Layout with { KitDrawn = null }, Walkable = built.Voxels } : built.Candidate;
-        // Structural megastructure masonry (Stone/Brick/Cobblestone: walls, slabs, bridge decks, basins, lecture tiers) stays
-        // Unbreakable; loose approach Rubble/Gravel/Sand/Dirt remains diggable (#11289 R11289-2, R11289-3).
+        // Structural megastructure masonry (Stone plus DungeonSurfaces.RuinMasonry: Brick/Cobblestone/Planks-slot slabs) stays
+        // Unbreakable; loose approach Rubble/Gravel/Sand/Dirt remains diggable (#11289 R11289-2, R11289-3, R11289-5).
         UndergroundCave cave = UnderCaves.Prepare(candidate, placement,
             isAncientMasonry: (i, j, k, block) => built.Authored[(((k * BoxY) + j) * Box) + i]
-                && block is BlockId.Stone or BlockId.Brick or BlockId.Cobblestone);
+                && (block == BlockId.Stone || DungeonSurfaces.RuinMasonry(block)));
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
         {

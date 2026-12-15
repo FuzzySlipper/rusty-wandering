@@ -19,7 +19,8 @@ internal static class DungeonBrushAdmission
 
     /// <summary>
     /// Resolves cell hardness for a voxel inside a loaded dungeon's layout: generated Ancient ruin masonry
-    /// (<see cref="BlockId.Brick"/> / <see cref="BlockId.Cobblestone"/>) is <see cref="MaterialHardness.Unbreakable"/>;
+    /// (<see cref="DungeonSurfaces.RuinMasonry"/>: <see cref="BlockId.Brick"/>, <see cref="BlockId.Cobblestone"/>,
+    /// and <see cref="BlockId.Planks"/>-slot ruin slabs) is <see cref="MaterialHardness.Unbreakable"/>;
     /// ordinary cave rock and other materials use <see cref="BlockRegistry"/> hardness.
     /// </summary>
     internal static CellHardness ResolveCellHardness(DungeonLayout layout, int volX, int volY, int volZ, BlockId liveBlock)
@@ -30,11 +31,11 @@ internal static class DungeonBrushAdmission
         if (layout.Volume.Contains(volX, volY, volZ))
         {
             BlockId generated = layout.Volume.At(volX, volY, volZ);
-            if (generated is BlockId.Brick or BlockId.Cobblestone)
+            if (DungeonSurfaces.RuinMasonry(generated))
                 return CellHardness.AncientMasonry("Ancient ruin masonry");
         }
 
-        if (liveBlock is BlockId.Brick or BlockId.Cobblestone)
+        if (DungeonSurfaces.RuinMasonry(liveBlock))
             return CellHardness.AncientMasonry("Ancient ruin masonry");
 
         return CellHardness.FromBlock(BlockRegistry.Get(liveBlock));

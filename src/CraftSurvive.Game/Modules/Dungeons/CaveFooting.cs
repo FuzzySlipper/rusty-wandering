@@ -167,9 +167,11 @@ internal static class CaveFooting
                 float surfaceY = piece.Origin.Y + 1f;
                 if (MathF.Abs(layoutFeet.Y - surfaceY) > KitFloorVerticalTolerance) return false;
                 Vector3 local = ToPieceLocal(piece, layoutFeet);
-                float depth = piece.Piece == KitPiece.Ledge1 ? 1f : piece.Piece == KitPiece.Ledge2 ? 2f : 4f;
+                float baseDepth = piece.Piece == KitPiece.Ledge1 ? 1f : piece.Piece == KitPiece.Ledge2 ? 2f : 4f;
+                float depth = baseDepth * piece.Stretch.Y;
                 float halfX = (2f * piece.Stretch.X) + 0.15f;
-                return MathF.Abs(local.X) <= halfX && local.Z >= -depth - 0.25f && local.Z <= 0.25f;
+                // A ledge's open lip lies at local Z = 0 and its walked deck extends inward along +Z to +depth (R11275-6).
+                return MathF.Abs(local.X) <= halfX && local.Z >= -0.15f && local.Z <= depth + 0.15f;
             }
             case KitPiece.Stair:
             {

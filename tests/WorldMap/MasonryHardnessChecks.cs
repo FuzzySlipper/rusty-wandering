@@ -118,10 +118,14 @@ internal static class MasonryHardnessChecks
     private static void VerifyExcavations(IReadOnlyList<PlannedUnderground.PlacedStructure> structures, Func<double, double, double> ground,
         CaveUnderground caves, TowerGates gates)
     {
-        bool foundAncientBrick = false, foundAncientCobble = false, foundDiggerCobble = false, foundDiggerBrickPlinth = false;
+        bool foundAncientBrick = false, foundAncientCobble = false, foundAncientPlanksSlab = false;
+        bool foundDiggerCobble = false, foundDiggerBrickPlinth = false, foundDiggerPlanksCap = false;
+        bool AllFound() => foundAncientBrick && foundAncientCobble && foundAncientPlanksSlab
+            && foundDiggerCobble && foundDiggerBrickPlinth && foundDiggerPlanksCap;
+
         foreach (PlannedUnderground.PlacedStructure placed in structures)
         {
-            for (int b = 0; b < placed.Boxes.Count && (!foundAncientBrick || !foundAncientCobble || !foundDiggerCobble || !foundDiggerBrickPlinth); b++)
+            for (int b = 0; b < placed.Boxes.Count && !AllFound(); b++)
             {
                 CavePlacement placement = placed.Boxes[b];
                 ExcavationBoxes.Built built = ExcavationBoxes.Build(placed.Structure, b, ground);
@@ -129,9 +133,9 @@ internal static class MasonryHardnessChecks
                 caves.Admit(placement, prepared.Interior);
 
                 DungeonVolume vol = built.Candidate.AllVoxels.Volume;
-                for (int z = 0; z < CavePlacement.SizeZ && (!foundAncientBrick || !foundAncientCobble || !foundDiggerCobble || !foundDiggerBrickPlinth); z++)
-                for (int y = 0; y < CavePlacement.SizeY && (!foundAncientBrick || !foundAncientCobble || !foundDiggerCobble || !foundDiggerBrickPlinth); y++)
-                for (int x = 0; x < CavePlacement.SizeX && (!foundAncientBrick || !foundAncientCobble || !foundDiggerCobble || !foundDiggerBrickPlinth); x++)
+                for (int z = 0; z < CavePlacement.SizeZ && !AllFound(); z++)
+                for (int y = 0; y < CavePlacement.SizeY && !AllFound(); y++)
+                for (int x = 0; x < CavePlacement.SizeX && !AllFound(); x++)
                 {
                     int at = prepared.Interior.Index(x, y, z);
                     ushort mat = prepared.Interior.Materials[at];
@@ -152,11 +156,18 @@ internal static class MasonryHardnessChecks
                     }
                     else if (!foundAncientCobble && isAncient && pre == BlockId.Cobblestone)
                     {
-                        // Ancient building stair tread / vault floor / city paving remapped to Rubble must stay Unbreakable (R11289-3).
                         CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
                         Check.That((BlockId)mat == BlockId.Rubble && ov is { IsAncientMasonry: true, Label: "Ancient ruin masonry" } && double.IsPositiveInfinity(ov.Value.Hardness),
                             $"{placed.Structure.Id} box {b}: prepared Ancient Cobblestone stair/floor (stored as {(BlockId)mat}) refuses pick (got {ov})");
                         foundAncientCobble = true;
+                    }
+                    else if (!foundAncientPlanksSlab && isAncient && pre == BlockId.Planks)
+                    {
+                        // DungeonModules.Room slab stored in Planks slot must stay Unbreakable after remapping to Rubble (R11289-5).
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        Check.That((BlockId)mat == BlockId.Rubble && ov is { IsAncientMasonry: true, Label: "Ancient ruin masonry" } && double.IsPositiveInfinity(ov.Value.Hardness),
+                            $"{placed.Structure.Id} box {b}: prepared Ancient Planks-slot ruin slab (stored as {(BlockId)mat}) refuses pick (got {ov})");
+                        foundAncientPlanksSlab = true;
                     }
                     else if (!foundDiggerCobble && !isAncient && pre == BlockId.Cobblestone)
                     {
@@ -167,20 +178,27 @@ internal static class MasonryHardnessChecks
                     }
                     else if (!foundDiggerBrickPlinth && !isAncient && pre == BlockId.Brick)
                     {
-                        // Diggers' brick monitor plinth must retain ordinary diggable hardness, not Ancient protection (R11289-3).
                         CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
                         Check.That(ov is null && TerrainEditStrength.DefaultDig >= BlockRegistry.Get((BlockId)mat).Hardness,
                             $"{placed.Structure.Id} box {b}: diggers' Brick monitor plinth (stored as {(BlockId)mat}) remains diggable (got {ov})");
                         foundDiggerBrickPlinth = true;
                     }
+                    else if (!foundDiggerPlanksCap && !isAncient && pre == BlockId.Planks)
+                    {
+                        // Modern digger timber plank caps in the approach passage retain ordinary hardness, not Ancient protection (R11289-5).
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        Check.That(ov is null && TerrainEditStrength.DefaultDig >= BlockRegistry.Get((BlockId)mat).Hardness,
+                            $"{placed.Structure.Id} box {b}: diggers' timber Planks cap (stored as {(BlockId)mat}) remains diggable (got {ov})");
+                        foundDiggerPlanksCap = true;
+                    }
                 }
             }
 
-            if (foundAncientBrick && foundAncientCobble && foundDiggerCobble && foundDiggerBrickPlinth) break;
+            if (AllFound()) break;
         }
 
-        Check.That(foundAncientBrick && foundAncientCobble && foundDiggerCobble && foundDiggerBrickPlinth,
-            $"excavations: verified Ancient Brick ({foundAncientBrick}), Ancient Cobblestone ({foundAncientCobble}), digger Cobblestone ({foundDiggerCobble}), and digger Brick plinth ({foundDiggerBrickPlinth})");
+        Check.That(AllFound(),
+            $"excavations: verified Ancient Brick ({foundAncientBrick}), Ancient Cobblestone ({foundAncientCobble}), Ancient Planks-slot slab ({foundAncientPlanksSlab}), digger Cobblestone ({foundDiggerCobble}), digger Brick plinth ({foundDiggerBrickPlinth}), and digger Planks cap ({foundDiggerPlanksCap})");
     }
 
     internal static void DungeonDensityBrushes()
@@ -188,13 +206,14 @@ internal static class MasonryHardnessChecks
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            // Build a 1x1x1 chunk dungeon volume with ordinary cave Stone on x=0..7 and Ancient Brick ruin wall on x=8..13.
+            // Build a 1x1x1 chunk dungeon volume with ordinary cave Stone on x=0..7 and Ancient ruin masonry on x=8..13
+            // (Cobblestone floor at y=2, Planks-slot ruin slab at y=3, Brick wall at y=4..13) (R11289-1, R11289-5).
             DungeonVolume volume = new(1, 1, 1, BlockId.Stone);
             for (int z = 2; z < 14; z++)
             for (int y = 2; y < 14; y++)
             for (int x = 8; x < 14; x++)
             {
-                volume.Set(x, y, z, y == 2 ? BlockId.Cobblestone : BlockId.Brick);
+                volume.Set(x, y, z, y == 2 ? BlockId.Cobblestone : y == 3 ? BlockId.Planks : BlockId.Brick);
             }
 
             DungeonLayout layout = new("brush-hardness-test", volume, new(1, 3, 8), new(1, 3, 8), []);
@@ -203,6 +222,7 @@ internal static class MasonryHardnessChecks
 
             long baseY = (long)Math.Floor(DungeonCollision.Origin.Y);
             Rusty.Engine.VoxelAddress brickCell = new(9, baseY + 7, 8);
+            Rusty.Engine.VoxelAddress planksSlabCell = new(9, baseY + 3, 8);
             Rusty.Engine.VoxelAddress cobbleCell = new(9, baseY + 2, 8);
             Rusty.Engine.VoxelAddress stoneCell = new(6, baseY + 7, 8);
 
@@ -234,8 +254,9 @@ internal static class MasonryHardnessChecks
             Check.That(!chamberStamp.Refused && chamberStamp.ProtectedSkipped > 0 && chamberRegion.ProtectedSkipped > 0,
                 $"both chamber stamp ({chamberStamp.ProtectedSkipped} protected) and region ({chamberRegion.ProtectedSkipped} protected) enforce hardness admission");
             Check.That(engine.Voxel.Read(new VoxelReadRequest(session, brickCell)).MaterialSlot == (uint)BlockId.Brick
+                && engine.Voxel.Read(new VoxelReadRequest(session, planksSlabCell)).MaterialSlot == (uint)BlockId.Planks
                 && engine.Voxel.Read(new VoxelReadRequest(session, cobbleCell)).MaterialSlot == (uint)BlockId.Cobblestone,
-                "surviving Brick and Cobblestone ruin masonry voxels stay intact after both chamber modes");
+                "surviving Brick, Planks-slot slab, and Cobblestone ruin masonry voxels stay intact after both chamber modes");
 
             // 4. Chamber wholly inside ordinary Stone (x=2..4) carves cleanly with 0 protected cells.
             Vector3 pureRockCentre = DungeonCollision.InSession(new Vector3(3.0f, 7.5f, 8.5f));

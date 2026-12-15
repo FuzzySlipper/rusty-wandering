@@ -139,12 +139,13 @@ internal static class ExcavationBoxes
     {
         Built built = Build(structure, box, ground);
         DungeonCandidate candidate = preKit ? built.Candidate with { Layout = built.Candidate.Layout with { KitDrawn = null }, Walkable = built.Voxels } : built.Candidate;
-        // Preserve exact generated Ancient build provenance: Ancient buildings' Brick/Cobblestone/Stone walls, stair treads,
-        // vault floors, and city paving stay Unbreakable even after CaveMaterials.Underground remaps them to Rubble/CaveLimestone,
-        // while modern diggers' Cobblestone portals, Brick monitor plinths, timber, and fill stay diggable (#11289 R11289-2, R11289-3).
+        // Preserve exact generated Ancient build provenance: Ancient buildings' Stone + DungeonSurfaces.RuinMasonry
+        // (Brick/Cobblestone/Planks-slot slabs) stay Unbreakable even after CaveMaterials.Underground remaps them to
+        // Rubble/CaveLimestone, while modern diggers' Cobblestone portals, Brick monitor plinths, timber Planks caps,
+        // and fill stay diggable (#11289 R11289-2, R11289-3, R11289-5).
         UndergroundCave cave = UnderCaves.Prepare(candidate, placement,
             isAncientMasonry: (i, j, k, block) => built.Ancient[(((k * SizeY) + j) * SizeX) + i]
-                && block is BlockId.Stone or BlockId.Brick or BlockId.Cobblestone);
+                && (block == BlockId.Stone || DungeonSurfaces.RuinMasonry(block)));
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
         {
@@ -476,7 +477,7 @@ internal static class ExcavationBoxes
                 for (int x = mx * Cell; x < (mx + 1) * Cell; x++)
                 {
                     BlockId cellBlock = building.At(x, y, z);
-                    canvas.Set(x, y, z, cellBlock, ancient: cellBlock is BlockId.Stone or BlockId.Brick or BlockId.Cobblestone);
+                    canvas.Set(x, y, z, cellBlock, ancient: cellBlock == BlockId.Stone || DungeonSurfaces.RuinMasonry(cellBlock));
                 }
             }
         }

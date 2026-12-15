@@ -243,10 +243,15 @@ internal static class IceSystemChecks
         // KitPlacement.Wet must still drive wet-kit footing on a damp floor while a dry kit floor stays Normal (R11275-4).
         KitPlacement dampFloor = new(KitPiece.Floor, new Vector3(12f, 10f, 12f), 0f, new Vector2(8f / 6f, 8f / 6f), Vector2.Zero, Lit: false, Wet: 0.85f);
         KitPlacement dryFloor = new(KitPiece.Floor, new Vector3(28f, 10f, 12f), 0f, new Vector2(8f / 6f, 8f / 6f), Vector2.Zero, Lit: false, Wet: 0.20f);
+        // Stretched 3 m south-facing damp Ledge2 (Stretch.Y = 1.5 -> inward deck runs +Z from 0..3 m) and turned east-facing
+        // damp Ledge2 (Turn = +pi/2 -> local +Z points along +X inward from lip), plus adjacent dry Ledge2 control (R11275-6).
+        KitPlacement dampStretchedLedge = new(KitPiece.Ledge2, new Vector3(44f, 10f, 20f), 0f, new Vector2(1f, 1.5f), Vector2.Zero, Lit: false, Wet: 0.85f);
+        KitPlacement dampTurnedLedge = new(KitPiece.Ledge2, new Vector3(60f, 10f, 20f), MathF.PI / 2f, new Vector2(1f, 1.5f), Vector2.Zero, Lit: false, Wet: 0.85f);
+        KitPlacement dryLedge = new(KitPiece.Ledge2, new Vector3(44f, 10f, 30f), 0f, new Vector2(1f, 1.5f), Vector2.Zero, Lit: false, Wet: 0.20f);
         DungeonVolume volume = new(CavePlacement.BoxChunksX, CavePlacement.BoxChunksY, CavePlacement.BoxChunksZ, BlockId.Stone);
         DungeonLayout raw = new("wet-kit-walk", volume, new(12f, 11f, 12f), new(28f, 11f, 12f), [])
         {
-            Kit = [dampFloor, dryFloor],
+            Kit = [dampFloor, dryFloor, dampStretchedLedge, dampTurnedLedge, dryLedge],
             Moisture = null,
             Frozen = false,
         };
@@ -255,7 +260,7 @@ internal static class IceSystemChecks
         CavePlacement placement = CavePlacement.ForPlanned(new PlannedBox(system, box), []);
         UndergroundCave prepared = UnderCaves.Prepare(candidate, placement);
         UndergroundCave? decoded = CaveCodec.Decode(CaveCodec.Encode(prepared));
-        Check.That(decoded is not null && decoded.Layout.Moisture is null && decoded.Layout.Kit.Count == 2,
+        Check.That(decoded is not null && decoded.Layout.Moisture is null && decoded.Layout.Kit.Count == 5,
             "prepared and cached walking-world cave clears Moisture while preserving KitPlacement.Wet");
         if (decoded is null) return;
 
@@ -265,6 +270,18 @@ internal static class IceSystemChecks
             $"damp ruin kit floor preserves wet-kit footing through preparation and cache load (got {onDamp})");
         Check.That(onDry.Kind == FootingKind.Normal,
             $"dry ruin kit floor retains Normal footing through preparation and cache load (got {onDry})");
+
+        // R11275-6: stretched damp ledge (depth 3 m inward along +Z): 2.5 m inward is wet, air side (-0.5 m) is Normal, dry ledge is Normal.
+        FootingSample onStretchedDeck = CaveFooting.InLayout(decoded.Layout, new(44f, 11.02f, 22.5f), liveStreams: false, dripsActive: false);
+        FootingSample onAirSide = CaveFooting.InLayout(decoded.Layout, new(44f, 11.02f, 19.5f), liveStreams: false, dripsActive: false);
+        FootingSample onTurnedDeck = CaveFooting.InLayout(decoded.Layout, new(62.5f, 11.02f, 20f), liveStreams: false, dripsActive: false);
+        FootingSample onTurnedAirSide = CaveFooting.InLayout(decoded.Layout, new(59.5f, 11.02f, 20f), liveStreams: false, dripsActive: false);
+        FootingSample onDryLedgeDeck = CaveFooting.InLayout(decoded.Layout, new(44f, 11.02f, 32.5f), liveStreams: false, dripsActive: false);
+        Check.That(onStretchedDeck.Kind == FootingKind.Wet && onStretchedDeck.Source == "wet-kit"
+            && onTurnedDeck.Kind == FootingKind.Wet && onTurnedDeck.Source == "wet-kit",
+            $"stretched and turned damp ledges drive wet-kit footing 2.5 m inward on their deck (south={onStretchedDeck}, turned={onTurnedDeck})");
+        Check.That(onAirSide.Kind == FootingKind.Normal && onTurnedAirSide.Kind == FootingKind.Normal && onDryLedgeDeck.Kind == FootingKind.Normal,
+            $"ledge air sides and adjacent dry ledge control stay Normal (air={onAirSide}, turnedAir={onTurnedAirSide}, dryLedge={onDryLedgeDeck})");
     }
 
     private static CaveWaterGeometry BuildPreparedSheet(WaterZone zone, HashSet<(int X, int Z)> columns, Func<Vector3, float>? shape)
