@@ -93,9 +93,9 @@ internal static class IceSystemChecks
         Check.That(totalLegs > 0 && legsPassed == totalLegs,
             $"{iceSystem.Id} box {frozenBoxIndex}: offline CaveWalker walks every required leg ({legsPassed}/{totalLegs})");
 
-        // Prepare the frozen sheet geometry (matching CaveWaterSurfaces.Build) and verify CaveFooting bounds (R11275-2).
+        // Prepare the frozen sheet geometry (matching CaveWaterSurfaces.Build) and verify CaveFooting bounds (R11275-2, R11275-5).
         WaterZone largest = frozenZones.OrderByDescending(z => z.SurfaceColumns.Count).First();
-        CaveWaterGeometry preparedSheet = BuildPreparedSheet(largest, CaveWaterShore.Columns(largest, layout.Shape));
+        CaveWaterGeometry preparedSheet = BuildPreparedSheet(largest, CaveWaterShore.Columns(largest, layout.Shape), layout.Shape);
         CaveWaterGeometry.Keep(largest, preparedSheet);
 
         Vector2 onCol = largest.SurfaceColumns[0];
@@ -110,17 +110,26 @@ internal static class IceSystemChecks
         Check.That(raisedLipFooting.Kind == FootingKind.Normal,
             $"raised rock lip +0.50 m above frozen pool keeps dry grip (got {raisedLipFooting})");
 
-        // R11275-2: exposed rock 0.70 m horizontally beyond the pool edge (at pool height or +0.50 m) must NOT receive ice grip.
+        // R11275-2: exposed rock 1.25 m beyond the outermost column of the prepared sheet (level or +0.50 m) keeps dry grip.
+        float sheetMaxX = preparedSheet.Positions.Max(p => p.X);
         Vector2 edgeCol = largest.SurfaceColumns.MaxBy(c => c.X);
-        Vector3 besideRock = new(edgeCol.X + 0.70f, largest.Surface + 0.02f, edgeCol.Y);
-        Vector3 raisedBesideRock = new(edgeCol.X + 0.70f, largest.Surface + 0.50f, edgeCol.Y);
+        Vector3 besideRock = new(sheetMaxX + 0.70f, largest.Surface + 0.02f, edgeCol.Y);
+        Vector3 raisedBesideRock = new(sheetMaxX + 0.70f, largest.Surface + 0.50f, edgeCol.Y);
         Check.That(CaveFooting.InLayout(layout, besideRock, liveStreams: false, dripsActive: false).Kind == FootingKind.Normal
             && CaveFooting.InLayout(layout, raisedBesideRock, liveStreams: false, dripsActive: false).Kind == FootingKind.Normal,
-            "rock 0.70 m outside frozen pool edge (level or +0.50 m raised) retains dry grip");
+            "rock 0.70 m outside prepared frozen sheet edge (level or +0.50 m raised) retains dry grip");
+
+        // R11275-5: an open CaveWaterShore extension column adjacent to a raw SurfaceColumn (e.g. x=10.75 beside x=10.25)
+        // must still receive cave-ice grip, while a purely rock-buried zero-alpha shore seal triangle stays Normal.
+        VerifyPreparedSheetExtensionAndRockSeal();
 
         // R11275-1: active stalactite drip landings (layout.DripFalls) in a drained cave drive Wet footing,
         // while a dry rock spot beside the landing stays Normal.
         VerifyDrainedCaveDripLanding();
+
+        // R11275-4: wet ruin kit floor retains its wet-kit footing cue after UnderCaves.Prepare (which clears Moisture)
+        // and CaveCodec cache round-trip, while a dry kit floor stays Normal.
+        VerifyPreparedWetKitFooting(iceSystem, frozenBox);
 
         // Verify base block & overworld frozen water classification with tightened height bounds.
         Check.That(PlayerFooting.FromBlock(BlockId.SlimyRock).Kind == FootingKind.Wet
@@ -200,7 +209,65 @@ internal static class IceSystemChecks
         }
     }
 
-    private static CaveWaterGeometry BuildPreparedSheet(WaterZone zone, HashSet<(int X, int Z)> columns)
+    private static void VerifyPreparedSheetExtensionAndRockSeal()
+    {
+        // Row with raw open column centered at x=10.25 (cell 20) and an open CaveWaterShore extension at x=10.75 (cell 21),
+        // plus a solid-rock shore seal cell at x=11.25 (cell 22, all corners zero coverage alpha) (R11275-5).
+        const float SurfaceY = 12f;
+        HashSet<int> cells = [WaterZone.CellKey(new(10.25f, SurfaceY - 0.5f, 10.25f)), WaterZone.CellKey(new(10.75f, SurfaceY - 0.5f, 10.25f))];
+        WaterZone zone = new(WaterZoneKind.Pool, SurfaceY, cells, [new Vector2(10.25f, 10.25f)], [], [], Frozen: true);
+        // Open water at x < 11.0 (covering both x=10.25 and extension x=10.75), solid rock at x >= 11.0.
+        Func<Vector3, float> shape = p => p.X < 11.0f && p.Z >= 10.0f && p.Z < 10.5f ? 0.5f : -0.5f;
+        HashSet<(int X, int Z)> cols = [(20, 20), (21, 20), (22, 20)];
+        CaveWaterGeometry sheet = BuildPreparedSheet(zone, cols, shape);
+        CaveWaterGeometry.Keep(zone, sheet);
+
+        DungeonLayout synth = new("ice-extension", new DungeonVolume(1, 1, 1, BlockId.Air), Vector3.Zero, Vector3.Zero, [])
+        {
+            WaterZones = [zone],
+            Frozen = true,
+        };
+        Check.That(CaveFooting.InLayout(synth, new(10.25f, SurfaceY + 0.02f, 10.25f), false, false).Kind == FootingKind.Ice,
+            "original open column (x=10.25) reads cave-ice");
+        Check.That(CaveFooting.InLayout(synth, new(10.75f, SurfaceY + 0.02f, 10.25f), false, false).Kind == FootingKind.Ice,
+            "adjacent exposed CaveWaterShore extension column (x=10.75) preserves cave-ice grip (R11275-5)");
+        Check.That(CaveFooting.InLayout(synth, new(11.35f, SurfaceY + 0.02f, 10.25f), false, false).Kind == FootingKind.Normal,
+            "rock-buried shore seal column (zero water coverage alpha) retains dry Normal grip");
+        Check.That(CaveFooting.InLayout(synth, new(10.75f, SurfaceY + 0.50f, 10.25f), false, false).Kind == FootingKind.Normal,
+            "raised +0.50 m rock lip over extension column retains dry Normal grip");
+    }
+
+    private static void VerifyPreparedWetKitFooting(UndergroundSystem system, UndergroundBox box)
+    {
+        // Exercise the exact walking-world path: UnderCaves.Prepare clears layout.Moisture, then CaveCodec round-trips the cave.
+        // KitPlacement.Wet must still drive wet-kit footing on a damp floor while a dry kit floor stays Normal (R11275-4).
+        KitPlacement dampFloor = new(KitPiece.Floor, new Vector3(12f, 10f, 12f), 0f, new Vector2(8f / 6f, 8f / 6f), Vector2.Zero, Lit: false, Wet: 0.85f);
+        KitPlacement dryFloor = new(KitPiece.Floor, new Vector3(28f, 10f, 12f), 0f, new Vector2(8f / 6f, 8f / 6f), Vector2.Zero, Lit: false, Wet: 0.20f);
+        DungeonVolume volume = new(CavePlacement.BoxChunksX, CavePlacement.BoxChunksY, CavePlacement.BoxChunksZ, BlockId.Stone);
+        DungeonLayout raw = new("wet-kit-walk", volume, new(12f, 11f, 12f), new(28f, 11f, 12f), [])
+        {
+            Kit = [dampFloor, dryFloor],
+            Moisture = null,
+            Frozen = false,
+        };
+        DungeonCandidate candidate = new(0, 1UL, raw, new DungeonPlan(0, 1, default, 1, new(12, 11, 12), new(28, 11, 12), [], new(28, 11, 12)),
+            new DungeonVerdict(true, "ok", 0), volume);
+        CavePlacement placement = CavePlacement.ForPlanned(new PlannedBox(system, box), []);
+        UndergroundCave prepared = UnderCaves.Prepare(candidate, placement);
+        UndergroundCave? decoded = CaveCodec.Decode(CaveCodec.Encode(prepared));
+        Check.That(decoded is not null && decoded.Layout.Moisture is null && decoded.Layout.Kit.Count == 2,
+            "prepared and cached walking-world cave clears Moisture while preserving KitPlacement.Wet");
+        if (decoded is null) return;
+
+        FootingSample onDamp = CaveFooting.InLayout(decoded.Layout, new(12f, 11.02f, 12f), liveStreams: false, dripsActive: false);
+        FootingSample onDry = CaveFooting.InLayout(decoded.Layout, new(28f, 11.02f, 12f), liveStreams: false, dripsActive: false);
+        Check.That(onDamp.Kind == FootingKind.Wet && onDamp.Source == "wet-kit",
+            $"damp ruin kit floor preserves wet-kit footing through preparation and cache load (got {onDamp})");
+        Check.That(onDry.Kind == FootingKind.Normal,
+            $"dry ruin kit floor retains Normal footing through preparation and cache load (got {onDry})");
+    }
+
+    private static CaveWaterGeometry BuildPreparedSheet(WaterZone zone, HashSet<(int X, int Z)> columns, Func<Vector3, float>? shape)
     {
         float step = CaveWaterShore.Column;
         List<Vector3> positions = [];
@@ -213,9 +280,11 @@ internal static class IceSystemChecks
             if (corners.TryGetValue((x, z), out uint at)) return at;
             at = (uint)positions.Count;
             corners[(x, z)] = at;
-            positions.Add(DungeonCollision.InSession(new Vector3(x * step, zone.Surface, z * step)));
+            Vector3 p = new(x * step, zone.Surface, z * step);
+            positions.Add(DungeonCollision.InSession(p));
             normals.Add(Vector3.UnitY);
-            colours.Add(new Color(1f, 1f, 1f, 1f));
+            float alpha = shape is null || shape(p - (Vector3.UnitY * 0.05f)) > 0f ? 1f : 0f;
+            colours.Add(new Color(1f, 1f, 1f, alpha));
             return at;
         }
 

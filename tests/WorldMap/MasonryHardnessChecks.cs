@@ -28,125 +28,159 @@ internal static class MasonryHardnessChecks
         Func<double, double, double> ground = planned.Ground;
         TowerGates gates = new(() => planned, () => Vector3.Zero);
 
-        PlannedUnderground.PlacedStructure? mega = null;
-        PlannedUnderground.PlacedStructure? exc = null;
+        List<PlannedUnderground.PlacedStructure> megas = [];
+        List<PlannedUnderground.PlacedStructure> excs = [];
         foreach (BuriedCity city in MapRegions.For(map).Drainage.RuinPlan.Cities)
         {
             foreach (PlannedUnderground.PlacedStructure s in planned.StructuresNear(city.X, city.Z, city.Radius + 2000))
             {
-                if (mega is null && s.Structure.Megastructure is not null) mega = s;
-                if (exc is null && s.Structure.Excavation is not null) exc = s;
-                if (mega is not null && exc is not null) break;
+                if (s.Structure.Megastructure is not null && megas.Count < 4) megas.Add(s);
+                if (s.Structure.Excavation is not null && excs.Count < 4) excs.Add(s);
             }
 
-            if (mega is not null && exc is not null) break;
+            if (megas.Count >= 4 && excs.Count >= 4) break;
         }
 
-        Check.That(mega is not null && exc is not null, "golden continent has both a canyon megastructure and an excavation");
-        if (mega is not null) VerifyMegastructure(mega, ground, caves, gates);
-        if (exc is not null) VerifyExcavation(exc, ground, caves, gates);
+        Check.That(megas.Count > 0 && excs.Count > 0, "golden continent has both canyon megastructures and excavations");
+        if (megas.Count > 0) VerifyMegastructures(megas, ground, caves, gates);
+        if (excs.Count > 0) VerifyExcavations(excs, ground, caves, gates);
     }
 
-    private static void VerifyMegastructure(PlannedUnderground.PlacedStructure placed, Func<double, double, double> ground,
+    private static void VerifyMegastructures(IReadOnlyList<PlannedUnderground.PlacedStructure> structures, Func<double, double, double> ground,
         CaveUnderground caves, TowerGates gates)
     {
-        bool foundAncient = false, foundLooseRubble = false;
-        for (int b = 0; b < placed.Boxes.Count && (!foundAncient || !foundLooseRubble); b++)
+        bool foundAncientWall = false, foundAncientCobble = false, foundLooseRubble = false;
+        bool codecChecked = false;
+        foreach (PlannedUnderground.PlacedStructure placed in structures)
         {
-            CavePlacement placement = placed.Boxes[b];
-            MegastructureBoxes.Built built = MegastructureBoxes.Build(placed.Structure, b, ground);
-            UndergroundCave prepared = MegastructureBoxes.Prepare(placed.Structure, b, placement, ground);
-            caves.Admit(placement, prepared.Interior);
-
-            // Round-trip CaveCodec Format 6 on the first box with Ancient masonry.
-            if (b == 0 && prepared.Interior.AncientMasonry is byte[] origMask)
+            for (int b = 0; b < placed.Boxes.Count && (!foundAncientWall || !foundAncientCobble || !foundLooseRubble); b++)
             {
-                UndergroundCave? decoded = CaveCodec.Decode(CaveCodec.Encode(prepared));
-                Check.That(decoded is not null && decoded.Interior.AncientMasonry is byte[] back && origMask.SequenceEqual(back),
-                    $"{placed.Structure.Id}: CaveCodec Format {CaveCodec.Format} round-trips AncientMasonry mask bit-for-bit");
+                CavePlacement placement = placed.Boxes[b];
+                MegastructureBoxes.Built built = MegastructureBoxes.Build(placed.Structure, b, ground);
+                UndergroundCave prepared = MegastructureBoxes.Prepare(placed.Structure, b, placement, ground);
+                caves.Admit(placement, prepared.Interior);
+
+                if (!codecChecked && prepared.Interior.AncientMasonry is byte[] origMask)
+                {
+                    UndergroundCave? decoded = CaveCodec.Decode(CaveCodec.Encode(prepared));
+                    Check.That(decoded is not null && decoded.Interior.AncientMasonry is byte[] back && origMask.SequenceEqual(back),
+                        $"{placed.Structure.Id}: CaveCodec Format {CaveCodec.Format} round-trips AncientMasonry mask bit-for-bit");
+                    codecChecked = true;
+                }
+
+                DungeonVolume vol = built.Candidate.AllVoxels.Volume;
+                for (int z = 0; z < CavePlacement.SizeZ && (!foundAncientWall || !foundAncientCobble || !foundLooseRubble); z++)
+                for (int y = 0; y < CavePlacement.SizeY && (!foundAncientWall || !foundAncientCobble || !foundLooseRubble); y++)
+                for (int x = 0; x < CavePlacement.SizeX && (!foundAncientWall || !foundAncientCobble || !foundLooseRubble); x++)
+                {
+                    int at = prepared.Interior.Index(x, y, z);
+                    ushort mat = prepared.Interior.Materials[at];
+                    if (mat == CaveInterior.PassThrough || mat == (ushort)BlockId.Air) continue;
+                    BlockId pre = vol.At(x, y, z);
+                    Vector3 world = placement.ToWorld(new Vector3(x + 0.5f, y + 0.5f, z + 0.5f));
+                    VoxelAddress cell = new((long)MathF.Floor(world.X), (long)MathF.Floor(world.Y), (long)MathF.Floor(world.Z));
+                    if (!placement.InBox(cell.X, cell.Y, cell.Z, out int ci, out int cj, out int ck) || ci != x || cj != y || ck != z)
+                        continue;
+
+                    if (!foundAncientWall && pre is BlockId.Stone or BlockId.Brick)
+                    {
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        Check.That(ov is { IsAncientMasonry: true, Label: "Ancient megastructure masonry" } && double.IsPositiveInfinity(ov.Value.Hardness),
+                            $"{placed.Structure.Id} box {b}: prepared structural wall ({pre} -> {(BlockId)mat}) refuses pick as Unbreakable (got {ov})");
+                        foundAncientWall = true;
+                    }
+                    else if (!foundAncientCobble && pre == BlockId.Cobblestone)
+                    {
+                        // Bridge deck / basin / lecture hall tiered floor remapped to Rubble must stay Unbreakable (R11289-3).
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        Check.That((BlockId)mat == BlockId.Rubble && ov is { IsAncientMasonry: true, Label: "Ancient megastructure masonry" } && double.IsPositiveInfinity(ov.Value.Hardness),
+                            $"{placed.Structure.Id} box {b}: prepared Ancient Cobblestone (stored as {(BlockId)mat}) refuses pick as Unbreakable (got {ov})");
+                        foundAncientCobble = true;
+                    }
+                    else if (!foundLooseRubble && pre == BlockId.Rubble && (BlockId)mat == BlockId.Rubble)
+                    {
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        double baseHardness = BlockRegistry.Get(BlockId.Rubble).Hardness;
+                        Check.That(ov is null && TerrainEditStrength.DefaultDig >= baseHardness,
+                            $"{placed.Structure.Id} box {b}: prepared loose approach Rubble stays diggable by normal pick (override={ov}, baseHardness={baseHardness})");
+                        foundLooseRubble = true;
+                    }
+                }
             }
 
-            DungeonVolume vol = built.Candidate.AllVoxels.Volume;
-            for (int z = 0; z < CavePlacement.SizeZ && (!foundAncient || !foundLooseRubble); z++)
-            for (int y = 0; y < CavePlacement.SizeY && (!foundAncient || !foundLooseRubble); y++)
-            for (int x = 0; x < CavePlacement.SizeX && (!foundAncient || !foundLooseRubble); x++)
-            {
-                int at = prepared.Interior.Index(x, y, z);
-                ushort mat = prepared.Interior.Materials[at];
-                if (mat == CaveInterior.PassThrough || mat == (ushort)BlockId.Air) continue;
-                BlockId pre = vol.At(x, y, z);
-                Vector3 world = placement.ToWorld(new Vector3(x + 0.5f, y + 0.5f, z + 0.5f));
-                VoxelAddress cell = new((long)MathF.Floor(world.X), (long)MathF.Floor(world.Y), (long)MathF.Floor(world.Z));
-                if (!placement.InBox(cell.X, cell.Y, cell.Z, out int ci, out int cj, out int ck) || ci != x || cj != y || ck != z)
-                    continue;
-
-                if (!foundAncient && pre is BlockId.Stone or BlockId.Brick)
-                {
-                    CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
-                    Check.That(ov is { IsAncientMasonry: true, Label: "Ancient megastructure masonry" } && double.IsPositiveInfinity(ov.Value.Hardness),
-                        $"{placed.Structure.Id} box {b}: prepared structural masonry ({pre} -> {(BlockId)mat}) refuses pick as Unbreakable (got {ov})");
-                    foundAncient = true;
-                }
-                else if (!foundLooseRubble && pre == BlockId.Rubble && (BlockId)mat == BlockId.Rubble)
-                {
-                    CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
-                    double baseHardness = BlockRegistry.Get(BlockId.Rubble).Hardness;
-                    Check.That(ov is null && TerrainEditStrength.DefaultDig >= baseHardness,
-                        $"{placed.Structure.Id} box {b}: prepared loose approach Rubble stays diggable by normal pick (override={ov}, baseHardness={baseHardness})");
-                    foundLooseRubble = true;
-                }
-            }
+            if (foundAncientWall && foundAncientCobble && foundLooseRubble) break;
         }
 
-        Check.That(foundAncient && foundLooseRubble,
-            $"{placed.Structure.Id}: verified both prepared structural masonry ({foundAncient}) and prepared loose rubble ({foundLooseRubble})");
+        Check.That(foundAncientWall && foundAncientCobble && foundLooseRubble,
+            $"megastructures: verified structural wall ({foundAncientWall}), Ancient cobblestone ({foundAncientCobble}), and loose rubble ({foundLooseRubble})");
     }
 
-    private static void VerifyExcavation(PlannedUnderground.PlacedStructure placed, Func<double, double, double> ground,
+    private static void VerifyExcavations(IReadOnlyList<PlannedUnderground.PlacedStructure> structures, Func<double, double, double> ground,
         CaveUnderground caves, TowerGates gates)
     {
-        bool foundAncientBrick = false, foundDiggerCobble = false;
-        for (int b = 0; b < placed.Boxes.Count && (!foundAncientBrick || !foundDiggerCobble); b++)
+        bool foundAncientBrick = false, foundAncientCobble = false, foundDiggerCobble = false, foundDiggerBrickPlinth = false;
+        foreach (PlannedUnderground.PlacedStructure placed in structures)
         {
-            CavePlacement placement = placed.Boxes[b];
-            ExcavationBoxes.Built built = ExcavationBoxes.Build(placed.Structure, b, ground);
-            UndergroundCave prepared = ExcavationBoxes.Prepare(placed.Structure, b, placement, ground);
-            caves.Admit(placement, prepared.Interior);
-
-            DungeonVolume vol = built.Candidate.AllVoxels.Volume;
-            for (int z = 0; z < CavePlacement.SizeZ && (!foundAncientBrick || !foundDiggerCobble); z++)
-            for (int y = 0; y < CavePlacement.SizeY && (!foundAncientBrick || !foundDiggerCobble); y++)
-            for (int x = 0; x < CavePlacement.SizeX && (!foundAncientBrick || !foundDiggerCobble); x++)
+            for (int b = 0; b < placed.Boxes.Count && (!foundAncientBrick || !foundAncientCobble || !foundDiggerCobble || !foundDiggerBrickPlinth); b++)
             {
-                int at = prepared.Interior.Index(x, y, z);
-                ushort mat = prepared.Interior.Materials[at];
-                if (mat == CaveInterior.PassThrough || mat == (ushort)BlockId.Air) continue;
-                BlockId pre = vol.At(x, y, z);
-                Vector3 world = placement.ToWorld(new Vector3(x + 0.5f, y + 0.5f, z + 0.5f));
-                VoxelAddress cell = new((long)MathF.Floor(world.X), (long)MathF.Floor(world.Y), (long)MathF.Floor(world.Z));
-                if (!placement.InBox(cell.X, cell.Y, cell.Z, out int ci, out int cj, out int ck) || ci != x || cj != y || ck != z)
-                    continue;
+                CavePlacement placement = placed.Boxes[b];
+                ExcavationBoxes.Built built = ExcavationBoxes.Build(placed.Structure, b, ground);
+                UndergroundCave prepared = ExcavationBoxes.Prepare(placed.Structure, b, placement, ground);
+                caves.Admit(placement, prepared.Interior);
 
-                if (!foundAncientBrick && pre == BlockId.Brick)
+                DungeonVolume vol = built.Candidate.AllVoxels.Volume;
+                for (int z = 0; z < CavePlacement.SizeZ && (!foundAncientBrick || !foundAncientCobble || !foundDiggerCobble || !foundDiggerBrickPlinth); z++)
+                for (int y = 0; y < CavePlacement.SizeY && (!foundAncientBrick || !foundAncientCobble || !foundDiggerCobble || !foundDiggerBrickPlinth); y++)
+                for (int x = 0; x < CavePlacement.SizeX && (!foundAncientBrick || !foundAncientCobble || !foundDiggerCobble || !foundDiggerBrickPlinth); x++)
                 {
-                    // Brick was remapped to Rubble during UnderCaves.Prepare, yet AncientMasonry preserves its protection!
-                    CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
-                    Check.That((BlockId)mat == BlockId.Rubble && ov is { IsAncientMasonry: true, Label: "Ancient ruin masonry" } && double.IsPositiveInfinity(ov.Value.Hardness),
-                        $"{placed.Structure.Id} box {b}: prepared excavation Brick (stored as {(BlockId)mat}) still refuses pick as Ancient ruin masonry (got {ov})");
-                    foundAncientBrick = true;
-                }
-                else if (!foundDiggerCobble && pre == BlockId.Cobblestone)
-                {
-                    CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
-                    Check.That(ov is null && TerrainEditStrength.DefaultDig >= BlockRegistry.Get((BlockId)mat).Hardness,
-                        $"{placed.Structure.Id} box {b}: digger Cobblestone portal (stored as {(BlockId)mat}) remains diggable (got {ov})");
-                    foundDiggerCobble = true;
+                    int at = prepared.Interior.Index(x, y, z);
+                    ushort mat = prepared.Interior.Materials[at];
+                    if (mat == CaveInterior.PassThrough || mat == (ushort)BlockId.Air) continue;
+                    BlockId pre = vol.At(x, y, z);
+                    bool isAncient = built.Ancient[at];
+                    Vector3 world = placement.ToWorld(new Vector3(x + 0.5f, y + 0.5f, z + 0.5f));
+                    VoxelAddress cell = new((long)MathF.Floor(world.X), (long)MathF.Floor(world.Y), (long)MathF.Floor(world.Z));
+                    if (!placement.InBox(cell.X, cell.Y, cell.Z, out int ci, out int cj, out int ck) || ci != x || cj != y || ck != z)
+                        continue;
+
+                    if (!foundAncientBrick && isAncient && pre == BlockId.Brick)
+                    {
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        Check.That((BlockId)mat == BlockId.Rubble && ov is { IsAncientMasonry: true, Label: "Ancient ruin masonry" } && double.IsPositiveInfinity(ov.Value.Hardness),
+                            $"{placed.Structure.Id} box {b}: prepared Ancient Brick building (stored as {(BlockId)mat}) refuses pick (got {ov})");
+                        foundAncientBrick = true;
+                    }
+                    else if (!foundAncientCobble && isAncient && pre == BlockId.Cobblestone)
+                    {
+                        // Ancient building stair tread / vault floor / city paving remapped to Rubble must stay Unbreakable (R11289-3).
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        Check.That((BlockId)mat == BlockId.Rubble && ov is { IsAncientMasonry: true, Label: "Ancient ruin masonry" } && double.IsPositiveInfinity(ov.Value.Hardness),
+                            $"{placed.Structure.Id} box {b}: prepared Ancient Cobblestone stair/floor (stored as {(BlockId)mat}) refuses pick (got {ov})");
+                        foundAncientCobble = true;
+                    }
+                    else if (!foundDiggerCobble && !isAncient && pre == BlockId.Cobblestone)
+                    {
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        Check.That(ov is null && TerrainEditStrength.DefaultDig >= BlockRegistry.Get((BlockId)mat).Hardness,
+                            $"{placed.Structure.Id} box {b}: digger Cobblestone portal (stored as {(BlockId)mat}) remains diggable (got {ov})");
+                        foundDiggerCobble = true;
+                    }
+                    else if (!foundDiggerBrickPlinth && !isAncient && pre == BlockId.Brick)
+                    {
+                        // Diggers' brick monitor plinth must retain ordinary diggable hardness, not Ancient protection (R11289-3).
+                        CellHardness? ov = gates.HardnessOverride(cell, mat, caves);
+                        Check.That(ov is null && TerrainEditStrength.DefaultDig >= BlockRegistry.Get((BlockId)mat).Hardness,
+                            $"{placed.Structure.Id} box {b}: diggers' Brick monitor plinth (stored as {(BlockId)mat}) remains diggable (got {ov})");
+                        foundDiggerBrickPlinth = true;
+                    }
                 }
             }
+
+            if (foundAncientBrick && foundAncientCobble && foundDiggerCobble && foundDiggerBrickPlinth) break;
         }
 
-        Check.That(foundAncientBrick && foundDiggerCobble,
-            $"{placed.Structure.Id}: verified both prepared excavation Brick ({foundAncientBrick}) and digger Cobblestone ({foundDiggerCobble})");
+        Check.That(foundAncientBrick && foundAncientCobble && foundDiggerCobble && foundDiggerBrickPlinth,
+            $"excavations: verified Ancient Brick ({foundAncientBrick}), Ancient Cobblestone ({foundAncientCobble}), digger Cobblestone ({foundDiggerCobble}), and digger Brick plinth ({foundDiggerBrickPlinth})");
     }
 
     internal static void DungeonDensityBrushes()

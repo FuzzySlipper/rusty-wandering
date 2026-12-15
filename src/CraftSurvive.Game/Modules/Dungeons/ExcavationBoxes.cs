@@ -124,7 +124,7 @@ internal static class ExcavationBoxes
     /// A box's voxels and which of them the structure holds (the rest pass through), with its layout for dressing, and its voxels
     /// before the kit drew its walls as pieces (what a walk check reads: the kit's pieces collide where its walls stood).
     /// </summary>
-    internal sealed record Built(DungeonCandidate Candidate, bool[] Authored, string Readout, DungeonVolume Voxels)
+    internal sealed record Built(DungeonCandidate Candidate, bool[] Authored, bool[] Ancient, string Readout, DungeonVolume Voxels)
     {
         /// <summary>The ramp's surface (box-local height) over each of its columns, x fastest, NaN off it; null where none.</summary>
         internal float[]? Ramp { get; init; }
@@ -139,11 +139,12 @@ internal static class ExcavationBoxes
     {
         Built built = Build(structure, box, ground);
         DungeonCandidate candidate = preKit ? built.Candidate with { Layout = built.Candidate.Layout with { KitDrawn = null }, Walkable = built.Voxels } : built.Candidate;
-        // Surviving Ancient brick buildings stay Unbreakable even after CaveMaterials.Underground remaps Brick to Rubble;
-        // modern digger Cobblestone portals, timber, natural Stone shell, and ramp Gravel/Sand/Dirt stay diggable (#11289 R11289-2).
+        // Preserve exact generated Ancient build provenance: Ancient buildings' Brick/Cobblestone/Stone walls, stair treads,
+        // vault floors, and city paving stay Unbreakable even after CaveMaterials.Underground remaps them to Rubble/CaveLimestone,
+        // while modern diggers' Cobblestone portals, Brick monitor plinths, timber, and fill stay diggable (#11289 R11289-2, R11289-3).
         UndergroundCave cave = UnderCaves.Prepare(candidate, placement,
-            isAncientMasonry: (i, j, k, block) => built.Authored[(((k * SizeY) + j) * SizeX) + i]
-                && block == BlockId.Brick);
+            isAncientMasonry: (i, j, k, block) => built.Ancient[(((k * SizeY) + j) * SizeX) + i]
+                && block is BlockId.Stone or BlockId.Brick or BlockId.Cobblestone);
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
         {
@@ -195,6 +196,7 @@ internal static class ExcavationBoxes
     {
         internal DungeonVolume Volume { get; } = new(CavePlacement.BoxChunksX, CavePlacement.BoxChunksY, CavePlacement.BoxChunksZ, BlockId.Stone);
         internal bool[] Authored { get; } = new bool[SizeX * SizeY * SizeZ];
+        internal bool[] Ancient { get; } = new bool[SizeX * SizeY * SizeZ];
         internal DungeonRandom Random { get; } = new(seed);
         internal ulong Seed => seed;
 
@@ -204,10 +206,12 @@ internal static class ExcavationBoxes
 
         internal BlockId At(int x, int y, int z) => Volume.At(x, y, z);
 
-        internal void Set(int x, int y, int z, BlockId block)
+        internal void Set(int x, int y, int z, BlockId block, bool ancient = false)
         {
             if (!Inside(x, y, z)) return;
-            Authored[(((z * SizeY) + y) * SizeX) + x] = true;
+            int at = (((z * SizeY) + y) * SizeX) + x;
+            Authored[at] = true;
+            Ancient[at] = ancient;
             Volume.Set(x, y, z, block);
         }
 
@@ -416,7 +420,8 @@ internal static class ExcavationBoxes
         {
             if (roof[x, z] < 0) continue;
             canvas.Fill(x, floor, z, x, Math.Min(SizeY - 2, roof[x, z]), z, BlockId.Air);
-            canvas.Set(x, floor - 1, z, BlockId.Cobblestone);
+            // The hall's floor is the buried Ancient city's paving (overwritten below where diggers cut a sluice or hearth).
+            canvas.Set(x, floor - 1, z, BlockId.Cobblestone, ancient: true);
         }
 
         // Pillars of fill left standing, flared at foot and head.
@@ -470,7 +475,8 @@ internal static class ExcavationBoxes
                 for (int y = SlabY(my); y < SlabY(my) + Storey; y++)
                 for (int x = mx * Cell; x < (mx + 1) * Cell; x++)
                 {
-                    canvas.Set(x, y, z, building.At(x, y, z));
+                    BlockId cellBlock = building.At(x, y, z);
+                    canvas.Set(x, y, z, cellBlock, ancient: cellBlock is BlockId.Stone or BlockId.Brick or BlockId.Cobblestone);
                 }
             }
         }
@@ -486,7 +492,7 @@ internal static class ExcavationBoxes
                 int x = sx != 0 ? centreX + (sx > 0 ? through : -through - 1) : centreX + across;
                 int z = sz != 0 ? centreZ + (sz > 0 ? through : -through - 1) : centreZ + across;
                 if (!Canvas.Inside(x, walked, z)) continue;
-                canvas.Set(x, walked - 1, z, BlockId.Cobblestone);
+                canvas.Set(x, walked - 1, z, BlockId.Cobblestone, ancient: true);
                 for (int y = walked; y < walked + DoorHeight; y++) canvas.Set(x, y, z, BlockId.Air);
             }
         }
@@ -967,6 +973,6 @@ internal static class ExcavationBoxes
         DungeonPlan plan = new(canvas.Seed, 0, DungeonMix.Balanced, 1, arrival, arrival,
             [.. modules.Select(m => ModularDungeon.Floor(m, 0, 0))], vault is PlacedModule v ? ModularDungeon.Floor(v, 0, 0) : arrival);
         DungeonVolume drawn = layout.KitDrawn ?? canvas.Volume;
-        return new Built(new DungeonCandidate(0, canvas.Seed, layout, plan, new DungeonVerdict(true, readout, 0), drawn), canvas.Authored, readout, canvas.Volume);
+        return new Built(new DungeonCandidate(0, canvas.Seed, layout, plan, new DungeonVerdict(true, readout, 0), drawn), canvas.Authored, canvas.Ancient, readout, canvas.Volume);
     }
 }

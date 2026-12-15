@@ -1,18 +1,21 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Player;
+using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Dungeons;
 
 /// <summary>
 /// Pure cave and dungeon surface footing classification (#11275):
-/// frozen cave pools/lakes read as <see cref="FootingKind.Ice"/> only within the prepared ice sheet footprint
-/// and flat sheet support height (never leaking onto raised adjacent rock lips); active stalactite drip landings
-/// (<see cref="DungeonLayout.DripFalls"/>), ruin drip marks, running stream beds, and damp ruin kit stone read as
-/// <see cref="FootingKind.Wet"/>.
+/// frozen cave pools/lakes read as <see cref="FootingKind.Ice"/> across the full exposed footprint of the
+/// prepared <see cref="CaveWaterGeometry"/> sheet (including <see cref="CaveWaterShore"/> open extensions)
+/// at flat sheet support height, while excluding rock-buried shore seal triangles and raised adjacent rock
+/// lips; active stalactite drip landings (<see cref="DungeonLayout.DripFalls"/>), ruin drip marks, running
+/// stream beds, and damp ruin kit pieces (preserving per-piece <see cref="KitPlacement.Wet"/> through
+/// preparation and cache load) read as <see cref="FootingKind.Wet"/>.
 /// </summary>
 internal static class CaveFooting
 {
-    /// <summary>Half-cell extent (0.25 m) plus small capsule contact margin (0.13 m) around an open ice surface column.</summary>
+    /// <summary>Fallback half-cell + capsule margin around raw open columns when no prepared sheet is attached.</summary>
     internal const float OpenIceColumnReach = 0.38f;
 
     /// <summary>Tight vertical support band around a flat frozen cave sheet so raised rock lips (e.g. +0.50 m) keep dry grip.</summary>
@@ -30,12 +33,16 @@ internal static class CaveFooting
     private const float StreamFloorMargin = 0.35f;
     private const float StreamFloorVerticalTolerance = 1.25f;
 
+    /// <summary>Vertical tolerance around a walked ruin kit floor or ledge surface (Origin.Y + 1 m).</summary>
+    private const float KitFloorVerticalTolerance = 0.65f;
+    private const float KitPieceInterior = ModuleCanvas.CellSize - 2f;
+
     /// <summary>
     /// Classifies cave footing at <paramref name="layoutFeet"/> (canonical cave layout metres).
     /// </summary>
     internal static FootingSample InLayout(DungeonLayout layout, Vector3 layoutFeet, bool liveStreams, bool dripsActive = true)
     {
-        // 1. Frozen cave pools and lakes (#11234, #11275): bound strictly to the flat ice sheet height and footprint.
+        // 1. Frozen cave pools and lakes (#11234, #11275): bound strictly to the flat ice sheet height and exposed footprint.
         foreach (WaterZone zone in layout.WaterZones)
         {
             if (!zone.Frozen || zone.SurfaceColumns.Count == 0) continue;
@@ -82,11 +89,19 @@ internal static class CaveFooting
             }
         }
 
-        // 5. Damp ruin kit stone from DungeonMoisture (#10092, #11275): frozen cave boxes have no liquid dampness.
-        if (!layout.Frozen && layout.Moisture is DungeonMoisture moisture
-            && moisture.At(layoutFeet + (Vector3.UnitY * 0.5f)) >= PlayerConstants.WetKitMoistureThreshold)
+        // 5. Damp ruin kit stone (#10092, #11275 R11275-4): read per-piece KitPlacement.Wet directly so the cue survives
+        //    UnderCaves.Prepare (which clears layout.Moisture) and CaveStore cache reload, falling back to DungeonMoisture
+        //    in separate-space dungeons where Moisture is retained.
+        if (!layout.Frozen)
         {
-            return FootingSample.Wet("wet-kit");
+            if (IsOnWetKitPiece(layout.Kit, layoutFeet))
+                return FootingSample.Wet("wet-kit");
+
+            if (layout.Moisture is DungeonMoisture moisture
+                && moisture.At(layoutFeet + (Vector3.UnitY * 0.5f)) >= PlayerConstants.WetKitMoistureThreshold)
+            {
+                return FootingSample.Wet("wet-kit");
+            }
         }
 
         return FootingSample.Normal;
@@ -94,8 +109,9 @@ internal static class CaveFooting
 
     /// <summary>
     /// Whether <paramref name="layoutFeet"/> is supported by the flat frozen ice sheet of <paramref name="zone"/>.
-    /// Checks tight support height around <see cref="WaterZone.Surface"/>, open ice surface column coverage, and
-    /// prepared <see cref="CaveWaterGeometry"/> triangle footprint when prepared (#11275 R11275-2).
+    /// Uses the prepared <see cref="CaveWaterGeometry"/> exposed triangles (including <see cref="CaveWaterShore"/>
+    /// open extensions while excluding zero-alpha rock-buried shore seal triangles, #11275 R11275-2 &amp; R11275-5),
+    /// with a fallback to raw <see cref="WaterZone.SurfaceColumns"/> when unprepared.
     /// </summary>
     internal static bool IsOnFrozenSheet(WaterZone zone, Vector3 layoutFeet)
     {
@@ -103,37 +119,97 @@ internal static class CaveFooting
         if (layoutFeet.Y < zone.Surface - IceSupportBelow || layoutFeet.Y > zone.Surface + IceSupportAbove)
             return false;
 
-        // Require horizontal support over an open ice surface column (excluding solid-rock shore seal columns).
-        bool overOpenColumn = false;
+        if (CaveWaterGeometry.Of(zone) is CaveWaterGeometry sheet)
+            return PointOnPreparedSheet(sheet, layoutFeet.X, layoutFeet.Z);
+
         foreach (Vector2 col in zone.SurfaceColumns)
         {
             if (MathF.Abs(layoutFeet.X - col.X) <= OpenIceColumnReach
                 && MathF.Abs(layoutFeet.Z - col.Y) <= OpenIceColumnReach)
             {
-                overOpenColumn = true;
-                break;
+                return true;
             }
         }
 
-        if (!overOpenColumn) return false;
+        return false;
+    }
 
-        // When the prepared collision/render sheet exists, confirm the point lies inside its upward-facing footprint.
-        if (CaveWaterGeometry.Of(zone) is CaveWaterGeometry sheet)
-            return PointOnPreparedSheet(sheet, layoutFeet.X, layoutFeet.Z);
+    private static bool IsOnWetKitPiece(IReadOnlyList<KitPlacement> kit, Vector3 layoutFeet)
+    {
+        for (int i = 0; i < kit.Count; i++)
+        {
+            KitPlacement piece = kit[i];
+            if (piece.Wet < PlayerConstants.WetKitMoistureThreshold) continue;
+            if (IsStandingOnKitPiece(piece, layoutFeet)) return true;
+        }
 
-        return true;
+        return false;
+    }
+
+    private static bool IsStandingOnKitPiece(KitPlacement piece, Vector3 layoutFeet)
+    {
+        switch (piece.Piece)
+        {
+            case KitPiece.Floor:
+            case KitPiece.FloorHeaved:
+            {
+                float surfaceY = piece.Origin.Y + 1f;
+                if (MathF.Abs(layoutFeet.Y - surfaceY) > KitFloorVerticalTolerance) return false;
+                Vector3 local = ToPieceLocal(piece, layoutFeet);
+                float halfX = (piece.Stretch.X * KitPieceInterior * 0.5f) + 0.15f;
+                float halfZ = (piece.Stretch.Y * KitPieceInterior * 0.5f) + 0.15f;
+                return MathF.Abs(local.X) <= halfX && MathF.Abs(local.Z) <= halfZ;
+            }
+            case KitPiece.Ledge1:
+            case KitPiece.Ledge2:
+            case KitPiece.Ledge4:
+            {
+                float surfaceY = piece.Origin.Y + 1f;
+                if (MathF.Abs(layoutFeet.Y - surfaceY) > KitFloorVerticalTolerance) return false;
+                Vector3 local = ToPieceLocal(piece, layoutFeet);
+                float depth = piece.Piece == KitPiece.Ledge1 ? 1f : piece.Piece == KitPiece.Ledge2 ? 2f : 4f;
+                float halfX = (2f * piece.Stretch.X) + 0.15f;
+                return MathF.Abs(local.X) <= halfX && local.Z >= -depth - 0.25f && local.Z <= 0.25f;
+            }
+            case KitPiece.Stair:
+            {
+                if (layoutFeet.Y < piece.Origin.Y + 0.35f || layoutFeet.Y > piece.Origin.Y + ModuleCanvas.StoreyHeight + 1.25f)
+                    return false;
+                Vector3 local = ToPieceLocal(piece, layoutFeet);
+                return local.X >= -0.25f && local.X <= 3.25f && local.Z >= -0.25f && local.Z <= ModuleCanvas.StoreyHeight + 1.25f;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private static Vector3 ToPieceLocal(KitPlacement piece, Vector3 layoutPoint)
+    {
+        Vector3 delta = layoutPoint - piece.Origin;
+        Vector3 unrotated = piece.Turn == 0f
+            ? delta
+            : Vector3.Transform(delta, Quaternion.CreateFromAxisAngle(Vector3.UnitY, -piece.Turn));
+        return new Vector3(unrotated.X - piece.Shift.X, unrotated.Y, unrotated.Z - piece.Shift.Y);
     }
 
     private static bool PointOnPreparedSheet(CaveWaterGeometry sheet, float x, float z)
     {
-        const float Margin = 0.14f;
+        const float Margin = 0.10f;
         Vector3[] positions = sheet.Positions;
         Vector3[] normals = sheet.Normals;
+        Color[] colours = sheet.Colours;
         uint[] indices = sheet.Indices;
         for (int i = 0; i + 2 < indices.Length; i += 3)
         {
             uint ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
             if (normals[ia].Y <= 0.5f) continue;
+            // Exclude purely rock-buried shore seal triangles whose corners all have zero water depth/coverage alpha.
+            if (colours.Length > Math.Max(ia, Math.Max(ib, ic))
+                && colours[ia].A <= 0f && colours[ib].A <= 0f && colours[ic].A <= 0f)
+            {
+                continue;
+            }
+
             Vector3 a = positions[ia], b = positions[ib], c = positions[ic];
             float minX = MathF.Min(a.X, MathF.Min(b.X, c.X)) - Margin;
             float maxX = MathF.Max(a.X, MathF.Max(b.X, c.X)) + Margin;
