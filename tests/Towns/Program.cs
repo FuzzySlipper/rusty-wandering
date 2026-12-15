@@ -1461,8 +1461,15 @@ Check.Section("culture: the catalog reads, and towns draw Lee-wide, valleys thei
 {
     string catalogJson = Encoding.UTF8.GetString(files["culture/catalog.json"].Span);
     TownCulture culture = TownCulture.Read(catalogJson);
-    Check.That(culture.LeeWide.Count >= 4 && culture.Regional.Count >= 6, "the starter catalog has its Lee-wide and regional traditions");
-    Check.That(culture.Austere.Count > 0, "an austere Lee-wide tradition stands for the institutions");
+    Check.That(culture.LeeWide.Count >= 18 && culture.Regional.Count >= 24,
+        $"the expanded catalog has broad Lee-wide ({culture.LeeWide.Count}) and regional ({culture.Regional.Count}) coverage (#11728)");
+    Check.That(culture.Austere.Count >= 3,
+        $"multiple austere Lee-wide traditions stand for the institutions (got {culture.Austere.Count}, #11728)");
+    foreach (string tag in TownCulture.Affinities)
+    {
+        int matching = culture.Regional.Count(t => t.Affinities.Contains(tag, StringComparer.Ordinal));
+        Check.That(matching >= 2, $"regional folkways cover '{tag}' valleys with at least 2 traditions (got {matching}, #11728)");
+    }
 
     // A river network: 0 -> 1 -> 2 (trunk) -> 3 (trunk, the mouth); 4 -> 2. A valley runs to the trunk it meets.
     int[] down = [1, 2, 3, -1, 2];
@@ -1477,7 +1484,7 @@ Check.Section("culture: the catalog reads, and towns draw Lee-wide, valleys thei
     Check.That(given.Length == TownCulture.VarietiesPerValley && given.Distinct().Count() == given.Length && given.All(t => t.Scope == CultureScope.Regional),
         "a valley is given distinct regional traditions");
     Check.That(given.SequenceEqual(culture.VarietiesOf("reach:1")), "the same valley is given the same traditions");
-    Check.That(Enumerable.Range(0, 200).Select(k => culture.VarietiesOf($"reach:{k}")[0].Id).Distinct().Count() >= culture.Regional.Count - 1,
+    Check.That(Enumerable.Range(0, 400).Select(k => culture.VarietiesOf($"reach:{k}")[0].Id).Distinct().Count() >= culture.Regional.Count - 1,
         "valleys are given the catalog's range, not one favourite");
 
     double LeeWideShare(SettlementKind kind, CultureBuilding building)
@@ -1516,7 +1523,8 @@ Check.Section("culture: the catalog reads, and towns draw Lee-wide, valleys thei
     edited["traditions"]!["ford-bells"]!["austere"] = true;
     Check.That(Refused(edited.ToJsonString(), "only a Lee-wide tradition is austere"), "a regional tradition is never austere");
     edited = Catalog();
-    edited["traditions"]!["steady-glass"]!["austere"] = false;
+    foreach (var entry in edited["traditions"]!.AsObject())
+        entry.Value!["austere"] = false;
     Check.That(Refused(edited.ToJsonString(), "No Lee-wide tradition is austere"), "a catalog keeps an austere tradition for the institutions");
     edited = Catalog();
     edited["traditions"]!["foul-lamps"]!["grouping"] = 1.5;

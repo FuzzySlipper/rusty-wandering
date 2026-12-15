@@ -145,6 +145,22 @@
   },
   "site:The bad continent's north-west cape": {
    "name": "The Wrack's north-west cape"
+  },
+  "random:seeded": {
+   "names": [
+    "Ashmark",
+    "The Low Main",
+    "Chalkhead",
+    "The Driftlands",
+    "Greybight",
+    "The Outer Shoals",
+    "Cedarcoast",
+    "The Cold Reach",
+    "Glasswater",
+    "The Salt Flats",
+    "Copperhead",
+    "Sable Coast"
+   ]
   }
  }
 }

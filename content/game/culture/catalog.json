@@ -457,6 +457,1413 @@
     "river",
     "coastal"
    ]
+  },
+  "almanac-bench": {
+   "name": "The Almanac Bench",
+   "scope": "lee-wide",
+   "kind": "institutional",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "The Reckoning House press and harbour-survey custom: a brass plumb-bob beside a dated tide-sheet on a clean desk, kept by senior clerks and instrument glassmen.",
+   "names": [
+    "the Bench",
+    "the Almanac",
+    "True Measure"
+   ],
+   "emblem": "A brass plumb-bob over ruled almanac lines",
+   "colours": [
+    "brass",
+    "slate grey",
+    "cream paper"
+   ],
+   "motifs": [
+    "plumb-bob",
+    "ruled columns",
+    "ink bottle"
+   ],
+   "altar": "A plumb-bob on a small hook above a folded tide-sheet",
+   "display": "A neat stack of almanacs weighted with a brass bob",
+   "wayside": "A painted wooden depth-gauge bolted to a quay piling",
+   "mural": "A clean black plumb-line and tide scale beside the door",
+   "slogans": [
+    "Keep to the sheet.",
+    "Measure before you moor.",
+    "True weights, steady glass."
+   ],
+   "urbanWeight": 0.9,
+   "ruralWeight": 0.25,
+   "grouping": 0.2,
+   "austere": true
+  },
+  "clear-bearing": {
+   "name": "The Clear Bearing",
+   "scope": "lee-wide",
+   "kind": "institutional",
+   "shading": "french",
+   "status": "draft",
+   "summary": "River-packet hydrographers' and signal-mast keepers' spare compass discipline: whitewashed slate, brass dividers, and a single tallow dip for night soundings.",
+   "names": [
+    "le Cap Franc",
+    "Clear Bearing",
+    "the Sounding"
+   ],
+   "emblem": "Brass dividers set over a simple four-point rose",
+   "colours": [
+    "navy",
+    "whitewash",
+    "brass"
+   ],
+   "motifs": [
+    "dividers",
+    "compass rose",
+    "sounding lead"
+   ],
+   "altar": "Brass dividers resting on a clean slate beside one tallow candle",
+   "display": "A framed compass rose and a sounding chart behind the desk",
+   "wayside": "A whitewashed bearing post sighted down the river channel",
+   "mural": "A sharp black four-point rose stencilled by the mast",
+   "slogans": [
+    "Cap franc, eau claire.",
+    "Hold the bearing.",
+    "Sound the bar twice."
+   ],
+   "urbanWeight": 0.85,
+   "ruralWeight": 0.25,
+   "grouping": 0.2,
+   "austere": true
+  },
+  "hearth-psalms": {
+   "name": "The Hearth Psalms",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Plain hymn-singing chapels and stove-side prayer boards; families stitch short travel mercies in dark wool and hang them over the cast-iron stove.",
+   "names": [
+    "the Lord",
+    "the Good Shepherd",
+    "Evening Grace"
+   ],
+   "emblem": "An open hymnal beneath a small hearth flame",
+   "colours": [
+    "warm cream",
+    "iron black",
+    "brick red"
+   ],
+   "motifs": [
+    "hymnal",
+    "stitched sampler",
+    "hearth flame"
+   ],
+   "altar": "A stitched psalm sampler framed above the woodstove with a candle",
+   "display": "A small framed travel-hymn card leaned beside the tea tins",
+   "wayside": "A wooden verse board sheltered under a cedar shingle hood",
+   "mural": "A neat painted verse border around the lintel",
+   "slogans": [
+    "Warm hearth, open road.",
+    "Sing it out till morning.",
+    "Grace on all who enter."
+   ],
+   "urbanWeight": 2.4,
+   "ruralWeight": 1.4,
+   "grouping": 0.55,
+   "austere": false
+  },
+  "chapels-of-the-ford": {
+   "name": "Our Lady of the Fords",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "french",
+   "status": "draft",
+   "summary": "French-shaded river and ferry devotion to Notre-Dame des Gués; small blue-and-white wooden boxes nailed to landing posts with dried lavender and stub candles.",
+   "names": [
+    "Notre-Dame des Gués",
+    "Our Lady of the Fords",
+    "Bonne Mère"
+   ],
+   "emblem": "A crescent boat beneath a white star",
+   "colours": [
+    "river blue",
+    "whitewash",
+    "lavender grey"
+   ],
+   "motifs": [
+    "wooden niche",
+    "star",
+    "lavender sprigs"
+   ],
+   "altar": "A blue-painted wooden box with a carved figurine and dried lavender",
+   "display": "A tiny blue niche with a tallow candle tucked above the dry goods",
+   "wayside": "A painted niche nailed to a ferry post beside the landing",
+   "mural": "A white star over wavy blue lines painted on the shutters",
+   "slogans": [
+    "Bonne traversée.",
+    "Our Lady keep the ferry.",
+    "Safe to the far bank."
+   ],
+   "urbanWeight": 2.2,
+   "ruralWeight": 1.1,
+   "grouping": 0.65,
+   "austere": false
+  },
+  "road-saints": {
+   "name": "The Road Saints",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "spanish",
+   "status": "draft",
+   "summary": "Spanish-shaded traveller chapels and painted tin retablos to San Rafael of the Pass and Santa Lucia of the Lantern; small tin charms nailed up after safe journeys.",
+   "names": [
+    "San Rafael",
+    "Santa Lucia",
+    "San Cristóbal"
+   ],
+   "emblem": "A tin sunburst framing a traveller's staff",
+   "colours": [
+    "ochre",
+    "terracotta",
+    "tin silver"
+   ],
+   "motifs": [
+    "tin retablo",
+    "pilgrim staff",
+    "milagros"
+   ],
+   "altar": "A painted tin retablo surrounded by tiny stamped tin charms",
+   "display": "A bright tin saint panel hanging over the counter scales",
+   "wayside": "A whitewashed adobe niche with wax drippings at a trail fork",
+   "mural": "A terracotta arch and traveller's staff painted round the door",
+   "slogans": [
+    "Buen camino.",
+    "San Rafael guide the mule.",
+    "Light on the long mile."
+   ],
+   "urbanWeight": 2.3,
+   "ruralWeight": 1.1,
+   "grouping": 0.65,
+   "austere": false
+  },
+  "plain-friends": {
+   "name": "The Plain Friends",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Quiet steeple-less meeting-houses with scrubbed pine benches and an unpainted wooden bowl on the sill; known for fair weights, dry roofs, and plain speech.",
+   "names": [
+    "the Inner Light",
+    "Friends",
+    "Plain Providence"
+   ],
+   "emblem": "An unpainted wooden bowl in a simple circle",
+   "colours": [
+    "unpainted pine",
+    "linen",
+    "pewter grey"
+   ],
+   "motifs": [
+    "wooden bowl",
+    "plain bench",
+    "unbleached linen"
+   ],
+   "altar": "An unpainted turned-wood bowl holding clean water on a bare shelf",
+   "display": "A plain timber sign promising fixed weight and honest measure",
+   "wayside": "A stout unpainted bench set in the shade at the town edge",
+   "mural": "A single neat white circle chalked over the threshold",
+   "slogans": [
+    "Speak plain, weigh fair.",
+    "Mind the quiet light.",
+    "Peace to this roof."
+   ],
+   "urbanWeight": 1.8,
+   "ruralWeight": 1.2,
+   "grouping": 0.6,
+   "austere": false
+  },
+  "winter-vigil": {
+   "name": "The Winter Vigil",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "A Lee-wide seasonal custom kept from first frost to spring breakup: three beeswax stubs lit on dark afternoons for neighbours enduring Winter-Work or snowbound roads.",
+   "names": [
+    "the Three Lights",
+    "the Turning Year",
+    "Winter's Grace"
+   ],
+   "emblem": "Three short candles in a flat tin pan",
+   "colours": [
+    "beeswax yellow",
+    "pine green",
+    "soot grey"
+   ],
+   "motifs": [
+    "three candles",
+    "evergreen sprig",
+    "tin pan"
+   ],
+   "altar": "Three beeswax stubs in a tin saucer lined with pine needles",
+   "display": "A three-candle tin holder kept lit on overcast afternoons",
+   "wayside": "A sheltered iron lantern box set on a stone plinth by the lane",
+   "mural": "Three yellow candle flames painted under the gable peak",
+   "slogans": [
+    "Three lights till spring.",
+    "Hold through January.",
+    "Easy winter to the house."
+   ],
+   "urbanWeight": 1.9,
+   "ruralWeight": 1.3,
+   "grouping": 0.45,
+   "austere": false
+  },
+  "bell-and-vesper": {
+   "name": "The Vesper Bell",
+   "scope": "lee-wide",
+   "kind": "devotional",
+   "shading": "french",
+   "status": "draft",
+   "summary": "Dusk bell-ringing in port and river-town parishes; shopkeepers turn up their counter wicks at the evening chime and wish late customers a quiet night.",
+   "names": [
+    "Vesper",
+    "the Evening Chime",
+    "Saint-Denis"
+   ],
+   "emblem": "A bronze bell hung under an evening star",
+   "colours": [
+    "slate blue",
+    "warm brass",
+    "cream"
+   ],
+   "motifs": [
+    "vesper bell",
+    "evening star",
+    "chiming rope"
+   ],
+   "altar": "A small brass handbell beside a glass oil lamp on the mantel",
+   "display": "A brass chime-bell clipped to the shutter prop",
+   "wayside": "A timber belfry post standing at the square's corner",
+   "mural": "A bell and crescent moon painted above the shop sign",
+   "slogans": [
+    "Bonsoir et bonne garde.",
+    "Work done by the bell.",
+    "Turn up the wick."
+   ],
+   "urbanWeight": 2.0,
+   "ruralWeight": 0.8,
+   "grouping": 0.55,
+   "austere": false
+  },
+  "house-of-the-vessel": {
+   "name": "The House of the Vessel",
+   "scope": "lee-wide",
+   "kind": "spiritualist",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "Swedenborgian-shaded readers of Discrete Degrees and inner weather; brass-bound pocket notebooks, pressed cedar twigs, and quiet parlor circles comparing winter notes.",
+   "names": [
+    "the Vessel",
+    "the Degrees",
+    "the Inner Weather"
+   ],
+   "emblem": "Three nested rings round a small glass vessel",
+   "colours": [
+    "indigo",
+    "linen",
+    "tarnished brass"
+   ],
+   "motifs": [
+    "nested rings",
+    "glass vessel",
+    "pocket ledger"
+   ],
+   "altar": "A stoppered glass flask on a folded notebook with cedar twigs",
+   "display": "Three nested brass rings hung behind the counter",
+   "wayside": "Three concentric rings carved neatly into a boundary stone",
+   "mural": "Nested indigo circles painted beside an upper window",
+   "slogans": [
+    "Keep the Vessel clear.",
+    "Step by degree.",
+    "What's within answers without."
+   ],
+   "urbanWeight": 1.6,
+   "ruralWeight": 0.5,
+   "grouping": 0.7,
+   "austere": false
+  },
+  "magnetic-circle": {
+   "name": "The Magnetic Circle",
+   "scope": "lee-wide",
+   "kind": "spiritualist",
+   "shading": "french",
+   "status": "draft",
+   "summary": "French-shaded Mesmerist salons and port reading rooms; iron filings sealed in blue glass phials, hand-drawn polarity charts, and calm evening sessions by a copper chain.",
+   "names": [
+    "le Cercle",
+    "the Poles",
+    "le Rapport"
+   ],
+   "emblem": "A copper chain looped around twin iron poles",
+   "colours": [
+    "prussian blue",
+    "copper",
+    "parchment"
+   ],
+   "motifs": [
+    "copper chain",
+    "iron poles",
+    "glass phials"
+   ],
+   "altar": "Two iron nails and a blue phial of filings linked by copper wire",
+   "display": "A framed polarity diagram and a coil of bright copper wire",
+   "wayside": "A copper band tacked round a roadside post",
+   "mural": "Twin poles and dotted field arcs painted over the porch",
+   "slogans": [
+    "En bon rapport.",
+    "Balance the poles.",
+    "Calm hand, clear fluid."
+   ],
+   "urbanWeight": 1.7,
+   "ruralWeight": 0.45,
+   "grouping": 0.75,
+   "austere": false
+  },
+  "quiet-lamp": {
+   "name": "The Quiet Lamp",
+   "scope": "lee-wide",
+   "kind": "spiritualist",
+   "shading": "spanish",
+   "status": "draft",
+   "summary": "Contemplative Spanish-shaded evening circles who watch a single floating wick in a terracotta saucer to settle the nerves after Foul weather or cave runs.",
+   "names": [
+    "la Lámpara Quieta",
+    "the Still Wick",
+    "Serenidad"
+   ],
+   "emblem": "A terracotta oil saucer with a tall, straight flame",
+   "colours": [
+    "terracotta",
+    "warm ochre",
+    "charcoal"
+   ],
+   "motifs": [
+    "clay oil dish",
+    "straight flame",
+    "woven mat"
+   ],
+   "altar": "A shallow terracotta oil saucer with a floating rush-wick",
+   "display": "A glazed oil saucer burning quietly beside the ledger",
+   "wayside": "A small recessed wall niche holding a clay oil dish",
+   "mural": "A single tall ochre flame painted in a terracotta arch",
+   "slogans": [
+    "Quieta la llama.",
+    "Still wick, steady nerve.",
+    "Rest before the road."
+   ],
+   "urbanWeight": 1.6,
+   "ruralWeight": 0.55,
+   "grouping": 0.65,
+   "austere": false
+  },
+  "tempering-way": {
+   "name": "The Tempering Way",
+   "scope": "lee-wide",
+   "kind": "spiritualist",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Practical frontier Winter-Work circles treating seasoning and the Passes like honest smithwork—iron wedges, salt-baths, and careful journal notes pinned beside the hearth.",
+   "names": [
+    "the Tempering",
+    "Winter-Work",
+    "the Seasoning"
+   ],
+   "emblem": "An iron wedge crossed with a sprig of sage",
+   "colours": [
+    "forge charcoal",
+    "rust",
+    "sage green"
+   ],
+   "motifs": [
+    "iron wedge",
+    "salt jar",
+    "journal sheets"
+   ],
+   "altar": "A blued-iron wedge resting beside a jar of coarse salt and sage",
+   "display": "A blued-iron wedge hung on twine above the tool rack",
+   "wayside": "An iron spike driven cleanly into a trailhead oak",
+   "mural": "Crossed iron wedges stencilled in rust paint on the gable",
+   "slogans": [
+    "Slow heat, true temper.",
+    "Mind the seasoning.",
+    "No hurry in winter."
+   ],
+   "urbanWeight": 1.5,
+   "ruralWeight": 0.75,
+   "grouping": 0.6,
+   "austere": false
+  },
+  "plumb-and-square": {
+   "name": "The Plumb and Square",
+   "scope": "lee-wide",
+   "kind": "lodge",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Carpenters', masons', and millwrights' fraternal hall; chalked lintel marks, brass plumb-bobs, and a shared winter chest for burned barns and hurt hands.",
+   "names": [
+    "the Square",
+    "the Craft",
+    "Honest Timber"
+   ],
+   "emblem": "A carpenter's square crossed by a plumb-line",
+   "colours": [
+    "walnut brown",
+    "brass",
+    "chalk white"
+   ],
+   "motifs": [
+    "square",
+    "plumb-line",
+    "charity chest"
+   ],
+   "altar": "A brass square and a clean piece of carpenter's chalk on a shelf",
+   "display": "A framed lodge certificate beside a hanging plumb-bob",
+   "wayside": "A square-and-plumb mark chiselled into a bridge pier",
+   "mural": "A white carpenter's square painted neatly above the lintel",
+   "slogans": [
+    "True and square.",
+    "Good joints outlast the storm.",
+    "Bear a hand."
+   ],
+   "urbanWeight": 2.2,
+   "ruralWeight": 0.9,
+   "grouping": 0.7,
+   "austere": false
+  },
+  "river-brethren": {
+   "name": "The River Brethren",
+   "scope": "lee-wide",
+   "kind": "lodge",
+   "shading": "french",
+   "status": "draft",
+   "summary": "Boatmen's, keelmen's, and portage-crews' lodge along the Keld and coastal runs; crossed oars in gilt paint, a copper relief box, and shared winter berths.",
+   "names": [
+    "les Frères du Fleuve",
+    "the Crossed Oars",
+    "the Keelmen"
+   ],
+   "emblem": "Crossed sculling oars bound with a coiled line",
+   "colours": [
+    "navy",
+    "ochre gold",
+    "tar brown"
+   ],
+   "motifs": [
+    "crossed oars",
+    "coiled hawser",
+    "copper box"
+   ],
+   "altar": "A pair of carved miniature oars tied over the hearth",
+   "display": "A copper dues box painted with crossed oars on the counter",
+   "wayside": "Two painted oar-blades crossed on a landing post",
+   "mural": "Gilt crossed oars over the tavern or warehouse lintel",
+   "slogans": [
+    "Pull together.",
+    "Eau calme aux frères.",
+    "A berth for every oar."
+   ],
+   "urbanWeight": 2.0,
+   "ruralWeight": 0.85,
+   "grouping": 0.7,
+   "austere": false
+  },
+  "lantern-guild": {
+   "name": "The Lantern Brotherhood",
+   "scope": "lee-wide",
+   "kind": "lodge",
+   "shading": "spanish",
+   "status": "draft",
+   "summary": "Trail-carters', muleteers', and quay watchmen's brotherhood; tin storm-lantern badges, ochre feast sashes, and a kettle of hot broth kept by the lodge door in rain.",
+   "names": [
+    "la Hermandad del Farol",
+    "the Watch-Lantern",
+    "the Carters"
+   ],
+   "emblem": "A storm lantern set inside a wagon wheel",
+   "colours": [
+    "ochre",
+    "terracotta",
+    "tin grey"
+   ],
+   "motifs": [
+    "storm lantern",
+    "wagon wheel",
+    "broth kettle"
+   ],
+   "altar": "A polished tin storm lantern resting on a folded ochre sash",
+   "display": "A stamped tin lantern badge nailed to the counter front",
+   "wayside": "A tall pole with an iron lantern hook at the trailhead",
+   "mural": "A glowing lantern inside a wheel painted beside the yard gate",
+   "slogans": [
+    "Luz en la lluvia.",
+    "Keep the lamp trimmed.",
+    "No carter left in the mud."
+   ],
+   "urbanWeight": 1.9,
+   "ruralWeight": 0.85,
+   "grouping": 0.65,
+   "austere": false
+  },
+  "glassmens-compass": {
+   "name": "The Glassmen's Compass",
+   "scope": "lee-wide",
+   "kind": "lodge",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "Instrument-makers', barometer blowers', and clock-menders' craft lodge; etched glass discs hung in windows and quiet pride in honest dials and careful hands.",
+   "names": [
+    "the Glassmen",
+    "the True Dial",
+    "the Blowpipe"
+   ],
+   "emblem": "An etched glass disc crossed by callipers",
+   "colours": [
+    "pale sea-glass",
+    "charcoal",
+    "brass"
+   ],
+   "motifs": [
+    "glass disc",
+    "callipers",
+    "mercury tube"
+   ],
+   "altar": "An etched glass sun-disc hung by wire in the front window",
+   "display": "Small glass vials and brass callipers arranged in a neat case",
+   "wayside": "A brass sundial plate set into a dry-stone wall",
+   "mural": "A fine chalked dial-face painted beside the workshop door",
+   "slogans": [
+    "Clear glass, no bubbles.",
+    "Checked twice, true once.",
+    "Steady hands."
+   ],
+   "urbanWeight": 1.7,
+   "ruralWeight": 0.4,
+   "grouping": 0.7,
+   "austere": false
+  },
+  "keld-driftwood": {
+   "name": "The Driftwood Carvers",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "Bleached Keld river-snags whittled into small herons and skiffs and perched on porch rails so the spring flood remembers who lives there.",
+   "names": [
+    "the Snag-Bird",
+    "Keld-Wood"
+   ],
+   "emblem": "A whittled white driftwood heron",
+   "colours": [
+    "bleached grey",
+    "river mud",
+    "reed green"
+   ],
+   "motifs": [
+    "driftwood birds",
+    "whittled skiffs",
+    "porch rails"
+   ],
+   "altar": "A row of bleached driftwood birds perched along the windowsill",
+   "display": "Whittled river-birds tied above the shop counter",
+   "wayside": "A tall bleached snag crowned with carved wooden birds",
+   "mural": "Pale grey herons painted along the clapboard wall",
+   "slogans": [
+    "What the Keld brings, carve it well.",
+    "High rail, dry floor."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.1,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "keld",
+    "river"
+   ]
+  },
+  "oxbow-lanterns": {
+   "name": "The Oxbow Lanterns",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "french",
+   "status": "draft",
+   "summary": "Tin rush-lights floated on cedar shingles down Keld backwaters at the spring breakup to thank the river for an easy thaw.",
+   "names": [
+    "les Feux de Glace",
+    "Thaw-Light"
+   ],
+   "emblem": "A candle riding a notched cedar shingle",
+   "colours": [
+    "cedar brown",
+    "tallow yellow",
+    "river slate"
+   ],
+   "motifs": [
+    "shingle boats",
+    "rush-lights",
+    "ice-break"
+   ],
+   "altar": "A notched cedar shingle with a stub candle on the hearth shelf",
+   "display": "Bundle of wax-dipped rush-lights sold by the spring counter",
+   "wayside": "A stake bundle of charred shingles stuck in the muddy bank",
+   "mural": "Little candle-boats painted in a winding blue ribbon",
+   "slogans": [
+    "Bon dégel.",
+    "Float a light for the bend."
+   ],
+   "urbanWeight": 0.7,
+   "ruralWeight": 1.0,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "keld",
+    "wet"
+   ]
+  },
+  "mill-stones": {
+   "name": "The Mill-Stone Keepers",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Old cracked grindstones leaned by village lanes and chalked with harvest tallies, grain blessings, and goodwill marks from passing wagoneers.",
+   "names": [
+    "the Old Stone",
+    "Grist-Luck"
+   ],
+   "emblem": "A grooved millstone crossed with two grain stalks",
+   "colours": [
+    "millstone grey",
+    "flour white",
+    "wheat ochre"
+   ],
+   "motifs": [
+    "millstones",
+    "chalk tallies",
+    "grain stalks"
+   ],
+   "altar": "A hand-sized dressed stone grooved like a tiny millstone",
+   "display": "A chalked grain-tally board nailed beside the flour bins",
+   "wayside": "A half-buried millstone at the lane mouth covered in chalk marks",
+   "mural": "A spoked wheel-groove painted white on the barn end",
+   "slogans": [
+    "Good water, steady stone.",
+    "Flour in the bin."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.1,
+   "grouping": 0.55,
+   "austere": false,
+   "affinities": [
+    "river"
+   ]
+  },
+  "saint-lo-of-the-portage": {
+   "name": "Saint-Lo of the Portage",
+   "scope": "regional",
+   "kind": "devotional",
+   "shading": "french",
+   "status": "draft",
+   "summary": "Folk patron of muddy carries and overloaded skiffs; boatmen leave a spare wooden peg or knotted bootlace on his riverside post for dry footing.",
+   "names": [
+    "Saint-Lo",
+    "the Carry-Saint"
+   ],
+   "emblem": "An upturned canoe resting on two wooden pegs",
+   "colours": [
+    "birch cream",
+    "pine tar",
+    "ochre"
+   ],
+   "motifs": [
+    "canoe pegs",
+    "bootlaces",
+    "portage posts"
+   ],
+   "altar": "A small birchbark canoe model holding spare pegs and twine",
+   "display": "A bunch of tarred cord and wooden pegs hung behind the till",
+   "wayside": "A notched cedar post bristling with pegged bootlaces at the portage head",
+   "mural": "A man carrying a skiff painted in ochre beside the door",
+   "slogans": [
+    "Saint-Lo, lighten the pack.",
+    "Dry boots over the mud."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.0,
+   "grouping": 0.65,
+   "austere": false,
+   "affinities": [
+    "river",
+    "keld"
+   ]
+  },
+  "cedar-knots": {
+   "name": "The Cedar Knots",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Braided red-cedar bark rings hung inside damp porches and shop eaves; folks say sweet cedar keeps mildew, damp-fever, and surly luck out of the house.",
+   "names": [
+    "Sweet Cedar",
+    "the Bark-Ring"
+   ],
+   "emblem": "A braided wreath of red-cedar strips",
+   "colours": [
+    "cedar rust",
+    "moss green",
+    "bark brown"
+   ],
+   "motifs": [
+    "cedar rings",
+    "braided bark",
+    "porch hooks"
+   ],
+   "altar": "A braided cedar ring hanging over the door peg",
+   "display": "Fresh cedar wreaths strung along the shop rafters",
+   "wayside": "Cedar bark rings looped over a wet trail-marker post",
+   "mural": "A braided rust-red ring painted around the shutter latch",
+   "slogans": [
+    "Sweet bark, dry roof.",
+    "Hang it fresh in October."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.15,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "wet"
+   ]
+  },
+  "rain-spoons": {
+   "name": "The Rain Spoons",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "french",
+   "status": "draft",
+   "summary": "Carved alder spoons hung under drip-eaves over tin cups so steady rain chimes gently through the night, calming restless spirits during week-long downpours.",
+   "names": [
+    "les Cuillères de Pluie",
+    "the Drip-Chime"
+   ],
+   "emblem": "A carved wooden spoon dripping into a tin cup",
+   "colours": [
+    "tin grey",
+    "wet alder",
+    "slate blue"
+   ],
+   "motifs": [
+    "wooden spoons",
+    "tin cups",
+    "raindrops"
+   ],
+   "altar": "A carved alder spoon laid across a bright tin cup on the sill",
+   "display": "Carved rain-spoons strung along the shop awning",
+   "wayside": "A tin cup and hanging spoon nailed to a rain-sheltered trail post",
+   "mural": "Blue raindrops falling into a painted cup beneath the eaves",
+   "slogans": [
+    "Douce pluie, bon repos.",
+    "Let the eaves sing."
+   ],
+   "urbanWeight": 0.75,
+   "ruralWeight": 1.0,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "wet",
+    "river"
+   ]
+  },
+  "moss-saints": {
+   "name": "The Moss Saints",
+   "scope": "regional",
+   "kind": "devotional",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "Low carved stone plaques tucked into wet roadside banks where locals let green moss grow over the saint's cloak—a thick coat promises a mild winter.",
+   "names": [
+    "Saint-Mousse",
+    "the Green Cloak"
+   ],
+   "emblem": "A mossy arched stone plaque",
+   "colours": [
+    "moss green",
+    "wet slate",
+    "pale grey"
+   ],
+   "motifs": [
+    "mossy stones",
+    "arched plaques",
+    "fern fronds"
+   ],
+   "altar": "A small mossy river-cobble kept damp in a clay dish",
+   "display": "A pressed fern and stone rubbing tacked behind the counter",
+   "wayside": "A low mossy stone plaque set flush into a shady bank",
+   "mural": "A green-cloaked figure sketched lightly on fieldstone",
+   "slogans": [
+    "Thick moss, mild frost.",
+    "Keep the cloak green."
+   ],
+   "urbanWeight": 0.7,
+   "ruralWeight": 1.0,
+   "grouping": 0.55,
+   "austere": false,
+   "affinities": [
+    "wet",
+    "upland"
+   ]
+  },
+  "pine-pitch-seals": {
+   "name": "The Pitch Seals",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Fragrant spruce-resin cakes stamped with a thumbprint or pine-cone and nailed beside barn doors against timber-rot and winter sickness.",
+   "names": [
+    "the Spruce Seal",
+    "Good Pitch"
+   ],
+   "emblem": "An amber resin disc stamped with a pine sprig",
+   "colours": [
+    "amber ochre",
+    "spruce green",
+    "bark brown"
+   ],
+   "motifs": [
+    "resin discs",
+    "pine cones",
+    "iron tacks"
+   ],
+   "altar": "A lump of amber spruce pitch beside two dry pine cones",
+   "display": "Stamped pitch cakes stacked in a tin box by the counter",
+   "wayside": "A resin-daubed blaze nailed with a pine cone on a trail spruce",
+   "mural": "Amber pine sprigs painted up the doorposts",
+   "slogans": [
+    "Seal the seam.",
+    "Clean pitch keeps the timber."
+   ],
+   "urbanWeight": 0.75,
+   "ruralWeight": 1.05,
+   "grouping": 0.55,
+   "austere": false,
+   "affinities": [
+    "wet",
+    "upland"
+   ]
+  },
+  "tide-knots": {
+   "name": "The Tide Knots",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Tarred hemp monkey's-fists and Turk's-head knots hung by seaside doors and retied each equinox for fast moorings and calm surf.",
+   "names": [
+    "the Fast Knot",
+    "Tide-Hold"
+   ],
+   "emblem": "A coiled Turk's-head rope ring",
+   "colours": [
+    "hemp tan",
+    "pine tar",
+    "sea slate"
+   ],
+   "motifs": [
+    "hemp knots",
+    "tarred line",
+    "cleats"
+   ],
+   "altar": "A neat tarred Turk's-head knot looped over a brass cleat",
+   "display": "Fancy ropework knots dangling from the shop beam",
+   "wayside": "A heavy hemp knot lashed around a headland bollard",
+   "mural": "A knotted rope border painted round the window frame",
+   "slogans": [
+    "Tie it to hold.",
+    "Fair tide and fast cleat."
+   ],
+   "urbanWeight": 0.9,
+   "ruralWeight": 1.1,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "coastal"
+   ]
+  },
+  "shell-virgins": {
+   "name": "The Shell Shrines",
+   "scope": "regional",
+   "kind": "devotional",
+   "shading": "spanish",
+   "status": "draft",
+   "summary": "Scallop and mussel shells set in sunburst arcs around coastal saint niches and fish-stall counters, whitewashed fresh before the autumn gales.",
+   "names": [
+    "Santa Marina",
+    "Nuestra Señora de la Concha"
+   ],
+   "emblem": "A fluted scallop shell framed by smaller shells",
+   "colours": [
+    "shell white",
+    "sea blue",
+    "ochre"
+   ],
+   "motifs": [
+    "scallop shells",
+    "sunburst arches",
+    "whitewash"
+   ],
+   "altar": "A small whitewashed niche rimmed in clean scallop shells",
+   "display": "A fan of shells glued above the counter shelf",
+   "wayside": "A lime-mortared coastal post encrusted with white shells",
+   "mural": "A wide scallop sunburst painted over the lintel",
+   "slogans": [
+    "Santa Marina, calma el mar.",
+    "Shells at the door, boat on the shore."
+   ],
+   "urbanWeight": 0.85,
+   "ruralWeight": 1.05,
+   "grouping": 0.65,
+   "austere": false,
+   "affinities": [
+    "coastal"
+   ]
+  },
+  "herring-vanes": {
+   "name": "The Herring Vanes",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "french",
+   "status": "draft",
+   "summary": "Tin fish weathervanes painted sea-green on cottage gables and quay sheds; folks tap a little tin fish nailed to the counter for fair wind.",
+   "names": [
+    "le Hareng d'Or",
+    "the Wind-Fish"
+   ],
+   "emblem": "A flat tin fish turning on an iron pin",
+   "colours": [
+    "verdigris green",
+    "tin grey",
+    "slate blue"
+   ],
+   "motifs": [
+    "tin fish",
+    "weathervanes",
+    "net floats"
+   ],
+   "altar": "A small tin fish nailed above a glass net-float on the sill",
+   "display": "A shiny tin fish tacked to the counter corner for luck",
+   "wayside": "A creaking tin fish vane atop a shore marker post",
+   "mural": "A school of sea-green fish painted beneath the gable",
+   "slogans": [
+    "Bon vent, pleine nasse.",
+    "Tap the fish before you sail."
+   ],
+   "urbanWeight": 0.85,
+   "ruralWeight": 1.0,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "coastal",
+    "wet"
+   ]
+  },
+  "salt-glass-beads": {
+   "name": "The Sea-Glass Strings",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "Frosted surf-tumbled glass strung across sunny windows on the dry coast to catch the glare and turn bitter salt winds aside.",
+   "names": [
+    "Surf-Glass",
+    "the Bright String"
+   ],
+   "emblem": "Three frosted sea-glass beads on knotted twine",
+   "colours": [
+    "sea-glass green",
+    "salt white",
+    "amber"
+   ],
+   "motifs": [
+    "frosted glass",
+    "twine strings",
+    "sunlight"
+   ],
+   "altar": "A strand of frosted green and amber sea-glass hung in the window",
+   "display": "Jars and strings of surf-glass glinting above the counter",
+   "wayside": "A driftwood rail hung with clinking sea-glass strands",
+   "mural": "Pale green and amber beads painted along the windowsill",
+   "slogans": [
+    "Catch the glare.",
+    "Smooth glass, gentle wind."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.0,
+   "grouping": 0.55,
+   "austere": false,
+   "affinities": [
+    "coastal",
+    "dry"
+   ]
+  },
+  "ash-chalkers": {
+   "name": "The Ash Chalkers",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "spanish",
+   "status": "draft",
+   "summary": "White gypsum and wood-ash zigzags drawn around stucco doorways and water butts on the dry plateau to keep dust-devils and cracked plaster at bay.",
+   "names": [
+    "la Raya Blanca",
+    "the Ash-Line"
+   ],
+   "emblem": "A crisp white zigzag line between two dots",
+   "colours": [
+    "gypsum white",
+    "terracotta",
+    "ash grey"
+   ],
+   "motifs": [
+    "chalk zigzags",
+    "water butts",
+    "gypsum"
+   ],
+   "altar": "A lump of white gypsum and a clean ash-dish by the threshold",
+   "display": "White zigzag trim chalked fresh along the counter apron",
+   "wayside": "A dry-country milestone banded with fresh white gypsum",
+   "mural": "Bold white zigzag bands running around the doorway",
+   "slogans": [
+    "Polvo afuera, agua adentro.",
+    "Keep the line white."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.15,
+   "grouping": 0.65,
+   "austere": false,
+   "affinities": [
+    "dry"
+   ]
+  },
+  "cistern-keepers": {
+   "name": "The Cistern Keepers",
+   "scope": "regional",
+   "kind": "devotional",
+   "shading": "spanish",
+   "status": "draft",
+   "summary": "Painted clay pitchers set beside dry-country wells and crossroads with a dipped tin ladle for any dusty stranger—sharing water is the first prayer of the dry Lee.",
+   "names": [
+    "Santa Agua",
+    "the Full Pitcher",
+    "San Isidro"
+   ],
+   "emblem": "A terracotta water jar with a tin ladle",
+   "colours": [
+    "terracotta",
+    "turquoise blue",
+    "ochre"
+   ],
+   "motifs": [
+    "clay pitchers",
+    "tin ladles",
+    "well arches"
+   ],
+   "altar": "A small glazed pitcher kept filled with clean water on the sill",
+   "display": "A cool clay water jug and clean tin cup free on the counter",
+   "wayside": "A shaded clay cistern and chained ladle beside the trail",
+   "mural": "A blue-banded water jar painted on a sunlit plaster wall",
+   "slogans": [
+    "Agua al caminante.",
+    "Never pass an empty jar."
+   ],
+   "urbanWeight": 0.85,
+   "ruralWeight": 1.15,
+   "grouping": 0.65,
+   "austere": false,
+   "affinities": [
+    "dry",
+    "upland"
+   ]
+  },
+  "sun-wheels": {
+   "name": "The Sun Wheels",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "Broken wagon-wheel hubs and spokes painted ochre and red, mounted over dry-plateau gates to turn the summer glare gentle and bless passing freight.",
+   "names": [
+    "the Red Hub",
+    "Wheel-Luck"
+   ],
+   "emblem": "Half a wagon wheel painted ochre and rust",
+   "colours": [
+    "yellow ochre",
+    "rust red",
+    "sun-bleached wood"
+   ],
+   "motifs": [
+    "wagon wheels",
+    "iron tires",
+    "painted spokes"
+   ],
+   "altar": "A carved wooden wheel-spoke painted ochre above the hearth",
+   "display": "A painted wheel-hub hung over the dry-stores shelves",
+   "wayside": "An old wagon wheel fixed upright on a dry-trail gatepost",
+   "mural": "A bright ochre half-wheel radiating over the yard arch",
+   "slogans": [
+    "Keep the axle greased.",
+    "Turn the heat mild."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.05,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "dry",
+    "frontier"
+   ]
+  },
+  "alkali-bells": {
+   "name": "The Alkali Chimes",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Thin scraps of salvaged tin and flat dry-lake shale hung in porch doorways to clink in the afternoon wind and warn when a dust squall shifts.",
+   "names": [
+    "the Tin-Wind",
+    "Dry-Chime"
+   ],
+   "emblem": "Three flat tin strips hung from a crossbar",
+   "colours": [
+    "pale shale",
+    "tin grey",
+    "dust ochre"
+   ],
+   "motifs": [
+    "tin chimes",
+    "flat shale",
+    "porch crossbars"
+   ],
+   "altar": "Three flat shale chips tied on twine inside the window",
+   "display": "A clinking bundle of tin strips hanging beside the shop shutter",
+   "wayside": "A wind-chime pole rattling softly above a dry salt-pan trail",
+   "mural": "Vertical grey and ochre chime-strokes painted beside the porch",
+   "slogans": [
+    "Listen when the tin stills.",
+    "Wind tells truth."
+   ],
+   "urbanWeight": 0.75,
+   "ruralWeight": 1.0,
+   "grouping": 0.55,
+   "austere": false,
+   "affinities": [
+    "dry"
+   ]
+  },
+  "divide-watchfires": {
+   "name": "The Watchfire Pots",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Iron smudge-pots and charred cedar bundles set by high-pass doors to remind travellers the Divide still holds and the settlement's hearth is awake.",
+   "names": [
+    "the Watchfire",
+    "the Ember-Keep"
+   ],
+   "emblem": "A squat iron fire-pot with rising smoke",
+   "colours": [
+    "soot charcoal",
+    "ember rust",
+    "granite grey"
+   ],
+   "motifs": [
+    "iron fire-pots",
+    "charred cedar",
+    "smoke curls"
+   ],
+   "altar": "A small iron dish holding clean hearth-ash and cedar splints",
+   "display": "A bundle of resinous kindling tied with red twine by the door",
+   "wayside": "A blackened iron beacon-bowl perched on a pass boulder",
+   "mural": "An iron fire-pot and rust-red sparks painted on the lintel",
+   "slogans": [
+    "Keep an ember live.",
+    "The Divide holds tonight."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.1,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "frontier",
+    "upland"
+   ]
+  },
+  "pass-whistles": {
+   "name": "The Pass Whistles",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "french",
+   "status": "draft",
+   "summary": "Willow and bone trail-whistles hung on porch nails in mountain valleys; blown three times at fog-rise so neighbours and returning hands hear each other home.",
+   "names": [
+    "les Sifflets du Col",
+    "Three-Calls"
+   ],
+   "emblem": "A notched wooden whistle on a cord",
+   "colours": [
+    "willow tan",
+    "slate grey",
+    "red cord"
+   ],
+   "motifs": [
+    "trail whistles",
+    "red cords",
+    "fog horns"
+   ],
+   "altar": "A carved willow whistle hanging from a red cord by the latch",
+   "display": "Spare trail whistles looped on a peg beside the counter",
+   "wayside": "A whistle tied to a pass signpost for fogbound travellers",
+   "mural": "Three wavy sound-lines painted beside the porch door",
+   "slogans": [
+    "Trois coups dans le brouillard.",
+    "Call and be answered."
+   ],
+   "urbanWeight": 0.75,
+   "ruralWeight": 1.05,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "upland",
+    "frontier"
+   ]
+  },
+  "prime-shard-charms": {
+   "name": "The Dead-Shard Nails",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "mixed",
+   "status": "draft",
+   "summary": "Inert, glassed-over Primary stone chips wired neatly under shop shelves and gateposts—frontier folk swear old cold Prime-stone turns fresher Wrack away.",
+   "names": [
+    "Cold Prime",
+    "the Dead Shard"
+   ],
+   "emblem": "A pale geometric shard wrapped in iron wire",
+   "colours": [
+    "pale bone",
+    "iron wire",
+    "slate"
+   ],
+   "motifs": [
+    "wired shards",
+    "geometric facets",
+    "iron nails"
+   ],
+   "altar": "A dull, wired Primary pebble set on an iron saucer by the door",
+   "display": "Inert Prime chips wired in a neat row beneath the counter lip",
+   "wayside": "A wire-bound Primary stone wedged into a frontier boundary post",
+   "mural": "Sharp pale facets painted in charcoal above the gate",
+   "slogans": [
+    "Cold Prime keeps hot Wrack out.",
+    "Wire it tight, leave it be."
+   ],
+   "urbanWeight": 0.75,
+   "ruralWeight": 1.0,
+   "grouping": 0.6,
+   "austere": false,
+   "affinities": [
+    "frontier",
+    "dry",
+    "upland"
+   ]
+  },
+  "iron-horseshoes": {
+   "name": "The Cold-Iron Nails",
+   "scope": "regional",
+   "kind": "folk",
+   "shading": "english",
+   "status": "draft",
+   "summary": "Worn mule shoes and bent forge spikes hung points-up over lintels and smithy counters for honest footing on steep rocky trails.",
+   "names": [
+    "Good Iron",
+    "Sure-Foot"
+   ],
+   "emblem": "A worn mule shoe turned points-up with three nails",
+   "colours": [
+    "forged iron",
+    "walnut",
+    "rust"
+   ],
+   "motifs": [
+    "mule shoes",
+    "forge spikes",
+    "anvils"
+   ],
+   "altar": "A polished mule shoe nailed points-up over the hearth beam",
+   "display": "A row of worn mule shoes hung behind the counter",
+   "wayside": "A mule shoe spiked to a steep switchback post",
+   "mural": "A dark iron shoe flanked by nail-marks over the barn door",
+   "slogans": [
+    "Points up so the luck stays.",
+    "Sure footing on the grade."
+   ],
+   "urbanWeight": 0.85,
+   "ruralWeight": 1.1,
+   "grouping": 0.55,
+   "austere": false,
+   "affinities": [
+    "upland",
+    "river"
+   ]
+  },
+  "mesa-candles": {
+   "name": "The Rim Candles",
+   "scope": "regional",
+   "kind": "devotional",
+   "shading": "spanish",
+   "status": "draft",
+   "summary": "Tallow dips sheltered in punched-tin canyon-rim lanterns, lit at dusk so high-trail travellers spot the village lamp from miles across the rim.",
+   "names": [
+    "Velas del Risco",
+    "Santa Clara del Risco"
+   ],
+   "emblem": "A punched-tin lantern glowing with star-holes",
+   "colours": [
+    "punched tin",
+    "warm ochre",
+    "terracotta"
+   ],
+   "motifs": [
+    "punched-tin lanterns",
+    "starlight",
+    "canyon rims"
+   ],
+   "altar": "A punched-tin lantern resting on a terracotta tile",
+   "display": "Two punched-tin lanterns hung beside the counter shutter",
+   "wayside": "A tin lantern box set atop a rim-trail stone cairn",
+   "mural": "A ring of star-dots around a warm ochre lantern",
+   "slogans": [
+    "Luz sobre el risco.",
+    "Spot the rim, find the roof."
+   ],
+   "urbanWeight": 0.8,
+   "ruralWeight": 1.05,
+   "grouping": 0.65,
+   "austere": false,
+   "affinities": [
+    "upland",
+    "dry"
+   ]
   }
  }
 }

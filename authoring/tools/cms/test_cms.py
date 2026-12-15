@@ -494,6 +494,8 @@ class DataCheckTests(unittest.TestCase):
     def test_the_globe_names_answer_to_worldsketch(self):
         path = "authoring/tools/WorldSketch/designs/wandering-globe.names.json"
         names = json.loads(self.file(path))
+        self.assertIn("random:seeded", names["labels"], "wandering-globe.names.json must provide a random:... seeded-continent pool (#11728)")
+        self.assertGreaterEqual(len(names["labels"]["random:seeded"].get("names", [])), 2)
         result = self.check.validate({"path": path, "recordId": "land:The old countrie", "record": {"name": "Halden"}, "content": "{}"})
         self.assertEqual([e["message"] for e in result["errors"]], ["land:The old countrie names nothing in the design wandering-globe"])
         names["labels"]["sea:crossing"].pop("at")
@@ -503,7 +505,8 @@ class DataCheckTests(unittest.TestCase):
     def test_the_culture_catalog_answers_to_the_product(self):
         path = "content/game/culture/catalog.json"
         catalog = json.loads(self.file(path))
-        catalog["traditions"]["steady-glass"]["austere"] = False
+        for entry in catalog["traditions"].values():
+            entry["austere"] = False
         result = self.check.validate({"path": path, "content": json.dumps(catalog)})
         self.assertIn("No Lee-wide tradition is austere", result["errors"][0]["message"])
         catalog = json.loads(self.file(path))
@@ -564,9 +567,11 @@ class DataCheckTests(unittest.TestCase):
         port = next(s for s in preview["settlements"] if s["kind"] == "Port")
         self.assertGreater(port["leeWide"], port["slots"] / 2)
         self.assertGreaterEqual(port["institutional"], 2, "Port Lee must expose institutional Reckoning/harbour offices in culture preview")
-        self.assertGreaterEqual(port["draws"].get("steady-glass", 0), 2, "Port Lee offices must draw austere steady-glass tradition")
-        steady = next(t for t in preview["traditions"] if t["id"] == "steady-glass")
-        self.assertGreaterEqual(steady["byKind"].get("Port", 0), 2)
+        austere_ids = {t["id"] for t in preview["traditions"] if t["austere"]}
+        self.assertGreaterEqual(len(austere_ids), 3, "expanded catalog must expose >= 3 austere institutional traditions (#11728)")
+        self.assertGreaterEqual(sum(port["draws"].get(tid, 0) for tid in austere_ids), 2,
+                                "Port Lee offices must draw austere Lee-wide traditions")
+        self.assertGreaterEqual(sum(t["byKind"].get("Port", 0) for t in preview["traditions"] if t["austere"]), 2)
         with tempfile.TemporaryDirectory() as temp, self.assertRaises(NotFoundError):
             DataCheck(Library(golden_dir=Path(temp))).culture_preview()
 
@@ -785,13 +790,14 @@ class DataCheckTests(unittest.TestCase):
             reckoner_def = next(r for r in preview["roleDefs"] if r["id"] == "reckoner")
             self.assertTrue(reckoner_def["placed"], "reckoner role must be marked placed=true (#11727)")
             self.assertGreaterEqual(preview["roles"].get("reckoner", 0), 4, "Port Lee, Alder Reach, Kettlewell, and Belle Rive must all staff resident reckoners")
+            austere_ids = {t["id"] for t in culture_prev["traditions"] if t["austere"]}
             for key in ("town:Port Lee", "town:Alder Reach", "village:Kettlewell", "village:Belle Rive"):
                 p_entry = next(s for s in preview["settlements"] if s["key"] == key)
                 c_entry = next(s for s in culture_prev["settlements"] if s["key"] == key)
                 self.assertGreaterEqual(p_entry["roles"].get("reckoner", 0), 1, f"{key} must staff a resident reckoner in people preview")
-                self.assertGreaterEqual(p_entry["traditions"].get("steady-glass", 0), 1, f"{key} must draw austere steady-glass in people preview")
+                self.assertGreaterEqual(sum(p_entry["traditions"].get(tid, 0) for tid in austere_ids), 1, f"{key} must draw an austere Lee-wide tradition in people preview")
                 self.assertGreaterEqual(c_entry["institutional"], 1, f"{key} must expose an institutional slot in culture preview")
-                self.assertGreaterEqual(c_entry["draws"].get("steady-glass", 0), 1, f"{key} must draw austere steady-glass in culture preview")
+                self.assertGreaterEqual(sum(c_entry["draws"].get(tid, 0) for tid in austere_ids), 1, f"{key} must draw an austere Lee-wide tradition in culture preview")
             alder = next(s for s in preview["settlements"] if s["key"] == "town:Alder Reach")
             self.assertGreater(alder["peopleCount"], 0)
             self.assertGreaterEqual(alder["roles"].get("millwright", 0), 1, "exported river town with mill-quay must preserve millwright even when replanned for office")

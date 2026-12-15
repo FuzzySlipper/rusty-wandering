@@ -147,6 +147,191 @@
       "paletteBias": ["ochre", "slate"],
       "wardrobeTags": ["lantern-charm", "cap"],
       "scheduleNudges": { "eveningSocial": 0.0, "devotional": 0.10 }
+    },
+    "almanac-bench": {
+      "paletteBias": ["charcoal", "brass", "linen"],
+      "wardrobeTags": ["dark-coat", "austere-trim"],
+      "scheduleNudges": { "eveningSocial": -0.12, "devotional": 0.05 }
+    },
+    "clear-bearing": {
+      "paletteBias": ["navy", "slate", "brass"],
+      "wardrobeTags": ["dark-coat", "austere-trim"],
+      "scheduleNudges": { "eveningSocial": -0.1, "devotional": 0.05 }
+    },
+    "hearth-psalms": {
+      "paletteBias": ["linen", "rust"],
+      "wardrobeTags": ["wool", "shawl"],
+      "scheduleNudges": { "eveningSocial": 0.04, "devotional": 0.1 }
+    },
+    "chapels-of-the-ford": {
+      "paletteBias": ["slate-blue", "linen"],
+      "wardrobeTags": ["kerchief", "blue-thread"],
+      "scheduleNudges": { "eveningSocial": 0.05, "devotional": 0.1 }
+    },
+    "road-saints": {
+      "paletteBias": ["ochre", "terracotta"],
+      "wardrobeTags": ["wide-brim", "sash"],
+      "scheduleNudges": { "eveningSocial": 0.08, "devotional": 0.1 }
+    },
+    "plain-friends": {
+      "paletteBias": ["linen", "slate"],
+      "wardrobeTags": ["wool", "coat"],
+      "scheduleNudges": { "eveningSocial": -0.06, "devotional": 0.08 }
+    },
+    "winter-vigil": {
+      "paletteBias": ["moss", "ochre", "charcoal"],
+      "wardrobeTags": ["wool", "shawl"],
+      "scheduleNudges": { "eveningSocial": 0.04, "devotional": 0.09 }
+    },
+    "bell-and-vesper": {
+      "paletteBias": ["slate-blue", "brass"],
+      "wardrobeTags": ["coat", "cap"],
+      "scheduleNudges": { "eveningSocial": 0.06, "devotional": 0.08 }
+    },
+    "house-of-the-vessel": {
+      "paletteBias": ["indigo", "linen", "brass"],
+      "wardrobeTags": ["waistcoat", "satchel"],
+      "scheduleNudges": { "eveningSocial": 0.06, "devotional": 0.08 }
+    },
+    "magnetic-circle": {
+      "paletteBias": ["navy", "rust", "linen"],
+      "wardrobeTags": ["brass-pin", "waistcoat"],
+      "scheduleNudges": { "eveningSocial": 0.1, "devotional": 0.08 }
+    },
+    "quiet-lamp": {
+      "paletteBias": ["terracotta", "ochre", "charcoal"],
+      "wardrobeTags": ["shawl", "lantern-charm"],
+      "scheduleNudges": { "eveningSocial": -0.04, "devotional": 0.1 }
+    },
+    "tempering-way": {
+      "paletteBias": ["charcoal", "rust", "moss"],
+      "wardrobeTags": ["wool", "satchel"],
+      "scheduleNudges": { "eveningSocial": -0.02, "devotional": 0.08 }
+    },
+    "plumb-and-square": {
+      "paletteBias": ["walnut", "brass"],
+      "wardrobeTags": ["apron", "brass-pin"],
+      "scheduleNudges": { "eveningSocial": 0.08, "devotional": 0.05 }
+    },
+    "river-brethren": {
+      "paletteBias": ["navy", "ochre", "walnut"],
+      "wardrobeTags": ["oilskin", "cap"],
+      "scheduleNudges": { "eveningSocial": 0.1, "devotional": 0.05 }
+    },
+    "lantern-guild": {
+      "paletteBias": ["ochre", "terracotta"],
+      "wardrobeTags": ["lantern-charm", "sash"],
+      "scheduleNudges": { "eveningSocial": 0.1, "devotional": 0.06 }
+    },
+    "glassmens-compass": {
+      "paletteBias": ["slate-blue", "charcoal", "brass"],
+      "wardrobeTags": ["waistcoat", "brass-pin"],
+      "scheduleNudges": { "eveningSocial": 0.04, "devotional": 0.05 }
+    },
+    "keld-driftwood": {
+      "paletteBias": ["walnut", "moss", "linen"],
+      "wardrobeTags": ["cap", "apron"],
+      "scheduleNudges": { "eveningSocial": 0.04, "devotional": 0.06 }
+    },
+    "oxbow-lanterns": {
+      "paletteBias": ["walnut", "ochre", "slate"],
+      "wardrobeTags": ["lantern-charm", "cap"],
+      "scheduleNudges": { "eveningSocial": 0.06, "devotional": 0.08 }
+    },
+    "mill-stones": {
+      "paletteBias": ["slate", "linen", "ochre"],
+      "wardrobeTags": ["apron", "work-shirt"],
+      "scheduleNudges": { "eveningSocial": 0.04, "devotional": 0.05 }
+    },
+    "saint-lo-of-the-portage": {
+      "paletteBias": ["linen", "walnut", "ochre"],
+      "wardrobeTags": ["cap", "satchel"],
+      "scheduleNudges": { "eveningSocial": 0.05, "devotional": 0.08 }
+    },
+    "cedar-knots": {
+      "paletteBias": ["rust", "moss", "walnut"],
+      "wardrobeTags": ["wool", "kerchief"],
+      "scheduleNudges": { "eveningSocial": 0.02, "devotional": 0.07 }
+    },
+    "rain-spoons": {
+      "paletteBias": ["slate", "slate-blue", "walnut"],
+      "wardrobeTags": ["oilskin", "cap"],
+      "scheduleNudges": { "eveningSocial": 0.03, "devotional": 0.07 }
+    },
+    "moss-saints": {
+      "paletteBias": ["moss", "slate"],
+      "wardrobeTags": ["wool", "shawl"],
+      "scheduleNudges": { "eveningSocial": 0.0, "devotional": 0.09 }
+    },
+    "pine-pitch-seals": {
+      "paletteBias": ["ochre", "moss", "walnut"],
+      "wardrobeTags": ["wool", "work-shirt"],
+      "scheduleNudges": { "eveningSocial": 0.02, "devotional": 0.06 }
+    },
+    "tide-knots": {
+      "paletteBias": ["navy", "slate", "linen"],
+      "wardrobeTags": ["oilskin", "cap"],
+      "scheduleNudges": { "eveningSocial": 0.05, "devotional": 0.06 }
+    },
+    "shell-virgins": {
+      "paletteBias": ["linen", "slate-blue", "ochre"],
+      "wardrobeTags": ["shawl", "sash"],
+      "scheduleNudges": { "eveningSocial": 0.06, "devotional": 0.1 }
+    },
+    "herring-vanes": {
+      "paletteBias": ["moss", "slate-blue", "slate"],
+      "wardrobeTags": ["cap", "oilskin"],
+      "scheduleNudges": { "eveningSocial": 0.06, "devotional": 0.06 }
+    },
+    "salt-glass-beads": {
+      "paletteBias": ["moss", "linen", "ochre"],
+      "wardrobeTags": ["kerchief", "wide-brim"],
+      "scheduleNudges": { "eveningSocial": 0.05, "devotional": 0.07 }
+    },
+    "ash-chalkers": {
+      "paletteBias": ["linen", "terracotta", "slate"],
+      "wardrobeTags": ["wide-brim", "sash"],
+      "scheduleNudges": { "eveningSocial": 0.04, "devotional": 0.08 }
+    },
+    "cistern-keepers": {
+      "paletteBias": ["terracotta", "slate-blue", "ochre"],
+      "wardrobeTags": ["wide-brim", "shawl"],
+      "scheduleNudges": { "eveningSocial": 0.06, "devotional": 0.1 }
+    },
+    "sun-wheels": {
+      "paletteBias": ["ochre", "rust", "walnut"],
+      "wardrobeTags": ["wide-brim", "satchel"],
+      "scheduleNudges": { "eveningSocial": 0.05, "devotional": 0.06 }
+    },
+    "alkali-bells": {
+      "paletteBias": ["slate", "ochre", "linen"],
+      "wardrobeTags": ["wide-brim", "bell-charm"],
+      "scheduleNudges": { "eveningSocial": 0.02, "devotional": 0.06 }
+    },
+    "divide-watchfires": {
+      "paletteBias": ["charcoal", "rust", "slate"],
+      "wardrobeTags": ["wool", "coat"],
+      "scheduleNudges": { "eveningSocial": -0.04, "devotional": 0.07 }
+    },
+    "pass-whistles": {
+      "paletteBias": ["walnut", "slate", "rust"],
+      "wardrobeTags": ["wool", "satchel"],
+      "scheduleNudges": { "eveningSocial": 0.03, "devotional": 0.06 }
+    },
+    "prime-shard-charms": {
+      "paletteBias": ["linen", "charcoal", "slate"],
+      "wardrobeTags": ["satchel", "coat"],
+      "scheduleNudges": { "eveningSocial": -0.05, "devotional": 0.06 }
+    },
+    "iron-horseshoes": {
+      "paletteBias": ["charcoal", "walnut", "rust"],
+      "wardrobeTags": ["apron", "work-shirt"],
+      "scheduleNudges": { "eveningSocial": 0.04, "devotional": 0.06 }
+    },
+    "mesa-candles": {
+      "paletteBias": ["ochre", "terracotta", "slate"],
+      "wardrobeTags": ["lantern-charm", "shawl"],
+      "scheduleNudges": { "eveningSocial": 0.05, "devotional": 0.09 }
     }
   }
 }
