@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
@@ -852,6 +853,138 @@ Check.Section("DebugRoomCatalog blueprints, StartupMenu Debug Rooms integration,
     Check.That(DebugRoomDebugModule.TryParseDigStrength("pick", out float s3, out _) && s3 == TerrainEditStrength.DefaultDig, "pick -> 3.5");
     Check.That(DebugRoomDebugModule.TryParseDigStrength("10", out float s4, out _) && s4 == 10f, "custom numeric strength parses");
     Check.That(!DebugRoomDebugModule.TryParseDigStrength("-1", out _, out _) && !DebugRoomDebugModule.TryParseDigStrength("bogus", out _, out _), "invalid strengths rejected");
+});
+
+Check.Section("Guideline physics, mist-sump crossing, fade-ribbon gnaw/sever/secure, and line-lab room (#10173)", () =>
+{
+    // 1. line-lab is registered in DebugRoomCatalog and surfaced automatically in StartupMenu debug starts.
+    Check.That(DebugRoomCatalog.Find(DebugRoomCatalog.LineLabId) == DebugRoomCatalog.LineLab, "line-lab registered in DebugRoomCatalog");
+    StartupMenu menu = new();
+    DebugStartPlan lineLabPlan = menu.ResolveLaunch(DebugRoomCatalog.LineLabId);
+    Check.Equal(DebugStartDestinationKind.DebugRoom, lineLabPlan.Preset.DestinationKind,
+        "line-lab auto-surfaced in StartupMenu debug starts");
+
+    DebugRoomBlueprint lab = DebugRoomCatalog.LineLab.BuildBlueprint();
+    Check.That(lab.MistRegions.Count == 1, "line-lab declares one stirrable volumetric mist sump region");
+    Check.That(lab.CreatureSpawns.Count == 2 && lab.CreatureSpawns.All(s => s.KindId == "fade-ribbon"),
+        "line-lab spawns two fade-ribbons inside the mist sump");
+    Check.That(!lab.InMist(lab.SpawnFeet + Vector3.UnitY), "line-lab Near Safe Bank spawn lies outside mist");
+    Check.That(!lab.InMist(new Vector3(24f, 3.0f, 10f)), "line-lab Far Safe Bank lies outside mist");
+    Check.That(lab.InMist(new Vector3(24f, 3.0f, 31f)), "line-lab mist sump centre lies inside mist");
+    foreach (DebugRoomCreatureSpawn spawn in lab.CreatureSpawns)
+        Check.That(lab.InMist(spawn.Feet + Vector3.UnitY), $"line-lab spawn {spawn.KindId} at {spawn.Feet} sits inside mist");
+
+    // 2. Laying line from Near Safe Bank into mist, testing Verlet catenary sag, gnaw/tug/fray, and severing.
+    GuidelineSimulation sim = new();
+    Vector3 nearFeet = new(24f, 2f, 50f);
+    Check.Equal(GuidelineEvent.Anchored, sim.ToggleAt(nearFeet, playerInMist: false), "first L anchors a fresh guideline");
+    Check.Equal(GuidelineStatus.Laying, sim.Status, "guideline enters Laying status");
+    Check.That(!sim.IsAttackable, "guideline on dry Near Safe Bank is not yet attackable");
+
+    // Walk 22 m straight into the mist sump (z = 50 -> 28), stepping Verlet physics at 60 Hz.
+    Vector3 walkFeet = nearFeet;
+    for (int stepIdx = 0; stepIdx < 180; stepIdx++)
+    {
+        walkFeet = new Vector3(24f, 2f, 50f - (22f * ((stepIdx + 1) / 180f)));
+        bool inMist = lab.InMist(walkFeet + Vector3.UnitY);
+        sim.Step(1d / 60d, walkFeet, inMist, p => lab.InMist(p));
+    }
+    Check.Equal(GuidelineStatus.Laying, sim.Status, "guideline stays Laying inside mist");
+    Check.That(sim.TotalLengthMetres >= 20f && sim.MistLengthMetres >= 15f,
+        $"laid line tracks total and mist exposure (total={sim.TotalLengthMetres:F1}m, mist={sim.MistLengthMetres:F1}m)");
+    Check.That(sim.IsAttackable, "guideline with exposed mist nodes is attackable by fade-ribbons");
+
+    // Verify natural Verlet catenary sag on free nodes between pinned pitons (below anchor height, above floor).
+    GuidelineNode? saggedFreeNode = sim.Nodes.FirstOrDefault(n => !n.Pinned && n.InMist);
+    Check.That(saggedFreeNode is not null
+        && saggedFreeNode.Position.Y < 2f + GuidelineConstants.AnchorHeightMetres - 0.02f
+        && saggedFreeNode.Position.Y >= 2f + GuidelineConstants.FloorClearanceMetres - 1e-3f,
+        $"free rope node sags naturally under gravity above floor (y={saggedFreeNode?.Position.Y:F3})");
+
+    // Fade-ribbon selects an exposed mist target and gnaws it: rhythmic tug waves deflect the rope and reduce integrity slowly.
+    GuidelineAttackTarget? target = sim.SelectTargetFor(new Vector3(33f, 2f, 35f));
+    Check.That(target is GuidelineAttackTarget && sim.Nodes[target.Value.NodeIndex].InMist, "fade-ribbon targets an exposed mist node");
+    int tugs = 0;
+    for (int i = 0; i < 180; i++) // 3 seconds of continuous gnawing
+    {
+        GuidelineEvent gEv = sim.ApplyGnaw(attackerId: 42, target!.Value.NodeIndex, 1f / 60f);
+        if (gEv.HasFlag(GuidelineEvent.Tugged)) tugs++;
+        sim.Step(1d / 60d, walkFeet, true, p => lab.InMist(p));
+    }
+    Check.That(tugs >= 3 && sim.UnderAttack && sim.Integrity < 90f && sim.Integrity > 75f,
+        $"3 s of gnawing triggers rhythmic tugs and slow damage (tugs={tugs}, integrity={sim.Integrity:F1})");
+    Check.That(sim.Nodes[target!.Value.NodeIndex].Fray > 0.2f && sim.MaxTugDeflectionMetres > 0.05f,
+        $"gnawing visibly frays and deflects rope (fray={sim.Nodes[target.Value.NodeIndex].Fray:F2}, deflect={sim.MaxTugDeflectionMetres:F3}m)");
+    Check.That(sim.HudSummary(walkFeet).Contains("UNDER ATTACK", StringComparison.Ordinal),
+        $"HUD warns player during attack ('{sim.HudSummary(walkFeet)}')");
+
+    // Continuing uninterrupted gnawing eventually severs the line (~18 more seconds) and drops the broken tail toward the floor.
+    bool severed = false;
+    for (int i = 0; i < 1500 && !severed; i++)
+    {
+        GuidelineEvent gEv = sim.ApplyGnaw(attackerId: 42, target.Value.NodeIndex, 1f / 60f);
+        if (gEv.HasFlag(GuidelineEvent.Severed)) severed = true;
+        sim.Step(1d / 60d, walkFeet, true, p => lab.InMist(p));
+    }
+    Check.That(severed && sim.Status == GuidelineStatus.Severed && !sim.IsAttackable && sim.SelectTargetFor(new Vector3(33f, 2f, 35f)) is null,
+        "sustained gnawing severs the line cleanly and stops further attacks");
+    // Step 1 s after sever so broken tail falls onto the floor.
+    for (int i = 0; i < 60; i++)
+        sim.Step(1d / 60d, walkFeet, true, p => lab.InMist(p));
+    float cutTailY = sim.Nodes[sim.SeverSplitIndex + 1].Position.Y;
+    Check.That(cutTailY < 2f + 0.30f, $"severed tail drops limp toward cave floor (y={cutTailY:F3})");
+
+    // 3a. Returning out the SAME mouth onto the wide Near Safe Bank (even 10 m sideways) must NOT falsely auto-secure.
+    GuidelineSimulation retreat = new();
+    retreat.StartAt(nearFeet, playerInMist: false);
+    for (int stepIdx = 0; stepIdx < 120; stepIdx++)
+    {
+        Vector3 p = new(24f, 2f, 50f - (15f * ((stepIdx + 1) / 120f))); // z = 50 -> 35 into mist
+        retreat.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt));
+    }
+    for (int stepIdx = 0; stepIdx < 120; stepIdx++)
+    {
+        float t = (stepIdx + 1) / 120f;
+        Vector3 p = new(24f + (10f * t), 2f, 35f + (16f * t)); // retreat back to Near Bank at (34, 51)
+        retreat.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt));
+    }
+    Check.Equal(GuidelineStatus.Laying, retreat.Status,
+        "retreating back to the starting Near Safe Bank does not falsely auto-secure the guideline");
+
+    // 3b. Full crossing from Near Safe Bank across the mist sump to Far Safe Bank auto-secures the line.
+    GuidelineSimulation crossing = new();
+    crossing.StartAt(nearFeet, playerInMist: false);
+    bool securedEvent = false;
+    for (int stepIdx = 0; stepIdx < 300; stepIdx++)
+    {
+        Vector3 p = new(24f, 2f, 50f - (40f * ((stepIdx + 1) / 300f))); // z = 50 -> 10 (Far Safe Bank)
+        bool inMist = lab.InMist(p + Vector3.UnitY);
+        GuidelineEvent ev = crossing.Step(1d / 60d, p, inMist, pt => lab.InMist(pt));
+        if (ev.HasFlag(GuidelineEvent.Secured)) securedEvent = true;
+    }
+    Check.That(securedEvent && crossing.Status == GuidelineStatus.Secured && !crossing.IsAttackable
+        && crossing.SelectTargetFor(new Vector3(24f, 2f, 31f)) is null,
+        "reaching the Far Safe Bank auto-secures the guideline so fade-ribbons no longer attack it");
+
+    // 4. ProductUiProjection publishes the guideline HUD field cleanly.
+    UiValue projected = ProductUiProjection.Create(
+        sceneFacts: null,
+        player: new PlayerUiFacts(24d, 3.55d, 30d, 0d, 0d, true, false)
+        {
+            DebugRoom = DebugRoomCatalog.LineLabId,
+            Guideline = "UNDER ATTACK 22.0m · 82% · 9m away!",
+        },
+        discovery: null, actions: null, conditions: null, survival: null, inventory: null, dungeon: null);
+    string? projectedLine = null;
+    ReadOnlySpan<StructuredValueNode> pNodes = projected.Nodes.Span;
+    ReadOnlySpan<byte> pUtf8 = projected.Utf8.Span;
+    for (int i = 1; i < pNodes.Length; i++)
+    {
+        if (pNodes[i].Kind == StructuredValueKind.String
+            && Encoding.UTF8.GetString(pUtf8.Slice((int)pNodes[i].KeyOffset, (int)pNodes[i].KeyLen)) == "guideline")
+            projectedLine = Encoding.UTF8.GetString(pUtf8.Slice((int)pNodes[i].TextOffset, (int)pNodes[i].TextLen));
+    }
+    Check.Equal("UNDER ATTACK 22.0m · 82% · 9m away!", projectedLine, "ProductUiProjection publishes guideline HUD cue");
 });
 
 return Check.Finish("Observation");

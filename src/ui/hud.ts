@@ -31,6 +31,7 @@ const ROWS: readonly HudRow[] = [
   { label: 'Level', show: (v) => { const l = number(v, 'level'); const x = number(v, 'experience'); return l === null || x === null ? null : `${l} (${x} xp)`; } },
   { label: 'Building', show: (v) => { const t = text(v, 'building'); return t === null || t === '' ? null : t; } },
   { label: 'Footing', show: (v) => { const t = text(v, 'footing'); return t === null || t === '' ? 'normal' : t; } },
+  { label: 'Guideline', show: (v) => { const t = text(v, 'guideline'); return t === null || t === '' ? null : t; } },
   { label: 'Debug room', show: (v) => { const t = text(v, 'debugRoom'); return t === null || t === '' ? null : t; } },
   { label: 'Carrying', show: (v) => { const c = text(v, 'carried'); return c === null ? null : c === '' ? 'nothing' : c; } },
   { label: 'Defeats', show: (v) => fixed(number(v, 'defeats'), 0) },

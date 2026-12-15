@@ -32,6 +32,7 @@ internal sealed class PlayerInputState
 
     private bool attackPending;
     private bool castPending;
+    private bool lineTogglePending;
 
     /// <summary>A press of the climb action, waiting for the next frame: take hold of a face, or let go of one.</summary>
     private bool climbPending;
@@ -134,7 +135,8 @@ internal sealed class PlayerInputState
             pieceSteps,
             materialSteps,
             buildModeToggle,
-            castPending);
+            castPending,
+            lineTogglePending);
         pendingLookDelta = Vector2.Zero;
         pieceSteps = 0;
         materialSteps = 0;
@@ -142,6 +144,7 @@ internal sealed class PlayerInputState
         pendingEdit = null;
         attackPending = false;
         castPending = false;
+        lineTogglePending = false;
         climbPending = false;
         hotbarPick = -1;
         hotbarSteps = 0;
@@ -225,6 +228,9 @@ internal sealed class PlayerInputState
             case KeyboardControl.KeyT:
                 buildModeToggle = !buildModeToggle;
                 break;
+            case KeyboardControl.KeyL:
+                lineTogglePending = true;
+                break;
             case >= KeyboardControl.Digit1 and <= KeyboardControl.Digit9:
                 hotbarPick = (int)(key - KeyboardControl.Digit1);
                 break;
@@ -239,6 +245,7 @@ internal sealed class PlayerInputState
         pendingEdit = null;
         attackPending = false;
         castPending = false;
+        lineTogglePending = false;
         climbPending = false;
         hotbarPick = -1;
         hotbarSteps = 0;
@@ -381,7 +388,8 @@ internal readonly record struct PlayerInputFrame(
     int PieceSteps = 0,
     int MaterialSteps = 0,
     bool BuildModeToggle = false,
-    bool CastRequested = false)
+    bool CastRequested = false,
+    bool LineToggleRequested = false)
 {
     /// <summary>Whether this frame represents active sprinting (sprint held with non-zero movement intent).</summary>
     internal bool IsSprinting => SprintRequested && PlanarIntent != Vector2.Zero;

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Wildlife;
@@ -15,6 +16,12 @@ internal sealed partial class CreatureModule
 {
     /// <summary>Whether a point in the session's frame lies in a mist sump's mist, from the dungeon's owner; with none, nowhere does.</summary>
     internal Func<Vector3, bool>? InMist { get; set; }
+
+    /// <summary>Selects an exposed mist node on the active guideline for a fade-ribbon in this session to gnaw (#10173).</summary>
+    internal Func<Rusty.Engine.SpatialSession, Vector3, GuidelineAttackTarget?>? SelectLineTarget { get; set; }
+
+    /// <summary>Applies continuous fade-ribbon gnawing to the active guideline (#10173).</summary>
+    internal Func<Rusty.Engine.SpatialSession, int, int, float, GuidelineEvent>? GnawLine { get; set; }
 
     /// <summary>
     /// A place is tested for mist this far over its floor: about where a fog foe swims and a player's waist. A sump's mist
@@ -36,6 +43,9 @@ internal sealed partial class CreatureModule
     /// <summary>The last darter's loop round the player or dart in (#10986).</summary>
     private string lastLoop = "none";
 
+    /// <summary>The last fade-ribbon line-gnaw action (#10173), for diagnostics.</summary>
+    private string lastLineGnaw = "none";
+
     private bool FeetInMist(Vector3 feet) => InMist?.Invoke(feet + (Vector3.UnitY * MistTestRiseMetres)) ?? false;
 
     private bool FeetInMist(Vector2 ground, float floor) => FeetInMist(new Vector3(ground.X, floor, ground.Y));
@@ -49,10 +59,20 @@ internal sealed partial class CreatureModule
         lastLoudness = FogRules.Loudness(player.TakeBodySounds(), player.Sprinting, player.AttackRequested);
         foreach ((int id, Hunter hunter) in hunters)
         {
-            if (hunter.Kind.Hunt?.Fog is null) continue;
+            if (hunter.Kind.Hunt is not WildlifeHunt hunt || hunt.Fog is null) continue;
             hunter.HeardAgoSeconds += seconds;
             if (!roster.TryGet(id, out Creature creature) || !creature.Awake || creature.Space != here) continue;
-            if (!FogRules.Hears(lastLoudness, hunter.Kind.Hunt.SightMetres, Vector3.Distance(Feet(creature), playerFeet))) continue;
+            // A fade-ribbon (#10173) senses an exposed guideline strung in its mist even if the player walks quietly.
+            if (hunt.Fog.DartMetres is not null && SelectLineTarget is not null
+                && SelectLineTarget(SpaceOf(creature).Session, Feet(creature)) is GuidelineAttackTarget lineTarget
+                && Vector3.Distance(Feet(creature), lineTarget.Point) <= hunt.SightMetres)
+            {
+                if (creature.Behavior.State == CreatureState.Resting && !(overrides.Count > 0 && (Frozen(creature) || ForcedState(creature) is not null)))
+                {
+                    creature.Behavior = creature.Behavior with { State = CreatureState.Alert };
+                }
+            }
+            if (!FogRules.Hears(lastLoudness, hunt.SightMetres, Vector3.Distance(Feet(creature), playerFeet))) continue;
             hunter.HeardAgoSeconds = 0;
             hunter.HeardAt = playerFeet;
             noisesHeard++;
@@ -144,7 +164,15 @@ internal sealed partial class CreatureModule
             hunter.ClickInSeconds = 0;
         }
 
-        if (fog.DartMetres is not null) Loop(creature, hunter, fog, player, distance);
+        if (fog.DartMetres is not null)
+        {
+            if (!TendLineCutter(creature, hunter, fog, playerWorld, player, distance, seconds))
+                Loop(creature, hunter, fog, player, distance);
+        }
+        else
+        {
+            hunter.GnawingLine = false;
+        }
         if (fog.Waits) Wait(creature, hunter, fog, player, distance);
         if (!wasBiting || hunter.BiteSeconds > 0 || hunter.Circling) return;
         float floor = StandingAt(creature);
@@ -169,6 +197,99 @@ internal sealed partial class CreatureModule
 
     /// <summary>The errand a darter loops round the player on (#10986).</summary>
     private const string LoopErrand = "loop";
+
+    /// <summary>The errand a fade-ribbon swims to and gnaws the player's guideline on (#10173).</summary>
+    private const string GnawErrand = "gnaw-line";
+
+    /// <summary>
+    /// Fade-ribbon line-cutting behavior (#10173, den-wiki wandering-years/fog-wildlife): goes for an exposed
+    /// guideline in the mist rather than the player, gnaws it slowly, breaks off to dart-bite if the player comes
+    /// within <c>DartMetres</c> to drive it off, circles away when struck, and immediately disengages once the
+    /// guideline is secured or severed. Returns true while line-cutting owns this ribbon's course.
+    /// </summary>
+    private bool TendLineCutter(Creature creature, Hunter hunter, WildlifeFog fog, Vector3 playerWorld, Vector2 player, double playerDistance, double seconds)
+    {
+        bool onGnaw = errands.TryGetValue(creature.Id, out Errand? errand) && errand.Why == GnawErrand;
+        if (creature.Behavior.State == CreatureState.Dead)
+        {
+            hunter.GnawingLine = false;
+            if (onGnaw) errands.Remove(creature.Id);
+            return false;
+        }
+
+        CreatureSpace space = SpaceOf(creature);
+        GuidelineAttackTarget? maybeTarget = SelectLineTarget?.Invoke(space.Session, Feet(creature));
+
+        // If no exposed mist line exists (inactive, secured, severed, or outside range), disengage immediately.
+        if (maybeTarget is not GuidelineAttackTarget target
+            || Vector2.Distance(creature.Position, new Vector2(target.Point.X, target.Point.Z)) > hunter.Kind.Hunt!.SightMetres)
+        {
+            hunter.GnawingLine = false;
+            if (onGnaw) errands.Remove(creature.Id);
+            return false;
+        }
+
+        // Struck by the player while gnawing/approaching: break off and circle/withdraw away to give a real reprieve!
+        if (hunter.HurtSeconds > 0 && !hunter.Circling)
+        {
+            hunter.GnawingLine = false;
+            if (onGnaw) errands.Remove(creature.Id);
+            float floor = StandingAt(creature);
+            Vector2? away = FogRules.CircleTo(creature.Position, player, fog.CircleMetres, hunter.CircleSide, point => FeetInMist(point, floor))
+                ?? FogRules.WithdrawTo(creature.Position, player, fog.CircleMetres, hunter.Kind.Hunt.ReachMetres + WithdrawPastReachMetres, hunter.CircleSide, point => FeetInMist(point, floor));
+            if (away is Vector2 fleeTo)
+            {
+                Send(creature, fleeTo, fog.CircleSeconds, CircleErrand);
+                hunter.Circling = true;
+                lastLineGnaw = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} driven off at step {step} -> {fleeTo.X:F1},{fleeTo.Y:F1}");
+            }
+            return true;
+        }
+
+        // Already circling off or mid-bite on the player: let that maneuver finish.
+        if (hunter.Circling || hunter.BiteSeconds > 0)
+        {
+            hunter.GnawingLine = false;
+            return true;
+        }
+
+        // Player closed within DartMetres to drive it off: drop the line and dart in for a defensive bite!
+        bool playerInMist = InMist?.Invoke(playerWorld) ?? false;
+        if (playerInMist && FogRules.Darts(fog, playerDistance, creature.Behavior.CooledDown(step, creature.Kind.Tuning) && fogClear.Contains(creature.Id)))
+        {
+            hunter.GnawingLine = false;
+            if (onGnaw) errands.Remove(creature.Id);
+            creature.Behavior = creature.Behavior with { State = CreatureState.Pursuing, SearchUntilTick = -1 };
+            lastLineGnaw = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} breaks off line to dart at player ({playerDistance:F1}m)");
+            return true;
+        }
+
+        Vector2 linePos2 = new(target.Point.X, target.Point.Z);
+        float distToLine = Vector2.Distance(creature.Position, linePos2);
+        if (distToLine <= GuidelineConstants.GnawReachMetres)
+        {
+            // Hold beside the line, face the rope, match its height, and gnaw!
+            Send(creature, creature.Position, 0.5, GnawErrand, stays: true);
+            hunter.GnawingLine = true;
+            Vector2 towardLine = linePos2 - creature.Position;
+            if (towardLine.LengthSquared() > 1e-4f)
+                hunter.Member.Yaw = HunterRules.Turned(hunter.Member.Yaw, towardLine, hunter.Kind.Speeds.TurnDegrees, seconds);
+            float desiredLift = Math.Clamp(target.Point.Y - StandingAt(creature), 0.35f, 1.8f);
+            hunter.Member.Lift += (desiredLift - hunter.Member.Lift) * (float)Math.Min(1d, seconds * 4d);
+            GnawLine?.Invoke(space.Session, creature.Id, target.NodeIndex, (float)seconds);
+            lastLineGnaw = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} gnawing node {target.NodeIndex} ({distToLine:F1}m)");
+            return true;
+        }
+
+        // Swim straight toward the exposed line node inside the mist.
+        hunter.GnawingLine = false;
+        if (!onGnaw || Vector2.Distance(new Vector2(errand!.To.X, errand.To.Z), linePos2) > 0.75f)
+        {
+            Send(creature, linePos2, 1.5, GnawErrand);
+            lastLineGnaw = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} swimming to line node {target.NodeIndex} ({distToLine:F1}m)");
+        }
+        return true;
+    }
 
     /// <summary>The errand a waiter holds still on (#10987): where it hangs, for as long as it hears the player.</summary>
     private const string HoldErrand = "hold";
@@ -261,6 +382,6 @@ internal sealed partial class CreatureModule
     /// <summary>A fog foe's part of the readout: how loud the player was, how many noises were heard, and each foe's hearing.</summary>
     private string FogReadout() => hunters.Values.Any(hunter => hunter.Floats)
         ? string.Create(CultureInfo.InvariantCulture,
-            $" fog: loudness={lastLoudness:F1} heard={noisesHeard} circle={lastCircle} loop={lastLoop} wait={lastWait} [{string.Join(" ", hunters.Where(pair => pair.Value.Floats).Select(pair => string.Create(CultureInfo.InvariantCulture, $"{pair.Key}:ago={Math.Min(pair.Value.HeardAgoSeconds, 999):F1},lift={pair.Value.Member.Lift:F2},circling={pair.Value.Circling},clear={fogClear.Contains(pair.Key)}")))}]")
+            $" fog: loudness={lastLoudness:F1} heard={noisesHeard} circle={lastCircle} loop={lastLoop} lineGnaw={lastLineGnaw} wait={lastWait} [{string.Join(" ", hunters.Where(pair => pair.Value.Floats).Select(pair => string.Create(CultureInfo.InvariantCulture, $"{pair.Key}:ago={Math.Min(pair.Value.HeardAgoSeconds, 999):F1},lift={pair.Value.Member.Lift:F2},circling={pair.Value.Circling},gnawing={pair.Value.GnawingLine},clear={fogClear.Contains(pair.Key)}")))}]")
         : "";
 }

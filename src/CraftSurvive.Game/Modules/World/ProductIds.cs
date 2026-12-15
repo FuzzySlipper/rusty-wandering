@@ -297,6 +297,16 @@ internal static class ProductIds
 
     internal const int DebugRoomLightLimit = 0x40;
 
+    /// <summary>Artificial debug test rooms' volumetric mist fog regions and stirrers (#10173), disjoint from dungeon mist.</summary>
+    internal const uint DebugRoomMistBase = 0x300U;
+
+    internal const uint DebugRoomMistStirrerBase = 0x340U;
+
+    /// <summary>The player's guideline rope mesh, anchor stakes, and fray beacon (#10173).</summary>
+    internal const ulong GuidelineAppearanceBase = 0xA_9400UL;
+
+    internal const int GuidelineAppearanceLimit = 0x40;
+
     /// <summary>Entity-store component keys.</summary>
     internal const uint PlayerRuntimeComponent = 1U;
 

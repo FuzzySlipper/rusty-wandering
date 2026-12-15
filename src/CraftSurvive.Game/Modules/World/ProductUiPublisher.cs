@@ -55,6 +55,9 @@ internal readonly record struct PlayerUiFacts(
 
     /// <summary>Id of the active artificial debug room, or empty in the open world.</summary>
     internal string DebugRoom { get; init; } = string.Empty;
+
+    /// <summary>Active mist-sump guideline status and attack cue (#10173); empty when inactive outside line-lab.</summary>
+    internal string Guideline { get; init; } = string.Empty;
 }
 
 /// <summary>What the player's UI requests came to, and the build palette it may name, for the UI projection.</summary>

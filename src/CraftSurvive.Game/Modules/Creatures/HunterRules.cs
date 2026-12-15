@@ -76,6 +76,9 @@ internal sealed class Hunter(WildlifeKind kind, HerdRecord record, WildlifeMembe
     /// <summary>A fog foe circling off after a bite (#10985), and which way it swings first: 1 to its left, -1 to its right.</summary>
     internal bool Circling { get; set; }
 
+    /// <summary>A fade-ribbon actively gnawing the player's mist-sump guideline (#10173): shows its bite/materialize clip.</summary>
+    internal bool GnawingLine { get; set; }
+
     internal int CircleSide { get; } = order % 2 == 0 ? 1 : -1;
 
     /// <summary>Where in its bob a fog foe starts, so two do not rise and fall together.</summary>
@@ -310,6 +313,7 @@ internal static class HunterRules
         if (hunter.Falling) return (WildlifeClipRole.Drop, "falling from its ceiling");
         if (hunter.HurtSeconds > 0) return (WildlifeClipRole.Hurt, "flinching from a blow");
         if (hunter.BiteSeconds > 0) return (WildlifeClipRole.Bite, "biting");
+        if (hunter.GnawingLine) return (WildlifeClipRole.Bite, "gnawing the player's guideline");
         WildlifeHunt hunt = hunter.Kind.Hunt!;
         if (hunter.ThreatSeconds > 0) return (hunt.Display?.Clip ?? WildlifeClipRole.Threat, "showing its display");
         // A fog foe circling off between lunges (#10985) swims bowed into its turn.

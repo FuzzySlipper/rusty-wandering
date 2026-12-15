@@ -14,6 +14,7 @@
     <Compile Include="$(ProductModules)Debugging/DebugRoomSpec.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/DebugRoomCatalog.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/DebugRoomDebugModule.cs" LinkBase="Product/Debugging" />
+    <Compile Include="$(ProductModules)Dungeons/Guideline.cs" LinkBase="Product/Dungeons" />
     <Compile Include="$(ProductModules)Debugging/ObserverCamera.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/ObserverDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/SimulationTimeControl.cs" LinkBase="Product/Debugging" />

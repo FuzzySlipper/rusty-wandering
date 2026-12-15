@@ -136,6 +136,23 @@ internal static class Bursts
         [(0f, new(0.55f, 0.4f, 0.26f, 1f)), (1f, new(0.48f, 0.35f, 0.23f, 1f))],
         SettleRadius: 2f);
 
+    /// <summary>A fade-ribbon gnawing the guideline: frayed hemp fibers and amber sparks shedding off the bite site (#10173).</summary>
+    internal static readonly BurstStyle LineFrayFibers = new(
+        "craftsurvive.line.fray", BurstLook.Puff, 14, 0.35f, 0.75f,
+        new(-1.4f, -0.3f, -1.4f), new(1.4f, 1.2f, 1.4f), new(0f, -1.8f, 0f),
+        [(0f, 0.14f), (1f, 0.32f)],
+        [(0f, new(1.0f, 0.62f, 0.28f, 0.95f)), (1f, new(0.85f, 0.32f, 0.16f, 0f))]);
+
+    /// <summary>A severed guideline snapping in two: a wider burst of broken rope fibers (#10173).</summary>
+    internal static readonly BurstStyle LineSnapFibers = LineFrayFibers with
+    {
+        Label = "craftsurvive.line.snap",
+        Count = 28,
+        VelocityMin = new(-2.8f, 0.2f, -2.8f),
+        VelocityMax = new(2.8f, 2.4f, 2.8f),
+        Sizes = [(0f, 0.20f), (1f, 0.55f)],
+    };
+
     /// <summary>What each cue is seen as; a cue not listed has no burst.</summary>
     internal static readonly IReadOnlyDictionary<Cue, BurstStyle[]> ByCue = new Dictionary<Cue, BurstStyle[]>
     {
@@ -147,6 +164,8 @@ internal static class Bursts
         [Cue.Defeat] = [DefeatCloud],
         [Cue.Place] = [PlaceDust],
         [Cue.Break] = [BreakSplinters, PlaceDust],
+        [Cue.LineTug] = [LineFrayFibers],
+        [Cue.LineSnap] = [LineSnapFibers, BreakSplinters],
     };
 
     /// <summary>One burst of a style at a place, drawn with the given sprite, from a seed.</summary>

@@ -13,6 +13,7 @@ internal static class DebugRoomCatalog
 {
     internal const string FootingLabId = "footing-lab";
     internal const string HardnessLabId = "hardness-lab";
+    internal const string LineLabId = "line-lab";
 
     internal static readonly DebugRoomSpec FootingLab = new(
         Id: FootingLabId,
@@ -30,10 +31,19 @@ internal static class DebugRoomCatalog
         AllowEditing: true,
         BuildBlueprint: BuildHardnessLab);
 
+    internal static readonly DebugRoomSpec LineLab = new(
+        Id: LineLabId,
+        Label: "Guideline & Mist Sump Lab (#10173)",
+        Description: "Controlled mist sump arena: anchor & lay Verlet guideline (L), test tug/fray/sever physics against live fade-ribbons (J to drive off), and cross to secure.",
+        SurfaceMode: VoxelSurfaceMode.GreedyCubes,
+        AllowEditing: false,
+        BuildBlueprint: BuildLineLab);
+
     internal static readonly IReadOnlyList<DebugRoomSpec> All =
     [
         FootingLab,
         HardnessLab,
+        LineLab,
     ];
 
     internal static DebugRoomSpec? Find(string id)
@@ -161,5 +171,65 @@ internal static class DebugRoomCatalog
         room.AddLight(new Vector3(16f, 9f, 18f), new Color(1f, 0.96f, 0.88f, 1f), intensity: 6f, range: 30f);
 
         return room.Build(spawnFeet: new Vector3(16.0f, 2.0f, 22.5f), spawnYawDegrees: 0f, spawnPitchDegrees: -8f);
+    }
+
+    private static DebugRoomBlueprint BuildLineLab()
+    {
+        // 48 x 16 x 64 m enclosed cave chamber: Near Safe Bank (z=47..61), Mist Sump Crossing (z=16..46) with
+        // two stone guide pillars and two live fade-ribbons, and Far Safe Bank (z=2..15).
+        DebugRoomBuilder room = new(48, 16, 64);
+        room.AddEnclosedChamber(1, 1, 46, 62, BlockId.CaveLimestone, BlockId.Stone, ceilingHeight: 9);
+
+        Color nearColor = new(0.96f, 0.84f, 0.52f, 1f);
+        Color mistColor = new(0.42f, 0.86f, 0.90f, 1f);
+        Color farColor = new(0.55f, 0.96f, 0.74f, 1f);
+
+        // Near Safe Bank (z = 48..61): paved staging bank outside the mist, with warm entry lamps.
+        room.FillBox(6, 1, 48, 41, 1, 61, BlockId.Paving);
+        room.Set(18, 2, 48, BlockId.Cobblestone);
+        room.Set(18, 3, 48, BlockId.Lamp);
+        room.Set(30, 2, 48, BlockId.Cobblestone);
+        room.Set(30, 3, 48, BlockId.Lamp);
+        room.AddLight(new Vector3(24f, 7.5f, 54f), new Color(1.0f, 0.90f, 0.72f, 1f), intensity: 5.5f, range: 22f);
+        room.AddMarker(new Vector3(24f, 4.6f, 49.5f), "1. NEAR SAFE BANK · PRESS L TO ANCHOR & LAY LINE", nearColor);
+        room.AddZoneBox(new Vector3(6f, 2f, 48f), new Vector3(42f, 2.15f, 61f), "Near safe bank", nearColor);
+
+        // Mist Sump Crossing (z = 16..46, x = 6..42): volumetric stirrable fog region + 2 offset stone guide pillars
+        // so the rope wraps naturally around obstacles and tests corner piton pinning.
+        room.FillBox(18, 2, 34, 20, 10, 36, BlockId.CaveLimestone);
+        room.FillBox(28, 2, 24, 30, 10, 26, BlockId.CaveLimestone);
+        // Subtle wet-washed edges along the sump walls.
+        room.FillBox(2, 1, 16, 5, 1, 46, BlockId.WashedRock);
+        room.FillBox(42, 1, 16, 45, 1, 46, BlockId.WashedRock);
+
+        room.AddMistRegion(
+            centre: new Vector3(24f, 4.75f, 31f),
+            halfExtents: new Vector3(18f, 3.0f, 15f),
+            density: 0.28f,
+            albedo: new Vector3(0.44f, 0.49f, 0.54f),
+            glow: new Vector3(0.0f, 0.11f, 0.12f),
+            current: new Vector3(0.16f, 0f, 0.06f),
+            cellMetres: 1.0f,
+            settleSeconds: 6.0f);
+        // Low dim ambient fill inside the mist chamber so silhouettes, frayed rope, and coalescing ribbons read clearly.
+        room.AddLight(new Vector3(24f, 8.5f, 31f), new Color(0.55f, 0.75f, 0.82f, 1f), intensity: 2.2f, range: 28f);
+        room.AddMarker(new Vector3(24f, 5.2f, 31f), "2. MIST SUMP · FADE-RIBBONS GNAW LINE · PRESS J TO DRIVE OFF", mistColor);
+        room.AddZoneBox(new Vector3(6f, 2f, 16f), new Vector3(42f, 7.75f, 46f), "Mist sump", mistColor);
+
+        // Live fade-ribbons patrolling the mist flanks (never leave mist; converge on exposed guideline).
+        room.AddCreatureSpawn("fade-ribbon", new Vector3(33.0f, 2.0f, 35.0f), count: 1, startState: "idle");
+        room.AddCreatureSpawn("fade-ribbon", new Vector3(15.0f, 2.0f, 24.0f), count: 1, startState: "idle");
+
+        // Far Safe Bank (z = 3..14): dry paved refuge outside the mist — reaching it auto-secures the line!
+        room.FillBox(6, 1, 3, 41, 1, 14, BlockId.Paving);
+        room.Set(18, 2, 14, BlockId.Cobblestone);
+        room.Set(18, 3, 14, BlockId.Lamp);
+        room.Set(30, 2, 14, BlockId.Cobblestone);
+        room.Set(30, 3, 14, BlockId.Lamp);
+        room.AddLight(new Vector3(24f, 7.5f, 9f), new Color(0.76f, 0.98f, 0.86f, 1f), intensity: 5.5f, range: 22f);
+        room.AddMarker(new Vector3(24f, 4.6f, 13.0f), "3. FAR SAFE BANK · STEP HERE TO SECURE LINE", farColor);
+        room.AddZoneBox(new Vector3(6f, 2f, 3f), new Vector3(42f, 2.15f, 14f), "Far safe bank", farColor);
+
+        return room.Build(spawnFeet: new Vector3(24.0f, 2.0f, 54.0f), spawnYawDegrees: 0f, spawnPitchDegrees: -8f);
     }
 }

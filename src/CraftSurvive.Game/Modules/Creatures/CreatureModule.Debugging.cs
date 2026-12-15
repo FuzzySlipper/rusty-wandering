@@ -110,6 +110,34 @@ internal sealed partial class CreatureModule
         return ids.Count == 0 ? woken : $"spawned {ids.Count} {kindId} {placed}, {start}: ids=[{string.Join(",", ids.Select(id => $"herd:{id}"))}]; {woken}";
     }
 
+    /// <summary>Spawns <paramref name="count"/> of a hunter kind directly into an explicit <see cref="CreatureSpace"/> (e.g. a debug room, #10173).</summary>
+    internal int SpawnInSpace(CreatureSpace space, string kindId, Vector3 feet, int count = 1, string start = "default")
+    {
+        ArgumentNullException.ThrowIfNull(space);
+        if (!started || Wildlife is null) return 0;
+        count = Math.Clamp(count, 1, MostSpawned);
+        if (Wildlife.HunterKinds.FirstOrDefault(kind => kind.Id == kindId) is not WildlifeKind hunter)
+            return 0;
+
+        HashSet<int> before = [.. roster.All.Select(creature => creature.Id)];
+        HerdRecord record = new($"{hunter.Id}@{space.Name}#{++hunterRegions}", hunter.Id, new Vector2(feet.X, feet.Z), count) { Floor = feet.Y };
+        PlaceCaveHunter(record, hunter, feet + Vector3.UnitY, count, space);
+        int[] made = [.. roster.All.Select(creature => creature.Id).Where(id => !before.Contains(id))];
+        CreatureState? state = start switch
+        {
+            "rest" => CreatureState.Resting,
+            "idle" => CreatureState.Idle,
+            "hunt" => CreatureState.Alert,
+            _ => null,
+        };
+        foreach (int id in made)
+        {
+            if (state is CreatureState s && roster.TryGet(id, out Creature creature))
+                creature.Behavior = creature.Behavior with { State = s };
+        }
+        return made.Length;
+    }
+
     /// <summary>The most creatures one spawn makes.</summary>
     private const int MostSpawned = 12;
 

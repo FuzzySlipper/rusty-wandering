@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
@@ -34,6 +36,8 @@ internal sealed class DebugRoomSession : IDisposable
     private readonly Dictionary<(int X, int Y, int Z), ushort> localEdits = [];
     private readonly List<(MeshResource Mesh, Appearance Look)> customMeshes = [];
     private readonly List<Light> lights = [];
+    private readonly MistStirrers? mistStirrers;
+    private int mistRegionsPlaced;
     private VoxelScenePresentation? projection;
     private bool disposed;
 
@@ -55,6 +59,10 @@ internal sealed class DebugRoomSession : IDisposable
             AdmitAllChunks();
             BuildIceMeshesAndCollision();
             PlaceLights();
+            PlaceMistRegions();
+            if (blueprint.MistRegions.Count > 0)
+                mistStirrers = new MistStirrers(engine);
+            CreatureSpace = new DebugRoomCreatureSpace(engine, Session, spec.Id, OriginY, blueprint.SizeY, () => !disposed);
             projection = terrain.ProjectSeparateSpace(Session);
         }
         catch
@@ -67,11 +75,29 @@ internal sealed class DebugRoomSession : IDisposable
     internal DebugRoomSpec Spec => spec;
     internal DebugRoomBlueprint Blueprint => blueprint;
     internal SpatialSession Session { get; }
+    internal DebugRoomCreatureSpace CreatureSpace { get; }
     internal bool AllowEditing => spec.AllowEditing;
     internal Vector3 SpawnFeet => new(blueprint.SpawnFeet.X, OriginY + blueprint.SpawnFeet.Y, blueprint.SpawnFeet.Z);
     internal float SpawnYawRadians => Angles.ToRadians(blueprint.SpawnYawDegrees);
     internal float SpawnPitchRadians => Angles.ToRadians(blueprint.SpawnPitchDegrees);
     internal int EditCount => localEdits.Count;
+
+    /// <summary>Converts room-local coordinates to session-space coordinates.</summary>
+    internal Vector3 ToSession(Vector3 roomPoint) => new(roomPoint.X, OriginY + roomPoint.Y, roomPoint.Z);
+
+    /// <summary>Whether a session-space point lies inside any volumetric mist region in this room (#10173).</summary>
+    internal bool InMist(Vector3 sessionPoint) =>
+        blueprint.MistRegions.Count > 0 && blueprint.InMist(new Vector3(sessionPoint.X, sessionPoint.Y - OriginY, sessionPoint.Z));
+
+    /// <summary>Updates volumetric mist stirrers for the player and awake creatures inside this debug room (#10173).</summary>
+    internal void UpdateMistStirrers(double seconds, Vector3 playerFeet, IEnumerable<(int Key, Vector3 At)> creatureBodyPoints)
+    {
+        if (mistStirrers is null || disposed || seconds <= 0d) return;
+        List<(int Key, Vector3 At)> points = [(MistStirrers.PlayerId, playerFeet + Vector3.UnitY)];
+        foreach ((int key, Vector3 at) in creatureBodyPoints)
+            points.Add((key, at));
+        mistStirrers.Step(seconds, points, InMist, ProductIds.DebugRoomMistStirrerBase);
+    }
 
     /// <summary>Appearance facts contributed by custom meshes (e.g. reflective ice sheets) in this room.</summary>
     internal IEnumerable<AppearanceFact> AppearanceFacts
@@ -382,6 +408,31 @@ internal sealed class DebugRoomSession : IDisposable
         }
     }
 
+    private void PlaceMistRegions()
+    {
+        int count = Math.Min(blueprint.MistRegions.Count, SumpMistRegions.EngineMostRegions);
+        for (int i = 0; i < count; i++)
+        {
+            DebugRoomMistRegion region = blueprint.MistRegions[i];
+            Vector3 centre = ToSession(region.Centre);
+            engine.CameraView.SetFogRegion(new FogRegionRequest(
+                ProductIds.DebugRoomMistBase + (uint)i,
+                centre,
+                region.HalfExtents,
+                region.YawDegrees,
+                region.CellMetres,
+                region.Density,
+                region.Albedo,
+                region.Glow,
+                region.EdgeMetres,
+                region.NoiseScale,
+                region.NoiseStrength,
+                region.Current,
+                region.SettleSeconds));
+        }
+        mistRegionsPlaced = count;
+    }
+
     private static EngineVoxelAddress ToEngine(TerrainVoxelAddress address) => new(address.X, address.Y, address.Z);
 
     private static TerrainVoxelAddress Adjacent(TerrainVoxelAddress target, SpatialFace face) => face switch
@@ -399,6 +450,11 @@ internal sealed class DebugRoomSession : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        CreatureSpace?.Let();
+        mistStirrers?.Clear(ProductIds.DebugRoomMistStirrerBase);
+        for (int i = 0; i < mistRegionsPlaced; i++)
+            engine.CameraView.RemoveFogRegion(new FogRegionRemoval(ProductIds.DebugRoomMistBase + (uint)i));
+        mistRegionsPlaced = 0;
         foreach (Light light in lights)
             light.Dispose();
         lights.Clear();

@@ -97,6 +97,7 @@ internal static class ProductUiProjection
             values.AddText("lastEditNotice", facts.LastEditNotice ?? string.Empty);
             values.Add("editNoticeSeq", facts.EditNoticeSequence);
             values.AddText("debugRoom", facts.DebugRoom ?? string.Empty);
+            values.AddText("guideline", facts.Guideline ?? string.Empty);
         }
         if (discovery is DiscoveryUiFacts journal)
         {

@@ -138,9 +138,24 @@ internal sealed class PlayerController : IDisposable
     private LandscapeSampleSpace? landscapeSpace;
     private bool landscapeEntered;
     private DebugRoomSession? debugRoom;
+    private bool lineToggleRequested;
 
     /// <summary>The active artificial debug room, if the player is currently inside one.</summary>
     internal DebugRoomSession? ActiveDebugRoom => debugRoom;
+
+    /// <summary>Raised whenever the player enters, resets, or leaves a debug room (#10173).</summary>
+    internal event Action<DebugRoomSession?>? DebugRoomChanged;
+
+    /// <summary>Optional HUD text provider for the active mist-sump guideline (#10173).</summary>
+    internal Func<string>? GuidelineHud { get; set; }
+
+    /// <summary>Consumes a pending guideline toggle press (<c>KeyL</c>) from the latest player input update (#10173).</summary>
+    internal bool TakeLineToggleRequested()
+    {
+        bool requested = lineToggleRequested;
+        lineToggleRequested = false;
+        return requested;
+    }
 
     /// <summary>Current player dig tool strength for material hardness admission (#11289).</summary>
     internal float DigStrength { get; set; } = TerrainEditStrength.DefaultDig;
@@ -161,7 +176,7 @@ internal sealed class PlayerController : IDisposable
     internal Vector3 Velocity => motion.ControlledVelocity;
 
     /// <summary>The session the player stands in: a separate space's, or the open world's.</summary>
-    private SpatialSession Session => away?.Session ?? terrain.Session;
+    internal SpatialSession Session => away?.Session ?? terrain.Session;
     private Vector3 lastUpdatePositionBefore;
     private Vector3 lastUpdatePositionAfter;
     private TerrainWorldEditResult? lastTerrainEdit;
@@ -389,6 +404,8 @@ internal sealed class PlayerController : IDisposable
         }
 
         Pieces?.Steer(EyePosition(), lookReceipt.Forward, frame.PieceSteps, frame.MaterialSteps, frame.BuildModeToggle, active: away is null);
+        if (frame.LineToggleRequested)
+            lineToggleRequested = true;
         if (debugRoom is DebugRoomSession activeRoom && activeRoom.AllowEditing && frame.Edit is TerrainEditKind roomEdit)
         {
             lastTerrainEdit = activeRoom.TryEditFromView(
@@ -591,6 +608,7 @@ internal sealed class PlayerController : IDisposable
             debugRoom?.Dispose();
             debugRoom = null;
             terrain.DrawOpenWorld(true);
+            DebugRoomChanged?.Invoke(null);
         }
         landscapeSpace?.Dispose();
         landscapeSpace = null;
@@ -614,6 +632,7 @@ internal sealed class PlayerController : IDisposable
         camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
         ui.PublishPlayer(ToUiFacts());
         PublishRuntimeComponent();
+        DebugRoomChanged?.Invoke(session);
         return true;
     }
 
@@ -1215,6 +1234,7 @@ internal sealed class PlayerController : IDisposable
         LastEditNotice = LastEditNotice,
         EditNoticeSequence = EditNoticeSequence,
         DebugRoom = debugRoom?.Spec.Id ?? string.Empty,
+        Guideline = GuidelineHud?.Invoke() ?? string.Empty,
     };
 
     private FootingSample ResolveFooting()

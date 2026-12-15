@@ -63,6 +63,44 @@ internal readonly record struct DebugRoomZoneBox(Vector3 Min, Vector3 Max, strin
 /// <summary>A retained point light placed inside a debug room.</summary>
 internal readonly record struct DebugRoomLight(Vector3 Position, Color Color, float Intensity, float Range);
 
+/// <summary>A stirrable volumetric mist region inside a debug room (#10173).</summary>
+internal readonly record struct DebugRoomMistRegion(
+    Vector3 Centre,
+    Vector3 HalfExtents,
+    float YawDegrees,
+    float Density,
+    Vector3 Albedo,
+    Vector3 Glow,
+    Vector3 Current,
+    float CellMetres = 1.0f,
+    float EdgeMetres = 1.4f,
+    float NoiseScale = 1.2f,
+    float NoiseStrength = 1.0f,
+    float SettleSeconds = 6.0f)
+{
+    /// <summary>Whether a room-local point lies inside this mist region's oriented bounds.</summary>
+    internal bool Contains(Vector3 roomPoint)
+    {
+        Vector3 delta = roomPoint - Centre;
+        if (MathF.Abs(YawDegrees) > 1e-3f)
+        {
+            float rad = -YawDegrees * (MathF.PI / 180f);
+            float c = MathF.Cos(rad), s = MathF.Sin(rad);
+            delta = new Vector3((delta.X * c) - (delta.Z * s), delta.Y, (delta.X * s) + (delta.Z * c));
+        }
+        return MathF.Abs(delta.X) <= HalfExtents.X
+            && MathF.Abs(delta.Y) <= HalfExtents.Y
+            && MathF.Abs(delta.Z) <= HalfExtents.Z;
+    }
+}
+
+/// <summary>A creature spawned automatically when a debug room is entered or reset (#10173).</summary>
+internal readonly record struct DebugRoomCreatureSpawn(
+    string KindId,
+    Vector3 Feet,
+    int Count = 1,
+    string StartState = "default");
+
 /// <summary>
 /// Pure, Engine-free blueprint of one artificial debug room: its voxel grid, Ancient masonry annotations,
 /// ice sheets, footing zones, lights, overlay markers, and spawn pose. Directly inspectable in managed tests.
@@ -80,6 +118,8 @@ internal sealed class DebugRoomBlueprint
         IReadOnlyList<DebugRoomMarker> markers,
         IReadOnlyList<DebugRoomZoneBox> zoneBoxes,
         IReadOnlyList<DebugRoomLight> lights,
+        IReadOnlyList<DebugRoomMistRegion> mistRegions,
+        IReadOnlyList<DebugRoomCreatureSpawn> creatureSpawns,
         Vector3 spawnFeet,
         float spawnYawDegrees,
         float spawnPitchDegrees)
@@ -94,6 +134,8 @@ internal sealed class DebugRoomBlueprint
         Markers = markers;
         ZoneBoxes = zoneBoxes;
         Lights = lights;
+        MistRegions = mistRegions;
+        CreatureSpawns = creatureSpawns;
         SpawnFeet = spawnFeet;
         SpawnYawDegrees = spawnYawDegrees;
         SpawnPitchDegrees = spawnPitchDegrees;
@@ -109,9 +151,22 @@ internal sealed class DebugRoomBlueprint
     internal IReadOnlyList<DebugRoomMarker> Markers { get; }
     internal IReadOnlyList<DebugRoomZoneBox> ZoneBoxes { get; }
     internal IReadOnlyList<DebugRoomLight> Lights { get; }
+    internal IReadOnlyList<DebugRoomMistRegion> MistRegions { get; }
+    internal IReadOnlyList<DebugRoomCreatureSpawn> CreatureSpawns { get; }
     internal Vector3 SpawnFeet { get; }
     internal float SpawnYawDegrees { get; }
     internal float SpawnPitchDegrees { get; }
+
+    /// <summary>Whether a room-local point lies inside any volumetric mist region declared by this blueprint (#10173).</summary>
+    internal bool InMist(Vector3 roomPoint)
+    {
+        for (int i = 0; i < MistRegions.Count; i++)
+        {
+            if (MistRegions[i].Contains(roomPoint))
+                return true;
+        }
+        return false;
+    }
 
     internal bool InBounds(int x, int y, int z) =>
         x >= 0 && y >= 0 && z >= 0 && x < SizeX && y < SizeY && z < SizeZ;
@@ -189,6 +244,8 @@ internal sealed class DebugRoomBuilder
     private readonly List<DebugRoomMarker> markers = [];
     private readonly List<DebugRoomZoneBox> zoneBoxes = [];
     private readonly List<DebugRoomLight> lights = [];
+    private readonly List<DebugRoomMistRegion> mistRegions = [];
+    private readonly List<DebugRoomCreatureSpawn> creatureSpawns = [];
 
     internal DebugRoomBuilder(int sizeX, int sizeY, int sizeZ)
     {
@@ -297,7 +354,53 @@ internal sealed class DebugRoomBuilder
         return this;
     }
 
+    /// <summary>Builds a roofed cave chamber with bedrock foundation, stone floor, walls, and ceiling (#10173).</summary>
+    internal DebugRoomBuilder AddEnclosedChamber(int x0, int z0, int x1, int z1, BlockId floorBlock, BlockId wallBlock, int ceilingHeight = 8)
+    {
+        FillBox(x0, 0, z0, x1, 0, z1, BlockId.Bedrock);
+        FillBox(x0, 1, z0, x1, 1, z1, floorBlock);
+        int ceilY = 2 + ceilingHeight;
+        FillBox(x0, 2, z0, x1, ceilY, z0, wallBlock);
+        FillBox(x0, 2, z1, x1, ceilY, z1, wallBlock);
+        FillBox(x0, 2, z0, x0, ceilY, z1, wallBlock);
+        FillBox(x1, 2, z0, x1, ceilY, z1, wallBlock);
+        FillBox(x0, ceilY, z0, x1, ceilY, z1, wallBlock);
+        return this;
+    }
+
+    /// <summary>Adds a stirrable volumetric mist region in room-local coordinates (#10173).</summary>
+    internal DebugRoomBuilder AddMistRegion(
+        Vector3 centre,
+        Vector3 halfExtents,
+        float density = 0.28f,
+        Vector3? albedo = null,
+        Vector3? glow = null,
+        Vector3? current = null,
+        float yawDegrees = 0f,
+        float cellMetres = 1.0f,
+        float settleSeconds = 6.0f)
+    {
+        mistRegions.Add(new DebugRoomMistRegion(
+            centre,
+            halfExtents,
+            yawDegrees,
+            density,
+            albedo ?? new Vector3(0.45f, 0.48f, 0.52f),
+            glow ?? new Vector3(0f, 0.11f, 0.12f),
+            current ?? new Vector3(0.18f, 0f, 0.08f),
+            cellMetres,
+            SettleSeconds: settleSeconds));
+        return this;
+    }
+
+    /// <summary>Declares a creature (e.g. <c>fade-ribbon</c>, <c>needle-mouth</c>, <c>gulper</c>) spawned when entering the room (#10173).</summary>
+    internal DebugRoomBuilder AddCreatureSpawn(string kindId, Vector3 feet, int count = 1, string startState = "default")
+    {
+        creatureSpawns.Add(new DebugRoomCreatureSpawn(kindId, feet, count, startState));
+        return this;
+    }
+
     internal DebugRoomBlueprint Build(Vector3 spawnFeet, float spawnYawDegrees = 0f, float spawnPitchDegrees = -10f) =>
         new(sizeX, sizeY, sizeZ, cells, ancientMasonry, iceSheets, footingZones, markers, zoneBoxes, lights,
-            spawnFeet, spawnYawDegrees, spawnPitchDegrees);
+            mistRegions, creatureSpawns, spawnFeet, spawnYawDegrees, spawnPitchDegrees);
 }

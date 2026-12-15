@@ -88,6 +88,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     /// <summary>Going into dungeons and coming out: each its own finite space, loaded whole.</summary>
     private DungeonModule dungeons = null!;
+    /// <summary>The player's mist-sump guideline (#10173): Verlet rope physics, visuals, fray, and fade-ribbon defense.</summary>
+    private GuidelineModule guideline = null!;
     private readonly EntityStoreDebugModule entityDebug = new();
     private readonly DebugOverlayHost debugOverlays;
     private readonly ObserverCamera observerCamera;
@@ -260,16 +262,24 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         dungeons.MistMovers = () => creatures.AwakeWithin(player.WorldFeetPosition, Modules.Dungeons.MistEddies.StirWithinMetres);
         // Along their bodies they part it, head to tail (#10993).
         dungeons.MistBodies = () => creatures.BodyPointsWithin(player.WorldFeetPosition, Modules.Dungeons.MistEddies.StirWithinMetres);
-        // A fog foe swims within its sump's mist and never leaves it (#10985).
-        creatures.InMist = dungeons.InSumpMist;
+        // A fog foe swims within its sump's mist and never leaves it (#10985), in caves or in a mist debug room (#10173).
+        Func<System.Numerics.Vector3, bool> inAnyMist = point =>
+            player.ActiveDebugRoom is DebugRoomSession mistRoom ? mistRoom.InMist(point) : dungeons.InSumpMist(point);
+        creatures.InMist = inAnyMist;
         // A cave regenerated afresh for a test (#10924) forgets its animals: hunters first, then their records.
         dungeons.ForgetCaveAnimals = key =>
         {
             creatures.Restart();
             wildlife.ForgetCave(key);
         };
-        // A loaded dungeon is a space of its own that creatures can live in (#10876).
-        creatures.SeparateSpace = () => dungeons.CreatureSpace;
+        // A loaded dungeon or active debug room is a separate space that creatures can live in (#10876, #10173).
+        creatures.SeparateSpace = () => player.ActiveDebugRoom?.CreatureSpace ?? dungeons.CreatureSpace;
+        // The mist-sump guideline (#10173): fade-ribbons target exposed mist line segments and gnaw them.
+        guideline = new GuidelineModule(context.Engine, player, frame, cues, inAnyMist);
+        player.GuidelineHud = () => guideline.HudSummary;
+        creatures.SelectLineTarget = guideline.SelectAttackTarget;
+        creatures.GnawLine = guideline.ApplyGnaw;
+        player.DebugRoomChanged += OnDebugRoomChanged;
         // An implement-carrier's crescent drinks the player's lantern (#10966): the creature rules set the dungeon module's drained state.
         creatures.Lantern = dungeons.LanternState;
         player.PrepareUnderground = at => dungeons.PrepareCaveAt(at);
@@ -313,7 +323,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, weather, snow, riverStage, dungeons, survival, creatures, wildlife, birds, parties, chemistry];
+        simulationModules = [conditions, weather, snow, riverStage, dungeons, guideline, survival, creatures, wildlife, birds, parties, chemistry];
         interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
@@ -373,6 +383,22 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (!worldBuilt || townPresence?.Site is not TownSite site) return null;
         double groundY = TownGroundAt(site.Frame.X, site.Frame.Z);
         return (new System.Numerics.Vector3((float)site.Frame.X, (float)groundY, (float)site.Frame.Z), (float)site.Settlement.Ground.ReachMetres);
+    }
+
+    private void OnDebugRoomChanged(DebugRoomSession? room)
+    {
+        guideline?.Reset();
+        if (!worldBuilt)
+            return;
+        if (room is null)
+        {
+            sky.Underground(below: false, conditions.Time);
+            return;
+        }
+        bool hasMist = room.Blueprint.MistRegions.Count > 0;
+        sky.Underground(below: hasMist, conditions.Time, skyOpen: false, hallHaze: false, mist: hasMist);
+        foreach (DebugRoomCreatureSpawn spawn in room.Blueprint.CreatureSpawns)
+            creatures.SpawnInSpace(room.CreatureSpace, spawn.KindId, room.ToSession(spawn.Feet), spawn.Count, spawn.StartState);
     }
 
     private void RegisterWorldDebugOverlays()
@@ -545,6 +571,14 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 }
                 return FormattableString.Invariant($"digStrength={player.DigStrength:0.#}");
             })));
+        RequireRegistration(registrar.Register(new GuidelineDebugModule(
+            status: () => worldBuilt ? guideline.Readout() : "no world",
+            toggle: () => worldBuilt ? guideline.ToggleFromCommand() : "no world",
+            lay: () => worldBuilt ? guideline.LayFromCommand() : "no world",
+            secure: () => worldBuilt ? guideline.SecureFromCommand() : "no world",
+            clear: () => { if (!worldBuilt) return "no world"; guideline.Reset(); return guideline.Readout(); },
+            tug: () => worldBuilt ? guideline.PulseTugFromCommand() : "no world",
+            sever: () => worldBuilt ? guideline.SeverFromCommand() : "no world")));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
@@ -775,6 +809,14 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         foreach (IProductModule module in presentationModules)
             RunTimedModule(module, step);
+
+        if (player.ActiveDebugRoom is DebugRoomSession activeRoom && !simulationTime.Paused)
+        {
+            activeRoom.UpdateMistStirrers(
+                step.ElapsedSeconds,
+                player.WorldFeetPosition,
+                creatures.BodyPointsWithin(player.WorldFeetPosition, Modules.Dungeons.MistEddies.StirWithinMetres));
+        }
 
         walkingUpdates.Mark("modules");
         terrain.Update(step);
@@ -1037,6 +1079,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             Gather("dungeons", () => dungeons.AppearanceFacts);
             if (player.ActiveDebugRoom is DebugRoomSession activeDebugRoom)
                 Gather("debugRoom", () => activeDebugRoom.AppearanceFacts);
+            Gather("guideline", () => guideline.AppearanceFacts);
             Gather("sled", SledFacts);
             Gather("boat", BoatFacts);
             AddOverworldFacts(snapshotFacts);
@@ -1064,6 +1107,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         birds.AfterAppearanceSnapshot();
         parties.AfterAppearanceSnapshot();
         dungeons.AfterAppearanceSnapshot();
+        guideline.AfterAppearanceSnapshot();
         terrain.AfterAppearanceSnapshot();
         chemistry.AfterAppearanceSnapshot();
         townPresence?.AfterAppearanceSnapshot();

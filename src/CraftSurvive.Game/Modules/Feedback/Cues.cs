@@ -32,6 +32,14 @@ internal enum Cue
     RibbonFlutter,
     /// <summary>A gulper's throat pulsing slow and low where it hangs (#10987), heard before it is reached.</summary>
     GulperPulse,
+    /// <summary>A guideline piton driven or tied off (#10173).</summary>
+    LineAnchor,
+    /// <summary>A fade-ribbon tugging and fraying the player's guideline (#10173).</summary>
+    LineTug,
+    /// <summary>The player's guideline snapping in two (#10173).</summary>
+    LineSnap,
+    /// <summary>The guideline secured on dry rock beyond the mist sump (#10173).</summary>
+    LineSecured,
 }
 
 /// <summary>
