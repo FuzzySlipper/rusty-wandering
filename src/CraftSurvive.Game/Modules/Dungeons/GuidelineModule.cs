@@ -79,7 +79,7 @@ internal sealed class GuidelineModule : IProductModule
 
         if (player.TakeLineToggleRequested())
         {
-            GuidelineEvent ev = simulation.ToggleAt(feet, playerInMist, IsDryWalkableConnected);
+            GuidelineEvent ev = simulation.ToggleAt(feet, playerInMist, ClassifyBank);
             if (simulation.Status != GuidelineStatus.Inactive)
                 boundSession = player.Session;
             RaiseCues(ev, feet);
@@ -91,7 +91,7 @@ internal sealed class GuidelineModule : IProductModule
             playerInMist,
             inMist,
             IsSegmentBlocked,
-            IsDryWalkableConnected);
+            ClassifyBank);
         RaiseCues(stepEvents, feet);
 
         if (simulation.Status != GuidelineStatus.Inactive)
@@ -146,7 +146,7 @@ internal sealed class GuidelineModule : IProductModule
     internal string ToggleFromCommand()
     {
         Vector3 feet = player.WorldFeetPosition;
-        GuidelineEvent ev = simulation.ToggleAt(feet, inMist(feet + Vector3.UnitY), IsDryWalkableConnected);
+        GuidelineEvent ev = simulation.ToggleAt(feet, inMist(feet + Vector3.UnitY), ClassifyBank);
         if (simulation.Status != GuidelineStatus.Inactive)
             boundSession = player.Session;
         RaiseCues(ev, feet);
@@ -157,7 +157,7 @@ internal sealed class GuidelineModule : IProductModule
     internal string LayFromCommand()
     {
         Vector3 feet = player.WorldFeetPosition;
-        if (!simulation.StartAt(feet, inMist(feet + Vector3.UnitY), IsDryWalkableConnected))
+        if (!simulation.StartAt(feet, inMist(feet + Vector3.UnitY), ClassifyBank))
             return $"refused: must anchor on starting dry bank outside mist; {Readout()}";
         boundSession = player.Session;
         RaiseCues(GuidelineEvent.Anchored, feet);
@@ -204,8 +204,10 @@ internal sealed class GuidelineModule : IProductModule
 
     private Vector3 ToWorld(Vector3 local) => player.InSeparateSpace ? local : frame.ToWorld(local);
 
-    private bool IsDryWalkableConnected(Vector3 fromWorldFeet, Vector3 toWorldFeet) =>
-        dryNav.IsDryWalkableConnected(player.Session, fromWorldFeet, toWorldFeet, ToLocal, ToWorld, inMist);
+    private GuidelineBankRelation ClassifyBank(Vector3 playerWorldFeet, Vector3 anchorWorldFeet) =>
+        !player.Grounded
+            ? GuidelineBankRelation.NoDryGround
+            : dryNav.ClassifyBank(player.Session, playerWorldFeet, anchorWorldFeet, ToLocal, ToWorld, inMist);
 
     private bool IsSegmentBlocked(Vector3 fromWorld, Vector3 toWorld)
     {

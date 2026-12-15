@@ -740,18 +740,18 @@ host.Call(engine =>
 
             static bool BridgeMist(Vector3 p) =>
                 p.X >= 22f && p.X <= 26f && p.Z >= 21f && p.Z <= 41f && p.Y >= 1f && p.Y <= 5f;
-            bool BridgeDryConnected(Vector3 a, Vector3 b) =>
-                dryNav.IsDryWalkableConnected(bridgeSession, a, b, Identity, Identity, BridgeMist);
+            GuidelineBankRelation BridgeClassify(Vector3 a, Vector3 b) =>
+                dryNav.ClassifyBank(bridgeSession, a, b, Identity, Identity, BridgeMist);
 
             // 1a. Intact crossing (24,2,44) -> (24,2,18) MUST auto-secure (air beside bridge is unsupported, NOT walkable!).
             GuidelineSimulation intact = new();
-            Check.Equal(GuidelineEvent.Anchored, intact.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeDryConnected),
+            Check.Equal(GuidelineEvent.Anchored, intact.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeClassify),
                 "bridge: anchor at (24,2,44)");
             bool securedBridge = false;
             for (int i = 0; i < 180; i++)
             {
                 Vector3 p = new(24f, 2f, 44f - (26f * ((i + 1) / 180f))); // (24,2,44) -> (24,2,18)
-                GuidelineEvent ev = intact.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeDryConnected);
+                GuidelineEvent ev = intact.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeClassify);
                 if (ev.HasFlag(GuidelineEvent.Secured)) securedBridge = true;
             }
             Check.That(securedBridge && intact.Status == GuidelineStatus.Secured && !intact.IsAttackable,
@@ -759,30 +759,80 @@ host.Call(engine =>
 
             // 1b. Cut mid-crossing at (24,2,31), continue to far bank (24,2,18), press L -> BLOCKED (cannot bypass via air!), return to (24,2,44) -> ALLOWED.
             GuidelineSimulation bridgeCut = new();
-            Check.Equal(GuidelineEvent.Anchored, bridgeCut.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeDryConnected),
+            Check.Equal(GuidelineEvent.Anchored, bridgeCut.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeClassify),
                 "bridge cut: anchor at (24,2,44)");
             Vector3 startAnchor = bridgeCut.StartAnchor!.Value;
             for (int i = 0; i < 90; i++)
             {
                 Vector3 p = new(24f, 2f, 44f - (13f * ((i + 1) / 90f))); // -> (24,2,31)
-                bridgeCut.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeDryConnected);
+                bridgeCut.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeClassify);
             }
             Check.Equal(GuidelineEvent.Severed, bridgeCut.SeverAt(bridgeCut.Nodes.Count / 2), "bridge cut: sever at (24,2,31)");
-            Check.Equal(GuidelineEvent.AnchorBlocked, bridgeCut.ToggleAt(new Vector3(24f, 2f, 31f), true, BridgeDryConnected),
+            Check.Equal(GuidelineEvent.AnchorBlocked, bridgeCut.ToggleAt(new Vector3(24f, 2f, 31f), true, BridgeClassify),
                 "bridge cut: L at (24,2,31) in mist blocked");
             for (int i = 0; i < 90; i++)
             {
                 Vector3 p = new(24f, 2f, 31f - (13f * ((i + 1) / 90f))); // -> (24,2,18)
-                bridgeCut.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeDryConnected);
+                bridgeCut.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeClassify);
             }
-            Check.Equal(GuidelineEvent.AnchorBlocked, bridgeCut.ToggleAt(new Vector3(24f, 2f, 18f), false, BridgeDryConnected),
+            Check.Equal(GuidelineEvent.AnchorBlocked, bridgeCut.ToggleAt(new Vector3(24f, 2f, 18f), false, BridgeClassify),
                 "R10173-1/3/4: L on far bank (24,2,18) over drop-flanked mist bridge is blocked");
             Check.That(bridgeCut.Status == GuidelineStatus.Severed && bridgeCut.Integrity <= 0f && bridgeCut.StartAnchor == startAnchor,
                 "bridge cut: far-bank L preserves Severed, 0 integrity, and original anchor");
-            Check.Equal(GuidelineEvent.Anchored, bridgeCut.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeDryConnected),
+            Check.Equal(GuidelineEvent.Anchored, bridgeCut.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeClassify),
                 "bridge cut: returning to starting bank (24,2,44) allows L recovery");
             Check.That(bridgeCut.Status == GuidelineStatus.Laying && bridgeCut.Integrity >= 99.9f,
                 "bridge cut: starting-bank recovery restores Laying with full integrity");
+
+            // 1c. R10173-5: Low mist (top y=3.6) on narrow bridge — jumping in place at (24,2,30) up to (24,2.625,30) lifts
+            // the waist sample above y=3.6, but MUST NOT secure via Step or manual L, and must stay attackable after landing.
+            using GuidelineDryNavigation lowMistNav = new(engine);
+            static bool LowBridgeMist(Vector3 p) =>
+                p.X >= 22f && p.X <= 26f && p.Z >= 21f && p.Z <= 41f && p.Y >= 1f && p.Y <= 3.6f;
+            GuidelineBankRelation LowBridgeClassify(Vector3 a, Vector3 b) =>
+                lowMistNav.ClassifyBank(bridgeSession, a, b, Identity, Identity, LowBridgeMist);
+
+            GuidelineSimulation jumpLine = new();
+            Check.Equal(GuidelineEvent.Anchored, jumpLine.ToggleAt(new Vector3(24f, 2f, 44f), false, LowBridgeClassify),
+                "R10173-5: anchor at (24,2,44) above low mist");
+            for (int i = 0; i < 100; i++)
+            {
+                Vector3 p = new(24f, 2f, 44f - (14f * ((i + 1) / 100f))); // (24,2,44) -> (24,2,30)
+                jumpLine.Step(1d / 60d, p, LowBridgeMist(p + Vector3.UnitY), LowBridgeMist, null, LowBridgeClassify);
+            }
+            Check.Equal(GuidelineStatus.Laying, jumpLine.Status, "R10173-5: Laying at (24,2,30) inside low mist");
+            // Jump arc in place at (24, 2 -> 2.625 -> 2, 30), exercising both automatic Step and manual L at jump apex!
+            float[] jumpHeights = [2.2f, 2.45f, 2.625f, 2.625f, 2.45f, 2.2f, 2.0f];
+            foreach (float jy in jumpHeights)
+            {
+                Vector3 jp = new(24f, jy, 30f);
+                GuidelineEvent ev = jumpLine.Step(1d / 60d, jp, LowBridgeMist(jp + Vector3.UnitY), LowBridgeMist, null, LowBridgeClassify);
+                Check.That(!ev.HasFlag(GuidelineEvent.Secured) && jumpLine.Status == GuidelineStatus.Laying,
+                    $"R10173-5: jump step at y={jy:F3} above low mist must not auto-secure (event={ev}, status={jumpLine.Status})");
+            }
+            Vector3 jumpApex = new(24f, 2.625f, 30f);
+            GuidelineEvent apexL = jumpLine.ToggleAt(jumpApex, LowBridgeMist(jumpApex + Vector3.UnitY), LowBridgeClassify);
+            Check.That(apexL != GuidelineEvent.Secured && jumpLine.Status == GuidelineStatus.Laying,
+                $"R10173-5: manual L at jump apex (24,2.625,30) above low mist must not secure (event={apexL}, status={jumpLine.Status})");
+            // Land back in mist at (24,2,30): line remains Laying and attackable by fade-ribbons.
+            jumpLine.Step(1d / 60d, new Vector3(24f, 2f, 30f), true, LowBridgeMist, null, LowBridgeClassify);
+            Check.That(jumpLine.Status == GuidelineStatus.Laying && jumpLine.IsAttackable
+                && jumpLine.SelectTargetFor(new Vector3(24f, 2f, 32f)) is not null,
+                "R10173-5: after landing back in low mist, line remains Laying and attackable");
+            // Continuing to the confirmed dry far bank (24,2,18) DOES secure cleanly.
+            bool securedAfterJump = false;
+            for (int i = 0; i < 100; i++)
+            {
+                Vector3 p = new(24f, 2f, 30f - (12f * ((i + 1) / 100f))); // (24,2,30) -> (24,2,18)
+                GuidelineEvent ev = jumpLine.Step(1d / 60d, p, LowBridgeMist(p + Vector3.UnitY), LowBridgeMist, null, LowBridgeClassify);
+                if (ev.HasFlag(GuidelineEvent.Secured)) securedAfterJump = true;
+            }
+            Check.That(securedAfterJump && jumpLine.Status == GuidelineStatus.Secured,
+                "R10173-5: reaching confirmed dry far bank (24,2,18) after low-mist jump secures cleanly");
+            // Also verify Inactive anchor attempt mid-jump above low mist is blocked!
+            GuidelineSimulation airAnchor = new();
+            Check.Equal(GuidelineEvent.AnchorBlocked, airAnchor.ToggleAt(jumpApex, LowBridgeMist(jumpApex + Vector3.UnitY), LowBridgeClassify),
+                "R10173-5: pressing L mid-jump above low mist while Inactive is blocked");
         }
 
         // 2. Starting bank divided by a 26-degree walkable ridge (x=24.5..33.5, peak y=4.2 at x=29, z=46..62) (R10173-2).
@@ -805,31 +855,31 @@ host.Call(engine =>
 
             static bool ChamberMist(Vector3 p) =>
                 p.X >= 1.5f && p.X <= 46.5f && p.Z >= 16f && p.Z <= 46f && p.Y >= 1.75f && p.Y <= 7.75f;
-            bool RidgeDryConnected(Vector3 a, Vector3 b) =>
-                dryNav.IsDryWalkableConnected(ridgeSession, a, b, Identity, Identity, ChamberMist);
+            GuidelineBankRelation RidgeClassify(Vector3 a, Vector3 b) =>
+                dryNav.ClassifyBank(ridgeSession, a, b, Identity, Identity, ChamberMist);
 
             GuidelineSimulation ridgeRetreat = new();
-            Check.Equal(GuidelineEvent.Anchored, ridgeRetreat.ToggleAt(new Vector3(24f, 2f, 54f), false, RidgeDryConnected),
+            Check.Equal(GuidelineEvent.Anchored, ridgeRetreat.ToggleAt(new Vector3(24f, 2f, 54f), false, RidgeClassify),
                 "ridge: anchor at (24,2,54)");
             for (int i = 0; i < 120; i++)
             {
                 Vector3 p = new(24f, 2f, 54f - (16f * ((i + 1) / 120f))); // -> (24,2,38)
-                ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeDryConnected);
+                ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeClassify);
             }
             for (int i = 0; i < 90; i++)
             {
                 Vector3 p = new(24f + (11f * ((i + 1) / 90f)), 2f, 38f); // -> (35,2,38)
-                ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeDryConnected);
+                ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeClassify);
             }
             for (int i = 0; i < 160; i++)
             {
                 Vector3 p = new(35f, 2f, 38f + (16f * ((i + 1) / 160f))); // -> (35,2,54) across (35,2,46.04)
-                GuidelineEvent ev = ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeDryConnected);
+                GuidelineEvent ev = ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeClassify);
                 Check.That(!ev.HasFlag(GuidelineEvent.Secured), $"R10173-2 ridge: retreat step at (35,2,{p.Z:F2}) must not emit Secured");
             }
             Check.That(ridgeRetreat.Status == GuidelineStatus.Laying && ridgeRetreat.IsAttackable,
                 "R10173-2 ridge: lateral retreat across walkable 26-degree ridge keeps line Laying and vulnerable");
-            GuidelineEvent ridgeL = ridgeRetreat.ToggleAt(new Vector3(35f, 2f, 46.04f), false, RidgeDryConnected);
+            GuidelineEvent ridgeL = ridgeRetreat.ToggleAt(new Vector3(35f, 2f, 46.04f), false, RidgeClassify);
             Check.That(ridgeL != GuidelineEvent.Secured && ridgeRetreat.Status == GuidelineStatus.Laying,
                 $"R10173-2 ridge: pressing L at (35,2,46.04) must not secure (event={ridgeL})");
             // Crossing to Far Safe Bank (35,2,10) across the mist MUST secure!
@@ -837,7 +887,7 @@ host.Call(engine =>
             for (int i = 0; i < 300; i++)
             {
                 Vector3 p = new(35f, 2f, 54f - (44f * ((i + 1) / 300f)));
-                GuidelineEvent ev = ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeDryConnected);
+                GuidelineEvent ev = ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeClassify);
                 if (ev.HasFlag(GuidelineEvent.Secured)) ridgeFarSecured = true;
             }
             Check.That(ridgeFarSecured && ridgeRetreat.Status == GuidelineStatus.Secured,
@@ -861,26 +911,26 @@ host.Call(engine =>
 
             static bool ChamberMist(Vector3 p) =>
                 p.X >= 1.5f && p.X <= 46.5f && p.Z >= 16f && p.Z <= 46f && p.Y >= 1.75f && p.Y <= 7.75f;
-            bool RibDryConnected(Vector3 a, Vector3 b) =>
-                dryNav.IsDryWalkableConnected(ribSession, a, b, Identity, Identity, ChamberMist);
+            GuidelineBankRelation RibClassify(Vector3 a, Vector3 b) =>
+                dryNav.ClassifyBank(ribSession, a, b, Identity, Identity, ChamberMist);
 
             GuidelineSimulation ribRetreat = new();
-            Check.Equal(GuidelineEvent.Anchored, ribRetreat.ToggleAt(new Vector3(24f, 2f, 54f), false, RibDryConnected),
+            Check.Equal(GuidelineEvent.Anchored, ribRetreat.ToggleAt(new Vector3(24f, 2f, 54f), false, RibClassify),
                 "rib: anchor at (24,2,54)");
             for (int i = 0; i < 120; i++)
             {
                 Vector3 p = new(24f, 2f, 54f - (16f * ((i + 1) / 120f)));
-                ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibDryConnected);
+                ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibClassify);
             }
             for (int i = 0; i < 90; i++)
             {
                 Vector3 p = new(24f + (11f * ((i + 1) / 90f)), 2f, 38f);
-                ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibDryConnected);
+                ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibClassify);
             }
             for (int i = 0; i < 180; i++)
             {
                 Vector3 p = new(35f, 2f, 38f + (18f * ((i + 1) / 180f))); // -> (35,2,56)
-                GuidelineEvent ev = ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibDryConnected);
+                GuidelineEvent ev = ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibClassify);
                 Check.That(!ev.HasFlag(GuidelineEvent.Secured), $"R10173-2 rib: retreat step at (35,2,{p.Z:F2}) must not emit Secured");
             }
             Check.That(ribRetreat.Status == GuidelineStatus.Laying && ribRetreat.IsAttackable,
@@ -889,7 +939,7 @@ host.Call(engine =>
             for (int i = 0; i < 300; i++)
             {
                 Vector3 p = new(35f, 2f, 56f - (46f * ((i + 1) / 300f))); // -> (35,2,10)
-                GuidelineEvent ev = ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibDryConnected);
+                GuidelineEvent ev = ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibClassify);
                 if (ev.HasFlag(GuidelineEvent.Secured)) ribFarSecured = true;
             }
             Check.That(ribFarSecured && ribRetreat.Status == GuidelineStatus.Secured,

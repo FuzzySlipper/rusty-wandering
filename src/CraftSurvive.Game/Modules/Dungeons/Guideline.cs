@@ -26,6 +26,17 @@ internal enum GuidelineEvent
     AnchorBlocked = 1 << 6,
 }
 
+/// <summary>Engine-backed dry-ground classification of a candidate position relative to the guideline's starting anchor (#10173).</summary>
+internal enum GuidelineBankRelation
+{
+    /// <summary>Not standing on confirmed dry walkable ground (e.g. airborne jump above low mist or mist-submerged floor).</summary>
+    NoDryGround = 0,
+    /// <summary>Standing on confirmed dry walkable ground connected to the starting anchor without entering mist.</summary>
+    StartingBank = 1,
+    /// <summary>Standing on confirmed dry walkable ground disconnected from the starting anchor by mist, walls, or drops.</summary>
+    FarBank = 2,
+}
+
 /// <summary>One exposed mist target point on the active guideline that a fade-ribbon can swim to and gnaw (#10173).</summary>
 internal readonly record struct GuidelineAttackTarget(int NodeIndex, Vector3 Point);
 
@@ -113,8 +124,9 @@ internal sealed class GuidelineSimulation
     private Vector3? entryMistPoint;
     private Vector3? lastMistPoint;
     private float anchorBlockedAge = float.PositiveInfinity;
-    private Vector3? cachedSameBankQuery;
-    private bool cachedSameBankResult;
+    private Vector3? cachedBankQuery;
+    private Vector3 cachedBankAnchor;
+    private GuidelineBankRelation cachedBankRelation;
     private float mistLengthMetres;
     private float totalLengthMetres;
     private float maxTugDeflectionMetres;
@@ -174,8 +186,9 @@ internal sealed class GuidelineSimulation
         entryMistPoint = null;
         lastMistPoint = null;
         anchorBlockedAge = float.PositiveInfinity;
-        cachedSameBankQuery = null;
-        cachedSameBankResult = false;
+        cachedBankQuery = null;
+        cachedBankAnchor = Vector3.Zero;
+        cachedBankRelation = GuidelineBankRelation.NoDryGround;
         mistLengthMetres = 0f;
         totalLengthMetres = 0f;
         maxTugDeflectionMetres = 0f;
@@ -183,19 +196,19 @@ internal sealed class GuidelineSimulation
     }
 
     /// <summary>
-    /// Handles the player's guideline toggle key (<c>L</c>): anchors a fresh line on dry rock outside mist,
-    /// pins an intermediate piton while laying, secures on far dry rock after crossing mist, or reels in when
-    /// back at the start anchor. Refuses anchoring inside mist, and after a sever requires returning to the
-    /// starting bank so a cut cannot be bypassed in place or abandoned on the far bank.
+    /// Handles the player's guideline toggle key (<c>L</c>): anchors a fresh line on confirmed dry rock outside mist,
+    /// pins an intermediate piton while laying, secures on confirmed far dry rock after crossing mist, or reels in when
+    /// back at the start anchor. Refuses anchoring inside mist or mid-air above low mist, and after a sever requires
+    /// returning to the starting bank so a cut cannot be bypassed in place or abandoned on the far bank.
     /// </summary>
     internal GuidelineEvent ToggleAt(
         Vector3 playerFeet,
         bool playerInMist,
-        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
+        Func<Vector3, Vector3, GuidelineBankRelation>? classifyBank = null)
     {
         if (Status is GuidelineStatus.Inactive or GuidelineStatus.Severed)
         {
-            if (!StartAt(playerFeet, playerInMist, isDryWalkableConnected))
+            if (!StartAt(playerFeet, playerInMist, classifyBank))
                 return GuidelineEvent.AnchorBlocked;
             return GuidelineEvent.Anchored;
         }
@@ -208,7 +221,7 @@ internal sealed class GuidelineSimulation
         }
 
         // Status == Laying:
-        if (!playerInMist && CanSecureAt(playerFeet, isDryWalkableConnected))
+        if (!playerInMist && CanSecureAt(playerFeet, classifyBank))
         {
             SecureAt(playerFeet);
             return GuidelineEvent.Secured;
@@ -226,14 +239,14 @@ internal sealed class GuidelineSimulation
     }
 
     /// <summary>
-    /// Starts laying a fresh guideline anchored on dry rock at <paramref name="playerFeet"/>.
-    /// Refuses inside mist, and while <see cref="GuidelineStatus.Severed"/> requires the player to have returned
-    /// to the starting bank (preserving the severed state and original anchor if tried on the far bank).
+    /// Starts laying a fresh guideline anchored on confirmed dry rock at <paramref name="playerFeet"/>.
+    /// Refuses inside mist or without dry footing, and while <see cref="GuidelineStatus.Severed"/> requires the player
+    /// to have returned to the starting bank (preserving the severed state and original anchor on the far bank).
     /// </summary>
     internal bool StartAt(
         Vector3 playerFeet,
         bool playerInMist,
-        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
+        Func<Vector3, Vector3, GuidelineBankRelation>? classifyBank = null)
     {
         if (playerInMist)
         {
@@ -241,7 +254,15 @@ internal sealed class GuidelineSimulation
             return false;
         }
 
-        if (Status == GuidelineStatus.Severed && !IsOnStartingBank(playerFeet, isDryWalkableConnected))
+        if (Status == GuidelineStatus.Severed)
+        {
+            if (!IsOnStartingBank(playerFeet, classifyBank))
+            {
+                anchorBlockedAge = 0f;
+                return false;
+            }
+        }
+        else if (classifyBank is not null && ClassifyBankCached(playerFeet, playerFeet, classifyBank) == GuidelineBankRelation.NoDryGround)
         {
             anchorBlockedAge = 0f;
             return false;
@@ -459,7 +480,7 @@ internal sealed class GuidelineSimulation
         }
 
         waveStrength = 0f;
-        cachedSameBankQuery = null;
+        cachedBankQuery = null;
         RecomputeLengths();
         return GuidelineEvent.Severed;
     }
@@ -474,7 +495,7 @@ internal sealed class GuidelineSimulation
         bool playerInMist,
         Func<Vector3, bool> inMist,
         Func<Vector3, Vector3, bool>? lineBlocked = null,
-        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
+        Func<Vector3, Vector3, GuidelineBankRelation>? classifyBank = null)
     {
         if (elapsedSeconds <= 0d)
             return GuidelineEvent.None;
@@ -563,8 +584,8 @@ internal sealed class GuidelineSimulation
 
             RecomputeLengths();
 
-            // Auto-secure once the player emerges onto dry far-side rock (not the starting bank) after crossing the mist sump.
-            if (!playerInMist && CanSecureAt(playerFeet, isDryWalkableConnected))
+            // Auto-secure once the player emerges onto confirmed dry far-side rock after crossing the mist sump.
+            if (!playerInMist && CanSecureAt(playerFeet, classifyBank))
             {
                 SecureAt(playerFeet);
                 events |= GuidelineEvent.Secured;
@@ -589,7 +610,7 @@ internal sealed class GuidelineSimulation
 
     internal bool CanSecureAt(
         Vector3 playerFeet,
-        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
+        Func<Vector3, Vector3, GuidelineBankRelation>? classifyBank = null)
     {
         if (Status != GuidelineStatus.Laying
             || !enteredMist
@@ -604,25 +625,25 @@ internal sealed class GuidelineSimulation
             return false;
         }
 
-        if (isDryWalkableConnected is not null && IsSameDryBankCached(playerFeet, anchorFeet, isDryWalkableConnected))
-            return false;
+        if (classifyBank is not null)
+            return ClassifyBankCached(playerFeet, anchorFeet, classifyBank) == GuidelineBankRelation.FarBank;
 
         return true;
     }
 
     /// <summary>
-    /// Returns true when dry position <paramref name="playerFeet"/> lies on the same dry starting bank as the
-    /// original anchor, delegated to Engine-backed dry walkability when provided.
+    /// Returns true when dry position <paramref name="playerFeet"/> lies on confirmed dry walkable ground
+    /// belonging to the starting bank, delegated to Engine-backed dry walkability when provided.
     /// </summary>
     internal bool IsOnStartingBank(
         Vector3 playerFeet,
-        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
+        Func<Vector3, Vector3, GuidelineBankRelation>? classifyBank = null)
     {
         if (startAnchorFeet is not Vector3 anchorFeet)
             return true;
-        if (isDryWalkableConnected is null)
+        if (classifyBank is null)
             return HorizontalDistance(playerFeet, anchorFeet) <= GuidelineConstants.MinimumFarBankDistanceMetres;
-        return IsSameDryBankCached(playerFeet, anchorFeet, isDryWalkableConnected);
+        return ClassifyBankCached(playerFeet, anchorFeet, classifyBank) == GuidelineBankRelation.StartingBank;
     }
 
     internal string HudSummary(Vector3 playerFeet, bool playerInMist = false)
@@ -785,17 +806,22 @@ internal sealed class GuidelineSimulation
         return -1;
     }
 
-    private bool IsSameDryBankCached(
+    private GuidelineBankRelation ClassifyBankCached(
         Vector3 playerFeet,
         Vector3 anchorFeet,
-        Func<Vector3, Vector3, bool> isDryWalkableConnected)
+        Func<Vector3, Vector3, GuidelineBankRelation> classifyBank)
     {
-        if (cachedSameBankQuery is Vector3 prev && Vector3.DistanceSquared(prev, playerFeet) < 0.0625f)
-            return cachedSameBankResult;
+        if (cachedBankQuery is Vector3 prev
+            && Vector3.DistanceSquared(prev, playerFeet) < 0.0225f
+            && Vector3.DistanceSquared(cachedBankAnchor, anchorFeet) < 0.0225f)
+        {
+            return cachedBankRelation;
+        }
 
-        bool result = isDryWalkableConnected(playerFeet, anchorFeet);
-        cachedSameBankQuery = playerFeet;
-        cachedSameBankResult = result;
+        GuidelineBankRelation result = classifyBank(playerFeet, anchorFeet);
+        cachedBankQuery = playerFeet;
+        cachedBankAnchor = anchorFeet;
+        cachedBankRelation = result;
         return result;
     }
 

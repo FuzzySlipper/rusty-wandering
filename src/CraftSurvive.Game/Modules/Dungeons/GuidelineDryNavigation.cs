@@ -30,7 +30,8 @@ internal sealed class GuidelineDryNavigation : IDisposable
     private const double MaximumDropMetres = 3.0d;
     private const uint VerticalSearchCells = 3U;
     private const double SculptedFloorSnapMetres = 0.35d;
-    private const float StandingHeightToleranceMetres = 1.6f;
+    /// <summary>Max vertical gap between player feet and Engine nav floor support to count as a confirmed dry landing (excludes mid-air jumps above low mist).</summary>
+    private const float StandingHeightToleranceMetres = 0.45f;
 
     private readonly IEngineContext engine;
     private SpatialSession? publishedSession;
@@ -44,31 +45,39 @@ internal sealed class GuidelineDryNavigation : IDisposable
     }
 
     /// <summary>
-    /// Returns true when the Engine's collision-backed player navigation can walk on dry, supported terrain
-    /// from <paramref name="fromWorldFeet"/> to <paramref name="toWorldFeet"/> without entering mist.
+    /// Classifies <paramref name="playerWorldFeet"/> relative to <paramref name="anchorWorldFeet"/> using the
+    /// Engine's collision-backed player navigation with mist cells closed:
+    /// <list type="bullet">
+    /// <item><see cref="GuidelineBankRelation.NoDryGround"/> when the player has no confirmed dry standing support underfoot (e.g. airborne jump above low mist);</item>
+    /// <item><see cref="GuidelineBankRelation.StartingBank"/> when a dry walkable path connects the player back to the starting anchor;</item>
+    /// <item><see cref="GuidelineBankRelation.FarBank"/> when both positions have confirmed dry standing support and no dry walkable path connects them.</item>
+    /// </list>
     /// </summary>
-    internal bool IsDryWalkableConnected(
+    internal GuidelineBankRelation ClassifyBank(
         SpatialSession session,
-        Vector3 fromWorldFeet,
-        Vector3 toWorldFeet,
+        Vector3 playerWorldFeet,
+        Vector3 anchorWorldFeet,
         Func<Vector3, Vector3> toLocal,
         Func<Vector3, Vector3> toWorld,
         Func<Vector3, bool> inMist)
     {
-        if (disposed) return false;
+        if (disposed) return GuidelineBankRelation.NoDryGround;
 
-        Vector3 fromLocal = toLocal(fromWorldFeet);
-        Vector3 toLocalPt = toLocal(toWorldFeet);
+        Vector3 playerLocal = toLocal(playerWorldFeet);
+        Vector3 anchorLocal = toLocal(anchorWorldFeet);
 
-        EnsurePublished(session, fromLocal, toLocalPt, toWorld, inMist);
+        EnsurePublished(session, playerLocal, anchorLocal, toWorld, inMist);
 
-        (Vector3 Pos, PlanarNavCell Cell)? start = StandingDryNear(session, fromLocal, toWorld, inMist);
-        (Vector3 Pos, PlanarNavCell Cell)? goal = StandingDryNear(session, toLocalPt, toWorld, inMist);
-        if (start is not { } startSupport || goal is not { } goalSupport)
-            return false;
+        (Vector3 Pos, PlanarNavCell Cell)? start = StandingDryNear(session, playerLocal, toWorld, inMist);
+        if (start is not { } startSupport)
+            return GuidelineBankRelation.NoDryGround;
+
+        (Vector3 Pos, PlanarNavCell Cell)? goal = StandingDryNear(session, anchorLocal, toWorld, inMist);
+        if (goal is not { } goalSupport)
+            return GuidelineBankRelation.NoDryGround;
 
         if (startSupport.Cell == goalSupport.Cell)
-            return true;
+            return GuidelineBankRelation.StartingBank;
 
         NavigationStepResult result = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
             session,
@@ -77,7 +86,9 @@ internal sealed class GuidelineDryNavigation : IDisposable
             QueryStepMetres,
             QueryMaxVisited,
             GridId));
-        return result.Outcome == NavigationPathOutcome.Reached;
+        return result.Outcome == NavigationPathOutcome.Reached
+            ? GuidelineBankRelation.StartingBank
+            : GuidelineBankRelation.FarBank;
     }
 
     /// <summary>Clears any published dry-bank navigation grid on the last active session.</summary>
@@ -223,8 +234,10 @@ internal sealed class GuidelineDryNavigation : IDisposable
                     continue;
 
                 Vector3 standingLocal = new(cx + 0.5f, standingY, cz + 0.5f);
-                Vector3 worldChest = toWorld(standingLocal + Vector3.UnitY);
-                if (inMist(worldChest))
+                if (inMist(toWorld(standingLocal + Vector3.UnitY)))
+                    continue;
+                // Require the player's own XZ at this floor height to be dry too, so jumping near a mist lip cannot snap onto a dry neighbor.
+                if (inMist(toWorld(new Vector3(localFeet.X, standingY + 1.0f, localFeet.Z))))
                     continue;
 
                 float distSq = Vector3.DistanceSquared(standingLocal, localFeet);
