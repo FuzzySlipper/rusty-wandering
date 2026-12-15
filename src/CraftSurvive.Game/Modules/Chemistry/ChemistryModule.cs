@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
@@ -38,6 +39,7 @@ internal sealed class ChemistryModule : IProductModule
     private readonly WeatherModule weather;
     private readonly WorldFrame frame;
     private readonly Func<Vector3> playerWorld;
+    private readonly Func<Vector3> playerFeet;
     private readonly Func<bool> away;
     private readonly Func<double> snowCover;
     private readonly ChemistrySettings settings;
@@ -52,8 +54,15 @@ internal sealed class ChemistryModule : IProductModule
     private readonly int burntMaterial, heatQuantity, smokeQuantity, moistureQuantity;
     private float playerGroundMoisture;
 
-    /// <summary>Cached chemistry moisture (0..1) of the ground cell beneath the player, sampled safely between worker steps (#11275).</summary>
+    /// <summary>Cached chemistry moisture (0..1) of the ground cell beneath the player's stance-aware feet, sampled safely between worker steps (#11275).</summary>
     internal float PlayerGroundMoisture => playerGroundMoisture;
+
+    /// <summary>Maps stance-aware player feet to the chemistry ground cell beneath them (#11275).</summary>
+    internal static Cell GroundCellUnderFeet(Vector3 feet)
+    {
+        (long x, long y, long z) = PlayerFooting.UnderfootCell(feet);
+        return new Cell((int)x, (int)y, (int)z);
+    }
     private readonly ushort[] chunkMaterials = new ushort[CellsPerChunk], chunkBlocks = new ushort[CellsPerChunk];
 
     /// <summary>A chemistry chunk is a terrain chunk: 16 cells, so a cell's chunk is its coordinate shifted by four.</summary>
@@ -81,7 +90,7 @@ internal sealed class ChemistryModule : IProductModule
     /// <param name="fogVolumes">Tells the sky the fire's smoke stands in the open world as fog volumes, or no longer does.</param>
     /// <param name="store">Where the scars' ledger is saved.</param>
     internal ChemistryModule(IEngineContext engine, ProductContent content, ProductStore store, TerrainWorld terrain, WeatherModule weather,
-        WorldFrame frame, Func<Vector3> playerWorld, Func<bool> away, Func<double> snowCover, Action<bool> fogVolumes)
+        WorldFrame frame, Func<Vector3> playerWorld, Func<Vector3> playerFeet, Func<bool> away, Func<double> snowCover, Action<bool> fogVolumes)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(content);
@@ -89,6 +98,7 @@ internal sealed class ChemistryModule : IProductModule
         this.weather = weather ?? throw new ArgumentNullException(nameof(weather));
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.playerWorld = playerWorld ?? throw new ArgumentNullException(nameof(playerWorld));
+        this.playerFeet = playerFeet ?? throw new ArgumentNullException(nameof(playerFeet));
         this.away = away ?? throw new ArgumentNullException(nameof(away));
         this.snowCover = snowCover ?? throw new ArgumentNullException(nameof(snowCover));
         settings = ChemistrySettings.Parse(content.ReadText(ChemistrySettings.ContentPath));
@@ -192,6 +202,7 @@ internal sealed class ChemistryModule : IProductModule
             // A dungeon or study is its own space: the field waits, and its fire is not drawn there.
             // The field waits; a step finished meanwhile is kept for the update back, its burnt cells not lost (R10384-2).
             Idle();
+            playerGroundMoisture = 0f;
             look.Hide();
             overlay.Hide();
             castLook.Hide();
@@ -232,7 +243,7 @@ internal sealed class ChemistryModule : IProductModule
 
         Part(UpdatePart.Write, ref mark);
         // No step runs here, so the overlay and player footing sensor may read the field safely.
-        Cell underFeet = new((int)MathF.Floor(player.X), (int)MathF.Floor(player.Y - 1.15f), (int)MathF.Floor(player.Z));
+        Cell underFeet = GroundCellUnderFeet(playerFeet());
         playerGroundMoisture = field.IsLoaded(underFeet) ? field.Quantity(underFeet, moistureQuantity) : 0f;
         overlay.Refresh(field);
         Part(UpdatePart.Overlay, ref mark);
@@ -317,6 +328,7 @@ internal sealed class ChemistryModule : IProductModule
         waiting.Clear();
         bands.Clear();
         burningColumns = [];
+        playerGroundMoisture = 0f;
         look.Hide();
         castLook.Hide();
     }

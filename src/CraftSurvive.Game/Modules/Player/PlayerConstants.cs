@@ -82,6 +82,8 @@ internal static class PlayerConstants
     internal const float WetWeatherThreshold = 0.65f;
     internal const float WetKitMoistureThreshold = 0.72f;
     internal const float WetChemistryThreshold = 0.45f;
+    /// <summary>Probe depth below the player's stance-aware feet used to sample underfoot blocks and chemistry cells (#11275).</summary>
+    internal const double UnderfootProbeDepth = 0.15d;
     internal const float AirAcceleration = 10f;
     internal const float Gravity = 24f;
     internal const float JumpSpeed = 8.5f;

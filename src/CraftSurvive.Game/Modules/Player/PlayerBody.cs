@@ -30,6 +30,10 @@ internal readonly record struct FootingSample(FootingKind Kind, string Source)
 /// <summary>Pure product rules mapping underfoot blocks and water cues to <see cref="FootingSample"/> (#11275).</summary>
 internal static class PlayerFooting
 {
+    /// <summary>World voxel coordinates of the surface cell immediately beneath the player's stance-aware feet (#11275).</summary>
+    internal static (long X, long Y, long Z) UnderfootCell(Vector3 feet) =>
+        ((long)Math.Floor(feet.X), (long)Math.Floor(feet.Y - PlayerConstants.UnderfootProbeDepth), (long)Math.Floor(feet.Z));
+
     internal static FootingSample FromBlock(BlockId block) => block switch
     {
         BlockId.SlimyRock => FootingSample.Wet("slimy-rock"),

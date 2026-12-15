@@ -287,7 +287,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             () => creatures.AwakeWithin(player.WorldPosition, ColdModule.CreatureBreathMetres), sky.Frost);
 
         chemistry = new ChemistryModule(context.Engine, context.Content, store, terrain, weather, frame, () => player.WorldPosition,
-            () => player.InSeparateSpace, () => SnowModule.CoverOf(snow.Depth), sky.OutdoorFogVolumes);
+            () => player.WorldFeetPosition, () => player.InSeparateSpace, () => SnowModule.CoverOf(snow.Depth), sky.OutdoorFogVolumes);
         casting = new ChemistryCasting(context.Content, chemistry, reach => player.Aim(reach), () => player.CastRequested, ui);
 
         tracks = new SnowTracks(context.Engine, frame, snow.Cover, () => weather.Hours,

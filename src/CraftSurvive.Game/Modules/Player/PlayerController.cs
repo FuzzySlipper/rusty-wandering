@@ -1230,12 +1230,14 @@ internal sealed class PlayerController : IDisposable
             best = FootingSample.Stronger(best, PlayerFooting.FromOverworldWater(sample.Wet, sample.Ice, sample.Top, feet.Y));
             if (best.Kind == FootingKind.Ice) return best;
 
-            TerrainVoxelAddress underfoot = new((long)Math.Floor(feet.X), (long)Math.Floor(feet.Y - 0.15d), (long)Math.Floor(feet.Z));
+            (long ux, long uy, long uz) = PlayerFooting.UnderfootCell(feet);
+            TerrainVoxelAddress underfoot = new(ux, uy, uz);
             best = FootingSample.Stronger(best, PlayerFooting.FromBlock((BlockId)terrain.MaterialAt(underfoot)));
         }
         else
         {
-            Rusty.Engine.VoxelAddress underfoot = new((long)Math.Floor(feet.X), (long)Math.Floor(feet.Y - 0.15d), (long)Math.Floor(feet.Z));
+            (long ux, long uy, long uz) = PlayerFooting.UnderfootCell(feet);
+            Rusty.Engine.VoxelAddress underfoot = new(ux, uy, uz);
             VoxelReadout read = engine.Voxel.Read(new VoxelReadRequest(Session, underfoot));
             if (read.Present)
                 best = FootingSample.Stronger(best, PlayerFooting.FromBlock((BlockId)read.MaterialSlot));

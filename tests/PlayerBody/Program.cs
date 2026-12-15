@@ -646,6 +646,47 @@ host.Call(engine =>
             && shelteredDrip == FootingSample.Wet("cave-drip")
             && shelteredChem == FootingSample.Wet("chemistry-wet"),
             $"weather footing shelter gate (exposed={exposedStorm}, sheltered={shelteredCave}, drip={shelteredDrip}, chem={shelteredChem})");
+
+        // R11275-8: crouching in place on a half-voxel surface (Y = StoneTop + 0.50 = 8.50 m) lowers the capsule
+        // centre by (StandingHeight - CrouchedHeight)/2 = 0.375 m, but stance-aware feet and ChemistryModule's
+        // underfoot cell sample stay locked to the same damp surface cell (Y = 8) rather than dropping to Y = 7.
+        Vector3 stancePos = new(24f, bankTop + (height / 2f) + PlayerConstants.SpawnClearance, 10f);
+        CharacterMotion stanceMotion = PlayerBody.AtRest(stancePos);
+        for (int i = 0; i < 40; i++)
+        {
+            CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                poolSession, stancePos, stanceMotion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, body,
+                new CharacterControllerCommand(Vector2.Zero, 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+            stancePos = r.Transform.Translation;
+            stanceMotion = r.Motion;
+        }
+        float standingCentreY = stancePos.Y;
+        Vector3 standingFeet = stancePos - (Vector3.UnitY * (PlayerBody.Height(stanceMotion.Stance) / 2f));
+        (long X, long Y, long Z) standingCell = PlayerFooting.UnderfootCell(standingFeet);
+
+        for (int i = 0; i < 40; i++)
+        {
+            CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                poolSession, stancePos, stanceMotion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, body,
+                new CharacterControllerCommand(Vector2.Zero, 0f, false, false, true, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+            stancePos = r.Transform.Translation;
+            stanceMotion = r.Motion;
+        }
+        float crouchedCentreY = stancePos.Y;
+        Vector3 crouchedFeet = stancePos - (Vector3.UnitY * (PlayerBody.Height(stanceMotion.Stance) / 2f));
+        (long X, long Y, long Z) crouchedCell = PlayerFooting.UnderfootCell(crouchedFeet);
+        float MoistureAt((long X, long Y, long Z) c) => c.Y == StoneTop ? 0.8f : 0f;
+        FootingSample standingChemFooting = PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0f, 0f, sheltered: false, MoistureAt(standingCell));
+        FootingSample crouchedChemFooting = PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0f, 0f, sheltered: false, MoistureAt(crouchedCell));
+        Console.WriteLine(FormattableString.Invariant(
+            $"crouch chemistry footing: standingCentre={standingCentreY:F3}->feet={standingFeet.Y:F3}->cellY={standingCell.Y} ({standingChemFooting}); crouchedCentre={crouchedCentreY:F3}->feet={crouchedFeet.Y:F3}->cellY={crouchedCell.Y} ({crouchedChemFooting})"));
+        Check.That(stanceMotion.Grounded && stanceMotion.Stance == CharacterStance.Crouched
+            && MathF.Abs((standingCentreY - crouchedCentreY) - ((PlayerConstants.StandingHeight - PlayerConstants.CrouchedHeight) / 2f)) < 0.05f,
+            $"crouching in place lowers capsule centre by 0.375 m while staying grounded (drop={standingCentreY - crouchedCentreY:F3}m, stance={stanceMotion.Stance})");
+        Check.That(standingCell == crouchedCell && standingCell.Y == StoneTop
+            && standingChemFooting == FootingSample.Wet("chemistry-wet")
+            && crouchedChemFooting == FootingSample.Wet("chemistry-wet"),
+            $"standing and crouching on the same half-voxel surface sample the same damp chemistry cell (standing={standingCell.Y}/{standingChemFooting}, crouched={crouchedCell.Y}/{crouchedChemFooting})");
     });
 });
 
