@@ -69,7 +69,9 @@ internal static class TowerTiers
     internal static UndergroundCave Prepare(TowerInterior tower, int index, CavePlacement placement, bool gateLeadsOut = false)
     {
         Built built = Build(tower, index, gateLeadsOut);
-        UndergroundCave cave = UnderCaves.Prepare(built.Candidate, placement);
+        UndergroundCave cave = UnderCaves.Prepare(built.Candidate, placement,
+            isAncientMasonry: (i, j, k, block) => built.Authored[(((k * SizeY) + j) * SizeX) + i]
+                && block is BlockId.Stone or BlockId.Brick or BlockId.Cobblestone);
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
         {

@@ -139,7 +139,11 @@ internal static class ExcavationBoxes
     {
         Built built = Build(structure, box, ground);
         DungeonCandidate candidate = preKit ? built.Candidate with { Layout = built.Candidate.Layout with { KitDrawn = null }, Walkable = built.Voxels } : built.Candidate;
-        UndergroundCave cave = UnderCaves.Prepare(candidate, placement);
+        // Surviving Ancient brick buildings stay Unbreakable even after CaveMaterials.Underground remaps Brick to Rubble;
+        // modern digger Cobblestone portals, timber, natural Stone shell, and ramp Gravel/Sand/Dirt stay diggable (#11289 R11289-2).
+        UndergroundCave cave = UnderCaves.Prepare(candidate, placement,
+            isAncientMasonry: (i, j, k, block) => built.Authored[(((k * SizeY) + j) * SizeX) + i]
+                && block == BlockId.Brick);
         ushort[] materials = cave.Interior.Materials;
         for (int at = 0; at < materials.Length; at++)
         {

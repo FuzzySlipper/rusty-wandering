@@ -52,7 +52,8 @@ internal static class UnderCaves
     /// walking session's chunks holding its air, with every chunk beside them. A planned box is entered through its ports and
     /// its sinkhole's way in, which the generator's walker carve made walkable (#10908). The authoring tools read this too.
     /// </summary>
-    internal static UndergroundCave Prepare(DungeonCandidate candidate, CavePlacement cave)
+    internal static UndergroundCave Prepare(DungeonCandidate candidate, CavePlacement cave,
+        Func<int, int, int, BlockId, bool>? isAncientMasonry = null)
     {
         DungeonLayout all = candidate.AllVoxels;
         DungeonVolume volume = all.Volume;
@@ -64,6 +65,7 @@ internal static class UnderCaves
         int edge = TerrainConstants.ChunkEdgeLength;
         ushort[] materials = new ushort[volume.SizeX * volume.SizeY * volume.SizeZ];
         float[] densities = new float[materials.Length];
+        byte[]? ancientMasonry = null;
         HashSet<TerrainChunkAddress> open = [];
         CaveInterior? interior = null;
         foreach ((int cx, int cy, int cz) in DungeonCollision.Chunks(volume))
@@ -74,6 +76,18 @@ internal static class UnderCaves
                 int i = (cx * edge) + (index % edge), j = (cy * edge) + (index / edge % edge), k = (cz * edge) + (index / (edge * edge));
                 int at = (((k * volume.SizeY) + j) * volume.SizeX) + i;
                 BlockId block = (BlockId)slots[index];
+                // Preserve pre-prepare Ancient masonry identity before CaveMaterials.Underground remaps Brick/Cobblestone to Rubble
+                // and Stone to CaveLimestone (#11289 R11289-2). Natural caves mark surviving ruin masonry (Brick/Cobblestone) only,
+                // never loose natural Rubble or natural Stone.
+                bool ancient = isAncientMasonry is not null
+                    ? isAncientMasonry(i, j, k, block)
+                    : block is BlockId.Brick or BlockId.Cobblestone;
+                if (ancient)
+                {
+                    ancientMasonry ??= CaveInterior.CreateMask(materials.Length);
+                    CaveInterior.SetMask(ancientMasonry, at);
+                }
+
                 materials[at] = (ushort)CaveMaterials.Underground(block);
                 densities[at] = MathF.Abs(values?[index] ?? 0.5f);
                 if (block == BlockId.Air)
@@ -84,7 +98,7 @@ internal static class UnderCaves
             }
         }
 
-        interior = new CaveInterior(volume.SizeX, volume.SizeY, volume.SizeZ, materials, densities);
+        interior = new CaveInterior(volume.SizeX, volume.SizeY, volume.SizeZ, materials, densities, ancientMasonry);
         // What dressing it reads: the layout without the voxels it was generated in.
         DungeonLayout dressing = candidate.Layout with
         {

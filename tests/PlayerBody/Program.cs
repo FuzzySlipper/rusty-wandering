@@ -554,6 +554,87 @@ host.Call(engine =>
         Console.WriteLine(FormattableString.Invariant($"ice slope climb: ended at z={slopePos.Z:F2}, feetY={slopeFeetY:F2}, maxFeetY={maxSlopeFeetY:F2} (target >= {StoneTop + 2.8f:F2})"));
         Check.That(slopePos.Z <= 21f && slopeFeetY >= StoneTop + 2.8f,
             $"gentle ice ramp must remain climbable to the upper terrace (z={slopePos.Z:F2}, feetY={slopeFeetY:F2})");
+
+        // Frozen pool crossing + raised rock bank climb-out check (#11275 R11275-2, R11275-3):
+        // Flat frozen pool at y=StoneTop (x in [20..28], z in [16..34]) meeting a raised rock ledge at y=StoneTop+0.50 (z in [4..16]).
+        // Verify: crossing the pool runs on Ice grip and slides, stepping out onto the +0.50 m rock bank succeeds under live ice grip,
+        // and once on the raised rock ledge (+0.50 m, even right beside the pool edge) footing reverts to dry Normal grip.
+        using SpatialSession poolSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1d, 16, VoxelSurfaceMode.DualContouring));
+        float bankTop = StoneTop + 0.50f;
+        Vector3[] poolVerts =
+        [
+            // Frozen ice sheet quad at y = StoneTop, x in [20..28], z in [16..34]
+            new(20f, StoneTop, 16f), new(28f, StoneTop, 16f), new(28f, StoneTop, 34f), new(20f, StoneTop, 34f),
+            // Raised rock bank top at y = StoneTop + 0.50, x in [20..28], z in [4..16]
+            new(20f, bankTop, 4f), new(28f, bankTop, 4f), new(28f, bankTop, 16f), new(20f, bankTop, 16f),
+            // Vertical rock lip face at z = 16 from StoneTop to bankTop
+            new(20f, StoneTop, 16f), new(28f, StoneTop, 16f), new(28f, bankTop, 16f), new(20f, bankTop, 16f),
+        ];
+        Triangle[] poolTris =
+        [
+            new(0, 2, 1), new(0, 3, 2),
+            new(4, 6, 5), new(4, 7, 6),
+            new(8, 10, 9), new(8, 11, 10),
+        ];
+        engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(
+            poolSession,
+            new[] { new StaticMeshAsset(0x9002UL, 0, (uint)poolVerts.Length, 0, (uint)poolTris.Length) },
+            poolVerts,
+            poolTris,
+            new[] { new StaticMeshInstance(0x9002UL, 0x9002UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One)) }));
+
+        FootingSample PoolFooting(Vector3 feet)
+        {
+            bool inPoolFootprint = feet.X >= 20f - 0.14f && feet.X <= 28f + 0.14f && feet.Z >= 16f - 0.14f && feet.Z <= 34f + 0.14f;
+            return PlayerFooting.FromOverworldWater(inPoolFootprint, true, StoneTop, feet.Y);
+        }
+
+        Vector3 poolPos = new(24f, StoneTop + (height / 2f) + PlayerConstants.SpawnClearance, 32f);
+        CharacterMotion poolMotion = PlayerBody.AtRest(poolPos);
+        int iceSteps = 0, rockBankSteps = 0;
+        bool climbedOut = false;
+        for (int i = 0; i < (int)(4.5f / Step) && poolPos.Z > 11f; i++)
+        {
+            Vector3 feet = new(poolPos.X, poolPos.Y - (height / 2f), poolPos.Z);
+            FootingSample f = poolMotion.Grounded ? PoolFooting(feet) : FootingSample.Normal;
+            if (poolMotion.Grounded)
+            {
+                if (f.Kind == FootingKind.Ice) iceSteps++;
+                else if (feet.Z < 16f && feet.Y >= bankTop - 0.08f) rockBankSteps++;
+            }
+
+            CharacterControllerConfig stepCfg = PlayerBody.WithFooting(body, f.Kind);
+            CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                poolSession, poolPos, poolMotion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, stepCfg,
+                new CharacterControllerCommand(new Vector2(0f, 1f), 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+            poolPos = r.Transform.Translation;
+            poolMotion = r.Motion;
+            if (poolPos.Z < 15.2f && (poolPos.Y - (height / 2f)) >= bankTop - 0.08f)
+                climbedOut = true;
+        }
+
+        // Release forward input on the raised rock bank right beside the pool: must brake crisply on Normal footing.
+        float bankReleaseZ = poolPos.Z;
+        for (int i = 0; i < (int)(1.5f / Step); i++)
+        {
+            Vector3 feet = new(poolPos.X, poolPos.Y - (height / 2f), poolPos.Z);
+            FootingSample f = poolMotion.Grounded ? PoolFooting(feet) : FootingSample.Normal;
+            CharacterControllerConfig stepCfg = PlayerBody.WithFooting(body, f.Kind);
+            CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                poolSession, poolPos, poolMotion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, stepCfg,
+                new CharacterControllerCommand(Vector2.Zero, 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, ++seq)));
+            poolPos = r.Transform.Translation;
+            poolMotion = r.Motion;
+        }
+
+        float bankStopDist = bankReleaseZ - poolPos.Z;
+        FootingSample lipEdgeFooting = PoolFooting(new(24f, bankTop + 0.02f, 15.9f));
+        Console.WriteLine(FormattableString.Invariant(
+            $"frozen pool crossing: iceSteps={iceSteps}, climbedOut={climbedOut}, rockBankSteps={rockBankSteps}, bankStop={bankStopDist:F2}m, lipEdge={lipEdgeFooting}"));
+        Check.That(iceSteps > 60 && climbedOut && rockBankSteps > 10,
+            $"crossing frozen pool exercises live ice grip and climbs cleanly onto +0.50 m rock bank (iceSteps={iceSteps}, climbedOut={climbedOut}, rockBankSteps={rockBankSteps})");
+        Check.That(lipEdgeFooting.Kind == FootingKind.Normal && bankStopDist < 0.8f,
+            $"raised +0.50 m rock lip beside frozen pool retains dry Normal grip (lip={lipEdgeFooting}, bankStop={bankStopDist:F2}m)");
     });
 });
 

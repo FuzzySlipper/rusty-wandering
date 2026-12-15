@@ -76,8 +76,8 @@ internal static class PlayerConstants
     internal const float IceGroundAcceleration = 7.5f;
     internal const float IceGroundBraking = 3.5f;
     internal const float IceGroundFriction = 1.15f;
-    internal const double IceFootingToleranceAbove = 0.65d;
-    internal const double IceFootingToleranceBelow = 0.45d;
+    internal const double IceFootingToleranceAbove = 0.20d;
+    internal const double IceFootingToleranceBelow = 0.20d;
     internal const double WetShoreBandMetres = 0.55d;
     internal const float WetWeatherThreshold = 0.65f;
     internal const float WetKitMoistureThreshold = 0.72f;

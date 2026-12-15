@@ -244,7 +244,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         TowerGates gates = new(() => terrain.Recipe.Underground, () => player.WorldFeetPosition);
         terrain.GateDependents = gates.Dependents;
         terrain.Unyielding = gates.Unyielding;
-        terrain.MaterialHardnessOverride = (cell, slot) => gates.HardnessOverride(cell, slot, terrain.Recipe.Caves, dungeons.IsCaveRuinCell);
+        terrain.MaterialHardnessOverride = (cell, slot) => gates.HardnessOverride(cell, slot, terrain.Recipe.Caves);
         player.ExternalFooting = (feet, inSeparateSpace) =>
         {
             FootingSample best = dungeons.FootingAt(feet, inSeparateSpace);

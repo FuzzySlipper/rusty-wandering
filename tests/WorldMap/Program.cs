@@ -195,6 +195,11 @@ Check.Section("grid references", GridReferenceChecks.Run);
 Check.Section("buried ancient tower interiors on the golden continent", () => TowerChecks.Continent(goldenMap));
 Check.Section("buried ancient tower tiers built from the ruin kit", () => TowerChecks.Tiers(goldenMap));
 Check.Section("ice cave system offline walk and slippery footing (#11275)", () => IceSystemChecks.Walk(goldenMap));
+Check.Section("prepared Ancient masonry identity and dungeon brush hardness (#11289)", () =>
+{
+    MasonryHardnessChecks.PreparedMasonryIdentity(goldenMap);
+    MasonryHardnessChecks.DungeonDensityBrushes();
+});
 Check.Section("canyon profile", CanyonChecks.Profile);
 Check.Section("canyon layer in the walked ground", () => CanyonChecks.Walked(goldenMap));
 Check.Section("ruin canyon profile", CanyonChecks.RuinProfile);

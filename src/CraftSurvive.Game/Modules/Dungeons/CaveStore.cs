@@ -28,7 +28,7 @@ internal static class CaveCodec
     private const uint Magic = 0x4556_4143; // "CAVE"
 
     /// <summary>The layout of the bytes; a change to it (or to what a cave holds) changes this, and older records are misses.</summary>
-    internal const int Format = 5;
+    internal const int Format = 6;
 
     internal static byte[] Encode(UndergroundCave cave)
     {
@@ -44,6 +44,12 @@ internal static class CaveCodec
             w.Write(interior.SizeZ);
             foreach (ushort m in interior.Materials) w.Write(m);
             foreach (float d in interior.Densities) w.Write(d);
+            w.Write(interior.AncientMasonry is not null);
+            if (interior.AncientMasonry is byte[] ancientMask)
+            {
+                w.Write(ancientMask.Length);
+                w.Write(ancientMask);
+            }
             w.Write(cave.Shell.Count);
             foreach (TerrainChunkAddress c in cave.Shell)
             {
@@ -77,11 +83,19 @@ internal static class CaveCodec
             float[] densities = new float[n];
             for (int i = 0; i < n; i++) materials[i] = r.ReadUInt16();
             for (int i = 0; i < n; i++) densities[i] = r.ReadSingle();
+            byte[]? ancientMasonry = null;
+            if (r.ReadBoolean())
+            {
+                int maskLen = r.ReadInt32();
+                if (maskLen != CaveInterior.MaskLength(n)) return null;
+                ancientMasonry = r.ReadBytes(maskLen);
+                if (ancientMasonry.Length != maskLen) return null;
+            }
             int shellCount = r.ReadInt32();
             HashSet<TerrainChunkAddress> shell = new(shellCount);
             for (int i = 0; i < shellCount; i++) shell.Add(new TerrainChunkAddress(r.ReadInt64(), r.ReadInt64(), r.ReadInt64()));
             DungeonLayout layout = ReadLayout(r);
-            return new UndergroundCave(layout, new CaveInterior(sx, sy, sz, materials, densities), shell);
+            return new UndergroundCave(layout, new CaveInterior(sx, sy, sz, materials, densities, ancientMasonry), shell);
         }
         catch (Exception failure) when (failure is InvalidDataException or EndOfStreamException or OverflowException or ArgumentException or IOException)
         {

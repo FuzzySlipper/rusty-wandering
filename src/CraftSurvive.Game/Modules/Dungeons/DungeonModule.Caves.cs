@@ -1113,8 +1113,9 @@ internal sealed partial class DungeonModule
     }
 
     /// <summary>
-    /// Reads cave and dungeon footing under the player's feet (#11275): frozen cave pools/lakes read as Ice;
-    /// running stream floors, active drip spots, and damp ruin kit stone read as Wet.
+    /// Reads cave and dungeon footing under the player's feet (#11275): frozen cave pools/lakes read as Ice
+    /// strictly on the flat prepared ice sheet; running stream floors, active stalactite drip landings,
+    /// ruin drip marks, and damp ruin kit stone read as Wet.
     /// </summary>
     internal FootingSample FootingAt(Vector3 feet, bool inSeparateSpace)
     {
@@ -1123,7 +1124,7 @@ internal sealed partial class DungeonModule
             if (state != DungeonState.Inside || space is null)
                 return FootingSample.Normal;
             Vector3 layoutFeet = feet - DungeonSpace.Origin;
-            return FootingInLayout(space.Layout, layoutFeet, liveStreams: true);
+            return CaveFooting.InLayout(space.Layout, layoutFeet, liveStreams: CaveStreams.Shown, dripsActive: DripsShown);
         }
 
         FootingSample best = FootingSample.Normal;
@@ -1136,90 +1137,13 @@ internal sealed partial class DungeonModule
                 || feet.Z < placement.BoxMinimum.Z - 1 || feet.Z > placement.BoxMaximum.Z + 2)
                 continue;
             Vector3 canonical = placement.ToCanonical(feet);
-            bool liveStreams = CaveDrips.Of(ready.Layout, placement) == CaveLiveWater.Running;
-            best = FootingSample.Stronger(best, FootingInLayout(ready.Layout, canonical, liveStreams));
+            CaveLiveWater waterKind = CaveDrips.Of(ready.Layout, placement);
+            bool liveStreams = CaveStreams.Shown && waterKind == CaveLiveWater.Running;
+            bool dripsActive = DripsShown && waterKind != CaveLiveWater.None;
+            best = FootingSample.Stronger(best, CaveFooting.InLayout(ready.Layout, canonical, liveStreams, dripsActive));
             if (best.Kind == FootingKind.Ice) return best;
         }
 
         return best;
-    }
-
-    /// <summary>
-    /// Whether a world voxel lies inside a dressed cave's Ancient ruin modules (#11289), so ruin masonry
-    /// voxels are distinguished from natural cave rock.
-    /// </summary>
-    internal bool IsCaveRuinCell(Terrain.VoxelAddress cell)
-    {
-        foreach (DressedCave dressed in dressings.Values)
-        {
-            if (dressed.Cave.Ready is not UndergroundCave ready || ready.Layout.Modules.Count == 0) continue;
-            CavePlacement placement = dressed.Cave.Cave;
-            if (!placement.InBox(cell.X, cell.Y, cell.Z, out int i, out int j, out int k)) continue;
-            foreach (PlacedModule module in ready.Layout.Modules)
-            {
-                if (module.Shape.Kind == ModuleKind.Cave) continue;
-                int x0 = module.X * ModuleCanvas.CellSize;
-                int y0 = (module.Y * ModuleCanvas.StoreyHeight) + ModularDungeon.BaseY;
-                int z0 = module.Z * ModuleCanvas.CellSize;
-                int x1 = x0 + (module.Width * ModuleCanvas.CellSize);
-                int y1 = y0 + (module.Shape.Height * ModuleCanvas.StoreyHeight);
-                int z1 = z0 + (module.Depth * ModuleCanvas.CellSize);
-                if (i >= x0 && i < x1 && j >= y0 && j < y1 && k >= z0 && k < z1)
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static FootingSample FootingInLayout(DungeonLayout layout, Vector3 layoutFeet, bool liveStreams)
-    {
-        const float IceColumnReachSq = 0.85f * 0.85f;
-        const float DripReachSq = 1.6f * 1.6f;
-
-        // 1. Frozen cave pools and lakes (#11234, #11275).
-        foreach (WaterZone zone in layout.WaterZones)
-        {
-            if (!zone.Frozen || zone.SurfaceColumns.Count == 0) continue;
-            if (layoutFeet.Y < zone.Surface - (float)PlayerConstants.IceFootingToleranceBelow
-                || layoutFeet.Y > zone.Surface + (float)PlayerConstants.IceFootingToleranceAbove)
-                continue;
-            foreach (Vector2 col in zone.SurfaceColumns)
-            {
-                float dx = layoutFeet.X - col.X, dz = layoutFeet.Z - col.Y;
-                if ((dx * dx) + (dz * dz) <= IceColumnReachSq)
-                    return FootingSample.Ice("cave-ice");
-            }
-        }
-
-        // 2. Running stream beds (#11277, #11275).
-        if (liveStreams && layout.StreamFloors.Count > 0)
-        {
-            float span = StreamFloor.Step * (StreamFloor.Samples - 1);
-            foreach (StreamFloor floor in layout.StreamFloors)
-            {
-                if (layoutFeet.X >= floor.Corner.X - 0.35f && layoutFeet.X <= floor.Corner.X + span + 0.35f
-                    && layoutFeet.Z >= floor.Corner.Z - 0.35f && layoutFeet.Z <= floor.Corner.Z + span + 0.35f
-                    && MathF.Abs(layoutFeet.Y - floor.Corner.Y) <= 1.25f)
-                    return FootingSample.Wet("cave-stream");
-            }
-        }
-
-        // 3. Active drip pools/marks on cave floors (#11275).
-        foreach (DungeonDrips.Mark mark in layout.Drips)
-        {
-            float dx = layoutFeet.X - mark.Centre.X, dz = layoutFeet.Z - mark.Centre.Z;
-            if ((dx * dx) + (dz * dz) <= DripReachSq && MathF.Abs(layoutFeet.Y - mark.Centre.Y) <= 1.25f)
-                return FootingSample.Wet("cave-drip");
-        }
-
-        // 4. Damp ruin kit stone from DungeonMoisture (#10092, #11275).
-        if (layout.Moisture is DungeonMoisture moisture
-            && moisture.At(layoutFeet + (Vector3.UnitY * 0.5f)) >= PlayerConstants.WetKitMoistureThreshold)
-        {
-            return FootingSample.Wet("wet-kit");
-        }
-
-        return FootingSample.Normal;
     }
 }

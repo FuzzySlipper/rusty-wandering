@@ -17,56 +17,52 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
     private readonly Lock shellsLock = new();
 
     /// <summary>
-    /// Voxel blocks that constitute Ancient structural masonry inside tower/ruin/megastructure boxes (#11289).
-    /// Includes both pre-prepare blocks (<see cref="BlockId.Stone"/>, <see cref="BlockId.Cobblestone"/>,
-    /// <see cref="BlockId.Brick"/>) and their underground prepared counterparts (<see cref="BlockId.CaveLimestone"/>,
-    /// <see cref="BlockId.Rubble"/> from <see cref="CaveMaterials.Underground"/>).
+    /// Voxel blocks that can represent a tower gate shell in the overworld session (#11289):
+    /// excludes loose soil/gravel/rubble so soft fills never inherit gate protection.
     /// </summary>
-    internal static bool IsStructuralMasonryBlock(BlockId block) =>
-        block is BlockId.Stone or BlockId.Cobblestone or BlockId.Brick or BlockId.CaveLimestone or BlockId.Rubble;
+    private static bool IsGateMasonryBlock(BlockId block) =>
+        block is BlockId.Stone or BlockId.CaveLimestone or BlockId.Brick or BlockId.Cobblestone;
 
     /// <summary>
-    /// Resolves Ancient masonry hardness for a world voxel (#11289): gate shells (openable only from inside an underway tower),
-    /// tower walls/stairwells/slabs, and canyon megastructure / ancient masonry walls. Returns null for ordinary terrain or
-    /// diggable breach earth/rubble so the block registry's base hardness applies.
+    /// Resolves Ancient masonry hardness for a world voxel (#11289, R11289-2): gate shells (openable only from
+    /// inside an underway tower) and prepared Ancient masonry voxels recorded by <see cref="CaveInterior.AncientMasonry"/>
+    /// (buried Prime tower walls, canyon megastructure structural masonry, excavation Ancient brick buildings, and
+    /// cave ruin masonry). Returns null for ordinary terrain, loose rubble, digger portals, and breach earth/gravel
+    /// so the block registry's base hardness applies.
     /// </summary>
-    internal CellHardness? HardnessOverride(VoxelAddress cell, ushort material, CaveUnderground caves,
-        Func<VoxelAddress, bool>? inCaveRuin = null)
+    internal CellHardness? HardnessOverride(VoxelAddress cell, ushort material, CaveUnderground caves)
     {
         BlockId block = (BlockId)material;
-        if (!IsStructuralMasonryBlock(block)) return null;
+        if (block == BlockId.Air) return null;
 
         // 1. Sealed or openable tower gate shell (#11260, #11289).
-        foreach (PlannedUnderground.PlacedTower tower in underground().Towers)
+        if (IsGateMasonryBlock(block))
         {
-            CavePlacement ground = tower.Tiers[0];
-            if (!ground.InBox(cell.X, cell.Y, cell.Z, out _, out _, out _)) continue;
-            Shell shell = ShellOf(tower);
-            if (!shell.Holds(cell)) continue;
-            return Opens(shell)
-                ? new CellHardness(MaterialHardness.Soft, "tower gate", IsAncientMasonry: false)
-                : CellHardness.AncientMasonry("Ancient tower gate");
+            foreach (PlannedUnderground.PlacedTower tower in underground().Towers)
+            {
+                CavePlacement ground = tower.Tiers[0];
+                if (!ground.InBox(cell.X, cell.Y, cell.Z, out _, out _, out _)) continue;
+                Shell shell = ShellOf(tower);
+                if (!shell.Holds(cell)) continue;
+                return Opens(shell)
+                    ? new CellHardness(MaterialHardness.Soft, "tower gate", IsAncientMasonry: false)
+                    : CellHardness.AncientMasonry("Ancient tower gate");
+            }
         }
 
-        // 2. Admitted built Ancient structures: buried Prime towers and canyon megastructures/ancient ruins.
+        // 2. Admitted cave / tower / canyon structure interiors using exact pre-prepare Ancient masonry identity (R11289-2).
         foreach (CavePlacement cave in caves.Near(cell.X, cell.X, cell.Z, cell.Z))
         {
-            if (!cave.IsBuilt || !cave.InBox(cell.X, cell.Y, cell.Z, out int i, out int j, out int k)) continue;
+            if (!cave.InBox(cell.X, cell.Y, cell.Z, out int i, out int j, out int k)) continue;
             if (caves.Interior(cave) is not CaveInterior interior) continue;
-            ushort authored = interior.Materials[interior.Index(i, j, k)];
-            if (authored == CaveInterior.PassThrough || !IsStructuralMasonryBlock((BlockId)authored)) continue;
+            int at = interior.Index(i, j, k);
+            if (interior.Materials[at] == CaveInterior.PassThrough || interior.Materials[at] != material || !interior.IsAncientMasonryAt(at)) continue;
             if (cave.IsTower)
                 return CellHardness.AncientMasonry("Ancient tower masonry");
             if (cave.Structure?.Structure.Megastructure is not null)
                 return CellHardness.AncientMasonry("Ancient megastructure masonry");
-            // Excavations mix modern digger timber/cobble portals with ancient brick buildings; protect ancient brick walls.
-            if (cave.Structure?.Structure.Excavation is not null && (BlockId)authored == BlockId.Brick)
-                return CellHardness.AncientMasonry("Ancient ruin masonry");
-        }
-
-        // 3. Cave ruin stone cells standing inside a dressed cave's ruin modules.
-        if (inCaveRuin?.Invoke(cell) == true)
             return CellHardness.AncientMasonry("Ancient ruin masonry");
+        }
 
         return null;
     }
