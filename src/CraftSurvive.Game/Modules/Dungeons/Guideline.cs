@@ -23,6 +23,7 @@ internal enum GuidelineEvent
     Severed = 1 << 3,
     Secured = 1 << 4,
     Reeled = 1 << 5,
+    AnchorBlocked = 1 << 6,
 }
 
 /// <summary>One exposed mist target point on the active guideline that a fade-ribbon can swim to and gnaw (#10173).</summary>
@@ -81,6 +82,12 @@ internal static class GuidelineConstants
     internal const float GnawReachMetres = 1.85f;
     /// <summary>Max single physics sub-step to keep Verlet integration unconditionally stable across frame hitches.</summary>
     internal const float MaxSubStepSeconds = 1f / 30f;
+    /// <summary>Max trailing loose nodes left at the player's end after a sever so the mist route is genuinely lost.</summary>
+    internal const int SeveredTailMaxNodes = 2;
+    /// <summary>Sampling interval along candidate dry-bank bridges when testing whether an exit is on the starting bank.</summary>
+    internal const float SameBankSampleStepMetres = 0.5f;
+    /// <summary>Duration to surface the dry-rock-only anchor refusal hint in the HUD.</summary>
+    internal const float AnchorBlockedMessageSeconds = 2.5f;
 }
 
 /// <summary>
@@ -104,8 +111,12 @@ internal sealed class GuidelineSimulation
     private int lastGnawNode = -1;
     private Vector3 lastGnawPoint;
     private bool enteredMist;
+    private Vector3? startAnchorFeet;
+    private Vector3? lastDryFeet;
+    private Vector3? entryDryPoint;
     private Vector3? entryMistPoint;
     private Vector3? lastMistPoint;
+    private float anchorBlockedAge = float.PositiveInfinity;
     private float mistLengthMetres;
     private float totalLengthMetres;
     private float maxTugDeflectionMetres;
@@ -141,6 +152,7 @@ internal sealed class GuidelineSimulation
     }
 
     internal Vector3? StartAnchor => nodes.Count > 0 ? nodes[0].Position : null;
+    internal bool AnchorBlockedHintActive => anchorBlockedAge <= GuidelineConstants.AnchorBlockedMessageSeconds;
 
     /// <summary>Resets and clears any active or severed guideline.</summary>
     internal void Reset()
@@ -160,8 +172,12 @@ internal sealed class GuidelineSimulation
         lastGnawNode = -1;
         lastGnawPoint = Vector3.Zero;
         enteredMist = false;
+        startAnchorFeet = null;
+        lastDryFeet = null;
+        entryDryPoint = null;
         entryMistPoint = null;
         lastMistPoint = null;
+        anchorBlockedAge = float.PositiveInfinity;
         mistLengthMetres = 0f;
         totalLengthMetres = 0f;
         maxTugDeflectionMetres = 0f;
@@ -169,14 +185,24 @@ internal sealed class GuidelineSimulation
     }
 
     /// <summary>
-    /// Handles the player's guideline toggle key (<c>L</c>): anchors a fresh line, pins an intermediate piton
-    /// while laying, secures on dry rock after crossing mist, or reels in when back at the start anchor.
+    /// Handles the player's guideline toggle key (<c>L</c>): anchors a fresh line on dry rock outside mist,
+    /// pins an intermediate piton while laying, secures on far dry rock after crossing mist, or reels in when
+    /// back at the start anchor. Refuses anchoring inside mist so a severed line cannot be bypassed in place.
     /// </summary>
-    internal GuidelineEvent ToggleAt(Vector3 playerFeet, bool playerInMist)
+    internal GuidelineEvent ToggleAt(
+        Vector3 playerFeet,
+        bool playerInMist,
+        Func<Vector3, bool>? inMist = null,
+        Func<Vector3, Vector3, bool>? lineBlocked = null)
     {
         if (Status is GuidelineStatus.Inactive or GuidelineStatus.Severed)
         {
-            StartAt(playerFeet, playerInMist);
+            if (playerInMist)
+            {
+                anchorBlockedAge = 0f;
+                return GuidelineEvent.AnchorBlocked;
+            }
+            StartAt(playerFeet, playerInMist: false);
             return GuidelineEvent.Anchored;
         }
 
@@ -188,7 +214,7 @@ internal sealed class GuidelineSimulation
         }
 
         // Status == Laying:
-        if (!playerInMist && CanSecureAt(playerFeet))
+        if (!playerInMist && CanSecureAt(playerFeet, inMist, lineBlocked))
         {
             SecureAt(playerFeet);
             return GuidelineEvent.Secured;
@@ -205,18 +231,25 @@ internal sealed class GuidelineSimulation
         return GuidelineEvent.PitonPlaced;
     }
 
-    /// <summary>Starts laying a fresh guideline anchored at <paramref name="playerFeet"/>.</summary>
-    internal void StartAt(Vector3 playerFeet, bool playerInMist)
+    /// <summary>Starts laying a fresh guideline anchored on dry rock at <paramref name="playerFeet"/>. Returns false if inside mist.</summary>
+    internal bool StartAt(Vector3 playerFeet, bool playerInMist)
     {
+        if (playerInMist)
+        {
+            anchorBlockedAge = 0f;
+            return false;
+        }
+
         Reset();
         Vector3 anchor = playerFeet + (Vector3.UnitY * GuidelineConstants.AnchorHeightMetres);
         Vector3 hand = playerFeet + (Vector3.UnitY * GuidelineConstants.HandHeightMetres);
-        nodes.Add(new GuidelineNode(anchor, playerFeet.Y, pinned: true, inMist: playerInMist, isPiton: true));
-        nodes.Add(new GuidelineNode(hand, playerFeet.Y, pinned: true, inMist: playerInMist, isPiton: false));
+        nodes.Add(new GuidelineNode(anchor, playerFeet.Y, pinned: true, inMist: false, isPiton: true));
+        nodes.Add(new GuidelineNode(hand, playerFeet.Y, pinned: true, inMist: false, isPiton: false));
         Status = GuidelineStatus.Laying;
-        enteredMist = playerInMist;
-        if (playerInMist)
-            entryMistPoint = lastMistPoint = playerFeet;
+        enteredMist = false;
+        startAnchorFeet = playerFeet;
+        lastDryFeet = playerFeet;
+        return true;
     }
 
     /// <summary>Pins a manual intermediate piton just behind the trailing hand node.</summary>
@@ -356,43 +389,71 @@ internal sealed class GuidelineSimulation
         return GuidelineEvent.Tugged;
     }
 
-    /// <summary>Severs the guideline cleanly at <paramref name="nodeIndex"/> into an anchored stub and a broken trailing tail.</summary>
+    /// <summary>
+    /// Severs the guideline at <paramref name="nodeIndex"/>: swallows the mist-submerged span so the player
+    /// genuinely loses the route home, leaving only the frayed dry-bank anchor stub and a short limp loose
+    /// end collapsing at the player's feet.
+    /// </summary>
     internal GuidelineEvent SeverAt(int nodeIndex)
     {
         if (Status != GuidelineStatus.Laying || nodes.Count < 2)
             return GuidelineEvent.None;
 
         int cut = Math.Clamp(nodeIndex, 0, nodes.Count - 2);
-        severSplitIndex = cut;
         integrity = 0f;
         Status = GuidelineStatus.Severed;
         activeAttackers.Clear();
         lastGnawNode = cut;
         lastGnawPoint = nodes[cut].Position;
-        nodes[cut].Fray = 1f;
-        if (cut + 1 < nodes.Count)
-            nodes[cut + 1].Fray = 1f;
 
-        // Release both ends adjacent to the cut (except the original start piton) so the broken tails visibly drop!
-        if (cut > 0)
+        // Keep only the dry starting-bank stub before mist entry; everything strung through the mist is lost.
+        int lastDryBeforeMist = 0;
+        for (int i = 0; i <= cut; i++)
         {
-            nodes[cut].Pinned = false;
-            nodes[cut].IsPiton = false;
+            if (nodes[i].InMist) break;
+            lastDryBeforeMist = i;
         }
-        for (int i = cut + 1; i < nodes.Count; i++)
+
+        // Keep at most a short limp snippet at the player's end so the cut reads physically without tracing the route back.
+        int tailStart = Math.Max(lastDryBeforeMist + 1, nodes.Count - GuidelineConstants.SeveredTailMaxNodes);
+        int removeCount = tailStart - (lastDryBeforeMist + 1);
+        if (removeCount > 0)
+            nodes.RemoveRange(lastDryBeforeMist + 1, removeCount);
+
+        severSplitIndex = lastDryBeforeMist;
+        lastGnawNode = Math.Min(severSplitIndex, nodes.Count - 1);
+
+        nodes[severSplitIndex].Fray = 1f;
+        if (severSplitIndex > 0)
+        {
+            nodes[severSplitIndex].Pinned = false;
+            nodes[severSplitIndex].IsPiton = false;
+        }
+
+        // Compute a perpendicular horizontal kick so the limp loose snippet flops off-axis onto the cave floor.
+        Vector3 tailDir = nodes.Count - 1 > severSplitIndex + 1
+            ? nodes[^1].Position - nodes[severSplitIndex + 1].Position
+            : Vector3.UnitZ;
+        Vector2 tailHoriz = new(tailDir.X, tailDir.Z);
+        Vector2 scatter = tailHoriz.LengthSquared() > 1e-5f
+            ? Vector2.Normalize(new Vector2(-tailHoriz.Y, tailHoriz.X))
+            : Vector2.UnitX;
+
+        float stepDt = GuidelineConstants.MaxSubStepSeconds;
+        if (severSplitIndex > 0)
+            nodes[severSplitIndex].Previous -= new Vector3(0f, 1.4f, 0f) * stepDt;
+
+        for (int i = severSplitIndex + 1; i < nodes.Count; i++)
         {
             nodes[i].Pinned = false;
             nodes[i].IsPiton = false;
+            nodes[i].Fray = 1f;
+            float side = ((i - severSplitIndex) % 2 == 1 ? 1f : -0.6f) * 1.1f;
+            nodes[i].Previous -= new Vector3(scatter.X * side, 1.5f, scatter.Y * side) * stepDt;
         }
 
-        // Small recoil impulse at the cut ends so the snap reads physically.
-        float stepDt = GuidelineConstants.MaxSubStepSeconds;
-        if (cut > 0)
-            nodes[cut].Previous -= new Vector3(0f, 1.4f, 0f) * stepDt;
-        if (cut + 1 < nodes.Count)
-            nodes[cut + 1].Previous -= new Vector3(0f, 1.4f, 0f) * stepDt;
-
         waveStrength = 0f;
+        RecomputeLengths();
         return GuidelineEvent.Severed;
     }
 
@@ -407,10 +468,16 @@ internal sealed class GuidelineSimulation
         Func<Vector3, bool> inMist,
         Func<Vector3, Vector3, bool>? lineBlocked = null)
     {
-        if (Status == GuidelineStatus.Inactive || nodes.Count < 2 || elapsedSeconds <= 0d)
+        if (elapsedSeconds <= 0d)
             return GuidelineEvent.None;
 
         float dt = (float)Math.Min(elapsedSeconds, 0.25d);
+        if (!float.IsPositiveInfinity(anchorBlockedAge))
+            anchorBlockedAge += dt;
+
+        if (Status == GuidelineStatus.Inactive || nodes.Count < 2)
+            return GuidelineEvent.None;
+
         GuidelineEvent events = GuidelineEvent.None;
 
         // Age active attackers so stale/killed/driven-off ribbons drop off cleanly.
@@ -432,9 +499,15 @@ internal sealed class GuidelineSimulation
         {
             if (playerInMist)
             {
+                if (!enteredMist)
+                    entryDryPoint ??= lastDryFeet ?? startAnchorFeet;
                 enteredMist = true;
                 entryMistPoint ??= playerFeet;
                 lastMistPoint = playerFeet;
+            }
+            else if (!enteredMist)
+            {
+                lastDryFeet = playerFeet;
             }
 
             Vector3 hand = playerFeet + (Vector3.UnitY * GuidelineConstants.HandHeightMetres);
@@ -459,6 +532,8 @@ internal sealed class GuidelineSimulation
                 bool stepInMist = inMist(stepPos);
                 if (stepInMist)
                 {
+                    if (!enteredMist)
+                        entryDryPoint ??= lastDryFeet ?? startAnchorFeet;
                     enteredMist = true;
                     entryMistPoint ??= stepPos;
                     lastMistPoint = stepPos;
@@ -488,8 +563,8 @@ internal sealed class GuidelineSimulation
 
             RecomputeLengths();
 
-            // Auto-secure once the player emerges onto dry far-side rock after crossing through the mist sump.
-            if (!playerInMist && CanSecureAt(playerFeet))
+            // Auto-secure once the player emerges onto dry far-side rock (not the starting bank) after crossing the mist sump.
+            if (!playerInMist && CanSecureAt(playerFeet, inMist, lineBlocked))
             {
                 SecureAt(playerFeet);
                 events |= GuidelineEvent.Secured;
@@ -512,25 +587,41 @@ internal sealed class GuidelineSimulation
         return events;
     }
 
-    internal bool CanSecureAt(Vector3 playerFeet) =>
-        Status == GuidelineStatus.Laying
-        && enteredMist
-        && entryMistPoint is Vector3 entry
-        && lastMistPoint is Vector3 exit
-        && mistLengthMetres >= GuidelineConstants.MinimumMistCrossingMetres
-        && HorizontalDistance(exit, entry) >= GuidelineConstants.MinimumFarBankDistanceMetres
-        && nodes.Count > 0
-        && HorizontalDistance(playerFeet, nodes[0].Position) >= GuidelineConstants.MinimumFarBankDistanceMetres;
+    internal bool CanSecureAt(
+        Vector3 playerFeet,
+        Func<Vector3, bool>? inMist = null,
+        Func<Vector3, Vector3, bool>? lineBlocked = null)
+    {
+        if (Status != GuidelineStatus.Laying
+            || !enteredMist
+            || startAnchorFeet is not Vector3 anchorFeet
+            || entryMistPoint is not Vector3 entry
+            || lastMistPoint is not Vector3 exit
+            || mistLengthMetres < GuidelineConstants.MinimumMistCrossingMetres
+            || HorizontalDistance(exit, entry) < GuidelineConstants.MinimumFarBankDistanceMetres
+            || nodes.Count == 0
+            || HorizontalDistance(playerFeet, anchorFeet) < GuidelineConstants.MinimumFarBankDistanceMetres)
+        {
+            return false;
+        }
 
-    internal string HudSummary(Vector3 playerFeet)
+        if (inMist is not null && IsSameDryBank(playerFeet, anchorFeet, entryDryPoint, entry, exit, inMist, lineBlocked))
+            return false;
+
+        return true;
+    }
+
+    internal string HudSummary(Vector3 playerFeet, bool playerInMist = false)
     {
         int pct = (int)MathF.Round(IntegrityShare * 100f);
         return Status switch
         {
+            GuidelineStatus.Inactive when AnchorBlockedHintActive => "cannot anchor in mist — step onto dry rock first",
             GuidelineStatus.Inactive => string.Empty,
             GuidelineStatus.Secured => string.Create(CultureInfo.InvariantCulture,
                 $"SECURED {totalLengthMetres:F1}m (safe)"),
-            GuidelineStatus.Severed => "SEVERED — bearings lost (press L to re-anchor)",
+            GuidelineStatus.Severed when playerInMist => "SEVERED — bearings lost (retreat to dry rock to re-anchor)",
+            GuidelineStatus.Severed => "SEVERED — bearings lost (press L on dry rock to lay a new line)",
             GuidelineStatus.Laying when UnderAttack => string.Create(CultureInfo.InvariantCulture,
                 $"UNDER ATTACK {totalLengthMetres:F1}m · {pct}% · {HorizontalDistance(playerFeet, lastGnawPoint):F0}m away!"),
             GuidelineStatus.Laying => string.Create(CultureInfo.InvariantCulture,
@@ -634,7 +725,8 @@ internal sealed class GuidelineSimulation
         int spanStart = 0;
         for (int i = 1; i < nodes.Count; i++)
         {
-            bool endOfSpan = nodes[i].Pinned || i == nodes.Count - 1 || (Status == GuidelineStatus.Severed && i == severSplitIndex);
+            bool atCut = Status == GuidelineStatus.Severed && i == severSplitIndex;
+            bool endOfSpan = nodes[i].Pinned || i == nodes.Count - 1 || atCut;
             if (!endOfSpan) continue;
 
             if (i - spanStart >= 2)
@@ -649,7 +741,7 @@ internal sealed class GuidelineSimulation
                     if (d > maxDeflect) maxDeflect = d;
                 }
             }
-            spanStart = i;
+            spanStart = atCut ? i + 1 : i;
         }
         maxTugDeflectionMetres = MathF.Max(maxTugDeflectionMetres * 0.96f, maxDeflect);
     }
@@ -676,6 +768,83 @@ internal sealed class GuidelineSimulation
             if (nodes[i].IsPiton) return i;
         }
         return -1;
+    }
+
+    private static bool IsSameDryBank(
+        Vector3 playerFeet,
+        Vector3 anchorFeet,
+        Vector3? entryDryPoint,
+        Vector3 entryMistPoint,
+        Vector3 lastMistPoint,
+        Func<Vector3, bool> inMist,
+        Func<Vector3, Vector3, bool>? lineBlocked)
+    {
+        // 1. Direct dry unblocked chord back to the starting anchor or entry lip means we are still on the starting bank.
+        if (IsDryBridgeClear(playerFeet, anchorFeet, inMist, lineBlocked))
+            return true;
+
+        if (entryDryPoint is Vector3 entryDry && IsDryBridgeClear(playerFeet, entryDry, inMist, lineBlocked))
+            return true;
+
+        // 2. Step a few metres away from the mist lip onto dry bank rock to bypass small bank obstacles (lamps, boulders)
+        //    or slight shoreline curves while never bypassing a full mist sump or solid cave wall.
+        Vector3 exitOutward = HorizontalDirection(playerFeet - lastMistPoint);
+        Vector3 entryOutward = entryDryPoint is Vector3 ed ? HorizontalDirection(ed - entryMistPoint) : Vector3.Zero;
+        ReadOnlySpan<float> stepBacks = [2.5f, 5.0f];
+        for (int i = 0; i < stepBacks.Length; i++)
+        {
+            float step = stepBacks[i];
+            if (exitOutward == Vector3.Zero) continue;
+
+            Vector3 pBack = playerFeet + (exitOutward * step);
+            if (!IsDryBridgeClear(playerFeet, pBack, inMist, lineBlocked))
+                continue;
+
+            if (IsDryBridgeClear(pBack, anchorFeet, inMist, lineBlocked))
+                return true;
+
+            if (entryDryPoint is Vector3 ed2 && entryOutward != Vector3.Zero)
+            {
+                Vector3 eBack = ed2 + (entryOutward * step);
+                if (IsDryBridgeClear(pBack, eBack, inMist, lineBlocked)
+                    && IsDryBridgeClear(eBack, anchorFeet, inMist, lineBlocked))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDryBridgeClear(
+        Vector3 aFeet,
+        Vector3 bFeet,
+        Func<Vector3, bool> inMist,
+        Func<Vector3, Vector3, bool>? lineBlocked)
+    {
+        Vector3 a = aFeet + Vector3.UnitY;
+        Vector3 b = bFeet + Vector3.UnitY;
+        float dist = Vector3.Distance(a, b);
+        int samples = Math.Max(2, (int)MathF.Ceiling(dist / GuidelineConstants.SameBankSampleStepMetres));
+        for (int i = 0; i <= samples; i++)
+        {
+            float t = (float)i / samples;
+            if (inMist(Vector3.Lerp(a, b, t)))
+                return false;
+        }
+
+        if (lineBlocked is not null && dist > 0.35f && lineBlocked(a, b))
+            return false;
+
+        return true;
+    }
+
+    private static Vector3 HorizontalDirection(Vector3 delta)
+    {
+        Vector3 flat = new(delta.X, 0f, delta.Z);
+        float lenSq = flat.LengthSquared();
+        return lenSq > 1e-6f ? flat / MathF.Sqrt(lenSq) : Vector3.Zero;
     }
 
     private static float HorizontalDistance(Vector3 a, Vector3 b) =>

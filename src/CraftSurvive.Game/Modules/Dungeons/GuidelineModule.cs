@@ -44,9 +44,23 @@ internal sealed class GuidelineModule : IProductModule
     internal IEnumerable<AppearanceFact> AppearanceFacts => look.Facts;
 
     /// <summary>HUD status string published on the product projection (#10173).</summary>
-    internal string HudSummary => simulation.Status == GuidelineStatus.Inactive && player.ActiveDebugRoom?.Spec.Id == Debugging.DebugRoomCatalog.LineLabId
-        ? "ready (press L to anchor & lay line)"
-        : simulation.HudSummary(player.WorldFeetPosition);
+    internal string HudSummary
+    {
+        get
+        {
+            Vector3 feet = player.WorldFeetPosition;
+            bool playerInMist = inMist(feet + Vector3.UnitY);
+            if (simulation.Status == GuidelineStatus.Inactive
+                && !simulation.AnchorBlockedHintActive
+                && player.ActiveDebugRoom?.Spec.Id == Debugging.DebugRoomCatalog.LineLabId)
+            {
+                return playerInMist
+                    ? "step onto dry bank, then press L to anchor line"
+                    : "ready (press L to anchor & lay line)";
+            }
+            return simulation.HudSummary(feet, playerInMist);
+        }
+    }
 
     public void Start()
     {
@@ -63,20 +77,22 @@ internal sealed class GuidelineModule : IProductModule
 
         if (player.TakeLineToggleRequested())
         {
-            boundSession = player.Session;
-            GuidelineEvent ev = simulation.ToggleAt(feet, playerInMist);
+            GuidelineEvent ev = simulation.ToggleAt(feet, playerInMist, inMist, IsSegmentBlocked);
+            if (simulation.Status != GuidelineStatus.Inactive)
+                boundSession = player.Session;
             RaiseCues(ev, feet);
         }
 
+        GuidelineEvent stepEvents = simulation.Step(
+            step.ElapsedSeconds,
+            feet,
+            playerInMist,
+            inMist,
+            IsSegmentBlocked);
+        RaiseCues(stepEvents, feet);
+
         if (simulation.Status != GuidelineStatus.Inactive)
         {
-            GuidelineEvent stepEvents = simulation.Step(
-                step.ElapsedSeconds,
-                feet,
-                playerInMist,
-                inMist,
-                IsSegmentBlocked);
-            RaiseCues(stepEvents, feet);
             look.Refresh(simulation, ToLocal);
         }
         else
@@ -124,9 +140,10 @@ internal sealed class GuidelineModule : IProductModule
 
     internal string ToggleFromCommand()
     {
-        boundSession = player.Session;
         Vector3 feet = player.WorldFeetPosition;
-        GuidelineEvent ev = simulation.ToggleAt(feet, inMist(feet + Vector3.UnitY));
+        GuidelineEvent ev = simulation.ToggleAt(feet, inMist(feet + Vector3.UnitY), inMist, IsSegmentBlocked);
+        if (simulation.Status != GuidelineStatus.Inactive)
+            boundSession = player.Session;
         RaiseCues(ev, feet);
         look.Refresh(simulation, ToLocal);
         return $"event={ev}; {Readout()}";
@@ -134,9 +151,10 @@ internal sealed class GuidelineModule : IProductModule
 
     internal string LayFromCommand()
     {
-        boundSession = player.Session;
         Vector3 feet = player.WorldFeetPosition;
-        simulation.StartAt(feet, inMist(feet + Vector3.UnitY));
+        if (!simulation.StartAt(feet, inMist(feet + Vector3.UnitY)))
+            return $"refused: cannot anchor inside mist; {Readout()}";
+        boundSession = player.Session;
         RaiseCues(GuidelineEvent.Anchored, feet);
         look.Refresh(simulation, ToLocal);
         return Readout();

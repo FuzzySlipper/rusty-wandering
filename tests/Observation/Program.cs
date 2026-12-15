@@ -918,7 +918,7 @@ Check.Section("Guideline physics, mist-sump crossing, fade-ribbon gnaw/sever/sec
     Check.That(sim.HudSummary(walkFeet).Contains("UNDER ATTACK", StringComparison.Ordinal),
         $"HUD warns player during attack ('{sim.HudSummary(walkFeet)}')");
 
-    // Continuing uninterrupted gnawing eventually severs the line (~18 more seconds) and drops the broken tail toward the floor.
+    // Continuing uninterrupted gnawing eventually severs the line (~18 more seconds) and destroys the mist route.
     bool severed = false;
     for (int i = 0; i < 1500 && !severed; i++)
     {
@@ -928,38 +928,134 @@ Check.Section("Guideline physics, mist-sump crossing, fade-ribbon gnaw/sever/sec
     }
     Check.That(severed && sim.Status == GuidelineStatus.Severed && !sim.IsAttackable && sim.SelectTargetFor(new Vector3(33f, 2f, 35f)) is null,
         "sustained gnawing severs the line cleanly and stops further attacks");
-    // Step 1 s after sever so broken tail falls onto the floor.
+    // Step 1 s after sever so broken tail falls onto the floor, and verify the mist span between dry stub and tail is lost.
     for (int i = 0; i < 60; i++)
         sim.Step(1d / 60d, walkFeet, true, p => lab.InMist(p));
     float cutTailY = sim.Nodes[sim.SeverSplitIndex + 1].Position.Y;
+    float cutGapMetres = Vector3.Distance(sim.Nodes[sim.SeverSplitIndex].Position, sim.Nodes[sim.SeverSplitIndex + 1].Position);
     Check.That(cutTailY < 2f + 0.30f, $"severed tail drops limp toward cave floor (y={cutTailY:F3})");
+    Check.That(cutGapMetres > 5.0f && !sim.Nodes[sim.SeverSplitIndex].InMist,
+        $"sever destroys the mist route leaving a wide lost gap from dry stub to limp tail (gap={cutGapMetres:F2}m)");
 
-    // 3a. Returning out the SAME mouth onto the wide Near Safe Bank (even 10 m sideways) must NOT falsely auto-secure.
-    GuidelineSimulation retreat = new();
-    retreat.StartAt(nearFeet, playerInMist: false);
+    // 2b. R10173-1: Cut cannot be bypassed by pressing L inside the mist and continuing to the far bank; recovery requires retreat to dry rock.
+    GuidelineSimulation cutRepro = new();
+    Vector3 anchor54 = new(24f, 2f, 54f);
+    Check.Equal(GuidelineEvent.AnchorBlocked, cutRepro.ToggleAt(new Vector3(24f, 2f, 38f), playerInMist: true, p => lab.InMist(p)),
+        "pressing L while Inactive inside mist refuses to plant a piton in mist");
+    Check.Equal(GuidelineStatus.Inactive, cutRepro.Status, "refused mist anchor leaves line Inactive");
+    Check.Equal(GuidelineEvent.Anchored, cutRepro.ToggleAt(anchor54, playerInMist: false, p => lab.InMist(p)),
+        "normal L control anchors on dry Near Safe Bank at (24,2,54)");
     for (int stepIdx = 0; stepIdx < 120; stepIdx++)
     {
-        Vector3 p = new(24f, 2f, 50f - (15f * ((stepIdx + 1) / 120f))); // z = 50 -> 35 into mist
-        retreat.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt));
+        Vector3 p = new(24f, 2f, 54f - (16f * ((stepIdx + 1) / 120f))); // (24,2,54) -> (24,2,38)
+        cutRepro.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt));
     }
+    Vector3 cutSpot = new(24f, 2f, 38f);
+    Check.Equal(GuidelineEvent.Severed, cutRepro.SeverAt(cutRepro.Nodes.Count / 2), "midway cut severs the laid line");
+    for (int i = 0; i < 60; i++)
+        cutRepro.Step(1d / 60d, cutSpot, true, pt => lab.InMist(pt));
+    float cutReproGap = Vector3.Distance(cutRepro.Nodes[cutRepro.SeverSplitIndex].Position, cutRepro.Nodes[cutRepro.SeverSplitIndex + 1].Position);
+    Check.That(cutReproGap > 5.0f, $"midway cut at (24,2,38) wipes out the mist route instead of leaving a ~0.9m gap (gap={cutReproGap:F2}m)");
+    Check.Equal(GuidelineEvent.AnchorBlocked, cutRepro.ToggleAt(cutSpot, playerInMist: true, pt => lab.InMist(pt)),
+        "pressing L at (24,2,38) inside mist after a cut is blocked and cannot plant a replacement piton");
+    Check.Equal(GuidelineStatus.Severed, cutRepro.Status, "line remains Severed after blocked L press in mist");
+    Check.That(cutRepro.Integrity <= 0f, "integrity remains 0 after blocked L press in mist");
+    // Walking straight from (24,2,38) to the Far Safe Bank without retreating does NOT secure the severed line.
+    for (int stepIdx = 0; stepIdx < 180; stepIdx++)
+    {
+        Vector3 p = new(24f, 2f, 38f - (28f * ((stepIdx + 1) / 180f))); // (24,2,38) -> (24,2,10)
+        cutRepro.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt));
+    }
+    Check.Equal(GuidelineStatus.Severed, cutRepro.Status, "continuing straight to Far Safe Bank after a cut never secures the severed line");
+
+    // Retreating back to dry rock on Near Safe Bank lets normal L control re-anchor a fresh line, which then secures on crossing to Far Safe Bank.
+    GuidelineSimulation retreatRecover = new();
+    Check.Equal(GuidelineEvent.Anchored, retreatRecover.ToggleAt(anchor54, playerInMist: false, pt => lab.InMist(pt)), "anchor at (24,2,54)");
     for (int stepIdx = 0; stepIdx < 120; stepIdx++)
     {
-        float t = (stepIdx + 1) / 120f;
-        Vector3 p = new(24f + (10f * t), 2f, 35f + (16f * t)); // retreat back to Near Bank at (34, 51)
-        retreat.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt));
+        Vector3 p = new(24f, 2f, 54f - (16f * ((stepIdx + 1) / 120f)));
+        retreatRecover.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt));
+    }
+    retreatRecover.SeverAt(retreatRecover.Nodes.Count / 2);
+    Check.Equal(GuidelineEvent.AnchorBlocked, retreatRecover.ToggleAt(cutSpot, playerInMist: true, pt => lab.InMist(pt)),
+        "in-mist re-anchor blocked before retreat");
+    Vector3 retreatDry = new(24f, 2f, 52f);
+    Check.Equal(GuidelineEvent.Anchored, retreatRecover.ToggleAt(retreatDry, playerInMist: false, pt => lab.InMist(pt)),
+        "retreating to dry Near Safe Bank allows normal L control to re-anchor a fresh line");
+    Check.Equal(GuidelineStatus.Laying, retreatRecover.Status, "re-anchored line on dry bank enters Laying");
+    for (int stepIdx = 0; stepIdx < 300; stepIdx++)
+    {
+        Vector3 p = new(24f, 2f, 52f - (42f * ((stepIdx + 1) / 300f))); // cross to Far Safe Bank (24,2,10)
+        retreatRecover.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt));
+    }
+    Check.Equal(GuidelineStatus.Secured, retreatRecover.Status, "fresh line re-anchored after retreat secures upon reaching Far Safe Bank");
+
+    // 3a. R10173-2: Exact lateral retreat route (24,2,54) -> (24,2,38) -> (35,2,38) -> (35,2,54) exits onto the starting
+    // Near Safe Bank at (35,2,46.04) and must stay Laying & attackable (even with a lamp post obstacle at (30,2,48) on the bank),
+    // then secure only once the player crosses to the Far Safe Bank.
+    static bool LampPostBlocked(Vector3 a, Vector3 b)
+    {
+        // Models the 1 m cobblestone + lamp post at x in [30,31], z in [48,49] on line-lab's Near Safe Bank.
+        const int steps = 40;
+        for (int i = 0; i <= steps; i++)
+        {
+            Vector3 pt = Vector3.Lerp(a, b, (float)i / steps);
+            if (pt.X >= 30f && pt.X <= 31f && pt.Z >= 48f && pt.Z <= 49f)
+                return true;
+        }
+        return false;
+    }
+
+    GuidelineSimulation retreat = new();
+    Check.Equal(GuidelineEvent.Anchored, retreat.ToggleAt(anchor54, playerInMist: false, pt => lab.InMist(pt), LampPostBlocked),
+        "anchor for lateral retreat route at (24,2,54)");
+    // Leg 1: (24,2,54) -> (24,2,38)
+    for (int stepIdx = 0; stepIdx < 120; stepIdx++)
+    {
+        Vector3 p = new(24f, 2f, 54f - (16f * ((stepIdx + 1) / 120f)));
+        retreat.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt), LampPostBlocked);
+    }
+    // Leg 2: sideways in mist (24,2,38) -> (35,2,38)
+    for (int stepIdx = 0; stepIdx < 90; stepIdx++)
+    {
+        Vector3 p = new(24f + (11f * ((stepIdx + 1) / 90f)), 2f, 38f);
+        retreat.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt), LampPostBlocked);
+    }
+    // Leg 3: return onto starting Near Safe Bank (35,2,38) -> (35,2,54), crossing mist boundary at (35,2,46.04)
+    for (int stepIdx = 0; stepIdx < 160; stepIdx++)
+    {
+        Vector3 p = new(35f, 2f, 38f + (16f * ((stepIdx + 1) / 160f)));
+        GuidelineEvent ev = retreat.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt), LampPostBlocked);
+        Check.That(!ev.HasFlag(GuidelineEvent.Secured), $"lateral retreat step at z={p.Z:F2} must not emit Secured");
     }
     Check.Equal(GuidelineStatus.Laying, retreat.Status,
-        "retreating back to the starting Near Safe Bank does not falsely auto-secure the guideline");
+        "retreating sideways back onto the starting Near Safe Bank keeps the guideline Laying");
+    Check.That(retreat.IsAttackable && retreat.SelectTargetFor(new Vector3(33f, 2f, 38f)) is not null,
+        "retreated guideline remains vulnerable to fade-ribbon attacks");
+    // Pressing L at (35,2,46.04) on the starting bank must also NOT falsely secure the line.
+    GuidelineEvent nearBankL = retreat.ToggleAt(new Vector3(35f, 2f, 46.04f), playerInMist: false, pt => lab.InMist(pt), LampPostBlocked);
+    Check.That(nearBankL != GuidelineEvent.Secured && retreat.Status == GuidelineStatus.Laying,
+        $"pressing L at (35,2,46.04) on the starting bank must not secure the line (event={nearBankL}, status={retreat.Status})");
+    // Turning back into the mist from (35,2,54) and crossing all the way to the Far Safe Bank (35,2,10) DOES secure it.
+    bool securedAfterRetreat = false;
+    for (int stepIdx = 0; stepIdx < 320; stepIdx++)
+    {
+        Vector3 p = new(35f, 2f, 54f - (44f * ((stepIdx + 1) / 320f)));
+        GuidelineEvent ev = retreat.Step(1d / 60d, p, lab.InMist(p + Vector3.UnitY), pt => lab.InMist(pt), LampPostBlocked);
+        if (ev.HasFlag(GuidelineEvent.Secured)) securedAfterRetreat = true;
+    }
+    Check.That(securedAfterRetreat && retreat.Status == GuidelineStatus.Secured && !retreat.IsAttackable,
+        "crossing from Near Safe Bank to Far Safe Bank after an earlier retreat auto-secures the line");
 
-    // 3b. Full crossing from Near Safe Bank across the mist sump to Far Safe Bank auto-secures the line.
+    // 3b. Direct crossing from Near Safe Bank across the mist sump to Far Safe Bank auto-secures the line.
     GuidelineSimulation crossing = new();
-    crossing.StartAt(nearFeet, playerInMist: false);
+    Check.That(crossing.StartAt(nearFeet, playerInMist: false), "direct crossing anchors on dry Near Safe Bank");
     bool securedEvent = false;
     for (int stepIdx = 0; stepIdx < 300; stepIdx++)
     {
         Vector3 p = new(24f, 2f, 50f - (40f * ((stepIdx + 1) / 300f))); // z = 50 -> 10 (Far Safe Bank)
         bool inMist = lab.InMist(p + Vector3.UnitY);
-        GuidelineEvent ev = crossing.Step(1d / 60d, p, inMist, pt => lab.InMist(pt));
+        GuidelineEvent ev = crossing.Step(1d / 60d, p, inMist, pt => lab.InMist(pt), LampPostBlocked);
         if (ev.HasFlag(GuidelineEvent.Secured)) securedEvent = true;
     }
     Check.That(securedEvent && crossing.Status == GuidelineStatus.Secured && !crossing.IsAttackable

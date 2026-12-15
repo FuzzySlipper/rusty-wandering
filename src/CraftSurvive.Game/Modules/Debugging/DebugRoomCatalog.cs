@@ -204,7 +204,7 @@ internal static class DebugRoomCatalog
 
         room.AddMistRegion(
             centre: new Vector3(24f, 4.75f, 31f),
-            halfExtents: new Vector3(18f, 3.0f, 15f),
+            halfExtents: new Vector3(22.5f, 3.0f, 15f),
             density: 0.28f,
             albedo: new Vector3(0.44f, 0.49f, 0.54f),
             glow: new Vector3(0.0f, 0.11f, 0.12f),
@@ -214,7 +214,7 @@ internal static class DebugRoomCatalog
         // Low dim ambient fill inside the mist chamber so silhouettes, frayed rope, and coalescing ribbons read clearly.
         room.AddLight(new Vector3(24f, 8.5f, 31f), new Color(0.55f, 0.75f, 0.82f, 1f), intensity: 2.2f, range: 28f);
         room.AddMarker(new Vector3(24f, 5.2f, 31f), "2. MIST SUMP · FADE-RIBBONS GNAW LINE · PRESS J TO DRIVE OFF", mistColor);
-        room.AddZoneBox(new Vector3(6f, 2f, 16f), new Vector3(42f, 7.75f, 46f), "Mist sump", mistColor);
+        room.AddZoneBox(new Vector3(2f, 2f, 16f), new Vector3(46f, 7.75f, 46f), "Mist sump", mistColor);
 
         // Live fade-ribbons patrolling the mist flanks (never leave mist; converge on exposed guideline).
         room.AddCreatureSpawn("fade-ribbon", new Vector3(33.0f, 2.0f, 35.0f), count: 1, startState: "idle");
