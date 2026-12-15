@@ -635,6 +635,17 @@ host.Call(engine =>
             $"crossing frozen pool exercises live ice grip and climbs cleanly onto +0.50 m rock bank (iceSteps={iceSteps}, climbedOut={climbedOut}, rockBankSteps={rockBankSteps})");
         Check.That(lipEdgeFooting.Kind == FootingKind.Normal && bankStopDist < 0.8f,
             $"raised +0.50 m rock lip beside frozen pool retains dry Normal grip (lip={lipEdgeFooting}, bankStop={bankStopDist:F2}m)");
+
+        // R11275-7: weather rain cue respects the WeatherExposure shelter boundary while preserving local cues.
+        FootingSample exposedStorm = PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0.90f, 0f, sheltered: false, 0f);
+        FootingSample shelteredCave = PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0.90f, 0f, sheltered: true, 0f);
+        FootingSample shelteredDrip = PlayerFooting.FromWalkingExternal(FootingSample.Wet("cave-drip"), false, 0.90f, 0f, sheltered: true, 0f);
+        FootingSample shelteredChem = PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0.90f, 0f, sheltered: true, 0.80f);
+        Check.That(exposedStorm == FootingSample.Wet("rain-wet")
+            && shelteredCave.Kind == FootingKind.Normal
+            && shelteredDrip == FootingSample.Wet("cave-drip")
+            && shelteredChem == FootingSample.Wet("chemistry-wet"),
+            $"weather footing shelter gate (exposed={exposedStorm}, sheltered={shelteredCave}, drip={shelteredDrip}, chem={shelteredChem})");
     });
 });
 

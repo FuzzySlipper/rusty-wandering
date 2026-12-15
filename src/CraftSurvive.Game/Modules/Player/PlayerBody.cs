@@ -47,11 +47,35 @@ internal static class PlayerFooting
         return FootingSample.Normal;
     }
 
-    internal static FootingSample FromWeather(float groundWetness, float frozenPuddleShare)
+    internal static FootingSample FromWeather(float groundWetness, float frozenPuddleShare, bool sheltered = false)
     {
+        if (sheltered) return FootingSample.Normal;
         if (groundWetness >= PlayerConstants.WetWeatherThreshold)
             return frozenPuddleShare >= 0.5f ? FootingSample.Wet("glazed-ground") : FootingSample.Wet("rain-wet");
         return FootingSample.Normal;
+    }
+
+    /// <summary>
+    /// Combines external walking-world footing cues (#11275): local cave footing, exposed surface weather
+    /// (gated by the weather exposure shelter boundary so surface rain does not wet sheltered caves), and
+    /// local chemistry ground moisture.
+    /// </summary>
+    internal static FootingSample FromWalkingExternal(
+        FootingSample caveFooting,
+        bool inSeparateSpace,
+        float groundWetness,
+        float frozenPuddleShare,
+        bool sheltered,
+        float chemistryGroundMoisture)
+    {
+        FootingSample best = caveFooting;
+        if (!inSeparateSpace && best.Kind != FootingKind.Ice)
+        {
+            best = FootingSample.Stronger(best, FromWeather(groundWetness, frozenPuddleShare, sheltered));
+            if (chemistryGroundMoisture >= PlayerConstants.WetChemistryThreshold)
+                best = FootingSample.Stronger(best, FootingSample.Wet("chemistry-wet"));
+        }
+        return best;
     }
 }
 

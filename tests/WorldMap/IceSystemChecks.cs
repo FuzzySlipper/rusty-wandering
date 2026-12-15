@@ -141,6 +141,19 @@ internal static class IceSystemChecks
             && PlayerFooting.FromOverworldWater(true, true, 10.0, 10.50).Kind == FootingKind.Normal,
             "frozen overworld water reads Ice on the sheet and Normal on a +0.50 m raised bank");
 
+        // R11275-7: surface rain wets exposed ground via WeatherExposure, but sheltered dry cave rock
+        // stays Normal while local cave cues and local chemistry moisture still apply underground.
+        Check.That(PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0.85f, 0f, sheltered: false, 0f) == FootingSample.Wet("rain-wet"),
+            "exposed ground under a storm reports wet(rain-wet)");
+        Check.That(PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0.85f, 0.75f, sheltered: false, 0f) == FootingSample.Wet("glazed-ground"),
+            "exposed freezing wet ground reports wet(glazed-ground)");
+        Check.That(PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0.85f, 0f, sheltered: true, 0f).Kind == FootingKind.Normal,
+            "sheltered dry cave rock under the same storm stays Normal");
+        Check.That(PlayerFooting.FromWalkingExternal(FootingSample.Wet("cave-drip"), false, 0.85f, 0f, sheltered: true, 0f) == FootingSample.Wet("cave-drip"),
+            "sheltered cave keeps local cave-drip wet footing under a storm");
+        Check.That(PlayerFooting.FromWalkingExternal(FootingSample.Normal, false, 0.85f, 0f, sheltered: true, 0.80f) == FootingSample.Wet("chemistry-wet"),
+            "sheltered ground still reports local chemistry moisture when wet");
+
         Vector3 sampleWorld = new(
             (float)(frozenBox.OriginX + onCol.X),
             (float)(frozenBox.OriginY + largest.Surface),

@@ -245,17 +245,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         terrain.GateDependents = gates.Dependents;
         terrain.Unyielding = gates.Unyielding;
         terrain.MaterialHardnessOverride = (cell, slot) => gates.HardnessOverride(cell, slot, terrain.Recipe.Caves);
-        player.ExternalFooting = (feet, inSeparateSpace) =>
-        {
-            FootingSample best = dungeons.FootingAt(feet, inSeparateSpace);
-            if (!inSeparateSpace && best.Kind != FootingKind.Ice)
-            {
-                best = FootingSample.Stronger(best, PlayerFooting.FromWeather(weather.GroundWetness, weather.FrozenPuddleShare));
-                if (chemistry.PlayerGroundMoisture >= PlayerConstants.WetChemistryThreshold)
-                    best = FootingSample.Stronger(best, FootingSample.Wet("chemistry-wet"));
-            }
-            return best;
-        };
+        player.ExternalFooting = (feet, inSeparateSpace) => PlayerFooting.FromWalkingExternal(
+            dungeons.FootingAt(feet, inSeparateSpace),
+            inSeparateSpace,
+            weather.GroundWetness,
+            weather.FrozenPuddleShare,
+            weather.Exposure.Sheltered,
+            chemistry.PlayerGroundMoisture);
         // The caves under the world hold their own animals (#10876): wildlife places them from what each cave offers.
         wildlife.CavesNear = dungeons.CaveSitesNear;
         // Their ruins' doorways are what a mender there seals (#11097).
