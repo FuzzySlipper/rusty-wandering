@@ -193,6 +193,50 @@ internal static class TowerChecks
         Check.That(TowerGates.Inside(tower, World(doorway)) && !TowerGates.Inside(tower, World(shell[0])) && !TowerGates.Inside(tower, World(behind[0]))
             && !TowerGates.Inside(tower, World(doorway) + new Vector3(0, CavePlacement.SizeY, 0)),
             $"{tower.Id}: the doorway is inside the tower, the shell and the way out behind it outside, and the tier above not the ground floor");
+
+        // Material hardness (#11289): sealed gate shell and Ancient tower masonry resist all tools from outside,
+        // while ordinary breach earth/gravel remains diggable.
+        PlannedUnderground planned = new(map, (x, z) => map.Sample(x, z).Elevation);
+        CaveUnderground caves = new(() => planned);
+        PlannedUnderground.PlacedTower placedTower = planned.Towers.First(t => t.Tower.Crown.Index == tower.Crown.Index);
+        UndergroundCave groundPrepared = TowerTiers.Prepare(tower, 0, placedTower.Tiers[0], gateLeadsOut: false);
+        caves.Admit(placedTower.Tiers[0], groundPrepared.Interior);
+        Vector3 actorFeet = World(behind[0]);
+        TowerGates gates = new(() => planned, () => actorFeet);
+        VoxelAddress gateCell = new((long)Math.Floor(tower.OriginX) + shell[0].X, (long)Math.Floor(tower.Tiers[0].OriginY) + shell[0].Y,
+            (long)Math.Floor(tower.OriginZ) + shell[0].Z);
+        ushort preparedGateMat = groundPrepared.Interior.Materials[groundPrepared.Interior.Index(shell[0].X, shell[0].Y, shell[0].Z)];
+        CellHardness? outsideGate = gates.HardnessOverride(gateCell, preparedGateMat, caves);
+        Check.That(outsideGate is { Hardness: var gh, IsAncientMasonry: true, Label: "Ancient tower gate" } && double.IsPositiveInfinity(gh),
+            $"{tower.Id}: sealed gate shell ({(BlockId)preparedGateMat}) reads Unbreakable Ancient tower gate from outside ({outsideGate})");
+        HashSet<(int X, int Y, int Z)> shellSet = [.. shell];
+        (int X, int Y, int Z)? nonGateWall = null;
+        for (int z = 0; z < CavePlacement.SizeZ && nonGateWall is null; z++)
+        for (int x = 0; x < CavePlacement.SizeX && nonGateWall is null; x++)
+        {
+            if (!shellSet.Contains((x, floor, z)) && Authored(ground, x, floor, z) && At(ground, x, floor, z) == BlockId.Stone)
+                nonGateWall = (x, floor, z);
+        }
+
+        Check.That(nonGateWall is not null, $"{tower.Id}: ground tier has non-gate structural stone masonry");
+        if (nonGateWall is (int twx, int twy, int twz))
+        {
+            VoxelAddress towerWallCell = new((long)Math.Floor(tower.OriginX) + twx, (long)Math.Floor(tower.Tiers[0].OriginY) + twy,
+                (long)Math.Floor(tower.OriginZ) + twz);
+            ushort preparedWallMat = groundPrepared.Interior.Materials[groundPrepared.Interior.Index(twx, twy, twz)];
+            CellHardness? towerWall = gates.HardnessOverride(towerWallCell, preparedWallMat, caves);
+            Check.That(towerWall is { Hardness: var wh, IsAncientMasonry: true, Label: "Ancient tower masonry" } && double.IsPositiveInfinity(wh),
+                $"{tower.Id}: structural tower masonry ({(BlockId)preparedWallMat}) reads Unbreakable Ancient tower masonry ({towerWall})");
+            Check.That(gates.HardnessOverride(towerWallCell, (ushort)BlockId.Dirt, caves) is null
+                && gates.HardnessOverride(towerWallCell, (ushort)BlockId.CaveMud, caves) is null
+                && gates.HardnessOverride(towerWallCell, (ushort)BlockId.Gravel, caves) is null,
+                $"{tower.Id}: soft breach earth, cave mud, and gravel are never overridden to Ancient masonry");
+        }
+        actorFeet = World(doorway);
+        bool hasUnderway = planned.Underway(placedTower).Way is not null;
+        CellHardness? insideGate = gates.HardnessOverride(gateCell, preparedGateMat, caves);
+        Check.That(hasUnderway ? insideGate is { IsAncientMasonry: false } : insideGate is { IsAncientMasonry: true },
+            $"{tower.Id}: inside the doorway the gate opens only when the tower has an underway (underway={hasUnderway}, got {insideGate})");
         (int cx, int cz) = Mid((4, 6));
         Check.That(At(built[^1], cx, size - 1, cz) == BlockId.Air && Authored(built[^1], cx, size - 1, cz), $"{tower.Id}'s crown is breached up through the summit");
         // The cache (#11254): one sealed Ancient container in the ground floor's vault, where the plan puts it, its seal with it.

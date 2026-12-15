@@ -131,7 +131,7 @@ internal sealed partial class DungeonModule
             return $"freed ({held})";
         }
 
-        if ((words[0] == "goto" || words[0] == "ground") && words.Length >= 2
+        if ((words[0] == "goto" || words[0] == "ground" || words[0] == "gate") && words.Length >= 2
             && int.TryParse(words[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
         {
             if (index < 0 || index >= towers.Count)
@@ -140,6 +140,21 @@ internal sealed partial class DungeonModule
             }
 
             TowerInterior tower = towers[index].Tower;
+            if (words[0] == "gate")
+            {
+                (int ox, int oz) = PlannedCaves.Outward(tower.Gate.Face);
+                Vector3 outside = new(
+                    (float)(tower.Gate.X + (ox * 2.2)),
+                    (float)(tower.Gate.Y + 0.1),
+                    (float)(tower.Gate.Z + (oz * 2.2)));
+                float heading = (float)(Math.Atan2(-ox, oz) * 180d / Math.PI);
+                steer = 0;
+                resume = new ResumeTarget(outside, heading, $"{tower.Id}:gate-outside");
+                AskAt(outside);
+                HoldResume();
+                return ResumeReadout();
+            }
+
             int tier = words[0] == "ground" ? 0 : words.Length >= 3 && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int k) ? k : tower.Tiers.Count - 1;
             if (tier < 0 || tier >= tower.Tiers.Count)
             {
@@ -154,7 +169,7 @@ internal sealed partial class DungeonModule
             return ResumeReadout();
         }
 
-        return "craft.tower status | goto:<tower>[:<tier>] | ground:<tower> | free";
+        return "craft.tower status | goto:<tower>[:<tier>] | ground:<tower> | gate:<tower> | free";
     }
 
     /// <summary>The ruin canyons' structures (#11286, #11287): status, all, goto:N, hall:N, free (<see cref="DungeonDebugModule.CanyonStructure"/>).</summary>
@@ -285,7 +300,7 @@ internal sealed partial class DungeonModule
             bool placedCache = underCaves.TryGetValue(placed.Tiers[0].Key, out UnderCave? ground) && ground.Ready is UndergroundCave groundReady
                 && groundReady.Layout.Kit.Any(k => k.Piece == KitPiece.TowerCache);
             text.Append(CultureInfo.InvariantCulture,
-                $" cache=sealed rarity={cache.Rarity} at {cache.X:F1},{cache.Y:F1},{cache.Z:F1} {(placedCache ? "placed" : "not built")})");
+                $" cache=sealed rarity={cache.Rarity} at {cache.X:F1},{cache.Y:F1},{cache.Z:F1} {(placedCache ? "placed" : "not built")} gate={tower.Gate.X:F1},{tower.Gate.Y:F1},{tower.Gate.Z:F1} face={tower.Gate.Face})");
         }
 
         return text.ToString();

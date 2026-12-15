@@ -16,9 +16,14 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
     private readonly Dictionary<int, Shell> shells = [];
     private readonly Lock shellsLock = new();
 
-    /// <summary>Voxel blocks that constitute Ancient structural masonry inside tower/ruin/megastructure boxes (#11289).</summary>
+    /// <summary>
+    /// Voxel blocks that constitute Ancient structural masonry inside tower/ruin/megastructure boxes (#11289).
+    /// Includes both pre-prepare blocks (<see cref="BlockId.Stone"/>, <see cref="BlockId.Cobblestone"/>,
+    /// <see cref="BlockId.Brick"/>) and their underground prepared counterparts (<see cref="BlockId.CaveLimestone"/>,
+    /// <see cref="BlockId.Rubble"/> from <see cref="CaveMaterials.Underground"/>).
+    /// </summary>
     internal static bool IsStructuralMasonryBlock(BlockId block) =>
-        block is BlockId.Stone or BlockId.Cobblestone or BlockId.Brick;
+        block is BlockId.Stone or BlockId.Cobblestone or BlockId.Brick or BlockId.CaveLimestone or BlockId.Rubble;
 
     /// <summary>
     /// Resolves Ancient masonry hardness for a world voxel (#11289): gate shells (openable only from inside an underway tower),
@@ -29,7 +34,7 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
         Func<VoxelAddress, bool>? inCaveRuin = null)
     {
         BlockId block = (BlockId)material;
-        if (block == BlockId.Air) return null;
+        if (!IsStructuralMasonryBlock(block)) return null;
 
         // 1. Sealed or openable tower gate shell (#11260, #11289).
         foreach (PlannedUnderground.PlacedTower tower in underground().Towers)
@@ -42,8 +47,6 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
                 ? new CellHardness(MaterialHardness.Soft, "tower gate", IsAncientMasonry: false)
                 : CellHardness.AncientMasonry("Ancient tower gate");
         }
-
-        if (!IsStructuralMasonryBlock(block)) return null;
 
         // 2. Admitted built Ancient structures: buried Prime towers and canyon megastructures/ancient ruins.
         foreach (CavePlacement cave in caves.Near(cell.X, cell.X, cell.Z, cell.Z))
