@@ -152,8 +152,8 @@ internal sealed class GuidelineModule : IProductModule
     internal string LayFromCommand()
     {
         Vector3 feet = player.WorldFeetPosition;
-        if (!simulation.StartAt(feet, inMist(feet + Vector3.UnitY)))
-            return $"refused: cannot anchor inside mist; {Readout()}";
+        if (!simulation.StartAt(feet, inMist(feet + Vector3.UnitY), inMist, IsSegmentBlocked))
+            return $"refused: must anchor on starting dry bank outside mist; {Readout()}";
         boundSession = player.Session;
         RaiseCues(GuidelineEvent.Anchored, feet);
         look.Refresh(simulation, ToLocal);

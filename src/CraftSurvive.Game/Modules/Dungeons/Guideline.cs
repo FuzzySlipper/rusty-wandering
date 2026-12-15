@@ -86,7 +86,13 @@ internal static class GuidelineConstants
     internal const int SeveredTailMaxNodes = 2;
     /// <summary>Sampling interval along candidate dry-bank bridges when testing whether an exit is on the starting bank.</summary>
     internal const float SameBankSampleStepMetres = 0.5f;
-    /// <summary>Duration to surface the dry-rock-only anchor refusal hint in the HUD.</summary>
+    /// <summary>Grid cell size for dry-bank A* connectivity search around bank ribs/boulders.</summary>
+    internal const float SameBankSearchGridMetres = 1.25f;
+    /// <summary>Max dry walking path length allowed to still count as the same starting bank.</summary>
+    internal const float SameBankMaxPathMetres = 42.0f;
+    /// <summary>Max A* node expansions per dry-bank connectivity query.</summary>
+    internal const int SameBankMaxExpansions = 650;
+    /// <summary>Duration to surface the anchor refusal hint in the HUD.</summary>
     internal const float AnchorBlockedMessageSeconds = 2.5f;
 }
 
@@ -117,6 +123,8 @@ internal sealed class GuidelineSimulation
     private Vector3? entryMistPoint;
     private Vector3? lastMistPoint;
     private float anchorBlockedAge = float.PositiveInfinity;
+    private Vector3? cachedSameBankQuery;
+    private bool cachedSameBankResult;
     private float mistLengthMetres;
     private float totalLengthMetres;
     private float maxTugDeflectionMetres;
@@ -178,6 +186,8 @@ internal sealed class GuidelineSimulation
         entryMistPoint = null;
         lastMistPoint = null;
         anchorBlockedAge = float.PositiveInfinity;
+        cachedSameBankQuery = null;
+        cachedSameBankResult = false;
         mistLengthMetres = 0f;
         totalLengthMetres = 0f;
         maxTugDeflectionMetres = 0f;
@@ -187,7 +197,8 @@ internal sealed class GuidelineSimulation
     /// <summary>
     /// Handles the player's guideline toggle key (<c>L</c>): anchors a fresh line on dry rock outside mist,
     /// pins an intermediate piton while laying, secures on far dry rock after crossing mist, or reels in when
-    /// back at the start anchor. Refuses anchoring inside mist so a severed line cannot be bypassed in place.
+    /// back at the start anchor. Refuses anchoring inside mist, and after a sever requires returning to the
+    /// starting bank so a cut cannot be bypassed in place or abandoned on the far bank.
     /// </summary>
     internal GuidelineEvent ToggleAt(
         Vector3 playerFeet,
@@ -197,12 +208,8 @@ internal sealed class GuidelineSimulation
     {
         if (Status is GuidelineStatus.Inactive or GuidelineStatus.Severed)
         {
-            if (playerInMist)
-            {
-                anchorBlockedAge = 0f;
+            if (!StartAt(playerFeet, playerInMist, inMist, lineBlocked))
                 return GuidelineEvent.AnchorBlocked;
-            }
-            StartAt(playerFeet, playerInMist: false);
             return GuidelineEvent.Anchored;
         }
 
@@ -231,10 +238,24 @@ internal sealed class GuidelineSimulation
         return GuidelineEvent.PitonPlaced;
     }
 
-    /// <summary>Starts laying a fresh guideline anchored on dry rock at <paramref name="playerFeet"/>. Returns false if inside mist.</summary>
-    internal bool StartAt(Vector3 playerFeet, bool playerInMist)
+    /// <summary>
+    /// Starts laying a fresh guideline anchored on dry rock at <paramref name="playerFeet"/>.
+    /// Refuses inside mist, and while <see cref="GuidelineStatus.Severed"/> requires the player to have returned
+    /// to the starting bank (preserving the severed state and original anchor if tried on the far bank).
+    /// </summary>
+    internal bool StartAt(
+        Vector3 playerFeet,
+        bool playerInMist,
+        Func<Vector3, bool>? inMist = null,
+        Func<Vector3, Vector3, bool>? lineBlocked = null)
     {
         if (playerInMist)
+        {
+            anchorBlockedAge = 0f;
+            return false;
+        }
+
+        if (Status == GuidelineStatus.Severed && !IsOnStartingBank(playerFeet, inMist, lineBlocked))
         {
             anchorBlockedAge = 0f;
             return false;
@@ -453,6 +474,7 @@ internal sealed class GuidelineSimulation
         }
 
         waveStrength = 0f;
+        cachedSameBankQuery = null;
         RecomputeLengths();
         return GuidelineEvent.Severed;
     }
@@ -605,10 +627,26 @@ internal sealed class GuidelineSimulation
             return false;
         }
 
-        if (inMist is not null && IsSameDryBank(playerFeet, anchorFeet, entryDryPoint, entry, exit, inMist, lineBlocked))
+        if (inMist is not null && IsSameDryBankCached(playerFeet, anchorFeet, inMist, lineBlocked))
             return false;
 
         return true;
+    }
+
+    /// <summary>
+    /// Returns true when dry position <paramref name="playerFeet"/> lies on the same dry starting bank as the
+    /// original anchor (either directly or around dry-bank ribs/obstacles without crossing mist or solid cave walls).
+    /// </summary>
+    internal bool IsOnStartingBank(
+        Vector3 playerFeet,
+        Func<Vector3, bool>? inMist = null,
+        Func<Vector3, Vector3, bool>? lineBlocked = null)
+    {
+        if (startAnchorFeet is not Vector3 anchorFeet)
+            return true;
+        if (inMist is null)
+            return HorizontalDistance(playerFeet, anchorFeet) <= GuidelineConstants.MinimumFarBankDistanceMetres;
+        return IsSameDryBankCached(playerFeet, anchorFeet, inMist, lineBlocked);
     }
 
     internal string HudSummary(Vector3 playerFeet, bool playerInMist = false)
@@ -620,8 +658,9 @@ internal sealed class GuidelineSimulation
             GuidelineStatus.Inactive => string.Empty,
             GuidelineStatus.Secured => string.Create(CultureInfo.InvariantCulture,
                 $"SECURED {totalLengthMetres:F1}m (safe)"),
-            GuidelineStatus.Severed when playerInMist => "SEVERED — bearings lost (retreat to dry rock to re-anchor)",
-            GuidelineStatus.Severed => "SEVERED — bearings lost (press L on dry rock to lay a new line)",
+            GuidelineStatus.Severed when AnchorBlockedHintActive => "SEVERED — return to the starting bank to re-anchor",
+            GuidelineStatus.Severed when playerInMist => "SEVERED — bearings lost (retreat to the starting bank)",
+            GuidelineStatus.Severed => "SEVERED — bearings lost (return to the starting bank & press L)",
             GuidelineStatus.Laying when UnderAttack => string.Create(CultureInfo.InvariantCulture,
                 $"UNDER ATTACK {totalLengthMetres:F1}m · {pct}% · {HorizontalDistance(playerFeet, lastGnawPoint):F0}m away!"),
             GuidelineStatus.Laying => string.Create(CultureInfo.InvariantCulture,
@@ -770,51 +809,125 @@ internal sealed class GuidelineSimulation
         return -1;
     }
 
+    private bool IsSameDryBankCached(
+        Vector3 playerFeet,
+        Vector3 anchorFeet,
+        Func<Vector3, bool> inMist,
+        Func<Vector3, Vector3, bool>? lineBlocked)
+    {
+        if (cachedSameBankQuery is Vector3 prev && HorizontalDistanceSquared(prev, playerFeet) < 0.04f)
+            return cachedSameBankResult;
+
+        bool result = IsSameDryBank(playerFeet, anchorFeet, entryDryPoint, inMist, lineBlocked);
+        cachedSameBankQuery = playerFeet;
+        cachedSameBankResult = result;
+        return result;
+    }
+
+    /// <summary>
+    /// Determines whether <paramref name="playerFeet"/> is connected to <paramref name="anchorFeet"/> on dry,
+    /// unblocked ground (handling open banks as well as dry paths around solid ribs, pillars, or lamp posts
+    /// via a bounded 8-connected A* search, while rejecting paths across mist or through solid walls).
+    /// </summary>
     private static bool IsSameDryBank(
         Vector3 playerFeet,
         Vector3 anchorFeet,
         Vector3? entryDryPoint,
-        Vector3 entryMistPoint,
-        Vector3 lastMistPoint,
         Func<Vector3, bool> inMist,
         Func<Vector3, Vector3, bool>? lineBlocked)
     {
-        // 1. Direct dry unblocked chord back to the starting anchor or entry lip means we are still on the starting bank.
+        float directDist = HorizontalDistance(playerFeet, anchorFeet);
+        if (directDist > GuidelineConstants.SameBankMaxPathMetres)
+            return false;
+
+        // Fast path: direct dry unblocked chord to the starting anchor (or to the dry entry lip, when that lip connects to anchor).
         if (IsDryBridgeClear(playerFeet, anchorFeet, inMist, lineBlocked))
             return true;
 
-        if (entryDryPoint is Vector3 entryDry && IsDryBridgeClear(playerFeet, entryDry, inMist, lineBlocked))
-            return true;
-
-        // 2. Step a few metres away from the mist lip onto dry bank rock to bypass small bank obstacles (lamps, boulders)
-        //    or slight shoreline curves while never bypassing a full mist sump or solid cave wall.
-        Vector3 exitOutward = HorizontalDirection(playerFeet - lastMistPoint);
-        Vector3 entryOutward = entryDryPoint is Vector3 ed ? HorizontalDirection(ed - entryMistPoint) : Vector3.Zero;
-        ReadOnlySpan<float> stepBacks = [2.5f, 5.0f];
-        for (int i = 0; i < stepBacks.Length; i++)
+        if (entryDryPoint is Vector3 entryDry
+            && IsDryBridgeClear(playerFeet, entryDry, inMist, lineBlocked)
+            && IsDryBridgeClear(entryDry, anchorFeet, inMist, lineBlocked))
         {
-            float step = stepBacks[i];
-            if (exitOutward == Vector3.Zero) continue;
+            return true;
+        }
 
-            Vector3 pBack = playerFeet + (exitOutward * step);
-            if (!IsDryBridgeClear(playerFeet, pBack, inMist, lineBlocked))
+        // Bounded 8-connected A* on a 1.25 m horizontal grid centered at playerFeet to find dry routes behind ribs/obstacles.
+        float step = GuidelineConstants.SameBankSearchGridMetres;
+        float diagStep = step * 1.41421356f;
+        float maxPath = GuidelineConstants.SameBankMaxPathMetres;
+        float goalSnap = step * 1.25f;
+
+        PriorityQueue<(int X, int Z), float> open = new();
+        Dictionary<(int X, int Z), float> bestG = new() { [(0, 0)] = 0f };
+        HashSet<(int X, int Z)> closed = [];
+        open.Enqueue((0, 0), directDist);
+
+        ReadOnlySpan<(int Dx, int Dz, bool Diag)> dirs =
+        [
+            (1, 0, false), (-1, 0, false), (0, 1, false), (0, -1, false),
+            (1, 1, true), (1, -1, true), (-1, 1, true), (-1, -1, true),
+        ];
+
+        int expansions = 0;
+        while (open.Count > 0 && expansions < GuidelineConstants.SameBankMaxExpansions)
+        {
+            (int cx, int cz) = open.Dequeue();
+            if (!closed.Add((cx, cz)))
                 continue;
+            expansions++;
 
-            if (IsDryBridgeClear(pBack, anchorFeet, inMist, lineBlocked))
-                return true;
-
-            if (entryDryPoint is Vector3 ed2 && entryOutward != Vector3.Zero)
+            float g = bestG[(cx, cz)];
+            Vector3 current = CellWorld(playerFeet, anchorFeet, cx, cz, step, directDist);
+            float distToGoal = HorizontalDistance(current, anchorFeet);
+            if (distToGoal <= goalSnap && g + distToGoal <= maxPath
+                && IsDryBridgeClear(current, anchorFeet, inMist, lineBlocked))
             {
-                Vector3 eBack = ed2 + (entryOutward * step);
-                if (IsDryBridgeClear(pBack, eBack, inMist, lineBlocked)
-                    && IsDryBridgeClear(eBack, anchorFeet, inMist, lineBlocked))
-                {
-                    return true;
-                }
+                return true;
+            }
+
+            // Also check straight dry shot from this cell to anchor once past an obstacle rib (cuts expansions sharply!).
+            if (distToGoal <= 12f && g + distToGoal <= maxPath && expansions % 4 == 0
+                && IsDryBridgeClear(current, anchorFeet, inMist, lineBlocked))
+            {
+                return true;
+            }
+
+            for (int d = 0; d < dirs.Length; d++)
+            {
+                (int dx, int dz, bool diag) = dirs[d];
+                (int nx, int nz) = (cx + dx, cz + dz);
+                if (closed.Contains((nx, nz)))
+                    continue;
+
+                float ng = g + (diag ? diagStep : step);
+                Vector3 next = CellWorld(playerFeet, anchorFeet, nx, nz, step, directDist);
+                float nh = HorizontalDistance(next, anchorFeet);
+                if (ng + nh > maxPath)
+                    continue;
+
+                if (bestG.TryGetValue((nx, nz), out float existingG) && ng >= existingG)
+                    continue;
+
+                if (!IsDryBridgeClear(current, next, inMist, lineBlocked))
+                    continue;
+
+                bestG[(nx, nz)] = ng;
+                open.Enqueue((nx, nz), ng + nh);
             }
         }
 
         return false;
+    }
+
+    private static Vector3 CellWorld(Vector3 startFeet, Vector3 goalFeet, int gx, int gz, float step, float totalDist)
+    {
+        float wx = startFeet.X + (gx * step);
+        float wz = startFeet.Z + (gz * step);
+        float t = totalDist > 1e-3f
+            ? Math.Clamp(HorizontalDistance(startFeet, new Vector3(wx, startFeet.Y, wz)) / totalDist, 0f, 1f)
+            : 0f;
+        float wy = startFeet.Y + ((goalFeet.Y - startFeet.Y) * t);
+        return new Vector3(wx, wy, wz);
     }
 
     private static bool IsDryBridgeClear(
@@ -834,17 +947,10 @@ internal sealed class GuidelineSimulation
                 return false;
         }
 
-        if (lineBlocked is not null && dist > 0.35f && lineBlocked(a, b))
+        if (lineBlocked is not null && dist > 0.35f && (lineBlocked(a, b) || lineBlocked(b, a)))
             return false;
 
         return true;
-    }
-
-    private static Vector3 HorizontalDirection(Vector3 delta)
-    {
-        Vector3 flat = new(delta.X, 0f, delta.Z);
-        float lenSq = flat.LengthSquared();
-        return lenSq > 1e-6f ? flat / MathF.Sqrt(lenSq) : Vector3.Zero;
     }
 
     private static float HorizontalDistance(Vector3 a, Vector3 b) =>
