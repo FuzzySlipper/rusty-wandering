@@ -1,6 +1,7 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
@@ -687,6 +688,213 @@ host.Call(engine =>
             && standingChemFooting == FootingSample.Wet("chemistry-wet")
             && crouchedChemFooting == FootingSample.Wet("chemistry-wet"),
             $"standing and crouching on the same half-voxel surface sample the same damp chemistry cell (standing={standingCell.Y}/{standingChemFooting}, crouched={crouchedCell.Y}/{crouchedChemFooting})");
+    });
+
+    // Engine-backed mist-sump guideline dry-bank connectivity (#10173, R10173-1..R10173-4):
+    // verifies real Engine collision navigation + ReplaceNavigationTraversal mist closure over:
+    //  1) narrow mist bridge with 12 m side drop-offs (air beside mist is NOT walkable),
+    //  2) 26-degree walkable ridge on the starting bank (climbable dry route stays same bank),
+    //  3) solid rib x=28..30, z=46..55 on the starting bank (dry path behind rib stays same bank).
+    Check.Section("guideline Engine-backed dry-bank navigation handles drops, walkable ridges, and solid ribs (#10173)", () =>
+    {
+        static void AddQuad(List<Vector3> verts, List<Triangle> tris, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            uint o = (uint)verts.Count;
+            verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
+            tris.Add(new Triangle(o, o + 1, o + 2));
+            tris.Add(new Triangle(o, o + 2, o + 3));
+        }
+
+        static void AddBox(List<Vector3> verts, List<Triangle> tris, float x0, float y0, float z0, float x1, float y1, float z1)
+        {
+            // Top (+Y), Bottom (-Y), West (-X), East (+X), North (-Z), South (+Z) with CCW outward winding.
+            AddQuad(verts, tris, new(x0, y1, z0), new(x0, y1, z1), new(x1, y1, z1), new(x1, y1, z0));
+            AddQuad(verts, tris, new(x0, y0, z0), new(x1, y0, z0), new(x1, y0, z1), new(x0, y0, z1));
+            AddQuad(verts, tris, new(x0, y0, z0), new(x0, y0, z1), new(x0, y1, z1), new(x0, y1, z0));
+            AddQuad(verts, tris, new(x1, y0, z1), new(x1, y0, z0), new(x1, y1, z0), new(x1, y1, z1));
+            AddQuad(verts, tris, new(x1, y0, z0), new(x0, y0, z0), new(x0, y1, z0), new(x1, y1, z0));
+            AddQuad(verts, tris, new(x0, y0, z1), new(x1, y0, z1), new(x1, y1, z1), new(x0, y1, z1));
+        }
+
+        static void PublishMesh(IEngineContext ctx, SpatialSession targetSession, List<Vector3> verts, List<Triangle> tris)
+        {
+            StaticMeshAsset[] assets = [new StaticMeshAsset(10173UL, 0U, (uint)verts.Count, 0U, (uint)tris.Count)];
+            StaticMeshInstance[] instances = [new StaticMeshInstance(10173UL, 10173UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One))];
+            ctx.Spatial.ReplaceCollision(new CollisionReplaceRequest(targetSession, assets, verts.ToArray(), tris.ToArray(), instances));
+        }
+
+        static Vector3 Identity(Vector3 p) => p;
+
+        // 1. Narrow mist bridge (x=22..26, z=21..41, y=2) with 12 m drop-offs (y=-10) on either side (R10173-4, R10173-1, R10173-3).
+        using (SpatialSession bridgeSession = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.GreedyCubes)))
+        using (GuidelineDryNavigation dryNav = new(engine))
+        {
+            List<Vector3> verts = [];
+            List<Triangle> tris = [];
+            AddBox(verts, tris, 18f, 0f, 41f, 30f, 2f, 48f);   // Starting dry bank (y=2)
+            AddBox(verts, tris, 22f, 0f, 21f, 26f, 2f, 41f);   // Narrow mist bridge (y=2)
+            AddBox(verts, tris, 18f, 0f, 14f, 30f, 2f, 21f);   // Far dry bank (y=2)
+            AddBox(verts, tris, 10f, -12f, 14f, 38f, -10f, 48f); // Deep drop floor (y=-10)
+            PublishMesh(engine, bridgeSession, verts, tris);
+
+            static bool BridgeMist(Vector3 p) =>
+                p.X >= 22f && p.X <= 26f && p.Z >= 21f && p.Z <= 41f && p.Y >= 1f && p.Y <= 5f;
+            bool BridgeDryConnected(Vector3 a, Vector3 b) =>
+                dryNav.IsDryWalkableConnected(bridgeSession, a, b, Identity, Identity, BridgeMist);
+
+            // 1a. Intact crossing (24,2,44) -> (24,2,18) MUST auto-secure (air beside bridge is unsupported, NOT walkable!).
+            GuidelineSimulation intact = new();
+            Check.Equal(GuidelineEvent.Anchored, intact.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeDryConnected),
+                "bridge: anchor at (24,2,44)");
+            bool securedBridge = false;
+            for (int i = 0; i < 180; i++)
+            {
+                Vector3 p = new(24f, 2f, 44f - (26f * ((i + 1) / 180f))); // (24,2,44) -> (24,2,18)
+                GuidelineEvent ev = intact.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeDryConnected);
+                if (ev.HasFlag(GuidelineEvent.Secured)) securedBridge = true;
+            }
+            Check.That(securedBridge && intact.Status == GuidelineStatus.Secured && !intact.IsAttackable,
+                $"R10173-4: intact crossing over narrow mist bridge with 12 m side drops secures on far bank (status={intact.Status}, mist={intact.MistLengthMetres:F2}m)");
+
+            // 1b. Cut mid-crossing at (24,2,31), continue to far bank (24,2,18), press L -> BLOCKED (cannot bypass via air!), return to (24,2,44) -> ALLOWED.
+            GuidelineSimulation bridgeCut = new();
+            Check.Equal(GuidelineEvent.Anchored, bridgeCut.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeDryConnected),
+                "bridge cut: anchor at (24,2,44)");
+            Vector3 startAnchor = bridgeCut.StartAnchor!.Value;
+            for (int i = 0; i < 90; i++)
+            {
+                Vector3 p = new(24f, 2f, 44f - (13f * ((i + 1) / 90f))); // -> (24,2,31)
+                bridgeCut.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeDryConnected);
+            }
+            Check.Equal(GuidelineEvent.Severed, bridgeCut.SeverAt(bridgeCut.Nodes.Count / 2), "bridge cut: sever at (24,2,31)");
+            Check.Equal(GuidelineEvent.AnchorBlocked, bridgeCut.ToggleAt(new Vector3(24f, 2f, 31f), true, BridgeDryConnected),
+                "bridge cut: L at (24,2,31) in mist blocked");
+            for (int i = 0; i < 90; i++)
+            {
+                Vector3 p = new(24f, 2f, 31f - (13f * ((i + 1) / 90f))); // -> (24,2,18)
+                bridgeCut.Step(1d / 60d, p, BridgeMist(p + Vector3.UnitY), BridgeMist, null, BridgeDryConnected);
+            }
+            Check.Equal(GuidelineEvent.AnchorBlocked, bridgeCut.ToggleAt(new Vector3(24f, 2f, 18f), false, BridgeDryConnected),
+                "R10173-1/3/4: L on far bank (24,2,18) over drop-flanked mist bridge is blocked");
+            Check.That(bridgeCut.Status == GuidelineStatus.Severed && bridgeCut.Integrity <= 0f && bridgeCut.StartAnchor == startAnchor,
+                "bridge cut: far-bank L preserves Severed, 0 integrity, and original anchor");
+            Check.Equal(GuidelineEvent.Anchored, bridgeCut.ToggleAt(new Vector3(24f, 2f, 44f), false, BridgeDryConnected),
+                "bridge cut: returning to starting bank (24,2,44) allows L recovery");
+            Check.That(bridgeCut.Status == GuidelineStatus.Laying && bridgeCut.Integrity >= 99.9f,
+                "bridge cut: starting-bank recovery restores Laying with full integrity");
+        }
+
+        // 2. Starting bank divided by a 26-degree walkable ridge (x=24.5..33.5, peak y=4.2 at x=29, z=46..62) (R10173-2).
+        using (SpatialSession ridgeSession = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.GreedyCubes)))
+        using (GuidelineDryNavigation dryNav = new(engine))
+        {
+            List<Vector3> verts = [];
+            List<Triangle> tris = [];
+            // Enclosed flat chamber floor y=2 (x=1..46, z=1..62) + outer walls so no off-map bypass exists.
+            AddBox(verts, tris, 1f, 0f, 1f, 47f, 2f, 63f);
+            AddBox(verts, tris, 0f, 2f, 1f, 1f, 12f, 63f);   // West wall
+            AddBox(verts, tris, 47f, 2f, 1f, 48f, 12f, 63f); // East wall
+            AddBox(verts, tris, 1f, 2f, 0f, 47f, 12f, 1f);   // North wall
+            AddBox(verts, tris, 1f, 2f, 62f, 47f, 12f, 63f); // Rear south wall at z=62
+            // 26-degree walkable triangular prism ridge across x=24.5..33.5, crest y=4.2 at x=29, running z=46..62.
+            AddQuad(verts, tris, new(24.5f, 2f, 46f), new(24.5f, 2f, 62f), new(29f, 4.2f, 62f), new(29f, 4.2f, 46f));
+            AddQuad(verts, tris, new(29f, 4.2f, 46f), new(29f, 4.2f, 62f), new(33.5f, 2f, 62f), new(33.5f, 2f, 46f));
+            PublishMesh(engine, ridgeSession, verts, tris);
+
+            static bool ChamberMist(Vector3 p) =>
+                p.X >= 1.5f && p.X <= 46.5f && p.Z >= 16f && p.Z <= 46f && p.Y >= 1.75f && p.Y <= 7.75f;
+            bool RidgeDryConnected(Vector3 a, Vector3 b) =>
+                dryNav.IsDryWalkableConnected(ridgeSession, a, b, Identity, Identity, ChamberMist);
+
+            GuidelineSimulation ridgeRetreat = new();
+            Check.Equal(GuidelineEvent.Anchored, ridgeRetreat.ToggleAt(new Vector3(24f, 2f, 54f), false, RidgeDryConnected),
+                "ridge: anchor at (24,2,54)");
+            for (int i = 0; i < 120; i++)
+            {
+                Vector3 p = new(24f, 2f, 54f - (16f * ((i + 1) / 120f))); // -> (24,2,38)
+                ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeDryConnected);
+            }
+            for (int i = 0; i < 90; i++)
+            {
+                Vector3 p = new(24f + (11f * ((i + 1) / 90f)), 2f, 38f); // -> (35,2,38)
+                ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeDryConnected);
+            }
+            for (int i = 0; i < 160; i++)
+            {
+                Vector3 p = new(35f, 2f, 38f + (16f * ((i + 1) / 160f))); // -> (35,2,54) across (35,2,46.04)
+                GuidelineEvent ev = ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeDryConnected);
+                Check.That(!ev.HasFlag(GuidelineEvent.Secured), $"R10173-2 ridge: retreat step at (35,2,{p.Z:F2}) must not emit Secured");
+            }
+            Check.That(ridgeRetreat.Status == GuidelineStatus.Laying && ridgeRetreat.IsAttackable,
+                "R10173-2 ridge: lateral retreat across walkable 26-degree ridge keeps line Laying and vulnerable");
+            GuidelineEvent ridgeL = ridgeRetreat.ToggleAt(new Vector3(35f, 2f, 46.04f), false, RidgeDryConnected);
+            Check.That(ridgeL != GuidelineEvent.Secured && ridgeRetreat.Status == GuidelineStatus.Laying,
+                $"R10173-2 ridge: pressing L at (35,2,46.04) must not secure (event={ridgeL})");
+            // Crossing to Far Safe Bank (35,2,10) across the mist MUST secure!
+            bool ridgeFarSecured = false;
+            for (int i = 0; i < 300; i++)
+            {
+                Vector3 p = new(35f, 2f, 54f - (44f * ((i + 1) / 300f)));
+                GuidelineEvent ev = ridgeRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RidgeDryConnected);
+                if (ev.HasFlag(GuidelineEvent.Secured)) ridgeFarSecured = true;
+            }
+            Check.That(ridgeFarSecured && ridgeRetreat.Status == GuidelineStatus.Secured,
+                "R10173-2 ridge: crossing to opposite mouth (35,2,10) auto-secures cleanly");
+        }
+
+        // 3. Starting bank with solid rib x=28..30, z=46..55 and dry corridor behind at z=56..61 (R10173-2).
+        using (SpatialSession ribSession = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.GreedyCubes)))
+        using (GuidelineDryNavigation dryNav = new(engine))
+        {
+            List<Vector3> verts = [];
+            List<Triangle> tris = [];
+            AddBox(verts, tris, 1f, 0f, 1f, 47f, 2f, 63f);
+            AddBox(verts, tris, 0f, 2f, 1f, 1f, 12f, 63f);
+            AddBox(verts, tris, 47f, 2f, 1f, 48f, 12f, 63f);
+            AddBox(verts, tris, 1f, 2f, 0f, 47f, 12f, 1f);
+            AddBox(verts, tris, 1f, 2f, 62f, 47f, 12f, 63f);
+            AddBox(verts, tris, 28f, 2f, 46f, 30f, 8f, 55f); // Solid rib x=28..30, z=46..55
+            PublishMesh(engine, ribSession, verts, tris);
+
+            static bool ChamberMist(Vector3 p) =>
+                p.X >= 1.5f && p.X <= 46.5f && p.Z >= 16f && p.Z <= 46f && p.Y >= 1.75f && p.Y <= 7.75f;
+            bool RibDryConnected(Vector3 a, Vector3 b) =>
+                dryNav.IsDryWalkableConnected(ribSession, a, b, Identity, Identity, ChamberMist);
+
+            GuidelineSimulation ribRetreat = new();
+            Check.Equal(GuidelineEvent.Anchored, ribRetreat.ToggleAt(new Vector3(24f, 2f, 54f), false, RibDryConnected),
+                "rib: anchor at (24,2,54)");
+            for (int i = 0; i < 120; i++)
+            {
+                Vector3 p = new(24f, 2f, 54f - (16f * ((i + 1) / 120f)));
+                ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibDryConnected);
+            }
+            for (int i = 0; i < 90; i++)
+            {
+                Vector3 p = new(24f + (11f * ((i + 1) / 90f)), 2f, 38f);
+                ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibDryConnected);
+            }
+            for (int i = 0; i < 180; i++)
+            {
+                Vector3 p = new(35f, 2f, 38f + (18f * ((i + 1) / 180f))); // -> (35,2,56)
+                GuidelineEvent ev = ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibDryConnected);
+                Check.That(!ev.HasFlag(GuidelineEvent.Secured), $"R10173-2 rib: retreat step at (35,2,{p.Z:F2}) must not emit Secured");
+            }
+            Check.That(ribRetreat.Status == GuidelineStatus.Laying && ribRetreat.IsAttackable,
+                "R10173-2 rib: retreating behind solid rib x=28..30, z=46..55 keeps line Laying and vulnerable");
+            bool ribFarSecured = false;
+            for (int i = 0; i < 300; i++)
+            {
+                Vector3 p = new(35f, 2f, 56f - (46f * ((i + 1) / 300f))); // -> (35,2,10)
+                GuidelineEvent ev = ribRetreat.Step(1d / 60d, p, ChamberMist(p + Vector3.UnitY), ChamberMist, null, RibDryConnected);
+                if (ev.HasFlag(GuidelineEvent.Secured)) ribFarSecured = true;
+            }
+            Check.That(ribFarSecured && ribRetreat.Status == GuidelineStatus.Secured,
+                "R10173-2 rib: crossing to opposite mouth (35,2,10) auto-secures cleanly");
+        }
     });
 });
 

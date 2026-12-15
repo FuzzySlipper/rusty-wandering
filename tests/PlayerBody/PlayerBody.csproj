@@ -19,6 +19,8 @@
     <Compile Include="$(ProductModules)Player/PlayerBody.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)World/ProductIds.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)Dungeons/Guideline.cs" LinkBase="Product/Dungeons" />
+    <Compile Include="$(ProductModules)Dungeons/GuidelineDryNavigation.cs" LinkBase="Product/Dungeons" />
     <Compile Include="$(ProductModules)Terrain/TerrainConstants.cs" LinkBase="Product/Terrain" />
     <Compile Include="$(ProductModules)Content/BlockId.cs" LinkBase="Product/Content" />
   </ItemGroup>

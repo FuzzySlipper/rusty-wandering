@@ -84,14 +84,6 @@ internal static class GuidelineConstants
     internal const float MaxSubStepSeconds = 1f / 30f;
     /// <summary>Max trailing loose nodes left at the player's end after a sever so the mist route is genuinely lost.</summary>
     internal const int SeveredTailMaxNodes = 2;
-    /// <summary>Sampling interval along candidate dry-bank bridges when testing whether an exit is on the starting bank.</summary>
-    internal const float SameBankSampleStepMetres = 0.5f;
-    /// <summary>Grid cell size for dry-bank A* connectivity search around bank ribs/boulders.</summary>
-    internal const float SameBankSearchGridMetres = 1.25f;
-    /// <summary>Max dry walking path length allowed to still count as the same starting bank.</summary>
-    internal const float SameBankMaxPathMetres = 42.0f;
-    /// <summary>Max A* node expansions per dry-bank connectivity query.</summary>
-    internal const int SameBankMaxExpansions = 650;
     /// <summary>Duration to surface the anchor refusal hint in the HUD.</summary>
     internal const float AnchorBlockedMessageSeconds = 2.5f;
 }
@@ -118,8 +110,6 @@ internal sealed class GuidelineSimulation
     private Vector3 lastGnawPoint;
     private bool enteredMist;
     private Vector3? startAnchorFeet;
-    private Vector3? lastDryFeet;
-    private Vector3? entryDryPoint;
     private Vector3? entryMistPoint;
     private Vector3? lastMistPoint;
     private float anchorBlockedAge = float.PositiveInfinity;
@@ -181,8 +171,6 @@ internal sealed class GuidelineSimulation
         lastGnawPoint = Vector3.Zero;
         enteredMist = false;
         startAnchorFeet = null;
-        lastDryFeet = null;
-        entryDryPoint = null;
         entryMistPoint = null;
         lastMistPoint = null;
         anchorBlockedAge = float.PositiveInfinity;
@@ -203,12 +191,11 @@ internal sealed class GuidelineSimulation
     internal GuidelineEvent ToggleAt(
         Vector3 playerFeet,
         bool playerInMist,
-        Func<Vector3, bool>? inMist = null,
-        Func<Vector3, Vector3, bool>? lineBlocked = null)
+        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
     {
         if (Status is GuidelineStatus.Inactive or GuidelineStatus.Severed)
         {
-            if (!StartAt(playerFeet, playerInMist, inMist, lineBlocked))
+            if (!StartAt(playerFeet, playerInMist, isDryWalkableConnected))
                 return GuidelineEvent.AnchorBlocked;
             return GuidelineEvent.Anchored;
         }
@@ -221,7 +208,7 @@ internal sealed class GuidelineSimulation
         }
 
         // Status == Laying:
-        if (!playerInMist && CanSecureAt(playerFeet, inMist, lineBlocked))
+        if (!playerInMist && CanSecureAt(playerFeet, isDryWalkableConnected))
         {
             SecureAt(playerFeet);
             return GuidelineEvent.Secured;
@@ -246,8 +233,7 @@ internal sealed class GuidelineSimulation
     internal bool StartAt(
         Vector3 playerFeet,
         bool playerInMist,
-        Func<Vector3, bool>? inMist = null,
-        Func<Vector3, Vector3, bool>? lineBlocked = null)
+        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
     {
         if (playerInMist)
         {
@@ -255,7 +241,7 @@ internal sealed class GuidelineSimulation
             return false;
         }
 
-        if (Status == GuidelineStatus.Severed && !IsOnStartingBank(playerFeet, inMist, lineBlocked))
+        if (Status == GuidelineStatus.Severed && !IsOnStartingBank(playerFeet, isDryWalkableConnected))
         {
             anchorBlockedAge = 0f;
             return false;
@@ -269,7 +255,6 @@ internal sealed class GuidelineSimulation
         Status = GuidelineStatus.Laying;
         enteredMist = false;
         startAnchorFeet = playerFeet;
-        lastDryFeet = playerFeet;
         return true;
     }
 
@@ -488,7 +473,8 @@ internal sealed class GuidelineSimulation
         Vector3 playerFeet,
         bool playerInMist,
         Func<Vector3, bool> inMist,
-        Func<Vector3, Vector3, bool>? lineBlocked = null)
+        Func<Vector3, Vector3, bool>? lineBlocked = null,
+        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
     {
         if (elapsedSeconds <= 0d)
             return GuidelineEvent.None;
@@ -521,15 +507,9 @@ internal sealed class GuidelineSimulation
         {
             if (playerInMist)
             {
-                if (!enteredMist)
-                    entryDryPoint ??= lastDryFeet ?? startAnchorFeet;
                 enteredMist = true;
                 entryMistPoint ??= playerFeet;
                 lastMistPoint = playerFeet;
-            }
-            else if (!enteredMist)
-            {
-                lastDryFeet = playerFeet;
             }
 
             Vector3 hand = playerFeet + (Vector3.UnitY * GuidelineConstants.HandHeightMetres);
@@ -554,8 +534,6 @@ internal sealed class GuidelineSimulation
                 bool stepInMist = inMist(stepPos);
                 if (stepInMist)
                 {
-                    if (!enteredMist)
-                        entryDryPoint ??= lastDryFeet ?? startAnchorFeet;
                     enteredMist = true;
                     entryMistPoint ??= stepPos;
                     lastMistPoint = stepPos;
@@ -586,7 +564,7 @@ internal sealed class GuidelineSimulation
             RecomputeLengths();
 
             // Auto-secure once the player emerges onto dry far-side rock (not the starting bank) after crossing the mist sump.
-            if (!playerInMist && CanSecureAt(playerFeet, inMist, lineBlocked))
+            if (!playerInMist && CanSecureAt(playerFeet, isDryWalkableConnected))
             {
                 SecureAt(playerFeet);
                 events |= GuidelineEvent.Secured;
@@ -611,8 +589,7 @@ internal sealed class GuidelineSimulation
 
     internal bool CanSecureAt(
         Vector3 playerFeet,
-        Func<Vector3, bool>? inMist = null,
-        Func<Vector3, Vector3, bool>? lineBlocked = null)
+        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
     {
         if (Status != GuidelineStatus.Laying
             || !enteredMist
@@ -627,7 +604,7 @@ internal sealed class GuidelineSimulation
             return false;
         }
 
-        if (inMist is not null && IsSameDryBankCached(playerFeet, anchorFeet, inMist, lineBlocked))
+        if (isDryWalkableConnected is not null && IsSameDryBankCached(playerFeet, anchorFeet, isDryWalkableConnected))
             return false;
 
         return true;
@@ -635,18 +612,17 @@ internal sealed class GuidelineSimulation
 
     /// <summary>
     /// Returns true when dry position <paramref name="playerFeet"/> lies on the same dry starting bank as the
-    /// original anchor (either directly or around dry-bank ribs/obstacles without crossing mist or solid cave walls).
+    /// original anchor, delegated to Engine-backed dry walkability when provided.
     /// </summary>
     internal bool IsOnStartingBank(
         Vector3 playerFeet,
-        Func<Vector3, bool>? inMist = null,
-        Func<Vector3, Vector3, bool>? lineBlocked = null)
+        Func<Vector3, Vector3, bool>? isDryWalkableConnected = null)
     {
         if (startAnchorFeet is not Vector3 anchorFeet)
             return true;
-        if (inMist is null)
+        if (isDryWalkableConnected is null)
             return HorizontalDistance(playerFeet, anchorFeet) <= GuidelineConstants.MinimumFarBankDistanceMetres;
-        return IsSameDryBankCached(playerFeet, anchorFeet, inMist, lineBlocked);
+        return IsSameDryBankCached(playerFeet, anchorFeet, isDryWalkableConnected);
     }
 
     internal string HudSummary(Vector3 playerFeet, bool playerInMist = false)
@@ -812,145 +788,15 @@ internal sealed class GuidelineSimulation
     private bool IsSameDryBankCached(
         Vector3 playerFeet,
         Vector3 anchorFeet,
-        Func<Vector3, bool> inMist,
-        Func<Vector3, Vector3, bool>? lineBlocked)
+        Func<Vector3, Vector3, bool> isDryWalkableConnected)
     {
-        if (cachedSameBankQuery is Vector3 prev && HorizontalDistanceSquared(prev, playerFeet) < 0.04f)
+        if (cachedSameBankQuery is Vector3 prev && Vector3.DistanceSquared(prev, playerFeet) < 0.0625f)
             return cachedSameBankResult;
 
-        bool result = IsSameDryBank(playerFeet, anchorFeet, entryDryPoint, inMist, lineBlocked);
+        bool result = isDryWalkableConnected(playerFeet, anchorFeet);
         cachedSameBankQuery = playerFeet;
         cachedSameBankResult = result;
         return result;
-    }
-
-    /// <summary>
-    /// Determines whether <paramref name="playerFeet"/> is connected to <paramref name="anchorFeet"/> on dry,
-    /// unblocked ground (handling open banks as well as dry paths around solid ribs, pillars, or lamp posts
-    /// via a bounded 8-connected A* search, while rejecting paths across mist or through solid walls).
-    /// </summary>
-    private static bool IsSameDryBank(
-        Vector3 playerFeet,
-        Vector3 anchorFeet,
-        Vector3? entryDryPoint,
-        Func<Vector3, bool> inMist,
-        Func<Vector3, Vector3, bool>? lineBlocked)
-    {
-        float directDist = HorizontalDistance(playerFeet, anchorFeet);
-        if (directDist > GuidelineConstants.SameBankMaxPathMetres)
-            return false;
-
-        // Fast path: direct dry unblocked chord to the starting anchor (or to the dry entry lip, when that lip connects to anchor).
-        if (IsDryBridgeClear(playerFeet, anchorFeet, inMist, lineBlocked))
-            return true;
-
-        if (entryDryPoint is Vector3 entryDry
-            && IsDryBridgeClear(playerFeet, entryDry, inMist, lineBlocked)
-            && IsDryBridgeClear(entryDry, anchorFeet, inMist, lineBlocked))
-        {
-            return true;
-        }
-
-        // Bounded 8-connected A* on a 1.25 m horizontal grid centered at playerFeet to find dry routes behind ribs/obstacles.
-        float step = GuidelineConstants.SameBankSearchGridMetres;
-        float diagStep = step * 1.41421356f;
-        float maxPath = GuidelineConstants.SameBankMaxPathMetres;
-        float goalSnap = step * 1.25f;
-
-        PriorityQueue<(int X, int Z), float> open = new();
-        Dictionary<(int X, int Z), float> bestG = new() { [(0, 0)] = 0f };
-        HashSet<(int X, int Z)> closed = [];
-        open.Enqueue((0, 0), directDist);
-
-        ReadOnlySpan<(int Dx, int Dz, bool Diag)> dirs =
-        [
-            (1, 0, false), (-1, 0, false), (0, 1, false), (0, -1, false),
-            (1, 1, true), (1, -1, true), (-1, 1, true), (-1, -1, true),
-        ];
-
-        int expansions = 0;
-        while (open.Count > 0 && expansions < GuidelineConstants.SameBankMaxExpansions)
-        {
-            (int cx, int cz) = open.Dequeue();
-            if (!closed.Add((cx, cz)))
-                continue;
-            expansions++;
-
-            float g = bestG[(cx, cz)];
-            Vector3 current = CellWorld(playerFeet, anchorFeet, cx, cz, step, directDist);
-            float distToGoal = HorizontalDistance(current, anchorFeet);
-            if (distToGoal <= goalSnap && g + distToGoal <= maxPath
-                && IsDryBridgeClear(current, anchorFeet, inMist, lineBlocked))
-            {
-                return true;
-            }
-
-            // Also check straight dry shot from this cell to anchor once past an obstacle rib (cuts expansions sharply!).
-            if (distToGoal <= 12f && g + distToGoal <= maxPath && expansions % 4 == 0
-                && IsDryBridgeClear(current, anchorFeet, inMist, lineBlocked))
-            {
-                return true;
-            }
-
-            for (int d = 0; d < dirs.Length; d++)
-            {
-                (int dx, int dz, bool diag) = dirs[d];
-                (int nx, int nz) = (cx + dx, cz + dz);
-                if (closed.Contains((nx, nz)))
-                    continue;
-
-                float ng = g + (diag ? diagStep : step);
-                Vector3 next = CellWorld(playerFeet, anchorFeet, nx, nz, step, directDist);
-                float nh = HorizontalDistance(next, anchorFeet);
-                if (ng + nh > maxPath)
-                    continue;
-
-                if (bestG.TryGetValue((nx, nz), out float existingG) && ng >= existingG)
-                    continue;
-
-                if (!IsDryBridgeClear(current, next, inMist, lineBlocked))
-                    continue;
-
-                bestG[(nx, nz)] = ng;
-                open.Enqueue((nx, nz), ng + nh);
-            }
-        }
-
-        return false;
-    }
-
-    private static Vector3 CellWorld(Vector3 startFeet, Vector3 goalFeet, int gx, int gz, float step, float totalDist)
-    {
-        float wx = startFeet.X + (gx * step);
-        float wz = startFeet.Z + (gz * step);
-        float t = totalDist > 1e-3f
-            ? Math.Clamp(HorizontalDistance(startFeet, new Vector3(wx, startFeet.Y, wz)) / totalDist, 0f, 1f)
-            : 0f;
-        float wy = startFeet.Y + ((goalFeet.Y - startFeet.Y) * t);
-        return new Vector3(wx, wy, wz);
-    }
-
-    private static bool IsDryBridgeClear(
-        Vector3 aFeet,
-        Vector3 bFeet,
-        Func<Vector3, bool> inMist,
-        Func<Vector3, Vector3, bool>? lineBlocked)
-    {
-        Vector3 a = aFeet + Vector3.UnitY;
-        Vector3 b = bFeet + Vector3.UnitY;
-        float dist = Vector3.Distance(a, b);
-        int samples = Math.Max(2, (int)MathF.Ceiling(dist / GuidelineConstants.SameBankSampleStepMetres));
-        for (int i = 0; i <= samples; i++)
-        {
-            float t = (float)i / samples;
-            if (inMist(Vector3.Lerp(a, b, t)))
-                return false;
-        }
-
-        if (lineBlocked is not null && dist > 0.35f && (lineBlocked(a, b) || lineBlocked(b, a)))
-            return false;
-
-        return true;
     }
 
     private static float HorizontalDistance(Vector3 a, Vector3 b) =>

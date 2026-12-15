@@ -22,6 +22,7 @@ internal sealed class GuidelineModule : IProductModule
     private readonly Func<Vector3, bool> inMist;
     private readonly GuidelineSimulation simulation = new();
     private readonly GuidelineLook look;
+    private readonly GuidelineDryNavigation dryNav;
     private SpatialSession? boundSession;
 
     internal GuidelineModule(
@@ -37,6 +38,7 @@ internal sealed class GuidelineModule : IProductModule
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         this.inMist = inMist ?? throw new ArgumentNullException(nameof(inMist));
         look = new GuidelineLook(engine);
+        dryNav = new GuidelineDryNavigation(engine);
     }
 
     internal GuidelineSimulation Simulation => simulation;
@@ -77,7 +79,7 @@ internal sealed class GuidelineModule : IProductModule
 
         if (player.TakeLineToggleRequested())
         {
-            GuidelineEvent ev = simulation.ToggleAt(feet, playerInMist, inMist, IsSegmentBlocked);
+            GuidelineEvent ev = simulation.ToggleAt(feet, playerInMist, IsDryWalkableConnected);
             if (simulation.Status != GuidelineStatus.Inactive)
                 boundSession = player.Session;
             RaiseCues(ev, feet);
@@ -88,7 +90,8 @@ internal sealed class GuidelineModule : IProductModule
             feet,
             playerInMist,
             inMist,
-            IsSegmentBlocked);
+            IsSegmentBlocked,
+            IsDryWalkableConnected);
         RaiseCues(stepEvents, feet);
 
         if (simulation.Status != GuidelineStatus.Inactive)
@@ -106,6 +109,7 @@ internal sealed class GuidelineModule : IProductModule
     public void Dispose()
     {
         simulation.Reset();
+        dryNav.Dispose();
         look.Dispose();
     }
 
@@ -115,6 +119,7 @@ internal sealed class GuidelineModule : IProductModule
     {
         simulation.Reset();
         boundSession = null;
+        dryNav.Clear();
         look.Clear();
     }
 
@@ -141,7 +146,7 @@ internal sealed class GuidelineModule : IProductModule
     internal string ToggleFromCommand()
     {
         Vector3 feet = player.WorldFeetPosition;
-        GuidelineEvent ev = simulation.ToggleAt(feet, inMist(feet + Vector3.UnitY), inMist, IsSegmentBlocked);
+        GuidelineEvent ev = simulation.ToggleAt(feet, inMist(feet + Vector3.UnitY), IsDryWalkableConnected);
         if (simulation.Status != GuidelineStatus.Inactive)
             boundSession = player.Session;
         RaiseCues(ev, feet);
@@ -152,7 +157,7 @@ internal sealed class GuidelineModule : IProductModule
     internal string LayFromCommand()
     {
         Vector3 feet = player.WorldFeetPosition;
-        if (!simulation.StartAt(feet, inMist(feet + Vector3.UnitY), inMist, IsSegmentBlocked))
+        if (!simulation.StartAt(feet, inMist(feet + Vector3.UnitY), IsDryWalkableConnected))
             return $"refused: must anchor on starting dry bank outside mist; {Readout()}";
         boundSession = player.Session;
         RaiseCues(GuidelineEvent.Anchored, feet);
@@ -196,6 +201,11 @@ internal sealed class GuidelineModule : IProductModule
     internal string Readout() => simulation.Readout(player.WorldFeetPosition);
 
     private Vector3 ToLocal(Vector3 world) => player.InSeparateSpace ? world : frame.ToLocal(world);
+
+    private Vector3 ToWorld(Vector3 local) => player.InSeparateSpace ? local : frame.ToWorld(local);
+
+    private bool IsDryWalkableConnected(Vector3 fromWorldFeet, Vector3 toWorldFeet) =>
+        dryNav.IsDryWalkableConnected(player.Session, fromWorldFeet, toWorldFeet, ToLocal, ToWorld, inMist);
 
     private bool IsSegmentBlocked(Vector3 fromWorld, Vector3 toWorld)
     {
