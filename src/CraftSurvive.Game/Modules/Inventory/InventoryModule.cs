@@ -38,11 +38,13 @@ internal sealed class InventoryModule : IProductModule
     private long crafted;
     private long refused;
     private long leftBehind;
+    private const int MaximumPassiveOutcomes = 8;
     private long caches;
     private string last = "none";
     private long passiveOutcomeId;
-    private string passiveOutcome = string.Empty;
-    private bool passiveOutcomeRefused;
+    private readonly List<UiOutcomeEntry> passiveOutcomes = [];
+    private IReadOnlyList<UiOutcomeEntry> passiveSnapshot = [];
+    private long passiveSnapshotId;
     private InventoryUiFacts? published;
 
     /// <summary>The hotbar slot the player has selected, whose item the use action uses.</summary>
@@ -122,8 +124,9 @@ internal sealed class InventoryModule : IProductModule
         selected = 0;
         last = "none";
         passiveOutcomeId = 0;
-        passiveOutcome = string.Empty;
-        passiveOutcomeRefused = false;
+        passiveOutcomes.Clear();
+        passiveSnapshot = [];
+        passiveSnapshotId = 0;
         Save();
         Publish();
     }
@@ -370,17 +373,20 @@ internal sealed class InventoryModule : IProductModule
         if (failed is null)
         {
             last = outcome;
-            passiveOutcomeId++;
-            passiveOutcome = outcome;
-            passiveOutcomeRefused = false;
+            RecordPassiveOutcome(outcome, "ok");
             return;
         }
 
         leftBehind += items.Sum(carried => carried.Count);
         last = $"{outcome} - left behind: {failed}";
-        passiveOutcomeId++;
-        passiveOutcome = last;
-        passiveOutcomeRefused = true;
+        RecordPassiveOutcome(last, "warn");
+    }
+
+    private void RecordPassiveOutcome(string text, string tone)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        passiveOutcomes.Add(new UiOutcomeEntry(++passiveOutcomeId, text, tone));
+        while (passiveOutcomes.Count > MaximumPassiveOutcomes) passiveOutcomes.RemoveAt(0);
     }
 
     /// <summary>
@@ -462,6 +468,12 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Publishes what is carried, what can be made, and what can be used, when any of it changed.</summary>
     private void Publish()
     {
+        if (passiveSnapshotId != passiveOutcomeId)
+        {
+            passiveSnapshot = [.. passiveOutcomes];
+            passiveSnapshotId = passiveOutcomeId;
+        }
+
         InventoryUiFacts facts = new(
             Carried(),
             string.Join(";", Held().Select(contents => $"{contents.Slot}|{contents.Item.Id}|{contents.Item.Name}|{contents.Count}|{UseName(contents.Item.Use)}")),
@@ -476,8 +488,7 @@ internal sealed class InventoryModule : IProductModule
             PackSlots = InventorySlots.PackSlots,
             Selected = selected,
             PassiveOutcomeId = passiveOutcomeId,
-            PassiveOutcome = passiveOutcome,
-            PassiveOutcomeRefused = passiveOutcomeRefused,
+            PassiveOutcomes = passiveSnapshot,
         };
         if (published != facts)
         {

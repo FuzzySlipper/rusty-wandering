@@ -382,6 +382,7 @@ export function mountScreens(
       if (bindables.length > 0) {
         const bindSelect = doc.createElement('select');
         bindSelect.className = 'wy-bind-select';
+        bindSelect.dataset.noStep = '';
         bindSelect.dataset.redrawKey = `action-bind-select-${slotIdx}`;
         bindSelect.setAttribute('aria-label', `Bind formula, action, or technique to hotbar slot ${slotIdx + 1}`);
         bindSelect.disabled = intents === undefined;
@@ -899,12 +900,20 @@ export function mountScreens(
     closeAll();
   };
 
+  const isBlockedByWorldOrTitle = (): boolean =>
+    latest !== null && (number(latest, 'worldMapOpen') === 1 || number(latest, 'menuTitle') === 1);
+
   const selectTab = (which: ScreenTab): void => {
+    // Never open or leak `layers.screen` while the World Map or Title Screen owns the view (#11784 R11784-12).
+    if (isBlockedByWorldOrTitle()) {
+      closeAll();
+      return;
+    }
     drag.release();
     activeTab = which;
     if (!suspended && !dialog.open) dialog.showModal();
     draw();
-    openLayer('screen', true);
+    openLayer('screen', activeTab !== null && (dialog.open || suspended));
   };
 
   const show = (which: ScreenTab): void => {
@@ -923,7 +932,7 @@ export function mountScreens(
   };
 
   const onKey = (event: KeyboardEvent): void => {
-    if (event.repeat || layers.loading || layers.menu || layers.title || layers.town || layers.ring || layers.developer) return;
+    if (event.repeat || layers.loading || layers.menu || layers.title || layers.town || layers.ring || layers.developer || isBlockedByWorldOrTitle()) return;
     if (event.code === PACK_KEY) { event.preventDefault(); show('pack'); }
     else if (event.code === CHARACTER_KEY) { event.preventDefault(); show('character'); }
     else if (event.code === FIELDCRAFT_KEY) { event.preventDefault(); show('fieldcraft'); }

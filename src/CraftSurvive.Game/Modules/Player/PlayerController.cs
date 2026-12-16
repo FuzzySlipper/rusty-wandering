@@ -871,6 +871,9 @@ internal sealed class PlayerController : IDisposable
         Hazards.Clear(Stamina);
         footfalls.Reset();
         hitsHeard = Vitals.HitsTaken;
+        // Clear pre-restart edit notice before MoveHome() publishes so Restart never replays a stale refusal (#11785 R11785-15).
+        LastEditNotice = string.Empty;
+        EditNoticeSequence = 0;
         look = StartingLook;
         MoveHome();
     }

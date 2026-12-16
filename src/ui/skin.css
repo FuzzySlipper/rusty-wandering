@@ -123,7 +123,7 @@ body, dialog {
   border-width: var(--skin-chrome-title-width, var(--border-control));
   border-image: var(--skin-chrome-title) var(--skin-chrome-title-slice) fill / var(--skin-chrome-title-width) round stretch;
   border-radius: var(--radius-panel);
-  background: var(--surface-chrome-raised);
+  background: var(--skin-title-face, var(--surface-chrome-raised));
   color: var(--ink-chrome-bright);
   font-family: var(--font-title);
   font-size: 1.35rem;
@@ -136,13 +136,9 @@ body, dialog {
 
 .wy-frame[data-surface="paper"] .wy-frame-title {
   border-color: var(--border-paper);
-  background: var(--surface-paper-inset);
+  background: var(--skin-title-face, var(--surface-paper-inset));
   color: var(--ink-paper-strong);
   text-shadow: none;
-}
-
-[data-skin] .wy-frame-title {
-  background: transparent;
 }
 
 /* Recessed panel inside a frame */
@@ -151,16 +147,12 @@ body, dialog {
   border-width: var(--skin-chrome-panel-width, var(--border-control));
   border-image: var(--skin-chrome-panel) var(--skin-chrome-panel-slice) fill / var(--skin-chrome-panel-width) stretch;
   border-radius: var(--radius-panel);
-  background: var(--surface-chrome-inset);
+  background: var(--skin-panel-face, var(--surface-chrome-inset));
 }
 
 .wy-frame[data-surface="paper"] .wy-panel {
   border-color: var(--border-paper-subtle);
-  background: var(--surface-paper-inset);
-}
-
-[data-skin] .wy-panel {
-  background: transparent;
+  background: var(--skin-panel-face, var(--surface-paper-inset));
 }
 
 /* Copper-brass divider rule */

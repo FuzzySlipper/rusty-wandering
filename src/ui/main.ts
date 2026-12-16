@@ -40,8 +40,9 @@ const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprin
  */
 export function mountProductUi(root: Element, context: RustyApplicationUiContext): Readonly<{ dispose(): void }> {
   let suspendModals = (_open: boolean): void => {};
+  let isDeveloperBlocked = (): boolean => false;
   // Diagnostic developer tools mount outside the game shell so game skinning never affects them.
-  const developer = mountDeveloperTools(root, context, CONTROLS_HELP, (open) => suspendModals(open));
+  const developer = mountDeveloperTools(root, context, CONTROLS_HELP, (open) => suspendModals(open), () => isDeveloperBlocked());
   const { shell, setSkin, dispose: disposeShell } = mountShell(root);
   // Expose live skin-kit hook on the shell element and subscribe to projected `skinAssets` when supplied (#11782 R11782-1, R11782-5).
   const applyProjectedSkin = (envelope: Parameters<typeof projectionValues>[0]): void => {
@@ -126,6 +127,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     commandRadial.setSuspended(open);
     castingRing.setSuspended(open);
   };
+  isDeveloperBlocked = () => loading.isOpen() || confirm.open() || selectList.isOpen() || world.hasEvent();
 
   const navigation = mountNavigation(shell, context.input, {
     isBlocked: () => layers.developer,

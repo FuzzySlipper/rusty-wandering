@@ -155,6 +155,9 @@ internal sealed class PlayerActionModule
         last = "none";
         outcomes.Clear();
         hotbarBindings.Clear();
+        // Publish cleared bindings and outcomes immediately on restart so HUD and Pack hotbars stay in sync (#11785 R11785-13).
+        ui.PublishActions(new ActionUiFacts(applied, refused, last, BuildPalette.Names, SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries()));
+        published = true;
     }
 
     private void Apply(PlayerAction action)

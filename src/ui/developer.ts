@@ -33,6 +33,7 @@ export function mountDeveloperTools(
   context: RustyApplicationUiContext,
   controlsHelp: string,
   onOpenChange?: (open: boolean) => void,
+  isBlocked?: () => boolean,
 ): DeveloperTools {
   const transport = createLiveDebugHttpTransport();
   const host = element('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;');
@@ -92,6 +93,8 @@ export function mountDeveloperTools(
 
   const toggle = async (): Promise<void> => {
     if (shell?.isOpen) { shell.close(); return; }
+    // Never open sibling Developer Tools behind an active blocking decision dialog (#11782 R11782-9).
+    if (isBlocked?.()) return;
     if (deciding !== null) return deciding;
     deciding = (async () => {
       if (shell === null) {
@@ -111,6 +114,7 @@ export function mountDeveloperTools(
   const onKey = (event: KeyboardEvent): void => {
     if (event.repeat) return;
     if (event.code === DEVELOPER_KEY && !typing()) {
+      if (!shell?.isOpen && isBlocked?.()) return;
       event.preventDefault();
       void toggle();
     } else if (event.code === CLOSE_KEY && layers.developer && !event.defaultPrevented) {

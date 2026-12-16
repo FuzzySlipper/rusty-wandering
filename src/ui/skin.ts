@@ -111,6 +111,8 @@ export function applySkin(assets: Iterable<SkinAsset> = [], target: HTMLElement 
       next.set(`${property}-width`, asset.display.slice.map((inset) => rem(inset * scale)).join(' '));
     }
   }
+  if (next.has('--skin-chrome-title')) next.set('--skin-title-face', 'transparent');
+  if (next.has('--skin-chrome-panel')) next.set('--skin-panel-face', 'transparent');
   if (next.has('--skin-chrome-button')) next.set('--skin-button-face', 'transparent');
   if (next.has('--skin-chrome-slot')) next.set('--skin-slot-face', 'transparent');
 

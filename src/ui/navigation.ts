@@ -215,7 +215,7 @@ export function mountNavigation(
 
   const adjust = (direction: -1 | 1): boolean => {
     const active = doc.activeElement;
-    if (active instanceof HTMLSelectElement && !active.disabled && active.options.length > 0) {
+    if (active instanceof HTMLSelectElement && !active.disabled && active.dataset.noStep === undefined && active.options.length > 0) {
       const next = Math.min(active.options.length - 1, Math.max(0, active.selectedIndex + direction));
       if (next !== active.selectedIndex) {
         active.selectedIndex = next;

@@ -531,3 +531,30 @@ test('Developer Tools suspends all modal surfaces including Casting Ring and Com
   assert.match(mainSrc, /castingRing\.setSuspended\(open\)/, 'Casting Ring suspends when Developer Tools opens');
   assert.match(mainSrc, /commandRadial\.setSuspended\(open\)/, 'Command Radial suspends when Developer Tools opens');
 });
+
+test('Player Menu shortcuts ignore World Map and never leak layers.screen (#11784 R11784-12)', () => {
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  assert.match(screensSrc, /isBlockedByWorldOrTitle\(\)/, 'screens.ts checks worldMapOpen / menuTitle before opening');
+  assert.doesNotMatch(screensSrc, /openLayer\('screen', true\)/, 'selectTab must never unconditionally set layers.screen true after draw()');
+});
+
+test('Icon-only skin kits retain default title plate and panel backgrounds (#11782 R11782-8)', () => {
+  const css = readFileSync(join(uiRoot, 'skin.css'), 'utf8');
+  const ts = readFileSync(join(uiRoot, 'skin.ts'), 'utf8');
+  assert.doesNotMatch(css, /\[data-skin\]\s+\.wy-frame-title/, 'title background must not blank on generic [data-skin]');
+  assert.doesNotMatch(css, /\[data-skin\]\s+\.wy-panel/, 'panel background must not blank on generic [data-skin]');
+  assert.match(ts, /--skin-chrome-title.*--skin-title-face/, 'title face override gated on --skin-chrome-title');
+  assert.match(ts, /--skin-chrome-panel.*--skin-panel-face/, 'panel face override gated on --skin-chrome-panel');
+});
+
+test('Developer Tools does not open behind blocking decision dialogs (#11782 R11782-9)', () => {
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  assert.match(mainSrc, /isDeveloperBlocked\s*=\s*\(\)\s*=>[\s\S]*confirm\.open\(\)[\s\S]*world\.hasEvent\(\)/, 'blocking confirm and travel-event dialogs prevent Developer Tools opening behind them');
+});
+
+test('Hotbar bind picker opts out of directional stepping so controller navigation never overwrites bindings (#11785 R11785-14)', () => {
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
+  assert.match(screensSrc, /bindSelect\.dataset\.noStep = ''/, 'hotbar bind select marks data-no-step');
+  assert.match(navSrc, /active\.dataset\.noStep === undefined/, 'navigation.ts skips directional select stepping for data-no-step');
+});

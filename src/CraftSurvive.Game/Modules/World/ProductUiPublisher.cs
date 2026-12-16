@@ -144,12 +144,11 @@ internal readonly record struct InventoryUiFacts(string Carried, string Items, s
     /// <summary>The selected hotbar slot.</summary>
     internal double Selected { get; init; }
 
-    /// <summary>Monotonic sequence for automatic pickup / supply-cache inventory outcomes that bypass PlayerActionModule (#11783 R11783-9).</summary>
+    /// <summary>Monotonic sequence for automatic pickup / supply-cache inventory outcomes that bypass PlayerActionModule (#11783 R11783-9, R11783-10).</summary>
     internal long PassiveOutcomeId { get; init; }
 
-    internal string PassiveOutcome { get; init; } = string.Empty;
-
-    internal bool PassiveOutcomeRefused { get; init; }
+    /// <summary>Ordered buffer of all automatic pickup / supply-cache outcomes so multi-drop ticks never lose earlier pickups.</summary>
+    internal IReadOnlyList<UiOutcomeEntry>? PassiveOutcomes { get; init; }
 }
 
 /// <summary>
@@ -306,7 +305,7 @@ internal sealed class ProductUiPublisher : IDisposable
         seenHarm = "none";
         if (actions is ActionUiFacts currentActions)
         {
-            actions = currentActions with { Outcomes = [] };
+            actions = currentActions with { Outcomes = [], HotbarBindings = [] };
         }
     }
 
@@ -407,10 +406,16 @@ internal sealed class ProductUiPublisher : IDisposable
 
     internal void PublishInventory(InventoryUiFacts facts)
     {
-        if (facts.PassiveOutcomeId > seenInventoryOutcomeId && !string.IsNullOrWhiteSpace(facts.PassiveOutcome))
+        if (facts.PassiveOutcomes is IReadOnlyList<UiOutcomeEntry> entries)
         {
-            seenInventoryOutcomeId = facts.PassiveOutcomeId;
-            AppendOutcome(facts.PassiveOutcome, facts.PassiveOutcomeRefused ? "warn" : "ok");
+            foreach (UiOutcomeEntry entry in entries)
+            {
+                if (entry.Id > seenInventoryOutcomeId)
+                {
+                    seenInventoryOutcomeId = entry.Id;
+                    AppendOutcome(entry.Text, entry.Tone);
+                }
+            }
         }
 
         inventory = facts;

@@ -1243,6 +1243,20 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal(outcomeLog[0].GetProperty("text").GetString(), outcomeLog[1].GetProperty("text").GetString(),
         "identical consecutive outcome texts both survive in outcomeLog");
 
+    // Multi-drop inventory passive outcomes survive together in one InventoryUiFacts publish (#11783 R11783-10)
+    InventoryUiFacts multiDrop = new("Meat, Hide", "", "", 5, 120, 0, "picked up 1 hide")
+    {
+        PassiveOutcomeId = 2,
+        PassiveOutcomes =
+        [
+            new UiOutcomeEntry(1, "picked up 2 meat", "ok"),
+            new UiOutcomeEntry(2, "picked up 1 hide", "ok"),
+        ],
+    };
+    Check.Equal(2, multiDrop.PassiveOutcomes!.Count, "multi-drop passive outcome buffer preserves both meat and hide pickups");
+    Check.Equal("picked up 2 meat", multiDrop.PassiveOutcomes[0].Text, "first multi-drop pickup is retained");
+    Check.Equal("picked up 1 hide", multiDrop.PassiveOutcomes[1].Text, "second multi-drop pickup is retained");
+
     // UI scale and bounds (#11785 R11785-6)
     Check.Equal(1.25d, root.GetProperty("uiScale").GetDouble(), "uiScale number matches");
     JsonElement scaleRange = root.GetProperty("uiScaleRange");
