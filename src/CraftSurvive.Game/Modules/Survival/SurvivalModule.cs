@@ -31,6 +31,7 @@ internal sealed class SurvivalModule : IProductModule
     private long lastSaveStep = long.MinValue;
     private SurvivalUiFacts? published;
     private SurvivalHarm lastHarm = SurvivalHarm.None;
+    private long harmSequence;
     private long regained;
     private long lost;
 
@@ -94,6 +95,7 @@ internal sealed class SurvivalModule : IProductModule
             player.Vitals.TakeHit(next.Lost, step.Step);
             lost += next.Lost;
             lastHarm = next.Cause;
+            harmSequence++;
         }
 
         lastHealth = player.Vitals.State.Health;
@@ -114,6 +116,7 @@ internal sealed class SurvivalModule : IProductModule
     {
         state = SurvivalState.Fresh;
         lastHarm = SurvivalHarm.None;
+        harmSequence = 0;
         lastHealth = player.Vitals.State.Health;
         Publish();
     }
@@ -218,6 +221,7 @@ internal sealed class SurvivalModule : IProductModule
             player.Vitals.TakeHit(step.Lost, 0);
             lost += step.Lost;
             lastHarm = step.Cause;
+            harmSequence++;
         }
         lastHealth = player.Vitals.State.Health;
     }
@@ -266,7 +270,8 @@ internal sealed class SurvivalModule : IProductModule
             weatherName(),
             exposure.Sheltered,
             exposure.Harm > 0d,
-            RestRefusal() ?? string.Empty);
+            RestRefusal() ?? string.Empty,
+            harmSequence);
         if (published != facts)
         {
             published = facts;

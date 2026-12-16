@@ -166,7 +166,8 @@ internal readonly record struct DungeonUiFacts(string State, double Progress, st
 /// <summary>The player's survival tracks for the UI projection: food and air, and the last harm they did.</summary>
 /// <summary>The survival tracks for the HUD, with how wet and chilled the player is (whole percents) and the weather over them (#9741).</summary>
 internal readonly record struct SurvivalUiFacts(double Satiety, double Breath, double MaximumBreath, string LastHarm,
-    double Wetness = 0, double Chill = 0, string Weather = "", bool Sheltered = true, bool WeatherWounds = false, string RestRefusal = "");
+    double Wetness = 0, double Chill = 0, string Weather = "", bool Sheltered = true, bool WeatherWounds = false, string RestRefusal = "",
+    long HarmSequence = 0);
 
 /// <summary>The world's conditions for the UI projection: the time as a player reads it, calendar year/season/day, daylight, and difficulty.</summary>
 internal readonly record struct ConditionsUiFacts(
@@ -271,7 +272,7 @@ internal sealed class ProductUiPublisher : IDisposable
     private long seenInventoryOutcomeId;
     private long seenEditNoticeSeq;
     private double seenDiscoveryTick;
-    private string seenHarm = string.Empty;
+    private long seenHarmSequence;
 
     private void AppendOutcome(string text, string tone)
     {
@@ -311,7 +312,7 @@ internal sealed class ProductUiPublisher : IDisposable
         seenInventoryOutcomeId = 0;
         seenEditNoticeSeq = 0;
         seenDiscoveryTick = 0;
-        seenHarm = string.Empty;
+        seenHarmSequence = 0;
         if (actions is ActionUiFacts currentActions)
         {
             actions = currentActions with { Outcomes = [], HotbarBindings = [] };
@@ -442,9 +443,9 @@ internal sealed class ProductUiPublisher : IDisposable
 
     internal void PublishSurvival(SurvivalUiFacts facts)
     {
-        if (!string.Equals(facts.LastHarm, seenHarm, StringComparison.Ordinal))
+        if (facts.HarmSequence > seenHarmSequence)
         {
-            seenHarm = facts.LastHarm;
+            seenHarmSequence = facts.HarmSequence;
             AppendOutcome(facts.LastHarm, "danger");
         }
 

@@ -1350,34 +1350,44 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal("Carrying no torch", lightNoTorch.GetProperty("refusal").GetString(), "Place Light refusal appears immediately after stowing the last torch");
 });
 
-Check.Section("Restart outcome reset aligns survival harm and restored discovery cursors (#11785 R11785-16)", () =>
+Check.Section("Survival harm sequence emits distinct episodes and restart aligns survival & discovery cursors (#11785 R11785-16, R11785-18)", () =>
 {
     using EngineTestHost host = EngineTestHost.Create();
     host.Call(engine =>
     {
         using ProductUiPublisher publisher = new(engine);
         publisher.OpenStream();
-        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true));
-        publisher.PublishDiscovery(new DiscoveryUiFacts(1, 1, 0, 0, 10, 0, 0, 1, 2, 42, "Old Mill, visited", "Old Mill|visited|0|0"));
-        Check.Equal(2, publisher.CurrentOutcomes.Count, "pre-restart survival harm and discovery emit two outcomes");
+        // First drowning episode -> outcome 1; recovery breath republish with same HarmSequence must NOT append.
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 1));
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 10, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 1));
+        Check.Equal(1, publisher.CurrentOutcomes.Count, "breath recovery status republish does not duplicate drowning outcome");
 
-        // Simulate Restart(): publisher resets outcomes, SurvivalModule clears lastHarm, DiscoveryModule restores journal and aligns cursor.
+        // Second drowning episode in the same session -> HarmSequence advances -> distinct outcome ID!
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 2));
+        Check.Equal(2, publisher.CurrentOutcomes.Count, "second drowning episode in same session appends a distinct outcome");
+        Check.Equal("drowning", publisher.CurrentOutcomes[1].Text, "second drowning outcome carries cause text");
+        Check.That(publisher.CurrentOutcomes[1].Id > publisher.CurrentOutcomes[0].Id, "second drowning episode receives a distinct monotonic outcome ID");
+
+        publisher.PublishDiscovery(new DiscoveryUiFacts(1, 1, 0, 0, 10, 0, 0, 1, 2, 42, "Old Mill, visited", "Old Mill|visited|0|0"));
+        Check.Equal(3, publisher.CurrentOutcomes.Count, "pre-restart survival episodes and discovery emit three outcomes");
+
+        // Simulate Restart(): publisher resets outcomes, SurvivalModule clears lastHarm & harmSequence, DiscoveryModule restores journal and aligns cursor.
         publisher.ResetOutcomes();
         publisher.AlignDiscoveryCursor(42);
-        publisher.PublishSurvival(new SurvivalUiFacts(100, 10, 10, string.Empty, 0, 0, "Clear", true));
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 10, 10, string.Empty, 0, 0, "Clear", true, HarmSequence: 0));
         publisher.PublishDiscovery(new DiscoveryUiFacts(1, 1, 0, 0, 10, 0, 0, 1, 2, 42, "Old Mill, visited", "Old Mill|visited|0|0"));
 
         Check.Equal(0, publisher.CurrentOutcomes.Count,
             "post-restart outcomeLog stays empty after cleared survival and restored discovery publish");
 
         // Now publish a real post-restart drowning hit and a real post-restart discovery.
-        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true));
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 1));
         publisher.PublishDiscovery(new DiscoveryUiFacts(2, 1, 1, 0, 20, 10, 10, 2, 1, 43, "Standing stones, seen", "Standing stones|seen|10|10;Old Mill|visited|0|0"));
         IReadOnlyList<UiOutcomeEntry> postOutcomes = publisher.CurrentOutcomes;
         Check.Equal(2, postOutcomes.Count, "first post-restart harm and discovery both append outcomes");
         Check.Equal("drowning", postOutcomes[0].Text, "post-restart survival harm emits cleanly");
         Check.Equal("Found Standing stones, seen", postOutcomes[1].Text, "post-restart discovery emits cleanly");
-        Check.That(postOutcomes[0].Id > 2 && postOutcomes[1].Id > postOutcomes[0].Id, "post-restart outcome IDs stay strictly monotonic");
+        Check.That(postOutcomes[0].Id > 3 && postOutcomes[1].Id > postOutcomes[0].Id, "post-restart outcome IDs stay strictly monotonic");
     });
 });
 
