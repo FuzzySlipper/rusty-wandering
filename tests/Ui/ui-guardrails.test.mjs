@@ -760,3 +760,16 @@ test('Set home confirmation omits raw world coordinates from player chrome (#117
   const mapPlacesSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/MapPlaces.cs'), 'utf8');
   assert.doesNotMatch(mapPlacesSrc, /here\.X:F0.*here\.Y:F0/, 'SetHomeAtParty must not emit raw X/Z coordinates into worldMessage');
 });
+
+test('Confirmed New Expedition blocks old world via loading modal while worldPreparing is active (#11784 R11784-20)', () => {
+  const loadingSrc = readFileSync(join(uiRoot, 'loading.ts'), 'utf8');
+  const worldSrc = readFileSync(join(uiRoot, 'world.ts'), 'utf8');
+  assert.match(loadingSrc, /number\(values, 'worldPreparing'\) === 1/, 'loading dialog activates on worldPreparing === 1');
+  assert.match(worldSrc, /closeBtn\.disabled = !hasWorld \|\| preparing/, 'World Map disables Explore here while preparing');
+});
+
+test('Character Sheet labels player defeats accurately rather than as foes defeated (#11785 R11785-22)', () => {
+  const charSrc = readFileSync(join(uiRoot, 'character.ts'), 'utf8');
+  assert.doesNotMatch(charSrc, /Foes Defeated/, 'player defeat count must not be labelled Foes Defeated');
+  assert.match(charSrc, /addFact\('Times Defeated'/, 'player defeat count is labelled Times Defeated');
+});

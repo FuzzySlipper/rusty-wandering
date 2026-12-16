@@ -168,7 +168,8 @@ export function mountWorld(
     hasWorld = number(values, 'menuHasWorld') === 1;
     const focusedInsideMap = visible && doc.activeElement instanceof HTMLElement && screen.contains(doc.activeElement);
     const focusedWasTravel = focusedInsideMap && doc.activeElement instanceof HTMLElement && journey.contains(doc.activeElement);
-    closeBtn.disabled = !hasWorld;
+    const preparing = number(values, 'worldPreparing') === 1;
+    closeBtn.disabled = !hasWorld || preparing;
     const nowVisible = number(values, 'worldMapOpen') === 1 && !town && !onTitle;
     const visibilityChanged = nowVisible !== visible;
     visible = nowVisible;

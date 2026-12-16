@@ -1308,6 +1308,21 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal("The pack is full.", root.GetProperty("sledNotice").GetString(), "sledNotice projects cargo refusal outcome");
     Check.Equal(3, root.GetProperty("sledNoticeSeq").GetInt32(), "sledNoticeSeq projects monotonic transfer sequence");
 
+    // World replacement preparation state projects worldPreparing for input-blocking loading modal (#11784 R11784-20)
+    Check.Equal(0, root.GetProperty("worldPreparing").GetInt32(), "worldPreparing is 0 when idle");
+    UiValue preparingProj = ProductUiProjection.Create(
+        sceneFacts: null,
+        player: null,
+        discovery: null,
+        actions: null,
+        conditions: null,
+        survival: null,
+        inventory: null,
+        dungeon: null,
+        map: new WorldMapUiFacts(true, "777", 8192, "", "Generating...", 1, "", "idle", "", "", 1, Preparing: true));
+    using JsonDocument preparingDoc = JsonDocument.Parse(UiValueJson.Encode(preparingProj));
+    Check.Equal(1, preparingDoc.RootElement.GetProperty("worldPreparing").GetInt32(), "worldPreparing is 1 while replacement world generates");
+
     // Place Light hotbar binding reflects live carried torch count across sled stow/take even when cached ActionUiFacts is stale (#11785 R11785-17)
     ActionUiFacts staleDisabledLight = new(
         Applied: 1,

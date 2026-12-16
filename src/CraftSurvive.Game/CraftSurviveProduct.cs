@@ -757,6 +757,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             mapView?.Profile.Begin();
             ApplyRequestedMapStyle();
+            if (worlds.Preparing)
+            {
+                mapView?.ClearInput();
+                AdvanceMapView();
+                mapView?.Profile.End();
+                return ProductUpdateResult.None;
+            }
             if (pendingEvent is not null)
             {
                 mapView?.ClearInput();

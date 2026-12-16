@@ -36,12 +36,22 @@ export function mountLoading(host: HTMLElement, projection: RustyApplicationUiPr
   host.append(dialog);
 
   const show = (values: ReturnType<typeof projectionValues>): void => {
-    const loading = values !== null && text(values, 'dungeonState') === 'loading';
-    if (loading) {
+    const dungeonLoading = values !== null && text(values, 'dungeonState') === 'loading';
+    const worldPreparing = values !== null && number(values, 'worldPreparing') === 1;
+    const loading = dungeonLoading || worldPreparing;
+    if (dungeonLoading) {
       const pct = Math.max(0, Math.min(100, Math.round((number(values, 'dungeonProgress') ?? 0) * 100)));
       caption.textContent = text(values, 'dungeonPrompt') || 'Descending';
       bar.style.width = `${pct}%`;
       track.setAttribute('aria-valuenow', String(pct));
+      track.removeAttribute('aria-valuetext');
+      if (!dialog.open) dialog.showModal();
+    } else if (worldPreparing) {
+      // Block input on top layer while a confirmed replacement or initial world generates (#11784 R11784-20).
+      caption.textContent = text(values, 'worldMessage') || 'Generating a new world…';
+      bar.style.width = '100%';
+      track.removeAttribute('aria-valuenow');
+      track.setAttribute('aria-valuetext', 'Generating');
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
       dialog.close();

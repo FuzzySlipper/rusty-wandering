@@ -42,6 +42,13 @@ public sealed partial class CraftSurviveProduct
                 JsonElement root = payload.RootElement;
                 if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("action", out JsonElement action) || action.ValueKind != JsonValueKind.String)
                     throw new FormatException("Choose a world action.");
+                // While a replacement or initial world is preparing off-thread, block world/expedition mutations
+                // so the player cannot return to or alter a retiring world (#11784 R11784-20).
+                if (worlds.Preparing && action.GetString() != "quit")
+                {
+                    PublishWorld();
+                    continue;
+                }
                 // World/travel/cargo mutations behind the town would change the expedition
                 // while a service view owns input. Menu and title actions remain available.
                 if (town.Open && action.GetString() is not (MenuPauseAction or MenuResumeAction or MenuPlayAction or MenuTitleAction or DebugStartAction or DebugRoomLeaveAction or DebugRoomResetAction or "quit"))
@@ -414,7 +421,8 @@ public sealed partial class CraftSurviveProduct
         if (!worlds.HasWorld)
         {
             TerrainConfiguration first = TerrainConfiguration.Default;
-            ui.PublishMap(new(true, first.Seed.ToString(CultureInfo.InvariantCulture), first.Size, "", worldMessage, 0, "", "idle", "", "", travelSpeed));
+            ui.PublishMap(new(true, first.Seed.ToString(CultureInfo.InvariantCulture), first.Size, "", worldMessage, 0, "", "idle", "", "", travelSpeed,
+                Preparing: worlds.Preparing));
             return;
         }
         WorldMap map = worlds.Current.Map;
@@ -430,7 +438,7 @@ public sealed partial class CraftSurviveProduct
         lastPlaceSamplePos = from;
         ui.PublishMap(new(mapOpen, map.Configuration.Seed.ToString(CultureInfo.InvariantCulture), map.Configuration.Size,
             sites, worldMessage, worlds.Current.Generation, TravelStatus(), TravelPhase, TravelSupplies(), TravelEventFacts(), travelSpeed,
-            HasWaypoint: wp.HasValue, WaypointX: wp?.X ?? 0, WaypointZ: wp?.Y ?? 0, CurrentPlace: placeName));
+            HasWaypoint: wp.HasValue, WaypointX: wp?.X ?? 0, WaypointZ: wp?.Y ?? 0, CurrentPlace: placeName, Preparing: worlds.Preparing));
     }
 
     private const float LivePlaceResampleMetres = 8f;

@@ -320,7 +320,7 @@ export function buildCharacterView(doc: Document, values: Values): HTMLElement {
   }
 
   const defeats = character?.defeats ?? number(values, 'defeats');
-  if (defeats !== null) addFact('Foes Defeated', String(defeats));
+  if (defeats !== null) addFact('Times Defeated', String(defeats));
 
   progressPanel.append(facts);
 
