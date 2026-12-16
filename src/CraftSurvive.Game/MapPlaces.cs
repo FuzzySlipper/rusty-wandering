@@ -53,6 +53,7 @@ public sealed partial class CraftSurviveProduct
     {
         Vector2 here = party?.Position ?? new(player.WorldFeetPosition.X, player.WorldFeetPosition.Z);
         home.Set(here);
-        worldMessage = FormattableString.Invariant($"Home is now here ({here.X:F0}, {here.Y:F0}).");
+        string region = WorldMap.Region(worlds.Current.Map.Sample(here.X, here.Y));
+        worldMessage = string.IsNullOrWhiteSpace(region) ? "Home is now set here." : $"Home is now set here ({region}).";
     }
 }

@@ -755,3 +755,8 @@ test('Command Radial offers contextual Talk command when C# projects a town keep
   const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
   assert.match(radialSrc, /prompt\?\.action === 'talk'[\s\S]*?claim\(\{ action: 'talk' \}\)/, 'mouse-accessible Command Radial surfaces Talk when facing a keeper');
 });
+
+test('Set home confirmation omits raw world coordinates from player chrome (#11784 R11784-19)', () => {
+  const mapPlacesSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/MapPlaces.cs'), 'utf8');
+  assert.doesNotMatch(mapPlacesSrc, /here\.X:F0.*here\.Y:F0/, 'SetHomeAtParty must not emit raw X/Z coordinates into worldMessage');
+});
