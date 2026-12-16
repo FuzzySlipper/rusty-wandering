@@ -77,7 +77,8 @@ const CONTROL_SECTIONS: readonly ControlSection[] = [
     rows: [
       { action: 'Command Radial', keyboard: 'X / Middle-Click', controller: 'Y / Select' },
       { action: 'Pack / Character / Fieldcraft / Map', keyboard: 'I / U / K / M', controller: 'Command Radial' },
-      { action: 'Step Menu Tabs', keyboard: 'PgUp / PgDn', controller: 'LB / RB' },
+      { action: 'Step Menu Tabs', keyboard: '[ / ]', controller: 'LB / RB' },
+      { action: 'Scroll Panel', keyboard: 'PgUp / PgDn', controller: 'LT / RT' },
       { action: 'Pause / Back', keyboard: 'Esc', controller: 'Start / B' },
     ],
   },

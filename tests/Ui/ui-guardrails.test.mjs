@@ -774,3 +774,11 @@ test('Character Sheet labels player defeats accurately rather than as foes defea
   assert.match(charSrc, /addFact\('Times Defeated'/, 'player defeat count is labelled Times Defeated');
   assert.match(charSrc, /\(Max\)/, 'Character Sheet indicates max level when nextLevelExperience is omitted (#11785 R11785-23)');
 });
+
+test('Controls distinguishes keyboard tab stepping ([ / ]) from panel scrolling (PgUp / PgDn) (#11784 R11784-21)', () => {
+  const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
+  const optsSrc = readFileSync(join(uiRoot, 'options.ts'), 'utf8');
+  assert.match(navSrc, /event\.code === 'BracketLeft' \|\| event\.code === 'BracketRight'[\s\S]*?top\.panel\(/, '[ / ] steps menu tabs via top.panel');
+  assert.match(optsSrc, /Step Menu Tabs',\s*keyboard:\s*'\[ \/ \]'/, 'Controls advertises [ / ] for Step Menu Tabs');
+  assert.match(optsSrc, /Scroll Panel',\s*keyboard:\s*'PgUp \/ PgDn'/, 'Controls advertises PgUp / PgDn for Scroll Panel');
+});
