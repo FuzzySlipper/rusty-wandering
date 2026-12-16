@@ -190,20 +190,23 @@ body, dialog {
 
 .wy-hud:not(.keyed-navigation) button:not(.wy-slot, [role="tab"], .wy-choice-row, .wy-radial-command, .wy-dev-btn):hover:not(:disabled),
 .wy-hud button:not(.wy-slot, [role="tab"], .wy-choice-row, .wy-radial-command, .wy-dev-btn):is(:focus-visible, :where(.keyed-navigation) :focus):not(:disabled) {
-  border-image-source: var(--skin-chrome-button-focus, none);
+  border-width: var(--skin-chrome-button-focus-width, var(--skin-chrome-button-width, var(--border-control)));
+  border-image: var(--skin-chrome-button-focus, var(--skin-chrome-button, none)) var(--skin-chrome-button-focus-slice, var(--skin-chrome-button-slice, 100%)) fill / var(--skin-chrome-button-focus-width, var(--skin-chrome-button-width, var(--border-control))) stretch;
   border-color: var(--accent-bright);
   background: var(--skin-button-face, var(--surface-chrome-hover));
 }
 
 .wy-hud button:not(.wy-slot, [role="tab"], .wy-choice-row, .wy-radial-command, .wy-dev-btn):active:not(:disabled),
 .wy-hud button:not(.wy-slot, [role="tab"], .wy-choice-row, .wy-radial-command, .wy-dev-btn)[aria-pressed="true"] {
-  border-image-source: var(--skin-chrome-button-pressed, none);
+  border-width: var(--skin-chrome-button-pressed-width, var(--skin-chrome-button-width, var(--border-control)));
+  border-image: var(--skin-chrome-button-pressed, var(--skin-chrome-button, none)) var(--skin-chrome-button-pressed-slice, var(--skin-chrome-button-slice, 100%)) fill / var(--skin-chrome-button-pressed-width, var(--skin-chrome-button-width, var(--border-control))) stretch;
   border-color: var(--accent-bright);
   background: var(--skin-button-face, var(--surface-chrome-active));
 }
 
 .wy-hud button:not(.wy-slot, [role="tab"], .wy-choice-row, .wy-radial-command, .wy-dev-btn):disabled {
-  border-image-source: var(--skin-chrome-button-disabled, none);
+  border-width: var(--skin-chrome-button-disabled-width, var(--skin-chrome-button-width, var(--border-control)));
+  border-image: var(--skin-chrome-button-disabled, var(--skin-chrome-button, none)) var(--skin-chrome-button-disabled-slice, var(--skin-chrome-button-slice, 100%)) fill / var(--skin-chrome-button-disabled-width, var(--skin-chrome-button-width, var(--border-control))) stretch;
   border-color: var(--border-chrome-subtle);
   color: var(--ink-chrome-dim);
   cursor: var(--wy-cursor);
@@ -228,7 +231,8 @@ body, dialog {
 }
 
 .wy-hud [role="tab"][aria-selected="true"] {
-  border-image-source: var(--skin-chrome-tab-active, none);
+  border-width: var(--skin-chrome-tab-active-width, var(--border-control));
+  border-image: var(--skin-chrome-tab-active, none) var(--skin-chrome-tab-active-slice, 100%) fill / var(--skin-chrome-tab-active-width, var(--border-control)) stretch;
   border-color: var(--accent-bright);
   background: var(--skin-tab-active-face, var(--surface-chrome-raised));
   color: var(--ink-chrome-bright);

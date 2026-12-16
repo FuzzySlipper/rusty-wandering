@@ -121,12 +121,15 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     openCastingRing: () => castingRing.open(),
     isWorldMapOpen: () => world.isOpen(),
   });
-  suspendModals = (open: boolean) => {
-    menu.setSuspended(open);
-    screens.setSuspended(open);
-    commandRadial.setSuspended(open);
-    castingRing.setSuspended(open);
+  const applyModalSuspension = (devOpen = developer.isOpen() || layers.developer): void => {
+    // Keep sibling/background dialogs suspended while Developer Tools OR a blocking travel/loading modal owns the top layer (#11782 R11782-13).
+    const suspended = devOpen || world.hasEvent() || loading.isOpen();
+    menu.setSuspended(suspended);
+    screens.setSuspended(suspended);
+    commandRadial.setSuspended(suspended);
+    castingRing.setSuspended(suspended);
   };
+  suspendModals = (open: boolean) => applyModalSuspension(open);
   isDeveloperBlocked = () => loading.isOpen() || confirm.open() || selectList.isOpen() || world.hasEvent();
 
   const navigation = mountNavigation(shell, context.input, {
@@ -194,6 +197,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     extraNeedsCursor: () => confirm.open() || selectList.isOpen() || world.hasEvent(),
     onSync: () => {
       if (isDeveloperBlocked() && (developer.isOpen() || layers.developer)) developer.close();
+      applyModalSuspension();
       confirm.dropIfOwnerClosed();
       navigation.refresh();
     },

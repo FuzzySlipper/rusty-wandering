@@ -528,8 +528,8 @@ test('Pack and Hotbar emit data-icon hooks and shell wires applySkin (#11782 R11
 
 test('Developer Tools suspends all modal surfaces including Casting Ring and Command Radial (#11782 R11782-6)', () => {
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
-  assert.match(mainSrc, /castingRing\.setSuspended\(open\)/, 'Casting Ring suspends when Developer Tools opens');
-  assert.match(mainSrc, /commandRadial\.setSuspended\(open\)/, 'Command Radial suspends when Developer Tools opens');
+  assert.match(mainSrc, /castingRing\.setSuspended\(suspended\)/, 'Casting Ring suspends when Developer Tools or blocking modals open');
+  assert.match(mainSrc, /commandRadial\.setSuspended\(suspended\)/, 'Command Radial suspends when Developer Tools or blocking modals open');
 });
 
 test('Player Menu shortcuts ignore World Map and never leak layers.screen (#11784 R11784-12)', () => {
@@ -578,16 +578,18 @@ test('Button-only skin kit preserves idle and selected Player Menu tab fills (#1
   const css = readFileSync(join(uiRoot, 'skin.css'), 'utf8');
   const ts = readFileSync(join(uiRoot, 'skin.ts'), 'utf8');
   assert.match(css, /\[role="tab"\][\s\S]*?var\(--skin-tab-face, var\(--surface-chrome-inset\)\)/, 'idle tab uses --skin-tab-face, not --skin-button-face');
+  assert.match(css, /\[role="tab"\]\[aria-selected="true"\][\s\S]*?border-image:\s*var\(--skin-chrome-tab-active, none\)\s+var\(--skin-chrome-tab-active-slice, 100%\)\s+fill\s*\/\s*var\(--skin-chrome-tab-active-width, var\(--border-control\)\)\s+stretch/, 'active tab uses its own slice and width with fill (#11782 R11782-12)');
   assert.match(css, /\[role="tab"\]\[aria-selected="true"\][\s\S]*?var\(--skin-tab-active-face, var\(--surface-chrome-raised\)\)/, 'selected tab uses --skin-tab-active-face');
   assert.match(ts, /--skin-chrome-tab.*--skin-tab-face/, 'skin.ts gates --skin-tab-face on --skin-chrome-tab');
   assert.match(ts, /--skin-chrome-tab-active.*--skin-tab-active-face/, 'skin.ts gates --skin-tab-active-face on --skin-chrome-tab-active');
 });
 
-test('Developer Tools rechecks blocking decisions after catalog fetch and closes if one arrives (#11782 R11782-11)', () => {
+test('Developer Tools rechecks blocking decisions after catalog fetch and keeps suspended dialogs behind pending travel decisions (#11782 R11782-11, R11782-13)', () => {
   const devSrc = readFileSync(join(uiRoot, 'developer.ts'), 'utf8');
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
   assert.match(devSrc, /shell = mountShell\(refusal\);[\s\S]*?if \(isBlocked\?\.\(\)\) return;/, 'toggle rechecks isBlocked after async catalog fetch');
   assert.match(mainSrc, /isDeveloperBlocked\(\)[\s\S]*?developer\.close\(\)/, 'main.ts closes Developer Tools if a blocking modal arrives while active');
+  assert.match(mainSrc, /const suspended = devOpen \|\| world\.hasEvent\(\) \|\| loading\.isOpen\(\)/, 'suspended dialogs stay behind active travel events when Developer Tools closes');
 });
 
 test('Command Radial wires C# buildAllowed/buildReason and compass suppresses overworld markers underground (#11783 R11783-11, R11783-12)', () => {
