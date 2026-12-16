@@ -135,6 +135,9 @@ internal readonly record struct DiscoveryUiFacts(
     string LastFound,
     string Journal);
 
+/// <summary>C#-owned eligible move and half-split target slots for one occupied inventory slot (#11784 R11784-5).</summary>
+internal readonly record struct SlotDropRule(int Slot, IReadOnlyList<int> MoveTargets, IReadOnlyList<int> SplitTargets);
+
 /// <summary>
 /// What the player carries, for the UI projection: the items as one line, each occupied slot as a
 /// <c>slot|id|name|count|use</c> entry (use is food, healing, light or material), the recipe book as
@@ -157,6 +160,9 @@ internal readonly record struct InventoryUiFacts(string Carried, string Items, s
 
     /// <summary>Ordered buffer of all automatic pickup / supply-cache outcomes so multi-drop ticks never lose earlier pickups.</summary>
     internal IReadOnlyList<UiOutcomeEntry>? PassiveOutcomes { get; init; }
+
+    /// <summary>C#-owned valid move/split destinations computed by <see cref="Inventory.InventorySlots.PlanMove"/> (#11784 R11784-5).</summary>
+    internal IReadOnlyList<SlotDropRule>? SlotDropRules { get; init; }
 }
 
 /// <summary>

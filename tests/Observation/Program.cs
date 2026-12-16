@@ -1312,6 +1312,23 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal(true, undoReadyRadial.GetProperty("undoAllowed").GetBoolean(), "radialContext.undoAllowed flips true after placement");
     Check.Equal(string.Empty, undoReadyRadial.GetProperty("undoReason").GetString(), "radialContext.undoReason clears when undo is available");
 
+    // C#-owned slotDropRules projection computed from InventorySlots.PlanMove (#11784 R11784-5)
+    UiValue dropProjected = ProductUiProjection.Create(
+        sceneFacts: null, player: null, discovery: null, actions: null, conditions: null, survival: null,
+        inventory: new InventoryUiFacts("4 torch, 2 ration", "0|torch|Torch|4|light;1|ration|Ration|2|food", "", 6, 120, 4, "none")
+        {
+            HotbarSlots = 9,
+            PackSlots = 27,
+            SlotDropRules = [new SlotDropRule(0, [1, 2, 3], [2, 3])],
+        },
+        dungeon: null);
+    using JsonDocument dropDoc = JsonDocument.Parse(UiValueJson.Encode(dropProjected));
+    JsonElement rule0 = dropDoc.RootElement.GetProperty("slotDropRules").GetProperty("0");
+    int[] projMove = [.. rule0.GetProperty("move").EnumerateArray().Select(e => e.GetInt32())];
+    int[] projSplit = [.. rule0.GetProperty("split").EnumerateArray().Select(e => e.GetInt32())];
+    Check.That(!projMove.Contains(0) && projMove.Contains(1) && projMove.Contains(2), "slotDropRules.move excludes self, allows swap onto slot 1 and move to empty slot 2");
+    Check.That(!projSplit.Contains(0) && !projSplit.Contains(1) && projSplit.Contains(2), "slotDropRules.split rejects different-item slot 1 and allows empty slot 2");
+
     // Separate space (dungeon/cave) suppresses overworld compass targets and explains Build Mode refusal (#11783 R11783-11, R11783-12)
     UiValue caveProjected = ProductUiProjection.Create(
         sceneFacts: null,

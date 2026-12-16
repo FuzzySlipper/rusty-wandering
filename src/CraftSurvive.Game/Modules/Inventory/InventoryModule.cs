@@ -45,6 +45,8 @@ internal sealed class InventoryModule : IProductModule
     private readonly List<UiOutcomeEntry> passiveOutcomes = [];
     private IReadOnlyList<UiOutcomeEntry> passiveSnapshot = [];
     private long passiveSnapshotId;
+    private string? dropRulesSource;
+    private IReadOnlyList<SlotDropRule>? dropRulesSnapshot;
     private InventoryUiFacts? published;
 
     /// <summary>The hotbar slot the player has selected, whose item the use action uses.</summary>
@@ -465,6 +467,27 @@ internal sealed class InventoryModule : IProductModule
 
     private static string Describe(IEnumerable<ItemCount> items) => string.Join(", ", items.Select(item => $"{item.Count} {item.Item.Id}"));
 
+    private static IReadOnlyList<SlotDropRule> BuildSlotDropRules(IReadOnlyList<SlotContents> held)
+    {
+        List<SlotDropRule> rules = new(held.Count);
+        foreach (SlotContents source in held)
+        {
+            if (source.Count <= 0) continue;
+            List<int> move = [];
+            List<int> split = [];
+            int half = source.Count > 1 ? (source.Count + 1) / 2 : 0;
+            for (int to = 0; to < InventorySlots.Count; to++)
+            {
+                if (InventorySlots.PlanMove(held, source.Slot, to, 0).Refusal is null) move.Add(to);
+                if (half > 0 && InventorySlots.PlanMove(held, source.Slot, to, half).Refusal is null) split.Add(to);
+            }
+
+            rules.Add(new SlotDropRule(source.Slot, move, split));
+        }
+
+        return rules;
+    }
+
     /// <summary>Publishes what is carried, what can be made, and what can be used, when any of it changed.</summary>
     private void Publish()
     {
@@ -474,9 +497,17 @@ internal sealed class InventoryModule : IProductModule
             passiveSnapshotId = passiveOutcomeId;
         }
 
+        IReadOnlyList<SlotContents> held = Held();
+        string slotsText = string.Join(";", held.Select(contents => $"{contents.Slot}|{contents.Item.Id}|{contents.Item.Name}|{contents.Count}|{UseName(contents.Item.Use)}"));
+        if (!string.Equals(dropRulesSource, slotsText, StringComparison.Ordinal))
+        {
+            dropRulesSource = slotsText;
+            dropRulesSnapshot = BuildSlotDropRules(held);
+        }
+
         InventoryUiFacts facts = new(
             Carried(),
-            string.Join(";", Held().Select(contents => $"{contents.Slot}|{contents.Item.Id}|{contents.Item.Name}|{contents.Count}|{UseName(contents.Item.Use)}")),
+            slotsText,
             string.Join(";", Recipes.All.Select(recipe =>
                 $"{recipe.Id}|{recipe.Output.Item.Name}|{recipe.Output.Count}|{string.Join("+", recipe.Inputs.Select(input => $"{input.Item.Name}*{input.Count}"))}|{(Craftable(recipe) ? 1 : 0)}")),
             Load(),
@@ -489,6 +520,7 @@ internal sealed class InventoryModule : IProductModule
             Selected = selected,
             PassiveOutcomeId = passiveOutcomeId,
             PassiveOutcomes = passiveSnapshot,
+            SlotDropRules = dropRulesSnapshot,
         };
         if (published != facts)
         {

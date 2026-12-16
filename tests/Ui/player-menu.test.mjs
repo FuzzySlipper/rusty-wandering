@@ -1,0 +1,604 @@
+/**
+ * Mounted behavioral tests for the unified RPG Player Menu (`screens.ts`), focus navigation
+ * (`navigation.ts`), C#-owned `slotDropRules` drag/split placement (`drag.ts`), Item Action Bar,
+ * confirmed Discard (`confirm.ts`), and two-pane Sled Cargo transfers (`transfer.ts`) (#11784 R11784-4, R11784-5, R11784-7, R11784-16).
+ */
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const compiledRoot = join(repoRoot, 'src/ui/generated/source');
+
+// Stub Engine-provided runtime bare specifiers so compiled UI modules mount directly in Node 24.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@rusty-engine/live-debug' || specifier === '@rusty-engine/video-options') {
+      return { url: `stub:///${specifier}`, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === 'stub:///@rusty-engine/live-debug') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: 'export function createLiveDebugHttpTransport() { return { execute: async () => ({ ok: true, output: "" }) }; }',
+      };
+    }
+    if (url === 'stub:///@rusty-engine/video-options') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: 'export function mountVideoOptions() { return { dispose() {} }; }',
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+function createDomEnv() {
+  const winListeners = new Map();
+  const docListeners = new Map();
+  let activeElement = null;
+
+  class FakeEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.defaultPrevented = false;
+      this.propagationStopped = false;
+      this.target = null;
+      this.currentTarget = null;
+      Object.assign(this, init);
+    }
+    preventDefault() { if (this.cancelable !== false) this.defaultPrevented = true; }
+    stopPropagation() { this.propagationStopped = true; }
+    stopImmediatePropagation() { this.propagationStopped = true; }
+  }
+
+  class FakeCustomEvent extends FakeEvent {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.detail = init.detail;
+    }
+  }
+
+  class FakeClassList {
+    constructor(el) { this._el = el; this._set = new Set(); }
+    _sync() { this._el._className = Array.from(this._set).join(' '); }
+    add(...names) { for (const n of names) if (n) this._set.add(n); this._sync(); }
+    remove(...names) { for (const n of names) this._set.delete(n); this._sync(); }
+    toggle(name, force) {
+      const has = this._set.has(name);
+      const next = force === undefined ? !has : Boolean(force);
+      if (next) this._set.add(name);
+      else this._set.delete(name);
+      this._sync();
+      return next;
+    }
+    contains(name) { return this._set.has(name); }
+    setFromString(str) {
+      this._set = new Set(String(str || '').split(/\s+/).filter(Boolean));
+      this._sync();
+    }
+  }
+
+  function matchesSimple(el, selector) {
+    return selector.split(',').some((part) => {
+      const s = part.trim();
+      if (!s) return false;
+      if (s.includes(':not(')) {
+        const idx = s.indexOf(':not(');
+        const end = s.indexOf(')', idx);
+        const base = s.slice(0, idx) + s.slice(end + 1);
+        const inner = s.slice(idx + 5, end);
+        if (matchesSimple(el, inner)) return false;
+        return base.trim() ? matchesSimple(el, base.trim()) : true;
+      }
+      if (s.includes(' ')) return false;
+      let rest = s;
+      const tagMatch = rest.match(/^[a-zA-Z0-9_-]+/);
+      if (tagMatch) {
+        if (el.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
+        rest = rest.slice(tagMatch[0].length);
+      }
+      for (const m of rest.matchAll(/#([a-zA-Z0-9_-]+)/g)) {
+        if (el.id !== m[1]) return false;
+      }
+      for (const m of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+        if (!el.classList.contains(m[1])) return false;
+      }
+      for (const m of rest.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) {
+        const attr = m[1];
+        const expected = m[2];
+        const actual = el.getAttribute(attr);
+        if (actual === null) return false;
+        if (expected !== undefined && actual !== expected) return false;
+      }
+      if (rest.includes(':disabled') && !el.disabled) return false;
+      return true;
+    });
+  }
+
+  class FakeElement {
+    constructor(tag, doc) {
+      this.tagName = tag.toUpperCase();
+      this.ownerDocument = doc;
+      this.parentElement = null;
+      this.children = [];
+      this.attrs = new Map();
+      this.listeners = new Map();
+      this.dataset = new Proxy({}, {
+        get: (_, prop) => {
+          const attr = 'data-' + String(prop).replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+          return this.attrs.has(attr) ? this.attrs.get(attr) : undefined;
+        },
+        set: (_, prop, val) => {
+          const attr = 'data-' + String(prop).replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+          this.attrs.set(attr, String(val));
+          return true;
+        },
+        deleteProperty: (_, prop) => {
+          const attr = 'data-' + String(prop).replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+          this.attrs.delete(attr);
+          return true;
+        },
+      });
+      this.classList = new FakeClassList(this);
+      this._className = '';
+      this.style = { setProperty() {}, removeProperty() {} };
+      this._textContent = '';
+      this.hidden = false;
+      this.disabled = false;
+      this.open = false;
+      this.value = '';
+      this.type = '';
+      this.name = '';
+      this.min = '';
+      this.max = '';
+      this.step = '';
+      this.tabIndex = -1;
+      this.scrollTop = 0;
+      this.scrollHeight = 400;
+      this.clientHeight = 400;
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === doc.documentElement) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+    get className() { return this._className; }
+    set className(v) { this.classList.setFromString(v); }
+    get textContent() {
+      if (this.children.length === 0) return this._textContent;
+      return this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join('');
+    }
+    set textContent(v) {
+      this.children = [];
+      this._textContent = String(v ?? '');
+    }
+    setAttribute(k, v) {
+      const val = String(v);
+      this.attrs.set(k, val);
+      if (k === 'class') this.classList.setFromString(val);
+      if (k === 'hidden') this.hidden = true;
+      if (k === 'disabled') this.disabled = true;
+      if (k === 'tabindex') this.tabIndex = Number(val);
+    }
+    getAttribute(k) {
+      if (k === 'hidden') return this.hidden ? '' : null;
+      if (k === 'disabled') return this.disabled ? '' : null;
+      if (k === 'tabindex') return this.tabIndex >= 0 ? String(this.tabIndex) : this.attrs.get(k) ?? null;
+      return this.attrs.has(k) ? this.attrs.get(k) : null;
+    }
+    removeAttribute(k) {
+      this.attrs.delete(k);
+      if (k === 'hidden') this.hidden = false;
+      if (k === 'disabled') this.disabled = false;
+    }
+    append(...items) {
+      for (const item of items) {
+        if (item == null) continue;
+        if (typeof item === 'string') { this.children.push(item); continue; }
+        if (item.parentElement) item.remove();
+        item.parentElement = this;
+        this.children.push(item);
+      }
+    }
+    replaceChildren(...items) {
+      for (const c of this.children) if (c && typeof c === 'object') c.parentElement = null;
+      this.children = [];
+      this.append(...items);
+    }
+    remove() {
+      if (!this.parentElement) return;
+      const idx = this.parentElement.children.indexOf(this);
+      if (idx >= 0) this.parentElement.children.splice(idx, 1);
+      this.parentElement = null;
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+    matches(selector) { return matchesSimple(this, selector); }
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches && cur.matches(selector)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    querySelectorAll(selector) {
+      const out = [];
+      const walk = (node) => {
+        for (const c of node.children) {
+          if (!c || typeof c !== 'object') continue;
+          if (c.matches(selector)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; }
+    getClientRects() { return this.hidden ? [] : [this.getBoundingClientRect()]; }
+    showModal() { this.open = true; }
+    close() {
+      if (!this.open) return;
+      this.open = false;
+      this.dispatchEvent(new FakeEvent('close', { bubbles: false }));
+    }
+    focus() {
+      activeElement = this;
+      this.dispatchEvent(new FakeEvent('focus', { bubbles: false }));
+      this.dispatchEvent(new FakeEvent('focusin', { bubbles: true }));
+    }
+    blur() { if (activeElement === this) activeElement = null; }
+    addEventListener(type, fn, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      const list = this.listeners.get(key) ?? [];
+      list.push(fn);
+      this.listeners.set(key, list);
+    }
+    removeEventListener(type, fn, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      const list = this.listeners.get(key);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    }
+    dispatchEvent(event) {
+      event.target = this;
+      const path = [];
+      for (let cur = this; cur; cur = cur.parentElement) path.push(cur);
+      const run = (target, capture) => {
+        const key = `${event.type}:${capture}`;
+        const map = target === win ? winListeners : target === doc ? docListeners : target.listeners;
+        for (const fn of [...(map.get(key) ?? [])]) {
+          if (event.propagationStopped) break;
+          event.currentTarget = target;
+          fn(event);
+        }
+      };
+      run(win, true);
+      run(doc, true);
+      for (let i = path.length - 1; i >= 0; i--) {
+        if (event.propagationStopped) break;
+        run(path[i], true);
+      }
+      for (let i = 0; i < path.length; i++) {
+        if (event.propagationStopped) break;
+        run(path[i], false);
+        if (!event.bubbles) break;
+      }
+      if (event.bubbles && !event.propagationStopped) {
+        run(doc, false);
+        run(win, false);
+      }
+      return !event.defaultPrevented;
+    }
+    click() {
+      if (this.disabled) return;
+      this.dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true }));
+    }
+  }
+
+  class FakeHTMLButtonElement extends FakeElement {}
+  class FakeHTMLInputElement extends FakeElement {}
+  class FakeHTMLSelectElement extends FakeElement { constructor(tag, doc) { super(tag, doc); this.options = []; this.selectedIndex = 0; } }
+
+  const win = {
+    Event: FakeEvent,
+    CustomEvent: FakeCustomEvent,
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: (id) => globalThis.clearTimeout(id),
+    getComputedStyle: () => ({ fontSize: '16px' }),
+    addEventListener(type, fn, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      const list = winListeners.get(key) ?? [];
+      list.push(fn);
+      winListeners.set(key, list);
+    },
+    removeEventListener(type, fn, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      const list = winListeners.get(key);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+  };
+
+  const doc = {
+    defaultView: win,
+    get activeElement() { return activeElement; },
+    createElement(tag) {
+      const lower = tag.toLowerCase();
+      if (lower === 'button') return new FakeHTMLButtonElement(tag, doc);
+      if (lower === 'input') return new FakeHTMLInputElement(tag, doc);
+      if (lower === 'select') return new FakeHTMLSelectElement(tag, doc);
+      return new FakeElement(tag, doc);
+    },
+    createElementNS(_ns, tag) { return new FakeElement(tag, doc); },
+    addEventListener(type, fn, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      const list = docListeners.get(key) ?? [];
+      list.push(fn);
+      docListeners.set(key, list);
+    },
+    removeEventListener(type, fn, capture = false) {
+      const key = `${type}:${Boolean(capture)}`;
+      const list = docListeners.get(key);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    dispatchEvent(event) {
+      const target = activeElement ?? doc.documentElement;
+      return target.dispatchEvent(event);
+    },
+  };
+  doc.documentElement = new FakeElement('html', doc);
+  const shell = doc.createElement('div');
+  shell.className = 'wy-hud';
+  doc.documentElement.append(shell);
+
+  return {
+    win, doc, shell, FakeEvent, FakeCustomEvent,
+    globals: {
+      window: win,
+      document: doc,
+      Element: FakeElement,
+      HTMLElement: FakeElement,
+      HTMLButtonElement: FakeHTMLButtonElement,
+      HTMLInputElement: FakeHTMLInputElement,
+      HTMLSelectElement: FakeHTMLSelectElement,
+      Event: FakeEvent,
+      CustomEvent: FakeCustomEvent,
+      MutationObserver: class { observe() {} disconnect() {} },
+    },
+  };
+}
+
+function withGlobals(overrides, fn) {
+  const saved = new Map();
+  for (const [k, v] of Object.entries(overrides)) {
+    saved.set(k, Object.getOwnPropertyDescriptor(globalThis, k));
+    Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+  }
+  return Promise.resolve().then(fn).finally(() => {
+    for (const [k, desc] of saved.entries()) {
+      if (desc === undefined) delete globalThis[k];
+      else Object.defineProperty(globalThis, k, desc);
+    }
+  });
+}
+
+function createFakePorts(initialValue) {
+  let current = { stream: 'craftsurvive.game', contract: 'craftsurvive.game.v1', value: initialValue };
+  const projSubs = new Set();
+  const inputSubs = new Set();
+  const claims = [];
+  return {
+    claims,
+    projection: {
+      current: () => current,
+      subscribe: (fn) => { projSubs.add(fn); return () => projSubs.delete(fn); },
+    },
+    pushProjection(nextValue) {
+      current = { stream: 'craftsurvive.game', contract: 'craftsurvive.game.v1', value: nextValue };
+      for (const fn of projSubs) fn(current);
+    },
+    input: {
+      subscribe: (fn) => { inputSubs.add(fn); return () => inputSubs.delete(fn); },
+    },
+    emitControllerButton(button, edge = 'pressed') {
+      for (const fn of inputSubs) fn({ fact: { kind: 'controller-button', button, edge } });
+    },
+    intents: {
+      claim(intent, payload) { claims.push({ intent, data: payload.data }); },
+    },
+  };
+}
+
+test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRules split/move, Action Bar, and Sled partial transfer (#11784 R11784-4, R11784-5, R11784-7, R11784-16)', async (t) => {
+  const screensPath = join(compiledRoot, 'screens.js');
+  const navPath = join(compiledRoot, 'navigation.js');
+  const confirmPath = join(compiledRoot, 'confirm.js');
+  if (!existsSync(screensPath) || !existsSync(navPath) || !existsSync(confirmPath)) {
+    t.skip('Run UI build before running mounted Player Menu tests');
+    return;
+  }
+
+  const env = createDomEnv();
+  await withGlobals(env.globals, async () => {
+    const { mountScreens } = await import(screensPath);
+    const { mountNavigation } = await import(navPath);
+    const { mountConfirm } = await import(confirmPath);
+
+    const baseState = {
+      menuPaused: 0,
+      menuQuit: 1,
+      menuTitle: 0,
+      worldMapOpen: 0,
+      hotbarSlots: 9,
+      packSlots: 27,
+      hotbarSelected: 0,
+      packLoad: 9,
+      packLimit: 120,
+      packItems: '0|torch|Torch|4|light;1|ration|Ration|2|food;9|bandage|Bandage|3|healing',
+      hotbarEntries: [
+        { slot: 0, kind: 'item', id: 'torch', label: 'Torch', count: 4, use: 'light', usable: true },
+        { slot: 1, kind: 'item', id: 'ration', label: 'Ration', count: 2, use: 'food', usable: true },
+        { slot: 2, kind: 'formula', id: 'composed', label: 'Composed', count: 0, use: 'formula', usable: true },
+      ],
+      slotDropRules: {
+        '0': { move: [1, 2, 3, 4], split: [2, 3, 4] },
+        '1': { move: [0, 2, 3, 4], split: [2, 3, 4] },
+        '9': { move: [0, 1, 2, 3], split: [2, 3] },
+      },
+      sledNear: 1,
+      sledLoad: 4,
+      sledLimit: 40,
+      sledCargo: 'torch|Torch|4',
+      sledNotice: '',
+      sledNoticeSeq: 0,
+    };
+
+    const ports = createFakePorts(baseState);
+    let nav;
+    const confirm = mountConfirm(env.shell, () => nav?.refresh());
+    const screens = mountScreens(env.shell, ports.intents, ports.projection, {
+      confirm,
+      onStateChange: () => nav?.refresh(),
+    });
+    nav = mountNavigation(env.shell, ports.input, {
+      onPlayEscape: () => screens.pause(),
+    });
+    nav.register({ name: 'confirm', root: confirm.dialog, layer: 100, isOpen: confirm.open, back: confirm.cancel });
+    nav.register({
+      name: 'screens',
+      root: screens.dialog,
+      layer: 90,
+      isOpen: screens.isOpen,
+      back: screens.close,
+      panel: screens.stepTab,
+      page: screens.pageScroll,
+      pageHint: screens.pageHint,
+    });
+
+    try {
+      // 1. Unified Pause & Tab Cycle (R11784-4, R11784-16): menuPaused=1 opens the SAME dialog on System (narrow)
+      ports.pushProjection({ ...baseState, menuPaused: 1 });
+      assert.equal(screens.isOpen(), true, 'menuPaused=1 opens unified Player Menu dialog');
+      assert.equal(screens.dialog.dataset.size, 'narrow', 'System main menu uses narrow size');
+      assert.equal(screens.dialog.querySelector('#wy-screen-title').textContent, 'Paused');
+
+      // Step forward with controller RB (button-5): System -> Pack & Gear (wide) -> Character (wide) -> Fieldcraft (wide) -> Journal & Map (full) -> System (narrow)
+      ports.emitControllerButton('button-5');
+      assert.equal(screens.dialog.dataset.size, 'wide', 'Pack & Gear uses wide size');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true');
+
+      ports.emitControllerButton('button-5');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="character"]').getAttribute('aria-selected'), 'true');
+      ports.emitControllerButton('button-5');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="fieldcraft"]').getAttribute('aria-selected'), 'true');
+      ports.emitControllerButton('button-5');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="journal"]').getAttribute('aria-selected'), 'true');
+      assert.equal(screens.dialog.dataset.size, 'full', 'Journal & Map uses full-screen size');
+      assert.equal(env.shell.classList.contains('is-fullscreen-dialog'), true, 'Full-screen Journal & Map marks host to hide overlapping play HUD');
+
+      // Keyboard BracketRight steps back to System (narrow)
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'BracketRight', bubbles: true, cancelable: true }));
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="system"]').getAttribute('aria-selected'), 'true');
+      assert.equal(screens.dialog.dataset.size, 'narrow');
+      assert.equal(env.shell.classList.contains('is-fullscreen-dialog'), false, 'Leaving full-screen tab clears fullscreen HUD mask');
+
+      // Controller Back (button-1) closes unified dialog and claims menu-resume
+      ports.emitControllerButton('button-1');
+      assert.equal(screens.isOpen(), false, 'controller B closes unified dialog');
+      assert.ok(ports.claims.some((c) => c.data.action === 'menu-resume'), 'closing paused Player Menu claims menu-resume');
+      ports.pushProjection({ ...baseState, menuPaused: 0 });
+      ports.claims.length = 0;
+
+      // 2. Pack Split-half driven by C# slotDropRules (R11784-5): invalid drop refused without ending placement; valid drop emits move
+      screens.open('pack');
+      const slotBtn = (idx) => screens.dialog.querySelector(`[data-slot="${idx}"]`);
+      slotBtn(0).click();
+      const splitBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.includes('Split half'));
+      assert.ok(splitBtn, 'Split half action is shown for multi-count Torch stack');
+      splitBtn.click();
+
+      assert.equal(slotBtn(0).classList.contains('is-drop-invalid'), true, 'source slot 0 is invalid');
+      assert.equal(slotBtn(1).classList.contains('is-drop-invalid'), true, 'different-item slot 1 is invalid per C# slotDropRules.split');
+      assert.equal(slotBtn(2).classList.contains('is-drop-valid'), true, 'empty slot 2 is valid per C# slotDropRules.split');
+
+      // Clicking invalid slot 1 must NOT send a move intent and must keep placement active
+      slotBtn(1).click();
+      assert.equal(ports.claims.length, 0, 'refused split target emits no move intent');
+      assert.equal(slotBtn(2).classList.contains('is-drop-valid'), true, 'placement stays active after invalid target');
+
+      // Clicking valid slot 2 completes the split move with exact count=2
+      slotBtn(2).click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 0, to: 2, count: 2 });
+      ports.claims.length = 0;
+
+      // 3. Action Bar: Assign Hotbar skips occupied slots 0/1 and formula-bound slot 2 -> picks slot 3
+      slotBtn(9).click();
+      const assignBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Assign Hotbar');
+      assert.ok(assignBtn, 'Assign Hotbar action appears for pack slot 9');
+      assignBtn.click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 9, to: 3 });
+      ports.claims.length = 0;
+
+      // Action Bar: Discard requires explicit confirmation; cancel emits nothing, confirm claims discard
+      slotBtn(9).click();
+      const discardBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard all'));
+      discardBtn.click();
+      assert.equal(confirm.open(), true, 'Discard opens confirmation modal');
+      confirm.cancel();
+      assert.equal(ports.claims.length, 0, 'cancelling Discard claims nothing');
+
+      discardBtn.click();
+      assert.equal(confirm.open(), true);
+      const acceptDiscard = confirm.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard'));
+      acceptDiscard.click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'drop', slot: 9, count: 3 });
+      ports.claims.length = 0;
+
+      // 4. Two-pane Sled Cargo partial transfer + refusal quantity persistence
+      const sledTab = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Sled Cargo'));
+      assert.ok(sledTab, 'Sled Cargo sub-view tab is present when near sled');
+      sledTab.click();
+      const takeSteppers = screens.dialog.querySelectorAll('[data-stepper="down"]');
+      assert.ok(takeSteppers.length > 0, 'Sled Cargo renders quantity steppers');
+      // Step Torch count on Sled down from 4 -> 1 and click Take
+      takeSteppers[0].click(); takeSteppers[0].click(); takeSteppers[0].click();
+      screens.dialog.querySelector('[data-sled-op="take"]').click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'sled', op: 'take', item: 'torch', count: 1 });
+
+      // Refusal redraw preserves chosen count 1
+      ports.claims.length = 0;
+      ports.pushProjection({ ...baseState, sledNotice: 'The pack is full.', sledNoticeSeq: 2 });
+      screens.dialog.querySelector('[data-sled-op="take"]').click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'sled', op: 'take', item: 'torch', count: 1 });
+    } finally {
+      nav.dispose();
+      screens.dispose();
+      confirm.dispose();
+    }
+  });
+});

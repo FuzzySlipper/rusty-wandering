@@ -190,6 +190,7 @@ internal static class ProductUiProjection
             AddNumber("torches", carried.Torches);
             AddText("lastInventory", carried.Last);
             fields.Add(("hotbarEntries", BuildHotbarEntries(builder, carried, actions)));
+            fields.Add(("slotDropRules", BuildSlotDropRulesNode(builder, carried.SlotDropRules)));
         }
 
         if (dungeon is DungeonUiFacts below)
@@ -554,6 +555,24 @@ internal static class ProductUiProjection
     /// Emits typed mixed-slot hotbar entries merging C#-owned non-item bindings (<c>formula</c>,
     /// <c>action</c>, <c>technique</c>) with inventory <c>item</c> slots and <c>empty</c> slots (#11785).
     /// </summary>
+    private static uint BuildSlotDropRulesNode(UiValueBuilder builder, IReadOnlyList<SlotDropRule>? rules)
+    {
+        if (rules is null || rules.Count == 0) return builder.Object([]);
+        List<(string Key, uint Value)> entries = new(rules.Count);
+        foreach (SlotDropRule rule in rules)
+        {
+            List<uint> moveNodes = new(rule.MoveTargets.Count);
+            foreach (int slot in rule.MoveTargets) moveNodes.Add(builder.Number(slot));
+            List<uint> splitNodes = new(rule.SplitTargets.Count);
+            foreach (int slot in rule.SplitTargets) splitNodes.Add(builder.Number(slot));
+            entries.Add((rule.Slot.ToString(CultureInfo.InvariantCulture), builder.Object(
+                ("move", builder.Array(moveNodes)),
+                ("split", builder.Array(splitNodes)))));
+        }
+
+        return builder.Object(entries);
+    }
+
     private static uint BuildHotbarEntries(UiValueBuilder builder, InventoryUiFacts carried, ActionUiFacts? actions)
     {
         int slotCount = Math.Max(0, (int)Math.Round(carried.HotbarSlots));

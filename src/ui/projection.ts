@@ -331,6 +331,34 @@ export function readProjectedUiScale(values: Values): { readonly chosen: number 
   return { chosen, range };
 }
 
+/** C#-owned valid move & half-split target slots for one occupied inventory slot (#11784 R11784-5). */
+export interface ProjectedSlotDropRule {
+  readonly move: ReadonlySet<number>;
+  readonly split: ReadonlySet<number>;
+}
+
+/** Validates C#-owned `slotDropRules` computed by `InventorySlots.PlanMove` (#11784 R11784-5). */
+export function readProjectedSlotDropRules(values: Values): ReadonlyMap<number, ProjectedSlotDropRule> | null {
+  const raw = values['slotDropRules'];
+  if (!isRecord(raw)) return null;
+  const out = new Map<number, ProjectedSlotDropRule>();
+  for (const [key, entry] of Object.entries(raw)) {
+    const slot = Number(key);
+    if (!Number.isInteger(slot) || slot < 0 || !isRecord(entry)) continue;
+    const toSet = (arr: unknown): ReadonlySet<number> => {
+      const set = new Set<number>();
+      if (Array.isArray(arr)) {
+        for (const n of arr) {
+          if (typeof n === 'number' && Number.isInteger(n) && n >= 0) set.add(n);
+        }
+      }
+      return set;
+    };
+    out.set(slot, { move: toSet(entry['move']), split: toSet(entry['split']) });
+  }
+  return out;
+}
+
 /** Validates C#-owned bindable hotbar catalog entries (`bindableHotbarEntries`, #11785 R11785-9). */
 export function readProjectedBindableEntries(values: Values): readonly ProjectedBindOption[] {
   const raw = values['bindableHotbarEntries'];

@@ -12,10 +12,10 @@ import { drawMap, mark, places, standing } from './map.js';
 import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
 import { FOCUSABLE } from './navigation.js';
 import { mountOptions } from './options.js';
-import { readProjectedBindableEntries, readProjectedHotbar, type ProjectedBindOption, type ProjectedHotbarEntry } from './projection.js';
+import { readProjectedBindableEntries, readProjectedHotbar, readProjectedSlotDropRules, type ProjectedBindOption, type ProjectedHotbarEntry } from './projection.js';
 import { redraw } from './redraw.js';
 import { mountScrollbar } from './scrollbar.js';
-import { canAcceptSlotDrop, createEquipmentButton, createSlotButton, EQUIPMENT, hotbarSlots, packSlots, pickAssignHotbarSlot, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
+import { createEquipmentButton, createSlotButton, EQUIPMENT, hotbarSlots, packSlots, pickAssignHotbarSlot, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
 import { buildTransferView } from './transfer.js';
 import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 
@@ -32,7 +32,7 @@ const ROW_SLOTS = 9;
 const REFUSAL_MS = 2400;
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
-export { canAcceptSlotDrop, pickAssignHotbarSlot };
+export { pickAssignHotbarSlot };
 
 export type ScreenTab = 'pack' | 'character' | 'fieldcraft' | 'journal' | 'system';
 export type ScreenDialogSize = 'narrow' | 'wide' | 'full';
@@ -80,7 +80,9 @@ const bearing = (dx: number, dz: number): string => {
 export interface PlayerScreens {
   readonly dialog: HTMLDialogElement;
   isOpen(): boolean;
+  isPaused(): boolean;
   open(tab: ScreenTab): void;
+  pause(): void;
   close(): void;
   stepTab(direction: -1 | 1): void;
   pageScroll(direction: -1 | 1): void;
@@ -94,6 +96,7 @@ export interface PlayerScreensCallbacks {
   readonly onPackOpenChange?: (open: boolean) => void;
   readonly openDeveloper?: () => void;
   readonly confirm?: ConfirmPrompt;
+  readonly onStateChange?: () => void;
 }
 
 interface DragPayload {
@@ -118,7 +121,7 @@ export function mountScreens(
   projection: RustyApplicationUiProjectionView | undefined,
   callbacks: PlayerScreensCallbacks = {},
 ): PlayerScreens {
-  const { onOpenWorldMap, onPackOpenChange, openDeveloper, confirm } = callbacks;
+  const { onOpenWorldMap, onPackOpenChange, openDeveloper, confirm, onStateChange } = callbacks;
   const doc = host.ownerDocument;
   const claim = (data: Readonly<Record<string, string | number>>): void => {
     intents?.claim(ACTION_INTENT, { kind: 'product-payload', contract: ACTION_CONTRACT, data });
@@ -221,7 +224,10 @@ export function mountScreens(
     return control;
   };
   const sysOptsHost = doc.createElement('div');
-  const sysOptions = mountOptions(sysOptsHost, intents, projection, systemStatus, () => scrollbar.update());
+  const sysOptions = mountOptions(sysOptsHost, intents, projection, systemStatus, () => {
+    scrollbar.update();
+    onStateChange?.();
+  });
   const sysOptionsPage = doc.createElement('div');
   sysOptionsPage.className = 'wy-page-stack';
   sysOptionsPage.append(sysOptsHost, makeSysBack());
@@ -240,6 +246,7 @@ export function mountScreens(
   systemRoot.append(systemNav, sysOptionsPage, sysWorldPage, sysDebugPage, systemStatus);
 
   let activeTab: ScreenTab | null = null;
+  let paused = false;
   let suspended = false;
   let latest: Values | null = null;
   let packSubView: 'pack' | 'sled' = 'pack';
@@ -257,7 +264,13 @@ export function mountScreens(
     sysOptionsPage.hidden = next !== 'options';
     sysWorldPage.hidden = next !== 'world';
     sysDebugPage.hidden = next !== 'debug';
-    if (activeTab === 'system') dialog.dataset.size = screenDialogSize('system', next);
+    if (activeTab === 'system') {
+      dialog.dataset.size = screenDialogSize('system', next);
+      title.textContent = next === 'options' ? 'Options'
+        : next === 'world' ? 'New Expedition'
+        : next === 'debug' ? 'Debug Starts'
+        : (paused ? 'Paused' : TAB_LABELS.system);
+    }
     const worldMsg = latest !== null ? (text(latest, 'worldMessage') ?? '') : '';
     if ((next === 'world' || next === 'debug') && worldMsg !== '') {
       systemStatus.textContent = worldMsg;
@@ -268,6 +281,7 @@ export function mountScreens(
     if (next === 'options') sysOptions.show();
     if (next === 'world') sysSeedInput.focus();
     scrollbar.update();
+    onStateChange?.();
   };
   showSystemPage('main');
 
@@ -285,7 +299,13 @@ export function mountScreens(
     },
     accepts(source, target) {
       if (target.dataset.slot === undefined || latest === null) return false;
-      return canAcceptSlotDrop(slotItems(latest), source, Number(target.dataset.slot));
+      // Drop/split eligibility comes solely from C#'s InventorySlots.PlanMove projection (#11784 R11784-5).
+      const rules = readProjectedSlotDropRules(latest);
+      if (rules === null) return false;
+      const entry = rules.get(source.item.slot);
+      if (!entry) return false;
+      const to = Number(target.dataset.slot);
+      return (source.count > 0 ? entry.split : entry.move).has(to);
     },
     drop(source, target) {
       const to = Number(target.dataset.slot);
@@ -876,8 +896,13 @@ export function mountScreens(
     return `${journalFilter}/${text(values, 'journalPlaces')}/${step('playerX')}/${step('playerZ')}`;
   };
 
-  const closeAll = (): void => {
-    if (activeTab === null) return;
+  const syncFullscreenClass = (): void => {
+    host.classList.toggle('is-fullscreen-dialog', dialog.open && activeTab === 'journal');
+  };
+
+  const closeAll = (resumeIfPaused = true): void => {
+    const wasPaused = paused;
+    if (activeTab === null && !wasPaused) return;
     activeTab = null;
     inspectedSlot = null;
     openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
@@ -885,13 +910,20 @@ export function mountScreens(
     showSystemPage('main');
     drag.release();
     if (dialog.open) dialog.close();
+    syncFullscreenClass();
+    if (wasPaused && resumeIfPaused) worldClaim({ action: 'menu-resume' });
     draw();
+    openLayer('menu', false);
     openLayer('screen', false);
+    onStateChange?.();
   };
 
   const draw = (): void => {
     onPackOpenChange?.(activeTab === 'pack');
     if (latest !== null) {
+      const nowPaused = number(latest, 'menuPaused') === 1;
+      const onTitle = number(latest, 'menuTitle') === 1;
+      const onWorldMap = number(latest, 'worldMapOpen') === 1;
       sysQuitBtn.hidden = number(latest, 'menuQuit') !== 1;
       sysDebugStarts.render(latest);
       const worldMsg = text(latest, 'worldMessage') ?? '';
@@ -902,18 +934,49 @@ export function mountScreens(
           systemStatus.hidden = false;
         }
       }
-      // Close the unified Player Menu if a world action (e.g., New Expedition) opened the World Map or Title (#11784 R11784-11).
-      if (activeTab !== null && (number(latest, 'worldMapOpen') === 1 || number(latest, 'menuTitle') === 1)) {
-        closeAll();
+      if (onTitle) {
+        paused = false;
+        if (activeTab !== null) closeAll(false);
+        return;
+      }
+      // Pause (Esc, controller Start, radial Pause Menu) opens the unified Player Menu directly on System (#11784 R11784-4).
+      if (nowPaused !== paused) {
+        paused = nowPaused;
+        if (paused) {
+          systemSubPage = 'main';
+          activeTab = 'system';
+          showSystemPage('main');
+          if (!suspended && !dialog.open) dialog.showModal();
+          openLayer('menu', true);
+          openLayer('screen', activeTab !== null && (dialog.open || suspended));
+        } else {
+          openLayer('menu', false);
+          if (activeTab === 'system') {
+            closeAll(false);
+            return;
+          }
+        }
+      }
+      // Close non-system gameplay tabs if World Map took over (#11784 R11784-11).
+      if (activeTab !== null && activeTab !== 'system' && onWorldMap) {
+        closeAll(false);
         return;
       }
     }
     if (activeTab === null) return;
 
-    title.textContent = TAB_LABELS[activeTab];
+    const onWorldMap = latest !== null && number(latest, 'worldMapOpen') === 1;
+    tablist.hidden = onWorldMap;
+    title.textContent = activeTab === 'system'
+      ? (systemSubPage === 'options' ? 'Options'
+        : systemSubPage === 'world' ? 'New Expedition'
+        : systemSubPage === 'debug' ? 'Debug Starts'
+        : (paused ? 'Paused' : TAB_LABELS.system))
+      : TAB_LABELS[activeTab];
     dialog.dataset.size = screenDialogSize(activeTab, systemSubPage);
     if (activeTab === 'journal') dialog.dataset.surface = 'paper';
     else delete dialog.dataset.surface;
+    syncFullscreenClass();
 
     for (const tab of TABS) {
       tabButtons[tab].setAttribute('aria-selected', String(tab === activeTab));
@@ -958,24 +1021,28 @@ export function mountScreens(
     closeAll();
   };
 
-  const isBlockedByWorldOrTitle = (): boolean =>
-    latest !== null && (number(latest, 'worldMapOpen') === 1 || number(latest, 'menuTitle') === 1);
+  const isBlockedByWorldOrTitle = (which?: ScreenTab): boolean => {
+    if (latest === null) return false;
+    if (number(latest, 'menuTitle') === 1) return true;
+    return which !== 'system' && number(latest, 'worldMapOpen') === 1;
+  };
 
   const selectTab = (which: ScreenTab): void => {
-    // Never open or leak `layers.screen` while the World Map or Title Screen owns the view (#11784 R11784-12).
-    if (isBlockedByWorldOrTitle()) {
-      closeAll();
+    // Never open or leak `layers.screen` while the World Map (for gameplay tabs) or Title Screen owns the view (#11784 R11784-12).
+    if (isBlockedByWorldOrTitle(which)) {
+      if (!paused) closeAll(false);
       return;
     }
     drag.release();
     if (which === 'pack' && activeTab !== 'pack') {
       openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
-    transferAmounts.clear();
+      transferAmounts.clear();
     }
     activeTab = which;
     if (!suspended && !dialog.open) dialog.showModal();
     draw();
     openLayer('screen', activeTab !== null && (dialog.open || suspended));
+    onStateChange?.();
   };
 
   const show = (which: ScreenTab): void => {
@@ -986,8 +1053,14 @@ export function mountScreens(
     selectTab(which);
   };
 
+  const pause = (): void => {
+    if (!paused) worldClaim({ action: 'menu-pause' });
+    else if (!dialog.open) selectTab('system');
+  };
+
   const stepTab = (direction: -1 | 1): void => {
     if (activeTab === null) return;
+    if (latest !== null && number(latest, 'worldMapOpen') === 1) return;
     const index = TABS.indexOf(activeTab);
     const next = TABS[(index + direction + TABS.length) % TABS.length]!;
     selectTab(next);
@@ -1045,7 +1118,9 @@ export function mountScreens(
   return {
     dialog,
     isOpen: () => dialog.open,
+    isPaused: () => paused,
     open: show,
+    pause,
     close,
     stepTab,
     pageScroll,
@@ -1058,12 +1133,15 @@ export function mountScreens(
         dialog.showModal();
         scrollbar.update();
       }
+      syncFullscreenClass();
     },
     dispose() {
       unsubscribe?.();
       window.removeEventListener('keydown', onKey, true);
       window.clearTimeout(refusalTimer);
       onPackOpenChange?.(false);
+      host.classList.remove('is-fullscreen-dialog');
+      openLayer('menu', false);
       openLayer('screen', false);
       scrollbar.dispose();
       sysOptions.dispose();

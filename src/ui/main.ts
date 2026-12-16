@@ -6,7 +6,6 @@ import { mountHotbar } from './hotbar.js';
 import { mountInteraction } from './interaction.js';
 import { layers } from './layers.js';
 import { mountLoading } from './loading.js';
-import { mountMenu } from './menu.js';
 import { CONTROLLER, mountNavigation } from './navigation.js';
 import { mountOverlay } from './overlay.js';
 import { mountCastingRing } from './radial.js';
@@ -99,32 +98,24 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     onPackOpenChange: (open) => hotbar.setSuppressed(open),
     openDeveloper,
     confirm,
+    onStateChange: () => sync(),
   });
   const town = mountTown(shell, context.ui, context.intents, context.projection, context.viewport);
   const castingRing = mountCastingRing(shell, context.intents, context.projection);
   const title = mountTitleScreen(shell, context.intents, context.projection, openDeveloper, confirm, () => sync());
-  const menu = mountMenu(shell, context.intents, context.projection, {
-    openDeveloper,
-    openWorldMap: () => world.open(),
-    openPack: () => screens.open('pack'),
-    openCharacter: () => screens.open('character'),
-    confirm,
-    onStateChange: () => sync(),
-  });
   const commandRadial = mountCommandRadial(shell, context.intents, context.projection, {
     openPack: () => screens.open('pack'),
     openCharacter: () => screens.open('character'),
     openFieldcraft: () => screens.open('fieldcraft'),
     openJournal: () => screens.open('journal'),
     openWorldMap: () => world.open(),
-    openMenu: () => menu.pause(),
+    openMenu: () => screens.pause(),
     openCastingRing: () => castingRing.open(),
     isWorldMapOpen: () => world.isOpen(),
   });
   const applyModalSuspension = (devOpen = developer.isOpen() || layers.developer): void => {
     // Keep sibling/background dialogs suspended while Developer Tools OR a blocking travel/loading modal owns the top layer (#11782 R11782-13).
     const suspended = devOpen || world.hasEvent() || loading.isOpen();
-    menu.setSuspended(suspended);
     screens.setSuspended(suspended);
     commandRadial.setSuspended(suspended);
     castingRing.setSuspended(suspended);
@@ -135,7 +126,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   const navigation = mountNavigation(shell, context.input, {
     isBlocked: () => layers.developer,
     onPlayEscape: () => {
-      if (!loading.isOpen() && !title.isOpen() && !menu.isOpen()) menu.pause();
+      if (!loading.isOpen() && !title.isOpen() && !screens.isOpen()) screens.pause();
     },
     captureButton: (button) => {
       if (loading.isOpen()) return true;
@@ -146,13 +137,13 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     },
     onButton: (button) => {
       if (confirm.open() || selectList.isOpen()) return;
-      if (COMMAND_RADIAL_BUTTONS.has(button) && !title.isOpen() && !menu.isOpen() && !screens.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen()) {
+      if (COMMAND_RADIAL_BUTTONS.has(button) && !title.isOpen() && !screens.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen()) {
         commandRadial.open('button');
         return;
       }
       if (button !== CONTROLLER.menu) return;
       if (title.isOpen()) title.start();
-      else if (menu.isOpen()) menu.back();
+      else if (screens.isOpen()) screens.close();
     },
     onButtonRelease: (button) => {
       if (COMMAND_RADIAL_BUTTONS.has(button) && commandRadial.isOpen()) {
@@ -166,20 +157,12 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     navigation.register({ name: 'loading', root: loading.dialog, layer: 110, isOpen: loading.isOpen, showHints: false }),
     navigation.register({ name: 'select-list', root: selectList.dialog, layer: 105, isOpen: selectList.isOpen, back: selectList.close, showHints: false }),
     navigation.register({ name: 'confirm', root: confirm.dialog, layer: 100, isOpen: confirm.open, back: confirm.cancel }),
-    navigation.register({
-      name: 'menu',
-      root: menu.dialog,
-      layer: 90,
-      isOpen: menu.isOpen,
-      back: menu.back,
-      panel: menu.stepTab,
-    }),
     navigation.register({ name: 'command-radial', root: commandRadial.dialog, layer: 85, isOpen: commandRadial.isOpen, back: commandRadial.back, showHints: false }),
     navigation.register({ name: 'casting-ring', root: castingRing.dialog, layer: 80, isOpen: castingRing.isOpen, back: castingRing.back, showHints: false }),
     navigation.register({
       name: 'screens',
       root: screens.dialog,
-      layer: 70,
+      layer: 90,
       isOpen: screens.isOpen,
       back: screens.close,
       panel: screens.stepTab,
@@ -196,12 +179,12 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       panel: title.stepTab,
     }),
     navigation.register({ name: 'town', root: town.root, layer: 50, isOpen: town.isOpen, back: town.back, initialFocus: town.initialFocus }),
-    navigation.register({ name: 'world-map', root: world.screen, layer: 40, isOpen: world.isOpen, back: () => menu.pause(), showHints: false }),
+    navigation.register({ name: 'world-map', root: world.screen, layer: 40, isOpen: world.isOpen, back: () => screens.pause(), showHints: false }),
   ];
 
   const interaction = mountInteraction(context.ui, {
     onLockLostInPlay: () => {
-      if (!loading.isOpen() && !title.isOpen() && !menu.isOpen()) menu.pause();
+      if (!loading.isOpen() && !title.isOpen() && !screens.isOpen()) screens.pause();
     },
     extraNeedsCursor: () => confirm.open() || selectList.isOpen() || world.hasEvent(),
     onSync: (mode) => {
@@ -231,7 +214,6 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       commandRadial.dispose();
       town.dispose();
       castingRing.dispose();
-      menu.dispose();
       title.dispose();
       hotbar.dispose();
       disposeOverlay();
