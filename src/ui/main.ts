@@ -147,12 +147,17 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     onButton: (button) => {
       if (confirm.open() || selectList.isOpen()) return;
       if (COMMAND_RADIAL_BUTTONS.has(button) && !title.isOpen() && !menu.isOpen() && !screens.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen()) {
-        commandRadial.open();
+        commandRadial.open('button');
         return;
       }
       if (button !== CONTROLLER.menu) return;
       if (title.isOpen()) title.start();
       else if (menu.isOpen()) menu.back();
+    },
+    onButtonRelease: (button) => {
+      if (COMMAND_RADIAL_BUTTONS.has(button) && commandRadial.isOpen()) {
+        commandRadial.releaseToggleButton();
+      }
     },
   });
 

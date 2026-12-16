@@ -1293,13 +1293,24 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.That(markerKinds.Contains("sled") && markerKinds.Contains("camp") && markerKinds.Contains("waypoint") && foundCavePoi,
         "compassMarkers includes sled, camp, waypoint, and 4-field DiscoveryModule cave mouth POI");
 
-    // Radial context carries current place, rest refusal, and build eligibility (#11783 R11783-5, R11783-11)
+    // Radial context carries current place, rest refusal, build eligibility, and undo eligibility (#11783 R11783-5, R11783-11, R11783-15)
     JsonElement radialCtx = root.GetProperty("radialContext");
     Check.Equal("The Gull's Rest", radialCtx.GetProperty("place").GetString(), "radialContext.place reflects active venue when facing a keeper");
     Check.Equal(false, radialCtx.GetProperty("restAllowed").GetBoolean(), "radialContext.restAllowed reflects hostile proximity");
     Check.Equal("Hostile creature 12 m away", radialCtx.GetProperty("restReason").GetString(), "radialContext.restReason comes from C#");
     Check.Equal(true, radialCtx.GetProperty("buildAllowed").GetBoolean(), "radialContext.buildAllowed is true in overworld");
     Check.Equal(string.Empty, radialCtx.GetProperty("buildReason").GetString(), "radialContext.buildReason is empty in overworld");
+    Check.Equal(false, radialCtx.GetProperty("undoAllowed").GetBoolean(), "radialContext.undoAllowed is false when no stamp exists");
+    Check.Equal("Nothing to undo.", radialCtx.GetProperty("undoReason").GetString(), "radialContext.undoReason explains empty undo history");
+
+    UiValue undoReadyProjected = ProductUiProjection.Create(
+        sceneFacts: null, player: null, discovery: null,
+        actions: new ActionUiFacts(1, 0, "wall", "Stone", UndoAllowed: true, UndoReason: string.Empty),
+        conditions: null, survival: null, inventory: null, dungeon: null);
+    using JsonDocument undoReadyDoc = JsonDocument.Parse(UiValueJson.Encode(undoReadyProjected));
+    JsonElement undoReadyRadial = undoReadyDoc.RootElement.GetProperty("radialContext");
+    Check.Equal(true, undoReadyRadial.GetProperty("undoAllowed").GetBoolean(), "radialContext.undoAllowed flips true after placement");
+    Check.Equal(string.Empty, undoReadyRadial.GetProperty("undoReason").GetString(), "radialContext.undoReason clears when undo is available");
 
     // Separate space (dungeon/cave) suppresses overworld compass targets and explains Build Mode refusal (#11783 R11783-11, R11783-12)
     UiValue caveProjected = ProductUiProjection.Create(

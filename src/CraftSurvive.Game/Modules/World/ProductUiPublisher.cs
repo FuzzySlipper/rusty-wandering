@@ -113,7 +113,9 @@ internal readonly record struct ActionUiFacts(
     string Palette,
     IReadOnlyList<HotbarSlotBinding>? HotbarBindings = null,
     IReadOnlyList<UiOutcomeEntry>? Outcomes = null,
-    IReadOnlyList<HotbarBindOption>? BindableEntries = null);
+    IReadOnlyList<HotbarBindOption>? BindableEntries = null,
+    bool UndoAllowed = false,
+    string UndoReason = "Nothing to undo.");
 
 /// <summary>
 /// What the journal knows, for the UI projection: its counts, the last place as numbers, and that

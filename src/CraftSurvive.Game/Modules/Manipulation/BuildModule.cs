@@ -36,7 +36,16 @@ internal sealed class BuildModule : IProductModule
         this.occupiedByPlayer = occupiedByPlayer ?? throw new ArgumentNullException(nameof(occupiedByPlayer));
     }
 
+    /// <summary>Player-facing refusal when no placed build stamp is available to undo (#11783 R11783-15).</summary>
+    internal const string NothingToUndoReason = "Nothing to undo.";
+
     internal long Stamps => plates + walls;
+
+    /// <summary>Whether there is a placed build stamp available to undo (#11783 R11783-15).</summary>
+    internal bool CanUndo => lastStamp.Length > 0;
+
+    /// <summary>Player-facing refusal when undo is currently unavailable, or empty when undo is available.</summary>
+    internal string UndoRefusal => CanUndo ? string.Empty : NothingToUndoReason;
 
     public void Start()
     {
@@ -141,7 +150,7 @@ internal sealed class BuildModule : IProductModule
         if (lastStamp.Length == 0)
         {
             lastOutcome = "nothing to undo";
-            Feedback = BuildFeedback.Refused("Nothing to undo.");
+            Feedback = BuildFeedback.Refused(NothingToUndoReason);
             return Readout();
         }
 

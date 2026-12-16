@@ -79,6 +79,7 @@ function claimed(doc: Document, name: string, detail?: Direction): boolean {
 export interface NavigationOptions {
   readonly onPlayEscape?: () => void;
   readonly onButton?: (button: string) => void;
+  readonly onButtonRelease?: (button: string) => void;
   readonly captureButton?: (button: string) => boolean;
   /** Returns true while diagnostic developer tools hold focus outside the game shell. */
   readonly isBlocked?: () => boolean;
@@ -326,7 +327,10 @@ export function mountNavigation(
       else if (!adjust(sign < 0 ? -1 : 1)) move(sign < 0 ? 'left' : 'right');
       return;
     }
-    if (fact.kind === 'controller-button' && fact.edge === 'pressed') press(fact.button);
+    if (fact.kind === 'controller-button') {
+      if (fact.edge === 'pressed') press(fact.button);
+      else if (fact.edge === 'released') options.onButtonRelease?.(fact.button);
+    }
   }) ?? null;
 
   const onBlur = (): void => { held = { horizontal: 0, vertical: 0 }; };

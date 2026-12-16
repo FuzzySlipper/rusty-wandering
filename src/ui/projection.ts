@@ -262,6 +262,8 @@ export interface ProjectedRadialContext {
   readonly caveReason: string;
   readonly buildAllowed: boolean;
   readonly buildReason: string;
+  readonly undoAllowed: boolean;
+  readonly undoReason: string;
 }
 
 /**
@@ -306,6 +308,8 @@ export function readProjectedRadialContext(values: Values): ProjectedRadialConte
     caveReason: strOrNull(raw['caveReason']) ?? '',
     buildAllowed: typeof raw['buildAllowed'] === 'boolean' ? raw['buildAllowed'] : true,
     buildReason: strOrNull(raw['buildReason']) ?? '',
+    undoAllowed: raw['undoAllowed'] === true,
+    undoReason: strOrNull(raw['undoReason']) ?? (raw['undoAllowed'] === true ? '' : 'Nothing to undo.'),
   };
 }
 

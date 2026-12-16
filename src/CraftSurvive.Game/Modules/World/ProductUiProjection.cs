@@ -272,8 +272,8 @@ internal static class ProductUiProjection
         // Structured compass markers: journal landmarks + sled + home/camp + active waypoint (#11783 R11783-3, R11783-12).
         fields.Add(("compassMarkers", BuildCompassMarkers(builder, player, discovery, sled, dungeon, map)));
 
-        // Structured Command Radial context: current place + C#-owned command availability & refusal reasons (#11783 R11783-5).
-        fields.Add(("radialContext", BuildRadialContext(builder, player, survival, dungeon, town, map)));
+        // Structured Command Radial context: current place + C#-owned command availability & refusal reasons (#11783 R11783-5, R11783-15).
+        fields.Add(("radialContext", BuildRadialContext(builder, player, survival, dungeon, town, map, actions)));
 
         // C#-owned bindable hotbar catalog (formulas, field actions, techniques) for Pack's hotbar binder (#11785 R11785-9).
         if (actions?.BindableEntries is IReadOnlyList<HotbarBindOption> bindables && bindables.Count > 0)
@@ -402,7 +402,8 @@ internal static class ProductUiProjection
         SurvivalUiFacts? survival,
         DungeonUiFacts? dungeon,
         TownUiFacts? town,
-        WorldMapUiFacts? map)
+        WorldMapUiFacts? map,
+        ActionUiFacts? actions)
     {
         string place = !string.IsNullOrEmpty(town?.SelectedName) ? town.Value.SelectedName
             : !string.IsNullOrEmpty(town?.PromptPlace) ? town.Value.PromptPlace
@@ -426,6 +427,11 @@ internal static class ProductUiProjection
             : (player is { InSeparateSpace: true } || inside ? "Building is unavailable here" : string.Empty);
         bool buildAllowed = string.IsNullOrEmpty(buildReason);
 
+        bool undoAllowed = actions?.UndoAllowed ?? false;
+        string undoReason = undoAllowed
+            ? string.Empty
+            : (!string.IsNullOrEmpty(actions?.UndoReason) ? actions.Value.UndoReason : "Nothing to undo.");
+
         return builder.Object(
             ("place", builder.String(place)),
             ("restAllowed", builder.Boolean(restAllowed)),
@@ -434,7 +440,9 @@ internal static class ProductUiProjection
             ("leaveAllowed", builder.Boolean(canLeave)),
             ("caveReason", builder.String(caveReason)),
             ("buildAllowed", builder.Boolean(buildAllowed)),
-            ("buildReason", builder.String(buildReason)));
+            ("buildReason", builder.String(buildReason)),
+            ("undoAllowed", builder.Boolean(undoAllowed)),
+            ("undoReason", builder.String(undoReason)));
     }
 
     private static uint BuildPrompt(UiValueBuilder builder, TownUiFacts? town, DungeonUiFacts? dungeon)

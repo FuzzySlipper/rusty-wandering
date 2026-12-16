@@ -49,6 +49,7 @@ internal sealed class PlayerActionModule
     private long outcomeSequence;
     private string last = "none";
     private bool published;
+    private bool lastPublishedCanUndo;
     private readonly List<UiOutcomeEntry> outcomes = [];
     private readonly Dictionary<int, HotbarSlotBinding> hotbarBindings = [];
 
@@ -138,10 +139,17 @@ internal sealed class PlayerActionModule
             }
         }
 
-        // The first update publishes too, so the UI has the palette before anything is claimed.
-        if (claimed || !published)
+        // The first update publishes too, so the UI has the palette before anything is claimed;
+        // also republish whenever BuildModule undo eligibility changes (e.g. keyboard G build placements, #11783 R11783-15).
+        bool canUndoNow = build.CanUndo;
+        if (claimed || !published || canUndoNow != lastPublishedCanUndo)
         {
-            ui.PublishActions(new ActionUiFacts(applied, refused, last, BuildPalette.Names, SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries()));
+            lastPublishedCanUndo = canUndoNow;
+            ui.PublishActions(new ActionUiFacts(
+                applied, refused, last, BuildPalette.Names,
+                SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries(),
+                UndoAllowed: canUndoNow,
+                UndoReason: build.UndoRefusal));
             published = true;
         }
     }
@@ -155,8 +163,13 @@ internal sealed class PlayerActionModule
         last = "none";
         outcomes.Clear();
         hotbarBindings.Clear();
-        // Publish cleared bindings and outcomes immediately on restart so HUD and Pack hotbars stay in sync (#11785 R11785-13).
-        ui.PublishActions(new ActionUiFacts(applied, refused, last, BuildPalette.Names, SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries()));
+        lastPublishedCanUndo = false;
+        // Publish cleared bindings, undo eligibility, and outcomes immediately on restart so HUD and radial stay in sync (#11785 R11785-13, #11783 R11783-15).
+        ui.PublishActions(new ActionUiFacts(
+            applied, refused, last, BuildPalette.Names,
+            SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries(),
+            UndoAllowed: false,
+            UndoReason: BuildModule.NothingToUndoReason));
         published = true;
     }
 

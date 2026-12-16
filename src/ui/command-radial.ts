@@ -3,6 +3,7 @@ import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
 import { isolateEvents } from './dom.js';
 import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
+import { DIRECTION_EVENT } from './navigation.js';
 import { readProjectedPrompt, readProjectedRadialContext } from './projection.js';
 import { redraw } from './redraw.js';
 
@@ -13,15 +14,18 @@ export const COMMAND_RADIAL_KEY = 'KeyX';
 export const COMMAND_RADIAL_BUTTON = 'button-3';
 export const COMMAND_RADIAL_BUTTONS: ReadonlySet<string> = new Set(['button-3', 'button-8']);
 
-/** Holding the opening key longer than this and releasing over a command accepts it immediately. */
-const HOLD_MS = 350;
-
 /**
  * Guard window after C# opens the radial from locked gameplay via `radialOpenSequence`: a controller
- * button event arriving within this window is the same press transitioning into interface mode, not a
- * second press asking to close the radial (after rusty-dagger's `OPENING_PRESS_MS`).
+ * button pressed event arriving within this window is the same press transitioning into interface mode,
+ * not a second press asking to close the radial (after rusty-dagger's `OPENING_PRESS_MS`).
  */
 const OPENING_PRESS_MS = 200;
+
+/** Grace window (ms) after radial open before pointermove counts as steering, ignoring OS cursor-unlock warps. */
+const POINTER_SETTLE_MS = 150;
+
+/** Minimum pointer travel (px) after radial open before pointer motion counts as deliberate steering. */
+const POINTER_STEER_PX = 8;
 
 /** Radial command item: either executes an action or pushes a nested submenu onto the ring. */
 export interface CommandRadialEntry {
@@ -49,12 +53,14 @@ export interface CommandRadialHost {
 export interface CommandRadial {
   readonly dialog: HTMLDialogElement;
   isOpen(): boolean;
-  open(): void;
+  open(source?: 'pointer' | 'key' | 'button'): void;
   close(): void;
   back(): void;
   toggle(): void;
   /** Handles a radial toggle button press (Pad Y / Select) while open, ignoring opening-press bounce. */
   consumeToggleButton(): boolean;
+  /** Handles Pad Y / Select release: selects the steered command on hold-release, or keeps open on tap. */
+  releaseToggleButton(): void;
   setSuspended(suspended: boolean): void;
   dispose(): void;
 }
@@ -130,8 +136,11 @@ export function mountCommandRadial(
   let latest: Values | null = null;
   let openedAt = 0;
   let openedViaProjection = false;
-  let pointed = false;
-  let submenuStack: { readonly title: string; readonly items: readonly CommandRadialEntry[] }[] = [];
+  let holdingOpen: 'key' | 'button' | null = null;
+  let steered = false;
+  let pointerOrigin: { readonly x: number; readonly y: number } | null = null;
+  let pointerMoved = false;
+  let submenuPath: string[] = [];
   let buttons: HTMLButtonElement[] = [];
 
   const rootCommands = (values: Values | null): readonly CommandRadialEntry[] => {
@@ -150,6 +159,10 @@ export function mountCommandRadial(
     const buildReason = radialCtx !== null
       ? radialCtx.buildReason
       : (buildAllowed ? '' : 'Building is unavailable here');
+    const undoAllowed = radialCtx !== null ? radialCtx.undoAllowed : false;
+    const undoReason = radialCtx !== null
+      ? radialCtx.undoReason
+      : (undoAllowed ? '' : 'Nothing to undo.');
     const composed = values !== null ? (text(values, 'castComposed') ?? '') : '';
     const hasFormula = composed !== '' && composed !== 'none';
 
@@ -254,7 +267,8 @@ export function mountCommandRadial(
             id: 'undo-build',
             label: 'Undo Build',
             glyph: 'UN',
-            available: intents !== undefined,
+            available: intents !== undefined && undoAllowed,
+            reason: undoAllowed ? '' : undoReason,
             run: () => { close(); claim({ action: 'undo' }); },
           },
           {
@@ -277,8 +291,17 @@ export function mountCommandRadial(
     return commands;
   };
 
-  const activeLevel = (): { readonly title: string; readonly items: readonly CommandRadialEntry[] } =>
-    submenuStack[submenuStack.length - 1] ?? { title: 'Commands', items: rootCommands(latest) };
+  const activeLevel = (): { readonly title: string; readonly items: readonly CommandRadialEntry[] } => {
+    let title = 'Commands';
+    let items = rootCommands(latest);
+    for (const id of submenuPath) {
+      const match = items.find((entry) => entry.id === id && entry.submenu && entry.submenu.length > 0);
+      if (!match || !match.submenu) break;
+      title = match.submenuTitle ?? match.label;
+      items = match.submenu;
+    }
+    return { title, items };
+  };
 
   const describe = (entry: CommandRadialEntry | undefined): void => {
     const level = activeLevel();
@@ -291,7 +314,7 @@ export function mountCommandRadial(
   const execute = (entry: CommandRadialEntry | undefined): void => {
     if (!entry || !entry.available) return;
     if (entry.submenu && entry.submenu.length > 0) {
-      submenuStack = [...submenuStack, { title: entry.submenuTitle ?? entry.label, items: entry.submenu }];
+      submenuPath = [...submenuPath, entry.id];
       drawRing();
       buttons[0]?.focus({ preventScroll: true });
       return;
@@ -351,7 +374,11 @@ export function mountCommandRadial(
         caption.textContent = entry.label;
         btn.append(glyph, caption);
 
-        btn.addEventListener('pointerenter', () => { pointed = true; btn.focus({ preventScroll: true }); });
+        btn.addEventListener('pointerenter', () => {
+          if (!pointerMoved || holdingOpen === 'button') return;
+          steered = true;
+          btn.focus({ preventScroll: true });
+        });
         btn.addEventListener('focus', () => describe(items[index]));
         btn.addEventListener('click', (event) => { event.stopPropagation(); execute(items[index]); });
         return btn;
@@ -370,7 +397,11 @@ export function mountCommandRadial(
     if (!wantOpen && !dialog.open) return;
     wantOpen = false;
     openedViaProjection = false;
-    submenuStack = [];
+    holdingOpen = null;
+    steered = false;
+    pointerOrigin = null;
+    pointerMoved = false;
+    submenuPath = [];
     if (dialog.open) dialog.close();
     if (handover) layers.ring = false;
     else openLayer('ring', false);
@@ -378,8 +409,8 @@ export function mountCommandRadial(
 
   const back = (): void => {
     if (!dialog.open) return;
-    if (submenuStack.length > 0) {
-      submenuStack = submenuStack.slice(0, -1);
+    if (submenuPath.length > 0) {
+      submenuPath = submenuPath.slice(0, -1);
       drawRing();
       buttons[0]?.focus({ preventScroll: true });
       return;
@@ -387,22 +418,26 @@ export function mountCommandRadial(
     close();
   };
 
-  const open = (fromProjection = false): void => {
+  const open = (source: 'pointer' | 'key' | 'button' = 'pointer', fromProjection = false): void => {
     if (wantOpen || dialog.open || layers.developer) return;
     wantOpen = true;
     openedViaProjection = fromProjection;
-    submenuStack = [];
-    pointed = false;
+    holdingOpen = source === 'key' || source === 'button' ? source : null;
+    steered = false;
+    pointerOrigin = null;
+    pointerMoved = false;
+    submenuPath = [];
     openedAt = performance.now();
-    if (fromProjection) host.classList.add('keyed-navigation', 'controller-navigation');
+    if (fromProjection || source === 'button') host.classList.add('keyed-navigation', 'controller-navigation');
     if (!suspended) dialog.showModal();
     drawRing();
+    buttons[0]?.focus({ preventScroll: true });
     openLayer('ring', true);
   };
 
   const toggle = (): void => {
     if (dialog.open) close();
-    else open();
+    else open('pointer');
   };
 
   const consumeToggleButton = (): boolean => {
@@ -410,6 +445,20 @@ export function mountCommandRadial(
     if (openedViaProjection && performance.now() - openedAt < OPENING_PRESS_MS) return true;
     close();
     return true;
+  };
+
+  const acceptHeldSelection = (): void => {
+    if (!dialog.open || !steered) return;
+    const idx = buttons.indexOf(doc.activeElement as HTMLButtonElement);
+    if (idx >= 0) execute(activeLevel().items[idx]);
+    else close();
+  };
+
+  const releaseToggleButton = (): void => {
+    openedViaProjection = false;
+    if (!dialog.open || holdingOpen !== 'button') return;
+    holdingOpen = null;
+    acceptHeldSelection();
   };
 
   const commandAtEvent = (event: MouseEvent, clampOuter: boolean): number | null => {
@@ -421,11 +470,27 @@ export function mountCommandRadial(
     return radialIndexAt(dx, dy, buttons.length, inner, outer);
   };
 
+  // Any keyboard arrow, D-pad, or left-stick navigation while open marks deliberate steering (#11783 R11783-14).
+  dialog.addEventListener(DIRECTION_EVENT, () => {
+    if (dialog.open) steered = true;
+  });
+
   dialog.addEventListener('pointermove', (event) => {
     if (!dialog.open) return;
+    // Ignore cursor-reveal warps emitted when pointer lock releases and never let resting mouse
+    // position override a gamepad hold-steer-release (#11783 R11783-14).
+    if (holdingOpen === 'button' || performance.now() - openedAt < POINTER_SETTLE_MS) return;
+    if (pointerOrigin === null) {
+      pointerOrigin = { x: event.clientX, y: event.clientY };
+      return;
+    }
+    if (!pointerMoved) {
+      if (Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) < POINTER_STEER_PX) return;
+      pointerMoved = true;
+    }
     const index = commandAtEvent(event, false);
     if (index === null) return;
-    pointed = true;
+    steered = true;
     buttons[index]?.focus({ preventScroll: true });
   });
 
@@ -451,18 +516,18 @@ export function mountCommandRadial(
     } else if (canOpen() && !layers.ring) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      open();
+      open('key');
     }
   };
 
   const onKeyUp = (event: KeyboardEvent): void => {
-    if (event.code !== COMMAND_RADIAL_KEY || !dialog.open) return;
-    // Hold-and-release quick pick (matches rusty-dagger radial feel).
-    if (performance.now() - openedAt >= HOLD_MS && pointed) {
+    if (event.code !== COMMAND_RADIAL_KEY || !dialog.open || holdingOpen !== 'key') return;
+    holdingOpen = null;
+    // Hold-steer-release quick pick works with both mouse bearing and keyboard arrows (#11783 R11783-14);
+    // a quick tap without steering leaves the radial open for tap-to-toggle.
+    if (steered) {
       event.preventDefault();
-      const idx = buttons.indexOf(doc.activeElement as HTMLButtonElement);
-      if (idx >= 0) execute(activeLevel().items[idx]);
-      else close();
+      acceptHeldSelection();
     }
   };
 
@@ -494,7 +559,7 @@ export function mountCommandRadial(
       } else if (openSeq > lastOpenSeq) {
         lastOpenSeq = openSeq;
         // Pad Y / Select pressed in locked gameplay routes to C#, which bumps radialOpenSequence (#11783).
-        if (!dialog.open && canOpen() && !layers.ring) open(true);
+        if (!dialog.open && canOpen() && !layers.ring) open('button', true);
       }
     }
     if (dialog.open) drawRing();
@@ -503,11 +568,12 @@ export function mountCommandRadial(
   return {
     dialog,
     isOpen: () => dialog.open,
-    open: () => open(false),
+    open: (source = 'pointer') => open(source, false),
     close: () => close(false),
     back,
     toggle,
     consumeToggleButton,
+    releaseToggleButton,
     setSuspended(next: boolean) {
       if (suspended === next) return;
       suspended = next;

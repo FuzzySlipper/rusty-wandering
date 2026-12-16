@@ -788,7 +788,7 @@ test('Gamepad Y / Select in locked gameplay requests Command Radial via C# radia
   const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
   assert.match(gameMenuSrc, /RadialButton = ControllerButton\.Button3/, 'C# recognizes gamepad Y (Button3) in gameplay');
   assert.match(gameMenuSrc, /RadialSelectButton = ControllerButton\.Button8/, 'C# recognizes gamepad Select (Button8) in gameplay');
-  assert.match(radialSrc, /number\(latest, 'radialOpenSequence'\)[\s\S]*?openSeq > lastOpenSeq[\s\S]*?open\(true\)/, 'command-radial.ts opens on radialOpenSequence increment');
+  assert.match(radialSrc, /number\(latest, 'radialOpenSequence'\)[\s\S]*?openSeq > lastOpenSeq[\s\S]*?open\('button', true\)/, 'command-radial.ts opens on radialOpenSequence increment');
   assert.match(radialSrc, /consumeToggleButton/, 'command-radial.ts guards against same-press toggle bounce on opening');
 });
 
@@ -803,4 +803,14 @@ test('Closed data-no-step hotbar bind select intercepts arrow and typeahead keys
   const selectSrc = readFileSync(join(uiRoot, 'select-list.ts'), 'utf8');
   assert.match(navSrc, /select:not\(\[data-no-step\]\)/, 'navigation.ts handles arrow keys on closed data-no-step selects so native select never mutates on ArrowDown');
   assert.match(selectSrc, /select\.dataset\.noStep !== undefined[\s\S]*?event\.preventDefault\(\)/, 'select-list.ts blocks closed Home/End/Page/typeahead mutation on data-no-step selects');
+});
+
+test('Command Radial supports hold-steer-release on gamepad Y and keyboard X+arrows and gates Undo Build (#11783 R11783-14, R11783-15)', () => {
+  const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
+  assert.match(navSrc, /fact\.edge === 'released'[\s\S]*?onButtonRelease/, 'navigation.ts dispatches controller-button released edges');
+  assert.match(mainSrc, /onButtonRelease:[\s\S]*?commandRadial\.releaseToggleButton\(\)/, 'main.ts forwards radial button release to commandRadial');
+  assert.match(radialSrc, /dialog\.addEventListener\(DIRECTION_EVENT,[\s\S]*?steered = true/, 'keyboard arrow / D-pad / stick navigation marks radial as steered for hold-release');
+  assert.match(radialSrc, /id: 'undo-build'[\s\S]*?available: intents !== undefined && undoAllowed[\s\S]*?reason: undoAllowed \? '' : undoReason/, 'Undo Build reflects C# undoAllowed and refusal reason');
 });
