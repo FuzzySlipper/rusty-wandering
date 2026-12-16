@@ -425,6 +425,7 @@ internal sealed class TerrainResidencyPlan
         Requested = requested ?? throw new ArgumentNullException(nameof(requested));
         Retained = retained ?? throw new ArgumentNullException(nameof(retained));
         retainedSet = [.. retained];
+        requestedSet = [.. requested];
         Overlay = overlay ?? throw new ArgumentNullException(nameof(overlay));
         OverlayRevision = overlayRevision;
         this.publish = publish ?? throw new ArgumentNullException(nameof(publish));
@@ -446,10 +447,13 @@ internal sealed class TerrainResidencyPlan
     private readonly HashSet<TerrainChunkAddress> window;
     private readonly Func<TerrainChunkAddress, TerrainChunk> chunkSource;
     private readonly Action<TerrainChunkAddress, TerrainChunk> publish;
-    private readonly HashSet<TerrainChunkAddress> retainedSet;
+    private readonly HashSet<TerrainChunkAddress> retainedSet, requestedSet;
 
     /// <summary>Whether the plan keeps a chunk resident (#10907: a set, since residency asks it of every resident chunk an update).</summary>
     internal bool Retains(TerrainChunkAddress address) => retainedSet.Contains(address);
+
+    /// <summary>Whether the plan asks for a chunk, not only keeps it if it is there (#11629).</summary>
+    internal bool Requests(TerrainChunkAddress address) => requestedSet.Contains(address);
 
     /// <summary>The overlay the plan's chunks are generated with, and its revision.</summary>
     internal TerrainOverlaySnapshot Overlay { get; }

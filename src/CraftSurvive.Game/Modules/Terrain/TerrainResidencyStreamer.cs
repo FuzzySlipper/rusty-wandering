@@ -116,12 +116,19 @@ internal sealed class TerrainResidencyStreamer(
     private long heldReleases;
 
     /// <summary>
+    /// The finished chunks the last update could hand over (#11629): requested ones and replacements. One the player has
+    /// stepped away from, kept but not requested, is ready for their return and holds nothing back.
+    /// </summary>
+    private int heldChunks;
+
+    /// <summary>
     /// Whether this update hands over the chunks the workers finished (#11629): once the first has been held
     /// <see cref="TerrainConstants.ResidencyHoldMs"/>, or a full hand-over of them has gathered.
     /// </summary>
-    private bool ReleasesHeld()
+    private bool ReleasesHeld(TerrainResidencyPlan plan)
     {
-        if (preparer.Ready == 0)
+        heldChunks = preparer.CountReady(address => stale.Contains(address) || plan.Requests(address));
+        if (heldChunks == 0)
         {
             heldSince = 0;
             return false;
@@ -133,7 +140,7 @@ internal sealed class TerrainResidencyStreamer(
             heldSince = now;
         }
 
-        if (preparer.Ready < TerrainConstants.ResidencyHeldBatchChunks && Ms(heldSince, now) < TerrainConstants.ResidencyHoldMs)
+        if (heldChunks < TerrainConstants.ResidencyHeldBatchChunks && Ms(heldSince, now) < TerrainConstants.ResidencyHoldMs)
         {
             return false;
         }
@@ -367,7 +374,7 @@ internal sealed class TerrainResidencyStreamer(
         long end = System.Diagnostics.Stopwatch.GetTimestamp();
         // An evicted chunk is written only while the player is not streaming and in a quiet update (#10907).
         lastCacheWrite = "";
-        updatesSinceAdmission = generatedNow > 0 || preparer.Ready > 0 ? 0 : updatesSinceAdmission + 1;
+        updatesSinceAdmission = generatedNow > 0 || heldChunks > 0 ? 0 : updatesSinceAdmission + 1;
         if (PlayerStill && updatesSinceAdmission >= TerrainConstants.ResidencyCacheWriteRestUpdates && Ms(t0, end) < TerrainConstants.ResidencyCacheWriteQuietMs)
         {
             DrainCacheWrite();
@@ -415,7 +422,7 @@ internal sealed class TerrainResidencyStreamer(
         long generating = System.Diagnostics.Stopwatch.GetTimestamp();
         // A hand-over of held chunks is larger than an update's other work (#11629): they are generated already, and the Engine
         // rebuilds the neighbours they share once. Those round the player are still taken as soon as they are finished.
-        bool releasing = ReleasesHeld();
+        bool releasing = ReleasesHeld(plan);
         int most = releasing ? TerrainConstants.ResidencyHeldBatchChunks : plan.MaximumOperationsPerTick;
         bool Full() => Count() >= most || urgent.Operations.Count >= plan.MaximumOperationsPerTick;
         bool Held(TerrainChunkAddress address) => !releasing && preparer.IsReady(address) && !Round(address, center);

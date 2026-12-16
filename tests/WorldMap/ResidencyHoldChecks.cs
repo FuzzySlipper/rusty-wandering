@@ -16,6 +16,8 @@ internal static class ResidencyHoldChecks
     private const int Reach = 4;
 
     private static readonly TimeSpan Patience = TimeSpan.FromMinutes(2);
+    /// <summary>How long the cache write may take once the player stands: its rest is half a second of updates.</summary>
+    private static readonly TimeSpan Settling = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan Update = TimeSpan.FromMilliseconds(5);
 
     internal static void Run()
@@ -25,6 +27,7 @@ internal static class ResidencyHoldChecks
         {
             using EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root });
             host.Call(Fill);
+            host.Call(LeftBehind);
         }
         finally
         {
@@ -86,6 +89,64 @@ internal static class ResidencyHoldChecks
             Check.That(miscounted == 0, $"the pending count is the requested chunks not resident: wrong in {miscounted} updates");
             streamer.Synchronize(session, center);
             Check.That(streamer.PendingAdmissions == 0, "nothing is pending once the window has filled");
+        }
+        finally
+        {
+            streamer.Stop();
+            streamer.Clear();
+        }
+    }
+
+    /// <summary>
+    /// A chunk finished at the request's edge as the player steps away is kept for their return, but no longer asked for
+    /// (R11629-1): it neither holds back the evicted chunks' cache writes nor counts towards a hand-over.
+    /// </summary>
+    private static void LeftBehind(IEngineContext engine)
+    {
+        TerrainConfiguration config = TerrainConfiguration.Default;
+        TerrainRecipe recipe = config.CreateRecipe(EngineTerrainDraws.Shared);
+        TerrainChunkAddress center = new Modules.Terrain.VoxelAddress(0, recipe.SurfaceAt(0, 0), 0).Chunk;
+        TerrainChunkAddress away = center with { X = center.X + 1 };
+        HashSet<TerrainChunkAddress> edge = [];
+        for (long z = -Reach; z <= Reach; z++) edge.Add(new(center.X - Reach, center.Y, center.Z + z));
+
+        using SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.DualContouring));
+        VoxelMaterialRules.Apply(engine, session);
+        using TerrainChunkCache cache = new(engine, recipe.Contract, 0xCAFE_0000_0002_1629UL);
+        TerrainChunkGenerator generator = new(recipe, cache);
+        TerrainResidencyPolicy policy = new(recipe, generator);
+        policy.SetRequestedRadius(Reach);
+        TerrainResidencyStreamer streamer = new(engine, policy, generator, cache, new TerrainOverlayState(config.Seed), config.Seed);
+        bool Until(TerrainChunkAddress at, Func<bool> done, TimeSpan patience)
+        {
+            long started = Stopwatch.GetTimestamp();
+            while (!done() && Stopwatch.GetElapsedTime(started) < patience)
+            {
+                streamer.Synchronize(session, at);
+                Thread.Sleep(Update);
+            }
+
+            return done();
+        }
+
+        long Reads(string name) => long.Parse(System.Text.RegularExpressions.Regex.Match(streamer.Readout(), $@"\b{name}=(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        try
+        {
+            // The player's own chunk comes in and is let go, which leaves it a cache write; the edge's chunks are asked of the workers.
+            policy.SetUnderground(new TerrainResidencyPolicy.UndergroundResidency(1, -1, false, new HashSet<TerrainChunkAddress> { center }));
+            Check.That(Until(center, () => streamer.IsResident(center), Patience), "the player's chunk comes in");
+            policy.SetUnderground(new TerrainResidencyPolicy.UndergroundResidency(2, -1, false, edge));
+            Check.That(Until(center, () => Reads("ready") == edge.Count, Patience) && Reads("pendingWrites") == 1 && !edge.Any(streamer.IsResident),
+                $"the edge's chunks are finished and held, the evicted chunk waiting for its write: {streamer.Readout()}");
+
+            long releases = Reads("releases");
+            Check.That(Until(away, () => cache.Count == 1, Settling), $"the evicted chunk is written once the player has moved on and stands: {streamer.Readout()}");
+            Until(away, () => false, TimeSpan.FromMilliseconds(TerrainConstants.ResidencyHoldMs * 2));
+            Check.That(Reads("releases") == releases && streamer.PendingAdmissions == 0, $"chunks no longer asked for release no hand-over: {streamer.Readout()}");
+
+            long asked = Reads("asked");
+            Check.That(Until(center, () => edge.All(streamer.IsResident), Patience) && Reads("asked") == asked, $"stepping back takes them as they were, not generated again: {streamer.Readout()}");
         }
         finally
         {
