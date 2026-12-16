@@ -736,7 +736,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 debugOverlays.Publish(CurrentOverlayContext());
             }
 
-            if (update.Facts.AdmittedStepCount == 0) return ProductUpdateResult.None;
+            if (update.Facts.AdmittedStepCount == 0)
+            {
+                // Unified Player Menu tabs (Pack & Gear, Fieldcraft) remain actionable while paused without advancing simulation (#11784 R11784-22).
+                if (!town.Open && !mapOpen) actions.UpdatePausedMenu(update);
+                return ProductUpdateResult.None;
+            }
         }
         if (town.Open)
         {
@@ -828,6 +833,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             NoteTurnBacks(step.ElapsedSeconds);
             AccrueWalkingFatigue();
             actions.Update(update);
+        }
+        else if (!town.Open && !mapOpen)
+        {
+            actions.UpdatePausedMenu(update);
         }
         FollowTowns(update.Facts.HostElapsedSeconds);
         walkingUpdates.Mark("actions");

@@ -79,6 +79,29 @@ internal sealed class PlayerActionModule
     /// <summary>The development magic compiler (#10529), which composes, casts and shows the field's quantities.</summary>
     internal Chemistry.ChemistryCasting? Casting { get; set; }
 
+    private enum ClaimFilter
+    {
+        Options,
+        PausedMenu,
+        Play,
+    }
+
+    /// <summary>
+    /// Returns true for Pack &amp; Gear and Fieldcraft menu actions that remain valid while the game
+    /// is held under the unified Player Menu pause state (#11784 R11784-22) without advancing simulation.
+    /// </summary>
+    internal static bool IsPausedMenuAction(PlayerAction action) => action.Kind switch
+    {
+        PlayerActionKind.Move
+        or PlayerActionKind.Drop
+        or PlayerActionKind.Equip
+        or PlayerActionKind.Craft
+        or PlayerActionKind.Select
+        or PlayerActionKind.Bind => true,
+        PlayerActionKind.Use => !string.IsNullOrEmpty(action.Name),
+        _ => false,
+    };
+
     /// <summary>
     /// Applies the player's hotbar keys - a slot picked or stepped to, and the use of what it holds, unless it talks to a keeper -
     /// then every action the UI claimed in this update, in the order it claimed them. The game's
@@ -93,7 +116,7 @@ internal sealed class PlayerActionModule
             UseSelected();
         }
 
-        Claimed(update, options: false, use);
+        Claimed(update, ClaimFilter.Play, use);
     }
 
     /// <summary>
@@ -101,10 +124,16 @@ internal sealed class PlayerActionModule
     /// not play, so they apply while the game is held under the pause menu or the map is open, where
     /// the rest of the actions wait.
     /// </summary>
-    internal void UpdateOptions(ProductUpdate update) => Claimed(update, options: true, false);
+    internal void UpdateOptions(ProductUpdate update) => Claimed(update, ClaimFilter.Options, false);
 
-    /// <summary>Applies the claimed actions of one kind - the options, or every other - and publishes the outcome.</summary>
-    private void Claimed(ProductUpdate update, bool options, bool claimed)
+    /// <summary>
+    /// Applies Pack &amp; Gear and Fieldcraft actions claimed while paused under the unified Player Menu
+    /// (#11784 R11784-22), publishing updated inventory/action projections without advancing world simulation.
+    /// </summary>
+    internal void UpdatePausedMenu(ProductUpdate update) => Claimed(update, ClaimFilter.PausedMenu, false);
+
+    /// <summary>Applies the claimed actions matching <paramref name="filter"/> and publishes the outcome.</summary>
+    private void Claimed(ProductUpdate update, ClaimFilter filter, bool claimed)
     {
         foreach (ProductInputEvent input in update.Input)
         {
@@ -116,7 +145,13 @@ internal sealed class PlayerActionModule
             try
             {
                 PlayerAction action = PlayerAction.Parse(input.PayloadData.Span);
-                if ((action.Kind == PlayerActionKind.Option) != options)
+                bool matches = filter switch
+                {
+                    ClaimFilter.Options => action.Kind == PlayerActionKind.Option,
+                    ClaimFilter.PausedMenu => IsPausedMenuAction(action),
+                    _ => action.Kind != PlayerActionKind.Option,
+                };
+                if (!matches)
                 {
                     continue;
                 }
@@ -126,10 +161,10 @@ internal sealed class PlayerActionModule
             }
 
             // Browser payloads are untrusted input: a bad one is refused and shown, never thrown
-            // out of the update. The pass for every other action reports it, once.
+            // out of the update. The non-option pass reports it, once.
             catch (Exception malformed) when (malformed is FormatException or JsonException)
             {
-                if (options)
+                if (filter == ClaimFilter.Options)
                 {
                     continue;
                 }

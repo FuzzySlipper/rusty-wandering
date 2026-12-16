@@ -512,6 +512,15 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       assert.equal(screens.dialog.dataset.size, 'wide', 'Pack & Gear uses wide size');
       assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true');
 
+      // While STILL paused (menuPaused=1), Pack actions (e.g. Assign Hotbar) stay interactive and emit C# move intents (#11784 R11784-22)
+      screens.dialog.querySelector('[data-slot="9"]').click();
+      const pausedAssignBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Assign Hotbar');
+      assert.ok(pausedAssignBtn, 'Assign Hotbar is available while paused');
+      pausedAssignBtn.click();
+      const pausedMove = ports.claims.find((c) => c.data.action === 'move');
+      assert.deepEqual(pausedMove?.data, { action: 'move', from: 9, to: 3 }, 'Assign Hotbar emits move intent while paused');
+      ports.claims.length = 0;
+
       ports.emitControllerButton('button-5');
       assert.equal(screens.dialog.querySelector('[data-screen-tab="character"]').getAttribute('aria-selected'), 'true');
       ports.emitControllerButton('button-5');
