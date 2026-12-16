@@ -283,3 +283,33 @@ test('projection.ts runtime type guards validate statuses, mixed hotbar entries,
   const fixedScale = readProjectedUiScale({ uiScale: 1.5 });
   assert.equal(fixedScale.chosen, 1.5);
 });
+
+test('options partitions Game vs Video settings, formats Auto UI scale, and routes Lighting groups', async (t) => {
+  const optsPath = join(compiledRoot, 'options.js');
+  if (!existsSync(optsPath)) {
+    t.skip('Run UI build before unit-testing compiled modules');
+    return;
+  }
+  const { parseGameOptions, partitionGameOptions, formatOptionValue, videoGroupBelongsToTab } = await import(optsPath);
+  const parsed = parseGameOptions({
+    gameOptions: [
+      'viewdistance|View distance|6|16|1|× 128 m|12|Far field.',
+      'groundcover|Ground cover|128|384|32|m|256|Grass reach.',
+      'fieldofview|Field of view|55|100|1|°|70|Vertical FOV.',
+      'weathereffects|Weather effects|0|100|5|%|100|Rain & snow.',
+      'uiscale|Interface scale|0|300|25|%|0|HUD scale.',
+    ].join(';'),
+  });
+  const { game, video } = partitionGameOptions(parsed);
+  assert.deepEqual(game.map((o) => o.id), ['fieldofview', 'weathereffects', 'uiscale']);
+  assert.deepEqual(video.map((o) => o.id), ['viewdistance', 'groundcover']);
+  assert.equal(formatOptionValue({ id: 'uiscale', unit: '%' }, 0), 'Auto');
+  assert.equal(formatOptionValue({ id: 'uiscale', unit: '%' }, 125), '125%');
+  assert.equal(formatOptionValue({ id: 'fieldofview', unit: '°' }, 70), '70°');
+  assert.equal(videoGroupBelongsToTab('Display', 'video'), true);
+  assert.equal(videoGroupBelongsToTab('Quality', 'video'), true);
+  assert.equal(videoGroupBelongsToTab('World', 'video'), true);
+  assert.equal(videoGroupBelongsToTab('Lighting', 'video'), false);
+  assert.equal(videoGroupBelongsToTab('Lighting', 'lighting'), true);
+  assert.equal(videoGroupBelongsToTab('Advanced', 'lighting'), true);
+});

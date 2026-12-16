@@ -18,6 +18,8 @@ export interface TitleScreen {
   isOpen(): boolean;
   back(): void;
   start(): void;
+  hasTabs(): boolean;
+  stepTab(direction: -1 | 1): void;
   dispose(): void;
 }
 
@@ -95,7 +97,10 @@ export function mountTitleScreen(
   debugPage.append(debugHost, makeBack());
 
   const settingsHost = doc.createElement('div');
-  const options = mountOptions(settingsHost, intents, projection, status);
+  const options = mountOptions(settingsHost, intents, projection, status, () => {
+    scrollbar.update();
+    onStateChange?.();
+  });
   const optionsPage = doc.createElement('div');
   optionsPage.className = 'wy-page-stack';
   optionsPage.append(settingsHost, makeBack());
@@ -170,6 +175,8 @@ export function mountTitleScreen(
       if (page !== 'main') show('main');
       else claim({ action: MENU_PLAY });
     },
+    hasTabs: () => page === 'options',
+    stepTab: (direction) => { if (page === 'options') options.stepTab(direction); },
     dispose() {
       unsubscribe?.();
       debugStarts.dispose();

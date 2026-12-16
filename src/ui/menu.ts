@@ -29,6 +29,8 @@ export interface Menu {
   isOpen(): boolean;
   pause(): void;
   back(): void;
+  hasTabs(): boolean;
+  stepTab(direction: -1 | 1): void;
   dispose(): void;
 }
 
@@ -209,7 +211,10 @@ export function mountMenu(
   debugPage.append(debugHost, makeBack());
 
   const settingsHost = doc.createElement('div');
-  const options = mountOptions(settingsHost, intents, projection, status);
+  const options = mountOptions(settingsHost, intents, projection, status, () => {
+    scrollbar.update();
+    callbacks.onStateChange?.();
+  });
   const optionsPage = doc.createElement('div');
   optionsPage.className = 'wy-page-stack';
   optionsPage.append(settingsHost, makeBack());
@@ -280,6 +285,8 @@ export function mountMenu(
     isOpen: () => dialog.open,
     pause: () => { if (!paused) claim({ action: MENU_PAUSE }); },
     back,
+    hasTabs: () => page === 'options',
+    stepTab: (direction) => { if (page === 'options') options.stepTab(direction); },
     dispose() {
       unsubscribe?.();
       debugStarts.dispose();
