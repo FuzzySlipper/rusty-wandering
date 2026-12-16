@@ -507,8 +507,9 @@ export function mountScreens(
       if (isBoundNonItem) {
         const activateBtn = button('Activate');
         activateBtn.dataset.redrawKey = 'action-activate-binding';
-        activateBtn.disabled = intents === undefined || !inspectedEntry.usable;
-        if (inspectedEntry.refusal) activateBtn.dataset.tooltip = inspectedEntry.refusal;
+        activateBtn.disabled = intents === undefined || paused || !inspectedEntry.usable;
+        if (paused) activateBtn.dataset.tooltip = 'Resume play to activate hotbar bindings.';
+        else if (inspectedEntry.refusal) activateBtn.dataset.tooltip = inspectedEntry.refusal;
         activateBtn.addEventListener('click', () => claim({ action: 'use', slot: inspectedSlot! }));
         actions.append(activateBtn);
       }
@@ -874,6 +875,7 @@ export function mountScreens(
         String(inspectedSlot ?? ''),
         heldDrag ? `${heldDrag.item.slot}:${heldDrag.count}` : '',
         String(openedSledNoticeSeq),
+        String(paused),
         ...['packItems', 'packLoad', 'packLimit', 'lastInventory', 'hotbarSelected', 'sledNear', 'sledLoad', 'sledLimit', 'sledCargo', 'sledNotice', 'sledNoticeSeq']
           .map((key) => String(values[key])),
         JSON.stringify(values['hotbarEntries'] ?? null),

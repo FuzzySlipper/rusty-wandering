@@ -521,6 +521,13 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       assert.deepEqual(pausedMove?.data, { action: 'move', from: 9, to: 3 }, 'Assign Hotbar emits move intent while paused');
       ports.claims.length = 0;
 
+      // Bound non-item hotbar slots (formula/action/technique) disable Activate while paused so world actions stay gated (#11784 R11784-23)
+      screens.dialog.querySelector('[data-slot="2"]').click();
+      const pausedActivateBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Activate');
+      assert.ok(pausedActivateBtn, 'Activate button renders for bound formula slot');
+      assert.equal(pausedActivateBtn.disabled, true, 'Activate is disabled while paused');
+      assert.match(pausedActivateBtn.dataset.tooltip ?? '', /Resume play/i, 'Disabled Activate explains why');
+
       ports.emitControllerButton('button-5');
       assert.equal(screens.dialog.querySelector('[data-screen-tab="character"]').getAttribute('aria-selected'), 'true');
       ports.emitControllerButton('button-5');
@@ -546,7 +553,14 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       // 2. Pack Split-half driven by C# slotDropRules (R11784-5): invalid drop refused without ending placement; valid drop emits move
       screens.open('pack');
       const slotBtn = (idx) => screens.dialog.querySelector(`[data-slot="${idx}"]`);
+      // Once unpaused (menuPaused=0), bound formula slot Activate is enabled and claims use (#11784 R11784-23)
+      slotBtn(2).click();
+      const unpausedActivateBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Activate');
+      assert.equal(unpausedActivateBtn?.disabled, false, 'Activate is enabled when unpaused');
+      unpausedActivateBtn.click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'use', slot: 2 }, 'Unpaused Activate emits itemless slot use');
       slotBtn(0).click();
+      ports.claims.length = 0;
       const splitBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.includes('Split half'));
       assert.ok(splitBtn, 'Split half action is shown for multi-count Torch stack');
       splitBtn.click();

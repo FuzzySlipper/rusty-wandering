@@ -145,13 +145,22 @@ internal sealed class PlayerActionModule
             try
             {
                 PlayerAction action = PlayerAction.Parse(input.PayloadData.Span);
-                bool matches = filter switch
+                if (filter == ClaimFilter.Options)
                 {
-                    ClaimFilter.Options => action.Kind == PlayerActionKind.Option,
-                    ClaimFilter.PausedMenu => IsPausedMenuAction(action),
-                    _ => action.Kind != PlayerActionKind.Option,
-                };
-                if (!matches)
+                    if (action.Kind != PlayerActionKind.Option) continue;
+                }
+                else if (filter == ClaimFilter.PausedMenu)
+                {
+                    if (action.Kind == PlayerActionKind.Option) continue;
+                    if (!IsPausedMenuAction(action))
+                    {
+                        // Never drop a non-option claim silently while paused (#11784 R11784-23).
+                        claimed = true;
+                        Refuse($"{action.Kind.ToString().ToLowerInvariant()}: resume play to use this action");
+                        continue;
+                    }
+                }
+                else if (action.Kind == PlayerActionKind.Option)
                 {
                     continue;
                 }
