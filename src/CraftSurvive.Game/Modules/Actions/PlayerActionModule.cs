@@ -268,6 +268,13 @@ internal sealed class PlayerActionModule
             return;
         }
 
+        if (action.Kind == PlayerActionKind.Talk)
+        {
+            if (Talk?.Invoke() == true) Accept("talk: opened conversation");
+            else Refuse("talk: nobody is within reach to talk to");
+            return;
+        }
+
         if (action.Kind == PlayerActionKind.Move)
         {
             long refusedBefore = inventory.Refused;

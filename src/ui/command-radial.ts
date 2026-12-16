@@ -3,7 +3,7 @@ import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
 import { isolateEvents } from './dom.js';
 import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
-import { readProjectedRadialContext } from './projection.js';
+import { readProjectedPrompt, readProjectedRadialContext } from './projection.js';
 import { redraw } from './redraw.js';
 
 /** Default keyboard shortcut for the Command Radial (free in first-person play; ignored on World Map). */
@@ -126,6 +126,7 @@ export function mountCommandRadial(
 
   const rootCommands = (values: Values | null): readonly CommandRadialEntry[] => {
     const radialCtx = values !== null ? readProjectedRadialContext(values) : null;
+    const prompt = values !== null ? readProjectedPrompt(values) : null;
     const isNight = values !== null && number(values, 'night') === 1;
     const restAllowed = radialCtx !== null ? radialCtx.restAllowed : isNight;
     const restReason = radialCtx !== null
@@ -145,7 +146,19 @@ export function mountCommandRadial(
     const passageLabel = canLeave ? 'Leave Cave' : 'Enter Cave';
     const passageAvailable = canEnter || canLeave;
 
-    return [
+    const commands: CommandRadialEntry[] = [];
+    // Contextual Talk sector when C# projects a town-keeper prompt so mouse-only players can act on it (#11785 R11785-21).
+    if (prompt?.action === 'talk') {
+      commands.push({
+        id: 'talk',
+        label: prompt.label || 'Talk',
+        glyph: 'TK',
+        available: intents !== undefined,
+        run: () => { close(); claim({ action: 'talk' }); },
+      });
+    }
+
+    commands.push(
       {
         id: 'pack',
         label: 'Pack',
@@ -250,7 +263,8 @@ export function mountCommandRadial(
         available: true,
         run: () => { close(); callbacks.openMenu(); },
       },
-    ];
+    );
+    return commands;
   };
 
   const activeLevel = (): { readonly title: string; readonly items: readonly CommandRadialEntry[] } =>

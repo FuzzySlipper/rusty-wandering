@@ -750,3 +750,8 @@ test('Outcome feed bounds queued entries to prevent backlog stalls (#11785 R1178
   const overlaySrc = readFileSync(join(uiRoot, 'overlay.ts'), 'utf8');
   assert.match(overlaySrc, /while \(pendingEntries\.length > 6\) pendingEntries\.shift\(\)/, 'overlay caps pendingEntries to the 6-entry C# outcome window');
 });
+
+test('Command Radial offers contextual Talk command when C# projects a town keeper prompt (#11785 R11785-21)', () => {
+  const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
+  assert.match(radialSrc, /prompt\?\.action === 'talk'[\s\S]*?claim\(\{ action: 'talk' \}\)/, 'mouse-accessible Command Radial surfaces Talk when facing a keeper');
+});
