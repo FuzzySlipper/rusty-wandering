@@ -114,9 +114,14 @@ export function applySkin(assets: Iterable<SkinAsset> = [], target: HTMLElement 
   if (next.has('--skin-chrome-title')) next.set('--skin-title-face', 'transparent');
   if (next.has('--skin-chrome-panel')) next.set('--skin-panel-face', 'transparent');
   if (next.has('--skin-chrome-button')) next.set('--skin-button-face', 'transparent');
+  if (next.has('--skin-chrome-button-focus')) next.set('--skin-button-focus-face', 'transparent');
+  if (next.has('--skin-chrome-button-pressed')) next.set('--skin-button-pressed-face', 'transparent');
+  if (next.has('--skin-chrome-button-disabled')) next.set('--skin-button-disabled-face', 'transparent');
   if (next.has('--skin-chrome-tab')) next.set('--skin-tab-face', 'transparent');
   if (next.has('--skin-chrome-tab-active')) next.set('--skin-tab-active-face', 'transparent');
   if (next.has('--skin-chrome-slot')) next.set('--skin-slot-face', 'transparent');
+  if (next.has('--skin-chrome-slot-focus')) next.set('--skin-slot-focus-face', 'transparent');
+  if (next.has('--skin-chrome-slot-invalid')) next.set('--skin-slot-invalid-face', 'transparent');
 
   for (const property of applied) {
     if (!next.has(property)) target.style.removeProperty(property);

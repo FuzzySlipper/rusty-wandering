@@ -193,7 +193,7 @@ body, dialog {
   border-width: var(--skin-chrome-button-focus-width, var(--skin-chrome-button-width, var(--border-control)));
   border-image: var(--skin-chrome-button-focus, var(--skin-chrome-button, none)) var(--skin-chrome-button-focus-slice, var(--skin-chrome-button-slice, 100%)) fill / var(--skin-chrome-button-focus-width, var(--skin-chrome-button-width, var(--border-control))) stretch;
   border-color: var(--accent-bright);
-  background: var(--skin-button-face, var(--surface-chrome-hover));
+  background: var(--skin-button-focus-face, var(--skin-button-face, var(--surface-chrome-hover)));
 }
 
 .wy-hud button:not(.wy-slot, [role="tab"], .wy-choice-row, .wy-radial-command, .wy-dev-btn):active:not(:disabled),
@@ -201,13 +201,14 @@ body, dialog {
   border-width: var(--skin-chrome-button-pressed-width, var(--skin-chrome-button-width, var(--border-control)));
   border-image: var(--skin-chrome-button-pressed, var(--skin-chrome-button, none)) var(--skin-chrome-button-pressed-slice, var(--skin-chrome-button-slice, 100%)) fill / var(--skin-chrome-button-pressed-width, var(--skin-chrome-button-width, var(--border-control))) stretch;
   border-color: var(--accent-bright);
-  background: var(--skin-button-face, var(--surface-chrome-active));
+  background: var(--skin-button-pressed-face, var(--skin-button-face, var(--surface-chrome-active)));
 }
 
 .wy-hud button:not(.wy-slot, [role="tab"], .wy-choice-row, .wy-radial-command, .wy-dev-btn):disabled {
   border-width: var(--skin-chrome-button-disabled-width, var(--skin-chrome-button-width, var(--border-control)));
   border-image: var(--skin-chrome-button-disabled, var(--skin-chrome-button, none)) var(--skin-chrome-button-disabled-slice, var(--skin-chrome-button-slice, 100%)) fill / var(--skin-chrome-button-disabled-width, var(--skin-chrome-button-width, var(--border-control))) stretch;
   border-color: var(--border-chrome-subtle);
+  background: var(--skin-button-disabled-face, var(--skin-button-face, var(--surface-chrome-raised)));
   color: var(--ink-chrome-dim);
   cursor: var(--wy-cursor);
   opacity: .62;
@@ -284,9 +285,11 @@ body, dialog {
 }
 
 .wy-hud .wy-slot:is(.is-selected, .is-drop-target, :focus-visible, :where(.keyed-navigation) :focus) {
-  border-image-source: var(--skin-chrome-slot-focus, none);
+  border-width: var(--skin-chrome-slot-focus-width, var(--skin-chrome-slot-width, 2px));
+  border-image: var(--skin-chrome-slot-focus, var(--skin-chrome-slot, none)) var(--skin-chrome-slot-focus-slice, var(--skin-chrome-slot-slice, 100%)) fill / var(--skin-chrome-slot-focus-width, var(--skin-chrome-slot-width, 2px)) stretch;
   border-color: var(--slot-selected);
-  box-shadow: inset 0 0 .35rem rgb(228 195 130 / .35);
+  background: var(--skin-slot-focus-face, var(--skin-slot-face, var(--slot-bg)));
+  box-shadow: 0 0 0 2px var(--slot-selected), inset 0 0 .45rem rgb(228 195 130 / .45);
 }
 
 .wy-hud .wy-slot.is-drop-valid {
@@ -294,8 +297,11 @@ body, dialog {
 }
 
 .wy-hud .wy-slot.is-drop-invalid {
-  border-image-source: var(--skin-chrome-slot-invalid, none);
+  border-width: var(--skin-chrome-slot-invalid-width, var(--skin-chrome-slot-width, 2px));
+  border-image: var(--skin-chrome-slot-invalid, var(--skin-chrome-slot, none)) var(--skin-chrome-slot-invalid-slice, var(--skin-chrome-slot-slice, 100%)) fill / var(--skin-chrome-slot-invalid-width, var(--skin-chrome-slot-width, 2px)) stretch;
   border-color: var(--slot-invalid);
+  background: var(--skin-slot-invalid-face, var(--skin-slot-face, var(--slot-bg)));
+  box-shadow: 0 0 0 2px var(--slot-invalid);
 }
 
 .wy-hud .wy-slot.is-placeholder {

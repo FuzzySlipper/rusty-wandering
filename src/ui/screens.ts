@@ -34,6 +34,17 @@ const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 export { canAcceptSlotDrop, pickAssignHotbarSlot };
 
 export type ScreenTab = 'pack' | 'character' | 'fieldcraft' | 'journal' | 'system';
+export type ScreenDialogSize = 'narrow' | 'wide' | 'full';
+
+/** Maps each Player Menu tab / System sub-page to its panel size (wide, narrow, or full-screen, #11784 R11784-16). */
+export function screenDialogSize(
+  tab: ScreenTab,
+  systemSubPage: 'main' | 'options' | 'world' | 'debug' = 'main',
+): ScreenDialogSize {
+  if (tab === 'journal') return 'full';
+  if (tab === 'system' && systemSubPage !== 'options') return 'narrow';
+  return 'wide';
+}
 export const SCREEN_TABS: readonly ScreenTab[] = ['pack', 'character', 'fieldcraft', 'journal', 'system'];
 const TABS = SCREEN_TABS;
 const TAB_LABELS: Readonly<Record<ScreenTab, string>> = {
@@ -243,6 +254,7 @@ export function mountScreens(
     sysOptionsPage.hidden = next !== 'options';
     sysWorldPage.hidden = next !== 'world';
     sysDebugPage.hidden = next !== 'debug';
+    if (activeTab === 'system') dialog.dataset.size = screenDialogSize('system', next);
     const worldMsg = latest !== null ? (text(latest, 'worldMessage') ?? '') : '';
     if ((next === 'world' || next === 'debug') && worldMsg !== '') {
       systemStatus.textContent = worldMsg;
@@ -893,6 +905,7 @@ export function mountScreens(
     if (activeTab === null) return;
 
     title.textContent = TAB_LABELS[activeTab];
+    dialog.dataset.size = screenDialogSize(activeTab, systemSubPage);
     if (activeTab === 'journal') dialog.dataset.surface = 'paper';
     else delete dialog.dataset.surface;
 

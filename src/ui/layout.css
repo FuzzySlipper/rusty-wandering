@@ -629,8 +629,18 @@
   pointer-events: auto;
 }
 
+.wy-screen-dialog[data-size="narrow"] {
+  width: var(--panel-narrow);
+}
+
 .wy-screen-dialog[data-size="wide"] {
   width: var(--panel-wide);
+}
+
+.wy-screen-dialog[data-size="full"] {
+  width: min(96vw, 96rem);
+  height: min(92vh, 58rem);
+  max-height: 92vh;
 }
 
 .wy-slot.is-dimmed {

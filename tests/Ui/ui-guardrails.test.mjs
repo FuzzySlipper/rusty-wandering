@@ -715,3 +715,24 @@ test('Sled Cargo preserves chosen stepper count across refused-transfer redraws 
     else globalThis.document = prevDoc;
   }
 });
+
+test('Slot skin states fall back to base nine-slice and use focus/invalid geometry when supplied (#11782 R11782-14)', () => {
+  const css = readFileSync(join(uiRoot, 'skin.css'), 'utf8');
+  const ts = readFileSync(join(uiRoot, 'skin.ts'), 'utf8');
+  assert.doesNotMatch(css, /border-image-source:\s*var\(--skin-chrome-/, 'no state rule may blank a base nine-slice with bare border-image-source: none');
+  assert.match(css, /\.wy-slot:is\(\.is-selected[\s\S]*?border-image:\s*var\(--skin-chrome-slot-focus, var\(--skin-chrome-slot, none\)\)\s+var\(--skin-chrome-slot-focus-slice, var\(--skin-chrome-slot-slice, 100%\)\)\s+fill\s*\/\s*var\(--skin-chrome-slot-focus-width, var\(--skin-chrome-slot-width, 2px\)\)\s+stretch/, 'selected slot falls back to base slot nine-slice and uses focus geometry when supplied');
+  assert.match(ts, /--skin-chrome-slot-focus.*--skin-slot-focus-face/, 'skin.ts gates --skin-slot-focus-face on --skin-chrome-slot-focus');
+});
+
+test('Unified Player Menu dialog switches cleanly across wide, narrow, and full-screen sizes (#11784 R11784-16)', () => {
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  assert.match(screensSrc, /if \(tab === 'journal'\) return 'full'/, 'Journal & Local Map uses full-screen dialog size');
+  assert.match(screensSrc, /if \(tab === 'system' && systemSubPage !== 'options'\) return 'narrow'/, 'System navigation/new-world uses narrow dialog size');
+  assert.match(screensSrc, /dialog\.dataset\.size = screenDialogSize\(activeTab, systemSubPage\)/, 'draw updates dialog data-size on every tab switch');
+  assert.match(screensSrc, /dialog\.dataset\.size = screenDialogSize\('system', next\)/, 'showSystemPage updates dialog data-size on sub-page switch');
+
+  const layoutCss = readFileSync(join(uiRoot, 'layout.css'), 'utf8');
+  assert.match(layoutCss, /\.wy-screen-dialog\[data-size="narrow"\]/, 'layout.css defines narrow Player Menu dialog size');
+  assert.match(layoutCss, /\.wy-screen-dialog\[data-size="wide"\]/, 'layout.css defines wide Player Menu dialog size');
+  assert.match(layoutCss, /\.wy-screen-dialog\[data-size="full"\]/, 'layout.css defines full-screen Player Menu dialog size');
+});
