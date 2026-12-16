@@ -805,12 +805,17 @@ test('Closed data-no-step hotbar bind select intercepts arrow and typeahead keys
   assert.match(selectSrc, /select\.dataset\.noStep !== undefined[\s\S]*?event\.preventDefault\(\)/, 'select-list.ts blocks closed Home/End/Page/typeahead mutation on data-no-step selects');
 });
 
-test('Command Radial supports hold-steer-release on gamepad Y and keyboard X+arrows and gates Undo Build (#11783 R11783-14, R11783-15)', () => {
+test('Command Radial supports hold-steer-release on gamepad Y and keyboard X+arrows and gates Undo Build (#11783 R11783-14, R11783-15, R11783-16, R11783-17)', () => {
   const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
   const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
+  const actionSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Actions/PlayerActionModule.cs'), 'utf8');
+  const piecesSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Building/BuildPieceModule.cs'), 'utf8');
   assert.match(navSrc, /fact\.edge === 'released'[\s\S]*?onButtonRelease/, 'navigation.ts dispatches controller-button released edges');
   assert.match(mainSrc, /onButtonRelease:[\s\S]*?commandRadial\.releaseToggleButton\(\)/, 'main.ts forwards radial button release to commandRadial');
   assert.match(radialSrc, /dialog\.addEventListener\(DIRECTION_EVENT,[\s\S]*?steered = true/, 'keyboard arrow / D-pad / stick navigation marks radial as steered for hold-release');
+  assert.doesNotMatch(radialSrc, /POINTER_SETTLE_MS/, 'fast mouse steering during X hold must not be dropped by a settling timer (#11783 R11783-17)');
   assert.match(radialSrc, /id: 'undo-build'[\s\S]*?available: intents !== undefined && undoAllowed[\s\S]*?reason: undoAllowed \? '' : undoReason/, 'Undo Build reflects C# undoAllowed and refusal reason');
+  assert.match(piecesSrc, /TryUndoLast\(out string message\)/, 'BuildPieceModule supports undoing player-placed Build Mode pieces (#11783 R11783-16)');
+  assert.match(actionSrc, /player\.Pieces is \{ CanUndo: true \} pieces && pieces\.TryUndoLast/, 'Undo Build prefers BuildPieceModule Build Mode pieces over debug stamps');
 });

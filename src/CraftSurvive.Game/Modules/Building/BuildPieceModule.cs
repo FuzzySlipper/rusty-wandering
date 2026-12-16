@@ -60,6 +60,7 @@ internal sealed class BuildPieceModule : IProductModule
     private int materialIndex;
     private long placed, removed, refused;
     private string last = "none";
+    private readonly List<PlacedPiece> undoHistory = [];
 
     internal BuildPieceModule(IEngineContext engine, ProductContent content, ProductStore store, TerrainWorld terrain, WorldFrame frame, Cues cues)
     {
@@ -85,6 +86,63 @@ internal sealed class BuildPieceModule : IProductModule
     internal PieceMaterial Material => PieceCatalog.Materials(kind)[materialIndex];
 
     internal BuildPieceSet Set => set;
+
+    /// <summary>Whether a player-placed building piece from this session is still standing and can be undone (#11783 R11783-16).</summary>
+    internal bool CanUndo
+    {
+        get
+        {
+            PruneUndoHistory();
+            return undoHistory.Count > 0;
+        }
+    }
+
+    /// <summary>Removes the most recently placed building piece that is still standing (#11783 R11783-16).</summary>
+    internal bool TryUndoLast(out string message)
+    {
+        PruneUndoHistory();
+        if (undoHistory.Count == 0)
+        {
+            message = Manipulation.BuildModule.NothingToUndoReason;
+            return false;
+        }
+
+        PlacedPiece gone = undoHistory[^1];
+        undoHistory.RemoveAt(undoHistory.Count - 1);
+        int index = IndexOfPiece(gone);
+        if (index < 0)
+        {
+            message = Manipulation.BuildModule.NothingToUndoReason;
+            return false;
+        }
+
+        set.RemoveAt(index);
+        supportDirty = true;
+        removed++;
+        last = $"undid {PieceCatalog.Name(gone.Kind)}";
+        cues.RaiseAt(Cue.Break, Middle(gone));
+        message = $"Removed the last {PieceCatalog.Name(gone.Kind)}.";
+        return true;
+    }
+
+    private void PruneUndoHistory()
+    {
+        while (undoHistory.Count > 0 && IndexOfPiece(undoHistory[^1]) < 0)
+        {
+            undoHistory.RemoveAt(undoHistory.Count - 1);
+        }
+    }
+
+    private int IndexOfPiece(PlacedPiece target)
+    {
+        IReadOnlyList<PlacedPiece> pieces = set.Pieces;
+        for (int i = pieces.Count - 1; i >= 0; i--)
+        {
+            if (pieces[i] == target) return i;
+        }
+
+        return -1;
+    }
 
     /// <summary>The HUD's line: what placing does now, and the keys that change it; none out of building.</summary>
     internal string HudLine => Mode switch
@@ -240,6 +298,7 @@ internal sealed class BuildPieceModule : IProductModule
         }
 
         set.Add(candidate.Piece);
+        undoHistory.Add(candidate.Piece);
         placed++;
         last = $"placed {PieceCatalog.Name(candidate.Piece.Kind)}";
         Trample(candidate.Piece);
@@ -253,7 +312,11 @@ internal sealed class BuildPieceModule : IProductModule
         PlacedPiece piece = new(pieceKind, material, (long)Math.Round(x / PlacedPiece.GridMetres), (long)Math.Round(y / PlacedPiece.GridMetres),
             (long)Math.Round(z / PlacedPiece.GridMetres), (byte)(((turn % PlacedPiece.Turns) + PlacedPiece.Turns) % PlacedPiece.Turns));
         PieceOutcome outcome = remnants.InTheWay(piece) >= 0 ? PieceOutcome.Overlaps : set.Add(piece);
-        if (outcome == PieceOutcome.Placed) placed++;
+        if (outcome == PieceOutcome.Placed)
+        {
+            undoHistory.Add(piece);
+            placed++;
+        }
         else refused++;
         return $"{outcome.ToString().ToLowerInvariant()}; {Readout()}";
     }
@@ -562,6 +625,7 @@ internal sealed class BuildPieceModule : IProductModule
 
     private void Restore()
     {
+        undoHistory.Clear();
         if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: PlacedPiece[] saved })
         {
             set.Restore(saved);

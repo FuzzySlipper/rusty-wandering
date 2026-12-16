@@ -140,8 +140,8 @@ internal sealed class PlayerActionModule
         }
 
         // The first update publishes too, so the UI has the palette before anything is claimed;
-        // also republish whenever BuildModule undo eligibility changes (e.g. keyboard G build placements, #11783 R11783-15).
-        bool canUndoNow = build.CanUndo;
+        // also republish whenever Build Mode piece or stamp undo eligibility changes (#11783 R11783-15, R11783-16).
+        bool canUndoNow = CanUndoBuild;
         if (claimed || !published || canUndoNow != lastPublishedCanUndo)
         {
             lastPublishedCanUndo = canUndoNow;
@@ -149,7 +149,7 @@ internal sealed class PlayerActionModule
                 applied, refused, last, BuildPalette.Names,
                 SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries(),
                 UndoAllowed: canUndoNow,
-                UndoReason: build.UndoRefusal));
+                UndoReason: canUndoNow ? string.Empty : BuildModule.NothingToUndoReason));
             published = true;
         }
     }
@@ -339,9 +339,7 @@ internal sealed class PlayerActionModule
 
         if (action.Kind == PlayerActionKind.Undo)
         {
-            build.Undo();
-            if (build.Feedback.Accepted) Accept(build.Feedback.Message, Cue.Place);
-            else Refuse(build.Feedback.Message);
+            ExecuteUndo();
             return;
         }
 
@@ -626,9 +624,7 @@ internal sealed class PlayerActionModule
                     Settle("leave", dungeons.Leave(), dungeons.Refused > leaveRefused, Cue.Portal);
                     return;
                 case "undo":
-                    build.Undo();
-                    if (build.Feedback.Accepted) Accept(build.Feedback.Message, Cue.Place);
-                    else Refuse(build.Feedback.Message);
+                    ExecuteUndo();
                     return;
                 case "light":
                     if (inventory.Count(ItemCatalog.Torch) <= 0)
@@ -666,6 +662,22 @@ internal sealed class PlayerActionModule
         }
 
         Refuse($"use: unsupported binding \"{binding.Kind}\"");
+    }
+
+    private bool CanUndoBuild => (player.Pieces?.CanUndo ?? false) || build.CanUndo;
+
+    private void ExecuteUndo()
+    {
+        // Prefer undoing Build Mode placed pieces over legacy debug terrain stamps (#11783 R11783-16).
+        if (player.Pieces is { CanUndo: true } pieces && pieces.TryUndoLast(out string pieceMessage))
+        {
+            Accept(pieceMessage, Cue.Break);
+            return;
+        }
+
+        build.Undo();
+        if (build.Feedback.Accepted) Accept(build.Feedback.Message, Cue.Place);
+        else Refuse(build.Feedback.Message);
     }
 
     /// <summary>Everything building has done so far, so an action can tell whether it built anything.</summary>

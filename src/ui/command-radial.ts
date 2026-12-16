@@ -21,11 +21,8 @@ export const COMMAND_RADIAL_BUTTONS: ReadonlySet<string> = new Set(['button-3', 
  */
 const OPENING_PRESS_MS = 200;
 
-/** Grace window (ms) after radial open before pointermove counts as steering, ignoring OS cursor-unlock warps. */
-const POINTER_SETTLE_MS = 150;
-
-/** Minimum pointer travel (px) after radial open before pointer motion counts as deliberate steering. */
-const POINTER_STEER_PX = 8;
+/** Minimum pointer travel (px) after radial open before zero-delta pointer motion counts as deliberate steering. */
+const POINTER_STEER_PX = 4;
 
 /** Radial command item: either executes an action or pushes a nested submenu onto the ring. */
 export interface CommandRadialEntry {
@@ -138,6 +135,7 @@ export function mountCommandRadial(
   let openedViaProjection = false;
   let holdingOpen: 'key' | 'button' | null = null;
   let steered = false;
+  let lastPointer: { readonly x: number; readonly y: number } | null = null;
   let pointerOrigin: { readonly x: number; readonly y: number } | null = null;
   let pointerMoved = false;
   let submenuPath: string[] = [];
@@ -424,7 +422,7 @@ export function mountCommandRadial(
     openedViaProjection = fromProjection;
     holdingOpen = source === 'key' || source === 'button' ? source : null;
     steered = false;
-    pointerOrigin = null;
+    pointerOrigin = lastPointer;
     pointerMoved = false;
     submenuPath = [];
     openedAt = performance.now();
@@ -473,25 +471,6 @@ export function mountCommandRadial(
   // Any keyboard arrow, D-pad, or left-stick navigation while open marks deliberate steering (#11783 R11783-14).
   dialog.addEventListener(DIRECTION_EVENT, () => {
     if (dialog.open) steered = true;
-  });
-
-  dialog.addEventListener('pointermove', (event) => {
-    if (!dialog.open) return;
-    // Ignore cursor-reveal warps emitted when pointer lock releases and never let resting mouse
-    // position override a gamepad hold-steer-release (#11783 R11783-14).
-    if (holdingOpen === 'button' || performance.now() - openedAt < POINTER_SETTLE_MS) return;
-    if (pointerOrigin === null) {
-      pointerOrigin = { x: event.clientX, y: event.clientY };
-      return;
-    }
-    if (!pointerMoved) {
-      if (Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) < POINTER_STEER_PX) return;
-      pointerMoved = true;
-    }
-    const index = commandAtEvent(event, false);
-    if (index === null) return;
-    steered = true;
-    buttons[index]?.focus({ preventScroll: true });
   });
 
   dialog.addEventListener('click', (event) => {
@@ -544,9 +523,34 @@ export function mountCommandRadial(
     }
   };
 
+  const onPointerMoveGlobal = (event: PointerEvent): void => {
+    if (!dialog.open) {
+      lastPointer = { x: event.clientX, y: event.clientY };
+      return;
+    }
+    // Listen on window so fast mouse steering works anywhere along a command's bearing (even outside the 29rem ring).
+    // Never let resting mouse position override a gamepad hold-steer-release, and ignore a zero-delta
+    // cursor-reveal event at the resting coordinate while accepting immediate deliberate motion (#11783 R11783-14, R11783-17).
+    if (holdingOpen === 'button') return;
+    const deltaMoved = event.movementX !== 0 || event.movementY !== 0;
+    if (pointerOrigin === null) {
+      pointerOrigin = { x: event.clientX, y: event.clientY };
+      if (!deltaMoved) return;
+    } else if (!pointerMoved && !deltaMoved
+      && Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) < POINTER_STEER_PX) {
+      return;
+    }
+    pointerMoved = true;
+    const index = commandAtEvent(event, false);
+    if (index === null) return;
+    steered = true;
+    buttons[index]?.focus({ preventScroll: true });
+  };
+
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('pointerdown', onPointerDownGlobal, true);
+  window.addEventListener('pointermove', onPointerMoveGlobal, true);
 
   latest = projection === undefined ? null : projectionValues(projection.current());
   let lastOpenSeq: number | null = latest === null ? null : number(latest, 'radialOpenSequence');
@@ -585,6 +589,7 @@ export function mountCommandRadial(
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('pointerdown', onPointerDownGlobal, true);
+      window.removeEventListener('pointermove', onPointerMoveGlobal, true);
       openLayer('ring', false);
       if (dialog.open) dialog.close();
       dialog.remove();
