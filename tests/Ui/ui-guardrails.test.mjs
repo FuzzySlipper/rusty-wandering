@@ -737,11 +737,12 @@ test('Unified Player Menu dialog switches cleanly across wide, narrow, and full-
   assert.match(layoutCss, /\.wy-screen-dialog\[data-size="full"\]/, 'layout.css defines full-screen Player Menu dialog size');
 });
 
-test('Overflowing Journal rows are controller-reachable via focus navigation and LT/RT paging (#11784 R11784-17)', () => {
+test('Overflowing Journal rows are controller-reachable via focus navigation and LT/RT paging (#11784 R11784-17, R11784-18)', () => {
   const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
   assert.match(screensSrc, /row\.tabIndex = 0;[\s\S]*?journal-place-/, 'Journal rows are focusable via D-pad and Left Stick');
   assert.match(screensSrc, /pageScroll\s*=\s*\(direction: -1 \| 1\)/, 'screens.ts exposes pageScroll for LT/RT and PgUp/PgDn paging');
+  assert.match(screensSrc, /if \(active && !isVisibleInDialog\(active, view\)\)[\s\S]*?next\.focus\(\{ preventScroll: true \}\)[\s\S]*?active\.blur\(\)/, 'pageScroll moves focus to a visible control or blurs offscreen focus so A never clicks offscreen buttons');
   assert.match(mainSrc, /name: 'screens'[\s\S]*?page: screens\.pageScroll[\s\S]*?pageHint: screens\.pageHint/, 'main.ts wires page and pageHint onto the screens navigation surface');
 });
 

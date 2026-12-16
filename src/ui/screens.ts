@@ -10,6 +10,7 @@ import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
 import { drawMap, mark, places, standing } from './map.js';
 import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
+import { FOCUSABLE } from './navigation.js';
 import { mountOptions } from './options.js';
 import { readProjectedBindableEntries, readProjectedHotbar, type ProjectedBindOption, type ProjectedHotbarEntry } from './projection.js';
 import { redraw } from './redraw.js';
@@ -1008,6 +1009,16 @@ export function mountScreens(
   latest = projection === undefined ? null : projectionValues(projection.current());
   draw();
 
+  const isVisibleInDialog = (el: HTMLElement, view: DOMRect): boolean => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.bottom > view.top + 1 && r.top < view.bottom - 1;
+  };
+
+  const isFullyVisibleInDialog = (el: HTMLElement, view: DOMRect): boolean => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.top >= view.top && r.bottom <= view.bottom;
+  };
+
   const pageScroll = (direction: -1 | 1): void => {
     if (!dialog.open) return;
     const maxScroll = Math.max(0, dialog.scrollHeight - dialog.clientHeight);
@@ -1015,6 +1026,17 @@ export function mountScreens(
     const step = Math.max(120, Math.round(dialog.clientHeight * 0.7));
     dialog.scrollTop = Math.max(0, Math.min(maxScroll, dialog.scrollTop + direction * step));
     scrollbar.update();
+    // Never leave an offscreen button focused after page scrolling so A cannot activate scrolled-away controls (#11784 R11784-18).
+    const active = doc.activeElement instanceof HTMLElement && dialog.contains(doc.activeElement) ? doc.activeElement : null;
+    const view = dialog.getBoundingClientRect();
+    if (active && !isVisibleInDialog(active, view)) {
+      const all = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
+      const full = all.filter((el) => isFullyVisibleInDialog(el, view));
+      const candidates = full.length > 0 ? full : all.filter((el) => isVisibleInDialog(el, view));
+      const next = direction > 0 ? candidates[0] : candidates[candidates.length - 1];
+      if (next) next.focus({ preventScroll: true });
+      else active.blur();
+    }
   };
 
   const pageHint = (): string | null =>
