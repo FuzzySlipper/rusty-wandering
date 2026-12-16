@@ -842,6 +842,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Mark("terrain");
         creatureStyle.Advance(update.Facts.HostElapsedSeconds);
         PublishSled();
+        SyncLivePlace();
         PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);
         debugOverlays.Publish(CurrentOverlayContext());
         walkingUpdates.Mark("snapshot");
@@ -901,6 +902,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         town.Back();
+        ui.ResetOutcomes();
         terrain.Restart();
         player.Restart();
         actions.Restart();

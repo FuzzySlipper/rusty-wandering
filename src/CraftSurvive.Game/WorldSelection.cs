@@ -182,7 +182,7 @@ public sealed partial class CraftSurviveProduct
                         TravelAction(action.GetString()!);
                         break;
                     case "create":
-                        if (!mapOpen && !paused && !OnTitle) throw new FormatException("Open the world map or the menu to start a new world.");
+                        // Confirmed new-expedition requests are valid from Title, Pause, World Map, or the unified System tab (#11784 R11784-11).
                         if (!root.TryGetProperty("seed", out JsonElement seedElement) || seedElement.ValueKind != JsonValueKind.String
                             || !ulong.TryParse(seedElement.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out ulong seed))
                             throw new FormatException("Use a whole-number seed between 0 and 18446744073709551615.");
@@ -190,7 +190,7 @@ public sealed partial class CraftSurviveProduct
                             throw new FormatException("Choose one of the offered world sizes.");
                         if (worlds.Preparing) throw new FormatException("A world is already being generated.");
                         worlds.BeginPrepare(seed, size);
-                        // From the title or pause menu the game runs again on the map, where the new world arrives.
+                        // From the title, pause menu, or System tab the game runs again on the map, where the new world arrives.
                         EnterPlay();
                         if (worldBuilt && !mapOpen) OpenMap();
                         worldMessage = MapScale.IsContinental(size)
@@ -410,14 +410,38 @@ public sealed partial class CraftSurviveProduct
         WorldMap map = worlds.Current.Map;
         IReadOnlyList<KnownPlace> known = KnownPlacesNow();
         mapView?.ShowPlaces(known);
-        Vector2 from = party?.Position ?? new(player.WorldFeetPosition.X, player.WorldFeetPosition.Z);
+        // During first-person walking, resolve live place from the player's current feet rather than the last map-travel party token (#11783 R11783-5).
+        Vector2 from = mapOpen && party is not null ? party.Position : new(player.WorldFeetPosition.X, player.WorldFeetPosition.Z);
         string sites = string.Join(';', known.Select(place => FormattableString.Invariant(
             $"{place.Key}|{place.Name}|{PlaceDetail(place, map)}|{place.Position.X:F0}|{place.Position.Y:F0}|{Vector2.Distance(from, place.Position) / 1000:F1}|{place.Kind.ToString().ToLowerInvariant()}")));
         Vector2? wp = mapView?.Waypoint;
         string placeName = PlaceNameNear(from, known, map);
+        lastPublishedPlace = placeName;
+        lastPlaceSamplePos = from;
         ui.PublishMap(new(mapOpen, map.Configuration.Seed.ToString(CultureInfo.InvariantCulture), map.Configuration.Size,
             sites, worldMessage, worlds.Current.Generation, TravelStatus(), TravelPhase, TravelSupplies(), TravelEventFacts(), travelSpeed,
             HasWaypoint: wp.HasValue, WaypointX: wp?.X ?? 0, WaypointZ: wp?.Y ?? 0, CurrentPlace: placeName));
+    }
+
+    private const float LivePlaceResampleMetres = 8f;
+    private string lastPublishedPlace = string.Empty;
+    private Vector2 lastPlaceSamplePos = new(float.NaN, float.NaN);
+
+    /// <summary>Keeps <see cref="WorldMapUiFacts.CurrentPlace"/> current while walking in first-person without reopening the map (#11783 R11783-5).</summary>
+    private void SyncLivePlace()
+    {
+        if (!worldBuilt || !worlds.HasWorld || mapOpen) return;
+        Vector2 here = new(player.WorldFeetPosition.X, player.WorldFeetPosition.Z);
+        if (!float.IsNaN(lastPlaceSamplePos.X) && Vector2.DistanceSquared(here, lastPlaceSamplePos) < LivePlaceResampleMetres * LivePlaceResampleMetres)
+        {
+            return;
+        }
+        lastPlaceSamplePos = here;
+        string now = PlaceNameNear(here, KnownPlacesNow(), worlds.Current.Map);
+        if (!string.Equals(now, lastPublishedPlace, StringComparison.Ordinal))
+        {
+            PublishWorld();
+        }
     }
 
     private string PlaceNameNear(Vector2 position, IReadOnlyList<KnownPlace> known, WorldMap map)

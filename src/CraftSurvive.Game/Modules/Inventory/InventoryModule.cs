@@ -40,6 +40,9 @@ internal sealed class InventoryModule : IProductModule
     private long leftBehind;
     private long caches;
     private string last = "none";
+    private long passiveOutcomeId;
+    private string passiveOutcome = string.Empty;
+    private bool passiveOutcomeRefused;
     private InventoryUiFacts? published;
 
     /// <summary>The hotbar slot the player has selected, whose item the use action uses.</summary>
@@ -118,6 +121,9 @@ internal sealed class InventoryModule : IProductModule
         crafted = refused = leftBehind = caches = 0;
         selected = 0;
         last = "none";
+        passiveOutcomeId = 0;
+        passiveOutcome = string.Empty;
+        passiveOutcomeRefused = false;
         Save();
         Publish();
     }
@@ -281,27 +287,27 @@ internal sealed class InventoryModule : IProductModule
         return true;
     }
 
-    /// <summary>Drops <paramref name="count"/> (or the whole stack when 0) from <paramref name="slot"/> (#11784).</summary>
+    /// <summary>Permanently discards <paramref name="count"/> (or the whole stack when 0) from <paramref name="slot"/> (#11784).</summary>
     internal string Drop(int slot, int count = 0)
     {
         if (!InventorySlots.IsSlot(slot))
         {
-            return Refuse($"drop refused: there is no slot {slot}");
+            return Refuse($"discard refused: there is no slot {slot}");
         }
 
         SlotContents? found = Held().FirstOrDefault(contents => contents.Slot == slot) is { Count: > 0 } occupied ? occupied : null;
         if (found is not SlotContents dropping)
         {
-            return Refuse($"drop refused: slot {slot} is empty");
+            return Refuse($"discard refused: slot {slot} is empty");
         }
 
         int amount = count <= 0 ? dropping.Count : Math.Min(count, dropping.Count);
         if (Apply([new SlotChange(slot, dropping.Item, amount)], []) is string failed)
         {
-            return Refuse($"drop refused: {failed}");
+            return Refuse($"discard refused: {failed}");
         }
 
-        last = $"dropped {amount} {dropping.Item.Id}";
+        last = $"discarded {amount} {dropping.Item.Id}";
         Publish();
         return last;
     }
@@ -364,11 +370,17 @@ internal sealed class InventoryModule : IProductModule
         if (failed is null)
         {
             last = outcome;
+            passiveOutcomeId++;
+            passiveOutcome = outcome;
+            passiveOutcomeRefused = false;
             return;
         }
 
         leftBehind += items.Sum(carried => carried.Count);
         last = $"{outcome} - left behind: {failed}";
+        passiveOutcomeId++;
+        passiveOutcome = last;
+        passiveOutcomeRefused = true;
     }
 
     /// <summary>
@@ -463,6 +475,9 @@ internal sealed class InventoryModule : IProductModule
             HotbarSlots = InventorySlots.HotbarSlots,
             PackSlots = InventorySlots.PackSlots,
             Selected = selected,
+            PassiveOutcomeId = passiveOutcomeId,
+            PassiveOutcome = passiveOutcome,
+            PassiveOutcomeRefused = passiveOutcomeRefused,
         };
         if (published != facts)
         {

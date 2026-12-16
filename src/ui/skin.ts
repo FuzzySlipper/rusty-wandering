@@ -43,6 +43,9 @@ export function buildSkinIconRules(iconNames: readonly string[]): string {
   return iconNames
     .map((name) =>
       `:root[data-skin] [data-icon="${name}"] { --icon: var(--skin-icon-${name}); }\n`
+      + `:root[data-skin] .wy-slot[data-icon="${name}"] .wy-slot-icon { display: block; }\n`
+      + `:root[data-skin] .wy-slot[data-icon="${name}"] .wy-slot-swatch,\n`
+      + `:root[data-skin] .wy-slot[data-icon="${name}"] .wy-slot-glyph { opacity: 0; }\n`
       + `:root[data-skin] [data-status-icon="${name}"] { --status-icon: var(--skin-icon-${name}); }\n`
       + `:root[data-skin] [data-equip-slot="${name}"] { --equip-icon: var(--skin-icon-${name}); }`)
     .join('\n');

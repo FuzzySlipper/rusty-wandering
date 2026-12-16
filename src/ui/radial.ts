@@ -40,6 +40,7 @@ export interface CastingRingSurface {
   open(): void;
   close(): void;
   back(): void;
+  setSuspended(suspended: boolean): void;
   dispose(): void;
 }
 
@@ -177,9 +178,13 @@ export function mountCastingRing(
     }
   };
 
+  let wantOpen = false;
+  let suspended = false;
+
   const close = (): void => {
-    if (!dialog.open) return;
-    dialog.close();
+    if (!wantOpen && !dialog.open) return;
+    wantOpen = false;
+    if (dialog.open) dialog.close();
     openLayer('ring', false);
   };
 
@@ -195,7 +200,8 @@ export function mountCastingRing(
   const show = (): void => {
     outer = null;
     hovered = null;
-    if (!dialog.open) dialog.showModal();
+    wantOpen = true;
+    if (!suspended && !dialog.open) dialog.showModal();
     draw();
     openLayer('ring', true);
   };
@@ -254,6 +260,12 @@ export function mountCastingRing(
     open: show,
     close,
     back,
+    setSuspended(next: boolean) {
+      if (suspended === next) return;
+      suspended = next;
+      if (suspended && dialog.open) dialog.close();
+      else if (!suspended && wantOpen && !dialog.open) dialog.showModal();
+    },
     dispose() {
       unsubscribe?.();
       window.removeEventListener('keydown', onKey, true);

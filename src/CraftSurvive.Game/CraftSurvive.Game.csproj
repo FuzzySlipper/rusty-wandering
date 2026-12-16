@@ -107,7 +107,7 @@
     <RustyEngineProductInputMapping Include="craftsurvive.crouch.controller-b" Intent="craftsurvive.crouch" Trigger="controller-button:button-1:held" />
     <RustyEngineProductInputMapping Include="craftsurvive.impulse.controller-x" Intent="craftsurvive.impulse" Trigger="controller-button:button-2:held" />
     <RustyEngineProductInputMapping Include="craftsurvive.sprint.controller-left-stick" Intent="craftsurvive.sprint" Trigger="controller-button:button-10:held" />
-    <RustyEngineProductInputMapping Include="craftsurvive.climb.controller-y" Intent="craftsurvive.climb" Trigger="controller-button:button-3:pressed" />
+    <RustyEngineProductInputMapping Include="craftsurvive.climb.controller-dpad-left" Intent="craftsurvive.climb" Trigger="controller-button:button-14:pressed" />
     <RustyEngineProductInputMapping Include="craftsurvive.edit.primary.controller-right-trigger" Intent="craftsurvive.edit.primary" Trigger="controller-button:button-7:pressed" />
     <RustyEngineProductInputMapping Include="craftsurvive.edit.secondary.controller-left-trigger" Intent="craftsurvive.edit.secondary" Trigger="controller-button:button-6:pressed" />
   </ItemGroup>

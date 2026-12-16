@@ -46,6 +46,7 @@ export interface CommandRadial {
   close(): void;
   back(): void;
   toggle(): void;
+  setSuspended(suspended: boolean): void;
   dispose(): void;
 }
 
@@ -332,10 +333,14 @@ export function mountCommandRadial(
     describe(focusedIdx >= 0 ? items[focusedIdx] : items[0]);
   };
 
+  let wantOpen = false;
+  let suspended = false;
+
   const close = (): void => {
-    if (!dialog.open) return;
+    if (!wantOpen && !dialog.open) return;
+    wantOpen = false;
     submenuStack = [];
-    dialog.close();
+    if (dialog.open) dialog.close();
     openLayer('ring', false);
   };
 
@@ -351,11 +356,12 @@ export function mountCommandRadial(
   };
 
   const open = (): void => {
-    if (dialog.open) return;
+    if (wantOpen || dialog.open || layers.developer) return;
+    wantOpen = true;
     submenuStack = [];
     pointed = false;
     openedAt = performance.now();
-    dialog.showModal();
+    if (!suspended) dialog.showModal();
     drawRing();
     openLayer('ring', true);
   };
@@ -449,6 +455,12 @@ export function mountCommandRadial(
     close,
     back,
     toggle,
+    setSuspended(next: boolean) {
+      if (suspended === next) return;
+      suspended = next;
+      if (suspended && dialog.open) dialog.close();
+      else if (!suspended && wantOpen && !dialog.open) dialog.showModal();
+    },
     dispose() {
       unsubscribe?.();
       window.removeEventListener('keydown', onKeyDown, true);

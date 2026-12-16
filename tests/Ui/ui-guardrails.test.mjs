@@ -353,11 +353,8 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
     return;
   }
 
-  const obsDll = join(repoRoot, 'tests/Observation/bin/Release/net10.0/Observation.dll');
   const obsProj = join(repoRoot, 'tests/Observation/Observation.csproj');
-  const rawJson = existsSync(obsDll)
-    ? execFileSync('dotnet', [obsDll, '--dump-ui-snapshot'], { cwd: repoRoot, encoding: 'utf8' })
-    : execFileSync('dotnet', ['run', '--project', obsProj, '-c', 'Release', '--', '--dump-ui-snapshot'], { cwd: repoRoot, encoding: 'utf8' });
+  const rawJson = execFileSync('dotnet', ['run', '--project', obsProj, '-c', 'Release', '--', '--dump-ui-snapshot'], { cwd: repoRoot, encoding: 'utf8' });
   const snapshot = JSON.parse(rawJson.trim());
 
   const {
@@ -398,12 +395,15 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
   assert.deepEqual(formatPromptView(prompt, 'keyboard'), { key: 'R', label: 'Talk to Mara', detail: "The Gull's Rest" });
   assert.deepEqual(formatPromptView(prompt, 'controller'), { key: 'D-Pad Up', label: 'Talk to Mara', detail: "The Gull's Rest" });
 
-  // Structured Character Sheet & Calendar
+  // Structured Character Sheet, live attributes & Calendar (#11785 R11785-1, R11785-10)
   const character = readProjectedCharacter(snapshot);
   assert.ok(character !== null);
   assert.equal(character.level, 3);
   assert.equal(character.experience, 340);
   assert.equal(character.nextLevelExperience, 600);
+  assert.ok(Array.isArray(character.attributes) && character.attributes.length === 4, 'character.attributes exposes live C# attributes');
+  assert.equal(character.attributes[0].name, 'Might');
+  assert.equal(character.attributes[0].value, '7');
   assert.equal(character.calendar?.year, 2);
   assert.equal(character.calendar?.season, 'Autumn');
   assert.equal(character.calendar?.day, 92);
@@ -420,12 +420,13 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
   assert.equal(scale.chosen, 1.25);
   assert.deepEqual(scale.range, { minimum: 0.5, maximum: 3, step: 0.25 });
 
-  // Compass markers include sled, camp, and waypoint (#11783 R11783-3)
+  // Compass markers include sled, camp, waypoint, AND 4-field DiscoveryModule POIs (#11783 R11783-3, R11783-7)
   const markers = readProjectedCompassMarkers(snapshot);
   assert.ok(markers !== null);
   assert.ok(markers.some((m) => m.kind === 'sled' && m.x === 42 && m.z === -18));
   assert.ok(markers.some((m) => m.kind === 'camp'));
   assert.ok(markers.some((m) => m.kind === 'waypoint'));
+  assert.ok(markers.some((m) => m.kind === 'cave' && m.label === 'Cave mouth' && m.x === 80 && m.z === -40));
 
   // Command Radial context carries place and C#-owned refusal reason (#11783 R11783-5)
   const radialCtx = readProjectedRadialContext(snapshot);
@@ -471,9 +472,62 @@ test('canAcceptSlotDrop matches InventorySlots.PlanMove rules and rejects invali
   assert.equal(canAcceptSlotDrop(held, split, 1), false);
 });
 
-test('drag.ts captures pointer on persistent root so child redraws cannot cancel an active drag (#11784 R11784-6)', () => {
+test('drag.ts defers persistent-root pointer capture until drag starts so clicks reach occupied slots (#11784 R11784-6, R11784-9)', () => {
   const src = readFileSync(join(uiRoot, 'drag.ts'), 'utf8');
-  assert.match(src, /root\.setPointerCapture\?\.\(event\.pointerId\)/, 'pointer capture must live on persistent root');
+  assert.match(src, /root\.setPointerCapture\?\.\(press\.pointerId\)/, 'pointer capture must live on persistent root once drag starts');
   assert.doesNotMatch(src, /el\.setPointerCapture/, 'must not capture on transient child slot button');
   assert.match(src, /event\.target === root/, 'lostpointercapture only cancels when root loses capture');
+  // Ensure pointerdown does NOT capture before DRAG_START_PIXELS and skips starting a press when already holding.
+  const pointerDownMatch = src.match(/const onPointerDown =[\s\S]*?^  \};/m);
+  assert.ok(pointerDownMatch, 'onPointerDown block found');
+  assert.doesNotMatch(pointerDownMatch[0], /setPointerCapture/, 'pointerdown must not capture before drag threshold');
+  assert.match(pointerDownMatch[0], /held !== null/, 'pointerdown ignores presses during click-to-place hold');
+});
+
+test('pickAssignHotbarSlot skips formula/action-bound hotbar slots and falls back cleanly (#11784 R11784-8)', async (t) => {
+  const slotsPath = join(compiledRoot, 'slots.js');
+  if (!existsSync(slotsPath)) {
+    t.skip('Run UI build before unit-testing compiled modules');
+    return;
+  }
+  const { pickAssignHotbarSlot } = await import(slotsPath);
+  const torch = { slot: 0, id: 'torch', name: 'Torch', count: 4, use: 'light' };
+  const held = new Map([[0, torch]]);
+  const entries = [
+    { slot: 0, kind: 'item', id: 'torch', label: 'Torch', use: 'light' },
+    { slot: 1, kind: 'formula', id: 'spark', label: 'Spark', use: 'formula' },
+    { slot: 2, kind: 'action', id: 'rest', label: 'Rest', use: 'action' },
+    { slot: 3, kind: 'empty', id: '', label: '', use: 'material' },
+  ];
+  // Must skip slot 0 (item), slot 1 (formula), and slot 2 (action), choosing truly empty slot 3.
+  assert.equal(pickAssignHotbarSlot(4, held, entries, 1), 3);
+
+  // When every hotbar slot holds either an item or a binding, falls back to the selected slot (C# clears prior binding on move).
+  const fullEntries = [
+    { slot: 0, kind: 'item', id: 'torch', label: 'Torch', use: 'light' },
+    { slot: 1, kind: 'formula', id: 'spark', label: 'Spark', use: 'formula' },
+    { slot: 2, kind: 'action', id: 'rest', label: 'Rest', use: 'action' },
+  ];
+  assert.equal(pickAssignHotbarSlot(3, held, fullEntries, 1), 1);
+});
+
+test('Discard action requires explicit confirmation and never silently deletes stacks (#11784 R11784-10)', () => {
+  const src = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  assert.match(src, /confirm\.ask\(\{[\s\S]*Permanently discard/, 'discard must ask explicit confirmation naming permanence and quantity');
+  assert.doesNotMatch(src, /claim\(\{\s*action:\s*'drop',\s*slot:\s*item\.slot,\s*count:\s*0\s*\}\)/, 'must not silently drop whole stack with count 0');
+});
+
+test('Pack and Hotbar emit data-icon hooks and shell wires applySkin (#11782 R11782-5)', () => {
+  const slotsSrc = readFileSync(join(uiRoot, 'slots.ts'), 'utf8');
+  const hotbarSrc = readFileSync(join(uiRoot, 'hotbar.ts'), 'utf8');
+  const shellSrc = readFileSync(join(uiRoot, 'shell.ts'), 'utf8');
+  assert.match(slotsSrc, /cell\.dataset\.icon = item\.id/, 'Pack/Hotbar slots emit data-icon for items');
+  assert.match(hotbarSrc, /cell\.dataset\.icon = entry\.id/, 'HUD hotbar slots emit data-icon for entries');
+  assert.match(shellSrc, /applySkin\(/, 'mountShell connects applySkin to document root');
+});
+
+test('Developer Tools suspends all modal surfaces including Casting Ring and Command Radial (#11782 R11782-6)', () => {
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  assert.match(mainSrc, /castingRing\.setSuspended\(open\)/, 'Casting Ring suspends when Developer Tools opens');
+  assert.match(mainSrc, /commandRadial\.setSuspended\(open\)/, 'Command Radial suspends when Developer Tools opens');
 });

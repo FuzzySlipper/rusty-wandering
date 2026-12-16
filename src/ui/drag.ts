@@ -49,6 +49,7 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
   let dragging = false;
   let ghost: HTMLElement | null = null;
   let suppressClick = false;
+  let capturedPointerId: number | null = null;
   let activePress: {
     readonly pointerId: number;
     readonly element: HTMLElement;
@@ -93,12 +94,13 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
   };
 
   const endPress = (clearHold: boolean): void => {
-    const press = activePress;
+    const captured = capturedPointerId;
     const wasDragging = dragging;
     activePress = null;
     dragging = false;
-    if (press !== null) {
-      try { root.releasePointerCapture?.(press.pointerId); } catch { /* ignore if not captured */ }
+    capturedPointerId = null;
+    if (captured !== null) {
+      try { root.releasePointerCapture?.(captured); } catch { /* ignore if not captured */ }
     }
     clearGhost();
     root.classList.remove('is-dragging');
@@ -132,12 +134,13 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
   };
 
   const onPointerDown = (event: PointerEvent): void => {
-    if ((event.button !== 0 && event.button !== 2) || activePress !== null) return;
+    // Do not start a drag press while pick-up-and-place is active (allow click-to-place onto occupied slots),
+    // and defer pointer capture until DRAG_START_PIXELS so ordinary stationary clicks reach the slot button (#11784 R11784-9).
+    if ((event.button !== 0 && event.button !== 2) || activePress !== null || held !== null) return;
     const el = event.target instanceof Element ? event.target.closest<HTMLElement>(options.sourceSelector) : null;
     if (el === null || !root.contains(el)) return;
     const source = options.source(el, event);
     if (source === null) return;
-    event.preventDefault();
     activePress = {
       pointerId: event.pointerId,
       element: el,
@@ -145,8 +148,6 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
       startX: event.clientX,
       startY: event.clientY,
     };
-    // Capture on the persistent root container so DOM redraws inside root never detach capture (#11784 R11784-6).
-    try { root.setPointerCapture?.(event.pointerId); } catch { /* synthetic events may not capture */ }
   };
 
   const onPointerMove = (event: PointerEvent): void => {
@@ -156,6 +157,11 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
     if (!dragging) {
       dragging = true;
       suppressClick = true;
+      // Capture on the persistent root container once the drag actually starts so child redraws cannot detach it (#11784 R11784-6, R11784-9).
+      try {
+        root.setPointerCapture?.(press.pointerId);
+        capturedPointerId = press.pointerId;
+      } catch { /* synthetic events may not capture */ }
       hold(press.source);
       root.classList.add('is-dragging');
       ghost = doc.createElement('div');
@@ -195,8 +201,15 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
   };
 
   const onLostPointerCapture = (event: PointerEvent): void => {
-    if (event.target === root && activePress !== null && event.pointerId === activePress.pointerId) {
+    if (event.target === root && capturedPointerId !== null && event.pointerId === capturedPointerId) {
       endPress(true);
+    }
+  };
+
+  const onContextMenu = (event: MouseEvent): void => {
+    if (suppressClick) {
+      event.preventDefault();
+      event.stopPropagation();
     }
   };
 
@@ -230,6 +243,7 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
 
   root.addEventListener('pointerdown', onPointerDown);
   root.addEventListener('click', onClick, true);
+  root.addEventListener('contextmenu', onContextMenu, true);
   root.addEventListener(BACK_EVENT, onBack);
   doc.addEventListener('pointermove', onPointerMove, true);
   doc.addEventListener('pointerup', onPointerUp, true);
@@ -248,6 +262,7 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
       release();
       root.removeEventListener('pointerdown', onPointerDown);
       root.removeEventListener('click', onClick, true);
+      root.removeEventListener('contextmenu', onContextMenu, true);
       root.removeEventListener(BACK_EVENT, onBack);
       doc.removeEventListener('pointermove', onPointerMove, true);
       doc.removeEventListener('pointerup', onPointerUp, true);

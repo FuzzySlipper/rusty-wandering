@@ -1228,6 +1228,19 @@ internal sealed class PlayerController : IDisposable
         return Pieces.HudLine.Length > 0 ? Pieces.HudLine : "building mode off";
     }
 
+    /// <summary>Stamina regained when bracing with the Steady Footing technique (#11785 R11785-9).</summary>
+    internal const float SteadyFootingStamina = 12f;
+
+    /// <summary>Braces stance to recover stamina and break exhaustion (#11785 R11785-9).</summary>
+    internal (bool Applied, string Message) SteadyFooting()
+    {
+        if (Stamina.Numbed) return (false, "steady footing refused: stamina is numbed");
+        if (Stamina.Full) return (false, "steady footing refused: stamina is already full");
+        float gained = Stamina.Recover(SteadyFootingStamina);
+        ui.PublishPlayer(ToUiFacts());
+        return (true, $"steady footing: braced stance (+{Math.Round(gained)} stamina)");
+    }
+
     private Vector3 EyePosition() => playerLocal + (Vector3.UnitY * PlayerBody.EyeOffset(motion.Stance));
 
     private PlayerUiFacts ToUiFacts() => new(
@@ -1245,6 +1258,10 @@ internal sealed class PlayerController : IDisposable
         Experience = Progress.Experience,
         Level = Progress.Level,
         NextLevelExperience = ProgressionRules.ExperienceForLevel(Progress.Level + 1),
+        Might = Sheet.Attributes.Might,
+        Agility = Sheet.Attributes.Agility,
+        Vitality = Sheet.Attributes.Vitality,
+        Will = Sheet.Attributes.Will,
         ItemsCollected = Progress.ItemsCollected,
         Stamina = Stamina.Current,
         MaximumStamina = Stamina.Maximum,

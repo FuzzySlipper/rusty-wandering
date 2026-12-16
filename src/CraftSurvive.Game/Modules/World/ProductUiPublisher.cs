@@ -24,6 +24,14 @@ internal readonly record struct PlayerUiFacts(
 
     internal int NextLevelExperience { get; init; }
 
+    internal int Might { get; init; } = 5;
+
+    internal int Agility { get; init; } = 5;
+
+    internal int Vitality { get; init; } = 5;
+
+    internal int Will { get; init; } = 5;
+
     internal int ItemsCollected { get; init; }
 
     internal double Stamina { get; init; }
@@ -88,6 +96,9 @@ internal readonly record struct HotbarSlotBinding(
 /// <summary>One C#-owned outcome log entry with a stable monotonic identity so identical consecutive messages still appear (#11785).</summary>
 internal readonly record struct UiOutcomeEntry(long Id, string Text, string Tone = "info");
 
+/// <summary>One C#-owned bindable option advertised to the hotbar assignment UI (#11785 R11785-9).</summary>
+internal readonly record struct HotbarBindOption(string Kind, string Id, string Label);
+
 /// <summary>What the player's UI requests came to, the build palette, C#-owned hotbar bindings, and structured outcome log.</summary>
 internal readonly record struct ActionUiFacts(
     long Applied,
@@ -95,7 +106,8 @@ internal readonly record struct ActionUiFacts(
     string Last,
     string Palette,
     IReadOnlyList<HotbarSlotBinding>? HotbarBindings = null,
-    IReadOnlyList<UiOutcomeEntry>? Outcomes = null);
+    IReadOnlyList<UiOutcomeEntry>? Outcomes = null,
+    IReadOnlyList<HotbarBindOption>? BindableEntries = null);
 
 /// <summary>
 /// What the journal knows, for the UI projection: its counts, the last place as numbers, and that
@@ -131,6 +143,13 @@ internal readonly record struct InventoryUiFacts(string Carried, string Items, s
 
     /// <summary>The selected hotbar slot.</summary>
     internal double Selected { get; init; }
+
+    /// <summary>Monotonic sequence for automatic pickup / supply-cache inventory outcomes that bypass PlayerActionModule (#11783 R11783-9).</summary>
+    internal long PassiveOutcomeId { get; init; }
+
+    internal string PassiveOutcome { get; init; } = string.Empty;
+
+    internal bool PassiveOutcomeRefused { get; init; }
 }
 
 /// <summary>
@@ -244,6 +263,7 @@ internal sealed class ProductUiPublisher : IDisposable
     private readonly List<UiOutcomeEntry> outcomeLog = [];
     private long outcomeSequence;
     private long seenActionOutcomeId;
+    private long seenInventoryOutcomeId;
     private long seenEditNoticeSeq;
     private double seenDiscoveryTick;
     private string seenHarm = "none";
@@ -272,16 +292,29 @@ internal sealed class ProductUiPublisher : IDisposable
         world = worldFacts ?? throw new ArgumentNullException(nameof(worldFacts));
     }
 
+    /// <summary>
+    /// Clears visible pre-restart outcomes and producer high-water marks while keeping
+    /// <see cref="outcomeSequence"/> strictly monotonic so both C# and the DOM display the first post-restart outcome (#11783 R11783-8, #11785 R11785-12).
+    /// </summary>
+    internal void ResetOutcomes()
+    {
+        outcomeLog.Clear();
+        seenActionOutcomeId = 0;
+        seenInventoryOutcomeId = 0;
+        seenEditNoticeSeq = 0;
+        seenDiscoveryTick = 0;
+        seenHarm = "none";
+        if (actions is ActionUiFacts currentActions)
+        {
+            actions = currentActions with { Outcomes = [] };
+        }
+    }
+
     internal void ResetWorld()
     {
         world = null; player = null; discovery = null; actions = null; conditions = null; survival = null; inventory = null; dungeon = null; sled = null;
         chemistry = null;
-        outcomeLog.Clear();
-        outcomeSequence = 0;
-        seenActionOutcomeId = 0;
-        seenEditNoticeSeq = 0;
-        seenDiscoveryTick = 0;
-        seenHarm = "none";
+        ResetOutcomes();
     }
 
     internal void PublishTown(TownUiFacts facts) { town = facts; Publish(); }
@@ -374,6 +407,12 @@ internal sealed class ProductUiPublisher : IDisposable
 
     internal void PublishInventory(InventoryUiFacts facts)
     {
+        if (facts.PassiveOutcomeId > seenInventoryOutcomeId && !string.IsNullOrWhiteSpace(facts.PassiveOutcome))
+        {
+            seenInventoryOutcomeId = facts.PassiveOutcomeId;
+            AppendOutcome(facts.PassiveOutcome, facts.PassiveOutcomeRefused ? "warn" : "ok");
+        }
+
         inventory = facts;
         Publish();
     }

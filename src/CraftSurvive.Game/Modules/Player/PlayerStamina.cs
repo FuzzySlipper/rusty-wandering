@@ -98,6 +98,16 @@ internal sealed class PlayerStamina
         Current = Math.Max(0f, Current - amount);
     }
 
+    /// <summary>Restores stamina directly when bracing or catching breath (#11785 R11785-9).</summary>
+    internal float Recover(float amount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(amount);
+        if (Numbed || Current >= Maximum) return 0f;
+        float before = Current;
+        Current = Math.Min(Maximum, Current + amount);
+        return Current - before;
+    }
+
     /// <summary>Empties the bar (#10963: a vault filter's sting).</summary>
     internal void Empty() => Current = 0f;
 

@@ -1191,32 +1191,49 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal("technique", hotbar[3].GetProperty("kind").GetString(), "slot 3 is C#-bound technique");
     Check.Equal("empty", hotbar[4].GetProperty("kind").GetString(), "slot 4 is empty");
 
-    // Structured contextual prompt (town keeper + dungeon cue)
+    // Structured contextual prompt (town keeper + live DungeonModule entrance & exit copy, #11785 R11785-3, R11785-11)
     JsonElement prompt = root.GetProperty("prompt");
     Check.Equal("talk", prompt.GetProperty("action").GetString(), "prompt action is talk");
+    Check.Equal("Talk to Mara", prompt.GetProperty("label").GetString(), "town prompt carries complete C#-owned label");
     Check.Equal("Talk to", prompt.GetProperty("verb").GetString(), "prompt verb owned by C#");
     Check.Equal("Mara", prompt.GetProperty("target").GetString(), "prompt target owned by C#");
     Check.Equal("The Gull's Rest", prompt.GetProperty("detail").GetString(), "prompt detail owned by C#");
     Check.Equal("R", prompt.GetProperty("keyboardKey").GetString(), "prompt keyboard cue owned by C#");
     Check.Equal("D-Pad Up", prompt.GetProperty("controllerButton").GetString(), "prompt controller cue owned by C#");
 
-    UiValue caveProjected = ProductUiProjection.Create(null, null, null, null, null, null, null,
-        new DungeonUiFacts("outside", 0, "Cave Mouth", true, false, ""));
-    using JsonDocument caveDoc = JsonDocument.Parse(UiValueJson.Encode(caveProjected));
-    JsonElement cavePrompt = caveDoc.RootElement.GetProperty("prompt");
-    Check.Equal("enter", cavePrompt.GetProperty("action").GetString(), "cave prompt action is enter");
-    Check.Equal("X", cavePrompt.GetProperty("keyboardKey").GetString(), "cave prompt exposes keyboard cue");
-    Check.Equal("Select", cavePrompt.GetProperty("controllerButton").GetString(), "cave prompt exposes controller cue");
+    UiValue entranceProjected = ProductUiProjection.Create(null, null, null, null, null, null, null,
+        new DungeonUiFacts("outside", 0, "A dungeon entrance is here", true, false, ""));
+    using JsonDocument entranceDoc = JsonDocument.Parse(UiValueJson.Encode(entranceProjected));
+    JsonElement entrancePrompt = entranceDoc.RootElement.GetProperty("prompt");
+    Check.Equal("enter", entrancePrompt.GetProperty("action").GetString(), "cave entrance prompt action is enter");
+    Check.Equal("Enter dungeon", entrancePrompt.GetProperty("label").GetString(), "live entrance sentence yields clean Enter dungeon label");
+    Check.Equal("X", entrancePrompt.GetProperty("keyboardKey").GetString(), "cave entrance prompt exposes keyboard cue");
+    Check.Equal("Y", entrancePrompt.GetProperty("controllerButton").GetString(), "cave entrance prompt exposes controller cue");
 
-    // Structured Character Sheet & Calendar facts (#11785 R11785-1)
+    UiValue exitProjected = ProductUiProjection.Create(null, null, null, null, null, null, null,
+        new DungeonUiFacts("inside", 1, "The way out is here", false, true, ""));
+    using JsonDocument exitDoc = JsonDocument.Parse(UiValueJson.Encode(exitProjected));
+    JsonElement exitPrompt = exitDoc.RootElement.GetProperty("prompt");
+    Check.Equal("leave", exitPrompt.GetProperty("action").GetString(), "cave exit prompt action is leave");
+    Check.Equal("Leave dungeon", exitPrompt.GetProperty("label").GetString(), "live exit sentence yields clean Leave dungeon label");
+
+    // Structured Character Sheet, live attributes & Calendar facts (#11785 R11785-1, R11785-10)
     JsonElement character = root.GetProperty("character");
     Check.Equal(3, character.GetProperty("level").GetInt32(), "character.level projected");
     Check.Equal(340, character.GetProperty("experience").GetInt32(), "character.experience projected");
     Check.Equal(600, character.GetProperty("nextLevelExperience").GetInt32(), "character.nextLevelExperience projected");
+    JsonElement attrs = character.GetProperty("attributes");
+    Check.Equal(4, attrs.GetArrayLength(), "character.attributes projects all four live attributes");
+    Check.Equal("Might", attrs[0].GetProperty("name").GetString(), "first attribute is Might");
+    Check.Equal(7, attrs[0].GetProperty("value").GetInt32(), "Might carries live sheet value");
     JsonElement calendar = character.GetProperty("calendar");
     Check.Equal(2, calendar.GetProperty("year").GetInt32(), "character.calendar.year projected");
     Check.Equal("Autumn", calendar.GetProperty("season").GetString(), "character.calendar.season projected");
     Check.Equal(92, calendar.GetProperty("day").GetInt32(), "character.calendar.day projected");
+
+    // Bindable hotbar catalog (#11785 R11785-9)
+    JsonElement bindables = root.GetProperty("bindableHotbarEntries");
+    Check.That(bindables.GetArrayLength() >= 3, "bindableHotbarEntries advertises C#-owned bind options");
 
     // Structured monotonic outcomeLog preserving identical consecutive messages (#11785 R11785-7)
     JsonElement outcomeLog = root.GetProperty("outcomeLog");
@@ -1233,12 +1250,17 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal(3.0d, scaleRange.GetProperty("maximum").GetDouble(), "uiScaleRange.maximum is 3.0");
     Check.Equal(0.25d, scaleRange.GetProperty("step").GetDouble(), "uiScaleRange.step is 0.25");
 
-    // Compass markers include sled, camp/home, and waypoint (#11783 R11783-3)
+    // Compass markers include sled, camp/home, waypoint, AND live 4-field DiscoveryModule POIs (#11783 R11783-3, R11783-7)
     JsonElement compassMarkers = root.GetProperty("compassMarkers");
     HashSet<string> markerKinds = [];
-    foreach (JsonElement m in compassMarkers.EnumerateArray()) markerKinds.Add(m.GetProperty("kind").GetString()!);
-    Check.That(markerKinds.Contains("sled") && markerKinds.Contains("camp") && markerKinds.Contains("waypoint"),
-        "compassMarkers includes sled, camp, and waypoint targets");
+    bool foundCavePoi = false;
+    foreach (JsonElement m in compassMarkers.EnumerateArray())
+    {
+        markerKinds.Add(m.GetProperty("kind").GetString()!);
+        if (m.GetProperty("label").GetString() == "Cave mouth") foundCavePoi = true;
+    }
+    Check.That(markerKinds.Contains("sled") && markerKinds.Contains("camp") && markerKinds.Contains("waypoint") && foundCavePoi,
+        "compassMarkers includes sled, camp, waypoint, and 4-field DiscoveryModule cave mouth POI");
 
     // Radial context carries current place and C#-owned rest refusal reason (#11783 R11783-5)
     JsonElement radialCtx = root.GetProperty("radialContext");
@@ -1261,6 +1283,10 @@ static UiValue BuildRepresentativeProjection()
         Level = 3,
         Experience = 340,
         NextLevelExperience = 600,
+        Might = 7,
+        Agility = 6,
+        Vitality = 8,
+        Will = 5,
         Defeats = 5,
         ItemsCollected = 18,
         SporeMarkSeconds = 12.5,
@@ -1296,9 +1322,15 @@ static UiValue BuildRepresentativeProjection()
         [
             new UiOutcomeEntry(1, "use: the selected slot is empty", "danger"),
             new UiOutcomeEntry(2, "use: the selected slot is empty", "danger"),
+        ],
+        BindableEntries:
+        [
+            new HotbarBindOption("formula", "spark", "Formula: Spark"),
+            new HotbarBindOption("action", "rest", "Action: Rest"),
+            new HotbarBindOption("technique", "steady", "Technique: Steady Footing"),
         ]);
     ConditionsUiFacts conditions = new("Day 92, 16:40", 0.72, false, "normal", "gentle,normal,harsh", Day: 92, Year: 2, Season: "Autumn");
-    DiscoveryUiFacts discovery = new(14, 6, 8, 0, 120, 0, 0, 0, 0, 10, "Old Mill", "");
+    DiscoveryUiFacts discovery = new(14, 6, 8, 0, 120, 0, 0, 0, 0, 10, "Old Mill", "Cave mouth|visited|80|-40;Standing stones|seen|-60|95");
     TownUiFacts town = new(false, "", "", "0", null, "Mara at The Gull's Rest", PromptSpeaker: "Mara", PromptPlace: "The Gull's Rest");
 
     return ProductUiProjection.Create(

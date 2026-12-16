@@ -40,9 +40,12 @@ export interface RenderedPrompt {
  */
 export function formatPromptView(prompt: ProjectedPrompt, device: 'keyboard' | 'controller'): RenderedPrompt {
   const key = device === 'controller' ? prompt.controllerButton : prompt.keyboardKey;
-  const label = prompt.verb !== '' && prompt.target !== '' && !prompt.target.startsWith(prompt.verb)
-    ? `${prompt.verb} ${prompt.target}`
-    : (prompt.target !== '' ? prompt.target : prompt.verb);
+  // Prefer complete C#-owned actionable label verbatim so TS never reconstructs gameplay wording (#11785 R11785-3, R11785-11).
+  const label = prompt.label !== ''
+    ? prompt.label
+    : (prompt.verb !== '' && prompt.target !== '' && !prompt.target.startsWith(prompt.verb)
+      ? `${prompt.verb} ${prompt.target}`
+      : (prompt.target !== '' ? prompt.target : prompt.verb));
   return { key, label, detail: prompt.detail };
 }
 
@@ -247,16 +250,21 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
   let readingRaf = 0;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   const stopReading = (): void => { if (readingRaf !== 0) cancelAnimationFrame(readingRaf); readingRaf = 0; };
-  const revealNewest = (): void => {
+  /**
+   * Reveals the newest outcome entry and returns the total display interval in ms
+   * (initial hold + scroll duration + end hold when tall) so queued or subsequent
+   * outcomes never cancel an unread entry (#11783 R11783-6).
+   */
+  const revealNewest = (): number => {
     stopReading();
     outcome.classList.remove('is-idle');
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { outcome.classList.add('is-idle'); }, FEED_IDLE_MS);
     const newest = outcome.lastElementChild as HTMLElement | null;
     const room = outcome.clientHeight;
     if (newest === null || newest.offsetHeight <= room || room <= 0) {
       outcome.scrollTop = outcome.scrollHeight;
-      return;
+      idleTimer = setTimeout(() => { outcome.classList.add('is-idle'); }, FEED_IDLE_MS);
+      return MESSAGE_HOLD_MS;
     }
     const from = newest.offsetTop;
     const to = outcome.scrollHeight - room;
@@ -270,6 +278,9 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
       else readingRaf = 0;
     };
     readingRaf = requestAnimationFrame(step);
+    const totalMs = MESSAGE_HOLD_MS + duration + MESSAGE_HOLD_MS;
+    idleTimer = setTimeout(() => { outcome.classList.add('is-idle'); }, totalMs + FEED_IDLE_MS);
+    return totalMs;
   };
 
   // C#-owned outcome log renderer with reading-pace queue so multiple arrivals never skip unread lines (#11783 R11783-6, #11785 R11785-7).
@@ -278,12 +289,12 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
   const shownEntries: { readonly id: number; readonly text: string; readonly tone: string }[] = [];
   const pendingEntries: { readonly id: number; readonly text: string; readonly tone: string }[] = [];
 
-  const paintOutcomeEntries = (): void => {
+  const paintOutcomeEntries = (): number => {
     const visible = shownEntries.slice(-4);
     if (visible.length === 0) {
       outcome.hidden = true;
       outcome.replaceChildren();
-      return;
+      return 0;
     }
     outcome.hidden = false;
     outcome.replaceChildren(...visible.map((entry) => {
@@ -293,7 +304,7 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
       li.textContent = entry.text;
       return li;
     }));
-    revealNewest();
+    return revealNewest();
   };
 
   const pumpOutcomeQueue = (): void => {
@@ -301,13 +312,13 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
     const next = pendingEntries.shift()!;
     shownEntries.push(next);
     while (shownEntries.length > 6) shownEntries.shift();
-    paintOutcomeEntries();
-    if (pendingEntries.length > 0) {
-      paceTimer = setTimeout(() => {
-        paceTimer = undefined;
-        pumpOutcomeQueue();
-      }, MESSAGE_HOLD_MS);
-    }
+    const displayMs = paintOutcomeEntries();
+    // Always hold the display interval (including scroll time for tall entries) even when the queue is currently empty,
+    // so a subsequent snapshot cannot interrupt the currently reading outcome (#11783 R11783-6).
+    paceTimer = setTimeout(() => {
+      paceTimer = undefined;
+      if (pendingEntries.length > 0) pumpOutcomeQueue();
+    }, Math.max(MESSAGE_HOLD_MS, displayMs));
   };
 
   const renderOutcomeLog = (entries: readonly { readonly id: number; readonly text: string; readonly tone: string }[]): void => {

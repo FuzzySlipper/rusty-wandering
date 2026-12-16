@@ -158,6 +158,7 @@ export function mountWorld(
   let hasWorld = false;
   let renderedEvent = '';
   let renderedSites = '';
+  const siteNodes = new Map<string, { readonly wrap: HTMLElement; readonly visit: HTMLButtonElement; readonly dot: HTMLElement; readonly label: Text; readonly meta: HTMLElement }>();
 
   const render = (): void => {
     const values = projectionValues(projection?.current() ?? null);
@@ -165,6 +166,8 @@ export function mountWorld(
     const town = number(values, 'townOpen') === 1;
     const onTitle = number(values, 'menuTitle') === 1;
     hasWorld = number(values, 'menuHasWorld') === 1;
+    const focusedInsideMap = visible && doc.activeElement instanceof HTMLElement && screen.contains(doc.activeElement);
+    const focusedWasTravel = focusedInsideMap && doc.activeElement instanceof HTMLElement && journey.contains(doc.activeElement);
     closeBtn.disabled = !hasWorld;
     const nowVisible = number(values, 'worldMapOpen') === 1 && !town && !onTitle;
     const visibilityChanged = nowVisible !== visible;
@@ -222,32 +225,82 @@ export function mountWorld(
       control.setAttribute('aria-pressed', String(chosen));
     }
 
+    // Reuse Known Places buttons by place key so travel distance updates never destroy keyboard/controller focus (#11782 R11782-7).
     const source = text(values, 'worldSites') ?? '';
+    let sitesChanged = false;
     if (source !== renderedSites) {
       renderedSites = source;
-      sites.replaceChildren();
+      sitesChanged = true;
+      const seenKeys = new Set<string>();
+      const ordered: HTMLElement[] = [];
       for (const entry of source.split(';').filter(Boolean)) {
         const [key = '', name = '', detail = '', _x = '', _z = '', kilometres = '', kind = ''] = entry.split('|');
-        const wrap = doc.createElement('div');
-        wrap.className = 'wy-world-site-entry';
-        const visit = button(name);
-        visit.className = 'wy-world-site-btn';
-        visit.dataset.place = kind;
-        const dot = doc.createElement('span');
-        dot.className = 'wy-world-site-dot';
-        dot.style.background = PLACE_TOKENS[kind] ?? 'var(--mark-seen)';
-        visit.prepend(dot);
-        visit.addEventListener('click', () => claim({ action: 'travel', place: key }));
-        const meta = doc.createElement('small');
-        meta.className = 'wy-world-site-meta';
-        meta.textContent = `${detail} · ${kilometres} km away`;
-        wrap.append(visit, meta);
-        sites.append(wrap);
+        seenKeys.add(key);
+        let row = siteNodes.get(key);
+        if (row === undefined) {
+          const wrap = doc.createElement('div');
+          wrap.className = 'wy-world-site-entry';
+          const visit = button('');
+          visit.className = 'wy-world-site-btn';
+          visit.dataset.placeKey = key;
+          const dot = doc.createElement('span');
+          dot.className = 'wy-world-site-dot';
+          const label = doc.createTextNode(name);
+          visit.append(dot, label);
+          visit.addEventListener('click', () => claim({ action: 'travel', place: key }));
+          const meta = doc.createElement('small');
+          meta.className = 'wy-world-site-meta';
+          wrap.append(visit, meta);
+          row = { wrap, visit, dot, label, meta };
+          siteNodes.set(key, row);
+        }
+        row.visit.dataset.place = kind;
+        row.dot.style.background = PLACE_TOKENS[kind] ?? 'var(--mark-seen)';
+        if (row.label.nodeValue !== name) row.label.nodeValue = name;
+        const metaText = `${detail} · ${kilometres} km away`;
+        if (row.meta.textContent !== metaText) row.meta.textContent = metaText;
+        ordered.push(row.wrap);
+      }
+      for (const key of [...siteNodes.keys()]) {
+        if (!seenKeys.has(key)) {
+          siteNodes.get(key)?.wrap.remove();
+          siteNodes.delete(key);
+        }
+      }
+      // Only reorder DOM if child list differs so the focused button stays undisturbed.
+      const needsOrder = sites.children.length !== ordered.length
+        || ordered.some((node, index) => sites.children[index] !== node);
+      if (needsOrder) {
+        const focusedKey = doc.activeElement instanceof HTMLElement ? doc.activeElement.dataset.placeKey : undefined;
+        for (const node of ordered) sites.append(node);
+        if (focusedKey && siteNodes.has(focusedKey)) {
+          siteNodes.get(focusedKey)!.visit.focus({ preventScroll: true });
+        }
       }
       destScrollbar.update();
     }
 
-    if (visibilityChanged || hadEvent !== eventDialog.open) onStateChange?.();
+    // If a travel/map update disabled or detached the focused map control, hand focus to an enabled map control (#11782 R11782-3, R11782-7).
+    let focusRecovered = false;
+    if (visible && !eventDialog.open && focusedInsideMap) {
+      const current = doc.activeElement;
+      const lost = !(current instanceof HTMLElement)
+        || !screen.contains(current)
+        || (current as HTMLButtonElement).disabled
+        || current.closest('[hidden]') !== null;
+      if (lost) {
+        const preferred = focusedWasTravel
+          ? journey.querySelector<HTMLButtonElement>('button:not(:disabled)')
+          : null;
+        const fallback = preferred ?? screen.querySelector<HTMLButtonElement>('button:not(:disabled)');
+        if (fallback !== null) {
+          fallback.focus({ preventScroll: true });
+          focusRecovered = true;
+        }
+      }
+    }
+
+    if (visibilityChanged || hadEvent !== eventDialog.open || focusRecovered || sitesChanged) onStateChange?.();
   };
 
   render();

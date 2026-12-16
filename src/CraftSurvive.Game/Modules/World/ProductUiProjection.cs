@@ -271,6 +271,21 @@ internal static class ProductUiProjection
         // Structured Command Radial context: current place + C#-owned command availability & refusal reasons (#11783 R11783-5).
         fields.Add(("radialContext", BuildRadialContext(builder, player, survival, dungeon, town, map)));
 
+        // C#-owned bindable hotbar catalog (formulas, field actions, techniques) for Pack's hotbar binder (#11785 R11785-9).
+        if (actions?.BindableEntries is IReadOnlyList<HotbarBindOption> bindables && bindables.Count > 0)
+        {
+            List<uint> bindNodes = new(bindables.Count);
+            foreach (HotbarBindOption opt in bindables)
+            {
+                bindNodes.Add(builder.Object(
+                    ("kind", builder.String(opt.Kind)),
+                    ("id", builder.String(opt.Id)),
+                    ("label", builder.String(opt.Label))));
+            }
+
+            fields.Add(("bindableHotbarEntries", builder.Array(bindNodes)));
+        }
+
         return builder.Build(builder.Object(fields));
     }
 
@@ -333,17 +348,36 @@ internal static class ProductUiProjection
             foreach (string entry in journal.Journal.Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
                 string[] parts = entry.Split('|');
-                if (parts.Length < 5) continue;
-                if (!double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
-                    || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
-                    continue;
-                nodes.Add(builder.Object(
-                    ("id", builder.String($"lm:{parts[1]}:{parts[2]}:{parts[3]}")),
-                    ("label", builder.String(parts[1])),
-                    ("kind", builder.String(parts[0])),
-                    ("x", builder.Number(x)),
-                    ("z", builder.Number(z)),
-                    ("visited", builder.Boolean(parts[4] == "1"))));
+                if (parts.Length == 4
+                    && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double x4)
+                    && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double z4))
+                {
+                    // Live DiscoveryModule format: name|stage|x|z (#11783 R11783-7).
+                    string label = parts[0];
+                    string kind = label.Contains("cave", StringComparison.OrdinalIgnoreCase)
+                        || label.Contains("dungeon", StringComparison.OrdinalIgnoreCase)
+                        ? "cave"
+                        : "landmark";
+                    nodes.Add(builder.Object(
+                        ("id", builder.String($"lm:{label}:{parts[2]}:{parts[3]}")),
+                        ("label", builder.String(label)),
+                        ("kind", builder.String(kind)),
+                        ("x", builder.Number(x4)),
+                        ("z", builder.Number(z4)),
+                        ("visited", builder.Boolean(string.Equals(parts[1], "visited", StringComparison.OrdinalIgnoreCase)))));
+                }
+                else if (parts.Length >= 5
+                    && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double x5)
+                    && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double z5))
+                {
+                    nodes.Add(builder.Object(
+                        ("id", builder.String($"lm:{parts[1]}:{parts[2]}:{parts[3]}")),
+                        ("label", builder.String(parts[1])),
+                        ("kind", builder.String(parts[0])),
+                        ("x", builder.Number(x5)),
+                        ("z", builder.Number(z5)),
+                        ("visited", builder.Boolean(parts[4] == "1" || string.Equals(parts[4], "visited", StringComparison.OrdinalIgnoreCase)))));
+                }
             }
         }
 
@@ -392,8 +426,10 @@ internal static class ProductUiProjection
         if (town is TownUiFacts visit && !string.IsNullOrEmpty(visit.Prompt))
         {
             string speaker = !string.IsNullOrEmpty(visit.PromptSpeaker) ? visit.PromptSpeaker : visit.Prompt;
+            string label = !string.IsNullOrEmpty(visit.PromptSpeaker) ? $"Talk to {visit.PromptSpeaker}" : visit.Prompt;
             return builder.Object(
                 ("action", builder.String("talk")),
+                ("label", builder.String(label)),
                 ("verb", builder.String("Talk to")),
                 ("target", builder.String(speaker)),
                 ("detail", builder.String(visit.PromptPlace)),
@@ -403,15 +439,24 @@ internal static class ProductUiProjection
 
         if (dungeon is DungeonUiFacts below && !string.IsNullOrEmpty(below.Prompt))
         {
+            // Publish complete C#-owned actionable labels for live dungeon entrance/exit copy (#11785 R11785-3, R11785-11).
             string action = below.CanEnter ? "enter" : below.CanLeave ? "leave" : "info";
+            string label = below.CanEnter ? "Enter dungeon"
+                : below.CanLeave ? "Leave dungeon"
+                : below.Prompt;
             string verb = below.CanEnter ? "Enter" : below.CanLeave ? "Leave" : string.Empty;
+            string target = below.CanEnter ? "dungeon" : below.CanLeave ? "dungeon" : below.Prompt;
+            string detail = below.CanEnter || below.CanLeave
+                ? $"{below.Prompt} · Command Radial"
+                : string.Empty;
             string kb = below.CanEnter || below.CanLeave ? "X" : string.Empty;
-            string pad = below.CanEnter || below.CanLeave ? "Select" : string.Empty;
+            string pad = below.CanEnter || below.CanLeave ? "Y" : string.Empty;
             return builder.Object(
                 ("action", builder.String(action)),
+                ("label", builder.String(label)),
                 ("verb", builder.String(verb)),
-                ("target", builder.String(below.Prompt)),
-                ("detail", builder.String(below.CanEnter || below.CanLeave ? "Command Radial" : string.Empty)),
+                ("target", builder.String(target)),
+                ("detail", builder.String(detail)),
                 ("keyboardKey", builder.String(kb)),
                 ("controllerButton", builder.String(pad)));
         }
@@ -435,6 +480,12 @@ internal static class ProductUiProjection
             entries.Add(("nextLevelExperience", builder.Number(p.NextLevelExperience)));
             entries.Add(("defeats", builder.Number(p.Defeats)));
             entries.Add(("itemsCollected", builder.Number(p.ItemsCollected)));
+            entries.Add(("attributes", builder.Array([
+                builder.Object(("id", builder.String("might")), ("name", builder.String("Might")), ("value", builder.Number(p.Might))),
+                builder.Object(("id", builder.String("agility")), ("name", builder.String("Agility")), ("value", builder.Number(p.Agility))),
+                builder.Object(("id", builder.String("vitality")), ("name", builder.String("Vitality")), ("value", builder.Number(p.Vitality))),
+                builder.Object(("id", builder.String("will")), ("name", builder.String("Will")), ("value", builder.Number(p.Will))),
+            ])));
         }
 
         if (conditions is ConditionsUiFacts c)

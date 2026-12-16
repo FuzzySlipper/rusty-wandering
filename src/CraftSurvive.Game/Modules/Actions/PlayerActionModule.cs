@@ -141,7 +141,7 @@ internal sealed class PlayerActionModule
         // The first update publishes too, so the UI has the palette before anything is claimed.
         if (claimed || !published)
         {
-            ui.PublishActions(new ActionUiFacts(applied, refused, last, BuildPalette.Names, SnapshotHotbarBindings(), [.. outcomes]));
+            ui.PublishActions(new ActionUiFacts(applied, refused, last, BuildPalette.Names, SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries()));
             published = true;
         }
     }
@@ -268,7 +268,14 @@ internal sealed class PlayerActionModule
         if (action.Kind == PlayerActionKind.Move)
         {
             long refusedBefore = inventory.Refused;
-            Settle(name, inventory.Move(action.FromSlot, action.ToSlot, action.Count), inventory.Refused > refusedBefore);
+            string outcome = inventory.Move(action.FromSlot, action.ToSlot, action.Count);
+            bool wasRefused = inventory.Refused > refusedBefore;
+            if (!wasRefused)
+            {
+                // Moving an item into a hotbar slot replaces any formula/action binding on that slot (#11784 R11784-8).
+                hotbarBindings.Remove(action.ToSlot);
+            }
+            Settle(name, outcome, wasRefused);
             return;
         }
 
@@ -457,6 +464,26 @@ internal sealed class PlayerActionModule
         }
     }
 
+    private IReadOnlyList<HotbarBindOption> SnapshotBindableEntries()
+    {
+        List<HotbarBindOption> options = [];
+        if (Casting is not null)
+        {
+            options.Add(new HotbarBindOption("formula", "composed", $"Formula: {Casting.Composed.Label}"));
+            foreach (var formula in Casting.Formulas)
+            {
+                options.Add(new HotbarBindOption("formula", formula.Id, $"Formula: {formula.Label}"));
+            }
+        }
+        options.Add(new HotbarBindOption("action", "rest", "Action: Rest"));
+        options.Add(new HotbarBindOption("action", "light", "Action: Place Light"));
+        options.Add(new HotbarBindOption("action", "enter", "Action: Enter Cave"));
+        options.Add(new HotbarBindOption("action", "leave", "Action: Leave Cave"));
+        options.Add(new HotbarBindOption("action", "undo", "Action: Undo Build"));
+        options.Add(new HotbarBindOption("technique", "steady", "Technique: Steady Footing"));
+        return options;
+    }
+
     private IReadOnlyList<HotbarSlotBinding> SnapshotHotbarBindings()
     {
         if (hotbarBindings.Count == 0) return [];
@@ -604,7 +631,14 @@ internal sealed class PlayerActionModule
 
         if (binding.Kind == "technique")
         {
-            Accept($"technique: {binding.Label} readied");
+            if (string.Equals(binding.Id, "steady", StringComparison.Ordinal))
+            {
+                (bool ok, string msg) = player.SteadyFooting();
+                if (ok) Accept(msg);
+                else Refuse(msg);
+                return;
+            }
+            Refuse($"use: unknown technique \"{binding.Id}\"");
             return;
         }
 

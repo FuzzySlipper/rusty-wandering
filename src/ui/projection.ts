@@ -97,11 +97,18 @@ export function readProjectedHotbar(values: Values): readonly ProjectedHotbarEnt
 
 export interface ProjectedPrompt {
   readonly action: string;
+  readonly label: string;
   readonly verb: string;
   readonly target: string;
   readonly detail: string;
   readonly keyboardKey: string;
   readonly controllerButton: string;
+}
+
+export interface ProjectedBindOption {
+  readonly kind: string;
+  readonly id: string;
+  readonly label: string;
 }
 
 export interface ProjectedCalendar {
@@ -166,11 +173,13 @@ const readNamedValues = (raw: unknown): readonly ProjectedAttribute[] | null => 
 export function readProjectedPrompt(values: Values): ProjectedPrompt | null {
   const raw = values['prompt'];
   if (!isRecord(raw)) return null;
+  const label = typeof raw['label'] === 'string' ? raw['label'] : '';
   const target = typeof raw['target'] === 'string' ? raw['target'] : '';
   const verb = typeof raw['verb'] === 'string' ? raw['verb'] : '';
-  if (target === '' && verb === '') return null;
+  if (label === '' && target === '' && verb === '') return null;
   return {
     action: typeof raw['action'] === 'string' ? raw['action'] : '',
+    label,
     verb,
     target,
     detail: typeof raw['detail'] === 'string' ? raw['detail'] : '',
@@ -312,4 +321,20 @@ export function readProjectedUiScale(values: Values): { readonly chosen: number 
     ? { minimum: rawRange['minimum'], maximum: rawRange['maximum'], step: rawRange['step'] }
     : DEFAULT_SCALE_RANGE;
   return { chosen, range };
+}
+
+/** Validates C#-owned bindable hotbar catalog entries (`bindableHotbarEntries`, #11785 R11785-9). */
+export function readProjectedBindableEntries(values: Values): readonly ProjectedBindOption[] {
+  const raw = values['bindableHotbarEntries'];
+  if (!Array.isArray(raw)) return [];
+  const out: ProjectedBindOption[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const kind = strOrNull(item['kind']);
+    const id = strOrNull(item['id']);
+    const label = strOrNull(item['label']);
+    if (!kind || !id || !label) continue;
+    out.push({ kind, id, label });
+  }
+  return out;
 }

@@ -11,9 +11,10 @@ import { layers, open as openLayer } from './layers.js';
 import { drawMap, mark, places, standing } from './map.js';
 import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
 import { mountOptions } from './options.js';
+import { readProjectedBindableEntries, readProjectedHotbar, type ProjectedBindOption, type ProjectedHotbarEntry } from './projection.js';
 import { redraw } from './redraw.js';
 import { mountScrollbar } from './scrollbar.js';
-import { canAcceptSlotDrop, createEquipmentButton, createSlotButton, EQUIPMENT, hotbarSlots, packSlots, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
+import { canAcceptSlotDrop, createEquipmentButton, createSlotButton, EQUIPMENT, hotbarSlots, packSlots, pickAssignHotbarSlot, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
 import { buildTransferView } from './transfer.js';
 import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 
@@ -30,7 +31,7 @@ const ROW_SLOTS = 9;
 const REFUSAL_MS = 2400;
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
-export { canAcceptSlotDrop };
+export { canAcceptSlotDrop, pickAssignHotbarSlot };
 
 export type ScreenTab = 'pack' | 'character' | 'fieldcraft' | 'journal' | 'system';
 export const SCREEN_TABS: readonly ScreenTab[] = ['pack', 'character', 'fieldcraft', 'journal', 'system'];
@@ -190,11 +191,11 @@ export function mountScreens(
     systemNav.append(control);
     return control;
   };
-  addSysBtn('Resume play', () => close());
+  addSysBtn('Resume play', () => closeAll());
   addSysBtn('Options', () => showSystemPage('options'));
-  addSysBtn('World map', () => { close(); onOpenWorldMap?.(); });
+  addSysBtn('World map', () => { closeAll(); onOpenWorldMap?.(); });
   addSysBtn('New expedition', () => showSystemPage('world'));
-  addSysBtn('Return to title', () => { close(); worldClaim({ action: 'menu-title' }); });
+  addSysBtn('Return to title', () => { closeAll(); worldClaim({ action: 'menu-title' }); });
   const sysQuitBtn = addSysBtn('Quit', () => worldClaim({ action: 'quit' }));
   if (openDeveloper) {
     systemNav.append(buildDiagnosticDisclosure(doc, openDeveloper, () => showSystemPage('debug')));
@@ -224,19 +225,6 @@ export function mountScreens(
 
   systemRoot.append(systemNav, sysOptionsPage, sysWorldPage, sysDebugPage, systemStatus);
 
-  const showSystemPage = (next: SystemSubPage): void => {
-    systemSubPage = next;
-    systemNav.hidden = next !== 'main';
-    sysOptionsPage.hidden = next !== 'options';
-    sysWorldPage.hidden = next !== 'world';
-    sysDebugPage.hidden = next !== 'debug';
-    systemStatus.hidden = true;
-    if (next === 'options') sysOptions.show();
-    if (next === 'world') sysSeedInput.focus();
-    scrollbar.update();
-  };
-  showSystemPage('main');
-
   let activeTab: ScreenTab | null = null;
   let suspended = false;
   let latest: Values | null = null;
@@ -245,6 +233,26 @@ export function mountScreens(
   let inspectedSlot: number | null = null;
   let selectedRecipeId: string | null = null;
   let journalFilter: JournalFilter = 'all';
+
+  let lastWorldMessage = '';
+  const showSystemPage = (next: SystemSubPage): void => {
+    systemSubPage = next;
+    systemNav.hidden = next !== 'main';
+    sysOptionsPage.hidden = next !== 'options';
+    sysWorldPage.hidden = next !== 'world';
+    sysDebugPage.hidden = next !== 'debug';
+    const worldMsg = latest !== null ? (text(latest, 'worldMessage') ?? '') : '';
+    if ((next === 'world' || next === 'debug') && worldMsg !== '') {
+      systemStatus.textContent = worldMsg;
+      systemStatus.hidden = false;
+    } else {
+      systemStatus.hidden = true;
+    }
+    if (next === 'options') sysOptions.show();
+    if (next === 'world') sysSeedInput.focus();
+    scrollbar.update();
+  };
+  showSystemPage('main');
 
   const drag = mountDrag<DragPayload>({
     root: body,
@@ -345,7 +353,12 @@ export function mountScreens(
     return view;
   };
 
-  const buildActionBar = (held: Map<number, SlotItem>, hotbarCount: number): HTMLElement => {
+  const buildActionBar = (
+    held: Map<number, SlotItem>,
+    hotbarCount: number,
+    hotbarEntries: readonly ProjectedHotbarEntry[] | null,
+    bindables: readonly ProjectedBindOption[],
+  ): HTMLElement => {
     const bar = doc.createElement('div');
     bar.className = 'wy-action-bar wy-panel';
     bar.setAttribute('role', 'region');
@@ -364,11 +377,86 @@ export function mountScreens(
       return bar;
     }
 
-    const item = inspectedSlot !== null ? held.get(inspectedSlot) : undefined;
+    const buildBindControls = (slotIdx: number, boundEntry: ProjectedHotbarEntry | undefined): HTMLElement[] => {
+      const nodes: HTMLElement[] = [];
+      if (bindables.length > 0) {
+        const bindSelect = doc.createElement('select');
+        bindSelect.className = 'wy-bind-select';
+        bindSelect.dataset.redrawKey = `action-bind-select-${slotIdx}`;
+        bindSelect.setAttribute('aria-label', `Bind formula, action, or technique to hotbar slot ${slotIdx + 1}`);
+        bindSelect.disabled = intents === undefined;
+        const placeholder = doc.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = boundEntry && boundEntry.kind !== 'empty' && boundEntry.kind !== 'item'
+          ? `Rebind slot ${slotIdx + 1}…`
+          : `Bind slot ${slotIdx + 1}…`;
+        bindSelect.append(placeholder);
+        for (const opt of bindables) {
+          const option = doc.createElement('option');
+          option.value = `${opt.kind}:${opt.id}`;
+          option.textContent = opt.label;
+          bindSelect.append(option);
+        }
+        bindSelect.addEventListener('change', () => {
+          const raw = bindSelect.value;
+          const sep = raw.indexOf(':');
+          if (sep > 0) {
+            claim({ action: 'bind', slot: slotIdx, kind: raw.slice(0, sep), id: raw.slice(sep + 1) });
+          }
+          bindSelect.value = '';
+        });
+        nodes.push(bindSelect);
+      }
+      if (boundEntry && boundEntry.kind !== 'empty' && boundEntry.kind !== 'item') {
+        const unbindBtn = button('Clear binding');
+        unbindBtn.dataset.redrawKey = 'action-unbind-hotbar';
+        unbindBtn.disabled = intents === undefined;
+        unbindBtn.addEventListener('click', () => claim({ action: 'bind', slot: slotIdx, kind: 'empty' }));
+        nodes.push(unbindBtn);
+      }
+      return nodes;
+    };
+
+    const inspectedEntry = inspectedSlot !== null && inspectedSlot < hotbarCount
+      ? hotbarEntries?.find((e) => e.slot === inspectedSlot)
+      : undefined;
+    const isBoundNonItem = inspectedEntry !== undefined && inspectedEntry.kind !== 'empty' && inspectedEntry.kind !== 'item';
+    const item = inspectedSlot !== null && !isBoundNonItem ? held.get(inspectedSlot) : undefined;
+
+    if (inspectedSlot !== null && inspectedSlot < hotbarCount && item === undefined) {
+      const summary = doc.createElement('span');
+      summary.className = 'wy-action-summary';
+      summary.textContent = isBoundNonItem
+        ? `Hotbar ${inspectedSlot + 1}: ${inspectedEntry.label} (${inspectedEntry.kind})`
+        : `Hotbar slot ${inspectedSlot + 1} (empty)`;
+      const actions = doc.createElement('div');
+      actions.className = 'wy-action-buttons';
+      const readyBtn = button('Ready slot');
+      readyBtn.dataset.redrawKey = 'action-select-hotbar';
+      readyBtn.disabled = intents === undefined;
+      readyBtn.addEventListener('click', () => claim({ action: 'select', slot: inspectedSlot! }));
+      actions.append(readyBtn);
+      if (isBoundNonItem) {
+        const activateBtn = button('Activate');
+        activateBtn.dataset.redrawKey = 'action-activate-binding';
+        activateBtn.disabled = intents === undefined || !inspectedEntry.usable;
+        if (inspectedEntry.refusal) activateBtn.dataset.tooltip = inspectedEntry.refusal;
+        activateBtn.addEventListener('click', () => claim({ action: 'use', slot: inspectedSlot! }));
+        actions.append(activateBtn);
+      }
+      actions.append(...buildBindControls(inspectedSlot, inspectedEntry));
+      const clearBtn = button('Clear');
+      clearBtn.dataset.redrawKey = 'action-clear';
+      clearBtn.addEventListener('click', () => { inspectedSlot = null; draw(); });
+      actions.append(clearBtn);
+      bar.append(summary, actions);
+      return bar;
+    }
+
     if (item === undefined || inspectedSlot === null) {
       const hint = doc.createElement('span');
       hint.className = 'wy-action-summary wy-muted';
-      hint.textContent = 'Select any item for actions, or drag stacks between Pack and Hotbar (Shift/right-drag for half).';
+      hint.textContent = 'Select any item or hotbar slot for actions & bindings, or drag stacks (Shift/right-drag for half).';
       bar.append(hint);
       return bar;
     }
@@ -410,35 +498,67 @@ export function mountScreens(
       selectBtn.dataset.redrawKey = 'action-select-hotbar';
       selectBtn.disabled = intents === undefined;
       selectBtn.addEventListener('click', () => claim({ action: 'select', slot: item.slot }));
-      actions.append(selectBtn);
+      actions.append(selectBtn, ...buildBindControls(inspectedSlot, inspectedEntry));
     } else if (hotbarCount > 0) {
       const assignBtn = button('Assign Hotbar');
       assignBtn.dataset.redrawKey = 'action-assign-hotbar';
       assignBtn.disabled = intents === undefined;
       assignBtn.addEventListener('click', () => {
-        // Pick first empty hotbar slot, else swap with the currently selected hotbar slot.
-        let targetSlot = latest !== null ? selectedSlot(latest) : 0;
-        for (let s = 0; s < hotbarCount; s++) {
-          if (!held.has(s)) { targetSlot = s; break; }
-        }
+        // Prefer a hotbar slot free of both items and typed bindings; fall back to selected slot (C# clears any prior binding on move).
+        const targetSlot = pickAssignHotbarSlot(hotbarCount, held, hotbarEntries, latest !== null ? selectedSlot(latest) : 0);
         claim({ action: 'move', from: item.slot, to: targetSlot });
         inspectedSlot = targetSlot;
       });
       actions.append(assignBtn);
     }
 
-    const dropBtn = button('Drop');
-    dropBtn.dataset.redrawKey = 'action-drop';
-    dropBtn.disabled = intents === undefined;
-    dropBtn.addEventListener('click', () => {
-      claim({ action: 'drop', slot: item.slot, count: 0 });
-      inspectedSlot = null;
-    });
+    const requestDiscard = (amount: number): void => {
+      const count = Math.max(1, Math.min(amount, item.count));
+      const all = count >= item.count;
+      const runDiscard = (): void => {
+        claim({ action: 'drop', slot: item.slot, count });
+        if (all) inspectedSlot = null;
+      };
+      if (confirm) {
+        confirm.ask({
+          message: all
+            ? `Permanently discard ${item.count > 1 ? `all ${count}` : '1'} × ${item.name}? Discarded items cannot be recovered.`
+            : `Permanently discard ${count} of ${item.count} × ${item.name}? Discarded items cannot be recovered.`,
+          accept: all && item.count > 1 ? `Discard all (${count})` : `Discard ${count}`,
+          onAccept: runDiscard,
+        });
+      } else {
+        runDiscard();
+      }
+    };
 
     const clearBtn = button('Clear');
     clearBtn.dataset.redrawKey = 'action-clear';
     clearBtn.addEventListener('click', () => { inspectedSlot = null; draw(); });
-    actions.append(moveBtn, splitBtn, dropBtn, clearBtn);
+
+    actions.append(moveBtn, splitBtn);
+    if (item.count > 1) {
+      const discardOneBtn = button('Discard 1');
+      discardOneBtn.dataset.redrawKey = 'action-discard-one';
+      discardOneBtn.dataset.tooltip = 'Permanently discard 1 item from this stack (asks to confirm).';
+      discardOneBtn.disabled = intents === undefined;
+      discardOneBtn.addEventListener('click', () => requestDiscard(1));
+
+      const discardAllBtn = button(`Discard all (${item.count})`);
+      discardAllBtn.dataset.redrawKey = 'action-discard-all';
+      discardAllBtn.dataset.tooltip = 'Permanently discard the entire stack (asks to confirm).';
+      discardAllBtn.disabled = intents === undefined;
+      discardAllBtn.addEventListener('click', () => requestDiscard(item.count));
+      actions.append(discardOneBtn, discardAllBtn);
+    } else {
+      const discardBtn = button('Discard');
+      discardBtn.dataset.redrawKey = 'action-discard';
+      discardBtn.dataset.tooltip = 'Permanently discard this item (asks to confirm).';
+      discardBtn.disabled = intents === undefined;
+      discardBtn.addEventListener('click', () => requestDiscard(1));
+      actions.append(discardBtn);
+    }
+    actions.append(clearBtn);
 
     bar.append(summary, actions);
     return bar;
@@ -518,11 +638,12 @@ export function mountScreens(
     }
 
     const onSlotActivate = (slotIndex: number, item: SlotItem | undefined): void => {
-      if (item !== undefined) {
+      if (item !== undefined || slotIndex < first) {
         inspectedSlot = inspectedSlot === slotIndex ? null : slotIndex;
+        if (slotIndex < first && item === undefined) {
+          claim({ action: 'select', slot: slotIndex });
+        }
         draw();
-      } else if (slotIndex < first) {
-        claim({ action: 'select', slot: slotIndex });
       }
     };
     const onDoubleUse = (item: SlotItem): void => {
@@ -538,9 +659,15 @@ export function mountScreens(
     hotbarHeading.textContent = 'Hotbar';
 
     const chosenHotbar = selectedSlot(values);
+    const projectedHotbar = readProjectedHotbar(values);
+    const bindables = readProjectedBindableEntries(values);
+    const hotbarBySlot = new Map<number, ProjectedHotbarEntry>();
+    if (projectedHotbar) {
+      for (const entry of projectedHotbar) hotbarBySlot.set(entry.slot, entry);
+    }
     packPane.append(
       filterRow,
-      buildActionBar(held, first),
+      buildActionBar(held, first, projectedHotbar, bindables),
       packHeading,
       grid(ROW_SLOTS, Array.from({ length: packSlots(values) }, (_, index) => {
         const slotIndex = first + index;
@@ -554,12 +681,15 @@ export function mountScreens(
       })),
       hotbarHeading,
       grid(ROW_SLOTS, Array.from({ length: first }, (_, slot) => {
-        const item = held.get(slot);
+        const projected = hotbarBySlot.get(slot);
+        const boundNonItem = projected !== undefined && projected.kind !== 'empty' && projected.kind !== 'item';
+        const item = boundNonItem ? undefined : held.get(slot);
         return createSlotButton(doc, slot, item, {
           hotbar: true,
           selected: slot === chosenHotbar,
           active: inspectedSlot === slot,
           dimmed: item !== undefined && !matchesFilter(item, packFilter),
+          binding: projected,
           onActivate: onSlotActivate,
           onDoubleUse,
         });
@@ -670,6 +800,7 @@ export function mountScreens(
         heldDrag ? `${heldDrag.item.slot}:${heldDrag.count}` : '',
         ...['packItems', 'packLoad', 'packLimit', 'lastInventory', 'hotbarSelected', 'sledNear', 'sledLoad', 'sledLimit', 'sledCargo']
           .map((key) => String(values[key])),
+        JSON.stringify(values['hotbarEntries'] ?? null),
       ].join('/');
     }
     if (activeTab === 'character') {
@@ -689,11 +820,35 @@ export function mountScreens(
     return `${journalFilter}/${text(values, 'journalPlaces')}/${step('playerX')}/${step('playerZ')}`;
   };
 
+  const closeAll = (): void => {
+    if (activeTab === null) return;
+    activeTab = null;
+    inspectedSlot = null;
+    showSystemPage('main');
+    drag.release();
+    if (dialog.open) dialog.close();
+    draw();
+    openLayer('screen', false);
+  };
+
   const draw = (): void => {
     onPackOpenChange?.(activeTab === 'pack');
     if (latest !== null) {
       sysQuitBtn.hidden = number(latest, 'menuQuit') !== 1;
       sysDebugStarts.render(latest);
+      const worldMsg = text(latest, 'worldMessage') ?? '';
+      if (worldMsg !== lastWorldMessage) {
+        lastWorldMessage = worldMsg;
+        if (activeTab === 'system' && worldMsg !== '') {
+          systemStatus.textContent = worldMsg;
+          systemStatus.hidden = false;
+        }
+      }
+      // Close the unified Player Menu if a world action (e.g., New Expedition) opened the World Map or Title (#11784 R11784-11).
+      if (activeTab !== null && (number(latest, 'worldMapOpen') === 1 || number(latest, 'menuTitle') === 1)) {
+        closeAll();
+        return;
+      }
     }
     if (activeTab === null) return;
 
@@ -741,13 +896,7 @@ export function mountScreens(
       showSystemPage('main');
       return;
     }
-    activeTab = null;
-    inspectedSlot = null;
-    showSystemPage('main');
-    drag.release();
-    if (dialog.open) dialog.close();
-    draw();
-    openLayer('screen', false);
+    closeAll();
   };
 
   const selectTab = (which: ScreenTab): void => {

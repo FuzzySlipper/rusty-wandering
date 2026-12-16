@@ -153,6 +153,11 @@ export function mountHotbar(
     if (entry.kind === 'empty') {
       cell.setAttribute('aria-label', `Hotbar slot ${entry.slot + 1} (empty)`);
     } else {
+      if (entry.id) cell.dataset.icon = entry.id;
+      const icon = doc.createElement('span');
+      icon.className = 'wy-slot-icon';
+      icon.setAttribute('aria-hidden', 'true');
+
       const swatch = doc.createElement('span');
       swatch.className = 'wy-slot-swatch';
       swatch.dataset.use = entry.kind === 'item' ? entry.use : entry.kind;
@@ -165,7 +170,7 @@ export function mountHotbar(
       count.className = 'wy-slot-count';
       count.textContent = entry.count > 1 ? String(entry.count) : '';
 
-      cell.append(swatch, glyph, count);
+      cell.append(icon, swatch, glyph, count);
 
       if (entry.chargeShare !== null) {
         const meter = doc.createElement('span');

@@ -17,6 +17,7 @@ import { mountScale } from './scale.js';
 import { mountScreens } from './screens.js';
 import { mountSelectList } from './select-list.js';
 import { mountShell } from './shell.js';
+import type { SkinAsset } from './skin.js';
 import { mountTitleScreen } from './title.js';
 import { mountTooltips } from './tooltip.js';
 import { mountTown } from './town.js';
@@ -27,7 +28,7 @@ const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprin
   + '1-9 or wheel select a hotbar slot and R uses it or talks to a town keeper you face; '
   + 'X opens the Command Radial (quick commands, character, fieldcraft, map, rest, field tools & provisional casting ring); '
   + 'I opens Pack & Gear, U opens Character & Status, K opens Fieldcraft, M opens Journal & Local Map, Esc closes the open surface or opens the Pause Menu, ` opens Developer Tools. '
-  + 'Controller: left stick moves, right stick looks, A jumps/accepts, B crouches/backs out, Y climbs, LB/RB step hotbar or menu tabs, D-pad up uses or talks, Select opens the Command Radial, Start pauses.';
+  + 'Controller: left stick moves, right stick looks, A jumps/accepts, B crouches/backs out, D-pad left climbs, LB/RB step hotbar or menu tabs, D-pad up uses or talks, Y or Select opens the Command Radial, Start pauses.';
 
 /**
  * The DOM companion for Wandering Years.
@@ -41,7 +42,29 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   let suspendModals = (_open: boolean): void => {};
   // Diagnostic developer tools mount outside the game shell so game skinning never affects them.
   const developer = mountDeveloperTools(root, context, CONTROLS_HELP, (open) => suspendModals(open));
-  const { shell, dispose: disposeShell } = mountShell(root);
+  const { shell, setSkin, dispose: disposeShell } = mountShell(root);
+  // Expose live skin-kit hook on the shell element and subscribe to projected `skinAssets` when supplied (#11782 R11782-1, R11782-5).
+  const applyProjectedSkin = (envelope: Parameters<typeof projectionValues>[0]): void => {
+    const values = projectionValues(envelope);
+    if (values === null || !('skinAssets' in values)) return;
+    const raw = values['skinAssets'];
+    if (Array.isArray(raw)) {
+      const assets: SkinAsset[] = [];
+      for (const entry of raw) {
+        if (entry && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string' && typeof (entry as { source?: unknown }).source === 'string') {
+          assets.push(entry as SkinAsset);
+        }
+      }
+      setSkin(assets);
+    }
+  };
+  applyProjectedSkin(context.projection?.current() ?? null);
+  const unsubscribeSkin = context.projection?.subscribe(applyProjectedSkin);
+  const onSkinEvent = (event: Event): void => {
+    const detail = (event as CustomEvent<Iterable<SkinAsset> | null>).detail;
+    setSkin(detail ?? []);
+  };
+  shell.addEventListener('wy-apply-skin', onSkinEvent);
 
   const playHud = shell.ownerDocument.createElement('div');
   playHud.className = 'wy-play-hud';
@@ -100,6 +123,8 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   suspendModals = (open: boolean) => {
     menu.setSuspended(open);
     screens.setSuspended(open);
+    commandRadial.setSuspended(open);
+    castingRing.setSuspended(open);
   };
 
   const navigation = mountNavigation(shell, context.input, {
@@ -183,6 +208,8 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       rangeInput.dispose();
       tooltips.dispose();
       unsubscribeScale?.();
+      unsubscribeSkin?.();
+      shell.removeEventListener('wy-apply-skin', onSkinEvent);
       scale.dispose();
       commandRadial.dispose();
       town.dispose();
