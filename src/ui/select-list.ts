@@ -166,6 +166,14 @@ export function mountSelectList(shell: HTMLElement, sync: () => void): SelectLis
       event.preventDefault();
       event.stopPropagation();
       open(select);
+      return;
+    }
+    // Action pickers (data-no-step, e.g. hotbar rebind) must never silently change on closed Home/End/typeahead keys (#11785 R11785-24).
+    if (select.dataset.noStep !== undefined && !event.altKey && (
+      event.code === 'Home' || event.code === 'End'
+      || (event.key.length === 1 && event.code !== 'BracketLeft' && event.code !== 'BracketRight')
+    )) {
+      event.preventDefault();
     }
   };
 

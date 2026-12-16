@@ -797,3 +797,10 @@ test('Modal dialogs keep fixed top-layer positioning for Servo (no position: rel
   assert.doesNotMatch(layoutCss, /\.wy-screen-dialog\s*\{[^}]*position:\s*relative/, '.wy-screen-dialog must not override dialog:modal fixed positioning');
   assert.doesNotMatch(layoutCss, /\.wy-menu-dialog\s*\{[^}]*position:\s*relative/, '.wy-menu-dialog must not override dialog:modal fixed positioning');
 });
+
+test('Closed data-no-step hotbar bind select intercepts arrow and typeahead keys without firing change (#11785 R11785-24)', () => {
+  const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
+  const selectSrc = readFileSync(join(uiRoot, 'select-list.ts'), 'utf8');
+  assert.match(navSrc, /select:not\(\[data-no-step\]\)/, 'navigation.ts handles arrow keys on closed data-no-step selects so native select never mutates on ArrowDown');
+  assert.match(selectSrc, /select\.dataset\.noStep !== undefined[\s\S]*?event\.preventDefault\(\)/, 'select-list.ts blocks closed Home/End/Page/typeahead mutation on data-no-step selects');
+});

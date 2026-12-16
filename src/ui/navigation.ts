@@ -267,16 +267,22 @@ export function mountNavigation(
       }
       return;
     }
-    if (event.ctrlKey || event.altKey || event.metaKey || target?.closest(`${TEXT_ENTRY},select`)) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || target?.closest(`${TEXT_ENTRY},select:not([data-no-step])`)) return;
     if ((event.code === 'BracketLeft' || event.code === 'BracketRight') && top.panel) {
       event.preventDefault();
       top.panel(event.code === 'BracketLeft' ? -1 : 1);
       return;
     }
-    if ((event.code === 'PageUp' || event.code === 'PageDown') && top.page && top.pageHint?.()) {
-      event.preventDefault();
-      top.page(event.code === 'PageUp' ? -1 : 1);
-      return;
+    if (event.code === 'PageUp' || event.code === 'PageDown') {
+      if (top.page && top.pageHint?.()) {
+        event.preventDefault();
+        top.page(event.code === 'PageUp' ? -1 : 1);
+        return;
+      }
+      if (target?.matches('select[data-no-step]')) {
+        event.preventDefault();
+        return;
+      }
     }
     const direction = ARROWS[event.code];
     if (direction === undefined || !top.root.contains(target)) return;
