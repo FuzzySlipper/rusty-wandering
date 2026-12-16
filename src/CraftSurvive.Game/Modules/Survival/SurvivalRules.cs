@@ -261,7 +261,8 @@ internal struct SurvivalHarmTracker
         {
             SurvivalHarm.Drowning => state.Breath > 0d,
             SurvivalHarm.Starving => state.Satiety > 0d,
-            SurvivalHarm.Exposure => exposure.Harm <= 0d,
+            // Effective damaging exposure requires being unsheltered in harming weather (same rule as Weathered, #11785 R11785-20).
+            SurvivalHarm.Exposure => exposure.Sheltered || exposure.Harm <= 0d,
             _ => false,
         };
         if (recovered)

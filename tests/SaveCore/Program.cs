@@ -530,6 +530,21 @@ Check.That(harmTracker.Sequence == firstDrownSeq, "continuous drowning ticks sha
 harmTracker.ObserveRecovery(SurvivalState.Fresh, WeatherExposure.None);
 harmTracker.RecordHit(SurvivalHarm.Drowning);
 Check.That(harmTracker.Sequence == firstDrownSeq + 1, "a second drowning episode after recovering breath increments harm sequence");
+
+// Weather exposure episode: repeated hits in open storm share one episode; taking shelter under a roof ends it so re-exposure gets a new sequence (#11785 R11785-20).
+WeatherExposure openStorm = new(Wetting: 0.5, Chill: 0.4, Harm: 6.0, Sheltered: false);
+WeatherExposure shelteredStorm = new(Wetting: 0.5, Chill: 0.4, Harm: 6.0, Sheltered: true);
+harmTracker.ObserveRecovery(SurvivalState.Fresh, openStorm);
+harmTracker.RecordHit(SurvivalHarm.Exposure);
+long firstExposureSeq = harmTracker.Sequence;
+harmTracker.ObserveRecovery(SurvivalState.Fresh, openStorm);
+harmTracker.RecordHit(SurvivalHarm.Exposure);
+Check.That(harmTracker.Sequence == firstExposureSeq, "uninterrupted storm hits share one exposure episode");
+harmTracker.ObserveRecovery(SurvivalState.Fresh, shelteredStorm);
+harmTracker.ObserveRecovery(SurvivalState.Fresh, openStorm);
+harmTracker.RecordHit(SurvivalHarm.Exposure);
+Check.That(harmTracker.Sequence == firstExposureSeq + 1, "taking shelter ends the exposure episode so re-entering the storm increments harm sequence");
+
 harmTracker.Reset();
 Check.That(harmTracker.Sequence == 0 && harmTracker.LastHarm == SurvivalHarm.None, "Reset clears harm sequence and cause");
 // The game's own options (#9759, #11785): kept for the install as a small JSON object, read back leniently.
