@@ -230,6 +230,7 @@ export function mountScreens(
   let latest: Values | null = null;
   let packSubView: 'pack' | 'sled' = 'pack';
   let openedSledNoticeSeq = 0;
+  const transferAmounts = new Map<string, number>();
   let packFilter: PackFilter = 'all';
   let inspectedSlot: number | null = null;
   let selectedRecipeId: string | null = null;
@@ -308,9 +309,16 @@ export function mountScreens(
   };
 
   const buildSledTransfer = (values: Values, held: Map<number, SlotItem>): HTMLElement => {
+    const activeKeys = new Set<string>();
     const cargoRows = (text(values, 'sledCargo') ?? '').split(';').filter(Boolean).map((entry) => {
       const [id = '', name = '', count = '0'] = entry.split('|');
-      return { id, name, count: Number(count), disabled: intents === undefined };
+      const total = Number(count);
+      const key = `take:${id}`;
+      activeKeys.add(key);
+      const saved = transferAmounts.get(key);
+      const initialAmount = saved !== undefined ? Math.max(1, Math.min(total, saved)) : undefined;
+      if (initialAmount !== undefined) transferAmounts.set(key, initialAmount);
+      return { id, name, count: total, initialAmount, disabled: intents === undefined };
     });
 
     const carriedMap = new Map<string, { name: string; count: number }>();
@@ -318,12 +326,23 @@ export function mountScreens(
       const seen = carriedMap.get(item.id);
       carriedMap.set(item.id, { name: item.name, count: (seen?.count ?? 0) + item.count });
     }
-    const packRows = [...carriedMap.entries()].map(([id, item]) => ({
-      id,
-      name: item.name,
-      count: item.count,
-      disabled: intents === undefined,
-    }));
+    const packRows = [...carriedMap.entries()].map(([id, item]) => {
+      const key = `stow:${id}`;
+      activeKeys.add(key);
+      const saved = transferAmounts.get(key);
+      const initialAmount = saved !== undefined ? Math.max(1, Math.min(item.count, saved)) : undefined;
+      if (initialAmount !== undefined) transferAmounts.set(key, initialAmount);
+      return {
+        id,
+        name: item.name,
+        count: item.count,
+        initialAmount,
+        disabled: intents === undefined,
+      };
+    });
+    for (const key of [...transferAmounts.keys()]) {
+      if (!activeKeys.has(key)) transferAmounts.delete(key);
+    }
 
     const sledNotice = text(values, 'sledNotice') ?? '';
     const sledNoticeSeq = number(values, 'sledNoticeSeq') ?? 0;
@@ -344,6 +363,7 @@ export function mountScreens(
         actionLabel: 'Take',
         supportsAmount: true,
         rows: cargoRows,
+        onAmountChange: (id, amount) => { transferAmounts.set(`take:${id}`, amount); },
         onTransfer: (id, amount) => sledClaim('take', id, amount),
         dataOp: 'take',
       },
@@ -355,6 +375,7 @@ export function mountScreens(
         actionLabel: 'Stow',
         supportsAmount: true,
         rows: packRows,
+        onAmountChange: (id, amount) => { transferAmounts.set(`stow:${id}`, amount); },
         onTransfer: (id, amount) => sledClaim('stow', id, amount),
         dataOp: 'stow',
       },
@@ -590,7 +611,7 @@ export function mountScreens(
       const packBtn = button('Pack & Gear');
       packBtn.dataset.redrawKey = 'sub-pack';
       packBtn.setAttribute('aria-pressed', String(packSubView === 'pack'));
-      packBtn.addEventListener('click', () => { packSubView = 'pack'; draw(); });
+      packBtn.addEventListener('click', () => { packSubView = 'pack'; transferAmounts.clear(); draw(); });
 
       const sledBtn = button(`Sled Cargo (${number(values, 'sledLoad') ?? 0}/${number(values, 'sledLimit') ?? 0})`);
       sledBtn.dataset.redrawKey = 'sub-sled';
@@ -842,6 +863,7 @@ export function mountScreens(
     activeTab = null;
     inspectedSlot = null;
     openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
+    transferAmounts.clear();
     showSystemPage('main');
     drag.release();
     if (dialog.open) dialog.close();
@@ -929,6 +951,7 @@ export function mountScreens(
     drag.release();
     if (which === 'pack' && activeTab !== 'pack') {
       openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
+    transferAmounts.clear();
     }
     activeTab = which;
     if (!suspended && !dialog.open) dialog.showModal();

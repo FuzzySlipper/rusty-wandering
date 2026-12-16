@@ -1307,6 +1307,47 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     // Sled Cargo transfer outcome projects into UI projection (#11784 R11784-14)
     Check.Equal("The pack is full.", root.GetProperty("sledNotice").GetString(), "sledNotice projects cargo refusal outcome");
     Check.Equal(3, root.GetProperty("sledNoticeSeq").GetInt32(), "sledNoticeSeq projects monotonic transfer sequence");
+
+    // Place Light hotbar binding reflects live carried torch count across sled stow/take even when cached ActionUiFacts is stale (#11785 R11785-17)
+    ActionUiFacts staleDisabledLight = new(
+        Applied: 1,
+        Refused: 0,
+        Last: "bound",
+        Palette: "",
+        HotbarBindings: [new HotbarSlotBinding(1, "action", "light", "Place Light", "action", 0, Usable: false, Refusal: "Carrying no torch")]);
+    UiValue withPackTorch = ProductUiProjection.Create(
+        sceneFacts: null,
+        player: null,
+        discovery: null,
+        actions: staleDisabledLight,
+        conditions: null,
+        survival: null,
+        inventory: new InventoryUiFacts("Torch", "6|torch|Torch|1|light", "", 1, 120, 0, "") { HotbarSlots = 5, PackSlots = 8, Selected = 0 },
+        dungeon: null);
+    using JsonDocument withTorchDoc = JsonDocument.Parse(UiValueJson.Encode(withPackTorch));
+    JsonElement lightWithTorch = withTorchDoc.RootElement.GetProperty("hotbarEntries")[1];
+    Check.Equal(true, lightWithTorch.GetProperty("usable").GetBoolean(), "Place Light becomes usable as soon as a torch is carried in pack");
+    Check.Equal(string.Empty, lightWithTorch.GetProperty("refusal").GetString(), "Place Light refusal clears when carrying a torch");
+
+    ActionUiFacts staleEnabledLight = new(
+        Applied: 1,
+        Refused: 0,
+        Last: "bound",
+        Palette: "",
+        HotbarBindings: [new HotbarSlotBinding(1, "action", "light", "Place Light", "action", 0, Usable: true, Refusal: "")]);
+    UiValue withoutTorch = ProductUiProjection.Create(
+        sceneFacts: null,
+        player: null,
+        discovery: null,
+        actions: staleEnabledLight,
+        conditions: null,
+        survival: null,
+        inventory: new InventoryUiFacts("None", "", "", 0, 120, 0, "") { HotbarSlots = 5, PackSlots = 8, Selected = 0 },
+        dungeon: null);
+    using JsonDocument noTorchDoc = JsonDocument.Parse(UiValueJson.Encode(withoutTorch));
+    JsonElement lightNoTorch = noTorchDoc.RootElement.GetProperty("hotbarEntries")[1];
+    Check.Equal(false, lightNoTorch.GetProperty("usable").GetBoolean(), "Place Light disables immediately after stowing the last torch");
+    Check.Equal("Carrying no torch", lightNoTorch.GetProperty("refusal").GetString(), "Place Light refusal appears immediately after stowing the last torch");
 });
 
 Check.Section("Restart outcome reset aligns survival harm and restored discovery cursors (#11785 R11785-16)", () =>

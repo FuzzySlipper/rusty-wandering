@@ -5,6 +5,7 @@ export interface TransferRow {
   readonly id: string;
   readonly name: string;
   readonly count: number;
+  readonly initialAmount?: number;
   readonly detail?: string;
   readonly disabled?: boolean;
   readonly refusal?: string;
@@ -19,6 +20,7 @@ export interface TransferPaneSpec {
   readonly rows: readonly TransferRow[];
   /** When true, displays a bounded quantity stepper beside each stack > 1. */
   readonly supportsAmount?: boolean;
+  readonly onAmountChange?: (id: string, amount: number) => void;
   readonly onTransfer: (id: string, amount: number) => void;
   readonly dataOp?: string;
 }
@@ -101,13 +103,19 @@ export function buildTransferView(
           info.append(sub);
         }
 
-        let amount = row.count;
+        const initial = row.initialAmount !== undefined && Number.isFinite(row.initialAmount)
+          ? Math.max(1, Math.min(row.count, Math.trunc(row.initialAmount)))
+          : row.count;
+        let amount = initial;
         const controls = doc.createElement('div');
         controls.className = 'wy-transfer-controls';
         if (spec.supportsAmount && row.count > 1) {
           const stepper = createStepper(`Amount of ${row.name}`);
-          stepper.limit(1, row.count, row.count);
-          stepper.input.addEventListener('input', () => { amount = stepper.value(); });
+          stepper.limit(1, row.count, initial);
+          stepper.input.addEventListener('input', () => {
+            amount = stepper.value();
+            spec.onAmountChange?.(row.id, amount);
+          });
           controls.append(stepper.element);
         }
 

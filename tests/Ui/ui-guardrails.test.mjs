@@ -596,3 +596,120 @@ test('Command Radial wires C# buildAllowed/buildReason and compass suppresses ov
   assert.match(radialSrc, /id: 'build-mode'[\s\S]*?available: intents !== undefined && buildAllowed[\s\S]*?reason: buildAllowed \? '' : buildReason/, 'Build Mode radial command reads buildAllowed and buildReason');
   assert.match(compassSrc, /dungeonState.*=== 'inside'/, 'compass suppresses overworld markers inside separate spaces');
 });
+
+test('Sled Cargo preserves chosen stepper count across refused-transfer redraws and clamps to available stock (#11784 R11784-15)', async (t) => {
+  const transferPath = join(compiledRoot, 'transfer.js');
+  if (!existsSync(transferPath)) {
+    t.skip('Run UI build before unit-testing compiled modules');
+    return;
+  }
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  assert.match(screensSrc, /const transferAmounts = new Map<string, number>\(\)/, 'screens.ts persists per-row selected transfer amounts across redraws');
+  assert.match(screensSrc, /onAmountChange: \(id, amount\) => \{ transferAmounts\.set\(`take:\$\{id\}`, amount\); \}/, 'Take pane stores chosen count');
+  assert.match(screensSrc, /onAmountChange: \(id, amount\) => \{ transferAmounts\.set\(`stow:\$\{id\}`, amount\); \}/, 'Stow pane stores chosen count');
+
+  // Behavioral check against compiled buildTransferView + createStepper: refused partial transfer followed by retry.
+  const makeNode = (tag) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const children = [];
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      type: '',
+      value: '',
+      min: '',
+      max: '',
+      step: '',
+      inputMode: '',
+      disabled: false,
+      dataset: {},
+      style: { setProperty() {} },
+      children,
+      append(...items) { children.push(...items); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatchEvent(ev) {
+        for (const fn of listeners.get(ev.type) ?? []) fn(ev);
+        return true;
+      },
+      click() { this.dispatchEvent({ type: 'click' }); },
+    };
+    return node;
+  };
+  const findAll = (root, pred, out = []) => {
+    if (pred(root)) out.push(root);
+    for (const c of root.children ?? []) if (c && typeof c === 'object') findAll(c, pred, out);
+    return out;
+  };
+
+  const prevDoc = globalThis.document;
+  const fakeDoc = { createElement: (tag) => makeNode(tag) };
+  globalThis.document = fakeDoc;
+  try {
+    const { buildTransferView } = await import(transferPath);
+    const saved = new Map();
+    const requested = [];
+    const render = (count, notice) => buildTransferView(
+      fakeDoc,
+      {
+        title: 'On the Sled',
+        load: count,
+        limit: 40,
+        emptyMessage: 'Empty',
+        actionLabel: 'Take',
+        supportsAmount: true,
+        rows: [{ id: 'torch', name: 'Torch', count, initialAmount: saved.get('take:torch') }],
+        onAmountChange: (id, amount) => { saved.set(`take:${id}`, amount); },
+        onTransfer: (_id, amount) => { requested.push(amount); },
+        dataOp: 'take',
+      },
+      {
+        title: 'In Your Pack',
+        load: 120,
+        limit: 120,
+        emptyMessage: 'Empty',
+        actionLabel: 'Stow',
+        supportsAmount: true,
+        rows: [],
+        onTransfer: () => {},
+        dataOp: 'stow',
+      },
+      notice ? { text: notice, tone: 'warn' } : null,
+    );
+
+    // First view: 4 torches, step down from 4 -> 1, click Take while pack is full.
+    const first = render(4, null);
+    const downBtn = findAll(first, (n) => n.dataset?.stepper === 'down')[0];
+    const takeBtn1 = findAll(first, (n) => n.dataset?.sledOp === 'take')[0];
+    downBtn.click(); downBtn.click(); downBtn.click();
+    takeBtn1.click();
+
+    // Refusal triggers a redraw with the same stock (4) and status notice; retrying Take must STILL request 1, not 4.
+    const afterRefusal = render(4, 'The pack is full.');
+    const statusEl = findAll(afterRefusal, (n) => n.getAttribute('role') === 'status')[0];
+    assert.equal(statusEl?.textContent, 'The pack is full.');
+    const inputAfterRefusal = findAll(afterRefusal, (n) => n.tagName === 'INPUT')[0];
+    assert.equal(inputAfterRefusal.value, '1', 'stepper stays at 1 across refusal redraw');
+    const takeBtn2 = findAll(afterRefusal, (n) => n.dataset?.sledOp === 'take')[0];
+    takeBtn2.click();
+    assert.deepEqual(requested, [1, 1], 'refused transfer followed by retry requests 1 both times');
+
+    // If stock drops below saved amount (saved=3, stock=2), stepper clamps to available stock (2).
+    saved.set('take:torch', 3);
+    const clampedView = render(2, null);
+    const inputClamped = findAll(clampedView, (n) => n.tagName === 'INPUT')[0];
+    assert.equal(inputClamped.value, '2', 'saved amount clamps to available stock');
+    findAll(clampedView, (n) => n.dataset?.sledOp === 'take')[0].click();
+    assert.deepEqual(requested, [1, 1, 2], 'clamped retry transfers available stock');
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});

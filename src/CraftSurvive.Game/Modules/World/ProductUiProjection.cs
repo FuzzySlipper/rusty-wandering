@@ -556,16 +556,24 @@ internal static class ProductUiProjection
         }
 
         Dictionary<int, (string Id, string Name, int Count, string Use)> occupied = [];
+        bool carriesTorch = false;
         if (!string.IsNullOrEmpty(carried.Items))
         {
             foreach (string entry in carried.Items.Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
                 string[] parts = entry.Split('|');
-                if (parts.Length >= 4 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slot)
-                    && slot >= 0 && slot < slotCount)
+                if (parts.Length >= 4 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slot))
                 {
                     _ = int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count);
-                    occupied[slot] = (parts[1], parts[2], count, parts.Length >= 5 ? parts[4] : "material");
+                    if (string.Equals(parts[1], "torch", StringComparison.Ordinal) && count > 0)
+                    {
+                        carriesTorch = true;
+                    }
+
+                    if (slot >= 0 && slot < slotCount)
+                    {
+                        occupied[slot] = (parts[1], parts[2], count, parts.Length >= 5 ? parts[4] : "material");
+                    }
                 }
             }
         }
@@ -575,6 +583,16 @@ internal static class ProductUiProjection
         {
             if (bound.TryGetValue(slot, out HotbarSlotBinding custom))
             {
+                // Keep Place Light availability in lockstep with live carried torches across sled transfers, drops, and pickups (#11785 R11785-17).
+                bool usable = custom.Usable;
+                string refusal = custom.Refusal;
+                if (string.Equals(custom.Kind, "action", StringComparison.Ordinal)
+                    && string.Equals(custom.Id, "light", StringComparison.Ordinal))
+                {
+                    usable = carriesTorch;
+                    refusal = carriesTorch ? string.Empty : "Carrying no torch";
+                }
+
                 nodes.Add(builder.Object(
                     ("slot", builder.Number(slot)),
                     ("kind", builder.String(custom.Kind)),
@@ -582,8 +600,8 @@ internal static class ProductUiProjection
                     ("label", builder.String(custom.Label)),
                     ("use", builder.String(custom.Use)),
                     ("count", builder.Number(custom.Count)),
-                    ("usable", builder.Boolean(custom.Usable)),
-                    ("refusal", builder.String(custom.Refusal))));
+                    ("usable", builder.Boolean(usable)),
+                    ("refusal", builder.String(refusal))));
             }
             else if (occupied.TryGetValue(slot, out (string Id, string Name, int Count, string Use) item))
             {
