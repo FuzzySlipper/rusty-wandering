@@ -1264,7 +1264,9 @@ internal sealed class PlayerController : IDisposable
         Defeats = Vitals.State.Defeats,
         Experience = Progress.Experience,
         Level = Progress.Level,
-        NextLevelExperience = ProgressionRules.ExperienceForLevel(Progress.Level + 1),
+        NextLevelExperience = Progress.Level < CharacterRules.MaximumLevel
+            ? ProgressionRules.ExperienceForLevel(Progress.Level + 1)
+            : 0,
         Might = Sheet.Attributes.Might,
         Agility = Sheet.Attributes.Agility,
         Vitality = Sheet.Attributes.Vitality,

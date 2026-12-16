@@ -495,7 +495,11 @@ internal static class ProductUiProjection
         {
             entries.Add(("level", builder.Number(p.Level)));
             entries.Add(("experience", builder.Number(p.Experience)));
-            entries.Add(("nextLevelExperience", builder.Number(p.NextLevelExperience)));
+            // Omit nextLevelExperience when no further level target exists (at level cap, #11785 R11785-23).
+            if (p.NextLevelExperience > 0)
+            {
+                entries.Add(("nextLevelExperience", builder.Number(p.NextLevelExperience)));
+            }
             entries.Add(("defeats", builder.Number(p.Defeats)));
             entries.Add(("itemsCollected", builder.Number(p.ItemsCollected)));
             entries.Add(("attributes", builder.Array([

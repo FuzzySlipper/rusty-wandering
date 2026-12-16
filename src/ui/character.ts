@@ -285,7 +285,9 @@ export function buildCharacterView(doc: Document, values: Values): HTMLElement {
   const nextXp = character?.nextLevelExperience ?? null;
   if (level !== null) {
     const xpText = xp !== null
-      ? (nextXp !== null && nextXp > 0 ? ` · ${xp} / ${nextXp} XP` : ` · ${xp} XP`)
+      ? (nextXp !== null && nextXp > 0
+          ? ` · ${xp} / ${nextXp} XP`
+          : (character !== null ? ` · ${xp} XP (Max)` : ` · ${xp} XP`))
       : '';
     addFact('Standing', `Level ${level}${xpText}`);
   } else {

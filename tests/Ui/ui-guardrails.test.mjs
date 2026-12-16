@@ -772,4 +772,5 @@ test('Character Sheet labels player defeats accurately rather than as foes defea
   const charSrc = readFileSync(join(uiRoot, 'character.ts'), 'utf8');
   assert.doesNotMatch(charSrc, /Foes Defeated/, 'player defeat count must not be labelled Foes Defeated');
   assert.match(charSrc, /addFact\('Times Defeated'/, 'player defeat count is labelled Times Defeated');
+  assert.match(charSrc, /\(Max\)/, 'Character Sheet indicates max level when nextLevelExperience is omitted (#11785 R11785-23)');
 });

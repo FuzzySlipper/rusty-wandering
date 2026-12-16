@@ -6,6 +6,7 @@ using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Tests;
@@ -1222,6 +1223,22 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal(3, character.GetProperty("level").GetInt32(), "character.level projected");
     Check.Equal(340, character.GetProperty("experience").GetInt32(), "character.experience projected");
     Check.Equal(600, character.GetProperty("nextLevelExperience").GetInt32(), "character.nextLevelExperience projected");
+
+    // At level cap (NextLevelExperience == 0), nextLevelExperience is omitted from character projection (#11785 R11785-23)
+    UiValue maxLevelProj = ProductUiProjection.Create(
+        sceneFacts: null,
+        player: new PlayerUiFacts(0, 2, 0, 0, 0, true, false) { Level = CharacterRules.MaximumLevel, Experience = 46501, NextLevelExperience = 0 },
+        discovery: null,
+        actions: null,
+        conditions: null,
+        survival: null,
+        inventory: null,
+        dungeon: null);
+    using JsonDocument maxLevelDoc = JsonDocument.Parse(UiValueJson.Encode(maxLevelProj));
+    JsonElement maxChar = maxLevelDoc.RootElement.GetProperty("character");
+    Check.Equal(CharacterRules.MaximumLevel, maxChar.GetProperty("level").GetInt32(), "max-level character projects level 30");
+    Check.Equal(46501, maxChar.GetProperty("experience").GetInt32(), "max-level character projects earned XP");
+    Check.That(!maxChar.TryGetProperty("nextLevelExperience", out _), "max-level character omits nextLevelExperience");
     JsonElement attrs = character.GetProperty("attributes");
     Check.Equal(4, attrs.GetArrayLength(), "character.attributes projects all four live attributes");
     Check.Equal("Might", attrs[0].GetProperty("name").GetString(), "first attribute is Might");
