@@ -558,3 +558,41 @@ test('Hotbar bind picker opts out of directional stepping so controller navigati
   assert.match(screensSrc, /bindSelect\.dataset\.noStep = ''/, 'hotbar bind select marks data-no-step');
   assert.match(navSrc, /active\.dataset\.noStep === undefined/, 'navigation.ts skips directional select stepping for data-no-step');
 });
+
+test('Sled Cargo transfer view renders cargo refusal and partial-fit outcomes (#11784 R11784-14)', () => {
+  const transferSrc = readFileSync(join(uiRoot, 'transfer.ts'), 'utf8');
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  assert.match(transferSrc, /wy-transfer-status/, 'transfer.ts renders status banner inside transfer grid');
+  assert.match(transferSrc, /role', 'status'/, 'transfer status banner uses status live role');
+  assert.match(screensSrc, /sledNoticeSeq/, 'screens.ts tracks monotonic sledNoticeSeq in cargo view and signature');
+  assert.match(screensSrc, /text\(values, 'sledNotice'\)/, 'screens.ts passes C# sledNotice into buildTransferView');
+});
+
+test('World Map HUD documents controller waypoint and camera controls (#11784 R11784-13)', () => {
+  const worldSrc = readFileSync(join(uiRoot, 'world.ts'), 'utf8');
+  assert.match(worldSrc, /Right Stick/, 'World Map help documents Right Stick waypoint/camera steering');
+  assert.match(worldSrc, /LT\/RT/, 'World Map help documents LT/RT zoom');
+});
+
+test('Button-only skin kit preserves idle and selected Player Menu tab fills (#11782 R11782-10)', () => {
+  const css = readFileSync(join(uiRoot, 'skin.css'), 'utf8');
+  const ts = readFileSync(join(uiRoot, 'skin.ts'), 'utf8');
+  assert.match(css, /\[role="tab"\][\s\S]*?var\(--skin-tab-face, var\(--surface-chrome-inset\)\)/, 'idle tab uses --skin-tab-face, not --skin-button-face');
+  assert.match(css, /\[role="tab"\]\[aria-selected="true"\][\s\S]*?var\(--skin-tab-active-face, var\(--surface-chrome-raised\)\)/, 'selected tab uses --skin-tab-active-face');
+  assert.match(ts, /--skin-chrome-tab.*--skin-tab-face/, 'skin.ts gates --skin-tab-face on --skin-chrome-tab');
+  assert.match(ts, /--skin-chrome-tab-active.*--skin-tab-active-face/, 'skin.ts gates --skin-tab-active-face on --skin-chrome-tab-active');
+});
+
+test('Developer Tools rechecks blocking decisions after catalog fetch and closes if one arrives (#11782 R11782-11)', () => {
+  const devSrc = readFileSync(join(uiRoot, 'developer.ts'), 'utf8');
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  assert.match(devSrc, /shell = mountShell\(refusal\);[\s\S]*?if \(isBlocked\?\.\(\)\) return;/, 'toggle rechecks isBlocked after async catalog fetch');
+  assert.match(mainSrc, /isDeveloperBlocked\(\)[\s\S]*?developer\.close\(\)/, 'main.ts closes Developer Tools if a blocking modal arrives while active');
+});
+
+test('Command Radial wires C# buildAllowed/buildReason and compass suppresses overworld markers underground (#11783 R11783-11, R11783-12)', () => {
+  const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
+  const compassSrc = readFileSync(join(uiRoot, 'compass.ts'), 'utf8');
+  assert.match(radialSrc, /id: 'build-mode'[\s\S]*?available: intents !== undefined && buildAllowed[\s\S]*?reason: buildAllowed \? '' : buildReason/, 'Build Mode radial command reads buildAllowed and buildReason');
+  assert.match(compassSrc, /dungeonState.*=== 'inside'/, 'compass suppresses overworld markers inside separate spaces');
+});

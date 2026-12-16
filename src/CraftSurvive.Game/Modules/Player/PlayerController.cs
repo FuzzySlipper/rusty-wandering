@@ -1222,11 +1222,15 @@ internal sealed class PlayerController : IDisposable
             && (playerGlobal.WorldZ + radius) > voxel.Z;
     }
 
+    /// <summary>Explains why build mode is currently unavailable, or empty when allowed (#11783 R11783-11).</summary>
+    internal string BuildModeRefusal() => away is not null || Pieces is null ? "Building is unavailable here" : string.Empty;
+
     /// <summary>Steps build / terrain brush mode via the same owner as T and D-pad Down (#11783 R11783-2).</summary>
     internal string CycleBuildMode()
     {
-        if (away is not null || Pieces is null) return "building is unavailable here";
-        Pieces.Steer(EyePosition(), AimForward, 0, 0, toggleMode: true, active: true);
+        string refusal = BuildModeRefusal();
+        if (refusal.Length > 0) return refusal.ToLowerInvariant();
+        Pieces!.Steer(EyePosition(), AimForward, 0, 0, toggleMode: true, active: true);
         ui.PublishPlayer(ToUiFacts());
         return Pieces.HudLine.Length > 0 ? Pieces.HudLine : "building mode off";
     }
@@ -1273,6 +1277,8 @@ internal sealed class PlayerController : IDisposable
         HitsTaken = Vitals.HitsTaken,
         Submerged = headSubmerged,
         SporeMarkSeconds = Hazards.Spores.Left,
+        InSeparateSpace = away is not null,
+        BuildRefusal = BuildModeRefusal(),
         SporeMarkShare = Hazards.Spores.Share,
         Seized = Hazards.SeizedBy is not null,
         SeizedStruggle = Hazards.Struggle,

@@ -361,7 +361,7 @@ internal sealed class PlayerInputState
         };
     }
 
-    private static Vector2 ApplyRadialDeadzone(Vector2 value)
+    internal static Vector2 ApplyRadialDeadzone(Vector2 value)
     {
         float magnitude = value.Length();
         if (magnitude <= PlayerConstants.ControllerStickDeadzone)

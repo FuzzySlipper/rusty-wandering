@@ -441,6 +441,8 @@ internal sealed class DiscoveryModule : IProductModule
         lastFailure = slot.LastFailure;
         tickBase = journal.ResumeTick;
         currentTick = tickBase;
+        // Align the UI outcome cursor with the restored journal so saved entries never re-emit as new outcomes (#11785 R11785-16).
+        ui.AlignDiscoveryCursor(journal.Last?.LastTick ?? 0d);
     }
 
     public void Dispose()

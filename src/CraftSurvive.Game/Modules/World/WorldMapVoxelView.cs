@@ -1,6 +1,7 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Places;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
@@ -185,6 +186,8 @@ internal sealed class WorldMapVoxelView : IDisposable
     private readonly Dictionary<int, RiverPoint[]> regionReaches = [];
     private int factsVersion, publishedVersion = -1;
     private bool waypointForward, waypointBack, waypointLeft, waypointRight;
+    private float stickWaypointX, stickWaypointY;
+    private bool controllerOrbitModifier;
     // The waypoint moves at a fixed fraction of the camera distance per update, so it suits any zoom.
     private const float WaypointSpeedPerDistance = 0.012f;
     private const double RouteMarkerSpacingMetres = 48;
@@ -461,16 +464,24 @@ internal sealed class WorldMapVoxelView : IDisposable
     internal void ClearInput()
     {
         waypointForward = waypointBack = waypointLeft = waypointRight = false;
+        stickWaypointX = stickWaypointY = 0;
+        controllerOrbitModifier = false;
         rig.ClearInput();
     }
 
-    /// <summary>Move the waypoint with held keys or a free-cursor pick; true requests a route.</summary>
+    /// <summary>Move the waypoint with held keys, right stick (while LB is not held), or a free-cursor pick; true requests a route (#11784 R11784-13).</summary>
     internal bool SteerWaypoint(ReadOnlySpan<ProductInputEvent> events)
     {
         bool plan = false;
         foreach (ProductInputEvent input in events)
         {
-            if (input.Kind == InputEventKind.Clear) { waypointForward = waypointBack = waypointLeft = waypointRight = false; continue; }
+            if (input.Kind == InputEventKind.Clear)
+            {
+                waypointForward = waypointBack = waypointLeft = waypointRight = false;
+                stickWaypointX = stickWaypointY = 0;
+                controllerOrbitModifier = false;
+                continue;
+            }
             if (input is { Kind: InputEventKind.PointerButton, PointerButton: PointerButton.Primary, Edge: InputEdge.Pressed, HasPosition: true })
             {
                 lastPick = Pick(new(input.X, input.Y));
@@ -479,6 +490,22 @@ internal sealed class WorldMapVoxelView : IDisposable
                     waypoint = picked;
                     factsVersion++;
                     plan = true;
+                }
+                continue;
+            }
+            if (input.Kind == InputEventKind.ControllerAxis)
+            {
+                if (input.ControllerAxis == ControllerAxis.Axis2) stickWaypointX = input.X;
+                else if (input.ControllerAxis == ControllerAxis.Axis3) stickWaypointY = input.X;
+                continue;
+            }
+            if (input.Kind == InputEventKind.ControllerButton && input.Edge != InputEdge.None)
+            {
+                bool controllerHeld = input.Edge is InputEdge.Pressed or InputEdge.Held;
+                switch (input.ControllerButton)
+                {
+                    case ControllerButton.Button4: controllerOrbitModifier = controllerHeld; break;
+                    case ControllerButton.Button2 when input.Edge == InputEdge.Pressed: plan = true; break;
                 }
                 continue;
             }
@@ -493,7 +520,11 @@ internal sealed class WorldMapVoxelView : IDisposable
                 case KeyboardControl.KeyT when held: plan = true; break;
             }
         }
-        float forward = (waypointForward ? 1 : 0) - (waypointBack ? 1 : 0), right = (waypointRight ? 1 : 0) - (waypointLeft ? 1 : 0);
+        Vector2 stick = controllerOrbitModifier
+            ? Vector2.Zero
+            : PlayerInputState.ApplyRadialDeadzone(new Vector2(stickWaypointX, -stickWaypointY));
+        float forward = Math.Clamp((waypointForward ? 1f : 0f) - (waypointBack ? 1f : 0f) + stick.Y, -1f, 1f);
+        float right = Math.Clamp((waypointRight ? 1f : 0f) - (waypointLeft ? 1f : 0f) + stick.X, -1f, 1f);
         if (forward != 0 || right != 0)
         {
             // Camera-relative: ahead is the camera's ground heading, right is a quarter turn clockwise from it.

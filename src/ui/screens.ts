@@ -229,6 +229,7 @@ export function mountScreens(
   let suspended = false;
   let latest: Values | null = null;
   let packSubView: 'pack' | 'sled' = 'pack';
+  let openedSledNoticeSeq = 0;
   let packFilter: PackFilter = 'all';
   let inspectedSlot: number | null = null;
   let selectedRecipeId: string | null = null;
@@ -324,6 +325,15 @@ export function mountScreens(
       disabled: intents === undefined,
     }));
 
+    const sledNotice = text(values, 'sledNotice') ?? '';
+    const sledNoticeSeq = number(values, 'sledNoticeSeq') ?? 0;
+    const transferStatus = sledNoticeSeq > openedSledNoticeSeq && sledNotice.length > 0
+      ? {
+          text: sledNotice,
+          tone: (/full|cannot|choose|stand beside|must be/i.test(sledNotice) ? 'warn' : 'info') as 'warn' | 'info',
+        }
+      : null;
+
     const view = buildTransferView(
       doc,
       {
@@ -348,6 +358,7 @@ export function mountScreens(
         onTransfer: (id, amount) => sledClaim('stow', id, amount),
         dataOp: 'stow',
       },
+      transferStatus,
     );
     view.dataset.sled = 'near';
     return view;
@@ -584,7 +595,11 @@ export function mountScreens(
       const sledBtn = button(`Sled Cargo (${number(values, 'sledLoad') ?? 0}/${number(values, 'sledLimit') ?? 0})`);
       sledBtn.dataset.redrawKey = 'sub-sled';
       sledBtn.setAttribute('aria-pressed', String(packSubView === 'sled'));
-      sledBtn.addEventListener('click', () => { packSubView = 'sled'; draw(); });
+      sledBtn.addEventListener('click', () => {
+        if (packSubView !== 'sled') openedSledNoticeSeq = number(values, 'sledNoticeSeq') ?? 0;
+        packSubView = 'sled';
+        draw();
+      });
 
       subRow.append(packBtn, sledBtn);
       view.append(subRow);
@@ -799,7 +814,8 @@ export function mountScreens(
         packFilter,
         String(inspectedSlot ?? ''),
         heldDrag ? `${heldDrag.item.slot}:${heldDrag.count}` : '',
-        ...['packItems', 'packLoad', 'packLimit', 'lastInventory', 'hotbarSelected', 'sledNear', 'sledLoad', 'sledLimit', 'sledCargo']
+        String(openedSledNoticeSeq),
+        ...['packItems', 'packLoad', 'packLimit', 'lastInventory', 'hotbarSelected', 'sledNear', 'sledLoad', 'sledLimit', 'sledCargo', 'sledNotice', 'sledNoticeSeq']
           .map((key) => String(values[key])),
         JSON.stringify(values['hotbarEntries'] ?? null),
       ].join('/');
@@ -825,6 +841,7 @@ export function mountScreens(
     if (activeTab === null) return;
     activeTab = null;
     inspectedSlot = null;
+    openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
     showSystemPage('main');
     drag.release();
     if (dialog.open) dialog.close();
@@ -910,6 +927,9 @@ export function mountScreens(
       return;
     }
     drag.release();
+    if (which === 'pack' && activeTab !== 'pack') {
+      openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
+    }
     activeTab = which;
     if (!suspended && !dialog.open) dialog.showModal();
     draw();

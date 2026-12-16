@@ -209,6 +209,8 @@ internal static class ProductUiProjection
             AddText("sledCargo", hauled.Cargo);
             AddNumber("sledDistance", hauled.DistanceMetres);
             AddText("expeditionPrompt", hauled.ExpeditionPrompt);
+            AddText("sledNotice", hauled.Notice);
+            AddNumber("sledNoticeSeq", hauled.NoticeSequence);
         }
 
         if (map is WorldMapUiFacts geography)
@@ -265,8 +267,8 @@ internal static class ProductUiProjection
 
         fields.Add(("outcomeLog", builder.Array(logNodes)));
 
-        // Structured compass markers: journal landmarks + sled + home/camp + active waypoint (#11783 R11783-3).
-        fields.Add(("compassMarkers", BuildCompassMarkers(builder, discovery, sled, map)));
+        // Structured compass markers: journal landmarks + sled + home/camp + active waypoint (#11783 R11783-3, R11783-12).
+        fields.Add(("compassMarkers", BuildCompassMarkers(builder, player, discovery, sled, dungeon, map)));
 
         // Structured Command Radial context: current place + C#-owned command availability & refusal reasons (#11783 R11783-5).
         fields.Add(("radialContext", BuildRadialContext(builder, player, survival, dungeon, town, map)));
@@ -291,10 +293,18 @@ internal static class ProductUiProjection
 
     private static uint BuildCompassMarkers(
         UiValueBuilder builder,
+        PlayerUiFacts? player,
         DiscoveryUiFacts? discovery,
         SledUiFacts? sled,
+        DungeonUiFacts? dungeon,
         WorldMapUiFacts? map)
     {
+        // Separate spaces (caves/dungeons, debug rooms) publish space-local coordinates; never project overworld bearings against them (#11783 R11783-12).
+        if (player is { InSeparateSpace: true } || dungeon is { State: "inside" })
+        {
+            return builder.Array([]);
+        }
+
         List<uint> nodes = [];
 
         if (sled is SledUiFacts hauled && !double.IsNaN(hauled.X) && !double.IsNaN(hauled.Z))
@@ -409,13 +419,20 @@ internal static class ProductUiProjection
             ? (canLeave ? string.Empty : "Return to the cavern exit to leave")
             : (canEnter ? string.Empty : "Stand at a cave entrance to descend");
 
+        string buildReason = !string.IsNullOrEmpty(player?.BuildRefusal)
+            ? player.Value.BuildRefusal
+            : (player is { InSeparateSpace: true } || inside ? "Building is unavailable here" : string.Empty);
+        bool buildAllowed = string.IsNullOrEmpty(buildReason);
+
         return builder.Object(
             ("place", builder.String(place)),
             ("restAllowed", builder.Boolean(restAllowed)),
             ("restReason", builder.String(restReason)),
             ("enterAllowed", builder.Boolean(canEnter)),
             ("leaveAllowed", builder.Boolean(canLeave)),
-            ("caveReason", builder.String(caveReason)));
+            ("caveReason", builder.String(caveReason)),
+            ("buildAllowed", builder.Boolean(buildAllowed)),
+            ("buildReason", builder.String(buildReason)));
     }
 
     private static uint BuildPrompt(UiValueBuilder builder, TownUiFacts? town, DungeonUiFacts? dungeon)

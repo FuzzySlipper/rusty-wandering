@@ -113,6 +113,7 @@ internal sealed class SurvivalModule : IProductModule
     public void Restart()
     {
         state = SurvivalState.Fresh;
+        lastHarm = SurvivalHarm.None;
         lastHealth = player.Vitals.State.Health;
         Publish();
     }

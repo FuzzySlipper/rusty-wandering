@@ -44,6 +44,8 @@ internal sealed class MapCameraRig : IDisposable
     /// <summary>Where a free-cursor orbit drag last stood (normalized, bottom-left), or null.</summary>
     private Vector2? orbitCursor;
     private float heldYaw, heldPitch, heldZoom;
+    private float stickOrbitX, stickOrbitY;
+    private bool controllerOrbitModifier, controllerZoomIn, controllerZoomOut;
     // Diagnostic for travel design (#9438): what a map click carries.
     private string lastPointer = "none";
     private ulong samples;
@@ -106,6 +108,21 @@ internal sealed class MapCameraRig : IDisposable
                     orbiting = false;
                     orbitCursor = null;
                     heldYaw = heldPitch = heldZoom = 0;
+                    stickOrbitX = stickOrbitY = 0;
+                    controllerOrbitModifier = controllerZoomIn = controllerZoomOut = false;
+                    break;
+                case InputEventKind.ControllerAxis:
+                    if (input.ControllerAxis == ControllerAxis.Axis2) stickOrbitX = input.X;
+                    else if (input.ControllerAxis == ControllerAxis.Axis3) stickOrbitY = input.X;
+                    break;
+                case InputEventKind.ControllerButton when input.Edge != InputEdge.None:
+                    bool controllerHeld = input.Edge is InputEdge.Pressed or InputEdge.Held;
+                    switch (input.ControllerButton)
+                    {
+                        case ControllerButton.Button4: controllerOrbitModifier = controllerHeld; break;
+                        case ControllerButton.Button6: controllerZoomOut = controllerHeld; break;
+                        case ControllerButton.Button7: controllerZoomIn = controllerHeld; break;
+                    }
                     break;
                 case InputEventKind.Key when input.Edge != InputEdge.None:
                     float held = input.Edge == InputEdge.Pressed ? 1 : 0;
@@ -148,10 +165,16 @@ internal sealed class MapCameraRig : IDisposable
                     break;
             }
         }
-        if (heldYaw != 0 || heldPitch != 0 || heldZoom != 0)
+        Vector2 orbitStick = controllerOrbitModifier
+            ? PlayerInputState.ApplyRadialDeadzone(new Vector2(stickOrbitX, stickOrbitY))
+            : Vector2.Zero;
+        float yawStep = Math.Clamp(heldYaw - orbitStick.X, -1f, 1f);
+        float pitchStep = Math.Clamp(heldPitch - orbitStick.Y, -1f, 1f);
+        float zoomStep = Math.Clamp(heldZoom + (controllerZoomOut ? 1f : 0f) - (controllerZoomIn ? 1f : 0f), -1f, 1f);
+        if (yawStep != 0 || pitchStep != 0 || zoomStep != 0)
         {
-            Turn(heldYaw * KeyOrbitPerUpdate, heldPitch * KeyOrbitPerUpdate);
-            distance = Math.Clamp(distance * MathF.Exp(heldZoom * KeyZoomPerUpdate), minimumDistance, maximumDistance);
+            Turn(yawStep * KeyOrbitPerUpdate, pitchStep * KeyOrbitPerUpdate);
+            distance = Math.Clamp(distance * MathF.Exp(zoomStep * KeyZoomPerUpdate), minimumDistance, maximumDistance);
             changed = true;
         }
         if (changed) Publish();
@@ -163,6 +186,8 @@ internal sealed class MapCameraRig : IDisposable
         orbiting = false;
         orbitCursor = null;
         heldYaw = heldPitch = heldZoom = 0;
+        stickOrbitX = stickOrbitY = 0;
+        controllerOrbitModifier = controllerZoomIn = controllerZoomOut = false;
     }
 
     /// <summary>Set the view directly (debug assistance); distance and pitch are clamped as for input.</summary>

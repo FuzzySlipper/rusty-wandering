@@ -1276,11 +1276,123 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.That(markerKinds.Contains("sled") && markerKinds.Contains("camp") && markerKinds.Contains("waypoint") && foundCavePoi,
         "compassMarkers includes sled, camp, waypoint, and 4-field DiscoveryModule cave mouth POI");
 
-    // Radial context carries current place and C#-owned rest refusal reason (#11783 R11783-5)
+    // Radial context carries current place, rest refusal, and build eligibility (#11783 R11783-5, R11783-11)
     JsonElement radialCtx = root.GetProperty("radialContext");
     Check.Equal("The Gull's Rest", radialCtx.GetProperty("place").GetString(), "radialContext.place reflects active venue when facing a keeper");
     Check.Equal(false, radialCtx.GetProperty("restAllowed").GetBoolean(), "radialContext.restAllowed reflects hostile proximity");
     Check.Equal("Hostile creature 12 m away", radialCtx.GetProperty("restReason").GetString(), "radialContext.restReason comes from C#");
+    Check.Equal(true, radialCtx.GetProperty("buildAllowed").GetBoolean(), "radialContext.buildAllowed is true in overworld");
+    Check.Equal(string.Empty, radialCtx.GetProperty("buildReason").GetString(), "radialContext.buildReason is empty in overworld");
+
+    // Separate space (dungeon/cave) suppresses overworld compass targets and explains Build Mode refusal (#11783 R11783-11, R11783-12)
+    UiValue caveProjected = ProductUiProjection.Create(
+        sceneFacts: null,
+        player: new PlayerUiFacts(0, 2, 0, 45, 0, true, false) { InSeparateSpace = true, BuildRefusal = "Building is unavailable here" },
+        discovery: new DiscoveryUiFacts(1, 1, 0, 0, 10, 0, 0, 1, 2, 10, "Old Mill", "Old Mill|visited|100|-100"),
+        actions: null,
+        conditions: null,
+        survival: null,
+        inventory: null,
+        dungeon: new DungeonUiFacts("inside", 1, "", false, false, ""),
+        map: new WorldMapUiFacts(false, "12345", 8192, "home|Home Camp|Camp|100|-100|0.1|home", "", 1, "", "idle", "", "", 1, HasWaypoint: true, WaypointX: 100, WaypointZ: -100),
+        sled: new SledUiFacts(false, 10, 40, "", 200, "", X: 100, Z: -100));
+    using JsonDocument caveDoc = JsonDocument.Parse(UiValueJson.Encode(caveProjected));
+    Check.Equal(0, caveDoc.RootElement.GetProperty("compassMarkers").GetArrayLength(),
+        "compassMarkers suppresses overworld targets in separate spaces");
+    JsonElement caveRadial = caveDoc.RootElement.GetProperty("radialContext");
+    Check.Equal(false, caveRadial.GetProperty("buildAllowed").GetBoolean(), "radialContext.buildAllowed is false underground");
+    Check.Equal("Building is unavailable here", caveRadial.GetProperty("buildReason").GetString(),
+        "radialContext.buildReason explains Build Mode refusal underground");
+
+    // Sled Cargo transfer outcome projects into UI projection (#11784 R11784-14)
+    Check.Equal("The pack is full.", root.GetProperty("sledNotice").GetString(), "sledNotice projects cargo refusal outcome");
+    Check.Equal(3, root.GetProperty("sledNoticeSeq").GetInt32(), "sledNoticeSeq projects monotonic transfer sequence");
+});
+
+Check.Section("Restart outcome reset aligns survival harm and restored discovery cursors (#11785 R11785-16)", () =>
+{
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        using ProductUiPublisher publisher = new(engine);
+        publisher.OpenStream();
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true));
+        publisher.PublishDiscovery(new DiscoveryUiFacts(1, 1, 0, 0, 10, 0, 0, 1, 2, 42, "Old Mill, visited", "Old Mill|visited|0|0"));
+        Check.Equal(2, publisher.CurrentOutcomes.Count, "pre-restart survival harm and discovery emit two outcomes");
+
+        // Simulate Restart(): publisher resets outcomes, SurvivalModule clears lastHarm, DiscoveryModule restores journal and aligns cursor.
+        publisher.ResetOutcomes();
+        publisher.AlignDiscoveryCursor(42);
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 10, 10, string.Empty, 0, 0, "Clear", true));
+        publisher.PublishDiscovery(new DiscoveryUiFacts(1, 1, 0, 0, 10, 0, 0, 1, 2, 42, "Old Mill, visited", "Old Mill|visited|0|0"));
+
+        Check.Equal(0, publisher.CurrentOutcomes.Count,
+            "post-restart outcomeLog stays empty after cleared survival and restored discovery publish");
+
+        // Now publish a real post-restart drowning hit and a real post-restart discovery.
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true));
+        publisher.PublishDiscovery(new DiscoveryUiFacts(2, 1, 1, 0, 20, 10, 10, 2, 1, 43, "Standing stones, seen", "Standing stones|seen|10|10;Old Mill|visited|0|0"));
+        IReadOnlyList<UiOutcomeEntry> postOutcomes = publisher.CurrentOutcomes;
+        Check.Equal(2, postOutcomes.Count, "first post-restart harm and discovery both append outcomes");
+        Check.Equal("drowning", postOutcomes[0].Text, "post-restart survival harm emits cleanly");
+        Check.Equal("Found Standing stones, seen", postOutcomes[1].Text, "post-restart discovery emits cleanly");
+        Check.That(postOutcomes[0].Id > 2 && postOutcomes[1].Id > postOutcomes[0].Id, "post-restart outcome IDs stay strictly monotonic");
+    });
+});
+
+Check.Section("MapCameraRig supports controller orbit (LB + Right Stick) and zoom (LT / RT) (#11784 R11784-13)", () =>
+{
+    static ProductInputEvent Axis(ControllerAxis axis, float value) => new(
+        InputEventKind.ControllerAxis, InputEdge.None, InputDevice.Controller, InputChannel.Axis,
+        InputAxis.None, KeyboardControl.None, PointerButton.None, ControllerButton.None, axis,
+        InputClearReason.None, InputValueKind.Axis, InputPhase.Axis, InputProvenance.Physical,
+        default, default, default, value, 0f, ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty,
+        ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty);
+    static ProductInputEvent Btn(ControllerButton button, InputEdge edge) => new(
+        InputEventKind.ControllerButton, edge, InputDevice.Controller, InputChannel.Button,
+        InputAxis.None, KeyboardControl.None, PointerButton.None, button, ControllerAxis.None,
+        InputClearReason.None, InputValueKind.Digital, InputPhase.Pressed, InputProvenance.Physical,
+        default, default, default, 0f, 0f, ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty,
+        ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty);
+    static ProductInputEvent Clear() => new(
+        InputEventKind.Clear, InputEdge.None, InputDevice.Runtime, InputChannel.Clear,
+        InputAxis.None, KeyboardControl.None, PointerButton.None, ControllerButton.None, ControllerAxis.None,
+        InputClearReason.FocusLoss, InputValueKind.None, InputPhase.None, InputProvenance.Physical,
+        default, default, default, 0f, 0f, ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty,
+        ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty);
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        using MapCameraRig rig = new(engine, Vector3.Zero, 4f, 64f, 128f);
+        string initialReadout = rig.Readout;
+        float initialDistance = rig.Distance;
+
+        // Right Stick alone must NOT orbit camera (it steers the waypoint in WorldMapVoxelView).
+        Check.That(!rig.Steer([Axis(ControllerAxis.Axis2, 0.9f), Axis(ControllerAxis.Axis3, -0.7f)]),
+            "right stick without LB leaves map camera untouched");
+        Check.Equal(initialReadout, rig.Readout, "camera readout unchanged without LB");
+
+        // Holding LB + Right Stick orbits yaw & pitch.
+        Check.That(rig.Steer([Btn(ControllerButton.Button4, InputEdge.Pressed)]),
+            "LB + tilted right stick orbits map camera");
+        Check.That(rig.Readout != initialReadout, "camera yaw/pitch changed under LB + right stick");
+
+        // Releasing LB stops orbit even while stick stays tilted.
+        Check.That(!rig.Steer([Btn(ControllerButton.Button4, InputEdge.Released)]),
+            "releasing LB stops camera orbit");
+
+        // RT (Button7) zooms in; LT (Button6) zooms out.
+        Check.That(rig.Steer([Btn(ControllerButton.Button7, InputEdge.Pressed)]), "RT zooms camera in");
+        float zoomedIn = rig.Distance;
+        Check.That(zoomedIn < initialDistance, "RT reduces camera distance");
+        Check.That(rig.Steer([Btn(ControllerButton.Button7, InputEdge.Released), Btn(ControllerButton.Button6, InputEdge.Pressed)]),
+            "LT zooms camera out");
+        Check.That(rig.Distance > zoomedIn, "LT increases camera distance");
+
+        // Clear stops all held controller camera controls.
+        Check.That(!rig.Steer([Clear()]), "Clear releases held controller zoom and orbit");
+    });
 });
 
 return Check.Finish("Observation");
@@ -1311,14 +1423,14 @@ static UiValue BuildRepresentativeProjection()
         Footing = "Ice",
     };
     SurvivalUiFacts survival = new(Satiety: 10, Breath: 10, MaximumBreath: 10, LastHarm: "", Wetness: 45, Chill: 70, Weather: "Storm", Sheltered: false, RestRefusal: "Hostile creature 12 m away");
-    DungeonUiFacts dungeon = new("inside", 1, "", false, false, "", LanternPhase: "Out");
+    DungeonUiFacts dungeon = new("outside", 0, "", false, false, "", LanternPhase: "Out");
     InventoryUiFacts inventory = new("Torch", "0|torch|Torch|3|light", "", 4, 120, 3, "")
     {
         HotbarSlots = 5,
         PackSlots = 8,
         Selected = 1,
     };
-    SledUiFacts sled = new(true, 10, 40, "torch|Torch|4", 8, "", X: 42.0, Z: -18.0);
+    SledUiFacts sled = new(true, 10, 40, "torch|Torch|4", 8, "", X: 42.0, Z: -18.0, Notice: "The pack is full.", NoticeSequence: 3);
     WorldMapUiFacts worldMap = new(false, "12345", 8192, "home|Home Camp|Camp|120|-80|0.1|home", "", 1, "", "idle", "", "", 1,
         HasWaypoint: true, WaypointX: -200, WaypointZ: -150, CurrentPlace: "Port Lee");
     ActionUiFacts actions = new(

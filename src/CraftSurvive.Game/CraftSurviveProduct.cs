@@ -716,6 +716,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             player.ClearInput();
             observerCamera.ClearInput();
+            mapView?.ClearInput();
             if (update.Facts.AdmittedStepCount == 0) return ProductUpdateResult.None;
             // While waiting on the startup title screen, keep the world frozen without draining survival or advancing time.
             player.HoldResidency();
@@ -727,6 +728,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             // As when nobody watches: the steps the Engine already admitted finish, then everything waits.
             // Keep the observer camera responsive while paused so developers can inspect a frozen town from overhead (#11667).
             player.ClearInput();
+            mapView?.ClearInput();
             if (observerCamera.Active)
             {
                 observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
@@ -755,7 +757,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             mapView?.Profile.Begin();
             ApplyRequestedMapStyle();
-            if (mapView is not null && mapView.SteerWaypoint(update.Input))
+            if (pendingEvent is not null)
+            {
+                mapView?.ClearInput();
+            }
+            else if (mapView is not null && mapView.SteerWaypoint(update.Input))
             {
                 try { PlanTravel(mapView.Waypoint, "the waypoint"); }
                 catch (FormatException refused) { worldMessage = refused.Message; }
@@ -768,7 +774,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             riverStage.Follow();
             ShowWeatherOnMap();
             mapView?.Profile.Mark("travel");
-            if (mapView is not null && (mapView.Steer(update.Input) | mapView.MarkersStale)) PublishAppearanceSnapshot();
+            bool mapSteered = pendingEvent is null && mapView is not null && mapView.Steer(update.Input);
+            if (mapView is not null && (mapSteered | mapView.MarkersStale)) PublishAppearanceSnapshot();
             AdvanceMapView();
             mapView?.Profile.End();
             return ProductUpdateResult.None;
@@ -902,6 +909,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         town.Back();
+        ResetSledNotice();
         ui.ResetOutcomes();
         terrain.Restart();
         player.Restart();

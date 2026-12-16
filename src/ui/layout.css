@@ -688,6 +688,20 @@
   gap: 1rem;
 }
 
+.wy-transfer-status {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: .5rem .75rem;
+  font-size: .88rem;
+  color: var(--ink-chrome-strong);
+  border-left: 3px solid var(--status-positive);
+}
+
+.wy-transfer-status[data-tone="warn"] {
+  color: var(--status-warn);
+  border-left-color: var(--status-warn);
+}
+
 .wy-transfer-pane {
   padding: .85rem 1rem;
   display: grid;

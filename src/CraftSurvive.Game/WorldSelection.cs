@@ -142,17 +142,26 @@ public sealed partial class CraftSurviveProduct
                         PlanToPlace(placeKey.GetString()!);
                         break;
                     case "sled":
-                        if (!root.TryGetProperty("op", out JsonElement sledOp) || sledOp.ValueKind != JsonValueKind.String
-                            || !root.TryGetProperty("item", out JsonElement sledItem) || sledItem.ValueKind != JsonValueKind.String)
-                            throw new FormatException("Choose what to stow or take.");
-                        int? sledCount = null;
-                        if (root.TryGetProperty("count", out JsonElement sledCountEl))
+                        try
                         {
-                            if (sledCountEl.ValueKind != JsonValueKind.Number || !sledCountEl.TryGetInt32(out int parsedCount) || parsedCount <= 0)
-                                throw new FormatException("Transfer count must be a positive whole number.");
-                            sledCount = parsedCount;
+                            if (!root.TryGetProperty("op", out JsonElement sledOp) || sledOp.ValueKind != JsonValueKind.String
+                                || !root.TryGetProperty("item", out JsonElement sledItem) || sledItem.ValueKind != JsonValueKind.String)
+                                throw new FormatException("Choose what to stow or take.");
+                            int? sledCount = null;
+                            if (root.TryGetProperty("count", out JsonElement sledCountEl))
+                            {
+                                if (sledCountEl.ValueKind != JsonValueKind.Number || !sledCountEl.TryGetInt32(out int parsedCount) || parsedCount <= 0)
+                                    throw new FormatException("Transfer count must be a positive whole number.");
+                                sledCount = parsedCount;
+                            }
+                            SledTransfer(sledOp.GetString()!, sledItem.GetString()!, sledCount);
                         }
-                        SledTransfer(sledOp.GetString()!, sledItem.GetString()!, sledCount);
+                        catch (FormatException refused)
+                        {
+                            RecordSledNotice(refused.Message);
+                            PublishSled();
+                            throw;
+                        }
                         break;
                     case "event":
                         if (!mapOpen || !root.TryGetProperty("choice", out JsonElement choice) || choice.ValueKind != JsonValueKind.String)
@@ -242,6 +251,7 @@ public sealed partial class CraftSurviveProduct
     private void CloseMap()
     {
         mapOpen = false;
+        mapView?.ClearInput();
         player.ClearInput();
         sky.Map(false);
         sky.Underground(dungeons.State == DungeonState.Inside, conditions.Time);

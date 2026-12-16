@@ -260,6 +260,8 @@ export interface ProjectedRadialContext {
   readonly enterAllowed: boolean;
   readonly leaveAllowed: boolean;
   readonly caveReason: string;
+  readonly buildAllowed: boolean;
+  readonly buildReason: string;
 }
 
 /**
@@ -302,6 +304,8 @@ export function readProjectedRadialContext(values: Values): ProjectedRadialConte
     enterAllowed: raw['enterAllowed'] === true,
     leaveAllowed: raw['leaveAllowed'] === true,
     caveReason: strOrNull(raw['caveReason']) ?? '',
+    buildAllowed: typeof raw['buildAllowed'] === 'boolean' ? raw['buildAllowed'] : true,
+    buildReason: strOrNull(raw['buildReason']) ?? '',
   };
 }
 

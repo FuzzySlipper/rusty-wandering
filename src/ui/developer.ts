@@ -25,6 +25,7 @@ const HOST_CLASS = 'craft-developer';
 export interface DeveloperTools {
   isOpen(): boolean;
   toggle(): Promise<void>;
+  close(): void;
   dispose(): void;
 }
 
@@ -103,11 +104,22 @@ export function mountDeveloperTools(
           .catch((error: unknown) => error instanceof Error ? error.message : String(error));
         shell = mountShell(refusal);
       }
+      // Recheck blocking modals after async catalog fetch so a decision arriving mid-request wins (#11782 R11782-11).
+      if (isBlocked?.()) return;
       openLayer('developer', true);
       onOpenChange?.(true);
       await shell.open();
+      if (isBlocked?.() && shell.isOpen) shell.close();
     })().finally(() => { deciding = null; });
     return deciding;
+  };
+
+  const close = (): void => {
+    if (shell?.isOpen) shell.close();
+    if (layers.developer) {
+      openLayer('developer', false);
+      onOpenChange?.(false);
+    }
   };
 
   const typing = (): boolean => document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
@@ -128,6 +140,7 @@ export function mountDeveloperTools(
   return {
     isOpen: () => shell?.isOpen === true,
     toggle,
+    close,
     dispose() {
       window.removeEventListener('keydown', onKey, true);
       shell?.dispose();

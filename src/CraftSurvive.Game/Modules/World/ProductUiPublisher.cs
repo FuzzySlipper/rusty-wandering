@@ -80,6 +80,12 @@ internal readonly record struct PlayerUiFacts(
 
     /// <summary>First-person combat weapon, arena AI state, and console button prompt.</summary>
     internal string Combat { get; init; } = string.Empty;
+
+    /// <summary>True while the player stands inside a separate space (cave/dungeon or debug room) whose coordinates are not overworld coordinates (#11783 R11783-12).</summary>
+    internal bool InSeparateSpace { get; init; }
+
+    /// <summary>Explains why building mode is currently unavailable, or empty when allowed (#11783 R11783-11).</summary>
+    internal string BuildRefusal { get; init; } = string.Empty;
 }
 
 /// <summary>One C#-owned non-item hotbar slot binding (formula, technique, or field action, #11785).</summary>
@@ -178,7 +184,7 @@ internal readonly record struct WorldUiFacts(VoxelSceneReadout Scene, int Overla
 
 /// <summary>The sled for the pack screen and compass (#9473, #11783): whether it is within reach, load, cargo, and world XZ.</summary>
 internal readonly record struct SledUiFacts(bool Near, int Load, int Limit, string Cargo, double DistanceMetres, string ExpeditionPrompt = "",
-    double X = double.NaN, double Z = double.NaN);
+    double X = double.NaN, double Z = double.NaN, string Notice = "", long NoticeSequence = 0);
 
 /// <summary>
 /// The pause and startup title menu (#9916, #11669): whether the game is held under the pause menu or the
@@ -265,7 +271,7 @@ internal sealed class ProductUiPublisher : IDisposable
     private long seenInventoryOutcomeId;
     private long seenEditNoticeSeq;
     private double seenDiscoveryTick;
-    private string seenHarm = "none";
+    private string seenHarm = string.Empty;
 
     private void AppendOutcome(string text, string tone)
     {
@@ -276,6 +282,9 @@ internal sealed class ProductUiPublisher : IDisposable
 
     /// <summary>How many projections this publisher has sent.</summary>
     internal ulong Published => sequence;
+
+    /// <summary>Current merged outcome entries held by the publisher.</summary>
+    internal IReadOnlyList<UiOutcomeEntry> CurrentOutcomes => outcomeLog;
 
     internal ProductUiPublisher(IEngineContext engine) => this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
 
@@ -302,10 +311,19 @@ internal sealed class ProductUiPublisher : IDisposable
         seenInventoryOutcomeId = 0;
         seenEditNoticeSeq = 0;
         seenDiscoveryTick = 0;
-        seenHarm = "none";
+        seenHarm = string.Empty;
         if (actions is ActionUiFacts currentActions)
         {
             actions = currentActions with { Outcomes = [], HotbarBindings = [] };
+        }
+    }
+
+    /// <summary>Aligns the discovery outcome high-water mark with a restored journal without appending an outcome (#11785 R11785-16).</summary>
+    internal void AlignDiscoveryCursor(double lastTick)
+    {
+        if (lastTick > seenDiscoveryTick)
+        {
+            seenDiscoveryTick = lastTick;
         }
     }
 

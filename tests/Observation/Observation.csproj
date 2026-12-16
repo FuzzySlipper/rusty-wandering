@@ -30,6 +30,7 @@
     <Compile Include="$(ProductModules)World/ProductStore.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/SaveManifest.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/MapCameraRig.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/UiValueBuilder.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Player/PlayerStatusEffects.cs" LinkBase="Product/Player" />

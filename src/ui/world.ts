@@ -80,7 +80,7 @@ export function mountWorld(
   destTitle.textContent = 'Known Places';
   const destHelp = doc.createElement('p');
   destHelp.className = 'wy-world-help';
-  destHelp.textContent = 'North lies toward the far edge. Click the map or pick a place to plot a route; WASD and T move and route to the waypoint.';
+  destHelp.textContent = 'North lies toward the far edge. Click the map or pick a place to plot a route; WASD/T or Right Stick/X move and route the waypoint; Q/E/R/F/Z/X, right-drag/wheel, or LB + Right Stick and LT/RT steer the camera.';
   const sites = doc.createElement('div');
   sites.className = 'wy-world-sites';
   destinations.append(destTitle, destHelp, sites);

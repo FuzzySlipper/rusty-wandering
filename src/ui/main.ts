@@ -193,6 +193,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     },
     extraNeedsCursor: () => confirm.open() || selectList.isOpen() || world.hasEvent(),
     onSync: () => {
+      if (isDeveloperBlocked() && (developer.isOpen() || layers.developer)) developer.close();
       confirm.dropIfOwnerClosed();
       navigation.refresh();
     },

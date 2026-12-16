@@ -1,5 +1,5 @@
 import { places, mark, standing } from './map.js';
-import type { Values } from './hud.js';
+import { text, type Values } from './hud.js';
 import { readProjectedCompassMarkers } from './projection.js';
 
 /** Half-width of the visible compass horizon in degrees (90° each side = 180° strip). */
@@ -115,10 +115,13 @@ export function mountCompass(host: HTMLElement): Compass {
   const update = (values: Values): void => {
     const me = standing(values);
     const yawRounded = Math.round(me.yaw * 2) / 2;
-    const projectedMarkers = readProjectedCompassMarkers(values);
-    const markerSig = projectedMarkers !== null
-      ? JSON.stringify(projectedMarkers)
-      : String(values['journalPlaces'] ?? '');
+    const insideSeparateSpace = text(values, 'dungeonState') === 'inside';
+    const projectedMarkers = insideSeparateSpace ? [] : readProjectedCompassMarkers(values);
+    const markerSig = insideSeparateSpace
+      ? 'separate-space'
+      : projectedMarkers !== null
+        ? JSON.stringify(projectedMarkers)
+        : String(values['journalPlaces'] ?? '');
     const signature = `${yawRounded}/${Math.round(me.x / 2)}/${Math.round(me.z / 2)}/${markerSig}`;
     if (signature === lastSignature) return;
     lastSignature = signature;

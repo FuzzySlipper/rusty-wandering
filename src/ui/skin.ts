@@ -114,6 +114,8 @@ export function applySkin(assets: Iterable<SkinAsset> = [], target: HTMLElement 
   if (next.has('--skin-chrome-title')) next.set('--skin-title-face', 'transparent');
   if (next.has('--skin-chrome-panel')) next.set('--skin-panel-face', 'transparent');
   if (next.has('--skin-chrome-button')) next.set('--skin-button-face', 'transparent');
+  if (next.has('--skin-chrome-tab')) next.set('--skin-tab-face', 'transparent');
+  if (next.has('--skin-chrome-tab-active')) next.set('--skin-tab-active-face', 'transparent');
   if (next.has('--skin-chrome-slot')) next.set('--skin-slot-face', 'transparent');
 
   for (const property of applied) {

@@ -23,13 +23,33 @@ export interface TransferPaneSpec {
   readonly dataOp?: string;
 }
 
+export interface TransferStatusNotice {
+  readonly text: string;
+  readonly tone?: 'info' | 'warn';
+}
+
 /**
  * Reusable two-pane container transfer view (after rusty-dagger's `transfer.ts`).
  * Used for Sled ↔ Pack today and ready for Outpost Depots (#9555), Tower Caches, and Loot.
  */
-export function buildTransferView(doc: Document, left: TransferPaneSpec, right: TransferPaneSpec): HTMLElement {
+export function buildTransferView(
+  doc: Document,
+  left: TransferPaneSpec,
+  right: TransferPaneSpec,
+  status?: TransferStatusNotice | null,
+): HTMLElement {
   const wrap = doc.createElement('div');
   wrap.className = 'wy-transfer-grid';
+
+  if (status && status.text.trim().length > 0) {
+    const banner = doc.createElement('p');
+    banner.className = 'wy-transfer-status wy-panel';
+    banner.setAttribute('role', 'status');
+    banner.setAttribute('aria-live', 'polite');
+    if (status.tone) banner.dataset.tone = status.tone;
+    banner.textContent = status.text;
+    wrap.append(banner);
+  }
 
   const makePane = (spec: TransferPaneSpec, side: 'left' | 'right'): HTMLElement => {
     const pane = doc.createElement('section');
