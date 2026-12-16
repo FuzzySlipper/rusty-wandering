@@ -14,6 +14,7 @@ internal static class DebugRoomCatalog
     internal const string FootingLabId = "footing-lab";
     internal const string HardnessLabId = "hardness-lab";
     internal const string LineLabId = "line-lab";
+    internal const string CombatLabId = "combat-lab";
 
     internal static readonly DebugRoomSpec FootingLab = new(
         Id: FootingLabId,
@@ -39,11 +40,20 @@ internal static class DebugRoomCatalog
         AllowEditing: false,
         BuildBlueprint: BuildLineLab);
 
+    internal static readonly DebugRoomSpec CombatLab = new(
+        Id: CombatLabId,
+        Label: "Combat Test Arena",
+        Description: "Sunlit melee range with headless Parahuman FPS arms, weapon rack (1-4 / LMB / J), passive wandering targets (ignore player by default), and E-to-press spawn/AI console buttons.",
+        SurfaceMode: VoxelSurfaceMode.GreedyCubes,
+        AllowEditing: false,
+        BuildBlueprint: BuildCombatLab);
+
     internal static readonly IReadOnlyList<DebugRoomSpec> All =
     [
         FootingLab,
         HardnessLab,
         LineLab,
+        CombatLab,
     ];
 
     internal static DebugRoomSpec? Find(string id)
@@ -231,5 +241,67 @@ internal static class DebugRoomCatalog
         room.AddZoneBox(new Vector3(6f, 2f, 3f), new Vector3(42f, 2.15f, 14f), "Far safe bank", farColor);
 
         return room.Build(spawnFeet: new Vector3(24.0f, 2.0f, 54.0f), spawnYawDegrees: 0f, spawnPitchDegrees: -8f);
+    }
+
+    private static DebugRoomBlueprint BuildCombatLab()
+    {
+        // 34 x 12 x 42 m sunlit enclosed courtyard modeled on rusty-riders' RangeScene:
+        // raised-trim console deck along the south end (z = 31..39), open melee gallery (z = 3..30)
+        // with 5 m distance stripes, passive wandering enemies ignoring the player by default, and
+        // 7 E-to-press console pedestals along the firing/sparring line.
+        DebugRoomBuilder room = new(34, 12, 42);
+        room.AddCourtyard(1, 1, 32, 40, BlockId.Stone, BlockId.Cobblestone, wallHeight: 5);
+
+        // Console apron along the south end (z = 31..39) where the player spawns facing -Z.
+        room.FillBox(3, 1, 31, 30, 1, 39, BlockId.Paving);
+
+        // 5 m / 10 m / 15 m / 20 m distance stripes across the arena floor for melee reach reads.
+        Color stripeColor = new(0.88f, 0.84f, 0.72f, 1f);
+        int[] stripeZ = [26, 21, 16, 11];
+        for (int i = 0; i < stripeZ.Length; i++)
+        {
+            int z = stripeZ[i];
+            int metres = (i + 1) * 5;
+            room.FillBox(3, 1, z, 30, 1, z, BlockId.Paving);
+            room.Set(3, 2, z, BlockId.Planks);
+            room.Set(30, 2, z, BlockId.Planks);
+            if (metres % 10 == 0)
+            {
+                room.Set(3, 3, z, BlockId.Lamp);
+                room.Set(30, 3, z, BlockId.Lamp);
+            }
+            room.AddMarker(new Vector3(3.5f, 3.8f, z + 0.5f), $"{metres}m", stripeColor);
+        }
+
+        // Corner courtyard lamps + warm overhead fill so weapon silhouette and creatures read cleanly.
+        room.Set(8, 2, 31, BlockId.Cobblestone);
+        room.Set(8, 3, 31, BlockId.Lamp);
+        room.Set(25, 2, 31, BlockId.Cobblestone);
+        room.Set(25, 3, 31, BlockId.Lamp);
+        room.AddLight(new Vector3(17f, 9f, 34f), new Color(1.0f, 0.96f, 0.88f, 1f), intensity: 6.5f, range: 30f);
+        room.AddLight(new Vector3(17f, 9f, 16f), new Color(0.95f, 0.96f, 1.0f, 1f), intensity: 6.5f, range: 34f);
+
+        // Passive wander zone: spawned enemies roam naturally and ignore the player by default.
+        room.SetWanderArea(new Vector2(4.5f, 4.5f), new Vector2(29.5f, 27.5f), passiveByDefault: true);
+        room.AddZoneBox(new Vector3(4.5f, 2.0f, 4.5f), new Vector3(29.5f, 2.18f, 27.5f), "Target gallery (passive by default)", new Color(0.55f, 0.90f, 0.65f, 1f));
+        room.AddMarker(new Vector3(17f, 4.8f, 31.5f), "COMBAT CONSOLE · AIM & PRESS E · LMB/J SWING · 1-4 WEAPONS", new Color(0.96f, 0.88f, 0.56f, 1f));
+
+        // 7 tactile console pedestals along z = 31.5 (spaced 2.2 m apart centered around x = 17.0).
+        const float buttonZ = 31.5f;
+        room.AddButton("respawn-pack", "respawn-pack", new Vector3(10.4f, 2.0f, buttonZ), new Color(0.90f, 0.28f, 0.24f, 1f), "Press E · Respawn Pack", "RESPAWN PACK");
+        room.AddButton("spawn-gaunt", "spawn:gaunt", new Vector3(12.6f, 2.0f, buttonZ), new Color(0.92f, 0.54f, 0.22f, 1f), "Press E · Spawn Gaunt", "+ GAUNT");
+        room.AddButton("spawn-axe-beak", "spawn:axe-beak", new Vector3(14.8f, 2.0f, buttonZ), new Color(0.94f, 0.78f, 0.24f, 1f), "Press E · Spawn Axe-Beak", "+ AXE-BEAK");
+        room.AddButton("spawn-drift-runner", "spawn:drift-runner", new Vector3(17.0f, 2.0f, buttonZ), new Color(0.46f, 0.84f, 0.34f, 1f), "Press E · Spawn Runner", "+ RUNNER");
+        room.AddButton("toggle-aggro", "toggle-aggro", new Vector3(19.2f, 2.0f, buttonZ), new Color(0.24f, 0.82f, 0.76f, 1f), "Press E · Toggle Passive/Hostile AI", "AI PASSIVE / HOSTILE");
+        room.AddButton("cycle-weapon", "cycle-weapon", new Vector3(21.4f, 2.0f, buttonZ), new Color(0.32f, 0.68f, 0.96f, 1f), "Press E · Next Weapon", "SWITCH WEAPON");
+        room.AddButton("clear-all", "clear-all", new Vector3(23.6f, 2.0f, buttonZ), new Color(0.72f, 0.44f, 0.92f, 1f), "Press E · Clear & Heal", "CLEAR & HEAL");
+
+        // Default mixed enemy pack standing in the courtyard gallery (passive & wandering by default).
+        room.AddCreatureSpawn("gaunt", new Vector3(11.0f, 2.0f, 16.0f), count: 1, startState: "idle");
+        room.AddCreatureSpawn("drift-runner", new Vector3(17.0f, 2.0f, 13.0f), count: 1, startState: "idle");
+        room.AddCreatureSpawn("axe-beak", new Vector3(23.0f, 2.0f, 15.0f), count: 1, startState: "idle");
+        room.AddCreatureSpawn("collector", new Vector3(15.0f, 2.0f, 9.0f), count: 1, startState: "idle");
+
+        return room.Build(spawnFeet: new Vector3(17.0f, 2.0f, 36.2f), spawnYawDegrees: 0f, spawnPitchDegrees: -8f);
     }
 }

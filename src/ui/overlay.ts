@@ -1,213 +1,415 @@
 import type { RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
-import { element } from './dom.js';
+import { mountCompass } from './compass.js';
 import { number, projectionValues, text, type Values } from './hud.js';
+import { readProjectedStatuses } from './projection.js';
+import { redraw } from './redraw.js';
 
-/** How many blocks a vital's bar is drawn in: chunky, so it reads at a glance. */
-const SEGMENTS = 10;
-
-/** How long a short toast stays up, the extra time per character of a longer one, and how long the hit flash takes to fade, in milliseconds. */
-const TOAST_MS = 3200;
-const TOAST_MS_PER_CHARACTER = 45;
 const FLASH_MS = 420;
-
-/** The most toasts shown at once; older ones give way. */
-const MAXIMUM_TOASTS = 3;
-
-/** A toast this long reads in the base time; longer ones wrap and stay up longer, never cut. */
-const TOAST_CHARACTERS = 72;
-
-/** The widest a toast runs before its text wraps. */
-const TOAST_WIDTH = 'min(44rem, 90vw)';
-
-/** Health at or below this share of its maximum tints the screen's edges. */
 const LOW_HEALTH_SHARE = 0.3;
-
-/** A channel sifter's spore mark (#10971) shows as this many amber motes drifting up the view's edges, each this long a drift. */
 const SPORE_MOTES = 16;
 const SPORE_DRIFT_MS = 5200;
-const SPORE_COLOUR = '#e8a848';
 
-const FONT = 'font:700 .78rem/1.1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase;';
-const SHADOW = 'text-shadow:1px 1px 0 #000,-1px 1px 0 #000,1px -1px 0 #000,-1px -1px 0 #000;';
+/** Fixed reading-pace outcome feed limits (after rusty-dagger's `dagger-outcome`). */
+const MAXIMUM_FEED_LINES = 8;
+const MESSAGE_HOLD_MS = 1200;
+const MESSAGE_LINE_MS = 900;
+const FEED_IDLE_MS = 6500;
 
-/** One vital: its label, colour, and how full it is from the projection, or null while it is hidden. */
-interface Vital {
+export type StatusTone = 'positive' | 'neutral' | 'warn' | 'danger' | 'arcane' | 'cold' | 'wet';
+
+/** One player status badge on the HUD status row (#11091-ready). */
+export interface StatusBadge {
+  readonly id: string;
   readonly label: string;
-  readonly colour: string;
-  readonly read: (values: Values) => { share: number; note: string } | null;
+  readonly glyph: string;
+  readonly detail: string;
+  readonly tone: StatusTone;
 }
 
 const share = (value: number | null, maximum: number | null): number | null =>
   value === null || maximum === null || maximum <= 0 ? null : Math.max(0, Math.min(1, value / maximum));
 
-const VITALS: readonly Vital[] = [
-  {
-    label: 'Health', colour: '#c8423a',
-    read: (v) => {
-      const s = share(number(v, 'health'), number(v, 'maximumHealth'));
-      return s === null ? null : { share: s, note: `${number(v, 'health')}` };
-    },
-  },
-  {
-    label: 'Stamina', colour: '#d8b84a',
-    read: (v) => {
-      const s = share(number(v, 'stamina'), number(v, 'maximumStamina'));
-      return s === null || (s >= 1 && number(v, 'climbing') !== 1) ? null : { share: s, note: number(v, 'climbing') === 1 ? 'climbing' : '' };
-    },
-  },
-  {
-    label: 'Food', colour: '#8fb34a',
-    read: (v) => {
-      const f = number(v, 'satiety');
-      return f === null ? null : { share: Math.max(0, Math.min(1, f / 100)), note: f <= 0 ? 'starving' : f < 25 ? 'hungry' : '' };
-    },
-  },
-  {
-    // The weather over the player (#9741): the bar is how wet they are; the note names the weather and says whether they are under cover.
-    // Weather that wounds warns in the expedition's reminders instead, where there is room.
-    label: 'Weather', colour: '#7fa9c9',
-    read: (v) => {
-      const wet = number(v, 'wetness');
-      const sky = text(v, 'weather') ?? '';
-      if (wet === null || (wet <= 0 && sky === '')) return null;
-      // Short, beside the hotbar: the weather's name and whether the player is under cover; the bar shows how wet.
-      const cover = sky !== '' && number(v, 'sheltered') === 1 ? ' · sheltered' : '';
-      return { share: Math.max(0, Math.min(1, wet / 100)), note: `${sky === '' ? 'drying' : sky}${cover}` };
-    },
-  },
-  {
-    label: 'Cold', colour: '#a8c8e8',
-    read: (v) => {
-      const chill = number(v, 'chill');
-      return chill === null || chill <= 0 ? null : { share: Math.max(0, Math.min(1, chill / 100)), note: chill >= 60 ? 'freezing' : 'chilled' };
-    },
-  },
-  {
-    // A channel sifter's spore mark (#10971): ruin hunters about a marked player come for them until it wears off, or water washes it off.
-    label: 'Marked', colour: SPORE_COLOUR,
-    read: (v) => {
-      const left = number(v, 'sporeMark');
-      const s = number(v, 'sporeMarkShare');
-      return left === null || s === null || left <= 0 ? null : { share: s, note: `spores · ${Math.ceil(left)} s` };
-    },
-  },
-  {
-    label: 'Air', colour: '#5aa6d8',
-    read: (v) => {
-      const s = share(number(v, 'breath'), number(v, 'maximumBreath'));
-      return s === null || (s >= 1 && number(v, 'submerged') !== 1) ? null : { share: s, note: s <= 0 ? 'drowning' : '' };
-    },
-  },
-];
+/**
+ * Reads active player status effects for the HUD icon row.
+ * Prefers structured `statuses[]` when C#'s dedicated status owner (#11091 / Phase 4) publishes it;
+ * otherwise derives concise badges cleanly from current projection facts (spore mark, weather/wet,
+ * cold, hunger, slippery footing, active guideline) so the HUD never stacks 7 segmented bars.
+ */
+export function readStatusBadges(values: Values): StatusBadge[] {
+  const projected = readProjectedStatuses(values);
+  if (projected !== null) {
+    return projected.map((entry) => {
+      const detail = entry.secondsRemaining !== null && entry.secondsRemaining > 0
+        ? `${Math.ceil(entry.secondsRemaining)}s`
+        : entry.strength !== null && entry.strength > 0
+          ? `${Math.round(entry.strength * 100)}%`
+          : '';
+      return {
+        id: entry.id,
+        label: entry.name,
+        glyph: entry.name.slice(0, 2).toUpperCase(),
+        detail,
+        tone: entry.severity,
+      };
+    });
+  }
 
-/** Where a toast comes from: a fact the product publishes as text, and how it reads on screen. */
-const TOASTS: readonly { readonly key: string; readonly show: (value: string) => string | null }[] = [
-  { key: 'discoveryLastFound', show: (value) => (value === '' ? null : `Found ${value}`) },
+  const badges: StatusBadge[] = [];
+  const spore = number(values, 'sporeMark') ?? 0;
+  if (spore > 0) {
+    badges.push({ id: 'spore-mark', label: 'Marked', glyph: 'SP', detail: `${Math.ceil(spore)}s`, tone: 'arcane' });
+  }
+
+  const chill = number(values, 'chill') ?? 0;
+  if (chill > 0) {
+    const freezing = chill >= 60;
+    badges.push({
+      id: 'chill',
+      label: freezing ? 'Freezing' : 'Chilled',
+      glyph: 'CL',
+      detail: `${Math.round(chill)}%`,
+      tone: freezing ? 'danger' : 'cold',
+    });
+  }
+
+  const wet = number(values, 'wetness') ?? 0;
+  const sky = text(values, 'weather') ?? '';
+  const sheltered = number(values, 'sheltered') === 1;
+  if (wet > 0 || sky !== '') {
+    const label = sky !== '' ? sky : 'Drying';
+    const detail = wet > 0 ? `${Math.round(wet)}%${sheltered && sky !== '' ? ' · Cover' : ''}` : (sheltered ? 'Cover' : '');
+    badges.push({ id: 'weather', label, glyph: 'WT', detail, tone: 'wet' });
+  }
+
+  const satiety = number(values, 'satiety');
+  if (satiety !== null && satiety < 25) {
+    const starving = satiety <= 0;
+    badges.push({
+      id: 'hunger',
+      label: starving ? 'Starving' : 'Hungry',
+      glyph: 'FD',
+      detail: starving ? '' : `${Math.round(satiety)}%`,
+      tone: starving ? 'danger' : 'warn',
+    });
+  }
+
+  const footing = text(values, 'footing') ?? '';
+  if (footing !== '' && footing !== 'normal') {
+    badges.push({ id: 'footing', label: footing, glyph: 'FT', detail: '', tone: 'warn' });
+  }
+
+  return badges;
+}
+
+const FEED_SOURCES: readonly { readonly key: string; readonly show: (value: string) => string | null }[] = [
+  { key: 'discoveryLastFound', show: (value) => (value === '' ? null : `Charted ${value}`) },
   { key: 'lastInventory', show: (value) => (value === '' || value === 'none' ? null : value) },
   { key: 'lastAction', show: (value) => (value === '' || value === 'none' ? null : value) },
 ];
 
 /**
- * The game's own HUD over the view: a crosshair, the vitals as segmented bars, the prompt the
- * product gives for where the player stands, short-lived notices when something is found or done,
- * and a red flash when the player is hurt. It draws only what the projection publishes; what it
- * remembers is what it last drew, to know when to flash or show a notice.
+ * In-play RPG HUD overlay:
+ * - Top-center Compass Strip (no minimap)
+ * - Subtle center reticle
+ * - Single unified contextual interaction prompt (key glyph + verb/target + optional detail)
+ * - Bottom-left Status Effect Icon Row (#11091-ready) + compact smooth Health/Stamina/Breath meters
+ * - Bottom-right fixed-height reading-pace Outcome Feed (replaces top-center toast spam)
+ * - Low-health, damage-flash, and spore-mark edge cues
  */
-export function mountOverlay(root: Element, projection: RustyApplicationUiProjectionView | undefined): () => void {
-  const layer = element('div', 'position:fixed;inset:0;pointer-events:none;z-index:2;color:#f2ead8;' + FONT + SHADOW);
+export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiProjectionView | undefined): () => void {
+  const doc = host.ownerDocument;
+  const layer = doc.createElement('div');
+  layer.className = 'wy-overlay';
 
-  const crosshair = element('div', 'position:absolute;left:50%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);');
-  for (const css of ['left:6px;top:0;width:2px;height:14px;', 'left:0;top:6px;width:14px;height:2px;']) {
-    crosshair.append(element('div', `position:absolute;${css}background:#f2ead8;box-shadow:0 0 0 1px #000;`));
-  }
+  const compass = mountCompass(layer);
 
-  // The expedition reminder stacks above the vitals, however many vital rows are shown.
-  const corner = element('div', 'position:absolute;left:1rem;bottom:1rem;display:flex;flex-direction:column;align-items:flex-start;gap:.4rem;');
-  const vitals = element('div', 'display:grid;grid-template-columns:auto auto auto;gap:.3rem .5rem;align-items:center;');
-  const rows = VITALS.map((vital) => {
-    const label = element('span', 'opacity:.9;', vital.label);
-    const bar = element('div', 'display:flex;gap:2px;padding:2px;background:#0b0c10cc;border:2px solid #000;');
-    const blocks = Array.from({ length: SEGMENTS }, () => {
-      const block = element('div', 'width:12px;height:10px;background:#2a2d36;');
-      bar.append(block);
-      return block;
-    });
-    const note = element('span', 'opacity:.85;');
+  const reticle = doc.createElement('div');
+  reticle.className = 'wy-reticle';
+  reticle.setAttribute('aria-hidden', 'true');
+
+  // Bottom-left stack: expedition reminder, active status badges, compact vitals.
+  const corner = doc.createElement('div');
+  corner.className = 'wy-hud-corner';
+
+  const expedition = doc.createElement('div');
+  expedition.className = 'wy-expedition-note';
+  expedition.hidden = true;
+
+  const statusRow = doc.createElement('div');
+  statusRow.className = 'wy-status-row';
+  statusRow.setAttribute('aria-label', 'Active conditions');
+  statusRow.hidden = true;
+
+  const vitals = doc.createElement('div');
+  vitals.className = 'wy-vitals';
+  vitals.setAttribute('aria-label', 'Vitals');
+
+  const makeVitalRow = (labelText: string, token: string): {
+    label: HTMLElement;
+    bar: HTMLElement;
+    fill: HTMLElement;
+    note: HTMLElement;
+  } => {
+    const label = doc.createElement('span');
+    label.className = 'wy-vital-label';
+    label.textContent = labelText;
+
+    const bar = doc.createElement('span');
+    bar.className = 'wy-bar';
+    bar.setAttribute('role', 'meter');
+    bar.setAttribute('aria-label', labelText);
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', '100');
+    bar.style.setProperty('--bar-fill', token);
+
+    const fill = doc.createElement('span');
+    bar.append(fill);
+
+    const note = doc.createElement('span');
+    note.className = 'wy-vital-note';
+
     vitals.append(label, bar, note);
-    // Each part keeps its own display while shown: the bar's is the flex row of its blocks.
-    return { vital, parts: [label, bar, note].map((part) => ({ part, shown: part.style.display })), blocks, note };
-  });
+    return { label, bar, fill, note };
+  };
 
-  const prompt = element('div', 'position:absolute;left:50%;bottom:18%;transform:translateX(-50%);padding:.3rem .6rem;background:#0b0c10b3;border:2px solid #000;display:none;white-space:nowrap;');
-  // The expedition's standing reminders (#9553): a sled far behind, exhaustion. Shown while they hold.
-  const expedition = element('div', 'max-width:32rem;padding:.25rem .55rem;background:#0b0c10b3;border:2px solid #000;display:none;');
-  corner.append(expedition, vitals);
-  const toasts = element('div', `position:absolute;left:50%;top:1.2rem;width:${TOAST_WIDTH};transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:.3rem;`);
-  const flash = element('div', `position:absolute;inset:0;box-shadow:inset 0 0 12vmin 4vmin #b0141480;opacity:0;transition:opacity ${FLASH_MS}ms ease-out;`);
-  const lowHealth = element('div', 'position:absolute;inset:0;box-shadow:inset 0 0 10vmin 2vmin #7a0c0c66;display:none;');
-  // The spore mark's motes: each drifts up one edge of the view and fades, staggered so a few are always rising.
-  const spores = element('div', 'position:absolute;inset:0;display:none;');
-  const drift = element('style');
-  drift.textContent = '@keyframes craft-spore-drift{0%{transform:translateY(0);opacity:0}20%{opacity:.85}100%{transform:translateY(-38vh);opacity:0}}';
-  spores.append(drift);
+  const healthRow = makeVitalRow('Health', 'var(--vital-health)');
+  const staminaRow = makeVitalRow('Stamina', 'var(--vital-stamina)');
+
+  // Conditional breath bar (shown only when submerged or below full breath).
+  const breath = doc.createElement('div');
+  breath.className = 'wy-breath';
+  breath.hidden = true;
+  const breathLabel = doc.createElement('span');
+  breathLabel.className = 'wy-vital-label';
+  breathLabel.textContent = 'Breath';
+  const breathBar = doc.createElement('span');
+  breathBar.className = 'wy-bar';
+  breathBar.setAttribute('role', 'meter');
+  breathBar.setAttribute('aria-label', 'Breath');
+  breathBar.setAttribute('aria-valuemin', '0');
+  breathBar.setAttribute('aria-valuemax', '100');
+  breathBar.style.setProperty('--bar-fill', 'var(--vital-breath)');
+  const breathFill = doc.createElement('span');
+  breathBar.append(breathFill);
+  const breathNote = doc.createElement('span');
+  breathNote.className = 'wy-vital-note';
+  breath.append(breathLabel, breathBar, breathNote);
+
+  corner.append(expedition, statusRow, vitals);
+
+  // Unified contextual interaction prompt (town keepers + world/dungeon targets).
+  const prompt = doc.createElement('div');
+  prompt.className = 'wy-prompt';
+  prompt.setAttribute('role', 'status');
+  prompt.hidden = true;
+  const promptKey = doc.createElement('kbd');
+  const promptBody = doc.createElement('span');
+  promptBody.className = 'wy-prompt-body';
+  const promptText = doc.createElement('span');
+  const promptDetail = doc.createElement('small');
+  promptDetail.className = 'wy-prompt-detail';
+  promptDetail.hidden = true;
+  promptBody.append(promptText, promptDetail);
+  prompt.append(promptKey, promptBody);
+
+  // Quiet reading-pace outcome feed (bottom-right).
+  const outcome = doc.createElement('ol');
+  outcome.className = 'wy-outcome is-idle';
+  outcome.setAttribute('role', 'status');
+  outcome.setAttribute('aria-label', 'Recent messages');
+  outcome.hidden = true;
+
+  let readingRaf = 0;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const stopReading = (): void => { if (readingRaf !== 0) cancelAnimationFrame(readingRaf); readingRaf = 0; };
+  const revealNewest = (): void => {
+    stopReading();
+    outcome.classList.remove('is-idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { outcome.classList.add('is-idle'); }, FEED_IDLE_MS);
+    const newest = outcome.lastElementChild as HTMLElement | null;
+    const room = outcome.clientHeight;
+    if (newest === null || newest.offsetHeight <= room || room <= 0) {
+      outcome.scrollTop = outcome.scrollHeight;
+      return;
+    }
+    const from = newest.offsetTop;
+    const to = outcome.scrollHeight - room;
+    const line = parseFloat(doc.defaultView?.getComputedStyle(outcome).lineHeight ?? '') || 20;
+    const start = performance.now() + MESSAGE_HOLD_MS;
+    const duration = Math.max(400, ((to - from) / line) * MESSAGE_LINE_MS);
+    outcome.scrollTop = from;
+    const step = (now: number): void => {
+      outcome.scrollTop = from + (to - from) * Math.max(0, Math.min(1, (now - start) / duration));
+      if (now < start + duration) readingRaf = requestAnimationFrame(step);
+      else readingRaf = 0;
+    };
+    readingRaf = requestAnimationFrame(step);
+  };
+
+  const feedLines: string[] = [];
+  const pushFeed = (message: string): void => {
+    if (message.trim() === '') return;
+    feedLines.push(message);
+    while (feedLines.length > MAXIMUM_FEED_LINES) feedLines.shift();
+    outcome.hidden = false;
+    outcome.replaceChildren(...feedLines.map((line) => {
+      const li = doc.createElement('li');
+      li.textContent = line;
+      return li;
+    }));
+    revealNewest();
+  };
+
+  const flash = doc.createElement('div');
+  flash.className = 'wy-flash';
+  flash.setAttribute('aria-hidden', 'true');
+
+  const lowHealth = doc.createElement('div');
+  lowHealth.className = 'wy-low-health';
+  lowHealth.setAttribute('aria-hidden', 'true');
+  lowHealth.hidden = true;
+
+  const spores = doc.createElement('div');
+  spores.className = 'wy-spores';
+  spores.setAttribute('aria-hidden', 'true');
+  spores.hidden = true;
   for (let index = 0; index < SPORE_MOTES; index++) {
+    const mote = doc.createElement('div');
+    mote.className = 'wy-spore-mote';
     const left = index % 2 === 0;
     const inset = 1.5 + ((index * 7) % 9);
     const from = 45 + ((index * 13) % 50);
-    const size = 4 + (index % 3) * 2;
-    spores.append(element('div', `position:absolute;${left ? 'left' : 'right'}:${inset}vw;top:${from}vh;width:${size}px;height:${size}px;border-radius:50%;`
-      + `background:${SPORE_COLOUR};box-shadow:0 0 6px 2px ${SPORE_COLOUR}aa;opacity:0;`
-      + `animation:craft-spore-drift ${SPORE_DRIFT_MS}ms linear ${-(index * SPORE_DRIFT_MS) / SPORE_MOTES}ms infinite;`));
+    const size = 0.25 + (index % 3) * 0.125;
+    mote.style.setProperty(left ? 'left' : 'right', `${inset}vw`);
+    mote.style.top = `${from}vh`;
+    mote.style.width = `${size}rem`;
+    mote.style.height = `${size}rem`;
+    mote.style.animation = `wy-spore-drift ${SPORE_DRIFT_MS}ms linear ${-(index * SPORE_DRIFT_MS) / SPORE_MOTES}ms infinite`;
+    spores.append(mote);
   }
 
-  layer.append(lowHealth, spores, flash, crosshair, corner, prompt, toasts);
-  root.append(layer);
-  if (projection === undefined) return () => layer.remove();
+  layer.append(lowHealth, spores, flash, compass.element, reticle, corner, breath, prompt, outcome);
+  host.append(layer);
+  if (projection === undefined) return () => { compass.dispose(); layer.remove(); };
 
-  const toast = (message: string): void => {
-    const note = element('div', `text-align:center;overflow-wrap:anywhere;padding:.25rem .55rem;background:#0b0c10cc;border:2px solid #000;transition:opacity .4s;`, message);
-    toasts.append(note);
-    while (toasts.childElementCount > MAXIMUM_TOASTS) toasts.firstElementChild?.remove();
-    const shown = TOAST_MS + Math.max(0, message.length - TOAST_CHARACTERS) * TOAST_MS_PER_CHARACTER;
-    setTimeout(() => { note.style.opacity = '0'; }, shown);
-    setTimeout(() => note.remove(), shown + 500);
+  let drawn: { hits: number; editSeq: number; feed: Map<string, string> } | null = null;
+
+  const setVital = (
+    row: { label: HTMLElement; bar: HTMLElement; fill: HTMLElement; note: HTMLElement },
+    reading: { share: number; note: string } | null,
+  ): boolean => {
+    const hidden = reading === null;
+    row.label.hidden = hidden;
+    row.bar.hidden = hidden;
+    row.note.hidden = hidden;
+    if (reading === null) return false;
+    const pct = Math.round(reading.share * 100);
+    row.fill.style.width = `${pct}%`;
+    row.bar.setAttribute('aria-valuenow', String(pct));
+    row.note.textContent = reading.note;
+    return true;
   };
 
-  // What was last drawn: a first projection sets these without flashing or announcing anything.
-  let drawn: { hits: number; editSeq: number; toasts: Map<string, string> } | null = null;
-
   const draw = (values: Values | null): void => {
-    layer.style.display = values === null ? 'none' : 'block';
+    layer.hidden = values === null;
     if (values === null) return;
 
-    for (const row of rows) {
-      const reading = row.vital.read(values);
-      for (const { part, shown } of row.parts) part.style.display = reading === null ? 'none' : shown;
-      if (reading === null) continue;
-      const lit = Math.ceil(reading.share * SEGMENTS - 1e-6);
-      row.blocks.forEach((block, index) => { block.style.background = index < lit ? row.vital.colour : '#2a2d36'; });
-      row.note.textContent = reading.note;
+    compass.update(values);
+
+    const hpShare = share(number(values, 'health'), number(values, 'maximumHealth'));
+    const hpCurrent = number(values, 'health');
+    const hpMax = number(values, 'maximumHealth');
+    const hasHp = setVital(
+      healthRow,
+      hpShare === null ? null : { share: hpShare, note: hpMax !== null ? `${hpCurrent} / ${hpMax}` : `${hpCurrent}` },
+    );
+
+    const staShare = share(number(values, 'stamina'), number(values, 'maximumStamina'));
+    const climbing = number(values, 'climbing') === 1;
+    const hasSta = setVital(
+      staminaRow,
+      staShare === null || (staShare >= 1 && !climbing) ? null : { share: staShare, note: climbing ? 'Climbing' : '' },
+    );
+    vitals.hidden = !hasHp && !hasSta;
+
+    const airShare = share(number(values, 'breath'), number(values, 'maximumBreath'));
+    const submerged = number(values, 'submerged') === 1;
+    const showBreath = airShare !== null && (airShare < 1 || submerged);
+    breath.hidden = !showBreath;
+    if (showBreath && airShare !== null) {
+      const pct = Math.round(airShare * 100);
+      breathFill.style.width = `${pct}%`;
+      breathBar.setAttribute('aria-valuenow', String(pct));
+      breathNote.textContent = airShare <= 0 ? 'Drowning' : `${pct}%`;
+      breath.classList.toggle('is-low', airShare <= 0.25);
     }
 
-    const health = share(number(values, 'health'), number(values, 'maximumHealth'));
-    lowHealth.style.display = health !== null && health > 0 && health <= LOW_HEALTH_SHARE ? 'block' : 'none';
-    spores.style.display = (number(values, 'sporeMark') ?? 0) > 0 ? 'block' : 'none';
+    // Status Effect Icon Row (#11091-ready)
+    const badges = readStatusBadges(values);
+    statusRow.hidden = badges.length === 0;
+    redraw(statusRow, JSON.stringify(badges), () => {
+      statusRow.replaceChildren(...badges.map((badge) => {
+        const chip = doc.createElement('span');
+        chip.className = 'wy-status-chip';
+        chip.dataset.statusIcon = badge.id;
+        chip.dataset.tone = badge.tone;
 
-    const said = text(values, 'dungeonPrompt') ?? '';
-    prompt.style.display = said === '' ? 'none' : 'block';
-    prompt.textContent = said;
+        const icon = doc.createElement('span');
+        icon.className = 'wy-status-glyph';
+        icon.textContent = badge.glyph;
+
+        const name = doc.createElement('span');
+        name.className = 'wy-status-name';
+        name.textContent = badge.label;
+
+        chip.append(icon, name);
+        if (badge.detail !== '') {
+          const detail = doc.createElement('span');
+          detail.className = 'wy-status-detail';
+          detail.textContent = badge.detail;
+          chip.append(detail);
+        }
+        return chip;
+      }));
+    });
+
+    lowHealth.hidden = !(hpShare !== null && hpShare > 0 && hpShare <= LOW_HEALTH_SHARE);
+    spores.hidden = (number(values, 'sporeMark') ?? 0) <= 0;
+
+    // Unified contextual prompt: supports structured prompt fields when present, else town/dungeon facts.
+    const townOpen = number(values, 'townOpen') === 1;
+    const facedKeeper = !townOpen ? (text(values, 'townPrompt') ?? '') : '';
+    const worldPrompt = !townOpen ? (text(values, 'dungeonPrompt') ?? '') : '';
+    if (facedKeeper !== '') {
+      const atIndex = facedKeeper.indexOf(' at ');
+      const who = atIndex > 0 ? facedKeeper.slice(0, atIndex) : facedKeeper;
+      const where = atIndex > 0 ? facedKeeper.slice(atIndex + 4) : '';
+      promptKey.hidden = false;
+      promptKey.textContent = 'R';
+      promptText.textContent = `Talk to ${who}`;
+      promptDetail.textContent = where;
+      promptDetail.hidden = where === '';
+      prompt.hidden = false;
+    } else if (worldPrompt !== '') {
+      promptKey.hidden = true;
+      promptText.textContent = worldPrompt;
+      promptDetail.hidden = true;
+      prompt.hidden = false;
+    } else {
+      prompt.hidden = true;
+    }
 
     const reminder = text(values, 'expeditionPrompt') ?? '';
-    expedition.style.display = reminder === '' ? 'none' : 'block';
+    expedition.hidden = reminder === '';
     expedition.textContent = reminder;
 
     const hits = number(values, 'hitsTaken') ?? 0;
     const editSeq = number(values, 'editNoticeSeq') ?? 0;
     const editNotice = text(values, 'lastEditNotice') ?? '';
-    const now = new Map(TOASTS.map((source) => [source.key, text(values, source.key) ?? '']));
+    const now = new Map(FEED_SOURCES.map((source) => [source.key, text(values, source.key) ?? '']));
     if (drawn !== null) {
       if (hits > drawn.hits) {
-        // Full at once, then fade: the reflow between makes the full flash the fade's start.
         flash.style.transition = 'none';
         flash.style.opacity = '1';
         void flash.offsetWidth;
@@ -215,18 +417,24 @@ export function mountOverlay(root: Element, projection: RustyApplicationUiProjec
         flash.style.opacity = '0';
       }
       if (editSeq > drawn.editSeq && editNotice !== '') {
-        toast(editNotice);
+        pushFeed(editNotice);
       }
-      for (const source of TOASTS) {
+      for (const source of FEED_SOURCES) {
         const value = now.get(source.key) ?? '';
-        const message = value !== drawn.toasts.get(source.key) ? source.show(value) : null;
-        if (message !== null) toast(message);
+        const message = value !== drawn.feed.get(source.key) ? source.show(value) : null;
+        if (message !== null) pushFeed(message);
       }
     }
-    drawn = { hits, editSeq, toasts: now };
+    drawn = { hits, editSeq, feed: now };
   };
 
   draw(projectionValues(projection.current()));
   const unsubscribe = projection.subscribe((envelope) => draw(projectionValues(envelope)));
-  return () => { unsubscribe(); layer.remove(); };
+  return () => {
+    unsubscribe();
+    stopReading();
+    clearTimeout(idleTimer);
+    compass.dispose();
+    layer.remove();
+  };
 }

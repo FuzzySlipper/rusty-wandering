@@ -1,0 +1,68 @@
+{
+  "model": "held/parahuman-traveler.glb",
+  "clip": "grip",
+  "turn": [0, 180, 0],
+  "scale": 1,
+  "main": {
+    "upper": "upperarm_r",
+    "lower": "lowerarm_r",
+    "hand": "hand_r",
+    "fingers": [
+      ["index_01_r", "index_02_r", "index_03_r"],
+      ["middle_01_r", "middle_02_r", "middle_03_r"],
+      ["ring_01_r", "ring_02_r", "ring_03_r"],
+      ["pinky_01_r", "pinky_02_r", "pinky_03_r"]
+    ],
+    "thumb": ["thumb_01_r", "thumb_02_r", "thumb_03_r"],
+    "twist": [
+      { "joint": "lowerarm_twist_01_r", "share": 0.45 },
+      { "joint": "lowerarm_twist_02_r", "share": 0.85 }
+    ]
+  },
+  "off": {
+    "upper": "upperarm_l",
+    "lower": "lowerarm_l",
+    "hand": "hand_l",
+    "fingers": [
+      ["index_01_l", "index_02_l", "index_03_l"],
+      ["middle_01_l", "middle_02_l", "middle_03_l"],
+      ["ring_01_l", "ring_02_l", "ring_03_l"],
+      ["pinky_01_l", "pinky_02_l", "pinky_03_l"]
+    ],
+    "thumb": ["thumb_01_l", "thumb_02_l", "thumb_03_l"],
+    "twist": [
+      { "joint": "lowerarm_twist_01_l", "share": 0.45 },
+      { "joint": "lowerarm_twist_02_l", "share": 0.85 }
+    ]
+  },
+  "digits": "Measured",
+  "palm": [0.0, 0.088, -0.025],
+  "grip": {
+    "main": {
+      "fingers": [
+        [27, 36, 64],
+        [29, 36, 68],
+        [33, 35, 62],
+        [30, 34, 70]
+      ],
+      "thumb": [
+        [-40, -7],
+        [39, -48],
+        [-23, -56]
+      ]
+    },
+    "off": {
+      "fingers": [
+        [27, 36, 64],
+        [29, 36, 68],
+        [33, 35, 61],
+        [30, 35, 70]
+      ],
+      "thumb": [
+        [-40, -6],
+        [39, -48],
+        [-23, -56]
+      ]
+    }
+  }
+}

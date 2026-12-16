@@ -1,201 +1,293 @@
-import type { RustyApplicationUiInputPort, RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
+import type { RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
+import type { ConfirmPrompt } from './confirm.js';
+import { createCycler, type CyclerOption } from './cycler.js';
 import { mountDebugStarts } from './debugStarts.js';
-import { button, element, isolateEvents } from './dom.js';
+import { button, isolateEvents } from './dom.js';
 import { number, projectionValues, text, type Values } from './hud.js';
-import { layers, open as openLayer } from './layers.js';
+import { open as openLayer } from './layers.js';
 import { mountOptions } from './options.js';
+import { mountScrollbar } from './scrollbar.js';
 import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 
-/** Esc opens the menu, steps back out of its pages and closes it. */
-const MENU_KEY = 'Escape';
-/** The world actions that hold the game and let it run again; the journey's own "pause" is apart (#9916 review). */
 const MENU_PAUSE = 'menu-pause';
 const MENU_RESUME = 'menu-resume';
 const MENU_TITLE = 'menu-title';
-/** The controller's Start (the standard pad's button 9): C# reads it in play, the menu while it holds the interface. */
-const START_BUTTON = 'button-9';
 
-/** The new world's choices, as the product offers them (WorldSelection's NewWorldSizes). */
-const WORLD_SIZES = [[4096, '4 km'], [8192, '8 km'], [16384, '16 km'], [551000, '551 km continent (experimental)']] as const;
-const DEFAULT_SEED = '12345';
-const DEFAULT_SIZE = 8192;
-
-const LOAD_LATER = 'Loading another world comes with save slots; the active world saves as you play.';
-const QUIT_HERE = 'Close the browser tab to quit; the world saves as you play.';
-
-const PANEL = 'pointer-events:auto;background:rgb(20 24 27 / 96%);color:#eee7d5;padding:1.1rem 1.2rem;border:1px solid #84775c;border-radius:.4rem;'
-  + 'box-shadow:0 .6rem 2rem rgb(0 0 0 / 55%);max-height:86vh;overflow:auto;box-sizing:border-box;';
-const ENTRY = 'display:block;width:100%;margin:.4rem 0;padding:.6rem .8rem;font:600 1rem/1.2 system-ui,sans-serif;text-align:center;cursor:pointer;';
-/** An entry that is not offered here: still readable, so it shows where it will be. */
-const UNOFFERED = 'background:transparent;color:#a99f88;border:1px dashed #84775c;border-radius:.2rem;cursor:not-allowed;';
+export const WORLD_SIZE_OPTIONS: readonly CyclerOption[] = Object.freeze([
+  { id: '4096', label: '4 km' },
+  { id: '8192', label: '8 km' },
+  { id: '16384', label: '16 km' },
+  { id: '551000', label: '551 km continent (experimental)' },
+]);
+export const DEFAULT_SEED = '12345';
+export const DEFAULT_SIZE = '8192';
 
 type Page = 'main' | 'debug' | 'world' | 'options';
 
-/** What the menu can do beside its own pages. */
 export interface Menu {
-  /** Claims the pause, as Escape does in play; the interaction owner calls it when play loses the pointer. */
+  readonly dialog: HTMLDialogElement;
+  isOpen(): boolean;
   pause(): void;
+  back(): void;
   dispose(): void;
 }
 
+export interface MenuCallbacks {
+  readonly openDeveloper: () => void;
+  readonly openWorldMap: () => void;
+  readonly openPack?: () => void;
+  readonly openCharacter?: () => void;
+  readonly confirm: ConfirmPrompt;
+  readonly onStateChange?: () => void;
+}
+
 /**
- * The pause menu (#9916): a centred column - Continue, New world, Load, Options, Developer tools, Quit -
- * over the held game. Whether the game is paused is the product's fact (`menuPaused`); Escape in play,
- * or losing the pointer while playing (`interaction.ts`), claims a pause, and Continue claims the game
- * back. While it is open it holds the interface, so the pointer is the player's and the pad's Start
- * reaches it here. The menu shows only what the product publishes and remembers only which of its pages
- * is open.
+ * Shared New Expedition form (reused by both Pause Menu and Title Screen).
+ * Uses `createCycler` for world width (no native `<select>` popup) and asks through `confirm`
+ * when replacing an active world.
  */
-export function mountMenu(host: Element, input: RustyApplicationUiInputPort | undefined, intents: RustyApplicationUiIntentsPort | undefined,
-  projection: RustyApplicationUiProjectionView | undefined, openDeveloper: () => void): Menu {
+export function buildNewWorldForm(
+  doc: Document,
+  claim: (data: Readonly<Record<string, string | number | boolean>>) => void,
+  backButton: HTMLButtonElement,
+  options: { readonly confirm?: ConfirmPrompt; readonly hasActiveWorld?: () => boolean } = {},
+): { form: HTMLFormElement; seedInput: HTMLInputElement } {
+  const form = doc.createElement('form');
+  form.className = 'wy-menu-form';
+
+  const seedField = doc.createElement('label');
+  seedField.className = 'wy-field';
+  const seedLabel = doc.createElement('span');
+  seedLabel.className = 'wy-field-label';
+  seedLabel.textContent = 'World seed';
+  const seedInput = doc.createElement('input');
+  seedInput.name = 'seed';
+  seedInput.inputMode = 'numeric';
+  seedInput.pattern = '[0-9]+';
+  seedInput.required = true;
+  seedInput.maxLength = 20;
+  seedInput.value = DEFAULT_SEED;
+  seedField.append(seedLabel, seedInput);
+
+  const sizeField = doc.createElement('div');
+  sizeField.className = 'wy-field';
+  const sizeLabel = doc.createElement('span');
+  sizeLabel.className = 'wy-field-label';
+  sizeLabel.textContent = 'World width';
+  let chosenSize = DEFAULT_SIZE;
+  const sizeCycler = createCycler('World width', WORLD_SIZE_OPTIONS, DEFAULT_SIZE, (id) => { chosenSize = id; });
+  sizeField.append(sizeLabel, sizeCycler.element);
+
+  const note = doc.createElement('p');
+  note.className = 'wy-form-note';
+  note.textContent = 'Starts a fresh expedition and replaces your active world.';
+
+  const createBtn = button('Begin new expedition');
+  createBtn.type = 'submit';
+  form.append(seedField, sizeField, note, createBtn, backButton);
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const run = (): void => claim({ action: 'create', seed: seedInput.value, size: Number(chosenSize) });
+    if (options.confirm && options.hasActiveWorld?.()) {
+      options.confirm.ask({
+        message: 'Begin a new expedition? Your active world will be replaced.',
+        accept: 'Begin new expedition',
+        onAccept: run,
+      });
+    } else {
+      run();
+    }
+  });
+
+  return { form, seedInput };
+}
+
+/**
+ * Shared collapsed diagnostic disclosure for Developer Tools & Debug Starts (plainly styled,
+ * closed by default, keeping diagnostic entry points out of primary player menu rows).
+ */
+export function buildDiagnosticDisclosure(
+  doc: Document,
+  openDeveloper: () => void,
+  openDebugStarts: () => void,
+): HTMLDetailsElement {
+  const details = doc.createElement('details');
+  details.className = 'wy-menu-developer';
+  const summary = doc.createElement('summary');
+  summary.textContent = 'Developer & diagnostics';
+  const note = doc.createElement('p');
+  note.textContent = 'Diagnostic tools and debug start rooms, not part of the game.';
+  const actions = doc.createElement('div');
+  actions.className = 'wy-dev-actions';
+
+  const debugBtn = button('Debug starts');
+  debugBtn.className = 'wy-dev-btn';
+  debugBtn.addEventListener('click', openDebugStarts);
+
+  const toolsBtn = button('Developer tools (`)');
+  toolsBtn.className = 'wy-dev-btn';
+  toolsBtn.addEventListener('click', openDeveloper);
+
+  actions.append(debugBtn, toolsBtn);
+  details.append(summary, note, actions);
+  return details;
+}
+
+/**
+ * Pause menu (`<dialog class="wy-menu-dialog wy-frame">`).
+ * Clean game-centered actions: Continue, World Map, New Expedition, Options, Return to Title,
+ * Quit (hidden when the host cannot exit), plus collapsed diagnostic disclosure.
+ */
+export function mountMenu(
+  host: HTMLElement,
+  intents: RustyApplicationUiIntentsPort | undefined,
+  projection: RustyApplicationUiProjectionView | undefined,
+  callbacks: MenuCallbacks,
+): Menu {
+  const doc = host.ownerDocument;
   const claim = (data: Readonly<Record<string, string | number | boolean>>): void => {
     intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data });
   };
 
-  // The backdrop lets clicks through to the developer tools, which dock above it.
-  const overlay = element('div', 'position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;'
-    + 'background:rgb(6 8 10 / 45%);pointer-events:none;font:15px/1.45 system-ui,sans-serif;');
-  const panel = element('section', PANEL + 'width:min(19rem,calc(100vw - 2rem));');
-  panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', 'Paused');
-  panel.setAttribute('data-rusty-ui-interactive', '');
-  isolateEvents(panel);
-  overlay.append(panel);
-  host.append(overlay);
+  const dialog = doc.createElement('dialog');
+  dialog.className = 'wy-menu-dialog wy-frame';
+  dialog.dataset.size = 'narrow';
+  dialog.setAttribute('aria-labelledby', 'wy-menu-title');
+  dialog.setAttribute('data-rusty-ui-interactive', '');
+  isolateEvents(dialog);
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); back(); });
 
-  const heading = element('h2', 'margin:0 0 .6rem;text-align:center;font:700 1.25rem/1.2 system-ui,sans-serif;letter-spacing:.04em;', 'Paused');
-  const status = element('p', 'margin:.6rem 0 0;font-size:.85rem;color:#e0b070;');
+  const heading = doc.createElement('h2');
+  heading.id = 'wy-menu-title';
+  heading.className = 'wy-frame-title';
+  heading.textContent = 'Paused';
+
+  const status = doc.createElement('p');
+  status.className = 'wy-status-line';
   status.setAttribute('role', 'status');
   status.hidden = true;
 
-  // The main page.
-  const main = element('nav', '');
+  const main = doc.createElement('nav');
+  main.className = 'wy-menu-nav';
   const entry = (label: string, action: () => void): HTMLButtonElement => {
     const control = button(label);
-    control.style.cssText = ENTRY;
     control.addEventListener('click', action);
     main.append(control);
     return control;
   };
-  entry('Continue', () => claim({ action: MENU_RESUME }));
-  entry('Debug starts', () => show('debug'));
-  entry('New world', () => show('world'));
-  const load = entry('Load', () => {});
-  load.disabled = true; load.title = LOAD_LATER; load.style.cssText = ENTRY + UNOFFERED;
-  load.append(element('small', 'display:block;font-weight:400;font-size:.72rem;opacity:.85;margin-top:.15rem;', 'Coming with save slots'));
+  const resumeBtn = entry('Continue', () => claim({ action: MENU_RESUME }));
+  resumeBtn.setAttribute('autofocus', '');
+  if (callbacks.openPack) {
+    entry('Pack & Gear', () => { claim({ action: MENU_RESUME }); callbacks.openPack?.(); });
+  }
+  if (callbacks.openCharacter) {
+    entry('Character & Status', () => { claim({ action: MENU_RESUME }); callbacks.openCharacter?.(); });
+  }
+  entry('World map', () => { claim({ action: MENU_RESUME }); callbacks.openWorldMap(); });
+  entry('New expedition', () => show('world'));
   entry('Options', () => show('options'));
-  entry('Developer tools', openDeveloper);
   entry('Return to title', () => claim({ action: MENU_TITLE }));
-  const quit = entry('Quit', () => claim({ action: 'quit' }));
+  const quitBtn = entry('Quit', () => claim({ action: 'quit' }));
+  main.append(buildDiagnosticDisclosure(doc, callbacks.openDeveloper, () => show('debug')));
 
-  const back = (): HTMLButtonElement => {
+  const makeBack = (): HTMLButtonElement => {
     const control = button('Back');
-    control.style.cssText = ENTRY;
     control.addEventListener('click', () => show('main'));
     return control;
   };
 
-  // A new world: the product checks the seed and size, then generates it on the map.
-  const world = element('form', '');
-  const seedLabel = element('label', 'display:block;', 'World seed');
-  const seed = element('input', 'box-sizing:border-box;width:100%;margin:.3rem 0 .7rem;');
-  seed.name = 'seed'; seed.inputMode = 'numeric'; seed.pattern = '[0-9]+'; seed.required = true; seed.maxLength = 20;
-  seed.value = DEFAULT_SEED; seedLabel.append(seed);
-  const sizeLabel = element('label', 'display:block;', 'World width');
-  const size = element('select', 'margin:.3rem 0 .7rem;width:100%;');
-  size.name = 'size';
-  for (const [value, label] of WORLD_SIZES) {
-    const option = element('option', '', label); option.value = String(value); size.append(option);
-  }
-  size.value = String(DEFAULT_SIZE); sizeLabel.append(size);
-  const create = button('Create new world'); create.type = 'submit'; create.style.cssText = ENTRY;
-  world.append(seedLabel, sizeLabel, element('p', 'font-size:.85rem;opacity:.75;margin:0;', 'Starts a fresh expedition and replaces your active world.'), create, back());
-  world.addEventListener('submit', (event) => { event.preventDefault(); claim({ action: 'create', seed: seed.value, size: Number(size.value) }); });
+  const { form: worldPage, seedInput } = buildNewWorldForm(doc, claim, makeBack(), {
+    confirm: callbacks.confirm,
+    hasActiveWorld: () => true,
+  });
 
-  // Debug starts & artificial debug rooms (shared with Title Screen).
-  const debugHost = element('div', '');
+  const debugHost = doc.createElement('div');
   const debugStarts = mountDebugStarts(debugHost, claim);
-  const debugPage = element('div', '');
-  debugPage.append(debugHost, back());
+  const debugPage = doc.createElement('div');
+  debugPage.className = 'wy-page-stack';
+  debugPage.append(debugHost, makeBack());
 
-  // The options: the Engine's video options with the game's own.
-  const settings = element('div', '');
-  const options = mountOptions(settings, intents, projection, status);
-  const settingsBack = back();
-  const optionsPage = element('div', '');
-  optionsPage.append(settings, settingsBack);
+  const settingsHost = doc.createElement('div');
+  const options = mountOptions(settingsHost, intents, projection, status);
+  const optionsPage = doc.createElement('div');
+  optionsPage.className = 'wy-page-stack';
+  optionsPage.append(settingsHost, makeBack());
 
-  panel.append(heading, main, debugPage, world, optionsPage, status);
+  dialog.append(heading, main, debugPage, worldPage, optionsPage, status);
+  const scrollbar = mountScrollbar(dialog);
+  host.append(dialog);
 
   let page: Page = 'main';
   let paused = false;
   let message = '';
+
   const show = (next: Page): void => {
     page = next;
     main.hidden = page !== 'main';
     debugPage.hidden = page !== 'debug';
-    world.hidden = page !== 'world';
+    worldPage.hidden = page !== 'world';
     optionsPage.hidden = page !== 'options';
-    heading.textContent = page === 'debug' ? 'Debug starts' : page === 'world' ? 'New world' : page === 'options' ? 'Options' : 'Paused';
-    panel.style.width = page === 'debug'
-      ? 'min(36rem,calc(100vw - 2rem))'
-      : page === 'options'
-        ? 'min(30rem,calc(100vw - 2rem))'
-        : 'min(19rem,calc(100vw - 2rem))';
+    heading.textContent = page === 'debug' ? 'Debug starts'
+      : page === 'world' ? 'New expedition'
+      : page === 'options' ? 'Options'
+      : 'Paused';
+    dialog.dataset.size = page === 'debug' || page === 'options' ? 'medium' : 'narrow';
     status.hidden = true;
     if (page === 'options') options.show();
-    if (page === 'world') seed.focus();
+    if (page === 'world') seedInput.focus();
+    scrollbar.update();
+    callbacks.onStateChange?.();
   };
   show('main');
+
+  const back = (): void => {
+    if (!paused) return;
+    if (page !== 'main') show('main');
+    else claim({ action: MENU_RESUME });
+  };
 
   const render = (values: Values | null): void => {
     if (values === null) return;
     const now = number(values, 'menuPaused') === 1;
     const canQuit = number(values, 'menuQuit') === 1;
-    quit.disabled = !canQuit; quit.title = canQuit ? '' : QUIT_HERE; quit.style.cssText = ENTRY + (canQuit ? '' : UNOFFERED);
+    quitBtn.hidden = !canQuit;
     debugStarts.render(values);
-    // A refused new world, debug launch, or quit says why on the menu.
+
     const said = text(values, 'worldMessage') ?? '';
-    if (now && said !== message && (page === 'world' || page === 'debug')) { status.textContent = said; status.hidden = said.length === 0; }
+    if (now && said !== message && (page === 'world' || page === 'debug')) {
+      status.textContent = said;
+      status.hidden = said.length === 0;
+    }
     message = said;
     if (now === paused) return;
     paused = now;
-    overlay.style.display = paused ? 'flex' : 'none';
-    if (paused) show('main');
-    // The pointer is the player's while the game is held; leaving the menu gives play its pointer back.
+    if (paused) {
+      show('main');
+      if (!dialog.open) dialog.showModal();
+      scrollbar.update();
+    } else if (dialog.open) {
+      dialog.close();
+    }
     openLayer('menu', paused);
   };
 
-  const onKey = (event: KeyboardEvent): void => {
-    // The innermost surface takes its own Escape first (it prevents the default); under the title screen or developer tools
-    // the pause menu waits.
-    if (event.code !== MENU_KEY || event.repeat || event.defaultPrevented || layers.screen || layers.ring || layers.title || layers.developer) return;
-    event.preventDefault();
-    if (!paused) claim({ action: MENU_PAUSE });
-    else if (page !== 'main') show('main');
-    else claim({ action: MENU_RESUME });
-  };
-
-  // In play C# reads Start itself; while the menu holds the interface the pad's buttons come here.
-  const unsubscribeInput = input?.subscribe(({ fact }) => {
-    if (fact.kind !== 'controller-button' || fact.button !== START_BUTTON || fact.edge !== 'pressed' || !paused) return;
-    if (page !== 'main') show('main');
-    else claim({ action: MENU_RESUME });
-  });
-
-  window.addEventListener('keydown', onKey, true);
   render(projectionValues(projection?.current() ?? null));
   const unsubscribe = projection?.subscribe((envelope) => render(projectionValues(envelope)));
+
   return {
+    dialog,
+    isOpen: () => dialog.open,
     pause: () => { if (!paused) claim({ action: MENU_PAUSE }); },
-    dispose: () => {
+    back,
+    dispose() {
       unsubscribe?.();
-      unsubscribeInput?.();
-      window.removeEventListener('keydown', onKey, true);
       debugStarts.dispose();
       options.dispose();
+      scrollbar.dispose();
       openLayer('menu', false);
-      overlay.remove();
+      if (dialog.open) dialog.close();
+      dialog.remove();
     },
   };
 }

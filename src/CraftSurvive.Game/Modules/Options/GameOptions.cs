@@ -11,9 +11,12 @@ internal sealed record GameOptionSpec(string Id, string Label, string Descriptio
 /// how far the land is drawn, how far grass and flowers grow, the field of view, and how strong weather
 /// effects are on the screen. They are the player's for the install, not a world's.
 /// </summary>
-internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfViewDegrees, int WeatherEffectsPercent, int GroundCoverMetres)
+internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfViewDegrees, int WeatherEffectsPercent, int GroundCoverMetres, int UiScalePercent = 0)
 {
-    internal const string ViewDistance = "viewdistance", FieldOfView = "fieldofview", WeatherEffects = "weathereffects", GroundCover = "groundcover";
+    internal const string ViewDistance = "viewdistance", FieldOfView = "fieldofview", WeatherEffects = "weathereffects", GroundCover = "groundcover", UiScale = "uiscale";
+
+    /// <summary>Minimum, maximum and step for explicit UI scale (0 means Automatic fit to window).</summary>
+    internal const double UiScaleMinimum = 0.5d, UiScaleMaximum = 3.0d, UiScaleStep = 0.25d;
 
     /// <summary>The far field's reach in its chunk columns (128 m each): twelve, a mile and a half, is the game's own.</summary>
     internal static GameOptionSpec ViewDistanceSpec { get; } = new(ViewDistance, "View distance",
@@ -32,9 +35,17 @@ internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfV
         "How much rain, snow, dust and glass falls on screen, and how strongly the glass storm ripples the view. Weather still acts on the game.",
         Minimum: 0, Maximum: 100, Step: 5, Unit: "%", Default: 100);
 
-    internal static IReadOnlyList<GameOptionSpec> Specs { get; } = [ViewDistanceSpec, GroundCoverSpec, FieldOfViewSpec, WeatherEffectsSpec];
+    /// <summary>Interface scale preference: 0 = automatic fit for window resolution; 50–300 = fixed percent.</summary>
+    internal static GameOptionSpec UiScaleSpec { get; } = new(UiScale, "Interface scale",
+        "Scale of the game HUD and menus. Set to 0 for automatic fit (100% at 1080p, 200% at 4K).",
+        Minimum: 0, Maximum: 300, Step: 25, Unit: "%", Default: 0);
 
-    internal static GameOptions Defaults { get; } = new(ViewDistanceSpec.Default, FieldOfViewSpec.Default, WeatherEffectsSpec.Default, GroundCoverSpec.Default);
+    internal static IReadOnlyList<GameOptionSpec> Specs { get; } = [ViewDistanceSpec, GroundCoverSpec, FieldOfViewSpec, WeatherEffectsSpec, UiScaleSpec];
+
+    internal static GameOptions Defaults { get; } = new(ViewDistanceSpec.Default, FieldOfViewSpec.Default, WeatherEffectsSpec.Default, GroundCoverSpec.Default, UiScaleSpec.Default);
+
+    /// <summary>Effective explicit UI scale multiplier, or null when set to Automatic (0%).</summary>
+    internal double? UiScaleFactor => UiScalePercent <= 0 ? null : Math.Clamp(UiScalePercent / 100d, UiScaleMinimum, UiScaleMaximum);
 
     internal int ValueOf(string id) => id switch
     {
@@ -42,6 +53,7 @@ internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfV
         FieldOfView => FieldOfViewDegrees,
         WeatherEffects => WeatherEffectsPercent,
         GroundCover => GroundCoverMetres,
+        UiScale => UiScalePercent,
         _ => throw new FormatException($"\"{id}\" is not one of the game's options."),
     };
 
@@ -55,6 +67,7 @@ internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfV
             ViewDistance => this with { ViewDistanceChunks = value },
             FieldOfView => this with { FieldOfViewDegrees = value },
             GroundCover => this with { GroundCoverMetres = value },
+            UiScale => this with { UiScalePercent = value },
             _ => this with { WeatherEffectsPercent = value },
         };
     }

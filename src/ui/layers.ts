@@ -1,20 +1,25 @@
 /**
- * Which of the UI's own surfaces is open - the pack or journal, the casting ring, the pause menu, the
- * town, the developer tools - so Escape goes to the innermost one and the interaction owner
- * (`interaction.ts`) knows whether a surface needs the cursor. `scene` is set while a free-cursor
- * scene (the world map or the town) holds the pointer released on purpose, before the release, so
- * the lock it gives up is not taken for Escape. A surface sets its flag with `open`; nothing here is
- * a game fact.
+ * Which UI surfaces are currently open so `interaction.ts` can decide interface vs. gameplay mode
+ * and `navigation.ts` can keep focus synced with the topmost active surface. `scene` marks a
+ * free-cursor gameplay scene (the 3D world map or a town conversation) before it unlocks the
+ * pointer so pointer-lock loss is not mistaken for Escape. Nothing here is game state.
  */
 export const layers = {
-  screen: false, ring: false, menu: false, title: false, town: false, developer: false, scene: false,
-  /** Re-decides interface or gameplay; the interaction owner installs it. */
+  screen: false,
+  ring: false,
+  menu: false,
+  title: false,
+  town: false,
+  developer: false,
+  loading: false,
+  scene: false,
+  /** Re-decides interface/gameplay mode and refreshes navigation focus; wired by main.ts. */
   changed: (_focus?: boolean): void => {},
 };
 
-type Surface = 'screen' | 'ring' | 'menu' | 'title' | 'town' | 'developer' | 'scene';
+type Surface = 'screen' | 'ring' | 'menu' | 'title' | 'town' | 'developer' | 'loading' | 'scene';
 
-/** Marks a surface open or closed and re-decides the interaction mode. */
+/** Marks a surface open or closed and syncs the interaction & navigation owners. */
 export function open(surface: Surface, value: boolean): void {
   if (layers[surface] === value) return;
   layers[surface] = value;

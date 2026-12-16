@@ -1,0 +1,197 @@
+/*
+ * Wandering Years — Central Visual Control Panel (tokens.css)
+ *
+ * Every game-UI visual value (fonts, surface palette, accents, semantic vital/status tones,
+ * borders, radii, scrims, shadows, and panel/slot dimensions) lives in this file. Screens lay out
+ * in rem via layout.css and apply semantic hooks via skin.css; never scatter colors, fonts, or
+ * chrome styling into TypeScript modules.
+ *
+ * Default theme: 1840s Frontier Ledger (weathered walnut/iron chrome, warm parchment reading
+ * surfaces, tarnished copper-brass accents). Alternate moods live at the bottom under
+ * `:root[data-theme="..."]` for instant visual comparison.
+ */
+
+/* Static .woff2 faces (SIL OFL, shipped in src/ui/fonts/): Servo draws variable fonts only at their default weight. */
+@font-face {
+  font-family: 'Playfair Display';
+  src: url('fonts/playfair-display-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Spectral SC';
+  src: url('fonts/spectral-sc-medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Spectral SC';
+  src: url('fonts/spectral-sc-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Libre Baskerville';
+  src: url('fonts/libre-baskerville-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Libre Baskerville';
+  src: url('fonts/libre-baskerville-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Libre Baskerville';
+  src: url('fonts/libre-baskerville-italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: italic;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Typography roles */
+  --font-title: 'Playfair Display', Georgia, serif;
+  --font-label: 'Spectral SC', 'Libre Baskerville', Georgia, serif;
+  --font-body: 'Libre Baskerville', Georgia, serif;
+
+  /* Chrome surfaces: dark weathered walnut & blackened iron */
+  --surface-chrome: rgb(25 20 16 / .95);
+  --surface-chrome-solid: #191410;
+  --surface-chrome-inset: rgb(16 12 9 / .84);
+  --surface-chrome-raised: #292018;
+  --surface-chrome-hover: #382b1e;
+  --surface-chrome-active: #473623;
+  --surface-hud-plate: rgb(22 17 13 / .82);
+  --border-chrome: #8e7045;
+  --border-chrome-subtle: rgb(142 112 69 / .42);
+  --ink-chrome: #efe5d2;
+  --ink-chrome-bright: #fbf4e4;
+  --ink-chrome-dim: #b4a58c;
+
+  /* Reading surfaces ([data-surface="paper"]): warm 1840s ledger parchment & sepia ink */
+  --surface-paper: #e7dcc3;
+  --surface-paper-inset: #dbd0b5;
+  --surface-paper-hover: rgb(138 100 48 / .14);
+  --border-paper: #8a6c41;
+  --border-paper-subtle: rgb(92 68 38 / .35);
+  --ink-paper: #2a2016;
+  --ink-paper-strong: #1c140c;
+  --ink-paper-dim: #5d4c39;
+
+  /* Accents: tarnished copper-brass */
+  --accent: #b89358;
+  --accent-bright: #e4c382;
+  --accent-muted: #785d38;
+  --focus-ring: #f0d28f;
+
+  /* Semantic gameplay tones (hue-shifted, matte, never neon) */
+  --vital-health: #b84336;
+  --vital-stamina: #cfa144;
+  --vital-food: #7c9b49;
+  --vital-breath: #528eb3;
+  --vital-wet: #6293b3;
+  --vital-cold: #8eb4d4;
+  --vital-spore: #d89a44;
+  --vital-empty: #2a221c;
+
+  --status-positive: #749b52;
+  --status-warn: #d4983f;
+  --status-danger: #c4473a;
+  --status-arcane: #6fb3a8;
+
+  /* Item use / category marks */
+  --use-food: #c2824b;
+  --use-healing: #b84336;
+  --use-light: #cfa144;
+  --use-material: #8c969e;
+
+  /* World & local map markers */
+  --mark-home: #6fa85d;
+  --mark-visited: #d46d34;
+  --mark-seen: #c29864;
+  --mark-entrance: #9366bd;
+  --mark-sled: #9e6b3b;
+  --mark-town: #b55244;
+  --mark-boat: #4b94b8;
+  --mark-stones: #cfa144;
+  --mark-ruin: #c2824b;
+  --mark-cave: #8c969e;
+  --mark-vantage: #528eb3;
+
+  /* Slot states */
+  --slot-bg: #1e1813;
+  --slot-border: #6e5635;
+  --slot-inset: rgb(255 232 190 / .08);
+  --slot-selected: #e4c382;
+  --slot-valid: #749b52;
+  --slot-invalid: #c4473a;
+
+  /* Geometry & shadows */
+  --radius-frame: .1875rem;
+  --radius-panel: .125rem;
+  --radius-control: .125rem;
+  --radius-slot: .125rem;
+  --border-frame: 2px;
+  --border-control: 1px;
+  --shadow-frame: 0 .75rem 2.5rem rgb(0 0 0 / .68);
+  --shadow-plate: 0 .25rem 1rem rgb(0 0 0 / .5);
+  --text-shadow-hud: 0 .0625rem .1875rem rgb(0 0 0 / .92);
+  --wy-scrim: rgb(10 8 6 / .62);
+
+  /* Layout proportions (designed for 1920x1080 at scale 1, all in rem) */
+  --panel-wide: min(76rem, calc(100vw - 2rem));
+  --panel-narrow: min(30rem, calc(100vw - 2rem));
+  --panel-medium: min(44rem, calc(100vw - 2rem));
+  --panel-height: calc(100vh - 2rem);
+  --hud-edge: 1.25rem;
+  --slot-size: 3rem;
+  --hotbar-slot-size: 3.125rem;
+
+  /* Cursors (skin.ts overrides these with 2x kit cursors when authored art exists) */
+  --wy-cursor: default;
+  --wy-cursor-pointer: pointer;
+  --wy-cursor-grab: grabbing;
+}
+
+/* Alternate preset: Twilight Slate & Warm Linen (Living Worlds cool shadow / warm shelter) */
+:root[data-theme="twilight-slate"] {
+  --surface-chrome: rgb(18 24 27 / .95);
+  --surface-chrome-solid: #12181b;
+  --surface-chrome-inset: rgb(11 15 18 / .84);
+  --surface-chrome-raised: #1e292e;
+  --surface-chrome-hover: #293840;
+  --surface-chrome-active: #344752;
+  --surface-hud-plate: rgb(15 21 24 / .82);
+  --border-chrome: #667b82;
+  --border-chrome-subtle: rgb(102 123 130 / .42);
+  --accent: #c9a66b;
+  --accent-bright: #ebd096;
+  --accent-muted: #786544;
+  --focus-ring: #f2da9d;
+  --slot-bg: #161e22;
+  --slot-border: #52646b;
+  --vital-empty: #20292e;
+}
+
+/* Alternate preset: Neutral Minimal Dark & Paper */
+:root[data-theme="minimal-neutral"] {
+  --surface-chrome: rgb(22 23 25 / .95);
+  --surface-chrome-solid: #161719;
+  --surface-chrome-inset: rgb(14 15 17 / .84);
+  --surface-chrome-raised: #242629;
+  --surface-chrome-hover: #303338;
+  --surface-chrome-active: #3c4046;
+  --surface-hud-plate: rgb(18 19 21 / .82);
+  --border-chrome: #6e7278;
+  --border-chrome-subtle: rgb(110 114 120 / .4);
+  --accent: #b8b0a0;
+  --accent-bright: #e6dfd1;
+  --accent-muted: #726d63;
+  --focus-ring: #ece5d8;
+  --slot-bg: #1b1c1f;
+  --slot-border: #55585e;
+  --vital-empty: #26282c;
+}

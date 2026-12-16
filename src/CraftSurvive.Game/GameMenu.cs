@@ -29,7 +29,7 @@ public sealed partial class CraftSurviveProduct
         DebugRoomLeaveAction = "debug-room-leave",
         DebugRoomResetAction = "debug-room-reset";
 
-    private const string QuitUnavailable = "Close the browser tab to quit; the world saves as you play.";
+    private const string QuitUnavailable = "Quitting is only available in the desktop window.";
 
     private readonly StartupMenu startupMenu = new();
     private DebugStartPlan? pendingDebugStart;

@@ -1,344 +1,655 @@
 import type { RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
 import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
-import { button, element, isolateEvents } from './dom.js';
+import { buildCharacterView } from './character.js';
+import { button, isolateEvents } from './dom.js';
+import { mountDrag } from './drag.js';
+import { buildFieldcraftView } from './fieldcraft.js';
 import { number, projectionValues, text, type Values } from './hud.js';
-import { drawMap, mark, places, standing } from './map.js';
-import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 import { layers, open as openLayer } from './layers.js';
-import { EQUIPMENT, hotbarSlots, packSlots, selectedSlot, SLOT_PIXELS, SlotDrag, slotItems } from './slots.js';
+import { drawMap, mark, places, standing } from './map.js';
+import { redraw } from './redraw.js';
+import { mountScrollbar } from './scrollbar.js';
+import { createEquipmentButton, createSlotButton, EQUIPMENT, hotbarSlots, packSlots, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
+import { buildTransferView } from './transfer.js';
+import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 
-/** The keys that open each screen; Escape closes whichever is open. */
 const PACK_KEY = 'KeyI';
+const CHARACTER_KEY = 'KeyU';
+const FIELDCRAFT_KEY = 'KeyK';
 const JOURNAL_KEY = 'KeyM';
-const CLOSE_KEY = 'Escape';
 
-/** The journal's map: its size in pixels, and the farthest place it will fit, in metres. */
-const MAP_PIXELS = 300;
+const MAP_VIEW_SIZE = 300;
 const MAP_REACH_METRES = 800;
-
-/** The minimap on the HUD: its size, and how far its rim is. */
-const MINIMAP_PIXELS = 150;
-const MINIMAP_REACH_METRES = 200;
-const MAP_MARGIN = 14;
-
-/** How far the player moves, and how far they turn, before a map is drawn again. */
-const MAP_STEP_METRES = 2;
-const MAP_STEP_DEGREES = 6;
-
-/** How far the player moves before the journal's distances are worked out again, in metres. */
+const MAP_MARGIN = 18;
 const JOURNAL_STEP_METRES = 5;
-
-/** The pack's slots in a row, as the hotbar has them. */
 const ROW_SLOTS = 9;
-
-/** How long the screen's own refusal shows, and the selected item's name after a change, in milliseconds. */
 const REFUSAL_MS = 2400;
-const SELECTED_NAME_MS = 1800;
-
-/** The compass, clockwise from north; north is -Z in the world, east +X. */
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
-const INK = '#f2ead8';
-const PAPER = 'rgb(18 20 26 / 94%)';
-const READY = '#8fb34a';
-const SHORT = '#c8423a';
-const FONT = 'font:.8rem/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;';
+export type ScreenTab = 'pack' | 'character' | 'fieldcraft' | 'journal';
+const TABS: readonly ScreenTab[] = ['pack', 'character', 'fieldcraft', 'journal'];
+const TAB_LABELS: Readonly<Record<ScreenTab, string>> = {
+  pack: 'Pack & Gear',
+  character: 'Character',
+  fieldcraft: 'Fieldcraft',
+  journal: 'Journal & Map',
+};
 
-interface Recipe { readonly id: string; readonly makes: string; readonly count: number; readonly inputs: readonly { name: string; count: number }[]; readonly ready: boolean }
+type PackFilter = 'all' | 'supplies' | 'light' | 'material';
+const PACK_FILTERS: readonly { readonly id: PackFilter; readonly label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'supplies', label: 'Supplies' },
+  { id: 'light', label: 'Light & Gear' },
+  { id: 'material', label: 'Materials' },
+];
 
-const recipes = (values: Values): Recipe[] => (text(values, 'recipeBook') ?? '').split(';').filter((entry) => entry.length > 0)
-  .map((entry) => {
-    const [id = '', makes = '', count = '1', inputs = '', ready = '0'] = entry.split('|');
-    return {
-      id, makes, count: Number(count), ready: ready === '1',
-      inputs: inputs.split('+').filter((input) => input.length > 0).map((input) => {
-        const [name = '', needed = '0'] = input.split('*');
-        return { name, count: Number(needed) };
-      }),
-    };
-  });
+type JournalFilter = 'all' | 'visited' | 'seen';
 
-/** The compass point from one place toward another, north being -Z. */
+const matchesFilter = (item: SlotItem, filter: PackFilter): boolean => {
+  if (filter === 'all') return true;
+  if (filter === 'supplies') return item.use === 'food' || item.use === 'healing';
+  return item.use === filter;
+};
+
 const bearing = (dx: number, dz: number): string => {
   const degrees = (Math.atan2(dx, -dz) * 180 / Math.PI + 360) % 360;
   return COMPASS[Math.round(degrees / 45) % COMPASS.length]!;
 };
 
-const svg = (): SVGSVGElement => document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+export interface PlayerScreens {
+  readonly dialog: HTMLDialogElement;
+  isOpen(): boolean;
+  open(tab: ScreenTab): void;
+  close(): void;
+  stepTab(direction: -1 | 1): void;
+  dispose(): void;
+}
+
+export interface PlayerScreensCallbacks {
+  readonly onOpenWorldMap?: () => void;
+  readonly onPackOpenChange?: (open: boolean) => void;
+}
+
+interface DragPayload {
+  readonly item: SlotItem;
+  readonly count: number;
+}
 
 /**
- * What the player works with over the view: the hotbar's slots at the foot of the screen, a minimap
- * of the journal's places in the corner, and the two screens - the pack (the equipment, pack and
- * hotbar slots, and the recipe book) and the journal (a map and a list of places found). Stacks are
- * dragged between slots and food eaten from them; each is a claim on the product's action intent,
- * and the product decides and publishes the slots again. The UI remembers only which screen is open.
+ * Unified Tabbed RPG Player Menu (`<dialog class="wy-screen-dialog wy-frame">`):
+ * - **Pack & Gear (`I`)**: Equipment sockets, category filter tabs, Item Action Bar (zero drag-only
+ *   actions), Pack & Hotbar grids with pointer-capture drag + keyboard/controller pick-up-and-place
+ *   (`drag.ts`), and a clean two-pane Sled Cargo transfer view (`transfer.ts`) when near the sled.
+ * - **Character (`U`)**: Active status effect cards with focusable tooltips (`#11091`), full body &
+ *   exposure meters, traveller record, and attributes/Winter-Work hooks.
+ * - **Fieldcraft (`K`)**: Split-pane recipe catalog and crafting view.
+ * - **Journal & Map (`M`)**: Paper reading surface (`data-surface="paper"`), Servo-safe SVG local
+ *   map, filterable place directory, and World Map handoff.
  */
-export function mountScreens(root: Element, intents: RustyApplicationUiIntentsPort | undefined,
-  projection: RustyApplicationUiProjectionView | undefined): () => void {
+export function mountScreens(
+  host: HTMLElement,
+  intents: RustyApplicationUiIntentsPort | undefined,
+  projection: RustyApplicationUiProjectionView | undefined,
+  callbacks: PlayerScreensCallbacks = {},
+): PlayerScreens {
+  const { onOpenWorldMap, onPackOpenChange } = callbacks;
+  const doc = host.ownerDocument;
   const claim = (data: Readonly<Record<string, string | number>>): void => {
     intents?.claim(ACTION_INTENT, { kind: 'product-payload', contract: ACTION_CONTRACT, data });
   };
 
-  const refusal = element('div', `position:fixed;left:50%;bottom:6.5rem;transform:translateX(-50%);z-index:11;display:none;padding:.25rem .55rem;
-    background:#0b0c10cc;border:2px solid #000;color:${INK};${FONT}pointer-events:none;`);
+  const refusal = doc.createElement('div');
+  refusal.className = 'wy-refusal';
+  refusal.setAttribute('role', 'status');
+  refusal.hidden = true;
   let refusalTimer = 0;
-  const drag = new SlotDrag(root, {
-    move: (from, to, count) => claim(count > 0 ? { action: 'move', from, to, count } : { action: 'move', from, to }),
-    use: (item) => claim({ action: 'use', item: item.id, slot: item.slot }),
-    select: (slot) => claim({ action: 'select', slot }),
-    refuse: (why) => {
-      refusal.textContent = why;
-      refusal.style.display = 'block';
-      window.clearTimeout(refusalTimer);
-    window.clearTimeout(selectedNameTimer);
-      refusalTimer = window.setTimeout(() => { refusal.style.display = 'none'; }, REFUSAL_MS);
-    },
+
+  const showRefusal = (why: string): void => {
+    refusal.textContent = why;
+    refusal.hidden = false;
+    window.clearTimeout(refusalTimer);
+    refusalTimer = window.setTimeout(() => { refusal.hidden = true; }, REFUSAL_MS);
+  };
+
+  // Unified Player Menu modal dialog
+  const dialog = doc.createElement('dialog');
+  dialog.className = 'wy-screen-dialog wy-frame';
+  dialog.dataset.size = 'wide';
+  dialog.setAttribute('aria-labelledby', 'wy-screen-title');
+  dialog.setAttribute('data-rusty-ui-interactive', '');
+  isolateEvents(dialog);
+  dialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    if (!drag.release()) close();
   });
 
-  // The corner: the minimap, which opens the journal, and the buttons for both screens.
-  const corner = element('div', 'position:fixed;top:.5rem;right:.5rem;z-index:3;display:grid;gap:.3rem;justify-items:end;pointer-events:auto;');
-  corner.setAttribute('data-rusty-ui-interactive', '');
-  isolateEvents(corner);
-  const minimap = svg();
-  minimap.style.cssText = 'display:block;background:rgb(11 12 16 / 80%);border:2px solid #000;border-radius:50%;cursor:pointer;';
-  minimap.setAttribute('aria-label', 'Map: open the journal');
-  const tabs = element('div', 'display:flex;gap:.3rem;');
-  const packTab = button('Pack (I)');
-  const journalTab = button('Journal (M)');
-  tabs.append(packTab, journalTab);
-  corner.append(minimap, tabs);
+  const heading = doc.createElement('div');
+  heading.className = 'wy-screen-head';
+  const title = doc.createElement('h2');
+  title.id = 'wy-screen-title';
+  title.className = 'wy-frame-title';
+  const closeBtn = button('Close');
+  closeBtn.addEventListener('click', () => close());
+  heading.append(title, closeBtn);
 
-  // The hotbar: its own slots, not shortcuts to the pack's.
-  const hotbar = element('div', 'position:fixed;left:50%;bottom:.6rem;transform:translateX(-50%);z-index:3;display:flex;gap:2px;padding:3px;'
-    + 'background:rgb(11 12 16 / 75%);border:2px solid #000;pointer-events:auto;');
-  hotbar.setAttribute('data-rusty-ui-interactive', '');
-  isolateEvents(hotbar);
-  const selectedName = element('div', `position:fixed;left:50%;bottom:4.3rem;transform:translateX(-50%);z-index:3;pointer-events:none;
-    color:${INK};font:700 .85rem/1 ui-monospace,monospace;letter-spacing:.05em;text-shadow:1px 1px 0 #000,-1px 1px 0 #000,1px -1px 0 #000,-1px -1px 0 #000;
-    opacity:0;transition:opacity .4s;`);
-  let selectedNameTimer = 0;
-  let shownSelection = '';
+  const tablist = doc.createElement('div');
+  tablist.className = 'wy-screen-tabs';
+  tablist.setAttribute('role', 'tablist');
+  tablist.setAttribute('aria-label', 'Player menu');
+  const tabButtons: Record<ScreenTab, HTMLButtonElement> = {
+    pack: doc.createElement('button'),
+    character: doc.createElement('button'),
+    fieldcraft: doc.createElement('button'),
+    journal: doc.createElement('button'),
+  };
+  for (const tab of TABS) {
+    const btn = tabButtons[tab];
+    btn.type = 'button';
+    btn.setAttribute('role', 'tab');
+    btn.textContent = TAB_LABELS[tab];
+    btn.addEventListener('click', () => selectTab(tab));
+    tablist.append(btn);
+  }
 
-  const screen = element('section', `position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;display:none;
-    width:min(46rem,calc(100vw - 2rem));max-height:calc(100vh - 2rem);overflow:auto;padding:.8rem 1rem;pointer-events:auto;
-    background:${PAPER};border:2px solid #000;box-shadow:0 0 0 1px #62748a;color:${INK};${FONT}`);
-  screen.setAttribute('data-rusty-ui-interactive', '');
-  screen.setAttribute('role', 'dialog');
-  isolateEvents(screen);
-  const heading = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem;');
-  const title = element('h2', 'margin:0;font-size:1rem;letter-spacing:.08em;text-transform:uppercase;');
-  const close = button('Close (Esc)');
-  heading.append(title, close);
-  const body = element('div', '');
-  screen.append(heading, body);
-  root.append(corner, hotbar, selectedName, screen, refusal);
+  const body = doc.createElement('div');
+  dialog.append(heading, tablist, body);
+  const scrollbar = mountScrollbar(dialog);
+  host.append(dialog, refusal);
 
-  let open: 'pack' | 'journal' | null = null;
+  let activeTab: ScreenTab | null = null;
   let latest: Values | null = null;
-  const drawn = { screen: '', hotbar: '', minimap: '' };
+  let packSubView: 'pack' | 'sled' = 'pack';
+  let packFilter: PackFilter = 'all';
+  let inspectedSlot: number | null = null;
+  let selectedRecipeId: string | null = null;
+  let journalFilter: JournalFilter = 'all';
 
-  /** What the open screen shows, so it is rebuilt only when that changes and not on every update. */
-  const screenSignature = (values: Values | null): string => {
-    if (values === null) return 'waiting';
-    if (open === 'pack') return ['packItems', 'recipeBook', 'packLoad', 'lastInventory', 'hotbarSelected'].map((key) => String(values[key])).join('/');
-    const step = (key: string): number => Math.round((number(values, key) ?? 0) / JOURNAL_STEP_METRES);
-    return `${text(values, 'journalPlaces')}/${step('playerX')}/${step('playerZ')}`;
-  };
-
-  const draw = (force = false): void => {
-    if (latest !== null) {
-      // The hotbar shows on the HUD except while the pack, which has its own row of it, is open.
-      hotbar.style.display = open === 'pack' ? 'none' : 'flex';
-      const hotbarNow = `${String(latest['packItems'])}/${selectedSlot(latest)}`;
-      if (hotbarNow !== drawn.hotbar) {
-        drawn.hotbar = hotbarNow;
-        const held = slotItems(latest);
-        const chosen = selectedSlot(latest);
-        hotbar.replaceChildren(...Array.from({ length: hotbarSlots(latest) }, (_, slot) => drag.slot(slot, held.get(slot), true, slot === chosen)));
-        // The selected item's name shows above the hotbar for a moment when the selection, or what it holds, changes.
-        const item = held.get(chosen);
-        const selection = `${chosen}/${item?.id ?? ''}`;
-        if (selection !== shownSelection) {
-          const first = shownSelection === '';
-          shownSelection = selection;
-          if (!first && item !== undefined) {
-            selectedName.textContent = item.name;
-            selectedName.style.opacity = '1';
-            window.clearTimeout(selectedNameTimer);
-            selectedNameTimer = window.setTimeout(() => { selectedName.style.opacity = '0'; }, SELECTED_NAME_MS);
-          } else if (item === undefined) {
-            selectedName.style.opacity = '0';
-          }
-        }
+  const drag = mountDrag<DragPayload>({
+    root: body,
+    sourceSelector: '[data-slot][data-item-id]',
+    targetSelector: '[data-slot], [data-equipment]',
+    source(element, event) {
+      if (latest === null) return null;
+      const slotIndex = Number(element.dataset.slot);
+      const item = slotItems(latest).get(slotIndex);
+      if (!item) return null;
+      const half = event ? (event.shiftKey || event.button === 2) : false;
+      return { item, count: half && item.count > 1 ? Math.ceil(item.count / 2) : 0 };
+    },
+    accepts(_source, target) {
+      return target.dataset.slot !== undefined;
+    },
+    drop(source, target) {
+      const to = Number(target.dataset.slot);
+      if (to !== source.item.slot) {
+        claim(source.count > 0 ? { action: 'move', from: source.item.slot, to, count: source.count } : { action: 'move', from: source.item.slot, to });
       }
-      const me = standing(latest);
-      const minimapNow = `${text(latest, 'journalPlaces')}/${Math.round(me.x / MAP_STEP_METRES)}/${Math.round(me.z / MAP_STEP_METRES)}/${Math.round(me.yaw / MAP_STEP_DEGREES)}`;
-      if (minimapNow !== drawn.minimap) {
-        drawn.minimap = minimapNow;
-        drawMap(minimap, latest, MINIMAP_PIXELS, { reach: MINIMAP_REACH_METRES, maximumReach: MINIMAP_REACH_METRES, margin: MAP_MARGIN, labels: false });
+      inspectedSlot = to;
+    },
+    renderGhost(source) {
+      const shown = source.count > 0 ? { ...source.item, count: source.count } : source.item;
+      return renderSlotFace(doc, shown);
+    },
+    onHold() { draw(); },
+    onRefused(_source, target) {
+      if (target.dataset.equipment) {
+        showRefusal(`${target.dataset.equipment}: equipment is not in the game yet`);
       }
-    }
+    },
+    onEnd() { draw(); },
+  });
 
-    screen.style.display = open === null ? 'none' : 'block';
-    if (open === null) return;
-    const now = `${open}:${screenSignature(latest)}`;
-    if (!force && now === drawn.screen) return;
-    drawn.screen = now;
-    title.textContent = open === 'pack' ? 'Pack' : 'Journal';
-    body.replaceChildren(latest === null
-      ? element('p', 'opacity:.75;', 'Waiting for the game…')
-      : open === 'pack' ? packView(latest) : journalView(latest));
-  };
-
-  const show = (which: 'pack' | 'journal' | null): void => {
-    open = open === which ? null : which;
-    draw(true);
-    // A screen holds the interface, so the pointer is the player's for its slots and buttons; closing the
-    // last surface gives play its pointer back.
-    openLayer('screen', open !== null);
+  const sledClaim = (op: 'stow' | 'take', item: string): void => {
+    intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data: { action: 'sled', op, item } });
   };
 
   const grid = (columns: number, cells: HTMLElement[]): HTMLElement => {
-    const box = element('div', `display:grid;grid-template-columns:repeat(${columns},${SLOT_PIXELS}px);gap:2px;`);
+    const box = doc.createElement('div');
+    box.className = 'wy-slot-grid';
+    box.style.gridTemplateColumns = `repeat(${columns}, var(--slot-size))`;
     box.append(...cells);
     return box;
   };
 
-  const packView = (values: Values): HTMLElement => {
-    const view = element('div', 'display:grid;gap:.7rem;');
-    const held = slotItems(values);
-    const first = hotbarSlots(values);
-    const load = number(values, 'packLoad') ?? 0;
-    const limit = number(values, 'packLimit') ?? 0;
+  const buildSledTransfer = (values: Values, held: Map<number, SlotItem>): HTMLElement => {
+    const cargoRows = (text(values, 'sledCargo') ?? '').split(';').filter(Boolean).map((entry) => {
+      const [id = '', name = '', count = '0'] = entry.split('|');
+      return { id, name, count: Number(count), disabled: intents === undefined };
+    });
 
-    const meter = element('div', 'display:flex;align-items:center;gap:.5rem;');
-    const bar = element('div', 'flex:1;height:.6rem;background:#2a2d36;border:2px solid #000;');
-    bar.append(element('div', `height:100%;width:${limit > 0 ? Math.min(100, load / limit * 100) : 0}%;background:#d8b84a;`));
-    meter.append(element('span', '', 'Carrying'), bar, element('span', '', `${load} / ${limit}`));
-
-    // Equipment beside the pack, as placeholders until there is equipment to wear.
-    const top = element('div', 'display:flex;gap:1rem;align-items:flex-start;flex-wrap:wrap;');
-    const worn = element('div', 'display:grid;gap:.3rem;');
-    worn.append(element('span', 'opacity:.75;', 'Equipment'), grid(2, EQUIPMENT.map((name) => drag.equipment(name))));
-    const pack = element('div', 'display:grid;gap:.3rem;');
-    pack.append(element('span', 'opacity:.75;', 'Pack'),
-      grid(ROW_SLOTS, Array.from({ length: packSlots(values) }, (_, index) => drag.slot(first + index, held.get(first + index)))),
-      element('span', 'opacity:.75;margin-top:.3rem;', 'Hotbar'),
-      grid(ROW_SLOTS, Array.from({ length: first }, (_, slot) => drag.slot(slot, held.get(slot), true, slot === selectedSlot(values)))));
-    top.append(worn, pack);
-
-    const book = element('div', 'display:grid;gap:.3rem;');
-    book.append(element('h3', 'margin:0;font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;', 'Make'));
-    const counts = new Map<string, number>();
-    for (const item of held.values()) counts.set(item.name, (counts.get(item.name) ?? 0) + item.count);
-    for (const recipe of recipes(values)) {
-      const row = element('div', 'display:flex;align-items:center;gap:.6rem;padding:.3rem .4rem;background:#0b0c10;border:2px solid #000;');
-      row.append(element('strong', 'min-width:7rem;', `${recipe.makes}${recipe.count > 1 ? ` ×${recipe.count}` : ''}`));
-      const needs = element('span', 'flex:1;');
-      recipe.inputs.forEach((input, index) => {
-        const have = counts.get(input.name) ?? 0;
-        if (index > 0) needs.append(' + ');
-        needs.append(element('span', `color:${have >= input.count ? READY : SHORT};`, `${input.name} ${have}/${input.count}`));
-      });
-      const make = button('Craft');
-      make.dataset['recipe'] = recipe.id;
-      make.disabled = intents === undefined || !recipe.ready;
-      make.addEventListener('click', () => claim({ action: 'craft', recipe: recipe.id }));
-      row.append(needs, make);
-      book.append(row);
+    const carriedMap = new Map<string, { name: string; count: number }>();
+    for (const item of held.values()) {
+      const seen = carriedMap.get(item.id);
+      carriedMap.set(item.id, { name: item.name, count: (seen?.count ?? 0) + item.count });
     }
+    const packRows = [...carriedMap.entries()].map(([id, item]) => ({
+      id,
+      name: item.name,
+      count: item.count,
+      disabled: intents === undefined,
+    }));
 
-    const hint = element('p', 'margin:0;opacity:.7;', 'Drag a stack to move it; Shift or right-drag for half. Double-click food to eat it, a bandage to apply it. '
-      + 'Click a hotbar slot, press 1-9 or scroll to select it; R uses what it holds.');
-    const last = text(values, 'lastInventory');
-    view.append(meter, top, hint, book);
-    const sled = sledView(values, held);
-    if (sled !== null) view.append(sled);
-    if (last !== null && last !== '' && last !== 'none') view.append(element('p', 'margin:0;opacity:.8;', last));
+    const view = buildTransferView(
+      doc,
+      {
+        title: 'On the Sled',
+        load: number(values, 'sledLoad') ?? 0,
+        limit: number(values, 'sledLimit') ?? 0,
+        emptyMessage: 'The sled is empty.',
+        actionLabel: 'Take all',
+        rows: cargoRows,
+        onTransfer: (id) => sledClaim('take', id),
+        dataOp: 'take',
+      },
+      {
+        title: 'In Your Pack',
+        load: number(values, 'packLoad') ?? 0,
+        limit: number(values, 'packLimit') ?? 0,
+        emptyMessage: 'Your pack is empty.',
+        actionLabel: 'Stow all',
+        rows: packRows,
+        onTransfer: (id) => sledClaim('stow', id),
+        dataOp: 'stow',
+      },
+    );
+    view.dataset.sled = 'near';
     return view;
   };
 
-  // The sled (#9473), while the player stands beside it: what it holds, what the pack could stow.
-  // Each button claims the product's world intent; the product moves the items and publishes again.
-  const sledClaim = (op: 'stow' | 'take', item: string): void => {
-    intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data: { action: 'sled', op, item } });
+  const buildActionBar = (held: Map<number, SlotItem>, hotbarCount: number): HTMLElement => {
+    const bar = doc.createElement('div');
+    bar.className = 'wy-action-bar wy-panel';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Item actions');
+
+    const activeDrag = drag.held();
+    if (activeDrag !== null) {
+      const prompt = doc.createElement('span');
+      prompt.className = 'wy-action-summary';
+      const qty = activeDrag.count > 0 ? activeDrag.count : activeDrag.item.count;
+      prompt.textContent = `Placing ${activeDrag.item.name} ×${qty} — choose a highlighted slot or press Back to cancel.`;
+      const cancelMove = button('Cancel move');
+      cancelMove.dataset.redrawKey = 'action-cancel-move';
+      cancelMove.addEventListener('click', () => { drag.release(); draw(); });
+      bar.append(prompt, cancelMove);
+      return bar;
+    }
+
+    const item = inspectedSlot !== null ? held.get(inspectedSlot) : undefined;
+    if (item === undefined || inspectedSlot === null) {
+      const hint = doc.createElement('span');
+      hint.className = 'wy-action-summary wy-muted';
+      hint.textContent = 'Select any item for actions, or drag stacks between Pack and Hotbar (Shift/right-drag for half).';
+      bar.append(hint);
+      return bar;
+    }
+
+    const summary = doc.createElement('span');
+    summary.className = 'wy-action-summary';
+    summary.textContent = `${item.name} ×${item.count}`;
+
+    const actions = doc.createElement('div');
+    actions.className = 'wy-action-buttons';
+
+    const usable = item.use === 'food' || item.use === 'healing';
+    const useBtn = button(item.use === 'food' ? 'Eat' : item.use === 'healing' ? 'Apply' : 'Use');
+    useBtn.dataset.redrawKey = 'action-use';
+    useBtn.disabled = intents === undefined || !usable;
+    if (!usable) useBtn.dataset.tooltip = `${item.name} cannot be consumed directly from the pack.`;
+    useBtn.addEventListener('click', () => claim({ action: 'use', item: item.id, slot: item.slot }));
+
+    const moveBtn = button('Move');
+    moveBtn.dataset.redrawKey = 'action-move';
+    moveBtn.disabled = intents === undefined;
+    moveBtn.addEventListener('click', () => { drag.hold({ item, count: 0 }); });
+
+    const splitBtn = button('Split half');
+    splitBtn.dataset.redrawKey = 'action-split';
+    splitBtn.disabled = intents === undefined || item.count <= 1;
+    if (item.count <= 1) splitBtn.dataset.tooltip = 'Requires more than one item in the stack.';
+    splitBtn.addEventListener('click', () => { drag.hold({ item, count: Math.ceil(item.count / 2) }); });
+
+    actions.append(useBtn, moveBtn, splitBtn);
+
+    if (inspectedSlot < hotbarCount) {
+      const selectBtn = button('Ready slot');
+      selectBtn.dataset.redrawKey = 'action-select-hotbar';
+      selectBtn.disabled = intents === undefined;
+      selectBtn.addEventListener('click', () => claim({ action: 'select', slot: item.slot }));
+      actions.append(selectBtn);
+    }
+
+    const clearBtn = button('Clear');
+    clearBtn.dataset.redrawKey = 'action-clear';
+    clearBtn.addEventListener('click', () => { inspectedSlot = null; draw(); });
+    actions.append(clearBtn);
+
+    bar.append(summary, actions);
+    return bar;
   };
-  const sledView = (values: Values, held: ReturnType<typeof slotItems>): HTMLElement | null => {
-    if (number(values, 'sledNear') !== 1) return null;
-    const box = element('div', 'display:grid;gap:.3rem;');
-    box.dataset['sled'] = 'near';
-    box.append(element('h3', 'margin:0;font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;',
-      `Sled ${number(values, 'sledLoad') ?? 0} / ${number(values, 'sledLimit') ?? 0}`));
-    const row = (label: string, count: number, op: 'stow' | 'take', id: string): HTMLElement => {
-      const line = element('div', 'display:flex;align-items:center;gap:.6rem;padding:.25rem .4rem;background:#0b0c10;border:2px solid #000;');
-      const act = button(op === 'stow' ? 'Stow all' : 'Take all');
-      act.dataset['sledOp'] = op; act.dataset['item'] = id;
-      act.disabled = intents === undefined;
-      act.addEventListener('click', () => sledClaim(op, id));
-      line.append(element('span', 'flex:1;', `${label} ×${count}`), act);
-      return line;
+
+  const packView = (values: Values): HTMLElement => {
+    const view = doc.createElement('div');
+    view.className = 'wy-pack-layout';
+    const held = slotItems(values);
+    const first = hotbarSlots(values);
+    const sledNear = number(values, 'sledNear') === 1;
+    if (!sledNear && packSubView === 'sled') packSubView = 'pack';
+
+    if (sledNear) {
+      const subRow = doc.createElement('div');
+      subRow.className = 'wy-subtab-row';
+      const packBtn = button('Pack & Gear');
+      packBtn.dataset.redrawKey = 'sub-pack';
+      packBtn.setAttribute('aria-pressed', String(packSubView === 'pack'));
+      packBtn.addEventListener('click', () => { packSubView = 'pack'; draw(); });
+
+      const sledBtn = button(`Sled Cargo (${number(values, 'sledLoad') ?? 0}/${number(values, 'sledLimit') ?? 0})`);
+      sledBtn.dataset.redrawKey = 'sub-sled';
+      sledBtn.setAttribute('aria-pressed', String(packSubView === 'sled'));
+      sledBtn.addEventListener('click', () => { packSubView = 'sled'; draw(); });
+
+      subRow.append(packBtn, sledBtn);
+      view.append(subRow);
+    }
+
+    if (packSubView === 'sled' && sledNear) {
+      view.append(buildSledTransfer(values, held));
+      return view;
+    }
+
+    const load = number(values, 'packLoad') ?? 0;
+    const limit = number(values, 'packLimit') ?? 0;
+
+    const top = doc.createElement('div');
+    top.className = 'wy-pack-columns';
+
+    // Left column: Equipment + Carrying load
+    const worn = doc.createElement('section');
+    worn.className = 'wy-pack-section wy-panel wy-pack-equip-pane';
+    const wornHeading = doc.createElement('h3');
+    wornHeading.className = 'wy-section-label';
+    wornHeading.textContent = 'Equipment';
+
+    const meter = doc.createElement('div');
+    meter.className = 'wy-pack-load';
+    const loadLabel = doc.createElement('span');
+    loadLabel.textContent = 'Load';
+    const bar = doc.createElement('span');
+    bar.className = 'wy-bar';
+    bar.style.setProperty('--bar-fill', 'var(--vital-stamina)');
+    const fill = doc.createElement('span');
+    fill.style.width = `${limit > 0 ? Math.min(100, (load / limit) * 100) : 0}%`;
+    bar.append(fill);
+    const loadValue = doc.createElement('span');
+    loadValue.textContent = `${load} / ${limit}`;
+    meter.append(loadLabel, bar, loadValue);
+
+    worn.append(wornHeading, grid(2, EQUIPMENT.map((name) => createEquipmentButton(doc, name, showRefusal))), meter);
+
+    // Right column: Category filters, Item Action Bar, Pack grid, Hotbar row
+    const packPane = doc.createElement('section');
+    packPane.className = 'wy-pack-section wy-pack-grid-pane';
+
+    const filterRow = doc.createElement('div');
+    filterRow.className = 'wy-subtab-row';
+    for (const filter of PACK_FILTERS) {
+      const btn = button(filter.label);
+      btn.dataset.redrawKey = `filter-${filter.id}`;
+      btn.setAttribute('aria-pressed', String(packFilter === filter.id));
+      btn.addEventListener('click', () => { packFilter = filter.id; draw(); });
+      filterRow.append(btn);
+    }
+
+    const onSlotActivate = (slotIndex: number, item: SlotItem | undefined): void => {
+      if (item !== undefined) {
+        inspectedSlot = inspectedSlot === slotIndex ? null : slotIndex;
+        draw();
+      } else if (slotIndex < first) {
+        claim({ action: 'select', slot: slotIndex });
+      }
     };
-    const cargo = (text(values, 'sledCargo') ?? '').split(';').filter(Boolean);
-    box.append(element('span', 'opacity:.75;', cargo.length > 0 ? 'On the sled' : 'The sled is empty'));
-    for (const entry of cargo) {
-      const [id = '', name = '', count = '0'] = entry.split('|');
-      box.append(row(name, Number(count), 'take', id));
+    const onDoubleUse = (item: SlotItem): void => {
+      claim({ action: 'use', item: item.id, slot: item.slot });
+    };
+
+    const packHeading = doc.createElement('h3');
+    packHeading.className = 'wy-section-label';
+    packHeading.textContent = 'Pack';
+
+    const hotbarHeading = doc.createElement('h3');
+    hotbarHeading.className = 'wy-section-label';
+    hotbarHeading.textContent = 'Hotbar';
+
+    const chosenHotbar = selectedSlot(values);
+    packPane.append(
+      filterRow,
+      buildActionBar(held, first),
+      packHeading,
+      grid(ROW_SLOTS, Array.from({ length: packSlots(values) }, (_, index) => {
+        const slotIndex = first + index;
+        const item = held.get(slotIndex);
+        return createSlotButton(doc, slotIndex, item, {
+          active: inspectedSlot === slotIndex,
+          dimmed: item !== undefined && !matchesFilter(item, packFilter),
+          onActivate: onSlotActivate,
+          onDoubleUse,
+        });
+      })),
+      hotbarHeading,
+      grid(ROW_SLOTS, Array.from({ length: first }, (_, slot) => {
+        const item = held.get(slot);
+        return createSlotButton(doc, slot, item, {
+          hotbar: true,
+          selected: slot === chosenHotbar,
+          active: inspectedSlot === slot,
+          dimmed: item !== undefined && !matchesFilter(item, packFilter),
+          onActivate: onSlotActivate,
+          onDoubleUse,
+        });
+      })),
+    );
+
+    top.append(worn, packPane);
+    view.append(top);
+
+    const last = text(values, 'lastInventory');
+    if (last !== null && last !== '' && last !== 'none') {
+      const note = doc.createElement('p');
+      note.className = 'wy-pack-hint';
+      note.textContent = last;
+      view.append(note);
     }
-    const carried = new Map<string, { name: string; count: number }>();
-    for (const item of held.values()) {
-      const seen = carried.get(item.id);
-      carried.set(item.id, { name: item.name, count: (seen?.count ?? 0) + item.count });
-    }
-    if (carried.size > 0) box.append(element('span', 'opacity:.75;margin-top:.3rem;', 'From the pack'));
-    for (const [id, item] of carried) box.append(row(item.name, item.count, 'stow', id));
-    return box;
+    return view;
   };
 
   const journalView = (values: Values): HTMLElement => {
-    const view = element('div', 'display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;');
+    const view = doc.createElement('div');
+    view.className = 'wy-journal-layout';
     const known = places(values);
     const me = standing(values);
     const found = number(values, 'discoveryPlaces') ?? known.length;
     const visited = number(values, 'discoveryVisited') ?? 0;
-    const map = svg();
-    map.style.cssText = 'background:#0b0c10;border:2px solid #000;flex:none;';
-    drawMap(map, values, MAP_PIXELS, { maximumReach: MAP_REACH_METRES, margin: MAP_MARGIN, labels: true });
 
-    const list = element('div', 'flex:1;min-width:16rem;display:grid;gap:.25rem;');
-    list.append(element('p', 'margin:0 0 .3rem;', `${found} places found, ${visited} visited. Filled marks are places you have stood at.`));
+    const mapCol = doc.createElement('div');
+    mapCol.className = 'wy-journal-map-col';
+    const map = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    map.setAttribute('class', 'wy-journal-map');
+    map.setAttribute('role', 'img');
+    map.setAttribute('aria-label', 'Local map of discovered places');
+    drawMap(map, values, MAP_VIEW_SIZE, { maximumReach: MAP_REACH_METRES, margin: MAP_MARGIN, labels: true });
+    mapCol.append(map);
+
+    if (onOpenWorldMap) {
+      const openWorldBtn = button('Open world map');
+      openWorldBtn.dataset.redrawKey = 'open-world-map';
+      openWorldBtn.addEventListener('click', () => { close(); onOpenWorldMap(); });
+      mapCol.append(openWorldBtn);
+    }
+
+    const list = doc.createElement('div');
+    list.className = 'wy-journal-places';
+    const summary = doc.createElement('p');
+    summary.className = 'wy-form-note';
+    summary.textContent = `${found} places charted, ${visited} visited. Filled marks show places you have stood at.`;
+    list.append(summary);
+
+    const filterRow = doc.createElement('div');
+    filterRow.className = 'wy-subtab-row';
+    for (const [id, label] of [['all', 'All'], ['visited', 'Visited'], ['seen', 'Seen']] as const) {
+      const btn = button(label);
+      btn.dataset.redrawKey = `journal-filter-${id}`;
+      btn.setAttribute('aria-pressed', String(journalFilter === id));
+      btn.addEventListener('click', () => { journalFilter = id; draw(); });
+      filterRow.append(btn);
+    }
+    list.append(filterRow);
+
     const distance = (x: number, z: number): number => Math.hypot(x - me.x, z - me.z);
-    const byDistance = [...known].sort((a, b) => distance(a.x, a.z) - distance(b.x, b.z));
-    if (byDistance.length === 0) list.append(element('p', 'opacity:.75;margin:0;', 'Nothing found yet. Places are noticed as you come near them.'));
-    for (const place of byDistance) {
-      const row = element('div', 'display:flex;gap:.5rem;align-items:center;padding:.2rem .4rem;background:#0b0c10;border:2px solid #000;');
-      row.append(
-        element('span', `width:.6rem;height:.6rem;flex:none;border:2px solid ${mark(place)};background:${place.visited ? mark(place) : 'transparent'};`),
-        element('span', 'flex:1;', place.name),
-        element('span', 'opacity:.7;', place.visited ? 'visited' : 'seen'),
-        element('span', 'min-width:5.5rem;text-align:right;', `${Math.round(distance(place.x, place.z))} m ${bearing(place.x - me.x, place.z - me.z)}`));
+    const filtered = known
+      .filter((p) => journalFilter === 'all' || (journalFilter === 'visited' ? p.visited : !p.visited))
+      .sort((a, b) => distance(a.x, a.z) - distance(b.x, b.z));
+
+    if (filtered.length === 0) {
+      const empty = doc.createElement('p');
+      empty.className = 'wy-form-note';
+      empty.textContent = known.length === 0
+        ? 'Nothing charted yet. Landmarks enter the journal as you approach them.'
+        : 'No places match this filter.';
+      list.append(empty);
+    }
+    for (const place of filtered) {
+      const row = doc.createElement('div');
+      row.className = 'wy-row-card wy-panel';
+      const swatch = doc.createElement('span');
+      swatch.className = 'wy-place-swatch';
+      const colour = mark(place);
+      swatch.style.color = colour;
+      if (place.visited) swatch.style.background = colour;
+      const name = doc.createElement('span');
+      name.className = 'wy-place-name';
+      name.textContent = place.name;
+      const stage = doc.createElement('span');
+      stage.className = 'wy-place-stage';
+      stage.textContent = place.visited ? 'Visited' : 'Seen';
+      const dist = doc.createElement('span');
+      dist.className = 'wy-place-dist';
+      dist.textContent = `${Math.round(distance(place.x, place.z))} m ${bearing(place.x - me.x, place.z - me.z)}`;
+      row.append(swatch, name, stage, dist);
       list.append(row);
     }
-    view.append(map, list);
+
+    view.append(mapCol, list);
     return view;
   };
 
-  const onKey = (event: KeyboardEvent): void => {
-    // Under the pause menu, the town, the casting ring and the developer tools the screens wait (#9916).
-    if (event.repeat || layers.menu || layers.town || layers.ring || layers.developer) return;
-    if (event.code === PACK_KEY) show('pack');
-    else if (event.code === JOURNAL_KEY) show('journal');
-    else if (event.code === CLOSE_KEY && open !== null) {
-      // Esc closed this screen, so the pause menu does not open on the same press.
-      event.preventDefault();
-      show(null);
+  const screenSignature = (values: Values | null): string => {
+    if (values === null) return 'waiting';
+    if (activeTab === 'pack') {
+      const heldDrag = drag.held();
+      return [
+        packSubView,
+        packFilter,
+        String(inspectedSlot ?? ''),
+        heldDrag ? `${heldDrag.item.slot}:${heldDrag.count}` : '',
+        ...['packItems', 'packLoad', 'packLimit', 'lastInventory', 'hotbarSelected', 'sledNear', 'sledLoad', 'sledLimit', 'sledCargo']
+          .map((key) => String(values[key])),
+      ].join('/');
     }
+    if (activeTab === 'character') {
+      return [
+        'health', 'maximumHealth', 'stamina', 'maximumStamina', 'satiety', 'breath', 'maximumBreath',
+        'wetness', 'chill', 'weather', 'sheltered', 'sporeMark', 'footing', 'level', 'experience',
+        'worldTime', 'night', 'packLoad', 'packLimit', 'discoveryPlaces', 'discoveryVisited', 'defeats',
+      ].map((key) => String(values[key])).join('/') + `/${JSON.stringify(values['statuses'] ?? null)}/${JSON.stringify(values['character'] ?? null)}`;
+    }
+    if (activeTab === 'fieldcraft') {
+      return `${selectedRecipeId ?? ''}/${String(values['recipeBook'])}/${String(values['packItems'])}/${String(values['lastInventory'])}`;
+    }
+    const step = (key: string): number => Math.round((number(values, key) ?? 0) / JOURNAL_STEP_METRES);
+    return `${journalFilter}/${text(values, 'journalPlaces')}/${step('playerX')}/${step('playerZ')}`;
   };
-  packTab.addEventListener('click', () => show('pack'));
-  journalTab.addEventListener('click', () => show('journal'));
-  minimap.addEventListener('click', () => show('journal'));
-  close.addEventListener('click', () => show(null));
-  window.addEventListener('keydown', onKey, true);
 
+  const draw = (): void => {
+    onPackOpenChange?.(activeTab === 'pack');
+    if (activeTab === null) return;
+
+    title.textContent = TAB_LABELS[activeTab];
+    if (activeTab === 'journal') dialog.dataset.surface = 'paper';
+    else delete dialog.dataset.surface;
+
+    for (const tab of TABS) {
+      tabButtons[tab].setAttribute('aria-selected', String(tab === activeTab));
+    }
+
+    const sig = `${activeTab}:${screenSignature(latest)}`;
+    const rebuilt = redraw(body, sig, () => {
+      if (latest === null) {
+        const waiting = doc.createElement('p');
+        waiting.className = 'wy-form-note';
+        waiting.textContent = 'Waiting for the game…';
+        body.replaceChildren(waiting);
+        return;
+      }
+      if (activeTab === 'pack') body.replaceChildren(packView(latest));
+      else if (activeTab === 'character') body.replaceChildren(buildCharacterView(doc, latest));
+      else if (activeTab === 'fieldcraft') {
+        body.replaceChildren(buildFieldcraftView(doc, latest, {
+          selectedId: selectedRecipeId,
+          onSelect: (id) => { selectedRecipeId = id; draw(); },
+          onCraft: (id) => claim({ action: 'craft', recipe: id }),
+          canCraft: intents !== undefined,
+        }));
+      } else {
+        body.replaceChildren(journalView(latest));
+      }
+    });
+    if (rebuilt && activeTab === 'pack') drag.remark();
+    scrollbar.update();
+  };
+
+  const close = (): void => {
+    if (activeTab === null) return;
+    activeTab = null;
+    inspectedSlot = null;
+    drag.release();
+    if (dialog.open) dialog.close();
+    draw();
+    openLayer('screen', false);
+  };
+
+  const selectTab = (which: ScreenTab): void => {
+    drag.release();
+    activeTab = which;
+    if (!dialog.open) dialog.showModal();
+    draw();
+    openLayer('screen', true);
+  };
+
+  const show = (which: ScreenTab): void => {
+    if (activeTab === which && dialog.open) {
+      close();
+      return;
+    }
+    selectTab(which);
+  };
+
+  const stepTab = (direction: -1 | 1): void => {
+    if (activeTab === null) return;
+    const index = TABS.indexOf(activeTab);
+    const next = TABS[(index + direction + TABS.length) % TABS.length]!;
+    selectTab(next);
+  };
+
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.repeat || layers.loading || layers.menu || layers.title || layers.town || layers.ring || layers.developer) return;
+    if (event.code === PACK_KEY) { event.preventDefault(); show('pack'); }
+    else if (event.code === CHARACTER_KEY) { event.preventDefault(); show('character'); }
+    else if (event.code === FIELDCRAFT_KEY) { event.preventDefault(); show('fieldcraft'); }
+    else if (event.code === JOURNAL_KEY) { event.preventDefault(); show('journal'); }
+  };
+
+  window.addEventListener('keydown', onKey, true);
   const unsubscribe = projection?.subscribe((envelope) => {
     latest = projectionValues(envelope);
     draw();
@@ -346,16 +657,23 @@ export function mountScreens(root: Element, intents: RustyApplicationUiIntentsPo
   latest = projection === undefined ? null : projectionValues(projection.current());
   draw();
 
-  return () => {
-    unsubscribe?.();
-    window.removeEventListener('keydown', onKey, true);
-    window.clearTimeout(refusalTimer);
-    openLayer('screen', false);
-    drag.dispose();
-    corner.remove();
-    hotbar.remove();
-    screen.remove();
-    refusal.remove();
-    selectedName.remove();
+  return {
+    dialog,
+    isOpen: () => dialog.open,
+    open: show,
+    close,
+    stepTab,
+    dispose() {
+      unsubscribe?.();
+      window.removeEventListener('keydown', onKey, true);
+      window.clearTimeout(refusalTimer);
+      onPackOpenChange?.(false);
+      openLayer('screen', false);
+      scrollbar.dispose();
+      drag.dispose();
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      refusal.remove();
+    },
   };
 }

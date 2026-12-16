@@ -307,6 +307,16 @@ internal static class ProductIds
 
     internal const int GuidelineAppearanceLimit = 0x40;
 
+    /// <summary>First-person held weapon and headless Parahuman arms on RenderLayer.Viewmodel.</summary>
+    internal const ulong FirstPersonWeaponObject = 0xA_9500UL;
+
+    internal const ulong FirstPersonArmsObject = 0xA_9502UL;
+
+    /// <summary>Interactive debug-room console buttons, pedestals, and range lane markings.</summary>
+    internal const ulong DebugRoomButtonAppearanceBase = 0xA_9600UL;
+
+    internal const int DebugRoomButtonAppearanceLimit = 0x100;
+
     /// <summary>Entity-store component keys.</summary>
     internal const uint PlayerRuntimeComponent = 1U;
 

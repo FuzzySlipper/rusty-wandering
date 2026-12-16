@@ -149,6 +149,12 @@ internal sealed class PlayerController : IDisposable
     /// <summary>Optional HUD text provider for the active mist-sump guideline (#10173).</summary>
     internal Func<string>? GuidelineHud { get; set; }
 
+    /// <summary>Optional HUD text provider for first-person melee combat and debug-room console prompts.</summary>
+    internal Func<string>? CombatHud { get; set; }
+
+    /// <summary>Optional handler invoked on KeyE before boat boarding or wall climbing (used by debug-room console buttons).</summary>
+    internal Func<bool>? InteractButtonHandler { get; set; }
+
     /// <summary>Consumes a pending guideline toggle press (<c>KeyL</c>) from the latest player input update (#10173).</summary>
     internal bool TakeLineToggleRequested()
     {
@@ -235,6 +241,9 @@ internal sealed class PlayerController : IDisposable
 
     /// <summary>A press-only attack request for this update, for the systems that act on it.</summary>
     internal bool AttackRequested => input.LastFrame.AttackRequested;
+
+    /// <summary>A press-only primary pointer click for this update (used for melee swings in non-editable rooms).</summary>
+    internal bool PrimaryClickRequested => input.LastFrame.PrimaryClickRequested;
 
     /// <summary>Whether the player pressed the cast key this update (#10529): the development magic compiler casts its composition.</summary>
     internal bool CastRequested => input.LastFrame.CastRequested;
@@ -357,6 +366,11 @@ internal sealed class PlayerController : IDisposable
 
         jumpPending |= frame.JumpHeld && !jumpHeld;
         impulsePending |= frame.ImpulseHeld && !impulseHeld;
+        // Debug-room console buttons take E before boat boarding or wall climbing.
+        if (frame.ClimbRequested && !climbHeld && InteractButtonHandler?.Invoke() == true)
+        {
+            frame = frame with { ClimbRequested = false };
+        }
         // The climb key boards a boat beside the player, or stands up from its seat (#9879), before it takes hold of a wall.
         if (frame.ClimbRequested && away is null && !climbHeld && Carrier is IPlayerCarrier carrier && carrier.TryToggle(playerLocal, out Vector3? boardAt))
         {
@@ -1229,12 +1243,16 @@ internal sealed class PlayerController : IDisposable
         Submerged = headSubmerged,
         SporeMarkSeconds = Hazards.Spores.Left,
         SporeMarkShare = Hazards.Spores.Share,
+        Seized = Hazards.SeizedBy is not null,
+        SeizedStruggle = Hazards.Struggle,
+        NumbSeconds = Hazards.NumbSeconds,
         Building = away is null ? Pieces?.HudLine ?? string.Empty : string.Empty,
         Footing = Footing.Kind == FootingKind.Normal ? string.Empty : Footing.ToString(),
         LastEditNotice = LastEditNotice,
         EditNoticeSequence = EditNoticeSequence,
         DebugRoom = debugRoom?.Spec.Id ?? string.Empty,
         Guideline = GuidelineHud?.Invoke() ?? string.Empty,
+        Combat = CombatHud?.Invoke() ?? string.Empty,
     };
 
     private FootingSample ResolveFooting()

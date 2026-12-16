@@ -1,0 +1,425 @@
+import type { RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
+import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
+import { isolateEvents } from './dom.js';
+import { number, projectionValues, text, type Values } from './hud.js';
+import { layers, open as openLayer } from './layers.js';
+import { redraw } from './redraw.js';
+
+/** Default keyboard shortcut for the Command Radial (free in first-person play; ignored on World Map). */
+export const COMMAND_RADIAL_KEY = 'KeyX';
+
+/** Default controller button for the Command Radial (Select/View, free in play). */
+export const COMMAND_RADIAL_BUTTON = 'button-8';
+
+/** Holding the opening key longer than this and releasing over a command accepts it immediately. */
+const HOLD_MS = 350;
+
+/** Radial command item: either executes an action or pushes a nested submenu onto the ring. */
+export interface CommandRadialEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly glyph: string;
+  readonly available: boolean;
+  readonly reason?: string;
+  readonly run?: () => void;
+  readonly submenuTitle?: string;
+  readonly submenu?: readonly CommandRadialEntry[];
+}
+
+export interface CommandRadialHost {
+  readonly openPack: () => void;
+  readonly openCharacter: () => void;
+  readonly openFieldcraft: () => void;
+  readonly openJournal: () => void;
+  readonly openWorldMap: () => void;
+  readonly openMenu: () => void;
+  readonly openCastingRing: () => void;
+  readonly isWorldMapOpen: () => boolean;
+}
+
+export interface CommandRadial {
+  readonly dialog: HTMLDialogElement;
+  isOpen(): boolean;
+  open(): void;
+  close(): void;
+  back(): void;
+  toggle(): void;
+  dispose(): void;
+}
+
+/**
+ * Computes which radial command index a pointer/stick offset (dx, dy) points at, clockwise from
+ * straight up (0 = top). Returns null when inside `innerRadius` or outside `outerRadius`.
+ */
+export function radialIndexAt(dx: number, dy: number, count: number, innerRadius: number, outerRadius = Infinity): number | null {
+  if (count <= 0) return null;
+  const dist = Math.hypot(dx, dy);
+  if (dist < innerRadius || dist > outerRadius) return null;
+  const turn = (Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1;
+  return Math.round(turn * count) % count;
+}
+
+/**
+ * Controller-friendly Command Radial (after rusty-dagger's `radial.ts` and `wiki/wandering-years/game-ui.md`).
+ *
+ * Serves as the authorized quick-action and experimental-feature hub so new menus and actions have
+ * a clean home without HUD clutter or obscure hotkeys. Supports mouse bearing selection, keyboard
+ * arrows/Enter/hold-release, controller D-pad/stick/A/B, and nested submenus.
+ */
+export function mountCommandRadial(
+  host: HTMLElement,
+  intents: RustyApplicationUiIntentsPort | undefined,
+  projection: RustyApplicationUiProjectionView | undefined,
+  callbacks: CommandRadialHost,
+): CommandRadial {
+  const doc = host.ownerDocument;
+  const claim = (data: Readonly<Record<string, string | number>>): void => {
+    intents?.claim(ACTION_INTENT, { kind: 'product-payload', contract: ACTION_CONTRACT, data });
+  };
+
+  const dialog = doc.createElement('dialog');
+  dialog.className = 'wy-cmd-radial-dialog';
+  dialog.setAttribute('aria-label', 'Command radial');
+  dialog.setAttribute('data-rusty-ui-interactive', '');
+  isolateEvents(dialog);
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); back(); });
+
+  const stage = doc.createElement('div');
+  stage.className = 'wy-cmd-radial';
+
+  const ring = doc.createElement('div');
+  ring.className = 'wy-cmd-radial-ring';
+  ring.setAttribute('role', 'menu');
+  ring.setAttribute('aria-label', 'Quick commands');
+
+  const centre = doc.createElement('div');
+  centre.className = 'wy-cmd-radial-centre wy-frame';
+  const subTitle = doc.createElement('span');
+  subTitle.className = 'wy-cmd-radial-sub';
+  const label = doc.createElement('strong');
+  label.className = 'wy-cmd-radial-label';
+  label.setAttribute('aria-live', 'polite');
+  const reason = doc.createElement('p');
+  reason.className = 'wy-cmd-radial-reason';
+  const meta = doc.createElement('div');
+  meta.className = 'wy-cmd-radial-meta';
+  const clockLine = doc.createElement('span');
+  const weatherLine = doc.createElement('span');
+  const loadLine = doc.createElement('span');
+  meta.append(clockLine, weatherLine, loadLine);
+  centre.append(subTitle, label, reason, meta);
+
+  stage.append(ring, centre);
+  dialog.append(stage);
+  host.append(dialog);
+
+  let latest: Values | null = null;
+  let openedAt = 0;
+  let pointed = false;
+  let submenuStack: { readonly title: string; readonly items: readonly CommandRadialEntry[] }[] = [];
+  let buttons: HTMLButtonElement[] = [];
+
+  const rootCommands = (values: Values | null): readonly CommandRadialEntry[] => {
+    const isNight = values !== null && number(values, 'night') === 1;
+    const canEnter = values !== null && number(values, 'dungeonCanEnter') === 1;
+    const canLeave = values !== null && number(values, 'dungeonCanLeave') === 1;
+    const composed = values !== null ? (text(values, 'castComposed') ?? '') : '';
+    const hasFormula = composed !== '' && composed !== 'none';
+
+    const passageLabel = canLeave ? 'Leave Cave' : 'Enter Cave';
+    const passageAvailable = canEnter || canLeave;
+
+    return [
+      {
+        id: 'pack',
+        label: 'Pack',
+        glyph: 'PK',
+        available: true,
+        run: () => { close(); callbacks.openPack(); },
+      },
+      {
+        id: 'character',
+        label: 'Character',
+        glyph: 'CH',
+        available: true,
+        run: () => { close(); callbacks.openCharacter(); },
+      },
+      {
+        id: 'fieldcraft',
+        label: 'Fieldcraft',
+        glyph: 'FC',
+        available: true,
+        run: () => { close(); callbacks.openFieldcraft(); },
+      },
+      {
+        id: 'journal',
+        label: 'Journal & Map',
+        glyph: 'JM',
+        available: true,
+        run: () => { close(); callbacks.openJournal(); },
+      },
+      {
+        id: 'world-map',
+        label: 'World Map',
+        glyph: 'WM',
+        available: true,
+        run: () => { close(); callbacks.openWorldMap(); },
+      },
+      {
+        id: 'rest',
+        label: 'Rest',
+        glyph: 'RS',
+        available: intents !== undefined && isNight,
+        reason: isNight ? '' : 'Rest is available at night.',
+        run: () => { close(); claim({ action: 'rest' }); },
+      },
+      {
+        id: 'passage',
+        label: passageLabel,
+        glyph: 'CV',
+        available: intents !== undefined && passageAvailable,
+        reason: passageAvailable ? '' : 'No entrance or exit in reach.',
+        run: () => { close(); claim({ action: canLeave ? 'leave' : 'enter' }); },
+      },
+      {
+        id: 'tools',
+        label: 'Field Tools',
+        glyph: 'TL',
+        available: true,
+        submenuTitle: 'Field Tools',
+        submenu: [
+          {
+            id: 'casting-ring',
+            label: 'Casting Ring',
+            glyph: '☰',
+            available: true,
+            run: () => { close(); callbacks.openCastingRing(); },
+          },
+          {
+            id: 'cast-ready',
+            label: 'Cast Formula',
+            glyph: 'CS',
+            available: intents !== undefined && hasFormula,
+            reason: hasFormula ? '' : 'Compose a formula in the Casting Ring first.',
+            run: () => { close(); claim({ action: 'cast' }); },
+          },
+          {
+            id: 'undo-build',
+            label: 'Undo Build',
+            glyph: 'UN',
+            available: intents !== undefined,
+            run: () => { close(); claim({ action: 'undo' }); },
+          },
+          {
+            id: 'back-root',
+            label: 'Back',
+            glyph: '←',
+            available: true,
+            run: () => { back(); },
+          },
+        ],
+      },
+      {
+        id: 'menu',
+        label: 'Pause Menu',
+        glyph: 'MN',
+        available: true,
+        run: () => { close(); callbacks.openMenu(); },
+      },
+    ];
+  };
+
+  const activeLevel = (): { readonly title: string; readonly items: readonly CommandRadialEntry[] } =>
+    submenuStack[submenuStack.length - 1] ?? { title: 'Commands', items: rootCommands(latest) };
+
+  const describe = (entry: CommandRadialEntry | undefined): void => {
+    const level = activeLevel();
+    subTitle.textContent = level.title;
+    label.textContent = entry?.label ?? level.title;
+    reason.textContent = entry !== undefined && !entry.available ? (entry.reason ?? 'Unavailable') : '';
+    reason.hidden = reason.textContent === '';
+  };
+
+  const execute = (entry: CommandRadialEntry | undefined): void => {
+    if (!entry || !entry.available) return;
+    if (entry.submenu && entry.submenu.length > 0) {
+      submenuStack = [...submenuStack, { title: entry.submenuTitle ?? entry.label, items: entry.submenu }];
+      drawRing();
+      buttons[0]?.focus({ preventScroll: true });
+      return;
+    }
+    entry.run?.();
+  };
+
+  const drawCentreMeta = (): void => {
+    if (latest === null) {
+      clockLine.textContent = '';
+      weatherLine.textContent = '';
+      loadLine.textContent = '';
+      return;
+    }
+    const time = text(latest, 'worldTime') ?? '';
+    const night = number(latest, 'night') === 1;
+    clockLine.textContent = time ? `${time}${night ? ' · Night' : ''}` : '';
+
+    const weather = text(latest, 'weather') ?? '';
+    const sheltered = number(latest, 'sheltered') === 1;
+    weatherLine.textContent = weather ? `${weather}${sheltered ? ' · Sheltered' : ''}` : 'Clear skies';
+
+    const load = number(latest, 'packLoad');
+    const limit = number(latest, 'packLimit');
+    loadLine.textContent = load !== null && limit !== null ? `Pack ${load} / ${limit}` : '';
+  };
+
+  const drawRing = (): void => {
+    const level = activeLevel();
+    const items = level.items;
+    const sig = `${level.title}:${items.map((c) => `${c.id}|${c.label}|${c.available ? 1 : 0}|${c.reason ?? ''}`).join(';')}`;
+    redraw(ring, sig, () => {
+      buttons = items.map((entry, index) => {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'wy-radial-command';
+        if (!entry.available) btn.classList.add('is-unavailable');
+        btn.dataset.command = entry.id;
+        btn.dataset.redrawKey = `cmd-${entry.id}`;
+        btn.setAttribute('role', 'menuitem');
+        btn.setAttribute('aria-disabled', String(!entry.available));
+
+        const angle = (index / items.length) * 2 * Math.PI;
+        btn.style.left = `${50 + Math.sin(angle) * 39}%`;
+        btn.style.top = `${50 - Math.cos(angle) * 39}%`;
+
+        const glyph = doc.createElement('span');
+        glyph.className = 'wy-radial-glyph';
+        glyph.textContent = entry.glyph;
+        const caption = doc.createElement('span');
+        caption.className = 'wy-radial-caption';
+        caption.textContent = entry.label;
+        btn.append(glyph, caption);
+
+        btn.addEventListener('pointerenter', () => { pointed = true; btn.focus({ preventScroll: true }); });
+        btn.addEventListener('focus', () => describe(items[index]));
+        btn.addEventListener('click', (event) => { event.stopPropagation(); execute(items[index]); });
+        return btn;
+      });
+      ring.replaceChildren(...buttons);
+    });
+    drawCentreMeta();
+    const focusedIdx = buttons.indexOf(doc.activeElement as HTMLButtonElement);
+    describe(focusedIdx >= 0 ? items[focusedIdx] : items[0]);
+  };
+
+  const close = (): void => {
+    if (!dialog.open) return;
+    submenuStack = [];
+    dialog.close();
+    openLayer('ring', false);
+  };
+
+  const back = (): void => {
+    if (!dialog.open) return;
+    if (submenuStack.length > 0) {
+      submenuStack = submenuStack.slice(0, -1);
+      drawRing();
+      buttons[0]?.focus({ preventScroll: true });
+      return;
+    }
+    close();
+  };
+
+  const open = (): void => {
+    if (dialog.open) return;
+    submenuStack = [];
+    pointed = false;
+    openedAt = performance.now();
+    dialog.showModal();
+    drawRing();
+    openLayer('ring', true);
+  };
+
+  const toggle = (): void => {
+    if (dialog.open) close();
+    else open();
+  };
+
+  const commandAtEvent = (event: MouseEvent, clampOuter: boolean): number | null => {
+    const box = stage.getBoundingClientRect();
+    const dx = event.clientX - (box.left + box.width / 2);
+    const dy = event.clientY - (box.top + box.height / 2);
+    const inner = centre.offsetWidth / 2;
+    const outer = clampOuter ? box.width / 2 : Infinity;
+    return radialIndexAt(dx, dy, buttons.length, inner, outer);
+  };
+
+  dialog.addEventListener('pointermove', (event) => {
+    if (!dialog.open) return;
+    const index = commandAtEvent(event, false);
+    if (index === null) return;
+    pointed = true;
+    buttons[index]?.focus({ preventScroll: true });
+  });
+
+  dialog.addEventListener('click', (event) => {
+    if (!dialog.open) return;
+    const index = commandAtEvent(event, true);
+    if (index !== null) {
+      execute(activeLevel().items[index]);
+    } else if (event.target === dialog || event.target === stage) {
+      back();
+    }
+  });
+
+  const canOpen = (): boolean =>
+    !layers.loading && !layers.menu && !layers.title && !layers.town && !layers.screen && !layers.developer && !callbacks.isWorldMapOpen();
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.repeat || event.code !== COMMAND_RADIAL_KEY) return;
+    if (dialog.open) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close();
+    } else if (canOpen() && !layers.ring) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      open();
+    }
+  };
+
+  const onKeyUp = (event: KeyboardEvent): void => {
+    if (event.code !== COMMAND_RADIAL_KEY || !dialog.open) return;
+    // Hold-and-release quick pick (matches rusty-dagger radial feel).
+    if (performance.now() - openedAt >= HOLD_MS && pointed) {
+      event.preventDefault();
+      const idx = buttons.indexOf(doc.activeElement as HTMLButtonElement);
+      if (idx >= 0) execute(activeLevel().items[idx]);
+      else close();
+    }
+  };
+
+  window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('keyup', onKeyUp, true);
+
+  latest = projection === undefined ? null : projectionValues(projection.current());
+  const unsubscribe = projection?.subscribe((envelope) => {
+    latest = projectionValues(envelope);
+    if (dialog.open) drawRing();
+  });
+
+  return {
+    dialog,
+    isOpen: () => dialog.open,
+    open,
+    close,
+    back,
+    toggle,
+    dispose() {
+      unsubscribe?.();
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      openLayer('ring', false);
+      if (dialog.open) dialog.close();
+      dialog.remove();
+    },
+  };
+}

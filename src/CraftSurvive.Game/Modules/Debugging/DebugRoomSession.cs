@@ -28,6 +28,10 @@ internal sealed class DebugRoomSession : IDisposable
     private const float MinimumDensity = 0.001f;
     private const ulong StaticAssetBase = 0xD000_0000UL;
     private const ulong StaticInstanceBase = 0xD100_0000UL;
+    private const float ButtonPedestalHeight = 1.05f;
+    private const float ButtonReachMetres = 3.4f;
+    private const float ButtonPressDurationSeconds = 0.28f;
+    private const float ButtonDipMetres = 0.055f;
 
     private readonly IEngineContext engine;
     private readonly TerrainWorld terrain;
@@ -35,8 +39,11 @@ internal sealed class DebugRoomSession : IDisposable
     private readonly DebugRoomBlueprint blueprint;
     private readonly Dictionary<(int X, int Y, int Z), ushort> localEdits = [];
     private readonly List<(MeshResource Mesh, Appearance Look)> customMeshes = [];
+    private readonly List<ButtonInstance> buttonInstances = [];
+    private readonly List<Appearance> buttonAppearances = [];
     private readonly List<Light> lights = [];
     private readonly MistStirrers? mistStirrers;
+    private Appearance? pedestalAppearance;
     private int mistRegionsPlaced;
     private VoxelScenePresentation? projection;
     private bool disposed;
@@ -58,6 +65,7 @@ internal sealed class DebugRoomSession : IDisposable
             VoxelMaterialRules.Apply(engine, Session);
             AdmitAllChunks();
             BuildIceMeshesAndCollision();
+            BuildButtons();
             PlaceLights();
             PlaceMistRegions();
             if (blueprint.MistRegions.Count > 0)
@@ -99,7 +107,42 @@ internal sealed class DebugRoomSession : IDisposable
         mistStirrers.Step(seconds, points, InMist, ProductIds.DebugRoomMistStirrerBase);
     }
 
-    /// <summary>Appearance facts contributed by custom meshes (e.g. reflective ice sheets) in this room.</summary>
+    /// <summary>Advances tactile push-button press animations.</summary>
+    internal void StepButtons(float deltaSeconds)
+    {
+        if (deltaSeconds <= 0f || buttonInstances.Count == 0) return;
+        for (int i = 0; i < buttonInstances.Count; i++)
+            buttonInstances[i].PressLeft = MathF.Max(0f, buttonInstances[i].PressLeft - deltaSeconds);
+    }
+
+    /// <summary>Returns the console button within reach best aligned with the player's view, or null.</summary>
+    internal DebugRoomButton? FocusedButton(Vector3 sessionFeet, Vector3 sessionEye, Vector3 forward) =>
+        FindFocusedButton(sessionFeet, sessionEye, forward)?.Definition;
+
+    /// <summary>Presses the focused console button within reach (triggering its visual dip); returns its definition if pressed.</summary>
+    internal DebugRoomButton? PressFocusedButton(Vector3 sessionFeet, Vector3 sessionEye, Vector3 forward)
+    {
+        if (FindFocusedButton(sessionFeet, sessionEye, forward) is not { } hit)
+            return null;
+        hit.PressLeft = ButtonPressDurationSeconds;
+        return hit.Definition;
+    }
+
+    /// <summary>Presses a console button directly by id (for live debug scripts and tests).</summary>
+    internal DebugRoomButton? PressButtonById(string id)
+    {
+        for (int i = 0; i < buttonInstances.Count; i++)
+        {
+            if (string.Equals(buttonInstances[i].Definition.Id, id, StringComparison.OrdinalIgnoreCase))
+            {
+                buttonInstances[i].PressLeft = ButtonPressDurationSeconds;
+                return buttonInstances[i].Definition;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Appearance facts contributed by custom meshes (e.g. reflective ice sheets) and interactive console buttons in this room.</summary>
     internal IEnumerable<AppearanceFact> AppearanceFacts
     {
         get
@@ -114,6 +157,35 @@ internal sealed class DebugRoomSession : IDisposable
                     customMeshes[i].Look,
                     true,
                     RenderLayer.Scene);
+            }
+
+            if (pedestalAppearance is Appearance pedestal)
+            {
+                ulong id = ProductIds.DebugRoomButtonAppearanceBase;
+                ulong limit = ProductIds.DebugRoomButtonAppearanceBase + (ulong)ProductIds.DebugRoomButtonAppearanceLimit;
+                for (int i = 0; i < buttonInstances.Count && id + 2 <= limit; i++)
+                {
+                    ButtonInstance btn = buttonInstances[i];
+                    Vector3 baseAt = ToSession(btn.Definition.Position);
+                    yield return new AppearanceFact(
+                        id++,
+                        false,
+                        0UL,
+                        new Transform(baseAt + (Vector3.UnitY * (ButtonPedestalHeight * 0.5f)), Quaternion.Identity, new Vector3(0.56f, ButtonPedestalHeight, 0.56f)),
+                        pedestal,
+                        true,
+                        RenderLayer.Scene);
+
+                    float dip = btn.PressLeft > 0f ? ButtonDipMetres : 0f;
+                    yield return new AppearanceFact(
+                        id++,
+                        false,
+                        0UL,
+                        new Transform(baseAt + (Vector3.UnitY * (ButtonPedestalHeight + 0.08f - dip)), Quaternion.Identity, new Vector3(0.32f, 0.16f, 0.32f)),
+                        btn.CapLook,
+                        true,
+                        RenderLayer.Scene);
+                }
             }
         }
     }
@@ -199,6 +271,12 @@ internal sealed class DebugRoomSession : IDisposable
             Vector3 centre = (min + max) * 0.5f;
             Vector3 halfExtents = (max - min) * 0.5f;
             items.Add(OverlayItem.WireBox(world, centre, halfExtents, Quaternion.Identity, box.Color, onTop: false));
+        }
+
+        foreach (DebugRoomButton button in blueprint.Buttons)
+        {
+            Vector3 cap = ToSession(button.Position) + new Vector3(0f, ButtonPedestalHeight + 0.38f, 0f);
+            items.Add(OverlayItem.Label(world, cap, button.Label, button.CapColor, onTop: true));
         }
     }
 
@@ -464,8 +542,68 @@ internal sealed class DebugRoomSession : IDisposable
             mesh.Dispose();
         }
         customMeshes.Clear();
+        buttonInstances.Clear();
+        foreach (Appearance look in buttonAppearances)
+            look.Dispose();
+        buttonAppearances.Clear();
+        pedestalAppearance?.Dispose();
+        pedestalAppearance = null;
         projection?.Dispose();
         projection = null;
         Session.Dispose();
+    }
+
+    private void BuildButtons()
+    {
+        if (blueprint.Buttons.Count == 0) return;
+        pedestalAppearance = engine.Graphics.CreatePrimitive(
+            new PrimitiveAppearanceRequest(PrimitiveGeometry.Cube, false, new Color(0.28f, 0.27f, 0.26f, 1f)));
+        foreach (DebugRoomButton btn in blueprint.Buttons)
+        {
+            Appearance cap = engine.Graphics.CreatePrimitive(
+                new PrimitiveAppearanceRequest(PrimitiveGeometry.Cube, false, btn.CapColor));
+            buttonAppearances.Add(cap);
+            buttonInstances.Add(new ButtonInstance(btn, cap));
+        }
+    }
+
+    private ButtonInstance? FindFocusedButton(Vector3 sessionFeet, Vector3 sessionEye, Vector3 forward)
+    {
+        if (buttonInstances.Count == 0) return null;
+        ButtonInstance? best = null;
+        float bestScore = float.MinValue;
+        Vector3 flatFwd = new(forward.X, 0f, forward.Z);
+        if (flatFwd.LengthSquared() > 1e-4f) flatFwd = Vector3.Normalize(flatFwd);
+
+        for (int i = 0; i < buttonInstances.Count; i++)
+        {
+            ButtonInstance btn = buttonInstances[i];
+            Vector3 baseAt = ToSession(btn.Definition.Position);
+            float dist = Vector2.Distance(new Vector2(baseAt.X, baseAt.Z), new Vector2(sessionFeet.X, sessionFeet.Z));
+            if (dist > ButtonReachMetres) continue;
+
+            Vector3 cap = baseAt + (Vector3.UnitY * (ButtonPedestalHeight + 0.08f));
+            Vector3 toCap = cap - sessionEye;
+            float aimDot = toCap.LengthSquared() > 1e-4f ? Vector3.Dot(Vector3.Normalize(toCap), forward) : 1f;
+            Vector3 flatTo = new(baseAt.X - sessionFeet.X, 0f, baseAt.Z - sessionFeet.Z);
+            float flatDot = flatTo.LengthSquared() > 1e-4f ? Vector3.Dot(Vector3.Normalize(flatTo), flatFwd) : 1f;
+            if (MathF.Max(aimDot, flatDot) < 0.25f) continue;
+
+            float score = (aimDot * 2f) - (dist * 0.25f);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = btn;
+            }
+        }
+
+        return best;
+    }
+
+    private sealed class ButtonInstance(DebugRoomButton definition, Appearance capLook)
+    {
+        internal DebugRoomButton Definition { get; } = definition;
+        internal Appearance CapLook { get; } = capLook;
+        internal float PressLeft { get; set; }
     }
 }

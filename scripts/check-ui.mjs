@@ -18,7 +18,9 @@ async function sdkTypes() {
 }
 
 try {
-  await compileUi(await sdkTypes(), { check: true });
+  // Emit into gitignored src/ui/generated/source so unit tests always run against current sources, never stale JS.
+  await compileUi(await sdkTypes(), { check: false });
+  await run(process.execPath, ['--test', join(repositoryRoot, 'tests', 'Ui', 'ui-guardrails.test.mjs')], { cwd: repositoryRoot });
 } catch (error) {
   process.stderr.write(`${error.stdout ?? ''}${error.stderr ?? ''}${error.message}\n`);
   process.exit(1);

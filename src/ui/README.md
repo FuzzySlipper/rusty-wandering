@@ -1,75 +1,56 @@
 # Game UI
 
-How CraftSurvive builds its page on Rusty Engine. It applies the Engine's game-UI
-green path and the conventions rusty-dagger chose
-(den-wiki [Rusty Dagger: Game UI](https://wiki.dragonden.stream/wiki/rusty-dagger/game-ui)),
-fitted to this product. The Engine documents own the Engine rules; this file cites them:
-
-- [Game UI and diagnostic UI](https://github.com/FuzzySlipper/rusty-engine/blob/main/docs/csharp-product-style.md#game-ui-and-diagnostic-ui)
-- [Gameplay cursor mode](https://github.com/FuzzySlipper/rusty-engine/blob/main/docs/csharp-product-project.md#gameplay-cursor-mode),
-  [Pause and resume from product UI](https://github.com/FuzzySlipper/rusty-engine/blob/main/docs/csharp-product-project.md#pause-and-resume-from-product-ui)
-  and [Controller input in product menus](https://github.com/FuzzySlipper/rusty-engine/blob/main/docs/csharp-product-project.md#controller-input-in-product-menus)
-- [Desktop shell](https://github.com/FuzzySlipper/rusty-engine/blob/main/docs/desktop-shell.md):
-  the window draws the page with Servo.
+How Wandering Years builds its DOM companion on Rusty Engine. It applies the Engine's game-UI
+green path and the conventions from `../rusty-dagger`, fitted to Wandering Years' settled design
+([Wandering Years — Game UI](https://wiki.dragonden.stream/wiki/wandering-years/game-ui)) and rules
+([src/ui/AGENTS.md](AGENTS.md)).
 
 ## Two kinds of UI
 
-**Game UI** is what a player uses: the HUD and hotbar, the pack and journal
-(`screens.ts`), the casting ring (`radial.ts`), the town (`town.ts`), the world map
-(`world.ts`), the loading screen and the pause menu with its options (`menu.ts`,
-`options.ts`). It keeps to the green path and is checked in
-`rusty dev --output window` before it is called done, because the window is what
-ships. A browser tab is for iterating.
+**Game UI** lives inside `.wy-hud` (`shell.ts`): the hotbar-anchored RPG HUD (`overlay.ts`, `compass.ts`,
+`hotbar.ts` — top compass strip with no minimap, mixed-slot hotbar + mode cue, smooth vitals + status
+effect badges, unified contextual prompt, reading-pace outcome feed), the controller-friendly **Command
+Radial** (`command-radial.ts`, `X` / pad `Select`), the unified tabbed **RPG Player Menu** (`screens.ts`:
+Pack & Gear with Item Action Bar, pointer + keyboard/controller `drag.ts`, and two-pane Sled/Container
+`transfer.ts`; Character & Status sheet `character.ts`; split-pane Fieldcraft `fieldcraft.ts`; paper
+Journal & Local Map `map.ts`), the provisional casting ring (`radial.ts`, reachable from the Command
+Radial's Field Tools submenu), town conversations (`town.ts`), the 3D world map HUD (`world.ts`), the
+modal loading screen (`loading.ts`), and the Title / Pause menu with options (`title.ts`, `menu.ts`,
+`options.ts`). It obeys Servo window rules and is verified in `rusty dev --output window` at 1920×1080
+or larger.
 
-**Diagnostic UI** is for developers and agents. It is the developer tools
-(`developer.ts`): the Engine's developer shell docked beside play, outside every
-game surface, opened with **`** or the menu's **Developer tools**. Its product
-panels are **Craft** (every published fact, the building and landscape-study
-shortcuts, the controls) and **Casting** (the development magic compiler, #10529).
-With `rusty dev --live-debug` it adds the Engine's console, scene, view and metrics.
-Each product panel is marked as diagnostic UI. It may use any browser feature, and
-its needs never shape a game surface.
+**Diagnostic UI** (`developer.ts`, `actions.ts`, `casting.ts`, `observe.ts`, `hud.ts`) mounts outside
+`.wy-hud` and never shapes a game surface. It opens with `` ` `` or through the collapsed diagnostic
+disclosure in the Pause/Title menu; no floating developer button sits on the gameplay HUD.
 
-C# owns every game fact; the page draws the projection and claims the product's
-intents. It never decides a rule or holds game state.
+## Central theme, scale, and Servo hardening
 
-## Input
+- **Single visual control panel (`tokens.css`):** All colors, typefaces (`Playfair Display`,
+  `Spectral SC`, `Libre Baskerville` shipped as static `.woff2` files in `src/ui/fonts/`), borders,
+  radii, scrims, and panel/slot dimensions live here, defaulting to **1840s Frontier Ledger**.
+- **Skin & layout separation (`skin.css`, `skin.ts`, `layout.css`):** Screens lay out in `rem` via
+  `layout.css` and apply semantic hooks (`.wy-frame`, `.wy-frame[data-surface="paper"]`, `.wy-panel`,
+  `.wy-slot`, `.wy-bar`). Plain CSS renders cleanly from `tokens.css` today; a future 9-slice/icon
+  art kit plugs into `skin.ts` without touching screens.
+- **Scale (`scale.ts`):** Single owner of `context.ui.setScale` (1920×1080 = scale 1), driven by the
+  persisted `uiscale` option (`GameOptions.UiScalePercent`, 0 = Automatic) projected in `projection`.
+- **Structured projections (`projection.ts`):** Runtime type guards validate structured C# arrays and
+  objects emitted by `ProductUiProjection` (`UiValueBuilder`) — active status effects from
+  `PlayerStatusEffects` (`statuses`), mixed-slot hotbar entries (`hotbarEntries`), and UI scale
+  preferences (`uiScale`, `uiScaleRange`) — so DOM surfaces render C#-owned meaning without guessing.
+- **Servo shims:** `select-list.ts` replaces native `<select>` popups (including inside
+  `@rusty-engine/video-options`), `range.ts` enables slider dragging/arrows, `scrollbar.ts` draws
+  scrollbars, `tooltip.ts` renders `data-tooltip` on hover and focus, `confirm.ts` provides a drawn
+  modal confirmation, and `redraw.ts` preserves focus across per-update snapshots.
 
-**One interaction owner** (`interaction.ts`). A surface that needs the cursor sets
-its flag through `layers.open` (`layers.ts`): the pack or journal, the ring, the
-menu and the developer tools. While any is open the page is in interface mode
-(`context.ui.setInteractionMode('interface')`), which frees the pointer; when the
-last closes the page returns to gameplay and calls `context.ui.focusGameplay()`, so
-the pointer comes back without a click (in a browser, only on a click or key the
-browser counts as a gesture; Escape is not one). The world map and a town
-conversation are free-cursor scenes (the map's clicks reach C# as canvas
-positions), so they stay in gameplay with `context.ui.setCursorMode('unlocked')`
-and return to `'pointer-lock'` when they close. `world.ts` marks such a scene
-(`layers.scene`) before it releases the pointer, so the interaction owner does
-not take that release for Escape and open the menu over the conversation or the
-map. Towns are walked (#11405): facing a keeper within reach shows the use key
-(R) that talks to them, which C# reads as gameplay input.
+## Input and navigation
 
-**Escape.** Under pointer lock the browser and the desktop shell spend Escape on
-ending the lock, and the page sees only the lock end. A lock lost in play with no
-surface open is the player asking for the menu, so one press opens it. Escape from
-an open surface closes only that surface, innermost first: the developer tools,
-then the casting ring, the pack or journal, then a town conversation. In the menu it steps back out of a page, then closes the menu.
-
-**Claims around a lock change.** The Engine keeps a claim the page makes as the
-lock is lost or taken back, in the window as in a browser, and delivers it once.
-So the menu claims its pause in the lock loss itself, and the ring claims its
-composition and returns play the pointer in the same step. The menu still closes
-only when the product publishes `menuPaused` as 0, because pausing is C#'s fact.
-
-**Controller.** In play C# reads the pad (Start toggles the menu). While a surface
-holds interface mode the pad's buttons reach the page through `context.input`; the
-menu takes Start there to step back or continue.
-
-## Building controls
-
-- Each surface is its own module in `src/ui`; `main.ts` only mounts them.
-- Build controls once and relabel them from the projection. A press on a node
-  replaced under the pointer never becomes a click.
-- Servo lacks `:has()`, `::backdrop` and `autofocus`; draw tooltips and keep an
-  inline SVG's look in its attributes.
+- **One interaction owner (`interaction.ts`):** Tracks open cursor surfaces (`layers.ts`) and switches
+  between `'interface'` and `'gameplay'`, calling `context.ui.focusGameplay()` on resume. Free-cursor
+  3D scenes (world map, town conversation) mark `layers.scene` before unlocking so pointer-lock loss
+  is not taken for Escape.
+- **One focus navigator (`navigation.ts`):** Every cursor-holding surface registers in `main.ts` in
+  priority order (`loading` > `select-list` > `confirm` > `menu` > `casting-ring` > `screens` >
+  `travel-event` > `town` > `world-map` > `title`). Handles Tab wrapping, spatial arrow/D-pad/stick
+  movement, Escape/B back, LB/RB tab stepping, `.keyed-navigation` focus rings for Servo, and
+  device-aware footer hints.

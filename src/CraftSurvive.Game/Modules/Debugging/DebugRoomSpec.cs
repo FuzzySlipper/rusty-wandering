@@ -101,6 +101,21 @@ internal readonly record struct DebugRoomCreatureSpawn(
     int Count = 1,
     string StartState = "default");
 
+/// <summary>An interactive E-to-press console pedestal button placed inside a debug room (e.g. combat-lab).</summary>
+internal readonly record struct DebugRoomButton(
+    string Id,
+    string Action,
+    Vector3 Position,
+    Color CapColor,
+    string Prompt,
+    string Label);
+
+/// <summary>Wandering bounds and default passive/ignore-player flag for arena target creatures inside a debug room.</summary>
+internal readonly record struct DebugRoomWanderArea(
+    Vector2 Min,
+    Vector2 Max,
+    bool PassiveByDefault = true);
+
 /// <summary>
 /// Pure, Engine-free blueprint of one artificial debug room: its voxel grid, Ancient masonry annotations,
 /// ice sheets, footing zones, lights, overlay markers, and spawn pose. Directly inspectable in managed tests.
@@ -120,6 +135,8 @@ internal sealed class DebugRoomBlueprint
         IReadOnlyList<DebugRoomLight> lights,
         IReadOnlyList<DebugRoomMistRegion> mistRegions,
         IReadOnlyList<DebugRoomCreatureSpawn> creatureSpawns,
+        IReadOnlyList<DebugRoomButton> buttons,
+        DebugRoomWanderArea? wanderArea,
         Vector3 spawnFeet,
         float spawnYawDegrees,
         float spawnPitchDegrees)
@@ -136,6 +153,8 @@ internal sealed class DebugRoomBlueprint
         Lights = lights;
         MistRegions = mistRegions;
         CreatureSpawns = creatureSpawns;
+        Buttons = buttons;
+        WanderArea = wanderArea;
         SpawnFeet = spawnFeet;
         SpawnYawDegrees = spawnYawDegrees;
         SpawnPitchDegrees = spawnPitchDegrees;
@@ -153,6 +172,8 @@ internal sealed class DebugRoomBlueprint
     internal IReadOnlyList<DebugRoomLight> Lights { get; }
     internal IReadOnlyList<DebugRoomMistRegion> MistRegions { get; }
     internal IReadOnlyList<DebugRoomCreatureSpawn> CreatureSpawns { get; }
+    internal IReadOnlyList<DebugRoomButton> Buttons { get; }
+    internal DebugRoomWanderArea? WanderArea { get; }
     internal Vector3 SpawnFeet { get; }
     internal float SpawnYawDegrees { get; }
     internal float SpawnPitchDegrees { get; }
@@ -246,6 +267,8 @@ internal sealed class DebugRoomBuilder
     private readonly List<DebugRoomLight> lights = [];
     private readonly List<DebugRoomMistRegion> mistRegions = [];
     private readonly List<DebugRoomCreatureSpawn> creatureSpawns = [];
+    private readonly List<DebugRoomButton> buttons = [];
+    private DebugRoomWanderArea? wanderArea;
 
     internal DebugRoomBuilder(int sizeX, int sizeY, int sizeZ)
     {
@@ -400,7 +423,21 @@ internal sealed class DebugRoomBuilder
         return this;
     }
 
+    /// <summary>Places an interactive E-to-press console button on a stone pedestal in room-local coordinates.</summary>
+    internal DebugRoomBuilder AddButton(string id, string action, Vector3 position, Color capColor, string prompt, string label)
+    {
+        buttons.Add(new DebugRoomButton(id, action, position, capColor, prompt, label));
+        return this;
+    }
+
+    /// <summary>Configures passive wandering bounds for arena creatures inside this debug room.</summary>
+    internal DebugRoomBuilder SetWanderArea(Vector2 min, Vector2 max, bool passiveByDefault = true)
+    {
+        wanderArea = new DebugRoomWanderArea(min, max, passiveByDefault);
+        return this;
+    }
+
     internal DebugRoomBlueprint Build(Vector3 spawnFeet, float spawnYawDegrees = 0f, float spawnPitchDegrees = -10f) =>
         new(sizeX, sizeY, sizeZ, cells, ancientMasonry, iceSheets, footingZones, markers, zoneBoxes, lights,
-            mistRegions, creatureSpawns, spawnFeet, spawnYawDegrees, spawnPitchDegrees);
+            mistRegions, creatureSpawns, buttons, wanderArea, spawnFeet, spawnYawDegrees, spawnPitchDegrees);
 }

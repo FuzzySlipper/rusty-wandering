@@ -4,7 +4,7 @@
 //
 // usage: node scripts/ui-tsc.mjs --types <rusty-engine-product-ui.d.ts> [--check]
 import { execFile } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -34,6 +34,26 @@ export async function compileUi(types, { check = false } = {}) {
     await rm(join(generated, 'source'), { recursive: true, force: true });
   }
   await promisify(execFile)(process.execPath, args, { cwd: repositoryRoot });
+  if (!check) {
+    // Copy stylesheets and static fonts beside the compiled modules so the desktop window and browser serve them.
+    const outDir = join(generated, 'source');
+    await mkdir(outDir, { recursive: true });
+    for (const entry of await readdir(uiRoot, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.css')) {
+        await copyFile(join(uiRoot, entry.name), join(outDir, entry.name));
+      }
+    }
+    const fontsSrc = join(uiRoot, 'fonts');
+    if (existsSync(fontsSrc)) {
+      const fontsOut = join(outDir, 'fonts');
+      await mkdir(fontsOut, { recursive: true });
+      for (const entry of await readdir(fontsSrc, { withFileTypes: true })) {
+        if (entry.isFile()) {
+          await copyFile(join(fontsSrc, entry.name), join(fontsOut, entry.name));
+        }
+      }
+    }
+  }
 }
 
 // The compiler's entry point. Resolved through node_modules as usual; where pnpm's link there cannot be

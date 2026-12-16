@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Dungeons;
@@ -1073,6 +1074,138 @@ Check.Section("Guideline physics, mist-sump crossing, fade-ribbon gnaw/sever/sec
             projectedLine = Encoding.UTF8.GetString(pUtf8.Slice((int)pNodes[i].TextOffset, (int)pNodes[i].TextLen));
     }
     Check.Equal("UNDER ATTACK 22.0m · 82% · 9m away!", projectedLine, "ProductUiProjection publishes guideline HUD cue");
+});
+
+Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee swing machine, and HUD projection", () =>
+{
+    // 1. combat-lab is registered in DebugRoomCatalog with non-editable sunlit courtyard, 7 buttons, passive wander area, and 4 default spawns.
+    DebugRoomSpec? spec = DebugRoomCatalog.Find(DebugRoomCatalog.CombatLabId);
+    Check.That(spec is not null && !spec.AllowEditing, "combat-lab is registered as a non-editable debug room");
+    DebugRoomBlueprint arena = spec!.BuildBlueprint();
+    Check.Equal(7, arena.Buttons.Count, "combat-lab places 7 tactile E-to-press console buttons");
+    Check.That(arena.Buttons.Any(b => b.Id == "respawn-pack" && b.Action == "respawn-pack"), "combat-lab includes respawn-pack button");
+    Check.That(arena.Buttons.Any(b => b.Id == "toggle-aggro" && b.Action == "toggle-aggro"), "combat-lab includes toggle-aggro button");
+    Check.That(arena.Buttons.Any(b => b.Id == "spawn-gaunt" && b.Action == "spawn:gaunt"), "combat-lab includes individual enemy spawn button");
+    Check.That(arena.Buttons.Any(b => b.Id == "clear-all" && b.Action == "clear-all"), "combat-lab includes clear-all button");
+    Check.That(arena.WanderArea is { PassiveByDefault: true }, "combat-lab enemies ignore the player by default in passive wander area");
+    Check.Equal(4, arena.CreatureSpawns.Count, "combat-lab starts with a mixed 4-enemy target pack");
+    Check.That(arena.SpawnFeet.Z > arena.Buttons[0].Position.Z, "player spawns on the console deck facing the buttons and arena gallery");
+
+    // 2. WeaponCatalog & MeleeSwingMachine cadence (Idle -> Windup -> Active -> Recovery -> Idle) + hit deduplication.
+    Check.Equal(4, WeaponCatalog.All.Count, "WeaponCatalog defines blade, hatchet, spear, and fists");
+    MeleeSwingMachine machine = new();
+    Check.Equal(WeaponCatalog.BladeId, machine.Equipped.Id, "MeleeSwingMachine defaults to Frontier Blade");
+    Check.That(machine.Select(WeaponCatalog.SpearId) && machine.Equipped.Id == WeaponCatalog.SpearId, "Select switches equipped weapon when idle");
+    Check.That(machine.BeginSwing() && machine.Busy && machine.Phase == MeleeSwingPhase.Windup, "BeginSwing enters Windup phase");
+    Check.That(!machine.Select(WeaponCatalog.HatchetId), "Cannot switch weapons mid-swing");
+
+    bool sawActive = false, sawRecovery = false;
+    int activeFrames = 0;
+    for (int i = 0; i < 120 && machine.Busy; i++)
+    {
+        bool active = machine.Step(1f / 60f);
+        if (active) { sawActive = true; activeFrames++; }
+        if (machine.Phase == MeleeSwingPhase.Recovery) sawRecovery = true;
+    }
+    Check.That(sawActive && activeFrames >= 3 && sawRecovery && !machine.Busy && machine.Phase == MeleeSwingPhase.Idle,
+        $"swing completes Windup -> Active ({activeFrames} frames) -> Recovery -> Idle cleanly");
+    Check.Equal(1, machine.SwingCount, "SwingCount increments once per completed swing");
+
+    // 3. PlayerInputState reports PrimaryClickRequested independently of terrain edits.
+    PlayerInputState input = new();
+    ProductInputEvent[] clickEvents =
+    [
+        default(ProductInputEvent) with { Kind = InputEventKind.PointerButton, Edge = InputEdge.Pressed, PointerButton = PointerButton.Primary },
+    ];
+    PlayerInputFrame clickFrame = input.Consume(clickEvents, 1f / 60f);
+    Check.That(clickFrame.PrimaryClickRequested, "Primary mouse click sets PrimaryClickRequested");
+    PlayerInputFrame nextFrame = input.Consume([], 1f / 60f);
+    Check.That(!nextFrame.PrimaryClickRequested, "PrimaryClickRequested is one-shot and clears on the next frame");
+
+    // 4. ProductUiProjection publishes the combat HUD field cleanly.
+    UiValue projected = ProductUiProjection.Create(
+        sceneFacts: null,
+        player: new PlayerUiFacts(17d, 3.55d, 36.2d, 0d, -8d, true, false)
+        {
+            DebugRoom = DebugRoomCatalog.CombatLabId,
+            Combat = "Frontier Blade [1-4/LMB/J] · AI: PASSIVE (ignore) · targets 4",
+        },
+        discovery: null, actions: null, conditions: null, survival: null, inventory: null, dungeon: null);
+    string? projectedCombat = null;
+    ReadOnlySpan<StructuredValueNode> cNodes = projected.Nodes.Span;
+    ReadOnlySpan<byte> cUtf8 = projected.Utf8.Span;
+    for (int i = 1; i < cNodes.Length; i++)
+    {
+        if (cNodes[i].Kind == StructuredValueKind.String
+            && Encoding.UTF8.GetString(cUtf8.Slice((int)cNodes[i].KeyOffset, (int)cNodes[i].KeyLen)) == "combat")
+            projectedCombat = Encoding.UTF8.GetString(cUtf8.Slice((int)cNodes[i].TextOffset, (int)cNodes[i].TextLen));
+    }
+    Check.Equal("Frontier Blade [1-4/LMB/J] · AI: PASSIVE (ignore) · targets 4", projectedCombat, "ProductUiProjection publishes combat HUD row");
+});
+
+Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees (#11091, #11785)", () =>
+{
+    PlayerUiFacts afflicted = new(0, 1.7, 0, 0, 0, true, false)
+    {
+        SporeMarkSeconds = 12.5,
+        SporeMarkShare = 0.5,
+        Seized = true,
+        SeizedStruggle = 0.4,
+        NumbSeconds = 6.0,
+        Footing = "Ice",
+    };
+    SurvivalUiFacts exposed = new(Satiety: 10, Breath: 10, MaximumBreath: 10, LastHarm: "", Wetness: 45, Chill: 70, Weather: "Storm", Sheltered: false);
+    DungeonUiFacts darkLantern = new("inside", 1, "", false, false, "", LanternPhase: "Out");
+    InventoryUiFacts pack = new("Torch", "0|torch|Torch|3|light;2|rations|Rations|1|food", "", 4, 20, 3, "")
+    {
+        HotbarSlots = 4,
+        PackSlots = 8,
+        Selected = 0,
+    };
+
+    IReadOnlyList<PlayerStatusEffect> collected = PlayerStatusEffects.Collect(afflicted, exposed, darkLantern);
+    HashSet<string> ids = [.. collected.Select(s => s.Id)];
+    Check.That(ids.Contains("seized") && ids.Contains("numbed") && ids.Contains("spore-mark")
+        && ids.Contains("lantern-dark") && ids.Contains("chill") && ids.Contains("wet")
+        && ids.Contains("hunger") && ids.Contains("footing"),
+        "PlayerStatusEffects collects every active ruin hazard, lantern drain, survival, and footing condition");
+
+    UiValue projected = ProductUiProjection.Create(
+        sceneFacts: null,
+        player: afflicted,
+        discovery: null,
+        actions: null,
+        conditions: null,
+        survival: exposed,
+        inventory: pack,
+        dungeon: darkLantern,
+        uiScale: 1.25);
+
+    ReadOnlySpan<StructuredValueNode> nodes = projected.Nodes.Span;
+    ReadOnlySpan<byte> utf8 = projected.Utf8.Span;
+    bool hasStatusesArray = false;
+    bool hasHotbarArray = false;
+    bool hasScaleRange = false;
+    double? projectedScale = null;
+    for (int i = 0; i < nodes.Length; i++)
+    {
+        StructuredValueNode node = nodes[i];
+        if (node.KeyLen == 0) continue;
+        string key = System.Text.Encoding.UTF8.GetString(utf8.Slice((int)node.KeyOffset, (int)node.KeyLen));
+        if (key == "statuses" && node.Kind == StructuredValueKind.Array && node.ChildCount == (uint)collected.Count)
+            hasStatusesArray = true;
+        else if (key == "hotbarEntries" && node.Kind == StructuredValueKind.Array && node.ChildCount == 4)
+            hasHotbarArray = true;
+        else if (key == "uiScaleRange" && node.Kind == StructuredValueKind.Object && node.ChildCount == 3)
+            hasScaleRange = true;
+        else if (key == "uiScale" && node.Kind == StructuredValueKind.Number)
+            projectedScale = node.NumberValue;
+    }
+
+    Check.That(hasStatusesArray, "ProductUiProjection emits structured statuses[] array matching PlayerStatusEffects");
+    Check.That(hasHotbarArray, "ProductUiProjection emits structured hotbarEntries[] array matching hotbar slot count");
+    Check.That(hasScaleRange, "ProductUiProjection emits structured uiScaleRange object");
+    Check.Equal(1.25d, projectedScale ?? 0d, "ProductUiProjection emits explicit uiScale number");
 });
 
 return Check.Finish("Observation");

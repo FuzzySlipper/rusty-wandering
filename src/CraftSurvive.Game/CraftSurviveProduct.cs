@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Chemistry;
 using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Audio;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Discovery;
@@ -90,6 +91,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private DungeonModule dungeons = null!;
     /// <summary>The player's mist-sump guideline (#10173): Verlet rope physics, visuals, fray, and fade-ribbon defense.</summary>
     private GuidelineModule guideline = null!;
+    /// <summary>First-person melee combat, headless Parahuman held-weapon arms, and debug-room console buttons.</summary>
+    private CombatModule combat = null!;
     private readonly EntityStoreDebugModule entityDebug = new();
     private readonly DebugOverlayHost debugOverlays;
     private readonly ObserverCamera observerCamera;
@@ -159,7 +162,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         music = new MusicSystem(engine, context.Content);
         optionsStore = new GameOptionsStore(context.Engine);
         gameOptions = optionsStore.Load();
-        ui.PublishOptions(gameOptions.Describe());
+        ui.PublishOptions(gameOptions.Describe(), gameOptions.UiScaleFactor);
         worlds = new WorldCatalog(engine, store);
         if (worlds.HasWorld) CreateWorld();
         creatureDebug = new CreatureDebugModule(() => Owner(creatures));
@@ -279,6 +282,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.GuidelineHud = () => guideline.HudSummary;
         creatures.SelectLineTarget = guideline.SelectAttackTarget;
         creatures.GnawLine = guideline.ApplyGnaw;
+        // First-person melee combat, headless Parahuman FPS arms, and interactive debug-room buttons.
+        combat = new CombatModule(context.Engine, context.Content, player, creatures, frame, cues);
+        player.InteractButtonHandler = combat.TryPressFocusedButton;
+        player.CombatHud = () => combat.HudSummary;
         player.DebugRoomChanged += OnDebugRoomChanged;
         // An implement-carrier's crescent drinks the player's lantern (#10966): the creature rules set the dungeon module's drained state.
         creatures.Lantern = dungeons.LanternState;
@@ -323,7 +330,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, weather, snow, riverStage, dungeons, guideline, survival, creatures, wildlife, birds, parties, chemistry];
+        simulationModules = [conditions, weather, snow, riverStage, dungeons, guideline, combat, survival, creatures, wildlife, birds, parties, chemistry];
         interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
@@ -390,6 +397,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         guideline?.Reset();
         if (!worldBuilt)
             return;
+        combat?.OnDebugRoomEntered(room);
         if (room is null)
         {
             sky.Underground(below: false, conditions.Time);
@@ -434,7 +442,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         gameOptions = gameOptions.With(id, value);
         optionsStore.Save(gameOptions);
         ApplyOptions();
-        ui.PublishOptions(gameOptions.Describe());
+        ui.PublishOptions(gameOptions.Describe(), gameOptions.UiScaleFactor);
         GameOptionSpec spec = GameOptions.Specs.First(spec => spec.Id == id);
         return optionsStore.LastFailure is string failure
             ? $"{spec.Label} {value} {spec.Unit} for this session (not kept: {failure})"
@@ -495,6 +503,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ReleaseTowns();
         creatureStyle.Clear();
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+        combat?.AfterAppearanceSnapshot(drawn: false);
         townPresence?.AfterAppearanceSnapshot();
         peoplePresence?.AfterAppearanceSnapshot(drawn: false);
         peoplePortrait?.AfterAppearanceSnapshot(peoplePresence);
@@ -579,6 +588,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             clear: () => { if (!worldBuilt) return "no world"; guideline.Reset(); return guideline.Readout(); },
             tug: () => worldBuilt ? guideline.PulseTugFromCommand() : "no world",
             sever: () => worldBuilt ? guideline.SeverFromCommand() : "no world")));
+        RequireRegistration(registrar.Register(new CombatDebugModule(
+            status: () => worldBuilt ? combat.Readout() : "no world",
+            weapon: id => worldBuilt ? combat.SelectWeaponFromCommand(id) : "no world",
+            swing: () => worldBuilt ? combat.SwingFromCommand() : "no world",
+            aggro: mode => worldBuilt ? combat.SetAggroFromCommand(mode) : "no world",
+            spawn: (kind, count) => worldBuilt ? combat.SpawnInArenaFromCommand(kind, count) : "no world",
+            respawn: () => worldBuilt ? combat.RespawnPackFromCommand() : "no world",
+            clear: () => worldBuilt ? combat.ClearArenaFromCommand() : "no world",
+            button: id => worldBuilt ? combat.PressButtonFromCommand(id) : "no world")));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
@@ -1068,7 +1086,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // The facts are gathered into one list kept across updates (#10907): a new array of a few thousand every update went to
         // the large object heap and brought on the collector's slow collections.
         ReadOnlySpan<AppearanceFact> facts;
-        if (town.Open || !mapOpen || mapView is null)
+        bool sceneDrawn = town.Open || !mapOpen || mapView is null;
+        bool showFirstPerson = sceneDrawn && !observerCamera.Active && !town.Open && !OnTitle;
+        if (sceneDrawn)
         {
             snapshotFacts.Clear();
             snapshotParts.Clear();
@@ -1080,6 +1100,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (player.ActiveDebugRoom is DebugRoomSession activeDebugRoom)
                 Gather("debugRoom", () => activeDebugRoom.AppearanceFacts);
             Gather("guideline", () => guideline.AppearanceFacts);
+            Gather("combat", () => combat.AppearanceFacts(showFirstPerson));
             Gather("sled", SledFacts);
             Gather("boat", BoatFacts);
             AddOverworldFacts(snapshotFacts);
@@ -1092,22 +1113,23 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         else
         {
             snapshotOwners.Clear();
-            facts = mapView.Facts;
+            facts = mapView!.Facts;
         }
 
         mapView?.Profile.Mark("snapshot.facts");
         // The Engine's publish, and the retired resources the owners let go after it, are the Engine's share (#10907).
         long publishing = System.Diagnostics.Stopwatch.GetTimestamp();
         // Worn pieces are hung from their joints first: the snapshot keeps a binding, but cannot make one (#10956).
-        wildlife.BeforeAppearanceSnapshot(drawn: town.Open || !mapOpen || mapView is null);
+        wildlife.BeforeAppearanceSnapshot(drawn: sceneDrawn);
         engine.Graphics.PublishSnapshot(facts);
         mapView?.Profile.Mark("snapshot.publish");
         creatures.AfterAppearanceSnapshot();
-        wildlife.AfterAppearanceSnapshot(drawn: town.Open || !mapOpen || mapView is null);
+        wildlife.AfterAppearanceSnapshot(drawn: sceneDrawn);
         birds.AfterAppearanceSnapshot();
         parties.AfterAppearanceSnapshot();
         dungeons.AfterAppearanceSnapshot();
         guideline.AfterAppearanceSnapshot();
+        combat.AfterAppearanceSnapshot(drawn: showFirstPerson);
         terrain.AfterAppearanceSnapshot();
         chemistry.AfterAppearanceSnapshot();
         townPresence?.AfterAppearanceSnapshot();

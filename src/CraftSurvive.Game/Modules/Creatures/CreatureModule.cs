@@ -244,6 +244,7 @@ internal sealed partial class CreatureModule : IProductModule
         released += roster.Release(gone);
         foreach ((CreatureSpace, float, float) key in navigations.Keys.Where(key => key.Space.Gone).ToArray()) navigations.Remove(key);
         foreach (CreatureSpace space in nextGrid.Keys.Where(space => space.Gone).ToArray()) nextGrid.Remove(space);
+        ReleaseGonePolicies();
     }
 
     /// <summary>The navigation of the space the player is in (the walking session's when that space holds no creatures), for readouts.</summary>
@@ -348,7 +349,7 @@ internal sealed partial class CreatureModule : IProductModule
         // otherwise, whichever space the player is in; a space let go takes its creatures with it.
         ReleaseGone();
         CreatureSpace? here = PlayerSpace;
-        if (player.AttackRequested)
+        if (player.AttackRequested && !ExternalCombatHandlesAttacks)
         {
             lastPlayerAttack = PlayerAttack();
         }
@@ -367,19 +368,19 @@ internal sealed partial class CreatureModule : IProductModule
         long routingStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         long queriesBefore = here is null ? 0 : NavigationsIn(here).Sum(navigation => navigation.Queries);
         if (here == walking) CloseAmbush();
-        // While the test aid hides the player (#10878) nothing sees them, so a hunt turns to a search where they stand.
-        HashSet<int> seeing = here is null || step < unseenUntil ? [] : Sense(playerWorld, here);
+        // While the test aid hides the player (#10878) or the space is in passive combat-arena mode, nothing sees them.
+        HashSet<int> seeing = here is null || step < unseenUntil || IsSpacePassive(here) ? [] : Sense(playerWorld, here);
         // A whole seal (#10961) hides those on its far side.
         if (seals.Count > 0) seeing.RemoveWhere(id => roster.TryGet(id, out Creature seen) && SealedOff(seen, player.WorldFeetPosition));
         // Fog foes sense by what they hear, not by sight (#10985), and only while the player is in the mist with them.
         fogClear.Clear();
-        if (here is not null && step >= unseenUntil && hunters.Values.Any(hunter => hunter.Floats)) SenseFog(seeing, player.WorldFeetPosition);
+        if (here is not null && step >= unseenUntil && !IsSpacePassive(here) && hunters.Values.Any(hunter => hunter.Floats)) SenseFog(seeing, player.WorldFeetPosition);
         // A pack hunts as one: what one sees they all come for, though a bite still needs its own sight. One still lying at
         // rest calls nothing (#10878): it must wake first, at its own wake range, which a draft shortens from downwind.
-        HashSet<int> alerted = HunterRules.Alerted(seeing, hunters, packAlarms, time.ElapsedSeconds,
+        HashSet<int> alerted = IsSpacePassive(here) ? [] : HunterRules.Alerted(seeing, hunters, packAlarms, time.ElapsedSeconds,
             id => InOwnSight(id, playerWorld) && roster.All.FirstOrDefault(creature => creature.Id == id)?.Behavior.State != CreatureState.Resting);
         // A player marked by a sifter's spores (#10971) draws the ruin hunters about them, seen or not.
-        DrawToMark(alerted, player.WorldFeetPosition, here);
+        if (!IsSpacePassive(here)) DrawToMark(alerted, player.WorldFeetPosition, here);
         (lastSeeing, lastAlerted) = (seeing, alerted);
         Vector3 playerFeet = player.WorldFeetPosition;
         foreach (Creature creature in roster.All.Where(creature => creature.Awake))
@@ -401,6 +402,7 @@ internal sealed partial class CreatureModule : IProductModule
         if (overrides.Count > 0) SteerOverrides();
         // A tender's errand (#10961) has it search its way somewhere of its own.
         if (errands.Count > 0) SteerErrands(playerFeet);
+        TendPassiveWanderers(time.ElapsedSeconds);
         if (time.AdmittedSteps > 0) Route(player.WorldFeetPosition, here);
         // Wall runners (#10975) route over their space's surface grid, derived on the Engine's workers.
         TendSurfaceGrids(player.WorldFeetPosition, here);

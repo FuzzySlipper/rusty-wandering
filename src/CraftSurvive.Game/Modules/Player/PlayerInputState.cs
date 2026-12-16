@@ -31,6 +31,7 @@ internal sealed class PlayerInputState
     private bool buildModeToggle;
 
     private bool attackPending;
+    private bool primaryClickPending;
     private bool castPending;
     private bool lineTogglePending;
 
@@ -85,6 +86,8 @@ internal sealed class PlayerInputState
 
             if (input.Kind == InputEventKind.PointerButton && input.Edge == InputEdge.Pressed)
             {
+                if (input.PointerButton == PointerButton.Primary)
+                    primaryClickPending = true;
                 pendingEdit = input.PointerButton switch
                 {
                     PointerButton.Primary => TerrainEditKind.Clear,
@@ -136,13 +139,15 @@ internal sealed class PlayerInputState
             materialSteps,
             buildModeToggle,
             castPending,
-            lineTogglePending);
+            lineTogglePending,
+            primaryClickPending);
         pendingLookDelta = Vector2.Zero;
         pieceSteps = 0;
         materialSteps = 0;
         buildModeToggle = false;
         pendingEdit = null;
         attackPending = false;
+        primaryClickPending = false;
         castPending = false;
         lineTogglePending = false;
         climbPending = false;
@@ -244,6 +249,7 @@ internal sealed class PlayerInputState
         pendingLookDelta = Vector2.Zero;
         pendingEdit = null;
         attackPending = false;
+        primaryClickPending = false;
         castPending = false;
         lineTogglePending = false;
         climbPending = false;
@@ -389,7 +395,8 @@ internal readonly record struct PlayerInputFrame(
     int MaterialSteps = 0,
     bool BuildModeToggle = false,
     bool CastRequested = false,
-    bool LineToggleRequested = false)
+    bool LineToggleRequested = false,
+    bool PrimaryClickRequested = false)
 {
     /// <summary>Whether this frame represents active sprinting (sprint held with non-zero movement intent).</summary>
     internal bool IsSprinting => SprintRequested && PlanarIntent != Vector2.Zero;

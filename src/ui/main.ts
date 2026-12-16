@@ -1,59 +1,176 @@
 import type { RustyApplicationUiContext } from '@rusty-engine/product-ui';
-import { mountWorld } from './world.js';
-import { mountCastingRing } from './radial.js';
+import { COMMAND_RADIAL_BUTTON, mountCommandRadial } from './command-radial.js';
+import { mountConfirm } from './confirm.js';
 import { mountDeveloperTools } from './developer.js';
-import { element } from './dom.js';
+import { mountHotbar } from './hotbar.js';
 import { mountInteraction } from './interaction.js';
+import { layers } from './layers.js';
 import { mountLoading } from './loading.js';
-import { mountOverlay } from './overlay.js';
 import { mountMenu } from './menu.js';
+import { CONTROLLER, mountNavigation } from './navigation.js';
+import { mountOverlay } from './overlay.js';
+import { mountCastingRing } from './radial.js';
+import { projectionValues } from './hud.js';
+import { readProjectedUiScale } from './projection.js';
+import { mountRangeInput } from './range.js';
+import { mountScale } from './scale.js';
 import { mountScreens } from './screens.js';
+import { mountSelectList } from './select-list.js';
+import { mountShell } from './shell.js';
 import { mountTitleScreen } from './title.js';
+import { mountTooltips } from './tooltip.js';
 import { mountTown } from './town.js';
+import { mountWorld } from './world.js';
 
-const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprints, Ctrl crouches (and dives in water); E takes hold of a wall to climb '
-  + '(and lets go); J attacks; F digs; T starts building, where G places and F removes a piece (Q steps the piece, Z its material), T again switches to the terrain brush (G places, F clears, B changes the brush) and T a third time stops building; 1-9 or the wheel select a hotbar slot and R uses it, or talks to a town keeper you face; '
-  + 'V opens the casting ring (outer trigram, then inner) and C casts what it composed where you aim (the Casting panel); I opens the pack, M the journal of places; Esc closes whichever surface is open (pack, journal, ring, a conversation, these tools), and otherwise pauses the game under the menu (Continue, New world, Options, Developer tools, Quit). ` opens these tools. '
-  + 'Controller: left stick moves, right stick looks, A jumps, B crouches and dives, Y climbs, RT clears, LT places, D-pad down steps building as T does, LB and RB step the hotbar, D-pad up uses or talks, Start pauses.';
+const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprints, Ctrl crouches (and dives in water); E climbs; '
+  + 'J attacks; F digs; T cycles building and terrain brush (G places, F removes, Q steps piece, Z material, B brush); '
+  + '1-9 or wheel select a hotbar slot and R uses it or talks to a town keeper you face; '
+  + 'X opens the Command Radial (quick commands, character, fieldcraft, map, rest, field tools & provisional casting ring); '
+  + 'I opens Pack & Gear, U opens Character & Status, K opens Fieldcraft, M opens Journal & Local Map, Esc closes the open surface or opens the Pause Menu, ` opens Developer Tools. '
+  + 'Controller: left stick moves, right stick looks, A jumps/accepts, B crouches/backs out, Y climbs, LB/RB step hotbar or menu tabs, D-pad up uses or talks, Select opens the Command Radial, Start pauses.';
 
 /**
- * The DOM companion. It shows what the product publishes through the projection and claims the
- * product's action intent; C# owns every game fact and decides what each request does. Game UI - the
- * HUD over the view, the pack and journal screens, the casting ring, the town, the world map and the
- * pause menu over everything - is apart from the diagnostic UI, the developer tools docked beside play
- * (`developer.ts`). One owner (`interaction.ts`) decides interface or gameplay from the open surfaces.
+ * The DOM companion for Wandering Years.
+ *
+ * Mounts one game shell (`shell.ts`) with centralized CSS tokens and skin primitives, one rem
+ * scale owner (`scale.ts`), one interaction-mode owner (`interaction.ts`), one keyboard/controller
+ * focus navigator (`navigation.ts`), and Servo-hardened controls (`select-list`, `range`,
+ * `tooltip`, `confirm`). Diagnostic UI (`developer.ts`) mounts beside the shell, never inside it.
  */
 export function mountProductUi(root: Element, context: RustyApplicationUiContext): Readonly<{ dispose(): void }> {
-  // First, so Escape closes the tools before any game surface sees it.
+  // Diagnostic developer tools mount outside the game shell so game skinning never affects them.
   const developer = mountDeveloperTools(root, context, CONTROLS_HELP);
-  const gameUi = element('div');
-  root.append(gameUi);
-  const disposeOverlay = mountOverlay(gameUi, context.projection);
-  const disposeLoading = mountLoading(gameUi, context.projection);
-  const disposeScreens = mountScreens(gameUi, context.intents, context.projection);
-  const disposeTown = mountTown(root, context.ui, context.intents, context.projection, context.viewport);
-  const disposeRing = mountCastingRing(root, context.intents, context.projection);
-  // After the screens, town and ring, so their own Escape takes precedence.
+  const { shell, dispose: disposeShell } = mountShell(root);
+
+  const playHud = shell.ownerDocument.createElement('div');
+  playHud.className = 'wy-play-hud';
+  shell.append(playHud);
+
+  const scale = mountScale(context.ui);
+  const applyProjectedScale = (envelope: Parameters<typeof projectionValues>[0]): void => {
+    const values = projectionValues(envelope);
+    if (values === null) return;
+    const pref = readProjectedUiScale(values);
+    if (pref !== null) scale.update(pref.chosen, pref.range);
+  };
+  applyProjectedScale(context.projection?.current() ?? null);
+  const unsubscribeScale = context.projection?.subscribe(applyProjectedScale);
+  const tooltips = mountTooltips(shell);
+  const rangeInput = mountRangeInput(shell.ownerDocument);
+
+  let sync = (_focus = false): void => {};
+
+  const confirm = mountConfirm(shell, () => sync());
+  const selectList = mountSelectList(shell, () => sync());
+
   const openDeveloper = (): void => { if (!developer.isOpen()) void developer.toggle(); };
-  const disposeTitle = mountTitleScreen(root, context.input, context.intents, context.projection, openDeveloper);
-  const menu = mountMenu(root, context.input, context.intents, context.projection, openDeveloper);
-  const disposeWorld = mountWorld(root, gameUi, context.ui, context.intents, context.projection);
-  // Escape in play reaches the page only as the pointer lock ending; that is the player asking for the menu.
-  const interaction = mountInteraction(context.ui, { onLockLostInPlay: () => menu.pause() });
+
+  const disposeOverlay = mountOverlay(playHud, context.projection);
+  const hotbar = mountHotbar(playHud, context.intents, context.projection);
+  const loading = mountLoading(shell, context.projection);
+  const world = mountWorld(shell, playHud, context.ui, context.intents, context.projection, () => sync());
+  const screens = mountScreens(shell, context.intents, context.projection, {
+    onOpenWorldMap: () => world.open(),
+    onPackOpenChange: (open) => hotbar.setSuppressed(open),
+  });
+  const town = mountTown(shell, context.ui, context.intents, context.projection, context.viewport);
+  const castingRing = mountCastingRing(shell, context.intents, context.projection);
+  const title = mountTitleScreen(shell, context.intents, context.projection, openDeveloper, confirm, () => sync());
+  const menu = mountMenu(shell, context.intents, context.projection, {
+    openDeveloper,
+    openWorldMap: () => world.open(),
+    openPack: () => screens.open('pack'),
+    openCharacter: () => screens.open('character'),
+    confirm,
+    onStateChange: () => sync(),
+  });
+  const commandRadial = mountCommandRadial(shell, context.intents, context.projection, {
+    openPack: () => screens.open('pack'),
+    openCharacter: () => screens.open('character'),
+    openFieldcraft: () => screens.open('fieldcraft'),
+    openJournal: () => screens.open('journal'),
+    openWorldMap: () => world.open(),
+    openMenu: () => menu.pause(),
+    openCastingRing: () => castingRing.open(),
+    isWorldMapOpen: () => world.isOpen(),
+  });
+
+  const navigation = mountNavigation(shell, context.input, {
+    isBlocked: () => layers.developer,
+    onPlayEscape: () => {
+      if (!loading.isOpen() && !title.isOpen() && !menu.isOpen()) menu.pause();
+    },
+    captureButton: (button) => {
+      if (loading.isOpen()) return true;
+      if (button === COMMAND_RADIAL_BUTTON && commandRadial.isOpen()) {
+        commandRadial.close();
+        return true;
+      }
+      return false;
+    },
+    onButton: (button) => {
+      if (confirm.open() || selectList.isOpen()) return;
+      if (button === COMMAND_RADIAL_BUTTON && !title.isOpen() && !menu.isOpen() && !screens.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen()) {
+        commandRadial.open();
+        return;
+      }
+      if (button !== CONTROLLER.menu) return;
+      if (title.isOpen()) title.start();
+      else if (menu.isOpen()) menu.back();
+    },
+  });
+
+  // Register every interactive game surface in stacking priority order (topmost first).
+  const unregisterSurfaces = [
+    navigation.register({ name: 'loading', root: loading.dialog, layer: 110, isOpen: loading.isOpen, showHints: false }),
+    navigation.register({ name: 'select-list', root: selectList.dialog, layer: 105, isOpen: selectList.isOpen, back: selectList.close, showHints: false }),
+    navigation.register({ name: 'confirm', root: confirm.dialog, layer: 100, isOpen: confirm.open, back: confirm.cancel }),
+    navigation.register({ name: 'menu', root: menu.dialog, layer: 90, isOpen: menu.isOpen, back: menu.back }),
+    navigation.register({ name: 'command-radial', root: commandRadial.dialog, layer: 85, isOpen: commandRadial.isOpen, back: commandRadial.back, showHints: false }),
+    navigation.register({ name: 'casting-ring', root: castingRing.dialog, layer: 80, isOpen: castingRing.isOpen, back: castingRing.back, showHints: false }),
+    navigation.register({ name: 'screens', root: screens.dialog, layer: 70, isOpen: screens.isOpen, back: screens.close, panel: screens.stepTab }),
+    navigation.register({ name: 'travel-event', root: world.eventDialog, layer: 60, isOpen: world.hasEvent }),
+    navigation.register({ name: 'title', root: title.root, layer: 55, isOpen: title.isOpen, back: title.back }),
+    navigation.register({ name: 'town', root: town.root, layer: 50, isOpen: town.isOpen, back: town.back, initialFocus: town.initialFocus }),
+    navigation.register({ name: 'world-map', root: world.screen, layer: 40, isOpen: world.isOpen, back: () => menu.pause(), showHints: false }),
+  ];
+
+  const interaction = mountInteraction(context.ui, {
+    onLockLostInPlay: () => {
+      if (!loading.isOpen() && !title.isOpen() && !menu.isOpen()) menu.pause();
+    },
+    extraNeedsCursor: () => confirm.open() || selectList.isOpen() || world.hasEvent(),
+    onSync: () => {
+      confirm.dropIfOwnerClosed();
+      navigation.refresh();
+    },
+  });
+  sync = (focus = false) => interaction.sync(focus);
+  sync();
 
   return Object.freeze({
     dispose: () => {
+      for (const unregister of unregisterSurfaces) unregister();
       interaction.dispose();
-      disposeTown();
-      disposeRing();
+      navigation.dispose();
+      selectList.dispose();
+      confirm.dispose();
+      rangeInput.dispose();
+      tooltips.dispose();
+      unsubscribeScale?.();
+      scale.dispose();
+      commandRadial.dispose();
+      town.dispose();
+      castingRing.dispose();
       menu.dispose();
-      disposeTitle();
+      title.dispose();
+      hotbar.dispose();
       disposeOverlay();
-      disposeLoading();
-      disposeScreens();
+      loading.dispose();
+      screens.dispose();
+      world.dispose();
       developer.dispose();
-      disposeWorld();
-      gameUi.remove();
+      disposeShell();
     },
   });
 }

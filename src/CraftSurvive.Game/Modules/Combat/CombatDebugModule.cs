@@ -1,0 +1,60 @@
+using Rusty.Engine.Debugging;
+
+namespace CraftSurvive.Game.Modules.Combat;
+
+/// <summary>Live-debug commands for first-person melee combat, Parahuman arms, and the <c>combat-lab</c> arena.</summary>
+public sealed class CombatDebugModule : IDebugCommandModule
+{
+    private readonly Func<string> status;
+    private readonly Func<string, string> weapon;
+    private readonly Func<string> swing;
+    private readonly Func<string, string> aggro;
+    private readonly Func<string, int, string> spawn;
+    private readonly Func<string> respawn;
+    private readonly Func<string> clear;
+    private readonly Func<string, string> button;
+
+    internal CombatDebugModule(
+        Func<string> status,
+        Func<string, string> weapon,
+        Func<string> swing,
+        Func<string, string> aggro,
+        Func<string, int, string> spawn,
+        Func<string> respawn,
+        Func<string> clear,
+        Func<string, string> button)
+    {
+        this.status = status ?? throw new ArgumentNullException(nameof(status));
+        this.weapon = weapon ?? throw new ArgumentNullException(nameof(weapon));
+        this.swing = swing ?? throw new ArgumentNullException(nameof(swing));
+        this.aggro = aggro ?? throw new ArgumentNullException(nameof(aggro));
+        this.spawn = spawn ?? throw new ArgumentNullException(nameof(spawn));
+        this.respawn = respawn ?? throw new ArgumentNullException(nameof(respawn));
+        this.clear = clear ?? throw new ArgumentNullException(nameof(clear));
+        this.button = button ?? throw new ArgumentNullException(nameof(button));
+    }
+
+    [DebugCommand("craft.combat.status", Description = "Reads the equipped weapon, swing state, headless Parahuman arms status, and active combat arena targets/AI mode.")]
+    public string Status() => status();
+
+    [DebugCommand("craft.combat.weapon", Description = "Equips a melee weapon (blade, hatchet, spear, fists, or next).")]
+    public string Weapon(string id = "next") => weapon(id);
+
+    [DebugCommand("craft.combat.swing", Description = "Triggers one melee weapon swing along the player's current view.")]
+    public string Swing() => swing();
+
+    [DebugCommand("craft.combat.aggro", Description = "Sets combat arena enemies to passive (ignore player), hostile (live AI), or toggle.")]
+    public string Aggro(string mode = "toggle") => aggro(mode);
+
+    [DebugCommand("craft.combat.spawn", Description = "Spawns count of any hunter creature kind (e.g. gaunt, axe-beak, drift-runner, collector, reaper) into the active debug room.")]
+    public string Spawn(string kind = "gaunt", int count = 1) => spawn(kind, count);
+
+    [DebugCommand("craft.combat.respawn", Description = "Clears and respawns the default mixed target pack inside the active combat arena.")]
+    public string Respawn() => respawn();
+
+    [DebugCommand("craft.combat.clear", Description = "Clears all enemies in the active combat arena and restores player health to full.")]
+    public string Clear() => clear();
+
+    [DebugCommand("craft.combat.button", Description = "Presses the focused console button (use) or a specific debug-room button by id.")]
+    public string Button(string id = "use") => button(id);
+}

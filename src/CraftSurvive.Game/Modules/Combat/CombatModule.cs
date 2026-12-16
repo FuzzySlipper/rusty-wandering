@@ -1,0 +1,466 @@
+using System.Globalization;
+using System.Numerics;
+using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+
+namespace CraftSurvive.Game.Modules.Combat;
+
+/// <summary>
+/// Product module owning first-person melee combat, headless Parahuman held-weapon presentation,
+/// and interactive debug-room console buttons (such as <c>combat-lab</c>'s enemy spawners, passive/hostile
+/// AI toggle, weapon rack, and arena reset).
+/// </summary>
+internal sealed class CombatModule : IProductModule
+{
+    private const float NoticeDurationSeconds = 3.2f;
+
+    private static readonly (string KindId, Vector3 RoomFeet)[] DefaultArenaPack =
+    [
+        ("gaunt", new Vector3(11.0f, 2.0f, 16.0f)),
+        ("drift-runner", new Vector3(17.0f, 2.0f, 13.0f)),
+        ("axe-beak", new Vector3(23.0f, 2.0f, 15.0f)),
+        ("collector", new Vector3(15.0f, 2.0f, 9.0f)),
+    ];
+
+    private readonly IEngineContext engine;
+    private readonly PlayerController player;
+    private readonly CreatureModule creatures;
+    private readonly WorldFrame frame;
+    private readonly Cues cues;
+    private readonly MeleeSwingMachine swing = new();
+    private readonly FirstPersonHeldView heldView;
+    private readonly HashSet<int> struckThisSwing = [];
+
+    private string lastOutcome = "ready";
+    private string notice = string.Empty;
+    private float noticeLeft;
+    private int totalHits;
+    private int totalKills;
+    private int spawnCursor;
+
+    internal CombatModule(
+        IEngineContext engine,
+        ProductContent content,
+        PlayerController player,
+        CreatureModule creatures,
+        WorldFrame frame,
+        Cues cues)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        ArgumentNullException.ThrowIfNull(content);
+        this.player = player ?? throw new ArgumentNullException(nameof(player));
+        this.creatures = creatures ?? throw new ArgumentNullException(nameof(creatures));
+        this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
+        this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
+        heldView = new FirstPersonHeldView(engine, content);
+        this.creatures.ExternalCombatHandlesAttacks = true;
+    }
+
+    internal MeleeSwingMachine Swing => swing;
+    internal FirstPersonHeldView HeldView => heldView;
+    internal int TotalHits => totalHits;
+    internal int TotalKills => totalKills;
+
+    internal IEnumerable<AppearanceFact> AppearanceFacts(bool showFirstPerson) =>
+        heldView.Facts(swing, visible: showFirstPerson);
+
+    internal void AfterAppearanceSnapshot(bool drawn) => heldView.AfterAppearanceSnapshot(drawn);
+
+    internal void MarkViewUnpublished() => heldView.MarkUnpublished();
+
+    /// <summary>HUD status line published on the product projection.</summary>
+    internal string HudSummary
+    {
+        get
+        {
+            DebugRoomSession? room = player.ActiveDebugRoom;
+            bool inCombatLab = room?.Spec.Id == DebugRoomCatalog.CombatLabId;
+            if (!inCombatLab && !swing.Busy && noticeLeft <= 0f)
+                return string.Empty;
+
+            string weaponPart = $"{swing.Equipped.Name} [1-4/LMB/J]";
+            string? prompt = null;
+            if (room is not null && room.Blueprint.Buttons.Count > 0)
+            {
+                DebugRoomButton? focused = room.FocusedButton(player.WorldFeetPosition, player.WorldEyePosition, player.AimForward);
+                if (focused is DebugRoomButton btn)
+                    prompt = FormatPrompt(btn, room);
+            }
+
+            if (inCombatLab && room is not null)
+            {
+                bool passive = creatures.IsSpacePassive(room.CreatureSpace);
+                int alive = creatures.CountInSpace(room.CreatureSpace);
+                string aiText = passive ? "AI: PASSIVE (ignore)" : "AI: HOSTILE";
+                string tail = prompt is not null
+                    ? $" · {prompt}"
+                    : noticeLeft > 0f && notice.Length > 0
+                        ? $" · {notice}"
+                        : string.Empty;
+                return string.Create(CultureInfo.InvariantCulture,
+                    $"{weaponPart} · {aiText} · targets {alive}{tail}");
+            }
+
+            return noticeLeft > 0f && notice.Length > 0
+                ? $"{weaponPart} · {notice}"
+                : weaponPart;
+        }
+    }
+
+    public void Start()
+    {
+        heldView.Start();
+        heldView.SetWeapon(swing.Equipped.Id);
+    }
+
+    public void Update(ProductStep step)
+    {
+        float dt = (float)Math.Min(step.ElapsedSeconds, 0.1d);
+        if (noticeLeft > 0f)
+            noticeLeft = MathF.Max(0f, noticeLeft - dt);
+
+        DebugRoomSession? room = player.ActiveDebugRoom;
+        room?.StepButtons(dt);
+
+        // In combat-lab, Digit1..Digit4 switch weapons cleanly.
+        if (room?.Spec.Id == DebugRoomCatalog.CombatLabId)
+        {
+            int pick = player.HotbarRequests.Pick;
+            if (pick >= 0 && pick < WeaponCatalog.All.Count)
+            {
+                WeaponDefinition picked = WeaponCatalog.All[pick];
+                if (swing.Select(picked.Id))
+                {
+                    heldView.SetWeapon(picked.Id);
+                    SetNotice($"Equipped {picked.Name}");
+                }
+            }
+        }
+
+        // Trigger swing on KeyJ everywhere, or Left Click inside non-editable rooms (such as combat-lab and line-lab).
+        bool wantsSwing = player.AttackRequested
+            || (player.PrimaryClickRequested && room is { AllowEditing: false });
+        if (wantsSwing)
+            TryBeginSwing();
+
+        // Advance active melee cadence and resolve spatial hits across the active window.
+        bool activeWindow = swing.Step(dt);
+        if (activeWindow)
+        {
+            MeleeArcResult result = creatures.ResolvePlayerMeleeArc(
+                swing.Equipped,
+                player.WorldEyePosition,
+                player.AimForward,
+                struckThisSwing,
+                IsWallBlocked);
+            if (result.Hits > 0)
+            {
+                totalHits += result.Hits;
+                totalKills += result.Kills;
+                foreach (int id in struckThisSwing)
+                    swing.MarkStruck(id);
+                heldView.TriggerRecoil(result.Kills > 0 ? 1.35f : 0.95f);
+                lastOutcome = result.Summary;
+                SetNotice(result.Summary);
+            }
+            else if (result.Missed > 0 && !swing.HitAnyThisSwing)
+            {
+                lastOutcome = result.Summary;
+                SetNotice(result.Summary);
+            }
+        }
+        else if (!swing.Busy && struckThisSwing.Count > 0)
+        {
+            struckThisSwing.Clear();
+        }
+
+        float horizSpeed = new Vector2(player.Velocity.X, player.Velocity.Z).Length();
+        heldView.Step(dt, horizSpeed, player.Grounded, swing.Busy);
+    }
+
+    public void Restart()
+    {
+        swing.Reset();
+        struckThisSwing.Clear();
+        lastOutcome = "ready";
+        notice = string.Empty;
+        noticeLeft = 0f;
+        heldView.SetWeapon(swing.Equipped.Id);
+        heldView.MarkUnpublished();
+    }
+
+    public void Dispose()
+    {
+        creatures.ExternalCombatHandlesAttacks = false;
+        heldView.Dispose();
+    }
+
+    /// <summary>Called when the player presses E near a debug-room console button; returns true if a button was pressed.</summary>
+    internal bool TryPressFocusedButton()
+    {
+        if (player.ActiveDebugRoom is not DebugRoomSession room || room.Blueprint.Buttons.Count == 0)
+            return false;
+        if (room.PressFocusedButton(player.WorldFeetPosition, player.WorldEyePosition, player.AimForward) is not DebugRoomButton btn)
+            return false;
+        ExecuteButtonAction(room, btn);
+        return true;
+    }
+
+    /// <summary>Executes a debug-room button action by id (for live debug scripts and tests).</summary>
+    internal string PressButtonFromCommand(string idOrUse)
+    {
+        if (player.ActiveDebugRoom is not DebugRoomSession room)
+            return "not in a debug room";
+        DebugRoomButton? btn = string.Equals(idOrUse, "use", StringComparison.OrdinalIgnoreCase)
+            ? room.PressFocusedButton(player.WorldFeetPosition, player.WorldEyePosition, player.AimForward)
+            : room.PressButtonById(idOrUse);
+        if (btn is not DebugRoomButton pressed)
+            return $"no button '{idOrUse}'";
+        return ExecuteButtonAction(room, pressed);
+    }
+
+    /// <summary>Applies room-level passive/wander defaults when entering a debug room.</summary>
+    internal void OnDebugRoomEntered(DebugRoomSession? room)
+    {
+        swing.Reset();
+        struckThisSwing.Clear();
+        heldView.MarkUnpublished();
+
+        if (room is null)
+            return;
+
+        if (room.Blueprint.WanderArea is DebugRoomWanderArea wander)
+        {
+            creatures.SetSpacePassive(room.CreatureSpace, wander.PassiveByDefault, wander.Min, wander.Max);
+        }
+
+        if (room.Spec.Id == DebugRoomCatalog.CombatLabId)
+        {
+            swing.Select(WeaponCatalog.BladeId);
+            heldView.SetWeapon(WeaponCatalog.BladeId);
+            SetNotice("Combat Arena ready · targets PASSIVE (E on buttons, LMB/J to swing, 1-4 weapons)");
+        }
+    }
+
+    internal string SelectWeaponFromCommand(string idOrNext)
+    {
+        if (string.Equals(idOrNext, "next", StringComparison.OrdinalIgnoreCase))
+        {
+            WeaponDefinition next = swing.CycleWeapon();
+            heldView.SetWeapon(next.Id);
+            SetNotice($"Equipped {next.Name}");
+            return Readout();
+        }
+        if (!swing.Select(idOrNext))
+            return $"unknown or busy weapon '{idOrNext}'; available: {string.Join(", ", WeaponCatalog.All.Select(w => w.Id))}";
+        heldView.SetWeapon(swing.Equipped.Id);
+        SetNotice($"Equipped {swing.Equipped.Name}");
+        return Readout();
+    }
+
+    internal string SwingFromCommand()
+    {
+        if (!TryBeginSwing())
+            return $"busy: {Readout()}";
+        return Readout();
+    }
+
+    internal string SetAggroFromCommand(string mode)
+    {
+        if (player.ActiveDebugRoom is not DebugRoomSession room)
+            return "not in a debug room";
+        bool currentlyPassive = creatures.IsSpacePassive(room.CreatureSpace);
+        bool nextPassive = mode.ToLowerInvariant() switch
+        {
+            "passive" or "off" or "ignore" => true,
+            "hostile" or "on" or "aggro" => false,
+            "toggle" => !currentlyPassive,
+            _ => currentlyPassive,
+        };
+        DebugRoomWanderArea? wander = room.Blueprint.WanderArea;
+        creatures.SetSpacePassive(room.CreatureSpace, nextPassive, wander?.Min, wander?.Max);
+        string msg = nextPassive ? "Enemies set to PASSIVE (ignore player)" : "Enemies set to HOSTILE (live AI)";
+        SetNotice(msg);
+        return $"{msg}; {Readout()}";
+    }
+
+    internal string SpawnInArenaFromCommand(string kindId, int count = 1)
+    {
+        if (player.ActiveDebugRoom is not DebugRoomSession room)
+            return "not in a debug room";
+        int spawned = SpawnArenaCreature(room, kindId, count);
+        string msg = spawned > 0
+            ? $"Spawned {spawned} {kindId} in {room.Spec.Id}"
+            : $"Could not spawn '{kindId}' (unknown hunter kind)";
+        SetNotice(msg);
+        return $"{msg}; {Readout()}";
+    }
+
+    internal string RespawnPackFromCommand()
+    {
+        if (player.ActiveDebugRoom is not DebugRoomSession room)
+            return "not in a debug room";
+        int count = RespawnArenaPack(room);
+        string msg = $"Respawned {count} arena targets";
+        SetNotice(msg);
+        return $"{msg}; {Readout()}";
+    }
+
+    internal string ClearArenaFromCommand()
+    {
+        if (player.ActiveDebugRoom is not DebugRoomSession room)
+            return "not in a debug room";
+        int removed = creatures.ClearSpace(room.CreatureSpace);
+        player.Vitals.Restore(player.Vitals.MaximumHealth, player.Vitals.State.Defeats);
+        string msg = $"Cleared {removed} targets & restored health";
+        SetNotice(msg);
+        return $"{msg}; {Readout()}";
+    }
+
+    internal string Readout()
+    {
+        DebugRoomSession? room = player.ActiveDebugRoom;
+        string arena = room is null
+            ? "arena=none"
+            : string.Create(CultureInfo.InvariantCulture,
+                $"arena={room.Spec.Id} passive={creatures.IsSpacePassive(room.CreatureSpace)} targets={creatures.CountInSpace(room.CreatureSpace)}");
+        return string.Create(CultureInfo.InvariantCulture,
+            $"weapon={swing.Equipped.Id} phase={swing.Phase} swings={swing.SwingCount} hits={totalHits} kills={totalKills} arms=[{heldView.StatusSummary}] {arena} last=[{lastOutcome}]");
+    }
+
+    private bool TryBeginSwing()
+    {
+        if (player.Vitals.IsDown || !swing.BeginSwing())
+            return false;
+        struckThisSwing.Clear();
+        cues.Raise(Cue.Swing);
+        return true;
+    }
+
+    private string ExecuteButtonAction(DebugRoomSession room, DebugRoomButton btn)
+    {
+        cues.Raise(Cue.Pickup);
+        switch (btn.Action)
+        {
+            case "respawn-pack":
+            {
+                int count = RespawnArenaPack(room);
+                string msg = $"Respawned {count} wandering targets";
+                SetNotice(msg);
+                return msg;
+            }
+            case "toggle-aggro":
+            {
+                bool nextPassive = !creatures.IsSpacePassive(room.CreatureSpace);
+                DebugRoomWanderArea? wander = room.Blueprint.WanderArea;
+                creatures.SetSpacePassive(room.CreatureSpace, nextPassive, wander?.Min, wander?.Max);
+                string msg = nextPassive ? "Enemies set to PASSIVE (ignore player)" : "Enemies set to HOSTILE (live AI)";
+                SetNotice(msg);
+                return msg;
+            }
+            case "cycle-weapon":
+            {
+                WeaponDefinition next = swing.CycleWeapon();
+                heldView.SetWeapon(next.Id);
+                player.Vitals.Restore(player.Vitals.MaximumHealth, player.Vitals.State.Defeats);
+                string msg = $"Equipped {next.Name} & refilled health";
+                SetNotice(msg);
+                return msg;
+            }
+            case "clear-all":
+            {
+                int removed = creatures.ClearSpace(room.CreatureSpace);
+                player.Vitals.Restore(player.Vitals.MaximumHealth, player.Vitals.State.Defeats);
+                string msg = $"Cleared {removed} targets & healed to full";
+                SetNotice(msg);
+                return msg;
+            }
+            default:
+                if (btn.Action.StartsWith("spawn:", StringComparison.Ordinal))
+                {
+                    string kindId = btn.Action["spawn:".Length..];
+                    int spawned = SpawnArenaCreature(room, kindId, 1);
+                    string msg = spawned > 0 ? $"Spawned {kindId}" : $"Failed to spawn {kindId}";
+                    SetNotice(msg);
+                    return msg;
+                }
+                return $"unknown button action '{btn.Action}'";
+        }
+    }
+
+    private int RespawnArenaPack(DebugRoomSession room)
+    {
+        creatures.ClearSpace(room.CreatureSpace);
+        int total = 0;
+        if (room.Blueprint.CreatureSpawns.Count > 0)
+        {
+            foreach (DebugRoomCreatureSpawn spawn in room.Blueprint.CreatureSpawns)
+                total += creatures.SpawnInSpace(room.CreatureSpace, spawn.KindId, room.ToSession(spawn.Feet), spawn.Count, spawn.StartState);
+        }
+        else
+        {
+            foreach ((string kindId, Vector3 roomFeet) in DefaultArenaPack)
+                total += creatures.SpawnInSpace(room.CreatureSpace, kindId, room.ToSession(roomFeet), 1, "idle");
+        }
+        return total;
+    }
+
+    private int SpawnArenaCreature(DebugRoomSession room, string kindId, int count)
+    {
+        DebugRoomWanderArea? wander = room.Blueprint.WanderArea;
+        float x = wander is DebugRoomWanderArea w
+            ? float.Lerp(w.Min.X + 2f, w.Max.X - 2f, ((spawnCursor * 37) % 100) / 100f)
+            : 17f;
+        float z = wander is DebugRoomWanderArea w2
+            ? float.Lerp(w2.Min.Y + 3f, w2.Max.Y - 3f, ((spawnCursor * 53 + 29) % 100) / 100f)
+            : 15f;
+        spawnCursor++;
+        Vector3 spot = room.ToSession(new Vector3(x, 2f, z));
+        return creatures.SpawnInSpace(room.CreatureSpace, kindId, spot, count, "idle");
+    }
+
+    private string FormatPrompt(DebugRoomButton btn, DebugRoomSession room)
+    {
+        if (btn.Action == "toggle-aggro")
+        {
+            bool passive = creatures.IsSpacePassive(room.CreatureSpace);
+            return passive ? "E · Switch AI to HOSTILE" : "E · Switch AI to PASSIVE";
+        }
+        if (btn.Action == "cycle-weapon")
+        {
+            WeaponDefinition next = WeaponCatalog.NextAfter(swing.Equipped);
+            return $"E · Equip {next.Name} & heal";
+        }
+        return btn.Prompt;
+    }
+
+    private void SetNotice(string text)
+    {
+        notice = text;
+        noticeLeft = NoticeDurationSeconds;
+    }
+
+    private bool IsWallBlocked(Vector3 fromWorld, Vector3 toWorld)
+    {
+        Vector3 a = player.InSeparateSpace ? fromWorld : frame.ToLocal(fromWorld);
+        Vector3 b = player.InSeparateSpace ? toWorld : frame.ToLocal(toWorld);
+        Vector3 delta = b - a;
+        float dist = delta.Length();
+        if (dist <= 0.35f) return false;
+        SpatialHit hit = engine.Spatial.CastRay(new SpatialRaycastRequest(
+            player.Session,
+            a,
+            delta / dist,
+            dist - 0.15f,
+            new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
+            ReadOnlyMemory<SpatialEntityCollider>.Empty,
+            ReadOnlyMemory<ulong>.Empty,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+        return hit.Present;
+    }
+}

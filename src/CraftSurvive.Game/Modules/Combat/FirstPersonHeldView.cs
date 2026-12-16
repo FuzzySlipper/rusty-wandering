@@ -1,0 +1,496 @@
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+using Rusty.Engine.FirstPerson;
+
+namespace CraftSurvive.Game.Modules.Combat;
+
+/// <summary>
+/// First-person viewmodel presentation for Wandering Years: headless 57-joint Parahuman arms driven by
+/// Engine <see cref="FirstPersonArms"/> (playing baked UAL sword idle and attack clips from
+/// <c>content/game/held/parahuman-traveler.glb</c>), plus crafted 3D melee weapon meshes riding the
+/// right hand grip on <see cref="RenderLayer.Viewmodel"/> with walk sway, impact recoil punch, and smooth swap dip.
+/// </summary>
+internal sealed class FirstPersonHeldView : IDisposable
+{
+    private const string RigPath = "held/parahuman-traveler.rig.json";
+    private const string IdleClipName = "ual_sword_idle";
+    private const string AttackClipName = "ual_sword_attack";
+    private const float IdleClipSeconds = 1.667f;
+    private const float SwapDownSeconds = 0.09f;
+    private const float SwapUpSeconds = 0.14f;
+    private const float SwapDropMetres = 0.22f;
+    private const float SwapPitchDegrees = -18f;
+    private const float RecoilDurationSeconds = 0.16f;
+
+    // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig: keeps crosshair clear with arm in lower-right.
+    private static readonly Vector3 ClipCarry = new(0.055f, -0.048f, 0.030f);
+    private static readonly Vector3 ShoulderRest = new(0.1936f, -0.2573f, 0.1076f);
+    private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
+    private static readonly Vector3 DefaultHold = new(19f, -97f, -14f);
+    private static readonly Vector3 OffHandRestGrip = new(-0.30f, -0.70f, -0.15f);
+    private static readonly Vector3 WeaponHandHold = new(-106f, 0f, -68f);
+
+    private static readonly ArmClip AttackClip = new(
+        AttackClipName,
+        new ClipMarks(Start: 0f, Strike: 0.243f, Recover: 0.297f, End: 0.81f))
+    {
+        Fade = 0.09f,
+    };
+
+    private static readonly Color SteelColor = new(0.78f, 0.82f, 0.88f, 1f);
+    private static readonly Color DarkIronColor = new(0.36f, 0.38f, 0.42f, 1f);
+    private static readonly Color BrassColor = new(0.84f, 0.68f, 0.34f, 1f);
+    private static readonly Color LeatherColor = new(0.36f, 0.23f, 0.14f, 1f);
+    private static readonly Color AshWoodColor = new(0.56f, 0.40f, 0.24f, 1f);
+    private static readonly Color White = new(1f, 1f, 1f, 1f);
+
+    private readonly IEngineContext engine;
+    private readonly ProductContent content;
+    private readonly Dictionary<string, (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)> weapons = [];
+    private Material? metalMaterial;
+    private Material? woodMaterial;
+    private FirstPersonArms? arms;
+    private string? loadProblem;
+    private bool initialized;
+    private bool armsPublished;
+    private bool disposed;
+
+    private double idleClock;
+    private float pendingLeadSeconds;
+    private float swayPhase;
+    private Vector3 swayMove;
+    private Vector3 swayTurn;
+
+    private float recoilElapsed = RecoilDurationSeconds;
+    private float recoilStrength;
+
+    private string shownWeaponId = WeaponCatalog.BladeId;
+    private string wantedWeaponId = WeaponCatalog.BladeId;
+    private bool swapActive;
+    private float swapElapsed;
+
+    private (Vector3 Grip, Quaternion Look)? ridden;
+
+    internal FirstPersonHeldView(IEngineContext engine, ProductContent content)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.content = content ?? throw new ArgumentNullException(nameof(content));
+    }
+
+    internal void Start()
+    {
+        if (disposed || initialized) return;
+        initialized = true;
+        TryLoadParahumanArms();
+        BuildWeaponMeshes();
+    }
+
+    internal bool ArmsLoaded => arms is not null;
+    internal string StatusSummary => arms is not null
+        ? $"parahuman-traveler (weapon={shownWeaponId})"
+        : $"unavailable ({loadProblem ?? "not loaded"})";
+
+    internal void SetWeapon(string weaponId)
+    {
+        if (string.Equals(wantedWeaponId, weaponId, StringComparison.Ordinal))
+            return;
+        wantedWeaponId = weaponId;
+        if (!swapActive)
+        {
+            swapActive = true;
+            swapElapsed = 0f;
+        }
+    }
+
+    internal void TriggerRecoil(float strength = 1.0f)
+    {
+        recoilElapsed = 0f;
+        recoilStrength = Math.Clamp(strength, 0.3f, 1.8f);
+    }
+
+    internal void MarkUnpublished() => armsPublished = false;
+
+    internal void Step(float deltaSeconds, float horizontalSpeed, bool grounded, bool swinging)
+    {
+        if (disposed || deltaSeconds <= 0f) return;
+
+        idleClock += deltaSeconds;
+        pendingLeadSeconds += deltaSeconds;
+
+        // Subtle walk/sprint figure-8 sway, damped down during an active weapon swing.
+        float speedShare = grounded ? Math.Clamp(horizontalSpeed / 5.5f, 0f, 1.35f) : 0f;
+        float swayScale = swinging ? 0.25f : 1f;
+        swayPhase += deltaSeconds * (grounded && horizontalSpeed > 0.25f ? 6.8f + (speedShare * 2.2f) : 1.4f);
+        float targetX = MathF.Cos(swayPhase) * (0.008f * speedShare + 0.0015f) * swayScale;
+        float targetY = MathF.Abs(MathF.Sin(swayPhase)) * (-0.011f * speedShare - 0.0015f) * swayScale;
+        float targetRoll = MathF.Cos(swayPhase) * (1.2f * speedShare) * swayScale;
+        float lerp = Math.Clamp(deltaSeconds * 12f, 0f, 1f);
+        swayMove = Vector3.Lerp(swayMove, new Vector3(targetX, targetY, 0f), lerp);
+        swayTurn = Vector3.Lerp(swayTurn, new Vector3(0f, 0f, targetRoll), lerp);
+
+        if (recoilElapsed < RecoilDurationSeconds)
+            recoilElapsed = MathF.Min(RecoilDurationSeconds, recoilElapsed + deltaSeconds);
+
+        if (swapActive)
+        {
+            float prev = swapElapsed;
+            swapElapsed += deltaSeconds;
+            if (prev < SwapDownSeconds && swapElapsed >= SwapDownSeconds)
+                shownWeaponId = wantedWeaponId;
+            if (swapElapsed >= SwapDownSeconds + SwapUpSeconds)
+            {
+                shownWeaponId = wantedWeaponId;
+                swapActive = false;
+            }
+        }
+    }
+
+    internal IEnumerable<AppearanceFact> Facts(MeleeSwingMachine swing, bool visible)
+    {
+        if (disposed || arms is null || !visible)
+            yield break;
+
+        float leadDt = pendingLeadSeconds;
+        pendingLeadSeconds = 0f;
+
+        ArmClipFrame frame = swing.Busy
+            ? AttackClip.At(new PhaseTiming(swing.Equipped.WindupSeconds, swing.Equipped.ActiveSeconds, swing.Equipped.RecoverySeconds), swing.Elapsed)
+            : new ArmClipFrame(IdleClipName, (float)((idleClock / IdleClipSeconds) % 1.0));
+
+        if (armsPublished)
+        {
+            arms.Lead(frame, leadDt);
+            (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
+            (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
+            arms.Carry = ClipCarry + swayMove + recoilMove + swapMove;
+            arms.CarryTurn = HeldFrames.Turn(swayTurn + recoilTurn + swapTurn);
+            ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim()) : null;
+        }
+        else
+        {
+            arms.Carry = ClipCarry;
+            arms.CarryTurn = Quaternion.Identity;
+            ridden = null;
+        }
+
+        if (weapons.TryGetValue(shownWeaponId, out var meshInfo) && ridden is { } hold)
+        {
+            Quaternion weaponTurn = Quaternion.Normalize(hold.Look * meshInfo.LocalTurn);
+            Vector3 weaponPos = hold.Grip - Vector3.Transform(meshInfo.GripOffset, hold.Look);
+            yield return new AppearanceFact(
+                ProductIds.FirstPersonWeaponObject,
+                false,
+                0UL,
+                new Transform(weaponPos, weaponTurn, Vector3.One),
+                meshInfo.Look,
+                true,
+                RenderLayer.Viewmodel);
+        }
+
+        yield return arms.Fact(true);
+    }
+
+    internal void AfterAppearanceSnapshot(bool drawn)
+    {
+        if (disposed || arms is null) return;
+        if (!drawn)
+        {
+            armsPublished = false;
+            return;
+        }
+
+        armsPublished = true;
+        arms.Reach(MainAim(), OffAim());
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        arms?.Dispose();
+        arms = null;
+        foreach (var entry in weapons.Values)
+        {
+            entry.Look.Dispose();
+            entry.Mesh.Dispose();
+        }
+        weapons.Clear();
+        metalMaterial?.Dispose();
+        woodMaterial?.Dispose();
+        metalMaterial = null;
+        woodMaterial = null;
+    }
+
+    private HandAim MainAim()
+    {
+        Vector3 grip = ridden?.Grip ?? new Vector3(0.24f, -0.24f, -0.45f);
+        Quaternion look = ridden?.Look ?? Quaternion.Identity;
+        return new HandAim(grip, look, WeaponHandHold, 0f, ElbowPole, ShapeClip: true);
+    }
+
+    private HandAim OffAim() =>
+        new(OffHandRestGrip, Quaternion.Identity, null, 0f, HeldFrames.Mirror(ElbowPole), Reach: 1f);
+
+    private (Vector3 Move, Vector3 Turn) SampleRecoil()
+    {
+        if (recoilElapsed >= RecoilDurationSeconds)
+            return (Vector3.Zero, Vector3.Zero);
+        float u = recoilElapsed / RecoilDurationSeconds;
+        float wave = MathF.Sin(u * MathF.PI) * MathF.Pow(1f - u, 1.5f) * recoilStrength;
+        return (new Vector3(0f, 0.015f * wave, 0.045f * wave), new Vector3(9f * wave, -4f * wave, 5f * wave));
+    }
+
+    private (Vector3 Move, Vector3 Turn) SampleSwap()
+    {
+        if (!swapActive) return (Vector3.Zero, Vector3.Zero);
+        float t = swapElapsed < SwapDownSeconds
+            ? swapElapsed / SwapDownSeconds
+            : 1f - Math.Clamp((swapElapsed - SwapDownSeconds) / SwapUpSeconds, 0f, 1f);
+        float smooth = t * t * (3f - (2f * t));
+        return (new Vector3(0f, -SwapDropMetres * smooth, 0f), new Vector3(SwapPitchDegrees * smooth, 0f, 0f));
+    }
+
+    private void TryLoadParahumanArms()
+    {
+        try
+        {
+            string json = content.ReadText(RigPath);
+            ArmRig rig = JsonSerializer.Deserialize(json, FirstPersonRigJson.Default.ArmRig)
+                ?? throw new InvalidOperationException($"Empty rig JSON at '{RigPath}'.");
+            HeldArms heldArms = new(
+                ShoulderRest,
+                ElbowPole,
+                DefaultHold,
+                BuildDefaultDigits());
+            arms = new FirstPersonArms(engine, heldArms, rig, ProductIds.FirstPersonArmsObject);
+        }
+        catch (Exception ex) when (ex is EngineCallException or InvalidOperationException or JsonException)
+        {
+            loadProblem = ex.Message;
+            arms = null;
+        }
+    }
+
+    private static ArmDigits BuildDefaultDigits() => new(
+        Close: new DigitBend(
+            Fingers: [2f, 2f, 2f],
+            Thumb: [[1f, -1f], [2f, 0f], [2f, 0f]]),
+        Open: new DigitBend(
+            Fingers: [-62f, -70f, -45f],
+            Thumb: [[0f, 10f], [-70f, 0f], [-70f, 0f]]),
+        Pose: new HandShape(
+            Fingers:
+            [
+                [62f, 70f, 45f],
+                [62f, 70f, 45f],
+                [62f, 70f, 45f],
+                [62f, 69f, 45f],
+            ],
+            Thumb:
+            [
+                [10f, 21f],
+                [26f, -72f],
+                [-23f, -75f],
+            ]));
+
+    private void BuildWeaponMeshes()
+    {
+        metalMaterial = engine.Graphics.CreateMaterial(
+            new MaterialRequest(White, default, 0.28f, White, Vector3.Zero, 0.72f, false));
+        woodMaterial = engine.Graphics.CreateMaterial(
+            new MaterialRequest(White, default, 0.78f, White, Vector3.Zero, 0.04f, false));
+
+        // Weapon meshes are authored along -Z (blade/tip forward away from the hand, pommel toward +Z, grip at origin).
+        weapons[WeaponCatalog.BladeId] = BuildFrontierBlade();
+        weapons[WeaponCatalog.HatchetId] = BuildCampHatchet();
+        weapons[WeaponCatalog.SpearId] = BuildBoarSpear();
+    }
+
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn) BuildFrontierBlade()
+    {
+        List<Vector3> pos = [];
+        List<Vector3> norm = [];
+        List<Vector2> uv = [];
+        List<Color> col = [];
+        List<uint> metalIdx = [];
+        List<uint> woodIdx = [];
+
+        // Leather-wrapped grip around origin (z = -0.07..+0.08)
+        AppendBox(new Vector3(0f, 0f, 0.005f), new Vector3(0.022f, 0.028f, 0.15f), LeatherColor, pos, norm, uv, col, woodIdx);
+        // Brass pommel cap (+Z end)
+        AppendBox(new Vector3(0f, 0f, 0.092f), new Vector3(0.030f, 0.036f, 0.028f), BrassColor, pos, norm, uv, col, metalIdx);
+        // Brass crossguard just ahead of hand (z = -0.080)
+        AppendBox(new Vector3(0f, 0f, -0.080f), new Vector3(0.024f, 0.118f, 0.020f), BrassColor, pos, norm, uv, col, metalIdx);
+        // Main steel blade extending forward (-Z)
+        AppendBox(new Vector3(0f, 0.003f, -0.32f), new Vector3(0.009f, 0.034f, 0.46f), SteelColor, pos, norm, uv, col, metalIdx);
+        // Tapered steel point (-Z tip)
+        AppendBox(new Vector3(0f, 0.005f, -0.59f), new Vector3(0.007f, 0.022f, 0.09f), SteelColor, pos, norm, uv, col, metalIdx);
+        AppendBox(new Vector3(0f, 0.006f, -0.65f), new Vector3(0.005f, 0.010f, 0.045f), SteelColor, pos, norm, uv, col, metalIdx);
+
+        return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
+    }
+
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn) BuildCampHatchet()
+    {
+        List<Vector3> pos = [];
+        List<Vector3> norm = [];
+        List<Vector2> uv = [];
+        List<Color> col = [];
+        List<uint> metalIdx = [];
+        List<uint> woodIdx = [];
+
+        // Ash wood haft extending forward from hand (z = -0.34..+0.09)
+        AppendBox(new Vector3(0f, 0f, -0.125f), new Vector3(0.022f, 0.030f, 0.43f), AshWoodColor, pos, norm, uv, col, woodIdx);
+        // Leather grip wrap around hand
+        AppendBox(new Vector3(0f, 0f, 0.005f), new Vector3(0.026f, 0.034f, 0.13f), LeatherColor, pos, norm, uv, col, woodIdx);
+        // Iron poll & socket at top of haft (z = -0.32)
+        AppendBox(new Vector3(0f, 0.006f, -0.32f), new Vector3(0.032f, 0.056f, 0.072f), DarkIronColor, pos, norm, uv, col, metalIdx);
+        // Bearded cutting cheek & gleaming edge extending upward (+Y / cutting plane)
+        AppendBox(new Vector3(0f, 0.058f, -0.315f), new Vector3(0.015f, 0.074f, 0.092f), DarkIronColor, pos, norm, uv, col, metalIdx);
+        AppendBox(new Vector3(0f, 0.102f, -0.315f), new Vector3(0.006f, 0.030f, 0.106f), SteelColor, pos, norm, uv, col, metalIdx);
+
+        return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
+    }
+
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn) BuildBoarSpear()
+    {
+        List<Vector3> pos = [];
+        List<Vector3> norm = [];
+        List<Vector2> uv = [];
+        List<Color> col = [];
+        List<uint> metalIdx = [];
+        List<uint> woodIdx = [];
+
+        // Sleek ash shaft with counterbalance behind hand (+Z) and spearhead framed in view (-Z)
+        AppendBox(new Vector3(0f, 0f, -0.16f), new Vector3(0.022f, 0.022f, 0.96f), AshWoodColor, pos, norm, uv, col, woodIdx);
+        // Leather wrap at grip
+        AppendBox(new Vector3(0f, 0f, 0.0f), new Vector3(0.026f, 0.026f, 0.16f), LeatherColor, pos, norm, uv, col, woodIdx);
+        // Iron socket + boar-spear cross-lugs (z = -0.65)
+        AppendBox(new Vector3(0f, 0f, -0.65f), new Vector3(0.030f, 0.030f, 0.08f), DarkIronColor, pos, norm, uv, col, metalIdx);
+        AppendBox(new Vector3(0f, 0f, -0.675f), new Vector3(0.018f, 0.105f, 0.018f), DarkIronColor, pos, norm, uv, col, metalIdx);
+        // Leaf-shaped steel spearhead (-Z)
+        AppendBox(new Vector3(0f, 0f, -0.79f), new Vector3(0.009f, 0.042f, 0.17f), SteelColor, pos, norm, uv, col, metalIdx);
+        AppendBox(new Vector3(0f, 0f, -0.90f), new Vector3(0.006f, 0.020f, 0.08f), SteelColor, pos, norm, uv, col, metalIdx);
+
+        return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
+    }
+
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn) FinalizeWeaponMesh(
+        List<Vector3> pos,
+        List<Vector3> norm,
+        List<Vector2> uv,
+        List<Color> col,
+        List<uint> metalIdx,
+        List<uint> woodIdx,
+        Vector3 gripOffset,
+        Quaternion localTurn)
+    {
+        List<uint> allIndices = new(metalIdx.Count + woodIdx.Count);
+        List<MeshGroup> groups = [];
+        List<MeshMaterialBinding> bindings = [];
+
+        if (metalIdx.Count > 0)
+        {
+            uint start = (uint)allIndices.Count;
+            allIndices.AddRange(metalIdx);
+            groups.Add(new MeshGroup(0, start, (uint)metalIdx.Count));
+            bindings.Add(new MeshMaterialBinding(0, metalMaterial!));
+        }
+
+        if (woodIdx.Count > 0)
+        {
+            uint start = (uint)allIndices.Count;
+            allIndices.AddRange(woodIdx);
+            uint group = (uint)groups.Count;
+            groups.Add(new MeshGroup(group, start, (uint)woodIdx.Count));
+            bindings.Add(new MeshMaterialBinding(group, woodMaterial!));
+        }
+
+        MeshResource mesh = engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            pos.ToArray(), norm.ToArray(), uv.ToArray(), col.ToArray(),
+            allIndices.ToArray(), groups.ToArray(), bindings.ToArray()));
+        Appearance look = engine.Graphics.CreateMeshAppearance(mesh);
+        return (mesh, look, gripOffset, localTurn);
+    }
+
+    private static void AppendBox(
+        Vector3 centre,
+        Vector3 size,
+        Color color,
+        List<Vector3> pos,
+        List<Vector3> norm,
+        List<Vector2> uv,
+        List<Color> col,
+        List<uint> idx)
+    {
+        Vector3 h = size * 0.5f;
+        Vector3 p000 = centre + new Vector3(-h.X, -h.Y, -h.Z);
+        Vector3 p100 = centre + new Vector3(+h.X, -h.Y, -h.Z);
+        Vector3 p110 = centre + new Vector3(+h.X, +h.Y, -h.Z);
+        Vector3 p010 = centre + new Vector3(-h.X, +h.Y, -h.Z);
+        Vector3 p001 = centre + new Vector3(-h.X, -h.Y, +h.Z);
+        Vector3 p101 = centre + new Vector3(+h.X, -h.Y, +h.Z);
+        Vector3 p111 = centre + new Vector3(+h.X, +h.Y, +h.Z);
+        Vector3 p011 = centre + new Vector3(-h.X, +h.Y, +h.Z);
+
+        AddFace(p011, p010, p110, p111, Vector3.UnitY, color, pos, norm, uv, col, idx);   // +Y
+        AddFace(p000, p001, p101, p100, -Vector3.UnitY, color, pos, norm, uv, col, idx);  // -Y
+        AddFace(p100, p101, p111, p110, Vector3.UnitX, color, pos, norm, uv, col, idx);   // +X
+        AddFace(p001, p000, p010, p011, -Vector3.UnitX, color, pos, norm, uv, col, idx);  // -X
+        AddFace(p001, p011, p111, p101, Vector3.UnitZ, color, pos, norm, uv, col, idx);   // +Z
+        AddFace(p100, p110, p010, p000, -Vector3.UnitZ, color, pos, norm, uv, col, idx);  // -Z
+    }
+
+    private static void AddFace(
+        Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color color,
+        List<Vector3> pos, List<Vector3> norm, List<Vector2> uv, List<Color> col, List<uint> idx)
+    {
+        uint o = (uint)pos.Count;
+        pos.Add(a); pos.Add(b); pos.Add(c); pos.Add(d);
+        norm.Add(n); norm.Add(n); norm.Add(n); norm.Add(n);
+        uv.Add(new Vector2(0, 0)); uv.Add(new Vector2(0, 1)); uv.Add(new Vector2(1, 1)); uv.Add(new Vector2(1, 0));
+        col.Add(color); col.Add(color); col.Add(color); col.Add(color);
+        idx.Add(o); idx.Add(o + 1); idx.Add(o + 2);
+        idx.Add(o); idx.Add(o + 2); idx.Add(o + 3);
+    }
+}
+
+internal sealed class FirstPersonVector3Json : JsonConverter<Vector3>
+{
+    public override Vector3 Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new JsonException("Expected [x, y, z] array.");
+        Span<float> xyz = stackalloc float[3];
+        int count = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.Number || count == 3 || !reader.TryGetSingle(out float v))
+                throw new JsonException("Expected three finite numbers.");
+            xyz[count++] = v;
+        }
+        return count == 3 ? new Vector3(xyz[0], xyz[1], xyz[2]) : throw new JsonException("Expected three numbers.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, Vector3 value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        writer.WriteNumberValue(value.X);
+        writer.WriteNumberValue(value.Y);
+        writer.WriteNumberValue(value.Z);
+        writer.WriteEndArray();
+    }
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    UseStringEnumConverter = true,
+    Converters = [typeof(FirstPersonVector3Json)],
+    RespectRequiredConstructorParameters = true,
+    RespectNullableAnnotations = true,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(ArmRig))]
+internal sealed partial class FirstPersonRigJson : JsonSerializerContext;

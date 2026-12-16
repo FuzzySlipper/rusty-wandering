@@ -2364,7 +2364,8 @@ internal sealed partial class DungeonModule : IProductModule
             prompt,
             state == DungeonState.Outside && nearbyEntrance is not null,
             state == DungeonState.Inside && prompt.Length > 0,
-            last);
+            last,
+            LanternState.Phase.ToString());
         if (published != facts)
         {
             published = facts;

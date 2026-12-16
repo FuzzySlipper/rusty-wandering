@@ -15,6 +15,10 @@
     <Compile Include="$(ProductModules)Debugging/DebugRoomCatalog.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/DebugRoomDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Dungeons/Guideline.cs" LinkBase="Product/Dungeons" />
+    <Compile Include="$(ProductModules)Combat/WeaponCatalog.cs" LinkBase="Product/Combat" />
+    <Compile Include="$(ProductModules)Rpg/CombatRules.cs" LinkBase="Product/Rpg" />
+    <Compile Include="$(ProductModules)Rpg/CharacterRules.cs" LinkBase="Product/Rpg" />
+    <Compile Include="$(ProductModules)Rpg/CharacterSheet.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Debugging/ObserverCamera.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/ObserverDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/SimulationTimeControl.cs" LinkBase="Product/Debugging" />
@@ -26,7 +30,10 @@
     <Compile Include="$(ProductModules)World/ProductStore.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/SaveManifest.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/UiValueBuilder.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)Player/PlayerStatusEffects.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Options/GameOptions.cs" LinkBase="Product/Options" />
     <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerBody.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerInputState.cs" LinkBase="Product/Player" />

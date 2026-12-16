@@ -41,6 +41,13 @@ internal readonly record struct PlayerUiFacts(
 
     internal double SporeMarkShare { get; init; }
 
+    /// <summary>Ruin fixture hazards (#10963): whether held by a fixture, struggle share [0..1], and remaining numb seconds.</summary>
+    internal bool Seized { get; init; }
+
+    internal double SeizedStruggle { get; init; }
+
+    internal double NumbSeconds { get; init; }
+
     /// <summary>What placing builds now and the keys that change it (#9729); empty where nothing can be built.</summary>
     internal string Building { get; init; } = string.Empty;
 
@@ -58,6 +65,9 @@ internal readonly record struct PlayerUiFacts(
 
     /// <summary>Active mist-sump guideline status and attack cue (#10173); empty when inactive outside line-lab.</summary>
     internal string Guideline { get; init; } = string.Empty;
+
+    /// <summary>First-person combat weapon, arena AI state, and console button prompt.</summary>
+    internal string Combat { get; init; } = string.Empty;
 }
 
 /// <summary>What the player's UI requests came to, and the build palette it may name, for the UI projection.</summary>
@@ -103,7 +113,7 @@ internal readonly record struct InventoryUiFacts(string Carried, string Items, s
 /// Where the player stands with dungeons, for the UI projection: outside, loading (with progress) or
 /// inside, the prompt to show, whether entering or leaving is possible now, and the last outcome.
 /// </summary>
-internal readonly record struct DungeonUiFacts(string State, double Progress, string Prompt, bool CanEnter, bool CanLeave, string Last);
+internal readonly record struct DungeonUiFacts(string State, double Progress, string Prompt, bool CanEnter, bool CanLeave, string Last, string LanternPhase = "");
 
 /// <summary>The player's survival tracks for the UI projection: food and air, and the last harm they did.</summary>
 /// <summary>The survival tracks for the HUD, with how wet and chilled the player is (whole percents) and the weather over them (#9741).</summary>
@@ -214,15 +224,17 @@ internal sealed class ProductUiPublisher : IDisposable
 
     internal void PublishMap(WorldMapUiFacts facts) { map = facts; Publish(); }
 
-    /// <summary>The game's own options (#9759): the install's, so a world's reset keeps them.</summary>
-    internal void PublishOptions(string described)
+    /// <summary>The game's own options (#9759) and persisted UI scale preference (#11785): the install's, so a world's reset keeps them.</summary>
+    internal void PublishOptions(string described, double? scale = null)
     {
-        if (gameOptions == described) return;
+        if (gameOptions == described && uiScale == scale) return;
         gameOptions = described;
+        uiScale = scale;
         Publish();
     }
 
     private string? gameOptions;
+    private double? uiScale;
 
     /// <summary>The pause menu (#9916): the install's, so a world's reset keeps it.</summary>
     internal void PublishMenu(GameMenuUiFacts facts)
@@ -302,7 +314,7 @@ internal sealed class ProductUiPublisher : IDisposable
         sequence++;
         engine.Ui.PublishProjection(new UiProjection(stream,
             ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, gameOptions, menu, town,
-                chemistry)));
+                chemistry, uiScale)));
     }
 
     public void Dispose()

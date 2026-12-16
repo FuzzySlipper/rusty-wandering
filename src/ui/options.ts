@@ -1,38 +1,22 @@
 import type { RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
 import type { ProductVideoOption, VideoOptionsMount } from '@rusty-engine/video-options';
 import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
-import { element, message } from './dom.js';
+import { message } from './dom.js';
 import { projectionValues, text, type Values } from './hud.js';
 
-/**
- * How long a change the player made is awaited before the product's published value is shown
- * again: a slider dragged through its range sends a value per step, and a publication for an
- * earlier step would otherwise snap it back. A refused change returns to the product's value then.
- */
 const SETTLE_MS = 1500;
-
-/** The game's own options are drawn in this group of the panel, after the Engine's. */
 const GAME_GROUP = 'Game';
 
-/**
- * The panel's colours and type, from the HUD's. The Engine panel declares its own defaults on
- * `.rusty-video-options` itself, so they are set there, by a rule under this menu's holder that
- * outranks the panel's.
- */
-const HOLDER_CLASS = 'craftsurvive-options';
-const PANEL_STYLE: Readonly<Record<string, string>> = {
-  '--rusty-video-options-background': 'rgb(15 19 25 / 0%)',
-  '--rusty-video-options-foreground': '#edf5ff',
-  '--rusty-video-options-muted': '#9fb0c4',
-  '--rusty-video-options-accent': '#8fb34a',
-  '--rusty-video-options-border': '#62748a',
-  '--rusty-video-options-warning': '#e0a040',
-  '--rusty-video-options-radius': '.35rem',
-  '--rusty-video-options-font': '.76rem/1.25 ui-monospace,SFMono-Regular,Menlo,monospace',
-};
-
-/** One of the game's options as the product publishes it: id|label|min|max|step|unit|value|description. */
-interface GameOption { readonly id: string; readonly label: string; readonly min: number; readonly max: number; readonly step: number; readonly unit: string; readonly value: number; readonly description: string }
+interface GameOption {
+  readonly id: string;
+  readonly label: string;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly unit: string;
+  readonly value: number;
+  readonly description: string;
+}
 
 const gameOptions = (values: Values): GameOption[] => (text(values, 'gameOptions') ?? '').split(';').filter((entry) => entry.length > 0)
   .map((entry) => {
@@ -41,27 +25,27 @@ const gameOptions = (values: Values): GameOption[] => (text(values, 'gameOptions
   });
 
 /**
- * The options (#9759): the Engine's video options panel - every renderer setting this pair has,
- * kept for the install by the Engine - with the game's own options beside them. The game's options
- * are what C# publishes; a change is a claim on the product's action intent, and C# applies and keeps
- * it and publishes them again. The pause menu shows them (#9916); nothing is mounted or fetched until
- * the player first opens them there.
+ * Game & Engine video options (`@rusty-engine/video-options`).
+ * Styled centrally via `.wy-options .rusty-video-options` in `skin.css` (using `tokens.css`),
+ * and enhanced automatically by `select-list.ts` and `range.ts` in the Servo window.
  */
-export function mountOptions(host: HTMLElement, intents: RustyApplicationUiIntentsPort | undefined,
-  projection: RustyApplicationUiProjectionView | undefined, status: HTMLElement): Readonly<{ show(): void; dispose(): void }> {
-  const holder = element('div', '');
-  holder.className = HOLDER_CLASS;
-  const theme = element('style');
-  theme.textContent = `.${HOLDER_CLASS} .rusty-video-options { ${Object.entries(PANEL_STYLE).map(([name, value]) => `${name}: ${value};`).join(' ')} padding: .35rem .2rem; }`;
-  host.append(theme, holder);
+export function mountOptions(
+  host: HTMLElement,
+  intents: RustyApplicationUiIntentsPort | undefined,
+  projection: RustyApplicationUiProjectionView | undefined,
+  status: HTMLElement,
+): Readonly<{ show(): void; dispose(): void }> {
+  const holder = host.ownerDocument.createElement('div');
+  holder.className = 'wy-options';
+  host.append(holder);
 
   let published: GameOption[] = [];
   let panel: VideoOptionsMount | null = null;
   let mounting = false;
   let disposed = false;
-  /** The values sent and not yet published back, by option id. */
   const sent = new Map<string, number>();
   let settle: ReturnType<typeof setTimeout> | undefined;
+
   const show = (): void => { panel?.setProductOptions(productOptions()); };
 
   const productOptions = (): ProductVideoOption[] => published.map((option) => ({
@@ -90,7 +74,6 @@ export function mountOptions(host: HTMLElement, intents: RustyApplicationUiInten
     const next = gameOptions(values);
     if (JSON.stringify(next) === JSON.stringify(published)) return;
     published = next;
-    // A publication for an earlier step of a change still being made is not drawn over it.
     if (next.some((option) => sent.has(option.id) && sent.get(option.id) !== option.value)) return;
     sent.clear();
     clearTimeout(settle);
@@ -107,13 +90,14 @@ export function mountOptions(host: HTMLElement, intents: RustyApplicationUiInten
       panel = mounted;
     }).catch((error: unknown) => {
       if (disposed) return;
-      status.textContent = message(error, 'The options could not open.');
+      status.textContent = message(error, 'Options could not be loaded.');
       status.hidden = false;
     }).finally(() => { mounting = false; });
   };
 
   if (projection !== undefined) read(projectionValues(projection.current()));
   const unsubscribe = projection?.subscribe((envelope) => read(projectionValues(envelope))) ?? ((): void => {});
+
   return Object.freeze({
     show: open,
     dispose: () => {
@@ -121,7 +105,6 @@ export function mountOptions(host: HTMLElement, intents: RustyApplicationUiInten
       clearTimeout(settle);
       unsubscribe();
       panel?.dispose();
-      theme.remove();
       holder.remove();
     },
   });

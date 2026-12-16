@@ -1,270 +1,300 @@
-using System.Text;
+using System.Globalization;
+using CraftSurvive.Game.Modules.Options;
+using CraftSurvive.Game.Modules.Player;
 using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.World;
 
 /// <summary>
-/// The product's one UI projection, as a flat object of numbers and short texts: the world's scene
-/// facts, the player's pose, vitals and progress, the journal, what the last UI action came to,
-/// the world's time and difficulty, the player's food and air, what they carry and can make, and
-/// where they stand with dungeons. Each owner pushes its facts to the publisher; the projection is
-/// how they are laid out for the DOM companion. A list travels as one text of entries separated by
-/// <c>;</c>, with fields separated by <c>|</c>.
+/// The product's one UI projection: keeps all existing flat root keys for backwards compatibility
+/// while emitting structured nested <see cref="UiValue"/> sub-trees (<c>statuses</c>,
+/// <c>hotbarEntries</c>, <c>uiScale</c>, <c>uiScaleRange</c>) for RPG surfaces (#11785, #11091).
 /// </summary>
 internal static class ProductUiProjection
 {
-    internal static UiValue Create(WorldUiFacts? sceneFacts, PlayerUiFacts? player,
-        DiscoveryUiFacts? discovery, ActionUiFacts? actions, ConditionsUiFacts? conditions, SurvivalUiFacts? survival, InventoryUiFacts? inventory, DungeonUiFacts? dungeon, WorldMapUiFacts? map = null, SledUiFacts? sled = null, string? gameOptions = null,
-        GameMenuUiFacts? menu = null, TownUiFacts? town = null, ChemistryUiFacts? chemistry = null)
+    internal static UiValue Create(
+        WorldUiFacts? sceneFacts,
+        PlayerUiFacts? player,
+        DiscoveryUiFacts? discovery,
+        ActionUiFacts? actions,
+        ConditionsUiFacts? conditions,
+        SurvivalUiFacts? survival,
+        InventoryUiFacts? inventory,
+        DungeonUiFacts? dungeon,
+        WorldMapUiFacts? map = null,
+        SledUiFacts? sled = null,
+        string? gameOptions = null,
+        GameMenuUiFacts? menu = null,
+        TownUiFacts? town = null,
+        ChemistryUiFacts? chemistry = null,
+        double? uiScale = null)
     {
-        NumericObjectBuilder values = new();
+        UiValueBuilder builder = new();
+        List<(string Key, uint Value)> fields = [];
+
+        void AddNumber(string key, double value) => fields.Add((key, builder.Number(value)));
+        void AddText(string key, string value) => fields.Add((key, builder.String(value)));
+
         if (chemistry is ChemistryUiFacts casting)
         {
-            values.AddText("castTrigrams", casting.Trigrams);
-            values.AddText("castHexagrams", casting.Hexagrams);
-            values.AddText("castUpper", casting.Upper);
-            values.AddText("castLower", casting.Lower);
-            values.AddText("castComposed", casting.Composed);
-            values.AddText("castDetail", casting.Detail);
-            values.AddText("castSteps", casting.Steps);
-            values.AddText("castJson", casting.Json);
-            values.AddText("castFormulas", casting.Formulas);
-            values.AddText("castOverlays", casting.Overlays);
-            values.AddText("castOverlay", casting.Overlay);
-            values.AddText("castLast", casting.Last);
+            AddText("castTrigrams", casting.Trigrams);
+            AddText("castHexagrams", casting.Hexagrams);
+            AddText("castUpper", casting.Upper);
+            AddText("castLower", casting.Lower);
+            AddText("castComposed", casting.Composed);
+            AddText("castDetail", casting.Detail);
+            AddText("castSteps", casting.Steps);
+            AddText("castJson", casting.Json);
+            AddText("castFormulas", casting.Formulas);
+            AddText("castOverlays", casting.Overlays);
+            AddText("castOverlay", casting.Overlay);
+            AddText("castLast", casting.Last);
         }
-        // The game's own options for the options panel (#9759): id|label|min|max|step|unit|value|description, ';' between.
-        if (gameOptions is not null) values.AddText("gameOptions", gameOptions);
+
+        if (gameOptions is not null) AddText("gameOptions", gameOptions);
+
+        fields.Add(("uiScale", uiScale is double explicitScale ? builder.Number(explicitScale) : builder.Null()));
+        fields.Add(("uiScaleRange", builder.Object(
+            ("minimum", builder.Number(GameOptions.UiScaleMinimum)),
+            ("maximum", builder.Number(GameOptions.UiScaleMaximum)),
+            ("step", builder.Number(GameOptions.UiScaleStep)))));
+
         if (menu is GameMenuUiFacts paused)
         {
-            values.Add("menuPaused", paused.Paused ? 1 : 0);
-            values.Add("menuQuit", paused.QuitAvailable ? 1 : 0);
-            values.Add("menuTitle", paused.OnTitle ? 1 : 0);
-            values.Add("menuHasWorld", paused.HasWorld ? 1 : 0);
-            if (paused.DebugStartsJson.Length > 0) values.AddText("menuDebugStarts", paused.DebugStartsJson);
-            if (paused.OverlayLayersJson.Length > 0) values.AddText("menuOverlayLayers", paused.OverlayLayersJson);
-            values.AddText("menuDebugRoom", paused.ActiveDebugRoom ?? string.Empty);
+            AddNumber("menuPaused", paused.Paused ? 1 : 0);
+            AddNumber("menuQuit", paused.QuitAvailable ? 1 : 0);
+            AddNumber("menuTitle", paused.OnTitle ? 1 : 0);
+            AddNumber("menuHasWorld", paused.HasWorld ? 1 : 0);
+            if (paused.DebugStartsJson.Length > 0) AddText("menuDebugStarts", paused.DebugStartsJson);
+            if (paused.OverlayLayersJson.Length > 0) AddText("menuOverlayLayers", paused.OverlayLayersJson);
+            AddText("menuDebugRoom", paused.ActiveDebugRoom ?? string.Empty);
         }
+
         if (town is TownUiFacts visit)
         {
-            values.Add("townOpen", visit.Open ? 1 : 0);
-            values.AddText("townSelected", visit.Selected);
-            values.AddText("townSelectedName", visit.SelectedName);
-            values.AddText("townVisit", visit.Visit);
-            values.AddText("townPrompt", visit.Prompt);
+            AddNumber("townOpen", visit.Open ? 1 : 0);
+            AddText("townSelected", visit.Selected);
+            AddText("townSelectedName", visit.SelectedName);
+            AddText("townVisit", visit.Visit);
+            AddText("townPrompt", visit.Prompt);
             if (visit.Service is TownServiceUiFacts service)
             {
-                values.AddText("townSpeaker", service.Speaker);
-                values.AddText("townRole", service.Role);
-                values.AddText("townSpeech", service.Text);
-                values.AddText("townPortrait", service.Portrait);
-                values.AddText("townChoices", service.Choices);
-                values.AddText("townOutcome", service.Outcome);
-                values.AddText("townHint", service.Hint);
+                AddText("townSpeaker", service.Speaker);
+                AddText("townRole", service.Role);
+                AddText("townSpeech", service.Text);
+                AddText("townPortrait", service.Portrait);
+                AddText("townChoices", service.Choices);
+                AddText("townOutcome", service.Outcome);
+                AddText("townHint", service.Hint);
             }
         }
+
         if (sceneFacts is WorldUiFacts scene)
         {
-            values.Add("revision", scene.Scene.SourceRevision);
-            values.Add("residentChunks", scene.Scene.ResidentChunkCount);
-            values.Add("solidVoxels", scene.Scene.SolidVoxelCount);
-            values.Add("overlayEntries", scene.OverlayEntries);
+            AddNumber("revision", scene.Scene.SourceRevision);
+            AddNumber("residentChunks", scene.Scene.ResidentChunkCount);
+            AddNumber("solidVoxels", scene.Scene.SolidVoxelCount);
+            AddNumber("overlayEntries", scene.OverlayEntries);
         }
+
         if (player is PlayerUiFacts facts)
         {
-            values.Add("playerX", facts.EyeX);
-            values.Add("playerY", facts.EyeY);
-            values.Add("playerZ", facts.EyeZ);
-            values.Add("yawDegrees", facts.YawDegrees);
-            values.Add("pitchDegrees", facts.PitchDegrees);
-            values.Add("grounded", facts.Grounded ? 1d : 0d);
-            values.Add("crouched", facts.Crouched ? 1d : 0d);
-            values.Add("health", facts.Health);
-            values.Add("maximumHealth", facts.MaximumHealth);
-            values.Add("defeats", facts.Defeats);
-            values.Add("experience", facts.Experience);
-            values.Add("level", facts.Level);
-            values.Add("itemsCollected", facts.ItemsCollected);
-            values.Add("stamina", facts.Stamina);
-            values.Add("maximumStamina", facts.MaximumStamina);
-            values.Add("climbing", facts.Climbing ? 1d : 0d);
-            values.Add("hitsTaken", facts.HitsTaken);
-            values.Add("submerged", facts.Submerged ? 1d : 0d);
-            values.Add("sporeMark", facts.SporeMarkSeconds);
-            values.Add("sporeMarkShare", facts.SporeMarkShare);
-            values.AddText("building", facts.Building ?? string.Empty);
-            values.AddText("footing", facts.Footing ?? string.Empty);
-            values.AddText("lastEditNotice", facts.LastEditNotice ?? string.Empty);
-            values.Add("editNoticeSeq", facts.EditNoticeSequence);
-            values.AddText("debugRoom", facts.DebugRoom ?? string.Empty);
-            values.AddText("guideline", facts.Guideline ?? string.Empty);
+            AddNumber("playerX", facts.EyeX);
+            AddNumber("playerY", facts.EyeY);
+            AddNumber("playerZ", facts.EyeZ);
+            AddNumber("yawDegrees", facts.YawDegrees);
+            AddNumber("pitchDegrees", facts.PitchDegrees);
+            AddNumber("grounded", facts.Grounded ? 1d : 0d);
+            AddNumber("crouched", facts.Crouched ? 1d : 0d);
+            AddNumber("health", facts.Health);
+            AddNumber("maximumHealth", facts.MaximumHealth);
+            AddNumber("defeats", facts.Defeats);
+            AddNumber("experience", facts.Experience);
+            AddNumber("level", facts.Level);
+            AddNumber("itemsCollected", facts.ItemsCollected);
+            AddNumber("stamina", facts.Stamina);
+            AddNumber("maximumStamina", facts.MaximumStamina);
+            AddNumber("climbing", facts.Climbing ? 1d : 0d);
+            AddNumber("hitsTaken", facts.HitsTaken);
+            AddNumber("submerged", facts.Submerged ? 1d : 0d);
+            AddNumber("sporeMark", facts.SporeMarkSeconds);
+            AddNumber("sporeMarkShare", facts.SporeMarkShare);
+            AddText("building", facts.Building ?? string.Empty);
+            AddText("footing", facts.Footing ?? string.Empty);
+            AddText("lastEditNotice", facts.LastEditNotice ?? string.Empty);
+            AddNumber("editNoticeSeq", facts.EditNoticeSequence);
+            AddText("debugRoom", facts.DebugRoom ?? string.Empty);
+            AddText("guideline", facts.Guideline ?? string.Empty);
+            AddText("combat", facts.Combat ?? string.Empty);
         }
+
         if (discovery is DiscoveryUiFacts journal)
         {
-            // Kind and stage are their enum values, which is why neither may ever be renumbered;
-            // the journal names the last place itself, so the UI shows it without a copy of either enum.
-            values.Add("discoveryPlaces", journal.Places);
-            values.Add("discoveryVisited", journal.Visited);
-            values.Add("discoverySeen", journal.Seen);
-            values.Add("discoveryRefused", journal.Refused);
-            values.Add("discoveryNearest", journal.NearestMetres);
-            values.Add("discoveryLastX", journal.LastX);
-            values.Add("discoveryLastZ", journal.LastZ);
-            values.Add("discoveryLastKind", journal.LastKind);
-            values.Add("discoveryLastStage", journal.LastStage);
-            values.Add("discoveryLastTick", journal.LastTick);
-            values.AddText("discoveryLastFound", journal.LastFound);
-            values.AddText("journalPlaces", journal.Journal);
+            AddNumber("discoveryPlaces", journal.Places);
+            AddNumber("discoveryVisited", journal.Visited);
+            AddNumber("discoverySeen", journal.Seen);
+            AddNumber("discoveryRefused", journal.Refused);
+            AddNumber("discoveryNearest", journal.NearestMetres);
+            AddNumber("discoveryLastX", journal.LastX);
+            AddNumber("discoveryLastZ", journal.LastZ);
+            AddNumber("discoveryLastKind", journal.LastKind);
+            AddNumber("discoveryLastStage", journal.LastStage);
+            AddNumber("discoveryLastTick", journal.LastTick);
+            AddText("discoveryLastFound", journal.LastFound);
+            AddText("journalPlaces", journal.Journal);
         }
 
         if (actions is ActionUiFacts requests)
         {
-            values.Add("actionsApplied", requests.Applied);
-            values.Add("actionsRefused", requests.Refused);
-            values.AddText("lastAction", requests.Last);
-            values.AddText("buildPalette", requests.Palette);
+            AddNumber("actionsApplied", requests.Applied);
+            AddNumber("actionsRefused", requests.Refused);
+            AddText("lastAction", requests.Last);
+            AddText("buildPalette", requests.Palette);
         }
 
         if (conditions is ConditionsUiFacts world)
         {
-            values.AddText("worldTime", world.Time);
-            values.Add("daylight", world.Daylight);
-            values.Add("night", world.Night ? 1d : 0d);
-            values.AddText("difficulty", world.Difficulty);
-            values.AddText("difficulties", world.Difficulties);
+            AddText("worldTime", world.Time);
+            AddNumber("daylight", world.Daylight);
+            AddNumber("night", world.Night ? 1d : 0d);
+            AddText("difficulty", world.Difficulty);
+            AddText("difficulties", world.Difficulties);
         }
 
         if (survival is SurvivalUiFacts tracks)
         {
-            values.Add("satiety", tracks.Satiety);
-            values.Add("breath", tracks.Breath);
-            values.Add("maximumBreath", tracks.MaximumBreath);
-            values.AddText("lastHarm", tracks.LastHarm);
-            values.Add("wetness", tracks.Wetness);
-            values.Add("chill", tracks.Chill);
-            values.AddText("weather", tracks.Weather);
-            values.Add("sheltered", tracks.Sheltered ? 1 : 0);
-            values.Add("weatherWounds", tracks.WeatherWounds ? 1 : 0);
+            AddNumber("satiety", tracks.Satiety);
+            AddNumber("breath", tracks.Breath);
+            AddNumber("maximumBreath", tracks.MaximumBreath);
+            AddText("lastHarm", tracks.LastHarm);
+            AddNumber("wetness", tracks.Wetness);
+            AddNumber("chill", tracks.Chill);
+            AddText("weather", tracks.Weather);
+            AddNumber("sheltered", tracks.Sheltered ? 1 : 0);
+            AddNumber("weatherWounds", tracks.WeatherWounds ? 1 : 0);
         }
 
         if (inventory is InventoryUiFacts carried)
         {
-            values.AddText("carried", carried.Carried);
-            values.AddText("packItems", carried.Items);
-            values.Add("hotbarSlots", carried.HotbarSlots);
-            values.Add("packSlots", carried.PackSlots);
-            values.Add("hotbarSelected", carried.Selected);
-            values.AddText("recipeBook", carried.RecipeBook);
-            values.Add("packLoad", carried.Load);
-            values.Add("packLimit", carried.Limit);
-            values.Add("torches", carried.Torches);
-            values.AddText("lastInventory", carried.Last);
+            AddText("carried", carried.Carried);
+            AddText("packItems", carried.Items);
+            AddNumber("hotbarSlots", carried.HotbarSlots);
+            AddNumber("packSlots", carried.PackSlots);
+            AddNumber("hotbarSelected", carried.Selected);
+            AddText("recipeBook", carried.RecipeBook);
+            AddNumber("packLoad", carried.Load);
+            AddNumber("packLimit", carried.Limit);
+            AddNumber("torches", carried.Torches);
+            AddText("lastInventory", carried.Last);
+            fields.Add(("hotbarEntries", BuildHotbarEntries(builder, carried)));
         }
 
         if (dungeon is DungeonUiFacts below)
         {
-            values.AddText("dungeonState", below.State);
-            values.Add("dungeonProgress", below.Progress);
-            values.AddText("dungeonPrompt", below.Prompt);
-            values.Add("dungeonCanEnter", below.CanEnter ? 1d : 0d);
-            values.Add("dungeonCanLeave", below.CanLeave ? 1d : 0d);
-            values.AddText("dungeonLast", below.Last);
+            AddText("dungeonState", below.State);
+            AddNumber("dungeonProgress", below.Progress);
+            AddText("dungeonPrompt", below.Prompt);
+            AddNumber("dungeonCanEnter", below.CanEnter ? 1d : 0d);
+            AddNumber("dungeonCanLeave", below.CanLeave ? 1d : 0d);
+            AddText("dungeonLast", below.Last);
         }
 
         if (sled is SledUiFacts hauled)
         {
-            values.Add("sledNear", hauled.Near ? 1 : 0);
-            values.Add("sledLoad", hauled.Load);
-            values.Add("sledLimit", hauled.Limit);
-            values.AddText("sledCargo", hauled.Cargo);
-            values.Add("sledDistance", hauled.DistanceMetres);
-            values.AddText("expeditionPrompt", hauled.ExpeditionPrompt);
+            AddNumber("sledNear", hauled.Near ? 1 : 0);
+            AddNumber("sledLoad", hauled.Load);
+            AddNumber("sledLimit", hauled.Limit);
+            AddText("sledCargo", hauled.Cargo);
+            AddNumber("sledDistance", hauled.DistanceMetres);
+            AddText("expeditionPrompt", hauled.ExpeditionPrompt);
         }
+
         if (map is WorldMapUiFacts geography)
         {
-            values.Add("worldMapOpen", geography.Open ? 1 : 0);
-            values.AddText("worldSeed", geography.Seed);
-            values.Add("worldSize", geography.Size);
-            values.AddText("worldSites", geography.Sites);
-            values.AddText("worldMessage", geography.Message);
-            values.Add("worldGeneration", geography.Generation);
-            values.AddText("worldTravel", geography.Travel);
-            values.AddText("worldTravelPhase", geography.TravelPhase);
-            values.AddText("worldTravelSupplies", geography.Supplies);
-            values.AddText("worldTravelEvent", geography.Event);
-            values.Add("worldTravelSpeed", geography.TravelSpeed);
+            AddNumber("worldMapOpen", geography.Open ? 1 : 0);
+            AddText("worldSeed", geography.Seed);
+            AddNumber("worldSize", geography.Size);
+            AddText("worldSites", geography.Sites);
+            AddText("worldMessage", geography.Message);
+            AddNumber("worldGeneration", geography.Generation);
+            AddText("worldTravel", geography.Travel);
+            AddText("worldTravelPhase", geography.TravelPhase);
+            AddText("worldTravelSupplies", geography.Supplies);
+            AddText("worldTravelEvent", geography.Event);
+            AddNumber("worldTravelSpeed", geography.TravelSpeed);
         }
 
-        return values.Build();
+        // Single C#-owned status effect list (#11091) shared by HUD icon row & Character Sheet tooltips.
+        IReadOnlyList<PlayerStatusEffect> statuses = PlayerStatusEffects.Collect(player, survival, dungeon);
+        List<uint> statusNodes = new(statuses.Count);
+        foreach (PlayerStatusEffect status in statuses)
+        {
+            statusNodes.Add(builder.Object(
+                ("id", builder.String(status.Id)),
+                ("name", builder.String(status.Name)),
+                ("icon", builder.String(status.Icon)),
+                ("severity", builder.String(status.Severity)),
+                ("secondsRemaining", status.SecondsRemaining is double left ? builder.Number(left) : builder.Null()),
+                ("strength", status.Strength is double strength ? builder.Number(strength) : builder.Null()),
+                ("description", builder.String(status.Description))));
+        }
+
+        fields.Add(("statuses", builder.Array(statusNodes)));
+
+        return builder.Build(builder.Object(fields));
     }
 
-    /// <summary>Small encoder for a flat UI object of numbers and text.</summary>
-    private sealed class NumericObjectBuilder
+    /// <summary>
+    /// Emits typed mixed-slot hotbar entries (<c>item</c> or <c>empty</c> today; extensible to
+    /// <c>technique</c>, <c>formula</c>, and <c>action</c> without changing the DOM companion).
+    /// </summary>
+    private static uint BuildHotbarEntries(UiValueBuilder builder, InventoryUiFacts carried)
     {
-        private readonly List<StructuredValueNode> nodes = [];
-        private readonly List<uint> edges = [];
-        private readonly List<byte> utf8 = [];
-
-        internal void Add(string key, double value)
+        int slotCount = Math.Max(0, (int)Math.Round(carried.HotbarSlots));
+        Dictionary<int, (string Id, string Name, int Count, string Use)> occupied = [];
+        if (!string.IsNullOrEmpty(carried.Items))
         {
-            ArgumentException.ThrowIfNullOrEmpty(key);
-            byte[] keyBytes = Encoding.UTF8.GetBytes(key);
-            uint keyOffset = checked((uint)utf8.Count);
-            utf8.AddRange(keyBytes);
-            uint nodeIndex = checked((uint)nodes.Count + 1U);
-            nodes.Add(new StructuredValueNode(
-                StructuredValueKind.Number,
-                0,
-                value,
-                keyOffset,
-                checked((uint)keyBytes.Length),
-                0,
-                0,
-                0,
-                0));
-            edges.Add(nodeIndex);
+            foreach (string entry in carried.Items.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] parts = entry.Split('|');
+                if (parts.Length >= 4 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slot)
+                    && slot >= 0 && slot < slotCount)
+                {
+                    _ = int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count);
+                    occupied[slot] = (parts[1], parts[2], count, parts.Length >= 5 ? parts[4] : "material");
+                }
+            }
         }
 
-        internal void AddText(string key, string value)
+        List<uint> nodes = new(slotCount);
+        for (int slot = 0; slot < slotCount; slot++)
         {
-            ArgumentException.ThrowIfNullOrEmpty(key);
-            ArgumentNullException.ThrowIfNull(value);
-            byte[] keyBytes = Encoding.UTF8.GetBytes(key);
-            uint keyOffset = checked((uint)utf8.Count);
-            utf8.AddRange(keyBytes);
-            byte[] textBytes = Encoding.UTF8.GetBytes(value);
-            uint textOffset = checked((uint)utf8.Count);
-            utf8.AddRange(textBytes);
-            uint nodeIndex = checked((uint)nodes.Count + 1U);
-            nodes.Add(new StructuredValueNode(
-                StructuredValueKind.String,
-                0,
-                0,
-                keyOffset,
-                checked((uint)keyBytes.Length),
-                textOffset,
-                checked((uint)textBytes.Length),
-                0,
-                0));
-            edges.Add(nodeIndex);
+            if (occupied.TryGetValue(slot, out (string Id, string Name, int Count, string Use) item))
+            {
+                nodes.Add(builder.Object(
+                    ("slot", builder.Number(slot)),
+                    ("kind", builder.String("item")),
+                    ("id", builder.String(item.Id)),
+                    ("label", builder.String(item.Name)),
+                    ("use", builder.String(item.Use)),
+                    ("count", builder.Number(item.Count)),
+                    ("usable", builder.Boolean(true)),
+                    ("refusal", builder.String(string.Empty))));
+            }
+            else
+            {
+                nodes.Add(builder.Object(
+                    ("slot", builder.Number(slot)),
+                    ("kind", builder.String("empty")),
+                    ("id", builder.String(string.Empty)),
+                    ("label", builder.String(string.Empty)),
+                    ("use", builder.String("material")),
+                    ("count", builder.Number(0)),
+                    ("usable", builder.Boolean(true)),
+                    ("refusal", builder.String(string.Empty))));
+            }
         }
 
-        internal UiValue Build()
-        {
-            StructuredValueNode root = new(
-                StructuredValueKind.Object,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                checked((uint)edges.Count));
-            StructuredValueNode[] values = new StructuredValueNode[nodes.Count + 1];
-            values[0] = root;
-            nodes.CopyTo(values, 1);
-            return new UiValue(values, edges.ToArray(), 0, utf8.ToArray());
-        }
+        return builder.Array(nodes);
     }
 }

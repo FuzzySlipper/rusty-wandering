@@ -1,22 +1,28 @@
 import { number, text, type Values } from './hud.js';
 
-/** A place the journal knows, from the product's <c>journalPlaces</c>. */
-export interface Place { readonly name: string; readonly visited: boolean; readonly x: number; readonly z: number }
+/** A place the journal knows, from the product's `journalPlaces`. */
+export interface Place {
+  readonly name: string;
+  readonly visited: boolean;
+  readonly x: number;
+  readonly z: number;
+}
 
 const SVG = 'http://www.w3.org/2000/svg';
-const INK = '#f2ead8';
-const RING = '#2a2d36';
+const INK = '#efe5d2';
+const RING = '#4d3d2c';
+const SVG_FONT = "'Spectral SC', Georgia, serif";
 
 /** The closest a map ever zooms: its rim is at least this far, in metres. */
 const NEAREST_REACH_METRES = 50;
 
-/** How a place kind is marked; one not listed is marked in ink. */
+/** Semantic map marker colors aligned with `tokens.css` (kept as explicit SVG attributes for Servo). */
 export const MARKS: Readonly<Record<string, string>> = {
-  'Standing stones': '#d8b84a',
-  Ruin: '#c98a5a',
-  'Cave mouth': '#9aa6b8',
-  'Dungeon entrance': '#c8423a',
-  'Vantage point': '#5aa6d8',
+  'Standing stones': '#cfa144',
+  Ruin: '#c2824b',
+  'Cave mouth': '#8c969e',
+  'Dungeon entrance': '#b84336',
+  'Vantage point': '#528eb3',
 };
 
 export const mark = (place: Place): string => MARKS[place.name] ?? INK;
@@ -33,34 +39,59 @@ export const standing = (values: Values): { x: number; z: number; yaw: number } 
   ({ x: number(values, 'playerX') ?? 0, z: number(values, 'playerZ') ?? 0, yaw: number(values, 'yawDegrees') ?? 0 });
 
 /**
- * Draws the journal's places into an SVG as a north-up map around the player: north is -Z and east
- * +X, as the world's yaw has it. The rim is <paramref name="reach"/> metres away, or, without one,
- * the farthest place up to <paramref name="maximumReach"/>. Filled marks are places stood at.
+ * Draws the journal's local map into an SVG as a north-up diagram around the player.
+ * Keeps all SVG paint and `font-family` in element attributes for Servo fidelity, with no `<title>` tooltips.
  */
-export function drawMap(svg: SVGSVGElement, values: Values, size: number, options: { reach?: number; maximumReach: number; margin: number; labels: boolean }): void {
+export function drawMap(
+  svg: SVGSVGElement,
+  values: Values,
+  viewSize: number,
+  options: { reach?: number; maximumReach: number; margin: number; labels: boolean },
+): void {
   const known = places(values);
   const me = standing(values);
+  const doc = svg.ownerDocument;
   const shape = (tag: string, attributes: Readonly<Record<string, string | number>>, parent: Element = svg): SVGElement => {
-    const node = document.createElementNS(SVG, tag);
+    const node = doc.createElementNS(SVG, tag);
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
     parent.append(node);
     return node;
   };
 
   svg.replaceChildren();
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
-  const centre = size / 2;
+  svg.setAttribute('viewBox', `0 0 ${viewSize} ${viewSize}`);
+  const centre = viewSize / 2;
   const radius = centre - options.margin;
-  const reach = options.reach ?? Math.min(options.maximumReach,
-    Math.max(NEAREST_REACH_METRES, ...known.map((place) => Math.hypot(place.x - me.x, place.z - me.z))));
+  const reach = options.reach ?? Math.min(
+    options.maximumReach,
+    Math.max(NEAREST_REACH_METRES, ...known.map((place) => Math.hypot(place.x - me.x, place.z - me.z))),
+  );
   const scale = radius / reach;
-  shape('circle', { cx: centre, cy: centre, r: radius, fill: 'none', stroke: RING });
-  shape('circle', { cx: centre, cy: centre, r: radius / 2, fill: 'none', stroke: RING });
-  shape('text', { x: centre, y: options.margin - 2, fill: INK, 'font-size': 10, 'text-anchor': 'middle' }).textContent = 'N';
+
+  shape('circle', { cx: centre, cy: centre, r: radius, fill: 'none', stroke: RING, 'stroke-width': 1.5 });
+  shape('circle', { cx: centre, cy: centre, r: radius / 2, fill: 'none', stroke: RING, 'stroke-width': 1, 'stroke-dasharray': '3 4' });
+  shape('line', { x1: centre, y1: options.margin, x2: centre, y2: viewSize - options.margin, stroke: RING, 'stroke-width': 0.75, opacity: 0.45 });
+  shape('line', { x1: options.margin, y1: centre, x2: viewSize - options.margin, y2: centre, stroke: RING, 'stroke-width': 0.75, opacity: 0.45 });
+  shape('text', {
+    x: centre,
+    y: options.margin - 4,
+    fill: INK,
+    'font-family': SVG_FONT,
+    'font-size': 11,
+    'font-weight': 700,
+    'text-anchor': 'middle',
+  }).textContent = 'N';
+
   if (options.labels) {
-    shape('text', { x: size - 6, y: size - 6, fill: INK, opacity: 0.6, 'font-size': 9, 'text-anchor': 'end' }).textContent = `${Math.round(reach)} m`;
+    shape('text', {
+      x: viewSize - 8,
+      y: viewSize - 8,
+      fill: INK,
+      opacity: 0.72,
+      'font-family': SVG_FONT,
+      'font-size': 10,
+      'text-anchor': 'end',
+    }).textContent = `${Math.round(reach)} m`;
   }
 
   for (const place of known) {
@@ -68,12 +99,22 @@ export function drawMap(svg: SVGSVGElement, values: Values, size: number, option
     const dz = place.z - me.z;
     if (Math.hypot(dx, dz) > reach) continue;
     const colour = mark(place);
-    const square = shape('rect', { x: centre + dx * scale - 4, y: centre + dz * scale - 4, width: 8, height: 8,
-      fill: place.visited ? colour : 'none', stroke: colour, 'stroke-width': 2 });
-    shape('title', {}, square).textContent = `${place.name}, ${place.visited ? 'visited' : 'seen'}`;
+    shape('rect', {
+      x: centre + dx * scale - 4,
+      y: centre + dz * scale - 4,
+      width: 8,
+      height: 8,
+      fill: place.visited ? colour : 'none',
+      stroke: colour,
+      'stroke-width': 2,
+    });
   }
 
-  // The player: an arrow pointing the way they face.
-  shape('path', { d: `M ${centre} ${centre - 7} L ${centre + 5} ${centre + 5} L ${centre} ${centre + 2} L ${centre - 5} ${centre + 5} Z`,
-    fill: INK, stroke: '#000', 'stroke-width': 1, transform: `rotate(${me.yaw} ${centre} ${centre})` });
+  shape('path', {
+    d: `M ${centre} ${centre - 7} L ${centre + 5} ${centre + 5} L ${centre} ${centre + 2} L ${centre - 5} ${centre + 5} Z`,
+    fill: INK,
+    stroke: '#191410',
+    'stroke-width': 1,
+    transform: `rotate(${me.yaw} ${centre} ${centre})`,
+  });
 }
