@@ -6,7 +6,8 @@ namespace CraftSurvive.Game.Modules.Terrain;
 
 /// <summary>
 /// Keeps the Engine's resident chunks in step with the residency policy around the player: a
-/// bounded number of admissions and evictions per update, each evicted chunk written to the chunk
+/// bounded number of admissions and evictions per update, the chunks workers finish away from the
+/// player gathered into fewer, larger hand-overs (#11629), each evicted chunk written to the chunk
 /// cache off the visible path, and a copy of the Engine's readout for every resident chunk.
 /// </summary>
 internal sealed class TerrainResidencyStreamer(
@@ -109,6 +110,39 @@ internal sealed class TerrainResidencyStreamer(
     /// <summary>Whether this update hands chunks to the workers: in a light one (#10907), as their draws are made here.</summary>
     private bool askingNow;
     private World.Deferral askDeferral, warmDeferral;
+
+    /// <summary>When the first of the finished chunks held now was seen (#11629); 0 with none held.</summary>
+    private long heldSince;
+    private long heldReleases;
+
+    /// <summary>
+    /// Whether this update hands over the chunks the workers finished (#11629): once the first has been held
+    /// <see cref="TerrainConstants.ResidencyHoldMs"/>, or a full hand-over of them has gathered.
+    /// </summary>
+    private bool ReleasesHeld()
+    {
+        if (preparer.Ready == 0)
+        {
+            heldSince = 0;
+            return false;
+        }
+
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (heldSince == 0)
+        {
+            heldSince = now;
+        }
+
+        if (preparer.Ready < TerrainConstants.ResidencyHeldBatchChunks && Ms(heldSince, now) < TerrainConstants.ResidencyHoldMs)
+        {
+            return false;
+        }
+
+        // Any left over begin a wait of their own.
+        heldSince = 0;
+        heldReleases++;
+        return true;
+    }
 
     /// <summary>Whether a chunk is generated on the update thread now rather than on a worker.</summary>
     private bool HereNow(TerrainResidencyPlan plan, TerrainChunkAddress address, TerrainChunkAddress center) =>
@@ -230,7 +264,7 @@ internal sealed class TerrainResidencyStreamer(
     internal bool IsResident(TerrainChunkAddress chunk) => resident.ContainsKey(chunk);
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"workers=[{(Workers ? "on" : "off")} asked={asked} hereAfterWorker={generateHere.Count} {preparer.Readout()}] cached={cache.Count} pendingWrites={pendingCacheWrites.Count} writesDropped={cacheWritesDropped} resident={resident.Count} admissions={admissions} evictions={evictions} replaced={replacements} stale={stale.Count} batches={urgentBatches}+{deferredBatches}deferred undrawn={deferredUndrawn} staleDropped={cache.StaleDropped} cacheHits={generator.CacheHits} cacheWrites={(cache.Failure is null ? "on" : "off")}{(cache.Failure is null ? "" : $" cacheFailure=\"{cache.Failure}\"")}");
+        $"workers=[{(Workers ? "on" : "off")} asked={asked} hereAfterWorker={generateHere.Count} {preparer.Readout()}] cached={cache.Count} pendingWrites={pendingCacheWrites.Count} writesDropped={cacheWritesDropped} resident={resident.Count} admissions={admissions} evictions={evictions} replaced={replacements} stale={stale.Count} batches={urgentBatches}+{deferredBatches}deferred releases={heldReleases} undrawn={deferredUndrawn} staleDropped={cache.StaleDropped} cacheHits={generator.CacheHits} cacheWrites={(cache.Failure is null ? "on" : "off")}{(cache.Failure is null ? "" : $" cacheFailure=\"{cache.Failure}\"")}");
 
     // A transaction's operations and payloads, kept across updates (#10907): eight chunks' payloads made afresh each update were
     // arrays of 128 KB and more, which went to the large object heap and brought on the collector's slow collections. The
@@ -333,7 +367,7 @@ internal sealed class TerrainResidencyStreamer(
         long end = System.Diagnostics.Stopwatch.GetTimestamp();
         // An evicted chunk is written only while the player is not streaming and in a quiet update (#10907).
         lastCacheWrite = "";
-        updatesSinceAdmission = generatedNow > 0 ? 0 : updatesSinceAdmission + 1;
+        updatesSinceAdmission = generatedNow > 0 || preparer.Ready > 0 ? 0 : updatesSinceAdmission + 1;
         if (PlayerStill && updatesSinceAdmission >= TerrainConstants.ResidencyCacheWriteRestUpdates && Ms(t0, end) < TerrainConstants.ResidencyCacheWriteQuietMs)
         {
             DrainCacheWrite();
@@ -379,6 +413,12 @@ internal sealed class TerrainResidencyStreamer(
         // Generating chunks is the update's cost: past a time budget no more are generated this update (at least one is), so
         // streaming through caves, where more chunks come in per metre walked, keeps the frame (#10889).
         long generating = System.Diagnostics.Stopwatch.GetTimestamp();
+        // A hand-over of held chunks is larger than an update's other work (#11629): they are generated already, and the Engine
+        // rebuilds the neighbours they share once. Those round the player are still taken as soon as they are finished.
+        bool releasing = ReleasesHeld();
+        int most = releasing ? TerrainConstants.ResidencyHeldBatchChunks : plan.MaximumOperationsPerTick;
+        bool Full() => Count() >= most || urgent.Operations.Count >= plan.MaximumOperationsPerTick;
+        bool Held(TerrainChunkAddress address) => !releasing && preparer.IsReady(address) && !Round(address, center);
         bool Spent() => Count() > 0
             && System.Diagnostics.Stopwatch.GetElapsedTime(generating).TotalMilliseconds >= TerrainConstants.ResidencyGenerationBudgetMs;
 
@@ -386,7 +426,7 @@ internal sealed class TerrainResidencyStreamer(
         // player a worker generates them (#10907).
         foreach (TerrainChunkAddress address in stale.OrderBy(a => Math.Abs(a.X - center.X) + Math.Abs(a.Y - center.Y) + Math.Abs(a.Z - center.Z)).ToArray())
         {
-            if (Count() == plan.MaximumOperationsPerTick)
+            if (Full())
             {
                 break;
             }
@@ -394,6 +434,11 @@ internal sealed class TerrainResidencyStreamer(
             if (!resident.ContainsKey(address) || !plan.Retains(address))
             {
                 stale.Remove(address);
+                continue;
+            }
+
+            if (Held(address))
+            {
                 continue;
             }
 
@@ -421,9 +466,21 @@ internal sealed class TerrainResidencyStreamer(
             replacements++;
         }
 
+        int waiting = 0;
         foreach (TerrainChunkAddress address in plan.Requested)
         {
             if (resident.ContainsKey(address))
+            {
+                continue;
+            }
+
+            if (Full())
+            {
+                break;
+            }
+
+            waiting++;
+            if (Held(address))
             {
                 continue;
             }
@@ -451,17 +508,13 @@ internal sealed class TerrainResidencyStreamer(
             AddAdmission(admitted, Round(address, center) ? urgent : deferred);
             Keep(address, admitted.Materials);
             admissions++;
-            if (Count() == plan.MaximumOperationsPerTick)
-            {
-                break;
-            }
         }
 
         tGenerate = System.Diagnostics.Stopwatch.GetTimestamp();
         generatedNow = Count();
         foreach (TerrainChunkAddress address in resident.Keys)
         {
-            if (plan.Retains(address) || Count() == plan.MaximumOperationsPerTick)
+            if (plan.Retains(address) || Count() >= plan.MaximumOperationsPerTick)
             {
                 continue;
             }
@@ -491,7 +544,8 @@ internal sealed class TerrainResidencyStreamer(
 
         if (Count() == 0)
         {
-            PendingAdmissions = 0;
+            // Nothing was handed over, so every requested chunk was looked at: those waiting are still on a worker or held.
+            PendingAdmissions = waiting;
             return installed;
         }
 

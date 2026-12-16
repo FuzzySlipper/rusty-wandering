@@ -54,6 +54,9 @@ internal sealed class TerrainChunkPreparer : IDisposable
     /// <summary>Chunks finished and not yet taken.</summary>
     internal int Ready => ready.Count;
 
+    /// <summary>Whether a chunk is finished and not yet taken.</summary>
+    internal bool IsReady(TerrainChunkAddress address) => ready.ContainsKey(address);
+
     /// <summary>Whether another chunk may be queued now.</summary>
     internal bool CanQueue => queued.Count < MostQueued;
 

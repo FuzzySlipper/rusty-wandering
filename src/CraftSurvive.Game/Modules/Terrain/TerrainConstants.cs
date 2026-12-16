@@ -40,6 +40,22 @@ internal static class TerrainConstants
     internal const int MaximumResidencyOperationsPerTick = 8;
 
     /// <summary>
+    /// How long a chunk a worker finished away from the player is held for others to be handed over with it, in
+    /// milliseconds (#11629). The Engine meshes each change's chunks and all their resident neighbours again, so chunks
+    /// handed over a few at a time have the same neighbours rebuilt for each. The cost is this much later at the edge of
+    /// the window; the chunks round the player never wait.
+    /// </summary>
+    internal const double ResidencyHoldMs = 500d;
+
+    /// <summary>
+    /// The most chunks one held hand-over takes, and as many held as end the wait early, so a window filling from nothing is
+    /// not slowed (#11629). At the eight an update a hand-over saved almost nothing (0.92 of the rebuild work of the walk of
+    /// rusty-engine #11564, against 0.52 at this many and 0.50 unbounded); more would lengthen the wait of an edit or an
+    /// urgent chunk, which the Engine installs only after every change handed over before it.
+    /// </summary>
+    internal const int ResidencyHeldBatchChunks = 32;
+
+    /// <summary>
     /// How long one update may spend generating chunks for residency, in milliseconds (at least one chunk is always
     /// generated): about a third of a 60 Hz frame (#10889).
     /// </summary>

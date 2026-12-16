@@ -7,6 +7,11 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine.Testing;
 
+if (args is ["residency-hold"])
+{
+    Check.Section("chunks held for a shared hand-over", ResidencyHoldChecks.Run);
+    return Check.Finish("ResidencyHold");
+}
 
 string root = Path.Combine(Path.GetTempPath(), "craft-world-map-" + Guid.NewGuid().ToString("N"));
 ulong expectedFingerprint = 0;
@@ -230,6 +235,7 @@ Check.Section("lake rules", LakeChecks.Rules);
 Check.Section("horizon landmarks", HorizonChecks.LandmarksStandInTheirBand);
 Check.Section("horizon landmarks on visible ground", HorizonChecks.LandmarksStandOnVisibleGround);
 Check.Section("cave cache provenance across release and eviction", CaveCacheChecks.Run);
+Check.Section("chunks held for a shared hand-over", ResidencyHoldChecks.Run);
 return Check.Finish("WorldMap");
 
 partial class Program
