@@ -115,6 +115,14 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
 
 ## Work and evidence
 
+- **Commit, push, and submit for review continuously.** Every turn or phase that
+  lands code should end with a clean working tree: commit verified changes,
+  `git pull --rebase` (running `rusty install` if the Engine pair pin moved),
+  push straight to `main` with no approval gate, and call Den
+  `submit_task_for_review` with the pushed commit so the automated review
+  pipeline picks it up without waiting on Patch. This is a solo repository; err
+  toward landing work and revising in follow-up commits rather than holding
+  dirty changes locally.
 - Add capabilities as coherent Engine service families informed by real
   downstream needs. The SDK surface is not a claim that every Engine source API
   is available in C#.
@@ -135,9 +143,10 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
   `craft.cave.goto`) and read the spot directly (`craft.player.climbprobe`,
   `craft.cave.profile`, `craft.cave.slice`, `craft.cave.voxel`). A full walk
   proves streaming; a locomotion or geometry fault shows faster up close.
-- Preserve unrelated work. In particular, `content/animations/` and
-  `content/voxels/` are user-owned assets in the working checkout: never
-  modify, stage, or clean them.
+- `content/animations/` and `content/voxels/` are user-owned local assets in
+  the working checkout: never modify, stage, or clean them. If another agent
+  left unrelated code dirty in the working tree, commit it cleanly rather than
+  leaving the worktree dirty.
 
 ## Documentation status
 
