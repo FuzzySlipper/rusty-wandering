@@ -16,6 +16,13 @@ export const COMMAND_RADIAL_BUTTONS: ReadonlySet<string> = new Set(['button-3', 
 /** Holding the opening key longer than this and releasing over a command accepts it immediately. */
 const HOLD_MS = 350;
 
+/**
+ * Guard window after C# opens the radial from locked gameplay via `radialOpenSequence`: a controller
+ * button event arriving within this window is the same press transitioning into interface mode, not a
+ * second press asking to close the radial (after rusty-dagger's `OPENING_PRESS_MS`).
+ */
+const OPENING_PRESS_MS = 200;
+
 /** Radial command item: either executes an action or pushes a nested submenu onto the ring. */
 export interface CommandRadialEntry {
   readonly id: string;
@@ -46,6 +53,8 @@ export interface CommandRadial {
   close(): void;
   back(): void;
   toggle(): void;
+  /** Handles a radial toggle button press (Pad Y / Select) while open, ignoring opening-press bounce. */
+  consumeToggleButton(): boolean;
   setSuspended(suspended: boolean): void;
   dispose(): void;
 }
@@ -120,6 +129,7 @@ export function mountCommandRadial(
 
   let latest: Values | null = null;
   let openedAt = 0;
+  let openedViaProjection = false;
   let pointed = false;
   let submenuStack: { readonly title: string; readonly items: readonly CommandRadialEntry[] }[] = [];
   let buttons: HTMLButtonElement[] = [];
@@ -164,28 +174,28 @@ export function mountCommandRadial(
         label: 'Pack',
         glyph: 'PK',
         available: true,
-        run: () => { close(); callbacks.openPack(); },
+        run: () => { close(true); callbacks.openPack(); },
       },
       {
         id: 'character',
         label: 'Character',
         glyph: 'CH',
         available: true,
-        run: () => { close(); callbacks.openCharacter(); },
+        run: () => { close(true); callbacks.openCharacter(); },
       },
       {
         id: 'fieldcraft',
         label: 'Fieldcraft',
         glyph: 'FC',
         available: true,
-        run: () => { close(); callbacks.openFieldcraft(); },
+        run: () => { close(true); callbacks.openFieldcraft(); },
       },
       {
         id: 'journal',
         label: 'Journal & Map',
         glyph: 'JM',
         available: true,
-        run: () => { close(); callbacks.openJournal(); },
+        run: () => { close(true); callbacks.openJournal(); },
       },
       {
         id: 'world-map',
@@ -230,7 +240,7 @@ export function mountCommandRadial(
             label: 'Casting Ring',
             glyph: '☰',
             available: true,
-            run: () => { close(); callbacks.openCastingRing(); },
+            run: () => { close(true); callbacks.openCastingRing(); },
           },
           {
             id: 'cast-ready',
@@ -356,12 +366,14 @@ export function mountCommandRadial(
   let wantOpen = false;
   let suspended = false;
 
-  const close = (): void => {
+  const close = (handover = false): void => {
     if (!wantOpen && !dialog.open) return;
     wantOpen = false;
+    openedViaProjection = false;
     submenuStack = [];
     if (dialog.open) dialog.close();
-    openLayer('ring', false);
+    if (handover) layers.ring = false;
+    else openLayer('ring', false);
   };
 
   const back = (): void => {
@@ -375,12 +387,14 @@ export function mountCommandRadial(
     close();
   };
 
-  const open = (): void => {
+  const open = (fromProjection = false): void => {
     if (wantOpen || dialog.open || layers.developer) return;
     wantOpen = true;
+    openedViaProjection = fromProjection;
     submenuStack = [];
     pointed = false;
     openedAt = performance.now();
+    if (fromProjection) host.classList.add('keyed-navigation', 'controller-navigation');
     if (!suspended) dialog.showModal();
     drawRing();
     openLayer('ring', true);
@@ -389,6 +403,13 @@ export function mountCommandRadial(
   const toggle = (): void => {
     if (dialog.open) close();
     else open();
+  };
+
+  const consumeToggleButton = (): boolean => {
+    if (!dialog.open) return false;
+    if (openedViaProjection && performance.now() - openedAt < OPENING_PRESS_MS) return true;
+    close();
+    return true;
   };
 
   const commandAtEvent = (event: MouseEvent, clampOuter: boolean): number | null => {
@@ -463,18 +484,30 @@ export function mountCommandRadial(
   window.addEventListener('pointerdown', onPointerDownGlobal, true);
 
   latest = projection === undefined ? null : projectionValues(projection.current());
+  let lastOpenSeq: number | null = latest === null ? null : number(latest, 'radialOpenSequence');
   const unsubscribe = projection?.subscribe((envelope) => {
     latest = projectionValues(envelope);
+    const openSeq = latest === null ? null : number(latest, 'radialOpenSequence');
+    if (openSeq !== null) {
+      if (lastOpenSeq === null) {
+        lastOpenSeq = openSeq;
+      } else if (openSeq > lastOpenSeq) {
+        lastOpenSeq = openSeq;
+        // Pad Y / Select pressed in locked gameplay routes to C#, which bumps radialOpenSequence (#11783).
+        if (!dialog.open && canOpen() && !layers.ring) open(true);
+      }
+    }
     if (dialog.open) drawRing();
   });
 
   return {
     dialog,
     isOpen: () => dialog.open,
-    open,
-    close,
+    open: () => open(false),
+    close: () => close(false),
     back,
     toggle,
+    consumeToggleButton,
     setSuspended(next: boolean) {
       if (suspended === next) return;
       suspended = next;

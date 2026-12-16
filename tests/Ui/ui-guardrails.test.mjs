@@ -782,3 +782,18 @@ test('Controls distinguishes keyboard tab stepping ([ / ]) from panel scrolling 
   assert.match(optsSrc, /Step Menu Tabs',\s*keyboard:\s*'\[ \/ \]'/, 'Controls advertises [ / ] for Step Menu Tabs');
   assert.match(optsSrc, /Scroll Panel',\s*keyboard:\s*'PgUp \/ PgDn'/, 'Controls advertises PgUp / PgDn for Scroll Panel');
 });
+
+test('Gamepad Y / Select in locked gameplay requests Command Radial via C# radialOpenSequence (#11783 R11783-13)', () => {
+  const gameMenuSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/GameMenu.cs'), 'utf8');
+  const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
+  assert.match(gameMenuSrc, /RadialButton = ControllerButton\.Button3/, 'C# recognizes gamepad Y (Button3) in gameplay');
+  assert.match(gameMenuSrc, /RadialSelectButton = ControllerButton\.Button8/, 'C# recognizes gamepad Select (Button8) in gameplay');
+  assert.match(radialSrc, /number\(latest, 'radialOpenSequence'\)[\s\S]*?openSeq > lastOpenSeq[\s\S]*?open\(true\)/, 'command-radial.ts opens on radialOpenSequence increment');
+  assert.match(radialSrc, /consumeToggleButton/, 'command-radial.ts guards against same-press toggle bounce on opening');
+});
+
+test('Modal dialogs keep fixed top-layer positioning for Servo (no position: relative override)', () => {
+  const layoutCss = readFileSync(join(uiRoot, 'layout.css'), 'utf8');
+  assert.doesNotMatch(layoutCss, /\.wy-screen-dialog\s*\{[^}]*position:\s*relative/, '.wy-screen-dialog must not override dialog:modal fixed positioning');
+  assert.doesNotMatch(layoutCss, /\.wy-menu-dialog\s*\{[^}]*position:\s*relative/, '.wy-menu-dialog must not override dialog:modal fixed positioning');
+});

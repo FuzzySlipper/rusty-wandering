@@ -70,6 +70,7 @@ internal static class ProductUiProjection
             if (paused.DebugStartsJson.Length > 0) AddText("menuDebugStarts", paused.DebugStartsJson);
             if (paused.OverlayLayersJson.Length > 0) AddText("menuOverlayLayers", paused.OverlayLayersJson);
             AddText("menuDebugRoom", paused.ActiveDebugRoom ?? string.Empty);
+            AddNumber("radialOpenSequence", paused.RadialOpenSequence);
         }
 
         if (town is TownUiFacts visit)

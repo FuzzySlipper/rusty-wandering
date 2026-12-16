@@ -708,6 +708,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             return ProductUpdateResult.None;
         }
         if (!OnTitle && MenuButtonPressed(update)) SetPaused(!paused);
+        if (!OnTitle && !paused && !town.Open && !mapOpen && RadialButtonPressed(update)) RequestRadialOpen();
         // Options apply in every state, the title screen, pause menu and the map included; play's own actions wait below.
         actions.UpdateOptions(update);
         if (HandleTownActions(update)) return ProductUpdateResult.None;

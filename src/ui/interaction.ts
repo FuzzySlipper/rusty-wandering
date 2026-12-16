@@ -20,7 +20,7 @@ export interface InteractionOptions {
   /** Additional predicate for modal overlays (confirm, select-list, travel events). */
   readonly extraNeedsCursor?: () => boolean;
   /** Called alongside `sync` so navigation refreshes focus in lockstep with interaction mode. */
-  readonly onSync?: () => void;
+  readonly onSync?: (mode: 'interface' | 'gameplay') => void;
 }
 
 export const needsCursor = (): boolean =>
@@ -38,7 +38,7 @@ export function mountInteraction(ui: RustyApplicationUiPort, options: Interactio
       ui.setInteractionMode(next);
     }
     if (next === 'gameplay' && (focus || resuming)) ui.focusGameplay();
-    options.onSync?.();
+    options.onSync?.(next);
   };
 
   let pointerWasLocked = document.pointerLockElement !== null;

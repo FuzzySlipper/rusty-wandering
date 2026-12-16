@@ -19,6 +19,10 @@ public sealed partial class CraftSurviveProduct
     /// <summary>The controller's Start button (the standard gamepad's button 9) opens and closes the menu.</summary>
     private const ControllerButton MenuButton = ControllerButton.Button9;
 
+    /// <summary>The controller's Y (button 3) and Select/View (button 8) buttons open the Command Radial from gameplay (#11783).</summary>
+    private const ControllerButton RadialButton = ControllerButton.Button3;
+    private const ControllerButton RadialSelectButton = ControllerButton.Button8;
+
     /// <summary>The world actions that control the pause menu, title screen, and Debug Start launcher (#9916, #11669).</summary>
     private const string
         MenuPauseAction = "menu-pause",
@@ -34,6 +38,7 @@ public sealed partial class CraftSurviveProduct
     private readonly StartupMenu startupMenu = new();
     private DebugStartPlan? pendingDebugStart;
     private bool paused;
+    private long radialOpenSequence;
 
     private bool OnTitle => startupMenu.OnTitle;
 
@@ -89,7 +94,16 @@ public sealed partial class CraftSurviveProduct
         HasWorld: worldBuilt,
         DebugStartsJson: startupMenu.DescribePresetsJson(),
         OverlayLayersJson: debugOverlays.DescribeJson(),
-        ActiveDebugRoom: worldBuilt ? player.ActiveDebugRoom?.Spec.Id ?? "" : ""));
+        ActiveDebugRoom: worldBuilt ? player.ActiveDebugRoom?.Spec.Id ?? "" : "",
+        RadialOpenSequence: radialOpenSequence));
+
+    /// <summary>Requests the UI Command Radial when the player presses Y or Select in locked gameplay (#11783).</summary>
+    private void RequestRadialOpen()
+    {
+        radialOpenSequence++;
+        if (worldBuilt) player.ClearInput();
+        PublishMenu();
+    }
 
     private bool QuitAvailable => engine.Host.Read().ExitAvailable;
 
@@ -278,6 +292,22 @@ public sealed partial class CraftSurviveProduct
         foreach (ProductInputEvent input in update.Input)
         {
             if (input.Kind == InputEventKind.ControllerButton && input.ControllerButton == MenuButton && input.Edge == InputEdge.Pressed) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether the controller's Command Radial button (Y or Select) was pressed this update (#11783).</summary>
+    private static bool RadialButtonPressed(ProductUpdate update)
+    {
+        foreach (ProductInputEvent input in update.Input)
+        {
+            if (input.Kind == InputEventKind.ControllerButton
+                && (input.ControllerButton == RadialButton || input.ControllerButton == RadialSelectButton)
+                && input.Edge == InputEdge.Pressed)
+            {
+                return true;
+            }
         }
 
         return false;

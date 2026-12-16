@@ -199,7 +199,8 @@ internal readonly record struct GameMenuUiFacts(
     bool HasWorld = false,
     string DebugStartsJson = "",
     string OverlayLayersJson = "",
-    string ActiveDebugRoom = "");
+    string ActiveDebugRoom = "",
+    long RadialOpenSequence = 0);
 
 /// <summary>
 /// Talking in a walked town (#9895, #11405): whether a conversation is open, the service and its place, the conversation's

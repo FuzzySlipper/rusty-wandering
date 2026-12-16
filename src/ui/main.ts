@@ -140,8 +140,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     captureButton: (button) => {
       if (loading.isOpen()) return true;
       if (COMMAND_RADIAL_BUTTONS.has(button) && commandRadial.isOpen()) {
-        commandRadial.close();
-        return true;
+        return commandRadial.consumeToggleButton();
       }
       return false;
     },
@@ -200,7 +199,8 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       if (!loading.isOpen() && !title.isOpen() && !menu.isOpen()) menu.pause();
     },
     extraNeedsCursor: () => confirm.open() || selectList.isOpen() || world.hasEvent(),
-    onSync: () => {
+    onSync: (mode) => {
+      shell.classList.toggle('is-interface', mode === 'interface');
       if (isDeveloperBlocked() && (developer.isOpen() || layers.developer)) developer.close();
       applyModalSuspension();
       confirm.dropIfOwnerClosed();

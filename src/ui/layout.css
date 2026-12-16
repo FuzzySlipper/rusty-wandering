@@ -47,6 +47,10 @@
   transform: translate(-50%, -50%);
 }
 
+.wy-hud.is-interface .wy-reticle {
+  display: none;
+}
+
 .wy-reticle::before,
 .wy-reticle::after {
   content: "";
@@ -621,7 +625,6 @@
 
 /* --- Unified Tabbed RPG Player Menu dialog --- */
 .wy-screen-dialog {
-  position: relative;
   width: var(--panel-medium);
   max-height: var(--panel-height);
   padding: 1.15rem 1.4rem;
@@ -1028,7 +1031,6 @@
 
 /* --- Pause Menu & Title Screen --- */
 .wy-menu-dialog {
-  position: relative;
   width: var(--panel-narrow);
   max-height: var(--panel-height);
   padding: 1.35rem 1.5rem;
