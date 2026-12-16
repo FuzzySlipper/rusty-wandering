@@ -1,7 +1,7 @@
 import type { RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
 import { mountCompass } from './compass.js';
 import { number, projectionValues, text, type Values } from './hud.js';
-import { readProjectedStatuses } from './projection.js';
+import { readProjectedOutcomeLog, readProjectedPrompt, readProjectedStatuses, type ProjectedPrompt } from './projection.js';
 import { redraw } from './redraw.js';
 
 const FLASH_MS = 420;
@@ -10,10 +10,41 @@ const SPORE_MOTES = 16;
 const SPORE_DRIFT_MS = 5200;
 
 /** Fixed reading-pace outcome feed limits (after rusty-dagger's `dagger-outcome`). */
-const MAXIMUM_FEED_LINES = 8;
 const MESSAGE_HOLD_MS = 1200;
 const MESSAGE_LINE_MS = 900;
 const FEED_IDLE_MS = 6500;
+
+const STATUS_GLYPHS: Readonly<Record<string, string>> = {
+  seized: 'SZ',
+  numbed: 'NM',
+  exhausted: 'EX',
+  'spore-mark': 'SP',
+  footing: 'FT',
+  'lantern-dark': 'LN',
+  chill: 'CL',
+  wet: 'WT',
+  sheltered: 'SH',
+  hunger: 'FD',
+  drowning: 'BR',
+};
+
+export interface RenderedPrompt {
+  readonly key: string;
+  readonly label: string;
+  readonly detail: string;
+}
+
+/**
+ * Formats a C#-owned structured prompt for the active input device without reconstructing
+ * gameplay wording or key names in the DOM companion.
+ */
+export function formatPromptView(prompt: ProjectedPrompt, device: 'keyboard' | 'controller'): RenderedPrompt {
+  const key = device === 'controller' ? prompt.controllerButton : prompt.keyboardKey;
+  const label = prompt.verb !== '' && prompt.target !== '' && !prompt.target.startsWith(prompt.verb)
+    ? `${prompt.verb} ${prompt.target}`
+    : (prompt.target !== '' ? prompt.target : prompt.verb);
+  return { key, label, detail: prompt.detail };
+}
 
 export type StatusTone = 'positive' | 'neutral' | 'warn' | 'danger' | 'arcane' | 'cold' | 'wet';
 
@@ -47,7 +78,7 @@ export function readStatusBadges(values: Values): StatusBadge[] {
       return {
         id: entry.id,
         label: entry.name,
-        glyph: entry.name.slice(0, 2).toUpperCase(),
+        glyph: STATUS_GLYPHS[entry.icon] ?? STATUS_GLYPHS[entry.id] ?? entry.name.slice(0, 2).toUpperCase(),
         detail,
         tone: entry.severity,
       };
@@ -100,12 +131,6 @@ export function readStatusBadges(values: Values): StatusBadge[] {
 
   return badges;
 }
-
-const FEED_SOURCES: readonly { readonly key: string; readonly show: (value: string) => string | null }[] = [
-  { key: 'discoveryLastFound', show: (value) => (value === '' ? null : `Charted ${value}`) },
-  { key: 'lastInventory', show: (value) => (value === '' || value === 'none' ? null : value) },
-  { key: 'lastAction', show: (value) => (value === '' || value === 'none' ? null : value) },
-];
 
 /**
  * In-play RPG HUD overlay:
@@ -247,18 +272,63 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
     readingRaf = requestAnimationFrame(step);
   };
 
-  const feedLines: string[] = [];
-  const pushFeed = (message: string): void => {
-    if (message.trim() === '') return;
-    feedLines.push(message);
-    while (feedLines.length > MAXIMUM_FEED_LINES) feedLines.shift();
+  // C#-owned outcome log renderer with reading-pace queue so multiple arrivals never skip unread lines (#11783 R11783-6, #11785 R11785-7).
+  let queuedUpToId = 0;
+  let paceTimer: ReturnType<typeof setTimeout> | undefined;
+  const shownEntries: { readonly id: number; readonly text: string; readonly tone: string }[] = [];
+  const pendingEntries: { readonly id: number; readonly text: string; readonly tone: string }[] = [];
+
+  const paintOutcomeEntries = (): void => {
+    const visible = shownEntries.slice(-4);
+    if (visible.length === 0) {
+      outcome.hidden = true;
+      outcome.replaceChildren();
+      return;
+    }
     outcome.hidden = false;
-    outcome.replaceChildren(...feedLines.map((line) => {
+    outcome.replaceChildren(...visible.map((entry) => {
       const li = doc.createElement('li');
-      li.textContent = line;
+      li.dataset.outcomeId = String(entry.id);
+      li.dataset.tone = entry.tone;
+      li.textContent = entry.text;
       return li;
     }));
     revealNewest();
+  };
+
+  const pumpOutcomeQueue = (): void => {
+    if (paceTimer !== undefined || pendingEntries.length === 0) return;
+    const next = pendingEntries.shift()!;
+    shownEntries.push(next);
+    while (shownEntries.length > 6) shownEntries.shift();
+    paintOutcomeEntries();
+    if (pendingEntries.length > 0) {
+      paceTimer = setTimeout(() => {
+        paceTimer = undefined;
+        pumpOutcomeQueue();
+      }, MESSAGE_HOLD_MS);
+    }
+  };
+
+  const renderOutcomeLog = (entries: readonly { readonly id: number; readonly text: string; readonly tone: string }[]): void => {
+    if (entries.length === 0) {
+      if (shownEntries.length > 0 || pendingEntries.length > 0) {
+        shownEntries.length = 0;
+        pendingEntries.length = 0;
+        queuedUpToId = 0;
+        clearTimeout(paceTimer);
+        paceTimer = undefined;
+        paintOutcomeEntries();
+      }
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.id > queuedUpToId) {
+        queuedUpToId = entry.id;
+        pendingEntries.push(entry);
+      }
+    }
+    pumpOutcomeQueue();
   };
 
   const flash = doc.createElement('div');
@@ -293,7 +363,33 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
   host.append(layer);
   if (projection === undefined) return () => { compass.dispose(); layer.remove(); };
 
-  let drawn: { hits: number; editSeq: number; feed: Map<string, string> } | null = null;
+  let drawnHits: number | null = null;
+  let latestValues: Values | null = null;
+  const shell = host.closest<HTMLElement>('.wy-hud');
+  const activeDevice = (): 'keyboard' | 'controller' =>
+    shell?.classList.contains('controller-navigation') ? 'controller' : 'keyboard';
+
+  const drawPrompt = (values: Values): void => {
+    const projectedPrompt = readProjectedPrompt(values);
+    if (projectedPrompt === null) {
+      prompt.hidden = true;
+      return;
+    }
+    const view = formatPromptView(projectedPrompt, activeDevice());
+    promptKey.hidden = view.key === '';
+    promptKey.textContent = view.key;
+    promptText.textContent = view.label;
+    promptDetail.textContent = view.detail;
+    promptDetail.hidden = view.detail === '';
+    prompt.hidden = false;
+  };
+
+  const deviceObserver = shell
+    ? new MutationObserver(() => { if (latestValues !== null) drawPrompt(latestValues); })
+    : null;
+  if (shell && deviceObserver) {
+    deviceObserver.observe(shell, { attributes: true, attributeFilter: ['class'] });
+  }
 
   const setVital = (
     row: { label: HTMLElement; bar: HTMLElement; fill: HTMLElement; note: HTMLElement },
@@ -374,65 +470,38 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
       }));
     });
 
+    latestValues = values;
     lowHealth.hidden = !(hpShare !== null && hpShare > 0 && hpShare <= LOW_HEALTH_SHARE);
     spores.hidden = (number(values, 'sporeMark') ?? 0) <= 0;
 
-    // Unified contextual prompt: supports structured prompt fields when present, else town/dungeon facts.
-    const townOpen = number(values, 'townOpen') === 1;
-    const facedKeeper = !townOpen ? (text(values, 'townPrompt') ?? '') : '';
-    const worldPrompt = !townOpen ? (text(values, 'dungeonPrompt') ?? '') : '';
-    if (facedKeeper !== '') {
-      const atIndex = facedKeeper.indexOf(' at ');
-      const who = atIndex > 0 ? facedKeeper.slice(0, atIndex) : facedKeeper;
-      const where = atIndex > 0 ? facedKeeper.slice(atIndex + 4) : '';
-      promptKey.hidden = false;
-      promptKey.textContent = 'R';
-      promptText.textContent = `Talk to ${who}`;
-      promptDetail.textContent = where;
-      promptDetail.hidden = where === '';
-      prompt.hidden = false;
-    } else if (worldPrompt !== '') {
-      promptKey.hidden = true;
-      promptText.textContent = worldPrompt;
-      promptDetail.hidden = true;
-      prompt.hidden = false;
-    } else {
-      prompt.hidden = true;
-    }
+    // Unified C#-owned contextual prompt (#11308, #11785), rendered for the active input device.
+    drawPrompt(values);
 
     const reminder = text(values, 'expeditionPrompt') ?? '';
     expedition.hidden = reminder === '';
     expedition.textContent = reminder;
 
     const hits = number(values, 'hitsTaken') ?? 0;
-    const editSeq = number(values, 'editNoticeSeq') ?? 0;
-    const editNotice = text(values, 'lastEditNotice') ?? '';
-    const now = new Map(FEED_SOURCES.map((source) => [source.key, text(values, source.key) ?? '']));
-    if (drawn !== null) {
-      if (hits > drawn.hits) {
-        flash.style.transition = 'none';
-        flash.style.opacity = '1';
-        void flash.offsetWidth;
-        flash.style.transition = `opacity ${FLASH_MS}ms ease-out`;
-        flash.style.opacity = '0';
-      }
-      if (editSeq > drawn.editSeq && editNotice !== '') {
-        pushFeed(editNotice);
-      }
-      for (const source of FEED_SOURCES) {
-        const value = now.get(source.key) ?? '';
-        const message = value !== drawn.feed.get(source.key) ? source.show(value) : null;
-        if (message !== null) pushFeed(message);
-      }
+    if (drawnHits !== null && hits > drawnHits) {
+      flash.style.transition = 'none';
+      flash.style.opacity = '1';
+      void flash.offsetWidth;
+      flash.style.transition = `opacity ${FLASH_MS}ms ease-out`;
+      flash.style.opacity = '0';
     }
-    drawn = { hits, editSeq, feed: now };
+    drawnHits = hits;
+
+    const log = readProjectedOutcomeLog(values);
+    if (log !== null) renderOutcomeLog(log);
   };
 
   draw(projectionValues(projection.current()));
   const unsubscribe = projection.subscribe((envelope) => draw(projectionValues(envelope)));
   return () => {
     unsubscribe();
+    deviceObserver?.disconnect();
     stopReading();
+    clearTimeout(paceTimer);
     clearTimeout(idleTimer);
     compass.dispose();
     layer.remove();

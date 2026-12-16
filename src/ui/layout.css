@@ -419,6 +419,27 @@
   height: var(--hotbar-slot-size);
 }
 
+.wy-hotbar-pad-cue {
+  align-self: center;
+  padding: .2rem .45rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-slot);
+  background: var(--surface-hud-plate);
+  color: var(--accent-bright);
+  font-family: var(--font-label);
+  font-size: .78rem;
+  font-weight: 700;
+  box-shadow: var(--shadow-plate);
+}
+
+.wy-hud:not(.controller-navigation) .wy-hotbar-pad-cue {
+  display: none;
+}
+
+.wy-hud.controller-navigation .wy-slot-key {
+  display: none;
+}
+
 .wy-slot.is-unavailable {
   opacity: .52;
 }

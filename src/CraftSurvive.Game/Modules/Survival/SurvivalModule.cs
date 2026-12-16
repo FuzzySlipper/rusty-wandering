@@ -126,6 +126,20 @@ internal sealed class SurvivalModule : IProductModule
     internal long RestsRefused { get; private set; }
 
     /// <summary>
+    /// Explains why resting is currently unavailable, or null when the player can sleep until morning (#11783 R11783-5).
+    /// Shares the exact same rules as <see cref="Rest"/>.
+    /// </summary>
+    internal string? RestRefusal()
+    {
+        if (player.Vitals.IsDown) return "Cannot rest while defeated";
+        if (!conditions.IsNight) return "Can only rest at night";
+        double nearest = nearestHostileMetres();
+        if (nearest < SurvivalRules.RestSafetyMetres)
+            return string.Create(CultureInfo.InvariantCulture, $"Hostile creature {nearest:F0} m away");
+        return null;
+    }
+
+    /// <summary>
     /// Sleeps until morning: only at night, only when no awake hostile creature is near, and never
     /// while defeated. The night passes at once; health comes back while there is food to pay for it.
     /// </summary>
@@ -250,7 +264,8 @@ internal sealed class SurvivalModule : IProductModule
             Math.Round(state.Chill * UiPercent),
             weatherName(),
             exposure.Sheltered,
-            exposure.Harm > 0d);
+            exposure.Harm > 0d,
+            RestRefusal() ?? string.Empty);
         if (published != facts)
         {
             published = facts;

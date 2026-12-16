@@ -1,5 +1,5 @@
 import type { RustyApplicationUiContext } from '@rusty-engine/product-ui';
-import { COMMAND_RADIAL_BUTTON, mountCommandRadial } from './command-radial.js';
+import { COMMAND_RADIAL_BUTTONS, mountCommandRadial } from './command-radial.js';
 import { mountConfirm } from './confirm.js';
 import { mountDeveloperTools } from './developer.js';
 import { mountHotbar } from './hotbar.js';
@@ -38,8 +38,9 @@ const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprin
  * `tooltip`, `confirm`). Diagnostic UI (`developer.ts`) mounts beside the shell, never inside it.
  */
 export function mountProductUi(root: Element, context: RustyApplicationUiContext): Readonly<{ dispose(): void }> {
+  let suspendModals = (_open: boolean): void => {};
   // Diagnostic developer tools mount outside the game shell so game skinning never affects them.
-  const developer = mountDeveloperTools(root, context, CONTROLS_HELP);
+  const developer = mountDeveloperTools(root, context, CONTROLS_HELP, (open) => suspendModals(open));
   const { shell, dispose: disposeShell } = mountShell(root);
 
   const playHud = shell.ownerDocument.createElement('div');
@@ -72,6 +73,8 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   const screens = mountScreens(shell, context.intents, context.projection, {
     onOpenWorldMap: () => world.open(),
     onPackOpenChange: (open) => hotbar.setSuppressed(open),
+    openDeveloper,
+    confirm,
   });
   const town = mountTown(shell, context.ui, context.intents, context.projection, context.viewport);
   const castingRing = mountCastingRing(shell, context.intents, context.projection);
@@ -94,6 +97,10 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     openCastingRing: () => castingRing.open(),
     isWorldMapOpen: () => world.isOpen(),
   });
+  suspendModals = (open: boolean) => {
+    menu.setSuspended(open);
+    screens.setSuspended(open);
+  };
 
   const navigation = mountNavigation(shell, context.input, {
     isBlocked: () => layers.developer,
@@ -102,7 +109,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     },
     captureButton: (button) => {
       if (loading.isOpen()) return true;
-      if (button === COMMAND_RADIAL_BUTTON && commandRadial.isOpen()) {
+      if (COMMAND_RADIAL_BUTTONS.has(button) && commandRadial.isOpen()) {
         commandRadial.close();
         return true;
       }
@@ -110,7 +117,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     },
     onButton: (button) => {
       if (confirm.open() || selectList.isOpen()) return;
-      if (button === COMMAND_RADIAL_BUTTON && !title.isOpen() && !menu.isOpen() && !screens.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen()) {
+      if (COMMAND_RADIAL_BUTTONS.has(button) && !title.isOpen() && !menu.isOpen() && !screens.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen()) {
         commandRadial.open();
         return;
       }

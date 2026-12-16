@@ -35,17 +35,22 @@ internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfV
         "How much rain, snow, dust and glass falls on screen, and how strongly the glass storm ripples the view. Weather still acts on the game.",
         Minimum: 0, Maximum: 100, Step: 5, Unit: "%", Default: 100);
 
-    /// <summary>Interface scale preference: 0 = automatic fit for window resolution; 50–300 = fixed percent.</summary>
+    /// <summary>Interface scale preference: 0 = automatic fit for window resolution; 50–300 = fixed percent in 25% steps.</summary>
     internal static GameOptionSpec UiScaleSpec { get; } = new(UiScale, "Interface scale",
-        "Scale of the game HUD and menus. Set to 0 for automatic fit (100% at 1080p, 200% at 4K).",
+        "Scale of the game HUD and menus. Auto fits your window (100% at 1080p, 200% at 4K). Fixed steps run from 50% to 300%.",
         Minimum: 0, Maximum: 300, Step: 25, Unit: "%", Default: 0);
+
+    internal const int UiScaleMinimumPercent = 50;
+
+    internal static bool IsValidUiScalePercent(int value) =>
+        value == 0 || (value >= UiScaleMinimumPercent && value <= UiScaleSpec.Maximum && value % UiScaleSpec.Step == 0);
 
     internal static IReadOnlyList<GameOptionSpec> Specs { get; } = [ViewDistanceSpec, GroundCoverSpec, FieldOfViewSpec, WeatherEffectsSpec, UiScaleSpec];
 
     internal static GameOptions Defaults { get; } = new(ViewDistanceSpec.Default, FieldOfViewSpec.Default, WeatherEffectsSpec.Default, GroundCoverSpec.Default, UiScaleSpec.Default);
 
     /// <summary>Effective explicit UI scale multiplier, or null when set to Automatic (0%).</summary>
-    internal double? UiScaleFactor => UiScalePercent <= 0 ? null : Math.Clamp(UiScalePercent / 100d, UiScaleMinimum, UiScaleMaximum);
+    internal double? UiScaleFactor => UiScalePercent == 0 ? null : UiScalePercent / 100d;
 
     internal int ValueOf(string id) => id switch
     {
@@ -61,7 +66,16 @@ internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfV
     internal GameOptions With(string id, int value)
     {
         GameOptionSpec spec = Specs.FirstOrDefault(spec => spec.Id == id) ?? throw new FormatException($"\"{id}\" is not one of the game's options.");
-        if (value < spec.Minimum || value > spec.Maximum) throw new FormatException($"{spec.Label} must be {spec.Minimum} to {spec.Maximum}, not {value}.");
+        if (id == UiScale)
+        {
+            if (!IsValidUiScalePercent(value))
+                throw new FormatException($"{spec.Label} must be 0 (Auto) or {UiScaleMinimumPercent} to {spec.Maximum} in {spec.Step}% steps, not {value}.");
+        }
+        else if (value < spec.Minimum || value > spec.Maximum)
+        {
+            throw new FormatException($"{spec.Label} must be {spec.Minimum} to {spec.Maximum}, not {value}.");
+        }
+
         return id switch
         {
             ViewDistance => this with { ViewDistanceChunks = value },
@@ -107,7 +121,7 @@ internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfV
         foreach (GameOptionSpec spec in Specs)
         {
             if (document.RootElement.TryGetProperty(spec.Id, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int chosen)
-                && chosen >= spec.Minimum && chosen <= spec.Maximum)
+                && (spec.Id == UiScale ? IsValidUiScalePercent(chosen) : chosen >= spec.Minimum && chosen <= spec.Maximum))
             {
                 options = options.With(spec.Id, chosen);
             }

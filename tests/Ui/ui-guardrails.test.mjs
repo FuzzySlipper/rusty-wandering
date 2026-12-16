@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -44,12 +45,25 @@ test('central stylesheets and bundled static woff2 fonts exist', () => {
   assert.ok(licenses.length >= 3, 'Expected SIL OFL license files alongside bundled fonts');
 });
 
-test('CSS stylesheets obey Servo compatibility rules (no :has() or ::backdrop)', () => {
+test('CSS stylesheets obey Servo compatibility rules (no :has() or ::backdrop) and ban browser fallback fonts (#11782 R11782-4)', () => {
+  const bannedCssFonts = [
+    /\bsystem-ui\b/,
+    /\bui-monospace\b/,
+    /-apple-system/,
+    /BlinkMacSystemFont/,
+    /\bSegoe UI\b/,
+    /\bRoboto\b/,
+    /\bHelvetica Neue\b/,
+    /\bArial\b/,
+  ];
   for (const file of cssFiles) {
     const body = readFileSync(join(uiRoot, file), 'utf8');
     const stripped = body.replace(/\/\*[\s\S]*?\*\//g, '');
     assert.ok(!/:has\s*\(/.test(stripped), `${file} must not use :has() (unsupported in Servo)`);
     assert.ok(!/::backdrop\b/.test(stripped), `${file} must not use ::backdrop (use --wy-scrim spread shadow)`);
+    for (const pattern of bannedCssFonts) {
+      assert.ok(!pattern.test(stripped), `${file} must not use banned browser font ${pattern}`);
+    }
   }
 });
 
@@ -108,16 +122,22 @@ test('scale.chooseScale fits 1080p, 1440p, 4K and respects bounds', async (t) =>
   assert.equal(chooseScale(0, 0, null, DEFAULT_SCALE_RANGE), 1);
 });
 
-test('skin.skinProperty maps art-kit identities cleanly', async (t) => {
+test('skin.skinProperty and icon rule generation bind all three semantic icon hooks (#11782 R11782-1)', async (t) => {
   const skinPath = join(compiledRoot, 'skin.js');
   if (!existsSync(skinPath)) {
     t.skip('Run UI build before unit-testing compiled modules');
     return;
   }
-  const { skinProperty } = await import(skinPath);
+  const { skinProperty, skinIconName, buildSkinIconRules } = await import(skinPath);
   assert.equal(skinProperty('ui.chrome.window.v1'), '--skin-chrome-window');
   assert.equal(skinProperty('ui.chrome.button.focus.v2'), '--skin-chrome-button-focus');
   assert.equal(skinProperty('not.a.skin'), null);
+  assert.equal(skinIconName('ui.icon.torch.v1'), 'torch');
+  assert.equal(skinIconName('ui.chrome.window.v1'), null);
+  const rules = buildSkinIconRules(['torch']);
+  assert.ok(rules.includes('[data-icon="torch"] { --icon: var(--skin-icon-torch); }'));
+  assert.ok(rules.includes('[data-status-icon="torch"] { --status-icon: var(--skin-icon-torch); }'));
+  assert.ok(rules.includes('[data-equip-slot="torch"] { --equip-icon: var(--skin-icon-torch); }'));
 });
 
 test('compass math maps world bearings onto the 180-degree horizon cleanly', async (t) => {
@@ -284,13 +304,13 @@ test('projection.ts runtime type guards validate statuses, mixed hotbar entries,
   assert.equal(fixedScale.chosen, 1.5);
 });
 
-test('options partitions Game vs Video settings, formats Auto UI scale, and routes Lighting groups', async (t) => {
+test('options partitions Game vs Video settings, formats Auto UI scale, excludes invalid 25% scale, and routes Lighting groups', async (t) => {
   const optsPath = join(compiledRoot, 'options.js');
   if (!existsSync(optsPath)) {
     t.skip('Run UI build before unit-testing compiled modules');
     return;
   }
-  const { parseGameOptions, partitionGameOptions, formatOptionValue, videoGroupBelongsToTab } = await import(optsPath);
+  const { parseGameOptions, partitionGameOptions, formatOptionValue, buildUiScaleOptions, videoGroupBelongsToTab } = await import(optsPath);
   const parsed = parseGameOptions({
     gameOptions: [
       'viewdistance|View distance|6|16|1|× 128 m|12|Far field.',
@@ -306,10 +326,154 @@ test('options partitions Game vs Video settings, formats Auto UI scale, and rout
   assert.equal(formatOptionValue({ id: 'uiscale', unit: '%' }, 0), 'Auto');
   assert.equal(formatOptionValue({ id: 'uiscale', unit: '%' }, 125), '125%');
   assert.equal(formatOptionValue({ id: 'fieldofview', unit: '°' }, 70), '70°');
+
+  // R11785-6: UI scale cycler driven by uiScaleRange offers Auto + 50%..300% step 25%, never 25%.
+  const choices = buildUiScaleOptions({ minimum: 0.5, maximum: 3.0, step: 0.25 });
+  assert.equal(choices[0].id, '0');
+  assert.equal(choices[0].label, 'Auto');
+  assert.equal(choices[1].id, '50');
+  assert.equal(choices[choices.length - 1].id, '300');
+  assert.ok(!choices.some((c) => c.id === '25'), '25% must never be offered by Interface scale');
+
   assert.equal(videoGroupBelongsToTab('Display', 'video'), true);
   assert.equal(videoGroupBelongsToTab('Quality', 'video'), true);
   assert.equal(videoGroupBelongsToTab('World', 'video'), true);
   assert.equal(videoGroupBelongsToTab('Lighting', 'video'), false);
   assert.equal(videoGroupBelongsToTab('Lighting', 'lighting'), true);
   assert.equal(videoGroupBelongsToTab('Advanced', 'lighting'), true);
+});
+
+test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structured reader (#11785 R11785-8)', async (t) => {
+  const projPath = join(compiledRoot, 'projection.js');
+  const overlayPath = join(compiledRoot, 'overlay.js');
+  const charPath = join(compiledRoot, 'character.js');
+  const hotbarPath = join(compiledRoot, 'hotbar.js');
+  if (!existsSync(projPath) || !existsSync(overlayPath) || !existsSync(charPath) || !existsSync(hotbarPath)) {
+    t.skip('Run UI build before unit-testing compiled modules');
+    return;
+  }
+
+  const obsDll = join(repoRoot, 'tests/Observation/bin/Release/net10.0/Observation.dll');
+  const obsProj = join(repoRoot, 'tests/Observation/Observation.csproj');
+  const rawJson = existsSync(obsDll)
+    ? execFileSync('dotnet', [obsDll, '--dump-ui-snapshot'], { cwd: repoRoot, encoding: 'utf8' })
+    : execFileSync('dotnet', ['run', '--project', obsProj, '-c', 'Release', '--', '--dump-ui-snapshot'], { cwd: repoRoot, encoding: 'utf8' });
+  const snapshot = JSON.parse(rawJson.trim());
+
+  const {
+    readProjectedStatuses,
+    readProjectedHotbar,
+    readProjectedPrompt,
+    readProjectedCharacter,
+    readProjectedOutcomeLog,
+    readProjectedCompassMarkers,
+    readProjectedRadialContext,
+    readProjectedUiScale,
+  } = await import(projPath);
+  const { readStatusBadges, formatPromptView } = await import(overlayPath);
+  const { readDetailedStatuses } = await import(charPath);
+  const { readHotbarEntries } = await import(hotbarPath);
+
+  // Statuses (including Exhausted)
+  const statuses = readProjectedStatuses(snapshot);
+  assert.ok(statuses !== null && statuses.some((s) => s.id === 'exhausted'), 'C# snapshot carries Exhausted status');
+  const hudBadges = readStatusBadges(snapshot);
+  assert.ok(hudBadges.some((b) => b.id === 'exhausted' && b.glyph === 'EX'), 'HUD renders Exhausted badge from C# snapshot');
+  const charStatuses = readDetailedStatuses(snapshot);
+  assert.ok(charStatuses.some((s) => s.id === 'exhausted' && s.glyph === 'EX'), 'Character Sheet renders Exhausted status from C# snapshot');
+
+  // Mixed hotbarEntries (item, formula, action, technique, empty)
+  const hotbar = readProjectedHotbar(snapshot);
+  assert.ok(hotbar !== null);
+  assert.deepEqual(hotbar.map((e) => e.kind), ['item', 'formula', 'action', 'technique', 'empty']);
+  const renderedHotbar = readHotbarEntries(snapshot);
+  assert.equal(renderedHotbar[1].kind, 'formula');
+  assert.equal(renderedHotbar[1].label, 'Spark');
+  assert.equal(renderedHotbar[2].kind, 'action');
+  assert.equal(renderedHotbar[2].label, 'Rest');
+
+  // Unified contextual prompt with keyboard vs controller cue switching
+  const prompt = readProjectedPrompt(snapshot);
+  assert.ok(prompt !== null);
+  assert.deepEqual(formatPromptView(prompt, 'keyboard'), { key: 'R', label: 'Talk to Mara', detail: "The Gull's Rest" });
+  assert.deepEqual(formatPromptView(prompt, 'controller'), { key: 'D-Pad Up', label: 'Talk to Mara', detail: "The Gull's Rest" });
+
+  // Structured Character Sheet & Calendar
+  const character = readProjectedCharacter(snapshot);
+  assert.ok(character !== null);
+  assert.equal(character.level, 3);
+  assert.equal(character.experience, 340);
+  assert.equal(character.nextLevelExperience, 600);
+  assert.equal(character.calendar?.year, 2);
+  assert.equal(character.calendar?.season, 'Autumn');
+  assert.equal(character.calendar?.day, 92);
+
+  // Monotonic outcomeLog preserving identical consecutive refusals
+  const outcomes = readProjectedOutcomeLog(snapshot);
+  assert.ok(outcomes !== null && outcomes.length === 2);
+  assert.notEqual(outcomes[0].id, outcomes[1].id);
+  assert.equal(outcomes[0].text, outcomes[1].text);
+
+  // Structured UI scale & range
+  const scale = readProjectedUiScale(snapshot);
+  assert.ok(scale !== null);
+  assert.equal(scale.chosen, 1.25);
+  assert.deepEqual(scale.range, { minimum: 0.5, maximum: 3, step: 0.25 });
+
+  // Compass markers include sled, camp, and waypoint (#11783 R11783-3)
+  const markers = readProjectedCompassMarkers(snapshot);
+  assert.ok(markers !== null);
+  assert.ok(markers.some((m) => m.kind === 'sled' && m.x === 42 && m.z === -18));
+  assert.ok(markers.some((m) => m.kind === 'camp'));
+  assert.ok(markers.some((m) => m.kind === 'waypoint'));
+
+  // Command Radial context carries place and C#-owned refusal reason (#11783 R11783-5)
+  const radialCtx = readProjectedRadialContext(snapshot);
+  assert.ok(radialCtx !== null);
+  assert.equal(radialCtx.place, "The Gull's Rest");
+  assert.equal(radialCtx.restAllowed, false);
+  assert.equal(radialCtx.restReason, 'Hostile creature 12 m away');
+});
+
+test('canAcceptSlotDrop matches InventorySlots.PlanMove rules and rejects invalid split targets (#11784 R11784-5)', async (t) => {
+  const slotsPath = join(compiledRoot, 'slots.js');
+  if (!existsSync(slotsPath)) {
+    t.skip('Run UI build before unit-testing compiled modules');
+    return;
+  }
+  const { canAcceptSlotDrop } = await import(slotsPath);
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  assert.match(screensSrc, /SCREEN_TABS:.*'system'/, 'System tab is inside unified Player Menu tab cycle (#11784 R11784-4)');
+
+  const torch = { slot: 0, id: 'torch', name: 'Torch', count: 4, use: 'light' };
+  const ration = { slot: 1, id: 'ration', name: 'Ration', count: 2, use: 'food' };
+  const moreTorch = { slot: 2, id: 'torch', name: 'Torch', count: 10, use: 'light' };
+  const fullTorch = { slot: 3, id: 'torch', name: 'Torch', count: 99, use: 'light' };
+  const held = new Map([[0, torch], [1, ration], [2, moreTorch], [3, fullTorch]]);
+
+  const whole = { item: torch, count: 0 };
+  const split = { item: torch, count: 2 };
+
+  // Source slot is never valid
+  assert.equal(canAcceptSlotDrop(held, whole, 0), false);
+  assert.equal(canAcceptSlotDrop(held, split, 0), false);
+
+  // Empty slot accepts both whole and split
+  assert.equal(canAcceptSlotDrop(held, whole, 4), true);
+  assert.equal(canAcceptSlotDrop(held, split, 4), true);
+
+  // Same-item slot accepts when under stack limit, rejects when full
+  assert.equal(canAcceptSlotDrop(held, split, 2), true);
+  assert.equal(canAcceptSlotDrop(held, split, 3), false);
+
+  // Different-item slot accepts whole-stack swap, REJECTS partial split
+  assert.equal(canAcceptSlotDrop(held, whole, 1), true);
+  assert.equal(canAcceptSlotDrop(held, split, 1), false);
+});
+
+test('drag.ts captures pointer on persistent root so child redraws cannot cancel an active drag (#11784 R11784-6)', () => {
+  const src = readFileSync(join(uiRoot, 'drag.ts'), 'utf8');
+  assert.match(src, /root\.setPointerCapture\?\.\(event\.pointerId\)/, 'pointer capture must live on persistent root');
+  assert.doesNotMatch(src, /el\.setPointerCapture/, 'must not capture on transient child slot button');
+  assert.match(src, /event\.target === root/, 'lostpointercapture only cancels when root loses capture');
 });

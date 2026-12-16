@@ -41,6 +41,12 @@ internal static class ActionChecks
         Check.Equal(new PlayerAction(PlayerActionKind.Move, 3, 20, Count: 5), Parse("""{"action":"move","from":3,"to":20,"count":5}"""), "a move names its slots and count");
         Check.Equal(0, Parse("""{"action":"move","from":3,"to":20}""").Count, "a move that names no count takes the whole stack");
         Check.Equal(new PlayerAction(PlayerActionKind.Select, 4), Parse("""{"action":"select","slot":4}"""), "a selection names its hotbar slot");
+        Check.Equal(new PlayerAction(PlayerActionKind.Use, 3, Name: ""), Parse("""{"action":"use","slot":2}"""), "a slot-only use activates a mixed hotbar slot");
+        Check.Equal(new PlayerAction(PlayerActionKind.Bind, 1, Name: "formula", Other: "torch"), Parse("""{"action":"bind","slot":1,"kind":"formula","id":"torch"}"""), "a bind assigns a formula to a hotbar slot");
+        Check.Equal(new PlayerAction(PlayerActionKind.Bind, 1, Name: "empty", Other: ""), Parse("""{"action":"bind","slot":1,"kind":"empty"}"""), "a bind with kind empty clears a hotbar slot");
+        Check.Equal(new PlayerAction(PlayerActionKind.Drop, 5, Count: 2), Parse("""{"action":"drop","slot":5,"count":2}"""), "a drop names its slot and optional count");
+        Check.Equal(new PlayerAction(PlayerActionKind.Drop, 5, Count: 0), Parse("""{"action":"drop","slot":5}"""), "a drop without count drops the full stack");
+        Check.Equal(new PlayerAction(PlayerActionKind.Equip, 2), Parse("""{"action":"equip","slot":2}"""), "an equip names its slot");
 
         string[] refused =
         [

@@ -28,7 +28,12 @@ export interface DeveloperTools {
   dispose(): void;
 }
 
-export function mountDeveloperTools(root: Element, context: RustyApplicationUiContext, controlsHelp: string): DeveloperTools {
+export function mountDeveloperTools(
+  root: Element,
+  context: RustyApplicationUiContext,
+  controlsHelp: string,
+  onOpenChange?: (open: boolean) => void,
+): DeveloperTools {
   const transport = createLiveDebugHttpTransport();
   const host = element('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;');
   host.className = HOST_CLASS;
@@ -78,7 +83,10 @@ export function mountDeveloperTools(root: Element, context: RustyApplicationUiCo
       presentation: 'tabs',
       side: 'right',
       transport,
-      onClose: () => openLayer('developer', false),
+      onClose: () => {
+        openLayer('developer', false);
+        onOpenChange?.(false);
+      },
     });
   };
 
@@ -93,6 +101,7 @@ export function mountDeveloperTools(root: Element, context: RustyApplicationUiCo
         shell = mountShell(refusal);
       }
       openLayer('developer', true);
+      onOpenChange?.(true);
       await shell.open();
     })().finally(() => { deciding = null; });
     return deciding;

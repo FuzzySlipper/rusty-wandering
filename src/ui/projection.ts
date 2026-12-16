@@ -95,6 +95,207 @@ export function readProjectedHotbar(values: Values): readonly ProjectedHotbarEnt
   return out;
 }
 
+export interface ProjectedPrompt {
+  readonly action: string;
+  readonly verb: string;
+  readonly target: string;
+  readonly detail: string;
+  readonly keyboardKey: string;
+  readonly controllerButton: string;
+}
+
+export interface ProjectedCalendar {
+  readonly year: number;
+  readonly season: string;
+  readonly day: number;
+  readonly time: string;
+  readonly night: boolean;
+}
+
+export interface ProjectedAttribute {
+  readonly name: string;
+  readonly value: string;
+}
+
+export interface ProjectedCharacter {
+  readonly level: number | null;
+  readonly experience: number | null;
+  readonly nextLevelExperience: number | null;
+  readonly defeats: number | null;
+  readonly itemsCollected: number | null;
+  readonly calendar: ProjectedCalendar | null;
+  readonly weather: string | null;
+  readonly sheltered: boolean | null;
+  readonly packLoad: number | null;
+  readonly packLimit: number | null;
+  readonly placesCharted: number | null;
+  readonly placesVisited: number | null;
+  readonly attributes: readonly ProjectedAttribute[] | null;
+  readonly proficiencies: readonly ProjectedAttribute[] | null;
+}
+
+export type OutcomeTone = 'ok' | 'warn' | 'danger' | 'info';
+
+export interface ProjectedOutcomeEntry {
+  readonly id: number;
+  readonly text: string;
+  readonly tone: OutcomeTone;
+}
+
+const VALID_OUTCOME_TONES = new Set<string>(['ok', 'warn', 'danger', 'info']);
+
+const numOrNull = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const strOrNull = (value: unknown): string | null =>
+  typeof value === 'string' ? value : null;
+
+const readNamedValues = (raw: unknown): readonly ProjectedAttribute[] | null => {
+  if (!Array.isArray(raw)) return null;
+  const out: ProjectedAttribute[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item['name'] !== 'string') continue;
+    out.push({ name: item['name'], value: String(item['value'] ?? '—') });
+  }
+  return out;
+};
+
+/**
+ * Validates the unified C#-owned contextual prompt (`prompt`). Returns null when absent or inactive.
+ */
+export function readProjectedPrompt(values: Values): ProjectedPrompt | null {
+  const raw = values['prompt'];
+  if (!isRecord(raw)) return null;
+  const target = typeof raw['target'] === 'string' ? raw['target'] : '';
+  const verb = typeof raw['verb'] === 'string' ? raw['verb'] : '';
+  if (target === '' && verb === '') return null;
+  return {
+    action: typeof raw['action'] === 'string' ? raw['action'] : '',
+    verb,
+    target,
+    detail: typeof raw['detail'] === 'string' ? raw['detail'] : '',
+    keyboardKey: typeof raw['keyboardKey'] === 'string' ? raw['keyboardKey'] : '',
+    controllerButton: typeof raw['controllerButton'] === 'string' ? raw['controllerButton'] : '',
+  };
+}
+
+/**
+ * Validates the structured C#-owned `character` object (progression, calendar, weather, pack, and
+ * optional attributes/proficiencies when their owners supply them).
+ */
+export function readProjectedCharacter(values: Values): ProjectedCharacter | null {
+  const raw = values['character'];
+  if (!isRecord(raw)) return null;
+  const rawCal = raw['calendar'];
+  const calendar: ProjectedCalendar | null = isRecord(rawCal)
+    ? {
+        year: numOrNull(rawCal['year']) ?? 1,
+        season: typeof rawCal['season'] === 'string' ? rawCal['season'] : '',
+        day: numOrNull(rawCal['day']) ?? 1,
+        time: typeof rawCal['time'] === 'string' ? rawCal['time'] : '',
+        night: rawCal['night'] === true,
+      }
+    : null;
+  return {
+    level: numOrNull(raw['level']),
+    experience: numOrNull(raw['experience']),
+    nextLevelExperience: numOrNull(raw['nextLevelExperience']),
+    defeats: numOrNull(raw['defeats']),
+    itemsCollected: numOrNull(raw['itemsCollected']),
+    calendar,
+    weather: strOrNull(raw['weather']),
+    sheltered: typeof raw['sheltered'] === 'boolean' ? raw['sheltered'] : null,
+    packLoad: numOrNull(raw['packLoad']),
+    packLimit: numOrNull(raw['packLimit']),
+    placesCharted: numOrNull(raw['placesCharted']),
+    placesVisited: numOrNull(raw['placesVisited']),
+    attributes: readNamedValues(raw['attributes']),
+    proficiencies: readNamedValues(raw['proficiencies']),
+  };
+}
+
+/**
+ * Validates the C#-owned monotonic `outcomeLog[]` array. Returns null when absent, or a validated
+ * array (possibly empty) preserving distinct entry IDs even when consecutive messages share wording.
+ */
+export function readProjectedOutcomeLog(values: Values): readonly ProjectedOutcomeEntry[] | null {
+  const raw = values['outcomeLog'];
+  if (!Array.isArray(raw)) return null;
+  const out: ProjectedOutcomeEntry[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const id = numOrNull(item['id']);
+    const text = strOrNull(item['text']);
+    if (id === null || text === null || text.trim() === '') continue;
+    const tone = typeof item['tone'] === 'string' && VALID_OUTCOME_TONES.has(item['tone'])
+      ? (item['tone'] as OutcomeTone)
+      : 'info';
+    out.push({ id, text, tone });
+  }
+  return out;
+}
+
+export interface ProjectedCompassMarker {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: string;
+  readonly x: number;
+  readonly z: number;
+  readonly visited: boolean;
+}
+
+export interface ProjectedRadialContext {
+  readonly place: string;
+  readonly restAllowed: boolean;
+  readonly restReason: string;
+  readonly enterAllowed: boolean;
+  readonly leaveAllowed: boolean;
+  readonly caveReason: string;
+}
+
+/**
+ * Validates the C#-owned `compassMarkers[]` array (sled, camp/home, waypoint, towns, and charted
+ * landmarks, #11783 R11783-3). Returns null when absent.
+ */
+export function readProjectedCompassMarkers(values: Values): readonly ProjectedCompassMarker[] | null {
+  const raw = values['compassMarkers'];
+  if (!Array.isArray(raw)) return null;
+  const out: ProjectedCompassMarker[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const x = numOrNull(item['x']);
+    const z = numOrNull(item['z']);
+    const label = strOrNull(item['label']);
+    if (x === null || z === null || label === null) continue;
+    out.push({
+      id: strOrNull(item['id']) ?? `${label}:${x}:${z}`,
+      label,
+      kind: strOrNull(item['kind']) ?? 'landmark',
+      x,
+      z,
+      visited: item['visited'] === true,
+    });
+  }
+  return out;
+}
+
+/**
+ * Validates the C#-owned `radialContext` object (current place + product-owned command availability
+ * and refusal reasons, #11783 R11783-5). Returns null when absent.
+ */
+export function readProjectedRadialContext(values: Values): ProjectedRadialContext | null {
+  const raw = values['radialContext'];
+  if (!isRecord(raw)) return null;
+  return {
+    place: strOrNull(raw['place']) ?? '',
+    restAllowed: raw['restAllowed'] === true,
+    restReason: strOrNull(raw['restReason']) ?? '',
+    enterAllowed: raw['enterAllowed'] === true,
+    leaveAllowed: raw['leaveAllowed'] === true,
+    caveReason: strOrNull(raw['caveReason']) ?? '',
+  };
+}
+
 /**
  * Validates the persisted UI scale preference (`uiScale`: number or null for Automatic) and its
  * published bounds (`uiScaleRange`). Returns null if neither field is present.

@@ -268,8 +268,14 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         }
 
         PlacedService? faced = Open ? null : presence?.Services.FirstOrDefault(s => s.Id == hover);
+        string promptSpeaker = faced is null || site is null
+            ? ""
+            : KeeperName?.Invoke(site, faced.Service) ?? content.Services[faced.Service].Role;
+        string promptPlace = faced is null || site is null ? "" : faced.Name;
         TownUiFacts facts = new(Open, Selected?.Service ?? "", Selected?.Name ?? "", visit.ToString(CultureInfo.InvariantCulture), service,
-            faced is null || site is null ? "" : Talker(faced));
+            faced is null || site is null ? "" : Talker(faced),
+            PromptSpeaker: promptSpeaker,
+            PromptPlace: promptPlace);
         if (facts == lastFacts) return;
         lastFacts = facts;
         publish(facts);

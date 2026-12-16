@@ -3,13 +3,15 @@ import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
 import { isolateEvents } from './dom.js';
 import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
+import { readProjectedRadialContext } from './projection.js';
 import { redraw } from './redraw.js';
 
 /** Default keyboard shortcut for the Command Radial (free in first-person play; ignored on World Map). */
 export const COMMAND_RADIAL_KEY = 'KeyX';
 
-/** Default controller button for the Command Radial (Select/View, free in play). */
-export const COMMAND_RADIAL_BUTTON = 'button-8';
+/** Default controller buttons for the Command Radial: Pad Y (`button-3`) and Select/View (`button-8`, #11783 R11783-1). */
+export const COMMAND_RADIAL_BUTTON = 'button-3';
+export const COMMAND_RADIAL_BUTTONS: ReadonlySet<string> = new Set(['button-3', 'button-8']);
 
 /** Holding the opening key longer than this and releasing over a command accepts it immediately. */
 const HOLD_MS = 350;
@@ -103,10 +105,12 @@ export function mountCommandRadial(
   reason.className = 'wy-cmd-radial-reason';
   const meta = doc.createElement('div');
   meta.className = 'wy-cmd-radial-meta';
+  const placeLine = doc.createElement('span');
+  placeLine.className = 'wy-cmd-radial-place';
   const clockLine = doc.createElement('span');
   const weatherLine = doc.createElement('span');
   const loadLine = doc.createElement('span');
-  meta.append(clockLine, weatherLine, loadLine);
+  meta.append(placeLine, clockLine, weatherLine, loadLine);
   centre.append(subTitle, label, reason, meta);
 
   stage.append(ring, centre);
@@ -120,9 +124,15 @@ export function mountCommandRadial(
   let buttons: HTMLButtonElement[] = [];
 
   const rootCommands = (values: Values | null): readonly CommandRadialEntry[] => {
+    const radialCtx = values !== null ? readProjectedRadialContext(values) : null;
     const isNight = values !== null && number(values, 'night') === 1;
-    const canEnter = values !== null && number(values, 'dungeonCanEnter') === 1;
-    const canLeave = values !== null && number(values, 'dungeonCanLeave') === 1;
+    const restAllowed = radialCtx !== null ? radialCtx.restAllowed : isNight;
+    const restReason = radialCtx !== null
+      ? radialCtx.restReason
+      : (isNight ? '' : 'Can only rest at night');
+    const canEnter = radialCtx !== null ? radialCtx.enterAllowed : (values !== null && number(values, 'dungeonCanEnter') === 1);
+    const canLeave = radialCtx !== null ? radialCtx.leaveAllowed : (values !== null && number(values, 'dungeonCanLeave') === 1);
+    const caveReason = radialCtx !== null ? radialCtx.caveReason : (canEnter || canLeave ? '' : 'No entrance or exit in reach.');
     const composed = values !== null ? (text(values, 'castComposed') ?? '') : '';
     const hasFormula = composed !== '' && composed !== 'none';
 
@@ -169,8 +179,8 @@ export function mountCommandRadial(
         id: 'rest',
         label: 'Rest',
         glyph: 'RS',
-        available: intents !== undefined && isNight,
-        reason: isNight ? '' : 'Rest is available at night.',
+        available: intents !== undefined && restAllowed,
+        reason: restAllowed ? '' : restReason,
         run: () => { close(); claim({ action: 'rest' }); },
       },
       {
@@ -178,7 +188,7 @@ export function mountCommandRadial(
         label: passageLabel,
         glyph: 'CV',
         available: intents !== undefined && passageAvailable,
-        reason: passageAvailable ? '' : 'No entrance or exit in reach.',
+        reason: passageAvailable ? '' : caveReason,
         run: () => { close(); claim({ action: canLeave ? 'leave' : 'enter' }); },
       },
       {
@@ -188,6 +198,13 @@ export function mountCommandRadial(
         available: true,
         submenuTitle: 'Field Tools',
         submenu: [
+          {
+            id: 'build-mode',
+            label: 'Build Mode',
+            glyph: 'BM',
+            available: intents !== undefined,
+            run: () => { close(); claim({ action: 'buildmode' }); },
+          },
           {
             id: 'casting-ring',
             label: 'Casting Ring',
@@ -253,11 +270,16 @@ export function mountCommandRadial(
 
   const drawCentreMeta = (): void => {
     if (latest === null) {
+      placeLine.textContent = '';
       clockLine.textContent = '';
       weatherLine.textContent = '';
       loadLine.textContent = '';
       return;
     }
+    const radialCtx = readProjectedRadialContext(latest);
+    placeLine.textContent = radialCtx?.place ?? '';
+    placeLine.hidden = placeLine.textContent === '';
+
     const time = text(latest, 'worldTime') ?? '';
     const night = number(latest, 'night') === 1;
     clockLine.textContent = time ? `${time}${night ? ' · Night' : ''}` : '';
@@ -397,8 +419,22 @@ export function mountCommandRadial(
     }
   };
 
+  const onPointerDownGlobal = (event: PointerEvent): void => {
+    // Middle-click opens the Command Radial from locked gameplay so mouse-only players can reach
+    // Pack, Character, Fieldcraft, Journal & Map, and System without keyboard or controller (#11784 R11784-2).
+    if (event.button !== 1) return;
+    if (dialog.open) {
+      event.preventDefault();
+      close();
+    } else if (canOpen() && !layers.ring) {
+      event.preventDefault();
+      open();
+    }
+  };
+
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
+  window.addEventListener('pointerdown', onPointerDownGlobal, true);
 
   latest = projection === undefined ? null : projectionValues(projection.current());
   const unsubscribe = projection?.subscribe((envelope) => {
@@ -417,6 +453,7 @@ export function mountCommandRadial(
       unsubscribe?.();
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('pointerdown', onPointerDownGlobal, true);
       openLayer('ring', false);
       if (dialog.open) dialog.close();
       dialog.remove();

@@ -319,7 +319,14 @@ export function mountNavigation(
 
   const onBlur = (): void => { held = { horizontal: 0, vertical: 0 }; };
   const onPointerMove = (event: PointerEvent): void => {
-    if (event.movementX !== 0 || event.movementY !== 0) shell.classList.remove('keyed-navigation');
+    if (event.movementX !== 0 || event.movementY !== 0) {
+      shell.classList.remove('keyed-navigation');
+      if (device === 'controller') {
+        device = 'keyboard';
+        shell.classList.remove('controller-navigation');
+        drawHints();
+      }
+    }
   };
 
   doc.addEventListener('keydown', onKeyDown, true);

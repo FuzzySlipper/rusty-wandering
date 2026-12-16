@@ -1,15 +1,19 @@
 import type { RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
 import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
 import { buildCharacterView } from './character.js';
+import type { ConfirmPrompt } from './confirm.js';
+import { mountDebugStarts } from './debugStarts.js';
 import { button, isolateEvents } from './dom.js';
 import { mountDrag } from './drag.js';
 import { buildFieldcraftView } from './fieldcraft.js';
 import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
 import { drawMap, mark, places, standing } from './map.js';
+import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
+import { mountOptions } from './options.js';
 import { redraw } from './redraw.js';
 import { mountScrollbar } from './scrollbar.js';
-import { createEquipmentButton, createSlotButton, EQUIPMENT, hotbarSlots, packSlots, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
+import { canAcceptSlotDrop, createEquipmentButton, createSlotButton, EQUIPMENT, hotbarSlots, packSlots, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
 import { buildTransferView } from './transfer.js';
 import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 
@@ -26,13 +30,17 @@ const ROW_SLOTS = 9;
 const REFUSAL_MS = 2400;
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
-export type ScreenTab = 'pack' | 'character' | 'fieldcraft' | 'journal';
-const TABS: readonly ScreenTab[] = ['pack', 'character', 'fieldcraft', 'journal'];
+export { canAcceptSlotDrop };
+
+export type ScreenTab = 'pack' | 'character' | 'fieldcraft' | 'journal' | 'system';
+export const SCREEN_TABS: readonly ScreenTab[] = ['pack', 'character', 'fieldcraft', 'journal', 'system'];
+const TABS = SCREEN_TABS;
 const TAB_LABELS: Readonly<Record<ScreenTab, string>> = {
   pack: 'Pack & Gear',
   character: 'Character',
   fieldcraft: 'Fieldcraft',
   journal: 'Journal & Map',
+  system: 'System',
 };
 
 type PackFilter = 'all' | 'supplies' | 'light' | 'material';
@@ -62,12 +70,15 @@ export interface PlayerScreens {
   open(tab: ScreenTab): void;
   close(): void;
   stepTab(direction: -1 | 1): void;
+  setSuspended(suspended: boolean): void;
   dispose(): void;
 }
 
 export interface PlayerScreensCallbacks {
   readonly onOpenWorldMap?: () => void;
   readonly onPackOpenChange?: (open: boolean) => void;
+  readonly openDeveloper?: () => void;
+  readonly confirm?: ConfirmPrompt;
 }
 
 interface DragPayload {
@@ -92,10 +103,13 @@ export function mountScreens(
   projection: RustyApplicationUiProjectionView | undefined,
   callbacks: PlayerScreensCallbacks = {},
 ): PlayerScreens {
-  const { onOpenWorldMap, onPackOpenChange } = callbacks;
+  const { onOpenWorldMap, onPackOpenChange, openDeveloper, confirm } = callbacks;
   const doc = host.ownerDocument;
   const claim = (data: Readonly<Record<string, string | number>>): void => {
     intents?.claim(ACTION_INTENT, { kind: 'product-payload', contract: ACTION_CONTRACT, data });
+  };
+  const worldClaim = (data: Readonly<Record<string, string | number | boolean>>): void => {
+    intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data });
   };
 
   const refusal = doc.createElement('div');
@@ -141,10 +155,12 @@ export function mountScreens(
     character: doc.createElement('button'),
     fieldcraft: doc.createElement('button'),
     journal: doc.createElement('button'),
+    system: doc.createElement('button'),
   };
   for (const tab of TABS) {
     const btn = tabButtons[tab];
     btn.type = 'button';
+    btn.dataset.screenTab = tab;
     btn.setAttribute('role', 'tab');
     btn.textContent = TAB_LABELS[tab];
     btn.addEventListener('click', () => selectTab(tab));
@@ -156,7 +172,73 @@ export function mountScreens(
   const scrollbar = mountScrollbar(dialog);
   host.append(dialog, refusal);
 
+  // Persistent System tab inside the unified Player Menu (#11784 R11784-4)
+  type SystemSubPage = 'main' | 'options' | 'world' | 'debug';
+  let systemSubPage: SystemSubPage = 'main';
+  const systemRoot = doc.createElement('div');
+  systemRoot.className = 'wy-page-stack wy-system-tab';
+  const systemStatus = doc.createElement('p');
+  systemStatus.className = 'wy-status-line';
+  systemStatus.setAttribute('role', 'status');
+  systemStatus.hidden = true;
+
+  const systemNav = doc.createElement('nav');
+  systemNav.className = 'wy-menu-nav';
+  const addSysBtn = (label: string, action: () => void): HTMLButtonElement => {
+    const control = button(label);
+    control.addEventListener('click', action);
+    systemNav.append(control);
+    return control;
+  };
+  addSysBtn('Resume play', () => close());
+  addSysBtn('Options', () => showSystemPage('options'));
+  addSysBtn('World map', () => { close(); onOpenWorldMap?.(); });
+  addSysBtn('New expedition', () => showSystemPage('world'));
+  addSysBtn('Return to title', () => { close(); worldClaim({ action: 'menu-title' }); });
+  const sysQuitBtn = addSysBtn('Quit', () => worldClaim({ action: 'quit' }));
+  if (openDeveloper) {
+    systemNav.append(buildDiagnosticDisclosure(doc, openDeveloper, () => showSystemPage('debug')));
+  }
+
+  const makeSysBack = (): HTMLButtonElement => {
+    const control = button('Back to System');
+    control.addEventListener('click', () => showSystemPage('main'));
+    return control;
+  };
+  const sysOptsHost = doc.createElement('div');
+  const sysOptions = mountOptions(sysOptsHost, intents, projection, systemStatus, () => scrollbar.update());
+  const sysOptionsPage = doc.createElement('div');
+  sysOptionsPage.className = 'wy-page-stack';
+  sysOptionsPage.append(sysOptsHost, makeSysBack());
+
+  const { form: sysWorldPage, seedInput: sysSeedInput } = buildNewWorldForm(doc, worldClaim, makeSysBack(), {
+    confirm,
+    hasActiveWorld: () => true,
+  });
+
+  const sysDebugHost = doc.createElement('div');
+  const sysDebugStarts = mountDebugStarts(sysDebugHost, worldClaim);
+  const sysDebugPage = doc.createElement('div');
+  sysDebugPage.className = 'wy-page-stack';
+  sysDebugPage.append(sysDebugHost, makeSysBack());
+
+  systemRoot.append(systemNav, sysOptionsPage, sysWorldPage, sysDebugPage, systemStatus);
+
+  const showSystemPage = (next: SystemSubPage): void => {
+    systemSubPage = next;
+    systemNav.hidden = next !== 'main';
+    sysOptionsPage.hidden = next !== 'options';
+    sysWorldPage.hidden = next !== 'world';
+    sysDebugPage.hidden = next !== 'debug';
+    systemStatus.hidden = true;
+    if (next === 'options') sysOptions.show();
+    if (next === 'world') sysSeedInput.focus();
+    scrollbar.update();
+  };
+  showSystemPage('main');
+
   let activeTab: ScreenTab | null = null;
+  let suspended = false;
   let latest: Values | null = null;
   let packSubView: 'pack' | 'sled' = 'pack';
   let packFilter: PackFilter = 'all';
@@ -176,8 +258,9 @@ export function mountScreens(
       const half = event ? (event.shiftKey || event.button === 2) : false;
       return { item, count: half && item.count > 1 ? Math.ceil(item.count / 2) : 0 };
     },
-    accepts(_source, target) {
-      return target.dataset.slot !== undefined;
+    accepts(source, target) {
+      if (target.dataset.slot === undefined || latest === null) return false;
+      return canAcceptSlotDrop(slotItems(latest), source, Number(target.dataset.slot));
     },
     drop(source, target) {
       const to = Number(target.dataset.slot);
@@ -191,16 +274,20 @@ export function mountScreens(
       return renderSlotFace(doc, shown);
     },
     onHold() { draw(); },
-    onRefused(_source, target) {
+    onRefused(source, target) {
       if (target.dataset.equipment) {
-        showRefusal(`${target.dataset.equipment}: equipment is not in the game yet`);
+        claim({ action: 'equip', slot: source.item.slot });
+      } else if (target.dataset.slot !== undefined) {
+        const to = Number(target.dataset.slot);
+        if (to === source.item.slot) showRefusal('Choose a different slot to place the stack.');
+        else showRefusal('A split stack can only go into an empty slot or onto the same item.');
       }
     },
     onEnd() { draw(); },
   });
 
-  const sledClaim = (op: 'stow' | 'take', item: string): void => {
-    intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data: { action: 'sled', op, item } });
+  const sledClaim = (op: 'stow' | 'take', item: string, count: number): void => {
+    intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data: { action: 'sled', op, item, count } });
   };
 
   const grid = (columns: number, cells: HTMLElement[]): HTMLElement => {
@@ -236,9 +323,10 @@ export function mountScreens(
         load: number(values, 'sledLoad') ?? 0,
         limit: number(values, 'sledLimit') ?? 0,
         emptyMessage: 'The sled is empty.',
-        actionLabel: 'Take all',
+        actionLabel: 'Take',
+        supportsAmount: true,
         rows: cargoRows,
-        onTransfer: (id) => sledClaim('take', id),
+        onTransfer: (id, amount) => sledClaim('take', id, amount),
         dataOp: 'take',
       },
       {
@@ -246,9 +334,10 @@ export function mountScreens(
         load: number(values, 'packLoad') ?? 0,
         limit: number(values, 'packLimit') ?? 0,
         emptyMessage: 'Your pack is empty.',
-        actionLabel: 'Stow all',
+        actionLabel: 'Stow',
+        supportsAmount: true,
         rows: packRows,
-        onTransfer: (id) => sledClaim('stow', id),
+        onTransfer: (id, amount) => sledClaim('stow', id, amount),
         dataOp: 'stow',
       },
     );
@@ -298,6 +387,11 @@ export function mountScreens(
     if (!usable) useBtn.dataset.tooltip = `${item.name} cannot be consumed directly from the pack.`;
     useBtn.addEventListener('click', () => claim({ action: 'use', item: item.id, slot: item.slot }));
 
+    const equipBtn = button('Equip');
+    equipBtn.dataset.redrawKey = 'action-equip';
+    equipBtn.disabled = intents === undefined;
+    equipBtn.addEventListener('click', () => claim({ action: 'equip', slot: item.slot }));
+
     const moveBtn = button('Move');
     moveBtn.dataset.redrawKey = 'action-move';
     moveBtn.disabled = intents === undefined;
@@ -309,7 +403,7 @@ export function mountScreens(
     if (item.count <= 1) splitBtn.dataset.tooltip = 'Requires more than one item in the stack.';
     splitBtn.addEventListener('click', () => { drag.hold({ item, count: Math.ceil(item.count / 2) }); });
 
-    actions.append(useBtn, moveBtn, splitBtn);
+    actions.append(useBtn, equipBtn);
 
     if (inspectedSlot < hotbarCount) {
       const selectBtn = button('Ready slot');
@@ -317,12 +411,34 @@ export function mountScreens(
       selectBtn.disabled = intents === undefined;
       selectBtn.addEventListener('click', () => claim({ action: 'select', slot: item.slot }));
       actions.append(selectBtn);
+    } else if (hotbarCount > 0) {
+      const assignBtn = button('Assign Hotbar');
+      assignBtn.dataset.redrawKey = 'action-assign-hotbar';
+      assignBtn.disabled = intents === undefined;
+      assignBtn.addEventListener('click', () => {
+        // Pick first empty hotbar slot, else swap with the currently selected hotbar slot.
+        let targetSlot = latest !== null ? selectedSlot(latest) : 0;
+        for (let s = 0; s < hotbarCount; s++) {
+          if (!held.has(s)) { targetSlot = s; break; }
+        }
+        claim({ action: 'move', from: item.slot, to: targetSlot });
+        inspectedSlot = targetSlot;
+      });
+      actions.append(assignBtn);
     }
+
+    const dropBtn = button('Drop');
+    dropBtn.dataset.redrawKey = 'action-drop';
+    dropBtn.disabled = intents === undefined;
+    dropBtn.addEventListener('click', () => {
+      claim({ action: 'drop', slot: item.slot, count: 0 });
+      inspectedSlot = null;
+    });
 
     const clearBtn = button('Clear');
     clearBtn.dataset.redrawKey = 'action-clear';
     clearBtn.addEventListener('click', () => { inspectedSlot = null; draw(); });
-    actions.append(clearBtn);
+    actions.append(moveBtn, splitBtn, dropBtn, clearBtn);
 
     bar.append(summary, actions);
     return bar;
@@ -566,12 +682,19 @@ export function mountScreens(
     if (activeTab === 'fieldcraft') {
       return `${selectedRecipeId ?? ''}/${String(values['recipeBook'])}/${String(values['packItems'])}/${String(values['lastInventory'])}`;
     }
+    if (activeTab === 'system') {
+      return 'system-persistent';
+    }
     const step = (key: string): number => Math.round((number(values, key) ?? 0) / JOURNAL_STEP_METRES);
     return `${journalFilter}/${text(values, 'journalPlaces')}/${step('playerX')}/${step('playerZ')}`;
   };
 
   const draw = (): void => {
     onPackOpenChange?.(activeTab === 'pack');
+    if (latest !== null) {
+      sysQuitBtn.hidden = number(latest, 'menuQuit') !== 1;
+      sysDebugStarts.render(latest);
+    }
     if (activeTab === null) return;
 
     title.textContent = TAB_LABELS[activeTab];
@@ -584,6 +707,10 @@ export function mountScreens(
 
     const sig = `${activeTab}:${screenSignature(latest)}`;
     const rebuilt = redraw(body, sig, () => {
+      if (activeTab === 'system') {
+        body.replaceChildren(systemRoot);
+        return;
+      }
       if (latest === null) {
         const waiting = doc.createElement('p');
         waiting.className = 'wy-form-note';
@@ -610,8 +737,13 @@ export function mountScreens(
 
   const close = (): void => {
     if (activeTab === null) return;
+    if (activeTab === 'system' && systemSubPage !== 'main') {
+      showSystemPage('main');
+      return;
+    }
     activeTab = null;
     inspectedSlot = null;
+    showSystemPage('main');
     drag.release();
     if (dialog.open) dialog.close();
     draw();
@@ -621,7 +753,7 @@ export function mountScreens(
   const selectTab = (which: ScreenTab): void => {
     drag.release();
     activeTab = which;
-    if (!dialog.open) dialog.showModal();
+    if (!suspended && !dialog.open) dialog.showModal();
     draw();
     openLayer('screen', true);
   };
@@ -663,6 +795,15 @@ export function mountScreens(
     open: show,
     close,
     stepTab,
+    setSuspended(next: boolean) {
+      if (suspended === next) return;
+      suspended = next;
+      if (suspended && dialog.open) dialog.close();
+      else if (!suspended && activeTab !== null && !dialog.open) {
+        dialog.showModal();
+        scrollbar.update();
+      }
+    },
     dispose() {
       unsubscribe?.();
       window.removeEventListener('keydown', onKey, true);
@@ -670,6 +811,8 @@ export function mountScreens(
       onPackOpenChange?.(false);
       openLayer('screen', false);
       scrollbar.dispose();
+      sysOptions.dispose();
+      sysDebugStarts.dispose();
       drag.dispose();
       if (dialog.open) dialog.close();
       dialog.remove();

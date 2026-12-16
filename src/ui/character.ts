@@ -1,6 +1,6 @@
 import { number, text, type Values } from './hud.js';
 import type { StatusTone } from './overlay.js';
-import { readProjectedStatuses } from './projection.js';
+import { readProjectedCharacter, readProjectedStatuses } from './projection.js';
 
 /** Detailed player status entry for the Character & Status sheet (#11091-ready). */
 export interface DetailedStatus {
@@ -18,19 +18,33 @@ export interface DetailedStatus {
  * Uses structured `statuses[]` from C# when present; otherwise synthesizes accurate player-facing
  * explanations from current survival/hazard projections so every status is legible and focusable.
  */
+const STATUS_GLYPHS: Readonly<Record<string, string>> = {
+  seized: 'SZ',
+  numbed: 'NM',
+  exhausted: 'EX',
+  'spore-mark': 'SP',
+  footing: 'FT',
+  'lantern-dark': 'LN',
+  chill: 'CL',
+  wet: 'WT',
+  sheltered: 'SH',
+  hunger: 'FD',
+  drowning: 'BR',
+};
+
 export function readDetailedStatuses(values: Values): DetailedStatus[] {
   const projected = readProjectedStatuses(values);
   if (projected !== null) {
     return projected.map((entry) => {
       const remaining = entry.secondsRemaining !== null && entry.secondsRemaining > 0
         ? `${Math.ceil(entry.secondsRemaining)}s remaining`
-        : entry.strength !== null
+        : entry.strength !== null && entry.strength > 0
           ? `${Math.round(entry.strength * 100)}%`
           : 'Ongoing';
       return {
         id: entry.id,
         name: entry.name,
-        glyph: entry.name.slice(0, 2).toUpperCase(),
+        glyph: STATUS_GLYPHS[entry.icon] ?? STATUS_GLYPHS[entry.id] ?? entry.name.slice(0, 2).toUpperCase(),
         tone: entry.severity,
         remaining,
         summary: entry.description,
@@ -264,34 +278,53 @@ export function buildCharacterView(doc: Document, values: Values): HTMLElement {
     facts.append(dt, dd);
   };
 
-  const level = number(values, 'level');
-  const xp = number(values, 'experience');
-  addFact('Standing', level !== null ? `Level ${level}${xp !== null ? ` · ${xp} XP` : ''}` : 'Unranked');
+  const character = readProjectedCharacter(values);
 
-  const time = text(values, 'worldTime') ?? '';
-  const night = number(values, 'night') === 1;
-  if (time) addFact('Time of Day', `${time}${night ? ' (Night)' : ' (Day)'}`);
+  const level = character?.level ?? number(values, 'level');
+  const xp = character?.experience ?? number(values, 'experience');
+  const nextXp = character?.nextLevelExperience ?? null;
+  if (level !== null) {
+    const xpText = xp !== null
+      ? (nextXp !== null && nextXp > 0 ? ` · ${xp} / ${nextXp} XP` : ` · ${xp} XP`)
+      : '';
+    addFact('Standing', `Level ${level}${xpText}`);
+  } else {
+    addFact('Standing', 'Unranked');
+  }
 
-  const weather = text(values, 'weather') ?? '';
-  const sheltered = number(values, 'sheltered') === 1;
+  if (character?.calendar) {
+    const cal = character.calendar;
+    const parts = [`Year ${cal.year}`];
+    if (cal.season !== '') parts.push(cal.season);
+    parts.push(`Day ${cal.day}`);
+    addFact('Calendar', parts.join(' · '));
+    if (cal.time !== '') addFact('Time of Day', `${cal.time}${cal.night ? ' (Night)' : ' (Day)'}`);
+  } else {
+    const time = text(values, 'worldTime') ?? '';
+    const night = number(values, 'night') === 1;
+    if (time) addFact('Time of Day', `${time}${night ? ' (Night)' : ' (Day)'}`);
+  }
+
+  const weather = character?.weather ?? text(values, 'weather') ?? '';
+  const sheltered = character?.sheltered ?? (number(values, 'sheltered') === 1);
   addFact('Weather', weather !== '' ? `${weather}${sheltered ? ' · Sheltered' : ''}` : 'Clear');
 
-  const load = number(values, 'packLoad');
-  const limit = number(values, 'packLimit');
+  const load = character?.packLoad ?? number(values, 'packLoad');
+  const limit = character?.packLimit ?? number(values, 'packLimit');
   if (load !== null && limit !== null) addFact('Pack Load', `${load} / ${limit}`);
 
-  const placesFound = number(values, 'discoveryPlaces');
-  const placesVisited = number(values, 'discoveryVisited');
+  const placesFound = character?.placesCharted ?? number(values, 'discoveryPlaces');
+  const placesVisited = character?.placesVisited ?? number(values, 'discoveryVisited');
   if (placesFound !== null && placesVisited !== null) {
     addFact('Places Charted', `${placesFound} found · ${placesVisited} visited`);
   }
 
-  const defeats = number(values, 'defeats');
+  const defeats = character?.defeats ?? number(values, 'defeats');
   if (defeats !== null) addFact('Foes Defeated', String(defeats));
 
   progressPanel.append(facts);
 
-  // Structured Attributes / Winter-Work panel (populated automatically when C# publishes `character`)
+  // Structured Attributes / Winter-Work panel (conditional on C# owners supplying them)
   const growthPanel = doc.createElement('section');
   growthPanel.className = 'wy-panel wy-char-section';
   const growthHeading = doc.createElement('h3');
@@ -299,18 +332,15 @@ export function buildCharacterView(doc: Document, values: Values): HTMLElement {
   growthHeading.textContent = 'Attributes & Winter-Work';
   growthPanel.append(growthHeading);
 
-  const character = values['character'];
-  if (typeof character === 'object' && character !== null && Array.isArray((character as Record<string, unknown>)['attributes'])) {
+  const attrs = [...(character?.attributes ?? []), ...(character?.proficiencies ?? [])];
+  if (attrs.length > 0) {
     const attrList = doc.createElement('dl');
     attrList.className = 'wy-char-facts';
-    for (const raw of (character as Record<string, unknown>)['attributes'] as unknown[]) {
-      if (typeof raw !== 'object' || raw === null) continue;
-      const attr = raw as Record<string, unknown>;
-      if (typeof attr['name'] !== 'string') continue;
+    for (const attr of attrs) {
       const dt = doc.createElement('dt');
-      dt.textContent = attr['name'];
+      dt.textContent = attr.name;
       const dd = doc.createElement('dd');
-      dd.textContent = String(attr['value'] ?? '—');
+      dd.textContent = attr.value;
       attrList.append(dt, dd);
     }
     growthPanel.append(attrList);

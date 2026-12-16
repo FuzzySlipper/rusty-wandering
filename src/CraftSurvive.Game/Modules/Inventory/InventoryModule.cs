@@ -281,6 +281,48 @@ internal sealed class InventoryModule : IProductModule
         return true;
     }
 
+    /// <summary>Drops <paramref name="count"/> (or the whole stack when 0) from <paramref name="slot"/> (#11784).</summary>
+    internal string Drop(int slot, int count = 0)
+    {
+        if (!InventorySlots.IsSlot(slot))
+        {
+            return Refuse($"drop refused: there is no slot {slot}");
+        }
+
+        SlotContents? found = Held().FirstOrDefault(contents => contents.Slot == slot) is { Count: > 0 } occupied ? occupied : null;
+        if (found is not SlotContents dropping)
+        {
+            return Refuse($"drop refused: slot {slot} is empty");
+        }
+
+        int amount = count <= 0 ? dropping.Count : Math.Min(count, dropping.Count);
+        if (Apply([new SlotChange(slot, dropping.Item, amount)], []) is string failed)
+        {
+            return Refuse($"drop refused: {failed}");
+        }
+
+        last = $"dropped {amount} {dropping.Item.Id}";
+        Publish();
+        return last;
+    }
+
+    /// <summary>Attempts to equip the item in <paramref name="slot"/> (#11784); refuses cleanly until wearable gear lands.</summary>
+    internal string Equip(int slot)
+    {
+        if (!InventorySlots.IsSlot(slot))
+        {
+            return Refuse($"equip refused: there is no slot {slot}");
+        }
+
+        SlotContents? found = Held().FirstOrDefault(contents => contents.Slot == slot) is { Count: > 0 } occupied ? occupied : null;
+        if (found is not SlotContents candidate)
+        {
+            return Refuse($"equip refused: slot {slot} is empty");
+        }
+
+        return Refuse($"equip refused: {candidate.Item.Name.ToLowerInvariant()} cannot be worn yet");
+    }
+
     /// <summary>
     /// Takes in as many of an item as fit the carry limit and the free slots, up to a count, as one
     /// edit; returns how many came in (taking from the sled, #9473).

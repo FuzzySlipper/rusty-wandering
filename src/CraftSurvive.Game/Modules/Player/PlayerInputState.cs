@@ -334,7 +334,8 @@ internal sealed class PlayerInputState
 
         switch (button)
         {
-            case ControllerButton.Button3:
+            case ControllerButton.Button14:
+                // D-pad left queues climb so Y (Button3) is dedicated to opening the Command Radial (#11783 R11783-1).
                 climbPending = true;
                 break;
             case ControllerButton.Button4:

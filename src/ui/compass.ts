@@ -1,11 +1,25 @@
-import { places, mark, standing, type Place } from './map.js';
+import { places, mark, standing } from './map.js';
 import type { Values } from './hud.js';
+import { readProjectedCompassMarkers } from './projection.js';
 
 /** Half-width of the visible compass horizon in degrees (90° each side = 180° strip). */
 export const COMPASS_HALF_SPAN_DEGREES = 90;
 
 /** Maximum distance (metres) for discovered landmarks to show on the compass strip. */
 const MARKER_RANGE_METRES = 500;
+/** Extended range (metres) for primary navigation targets (sled, camp/home, waypoint). */
+const TRACKED_TARGET_RANGE_METRES = 4000;
+
+const KIND_COLOURS: Readonly<Record<string, string>> = {
+  sled: 'var(--mark-sled)',
+  camp: 'var(--mark-home)',
+  home: 'var(--mark-home)',
+  waypoint: 'var(--accent-bright)',
+  town: 'var(--mark-town)',
+  boat: 'var(--mark-boat)',
+  entrance: 'var(--mark-entrance)',
+  dungeon: 'var(--mark-entrance)',
+};
 
 /** How many nearest in-range landmarks show labels beside their compass pip. */
 const NAMED_MARKERS = 2;
@@ -101,7 +115,11 @@ export function mountCompass(host: HTMLElement): Compass {
   const update = (values: Values): void => {
     const me = standing(values);
     const yawRounded = Math.round(me.yaw * 2) / 2;
-    const signature = `${yawRounded}/${Math.round(me.x / 2)}/${Math.round(me.z / 2)}/${String(values['journalPlaces'] ?? '')}`;
+    const projectedMarkers = readProjectedCompassMarkers(values);
+    const markerSig = projectedMarkers !== null
+      ? JSON.stringify(projectedMarkers)
+      : String(values['journalPlaces'] ?? '');
+    const signature = `${yawRounded}/${Math.round(me.x / 2)}/${Math.round(me.z / 2)}/${markerSig}`;
     if (signature === lastSignature) return;
     lastSignature = signature;
 
@@ -111,18 +129,44 @@ export function mountCompass(host: HTMLElement): Compass {
       if (offset !== null) wind.element.style.left = `${offset}%`;
     }
 
-    const nearby: { readonly place: Place; readonly dist: number; readonly bearing: number; readonly offset: number }[] = [];
-    for (const place of places(values)) {
-      const dx = place.x - me.x;
-      const dz = place.z - me.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 4 || dist > MARKER_RANGE_METRES) continue;
-      const deg = bearingDegrees(dx, dz);
-      const offset = compassOffset(deg, me.yaw);
-      if (offset === null) continue;
-      nearby.push({ place, dist, bearing: deg, offset });
+    interface CompassTarget {
+      readonly name: string;
+      readonly kind: string;
+      readonly visited: boolean;
+      readonly colour: string;
+      readonly dist: number;
+      readonly offset: number;
+      readonly priority: number;
     }
-    nearby.sort((a, b) => a.dist - b.dist);
+
+    const nearby: CompassTarget[] = [];
+    if (projectedMarkers !== null) {
+      for (const marker of projectedMarkers) {
+        const dx = marker.x - me.x;
+        const dz = marker.z - me.z;
+        const dist = Math.hypot(dx, dz);
+        const tracked = marker.kind === 'sled' || marker.kind === 'camp' || marker.kind === 'home' || marker.kind === 'waypoint';
+        const maxDist = tracked ? TRACKED_TARGET_RANGE_METRES : MARKER_RANGE_METRES;
+        if (dist < 4 || dist > maxDist) continue;
+        const deg = bearingDegrees(dx, dz);
+        const offset = compassOffset(deg, me.yaw);
+        if (offset === null) continue;
+        const colour = KIND_COLOURS[marker.kind] ?? (marker.visited ? 'var(--mark-visited)' : 'var(--mark-seen)');
+        nearby.push({ name: marker.label, kind: marker.kind, visited: marker.visited, colour, dist, offset, priority: tracked ? 0 : 1 });
+      }
+    } else {
+      for (const place of places(values)) {
+        const dx = place.x - me.x;
+        const dz = place.z - me.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 4 || dist > MARKER_RANGE_METRES) continue;
+        const deg = bearingDegrees(dx, dz);
+        const offset = compassOffset(deg, me.yaw);
+        if (offset === null) continue;
+        nearby.push({ name: place.name, kind: 'landmark', visited: place.visited, colour: mark(place), dist, offset, priority: 1 });
+      }
+    }
+    nearby.sort((a, b) => (a.priority - b.priority) || (a.dist - b.dist));
 
     ensurePool(nearby.length);
     for (let i = 0; i < markerPool.length; i++) {
@@ -133,13 +177,13 @@ export function mountCompass(host: HTMLElement): Compass {
         continue;
       }
       slot.element.hidden = false;
+      slot.element.dataset.markerKind = item.kind;
       slot.element.style.left = `${item.offset}%`;
-      const colour = mark(item.place);
-      slot.pip.style.borderColor = colour;
-      slot.pip.style.background = item.place.visited ? colour : 'transparent';
-      if (i < NAMED_MARKERS && Math.abs(item.offset - 50) < 24) {
+      slot.pip.style.borderColor = item.colour;
+      slot.pip.style.background = item.visited ? item.colour : 'transparent';
+      if (i < NAMED_MARKERS && Math.abs(item.offset - 50) < 28) {
         slot.label.hidden = false;
-        slot.label.textContent = `${item.place.name} · ${Math.round(item.dist)}m`;
+        slot.label.textContent = `${item.name} · ${Math.round(item.dist)}m`;
       } else {
         slot.label.hidden = true;
       }

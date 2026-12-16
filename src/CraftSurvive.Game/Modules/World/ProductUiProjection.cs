@@ -8,7 +8,8 @@ namespace CraftSurvive.Game.Modules.World;
 /// <summary>
 /// The product's one UI projection: keeps all existing flat root keys for backwards compatibility
 /// while emitting structured nested <see cref="UiValue"/> sub-trees (<c>statuses</c>,
-/// <c>hotbarEntries</c>, <c>uiScale</c>, <c>uiScaleRange</c>) for RPG surfaces (#11785, #11091).
+/// <c>hotbarEntries</c>, <c>prompt</c>, <c>character</c>, <c>outcomeLog</c>, <c>uiScale</c>,
+/// <c>uiScaleRange</c>) for RPG surfaces (#11785, #11091, #11308).
 /// </summary>
 internal static class ProductUiProjection
 {
@@ -27,7 +28,8 @@ internal static class ProductUiProjection
         GameMenuUiFacts? menu = null,
         TownUiFacts? town = null,
         ChemistryUiFacts? chemistry = null,
-        double? uiScale = null)
+        double? uiScale = null,
+        IReadOnlyList<UiOutcomeEntry>? outcomeLog = null)
     {
         UiValueBuilder builder = new();
         List<(string Key, uint Value)> fields = [];
@@ -186,7 +188,7 @@ internal static class ProductUiProjection
             AddNumber("packLimit", carried.Limit);
             AddNumber("torches", carried.Torches);
             AddText("lastInventory", carried.Last);
-            fields.Add(("hotbarEntries", BuildHotbarEntries(builder, carried)));
+            fields.Add(("hotbarEntries", BuildHotbarEntries(builder, carried, actions)));
         }
 
         if (dungeon is DungeonUiFacts below)
@@ -241,16 +243,250 @@ internal static class ProductUiProjection
 
         fields.Add(("statuses", builder.Array(statusNodes)));
 
+        // Unified C#-owned contextual prompt (#11308, #11785): zero wording/key synthesis in TS.
+        fields.Add(("prompt", BuildPrompt(builder, town, dungeon)));
+
+        // Structured Character Sheet & Calendar facts (#11785).
+        if (player is not null || conditions is not null || survival is not null || discovery is not null || inventory is not null)
+        {
+            fields.Add(("character", BuildCharacter(builder, player, conditions, survival, discovery, inventory)));
+        }
+
+        // Structured C#-owned outcome log with monotonic IDs so identical consecutive messages still appear (#11785).
+        IReadOnlyList<UiOutcomeEntry> logSource = outcomeLog ?? actions?.Outcomes ?? [];
+        List<uint> logNodes = new(logSource.Count);
+        foreach (UiOutcomeEntry entry in logSource)
+        {
+            logNodes.Add(builder.Object(
+                ("id", builder.Number(entry.Id)),
+                ("text", builder.String(entry.Text)),
+                ("tone", builder.String(entry.Tone))));
+        }
+
+        fields.Add(("outcomeLog", builder.Array(logNodes)));
+
+        // Structured compass markers: journal landmarks + sled + home/camp + active waypoint (#11783 R11783-3).
+        fields.Add(("compassMarkers", BuildCompassMarkers(builder, discovery, sled, map)));
+
+        // Structured Command Radial context: current place + C#-owned command availability & refusal reasons (#11783 R11783-5).
+        fields.Add(("radialContext", BuildRadialContext(builder, player, survival, dungeon, town, map)));
+
         return builder.Build(builder.Object(fields));
     }
 
+    private static uint BuildCompassMarkers(
+        UiValueBuilder builder,
+        DiscoveryUiFacts? discovery,
+        SledUiFacts? sled,
+        WorldMapUiFacts? map)
+    {
+        List<uint> nodes = [];
+
+        if (sled is SledUiFacts hauled && !double.IsNaN(hauled.X) && !double.IsNaN(hauled.Z))
+        {
+            nodes.Add(builder.Object(
+                ("id", builder.String("sled")),
+                ("label", builder.String("Sled")),
+                ("kind", builder.String("sled")),
+                ("x", builder.Number(hauled.X)),
+                ("z", builder.Number(hauled.Z)),
+                ("visited", builder.Boolean(true))));
+        }
+
+        if (map is WorldMapUiFacts geography)
+        {
+            if (geography.HasWaypoint)
+            {
+                nodes.Add(builder.Object(
+                    ("id", builder.String("waypoint")),
+                    ("label", builder.String("Waypoint")),
+                    ("kind", builder.String("waypoint")),
+                    ("x", builder.Number(geography.WaypointX)),
+                    ("z", builder.Number(geography.WaypointZ)),
+                    ("visited", builder.Boolean(true))));
+            }
+
+            if (!string.IsNullOrEmpty(geography.Sites))
+            {
+                foreach (string entry in geography.Sites.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] parts = entry.Split('|');
+                    if (parts.Length < 7) continue;
+                    string kind = parts[6];
+                    if (kind is not ("home" or "town" or "boat")) continue;
+                    if (!double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
+                        || !double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
+                        continue;
+                    nodes.Add(builder.Object(
+                        ("id", builder.String(parts[0])),
+                        ("label", builder.String(parts[1])),
+                        ("kind", builder.String(kind == "home" ? "camp" : kind)),
+                        ("x", builder.Number(x)),
+                        ("z", builder.Number(z)),
+                        ("visited", builder.Boolean(true))));
+                }
+            }
+        }
+
+        if (discovery is DiscoveryUiFacts journal && !string.IsNullOrEmpty(journal.Journal))
+        {
+            foreach (string entry in journal.Journal.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] parts = entry.Split('|');
+                if (parts.Length < 5) continue;
+                if (!double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
+                    || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
+                    continue;
+                nodes.Add(builder.Object(
+                    ("id", builder.String($"lm:{parts[1]}:{parts[2]}:{parts[3]}")),
+                    ("label", builder.String(parts[1])),
+                    ("kind", builder.String(parts[0])),
+                    ("x", builder.Number(x)),
+                    ("z", builder.Number(z)),
+                    ("visited", builder.Boolean(parts[4] == "1"))));
+            }
+        }
+
+        return builder.Array(nodes);
+    }
+
+    private static uint BuildRadialContext(
+        UiValueBuilder builder,
+        PlayerUiFacts? player,
+        SurvivalUiFacts? survival,
+        DungeonUiFacts? dungeon,
+        TownUiFacts? town,
+        WorldMapUiFacts? map)
+    {
+        string place = !string.IsNullOrEmpty(town?.SelectedName) ? town.Value.SelectedName
+            : !string.IsNullOrEmpty(town?.PromptPlace) ? town.Value.PromptPlace
+            : dungeon is { State: "inside" } ? "Underground Cavern"
+            : !string.IsNullOrEmpty(map?.CurrentPlace) ? map.Value.CurrentPlace
+            : !string.IsNullOrEmpty(player?.DebugRoom) ? player.Value.DebugRoom
+            : "Wilderness";
+
+        string restReason = survival?.RestRefusal ?? string.Empty;
+        bool restAllowed = string.IsNullOrEmpty(restReason);
+
+        bool canEnter = dungeon?.CanEnter ?? false;
+        bool canLeave = dungeon?.CanLeave ?? false;
+        bool inside = dungeon is { State: "inside" };
+        string caveReason = inside
+            ? (canLeave ? string.Empty : "Return to the cavern exit to leave")
+            : (canEnter ? string.Empty : "Stand at a cave entrance to descend");
+
+        return builder.Object(
+            ("place", builder.String(place)),
+            ("restAllowed", builder.Boolean(restAllowed)),
+            ("restReason", builder.String(restReason)),
+            ("enterAllowed", builder.Boolean(canEnter)),
+            ("leaveAllowed", builder.Boolean(canLeave)),
+            ("caveReason", builder.String(caveReason)));
+    }
+
+    private static uint BuildPrompt(UiValueBuilder builder, TownUiFacts? town, DungeonUiFacts? dungeon)
+    {
+        bool townOpen = town is { Open: true };
+        if (townOpen) return builder.Null();
+
+        if (town is TownUiFacts visit && !string.IsNullOrEmpty(visit.Prompt))
+        {
+            string speaker = !string.IsNullOrEmpty(visit.PromptSpeaker) ? visit.PromptSpeaker : visit.Prompt;
+            return builder.Object(
+                ("action", builder.String("talk")),
+                ("verb", builder.String("Talk to")),
+                ("target", builder.String(speaker)),
+                ("detail", builder.String(visit.PromptPlace)),
+                ("keyboardKey", builder.String("R")),
+                ("controllerButton", builder.String("D-Pad Up")));
+        }
+
+        if (dungeon is DungeonUiFacts below && !string.IsNullOrEmpty(below.Prompt))
+        {
+            string action = below.CanEnter ? "enter" : below.CanLeave ? "leave" : "info";
+            string verb = below.CanEnter ? "Enter" : below.CanLeave ? "Leave" : string.Empty;
+            string kb = below.CanEnter || below.CanLeave ? "X" : string.Empty;
+            string pad = below.CanEnter || below.CanLeave ? "Select" : string.Empty;
+            return builder.Object(
+                ("action", builder.String(action)),
+                ("verb", builder.String(verb)),
+                ("target", builder.String(below.Prompt)),
+                ("detail", builder.String(below.CanEnter || below.CanLeave ? "Command Radial" : string.Empty)),
+                ("keyboardKey", builder.String(kb)),
+                ("controllerButton", builder.String(pad)));
+        }
+
+        return builder.Null();
+    }
+
+    private static uint BuildCharacter(
+        UiValueBuilder builder,
+        PlayerUiFacts? player,
+        ConditionsUiFacts? conditions,
+        SurvivalUiFacts? survival,
+        DiscoveryUiFacts? discovery,
+        InventoryUiFacts? inventory)
+    {
+        List<(string Key, uint Value)> entries = [];
+        if (player is PlayerUiFacts p)
+        {
+            entries.Add(("level", builder.Number(p.Level)));
+            entries.Add(("experience", builder.Number(p.Experience)));
+            entries.Add(("nextLevelExperience", builder.Number(p.NextLevelExperience)));
+            entries.Add(("defeats", builder.Number(p.Defeats)));
+            entries.Add(("itemsCollected", builder.Number(p.ItemsCollected)));
+        }
+
+        if (conditions is ConditionsUiFacts c)
+        {
+            entries.Add(("calendar", builder.Object(
+                ("year", builder.Number(c.Year)),
+                ("season", builder.String(c.Season)),
+                ("day", builder.Number(c.Day)),
+                ("time", builder.String(c.Time)),
+                ("night", builder.Boolean(c.Night)))));
+        }
+
+        if (survival is SurvivalUiFacts s)
+        {
+            entries.Add(("weather", builder.String(s.Weather)));
+            entries.Add(("sheltered", builder.Boolean(s.Sheltered)));
+        }
+
+        if (inventory is InventoryUiFacts inv)
+        {
+            entries.Add(("packLoad", builder.Number(inv.Load)));
+            entries.Add(("packLimit", builder.Number(inv.Limit)));
+        }
+
+        if (discovery is DiscoveryUiFacts disc)
+        {
+            entries.Add(("placesCharted", builder.Number(disc.Places)));
+            entries.Add(("placesVisited", builder.Number(disc.Visited)));
+        }
+
+        return builder.Object(entries);
+    }
+
     /// <summary>
-    /// Emits typed mixed-slot hotbar entries (<c>item</c> or <c>empty</c> today; extensible to
-    /// <c>technique</c>, <c>formula</c>, and <c>action</c> without changing the DOM companion).
+    /// Emits typed mixed-slot hotbar entries merging C#-owned non-item bindings (<c>formula</c>,
+    /// <c>action</c>, <c>technique</c>) with inventory <c>item</c> slots and <c>empty</c> slots (#11785).
     /// </summary>
-    private static uint BuildHotbarEntries(UiValueBuilder builder, InventoryUiFacts carried)
+    private static uint BuildHotbarEntries(UiValueBuilder builder, InventoryUiFacts carried, ActionUiFacts? actions)
     {
         int slotCount = Math.Max(0, (int)Math.Round(carried.HotbarSlots));
+        Dictionary<int, HotbarSlotBinding> bound = [];
+        if (actions?.HotbarBindings is IReadOnlyList<HotbarSlotBinding> bindings)
+        {
+            foreach (HotbarSlotBinding binding in bindings)
+            {
+                if (binding.Slot >= 0 && binding.Slot < slotCount)
+                {
+                    bound[binding.Slot] = binding;
+                }
+            }
+        }
+
         Dictionary<int, (string Id, string Name, int Count, string Use)> occupied = [];
         if (!string.IsNullOrEmpty(carried.Items))
         {
@@ -269,7 +505,19 @@ internal static class ProductUiProjection
         List<uint> nodes = new(slotCount);
         for (int slot = 0; slot < slotCount; slot++)
         {
-            if (occupied.TryGetValue(slot, out (string Id, string Name, int Count, string Use) item))
+            if (bound.TryGetValue(slot, out HotbarSlotBinding custom))
+            {
+                nodes.Add(builder.Object(
+                    ("slot", builder.Number(slot)),
+                    ("kind", builder.String(custom.Kind)),
+                    ("id", builder.String(custom.Id)),
+                    ("label", builder.String(custom.Label)),
+                    ("use", builder.String(custom.Use)),
+                    ("count", builder.Number(custom.Count)),
+                    ("usable", builder.Boolean(custom.Usable)),
+                    ("refusal", builder.String(custom.Refusal))));
+            }
+            else if (occupied.TryGetValue(slot, out (string Id, string Name, int Count, string Use) item))
             {
                 nodes.Add(builder.Object(
                     ("slot", builder.Number(slot)),

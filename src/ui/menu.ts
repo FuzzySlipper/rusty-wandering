@@ -31,6 +31,7 @@ export interface Menu {
   back(): void;
   hasTabs(): boolean;
   stepTab(direction: -1 | 1): void;
+  setSuspended(suspended: boolean): void;
   dispose(): void;
 }
 
@@ -225,6 +226,7 @@ export function mountMenu(
 
   let page: Page = 'main';
   let paused = false;
+  let suspended = false;
   let message = '';
 
   const show = (next: Page): void => {
@@ -269,7 +271,7 @@ export function mountMenu(
     paused = now;
     if (paused) {
       show('main');
-      if (!dialog.open) dialog.showModal();
+      if (!suspended && !dialog.open) dialog.showModal();
       scrollbar.update();
     } else if (dialog.open) {
       dialog.close();
@@ -287,6 +289,15 @@ export function mountMenu(
     back,
     hasTabs: () => page === 'options',
     stepTab: (direction) => { if (page === 'options') options.stepTab(direction); },
+    setSuspended(next: boolean) {
+      if (suspended === next) return;
+      suspended = next;
+      if (suspended && dialog.open) dialog.close();
+      else if (!suspended && paused && !dialog.open) {
+        dialog.showModal();
+        scrollbar.update();
+      }
+    },
     dispose() {
       unsubscribe?.();
       debugStarts.dispose();

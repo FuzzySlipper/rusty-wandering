@@ -510,6 +510,9 @@ GameOptions chosenOptions = GameOptions.Defaults.With(GameOptions.ViewDistance, 
     .With(GameOptions.GroundCover, 192).With(GameOptions.UiScale, 150);
 Check.That(GameOptions.Defaults.UiScaleFactor is null, "default UI scale (0%) resolves to Automatic (null)");
 Check.That(chosenOptions.UiScaleFactor == 1.5d, "explicit UI scale percent converts to scale multiplier");
+Check.That(GameOptions.Defaults.With(GameOptions.UiScale, 50).UiScaleFactor == 0.5d, "minimum fixed UI scale (50%) resolves to 0.5x");
+Check.That(RefusedOption(() => GameOptions.Defaults.With(GameOptions.UiScale, 25)), "25% UI scale below 50% minimum is refused rather than silently clamped");
+Check.That(GameOptions.Decode("""{"uiscale":25}"""u8) == GameOptions.Defaults, "invalid stored 25% UI scale falls back to Automatic (0%)");
 Check.That(GameOptions.Decode(chosenOptions.Encode()) == chosenOptions, "the game's options round-trip through their stored form");
 Check.That(GameOptions.Decode("{}"u8) == GameOptions.Defaults, "options missing from the stored form keep their defaults");
 Check.That(GameOptions.Decode("""{"fieldofview":400,"viewdistance":"far","weathereffects":40}"""u8) == GameOptions.Defaults.With(GameOptions.WeatherEffects, 40),

@@ -59,6 +59,18 @@ internal static class PlayerStatusEffects
                     Description: "Stamina is emptied and cannot recover until the numbness wears off."));
             }
 
+            if (p.Exhausted && p.NumbSeconds <= 0d)
+            {
+                list.Add(new PlayerStatusEffect(
+                    Id: "exhausted",
+                    Name: "Exhausted",
+                    Icon: "exhausted",
+                    Severity: "warn",
+                    SecondsRemaining: null,
+                    Strength: 0d,
+                    Description: "Stamina is spent. Stand on solid ground to catch your breath before sprinting or climbing."));
+            }
+
             if (p.SporeMarkSeconds > 0d)
             {
                 list.Add(new PlayerStatusEffect(

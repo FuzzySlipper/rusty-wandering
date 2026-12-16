@@ -534,7 +534,7 @@ body, dialog {
   background: #2b353c;
 }
 
-/* Semantic icon hooks (ready for authored UI art kit via skin.ts) */
+/* Semantic icon hooks (ready for authored UI art kit via skin.ts, #11782 R11782-1) */
 .wy-hud [data-icon]::before {
   content: "";
   display: inline-block;
@@ -545,7 +545,27 @@ body, dialog {
   background: var(--icon, none) center / contain no-repeat;
 }
 
-:root:not([data-skin]) [data-icon]::before {
+.wy-hud [data-status-icon]::before {
+  content: "";
+  display: inline-block;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+  background: var(--status-icon, none) center / contain no-repeat;
+}
+
+.wy-hud [data-equip-slot]::before {
+  content: "";
+  display: block;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0 auto .15rem;
+  background: var(--equip-icon, none) center / contain no-repeat;
+}
+
+:root:not([data-skin]) [data-icon]::before,
+:root:not([data-skin]) [data-status-icon]::before,
+:root:not([data-skin]) [data-equip-slot]::before {
   display: none;
 }
 

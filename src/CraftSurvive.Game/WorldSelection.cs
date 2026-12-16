@@ -145,7 +145,14 @@ public sealed partial class CraftSurviveProduct
                         if (!root.TryGetProperty("op", out JsonElement sledOp) || sledOp.ValueKind != JsonValueKind.String
                             || !root.TryGetProperty("item", out JsonElement sledItem) || sledItem.ValueKind != JsonValueKind.String)
                             throw new FormatException("Choose what to stow or take.");
-                        SledTransfer(sledOp.GetString()!, sledItem.GetString()!);
+                        int? sledCount = null;
+                        if (root.TryGetProperty("count", out JsonElement sledCountEl))
+                        {
+                            if (sledCountEl.ValueKind != JsonValueKind.Number || !sledCountEl.TryGetInt32(out int parsedCount) || parsedCount <= 0)
+                                throw new FormatException("Transfer count must be a positive whole number.");
+                            sledCount = parsedCount;
+                        }
+                        SledTransfer(sledOp.GetString()!, sledItem.GetString()!, sledCount);
                         break;
                     case "event":
                         if (!mapOpen || !root.TryGetProperty("choice", out JsonElement choice) || choice.ValueKind != JsonValueKind.String)
@@ -406,7 +413,25 @@ public sealed partial class CraftSurviveProduct
         Vector2 from = party?.Position ?? new(player.WorldFeetPosition.X, player.WorldFeetPosition.Z);
         string sites = string.Join(';', known.Select(place => FormattableString.Invariant(
             $"{place.Key}|{place.Name}|{PlaceDetail(place, map)}|{place.Position.X:F0}|{place.Position.Y:F0}|{Vector2.Distance(from, place.Position) / 1000:F1}|{place.Kind.ToString().ToLowerInvariant()}")));
+        Vector2? wp = mapView?.Waypoint;
+        string placeName = PlaceNameNear(from, known, map);
         ui.PublishMap(new(mapOpen, map.Configuration.Seed.ToString(CultureInfo.InvariantCulture), map.Configuration.Size,
-            sites, worldMessage, worlds.Current.Generation, TravelStatus(), TravelPhase, TravelSupplies(), TravelEventFacts(), travelSpeed));
+            sites, worldMessage, worlds.Current.Generation, TravelStatus(), TravelPhase, TravelSupplies(), TravelEventFacts(), travelSpeed,
+            HasWaypoint: wp.HasValue, WaypointX: wp?.X ?? 0, WaypointZ: wp?.Y ?? 0, CurrentPlace: placeName));
+    }
+
+    private string PlaceNameNear(Vector2 position, IReadOnlyList<KnownPlace> known, WorldMap map)
+    {
+        if (player.ActiveDebugRoom is { } room) return room.Spec.Label;
+        KnownPlace? closest = null;
+        float best = 350f;
+        foreach (KnownPlace place in known)
+        {
+            if (place.Kind == KnownPlaceKind.Sled) continue;
+            float dist = Vector2.Distance(position, place.Position);
+            if (dist < best) { best = dist; closest = place; }
+        }
+        if (closest is KnownPlace found) return found.Name;
+        return WorldMap.Region(map.Sample(position.X, position.Y));
     }
 }

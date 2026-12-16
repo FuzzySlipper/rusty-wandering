@@ -22,11 +22,15 @@ internal readonly record struct PlayerUiFacts(
 
     internal int Level { get; init; }
 
+    internal int NextLevelExperience { get; init; }
+
     internal int ItemsCollected { get; init; }
 
     internal double Stamina { get; init; }
 
     internal int MaximumStamina { get; init; }
+
+    internal bool Exhausted { get; init; }
 
     internal bool Climbing { get; init; }
 
@@ -70,8 +74,28 @@ internal readonly record struct PlayerUiFacts(
     internal string Combat { get; init; } = string.Empty;
 }
 
-/// <summary>What the player's UI requests came to, and the build palette it may name, for the UI projection.</summary>
-internal readonly record struct ActionUiFacts(long Applied, long Refused, string Last, string Palette);
+/// <summary>One C#-owned non-item hotbar slot binding (formula, technique, or field action, #11785).</summary>
+internal readonly record struct HotbarSlotBinding(
+    int Slot,
+    string Kind,
+    string Id,
+    string Label,
+    string Use,
+    int Count = 0,
+    bool Usable = true,
+    string Refusal = "");
+
+/// <summary>One C#-owned outcome log entry with a stable monotonic identity so identical consecutive messages still appear (#11785).</summary>
+internal readonly record struct UiOutcomeEntry(long Id, string Text, string Tone = "info");
+
+/// <summary>What the player's UI requests came to, the build palette, C#-owned hotbar bindings, and structured outcome log.</summary>
+internal readonly record struct ActionUiFacts(
+    long Applied,
+    long Refused,
+    string Last,
+    string Palette,
+    IReadOnlyList<HotbarSlotBinding>? HotbarBindings = null,
+    IReadOnlyList<UiOutcomeEntry>? Outcomes = null);
 
 /// <summary>
 /// What the journal knows, for the UI projection: its counts, the last place as numbers, and that
@@ -118,16 +142,25 @@ internal readonly record struct DungeonUiFacts(string State, double Progress, st
 /// <summary>The player's survival tracks for the UI projection: food and air, and the last harm they did.</summary>
 /// <summary>The survival tracks for the HUD, with how wet and chilled the player is (whole percents) and the weather over them (#9741).</summary>
 internal readonly record struct SurvivalUiFacts(double Satiety, double Breath, double MaximumBreath, string LastHarm,
-    double Wetness = 0, double Chill = 0, string Weather = "", bool Sheltered = true, bool WeatherWounds = false);
+    double Wetness = 0, double Chill = 0, string Weather = "", bool Sheltered = true, bool WeatherWounds = false, string RestRefusal = "");
 
-/// <summary>The world's conditions for the UI projection: the time as a player reads it, its daylight, the difficulty and the difficulties to choose from.</summary>
-internal readonly record struct ConditionsUiFacts(string Time, double Daylight, bool Night, string Difficulty, string Difficulties);
+/// <summary>The world's conditions for the UI projection: the time as a player reads it, calendar year/season/day, daylight, and difficulty.</summary>
+internal readonly record struct ConditionsUiFacts(
+    string Time,
+    double Daylight,
+    bool Night,
+    string Difficulty,
+    string Difficulties,
+    long Day = 1,
+    int Year = 1,
+    string Season = "");
 
 /// <summary>The world's facts for the UI projection, read when it is published.</summary>
 internal readonly record struct WorldUiFacts(VoxelSceneReadout Scene, int OverlayEntries);
 
-/// <summary>The sled for the pack screen (#9473): whether it is within reach, its load, and its cargo as <c>id|name|count;...</c>.</summary>
-internal readonly record struct SledUiFacts(bool Near, int Load, int Limit, string Cargo, double DistanceMetres, string ExpeditionPrompt = "");
+/// <summary>The sled for the pack screen and compass (#9473, #11783): whether it is within reach, load, cargo, and world XZ.</summary>
+internal readonly record struct SledUiFacts(bool Near, int Load, int Limit, string Cargo, double DistanceMetres, string ExpeditionPrompt = "",
+    double X = double.NaN, double Z = double.NaN);
 
 /// <summary>
 /// The pause and startup title menu (#9916, #11669): whether the game is held under the pause menu or the
@@ -147,7 +180,15 @@ internal readonly record struct GameMenuUiFacts(
 /// Talking in a walked town (#9895, #11405): whether a conversation is open, the service and its place, the conversation's
 /// identity, what is said, and, while walking, the keeper the traveller faces ("Mara at The Gull's Rest"), or none.
 /// </summary>
-internal readonly record struct TownUiFacts(bool Open, string Selected, string SelectedName, string Visit, TownServiceUiFacts? Service, string Prompt);
+internal readonly record struct TownUiFacts(
+    bool Open,
+    string Selected,
+    string SelectedName,
+    string Visit,
+    TownServiceUiFacts? Service,
+    string Prompt,
+    string PromptSpeaker = "",
+    string PromptPlace = "");
 
 /// <summary>
 /// A service conversation: who speaks, what is said, the name the UI anchors its portrait window under (empty when the
@@ -165,7 +206,8 @@ internal readonly record struct ChemistryUiFacts(string Trigrams, string Hexagra
     string Steps, string Json, string Formulas, string Overlays, string Overlay, string Last);
 
 internal readonly record struct WorldMapUiFacts(bool Open, string Seed, int Size, string Sites, string Message, long Generation,
-    string Travel, string TravelPhase, string Supplies, string Event, int TravelSpeed);
+    string Travel, string TravelPhase, string Supplies, string Event, int TravelSpeed,
+    bool HasWaypoint = false, double WaypointX = 0, double WaypointZ = 0, string CurrentPlace = "");
 
 /// <summary>
 /// The product's one UI stream. Owners push their facts - the player its pose and vitals, discovery
@@ -197,6 +239,22 @@ internal sealed class ProductUiPublisher : IDisposable
     private SledUiFacts? sled;
     private ChemistryUiFacts? chemistry;
 
+    // Monotonic C#-owned outcome log merged across actions, edit refusals, survival harm, and discoveries (#11785).
+    private const int MaximumOutcomeLog = 6;
+    private readonly List<UiOutcomeEntry> outcomeLog = [];
+    private long outcomeSequence;
+    private long seenActionOutcomeId;
+    private long seenEditNoticeSeq;
+    private double seenDiscoveryTick;
+    private string seenHarm = "none";
+
+    private void AppendOutcome(string text, string tone)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.Equals(text, "none", StringComparison.OrdinalIgnoreCase)) return;
+        outcomeLog.Add(new UiOutcomeEntry(++outcomeSequence, text, tone));
+        while (outcomeLog.Count > MaximumOutcomeLog) outcomeLog.RemoveAt(0);
+    }
+
     /// <summary>How many projections this publisher has sent.</summary>
     internal ulong Published => sequence;
 
@@ -218,6 +276,12 @@ internal sealed class ProductUiPublisher : IDisposable
     {
         world = null; player = null; discovery = null; actions = null; conditions = null; survival = null; inventory = null; dungeon = null; sled = null;
         chemistry = null;
+        outcomeLog.Clear();
+        outcomeSequence = 0;
+        seenActionOutcomeId = 0;
+        seenEditNoticeSeq = 0;
+        seenDiscoveryTick = 0;
+        seenHarm = "none";
     }
 
     internal void PublishTown(TownUiFacts facts) { town = facts; Publish(); }
@@ -262,18 +326,42 @@ internal sealed class ProductUiPublisher : IDisposable
 
     internal void PublishPlayer(PlayerUiFacts facts)
     {
+        if (facts.EditNoticeSequence > seenEditNoticeSeq)
+        {
+            seenEditNoticeSeq = facts.EditNoticeSequence;
+            AppendOutcome(facts.LastEditNotice, "warn");
+        }
+
         player = facts;
         Publish();
     }
 
     internal void PublishDiscovery(DiscoveryUiFacts facts)
     {
+        if (facts.LastTick > seenDiscoveryTick && !string.IsNullOrWhiteSpace(facts.LastFound))
+        {
+            seenDiscoveryTick = facts.LastTick;
+            AppendOutcome($"Found {facts.LastFound}", "ok");
+        }
+
         discovery = facts;
         Publish();
     }
 
     internal void PublishActions(ActionUiFacts facts)
     {
+        if (facts.Outcomes is IReadOnlyList<UiOutcomeEntry> entries)
+        {
+            foreach (UiOutcomeEntry entry in entries)
+            {
+                if (entry.Id > seenActionOutcomeId)
+                {
+                    seenActionOutcomeId = entry.Id;
+                    AppendOutcome(entry.Text, entry.Tone);
+                }
+            }
+        }
+
         actions = facts;
         Publish();
     }
@@ -292,6 +380,12 @@ internal sealed class ProductUiPublisher : IDisposable
 
     internal void PublishSurvival(SurvivalUiFacts facts)
     {
+        if (!string.Equals(facts.LastHarm, seenHarm, StringComparison.Ordinal))
+        {
+            seenHarm = facts.LastHarm;
+            AppendOutcome(facts.LastHarm, "danger");
+        }
+
         survival = facts;
         Publish();
     }
@@ -314,7 +408,7 @@ internal sealed class ProductUiPublisher : IDisposable
         sequence++;
         engine.Ui.PublishProjection(new UiProjection(stream,
             ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, gameOptions, menu, town,
-                chemistry, uiScale)));
+                chemistry, uiScale, outcomeLog)));
     }
 
     public void Dispose()

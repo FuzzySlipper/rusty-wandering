@@ -42,10 +42,15 @@ internal sealed class PlayerActionModule
     private readonly ProductUiPublisher ui;
     private readonly Cues cues;
     private readonly WorldFrame frame;
+    private const int MaximumOutcomeLog = 6;
+
     private long applied;
     private long refused;
+    private long outcomeSequence;
     private string last = "none";
     private bool published;
+    private readonly List<UiOutcomeEntry> outcomes = [];
+    private readonly Dictionary<int, HotbarSlotBinding> hotbarBindings = [];
 
     internal PlayerActionModule(PlayerController player, BlastModule blast, BuildModule build, InventoryModule inventory,
         SurvivalModule survival, WorldConditionsModule conditions, DungeonModule dungeons, ProductUiPublisher ui, Cues cues, WorldFrame frame)
@@ -136,7 +141,7 @@ internal sealed class PlayerActionModule
         // The first update publishes too, so the UI has the palette before anything is claimed.
         if (claimed || !published)
         {
-            ui.PublishActions(new ActionUiFacts(applied, refused, last, BuildPalette.Names));
+            ui.PublishActions(new ActionUiFacts(applied, refused, last, BuildPalette.Names, SnapshotHotbarBindings(), [.. outcomes]));
             published = true;
         }
     }
@@ -146,7 +151,10 @@ internal sealed class PlayerActionModule
     {
         applied = 0;
         refused = 0;
+        outcomeSequence = 0;
         last = "none";
+        outcomes.Clear();
+        hotbarBindings.Clear();
     }
 
     private void Apply(PlayerAction action)
@@ -210,6 +218,13 @@ internal sealed class PlayerActionModule
 
         if (action.Kind == PlayerActionKind.Use)
         {
+            if (string.IsNullOrEmpty(action.Name))
+            {
+                int slot = action.Slot >= 0 ? action.Slot : inventory.Selected;
+                UseSlot(slot);
+                return;
+            }
+
             long refusedBefore = inventory.Refused;
             Settle(name, inventory.Use(action.Name, action.Slot), inventory.Refused > refusedBefore);
             return;
@@ -219,6 +234,34 @@ internal sealed class PlayerActionModule
         {
             inventory.Select(action.FromSlot, 0);
             Accept($"{name}: slot {inventory.Selected}");
+            return;
+        }
+
+        if (action.Kind == PlayerActionKind.Bind)
+        {
+            BindHotbar(action.FromSlot, action.Name, action.Other);
+            return;
+        }
+
+        if (action.Kind == PlayerActionKind.Drop)
+        {
+            long refusedBefore = inventory.Refused;
+            Settle(name, inventory.Drop(action.FromSlot, action.Count), inventory.Refused > refusedBefore);
+            return;
+        }
+
+        if (action.Kind == PlayerActionKind.Equip)
+        {
+            long refusedBefore = inventory.Refused;
+            Settle(name, inventory.Equip(action.FromSlot), inventory.Refused > refusedBefore);
+            return;
+        }
+
+        if (action.Kind == PlayerActionKind.BuildMode)
+        {
+            string outcome = player.CycleBuildMode();
+            if (outcome.Contains("unavailable", StringComparison.OrdinalIgnoreCase)) Refuse($"build: {outcome}");
+            else Accept($"build: {outcome}");
             return;
         }
 
@@ -329,11 +372,140 @@ internal sealed class PlayerActionModule
     }
 
     /// <summary>
-    /// Uses what the selected hotbar slot holds: food is eaten and a bandage applied from that slot,
-    /// and a torch is placed as a light where the player aims. Materials are for crafting, not using.
+    /// Binds a typed non-item entry (<c>formula</c>, <c>action</c>, or <c>technique</c>) to a hotbar
+    /// slot, or clears it with <c>empty</c> (#11785). Bound slots activate through the normal hotbar Use path.
     /// </summary>
-    private void UseSelected()
+    internal void BindHotbar(int slot, string kind, string id)
     {
+        if (slot < 0 || slot >= InventorySlots.HotbarSlots)
+        {
+            Refuse($"bind: hotbar slot {slot} is out of range");
+            return;
+        }
+
+        switch (kind)
+        {
+            case "empty":
+                hotbarBindings.Remove(slot);
+                Accept($"bind: cleared slot {slot + 1}");
+                return;
+
+            case "formula":
+                if (Casting is null)
+                {
+                    Refuse("bind: casting is not ready");
+                    return;
+                }
+
+                if (string.Equals(id, "composed", StringComparison.Ordinal))
+                {
+                    hotbarBindings[slot] = new HotbarSlotBinding(slot, "formula", "composed", Casting.Composed.Label, "formula");
+                    Accept($"bind: {Casting.Composed.Label} bound to slot {slot + 1}");
+                    return;
+                }
+
+                var formula = Casting.Formulas.FirstOrDefault(known => string.Equals(known.Id, id, StringComparison.Ordinal));
+                if (formula is null)
+                {
+                    Refuse($"bind: unknown formula \"{id}\"");
+                    return;
+                }
+
+                hotbarBindings[slot] = new HotbarSlotBinding(slot, "formula", formula.Id, formula.Label, "formula");
+                Accept($"bind: {formula.Label} bound to slot {slot + 1}");
+                return;
+
+            case "action":
+                string? actionLabel = id switch
+                {
+                    "rest" => "Rest",
+                    "enter" => "Enter Cave",
+                    "leave" => "Leave Cave",
+                    "undo" => "Undo Build",
+                    "light" => "Place Light",
+                    _ => null,
+                };
+                if (actionLabel is null)
+                {
+                    Refuse($"bind: unknown field action \"{id}\"");
+                    return;
+                }
+
+                hotbarBindings[slot] = new HotbarSlotBinding(slot, "action", id, actionLabel, "action");
+                Accept($"bind: {actionLabel} bound to slot {slot + 1}");
+                return;
+
+            case "technique":
+                string? techniqueLabel = id switch
+                {
+                    "steady" => "Steady Footing",
+                    _ => null,
+                };
+                if (techniqueLabel is null)
+                {
+                    Refuse($"bind: unknown technique \"{id}\"");
+                    return;
+                }
+
+                hotbarBindings[slot] = new HotbarSlotBinding(slot, "technique", id, techniqueLabel, "technique");
+                Accept($"bind: {techniqueLabel} bound to slot {slot + 1}");
+                return;
+
+            default:
+                Refuse($"bind: unsupported binding kind \"{kind}\"");
+                return;
+        }
+    }
+
+    private IReadOnlyList<HotbarSlotBinding> SnapshotHotbarBindings()
+    {
+        if (hotbarBindings.Count == 0) return [];
+        List<HotbarSlotBinding> list = new(hotbarBindings.Count);
+        foreach (HotbarSlotBinding binding in hotbarBindings.Values.OrderBy(b => b.Slot))
+        {
+            if (binding.Kind == "formula")
+            {
+                bool ready = Casting is not null;
+                string label = binding.Id == "composed" && Casting is not null ? Casting.Composed.Label : binding.Label;
+                list.Add(binding with { Label = label, Usable = ready, Refusal = ready ? string.Empty : "Casting is not ready" });
+            }
+            else if (binding.Kind == "action")
+            {
+                (bool usable, string why) = binding.Id switch
+                {
+                    "light" => inventory.Count(ItemCatalog.Torch) > 0 ? (true, string.Empty) : (false, "Carrying no torch"),
+                    _ => (true, string.Empty),
+                };
+                list.Add(binding with { Usable = usable, Refusal = why });
+            }
+            else
+            {
+                list.Add(binding);
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// Uses what the selected hotbar slot holds: a bound formula/action/technique activates directly;
+    /// otherwise food is eaten and a bandage applied from that slot, and a torch is placed as a light.
+    /// </summary>
+    private void UseSelected() => UseSlot(inventory.Selected);
+
+    private void UseSlot(int slot)
+    {
+        if (hotbarBindings.TryGetValue(slot, out HotbarSlotBinding bound))
+        {
+            ActivateBinding(bound);
+            return;
+        }
+
+        if (slot != inventory.Selected)
+        {
+            inventory.Select(slot, 0);
+        }
+
         if (inventory.SelectedContents is not SlotContents held)
         {
             Refuse("use: the selected slot is empty");
@@ -371,6 +543,74 @@ internal sealed class PlayerActionModule
         }
     }
 
+    private void ActivateBinding(HotbarSlotBinding binding)
+    {
+        if (binding.Kind == "formula")
+        {
+            if (Casting is null)
+            {
+                Refuse("formula: casting is not ready");
+                return;
+            }
+
+            string outcome = binding.Id == "composed" ? Casting.Cast() : Casting.CastFormula(binding.Id);
+            if (outcome.StartsWith("refused", StringComparison.Ordinal)) Refuse($"formula: {outcome}");
+            else Accept($"formula: {outcome}");
+            return;
+        }
+
+        if (binding.Kind == "action")
+        {
+            switch (binding.Id)
+            {
+                case "rest":
+                    long restRefused = survival.RestsRefused;
+                    Settle("rest", survival.Rest(), survival.RestsRefused > restRefused);
+                    return;
+                case "enter":
+                    long enterRefused = dungeons.Refused;
+                    Settle("enter", dungeons.Enter(), dungeons.Refused > enterRefused, Cue.Portal);
+                    return;
+                case "leave":
+                    long leaveRefused = dungeons.Refused;
+                    Settle("leave", dungeons.Leave(), dungeons.Refused > leaveRefused, Cue.Portal);
+                    return;
+                case "undo":
+                    build.Undo();
+                    if (build.Feedback.Accepted) Accept(build.Feedback.Message, Cue.Place);
+                    else Refuse(build.Feedback.Message);
+                    return;
+                case "light":
+                    if (inventory.Count(ItemCatalog.Torch) <= 0)
+                    {
+                        Refuse("light: carrying no torch");
+                        return;
+                    }
+
+                    TerrainPick aim = player.Aim();
+                    if (aim.Outcome != TerrainPickOutcome.Picked)
+                    {
+                        Refuse("light: nothing within reach to aim at");
+                        return;
+                    }
+
+                    long builtBefore = Built;
+                    PlaceLight(aim.Adjacent);
+                    if (Built > builtBefore) Accept(build.Feedback.Message, Cue.Place);
+                    else Refuse(build.Feedback.Message);
+                    return;
+            }
+        }
+
+        if (binding.Kind == "technique")
+        {
+            Accept($"technique: {binding.Label} readied");
+            return;
+        }
+
+        Refuse($"use: unsupported binding \"{binding.Kind}\"");
+    }
+
     /// <summary>Everything building has done so far, so an action can tell whether it built anything.</summary>
     private long Built => build.Stamps + build.EntitiesPlaced + build.Undone;
 
@@ -387,10 +627,18 @@ internal sealed class PlayerActionModule
         }
     }
 
+    private void RecordOutcome(string text, string tone)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        outcomes.Add(new UiOutcomeEntry(++outcomeSequence, text, tone));
+        while (outcomes.Count > MaximumOutcomeLog) outcomes.RemoveAt(0);
+    }
+
     private void Accept(string outcome, Cue? heard = null)
     {
         applied++;
         last = outcome;
+        RecordOutcome(outcome, "ok");
         if (heard is Cue cue)
         {
             cues.Raise(cue);
@@ -401,6 +649,7 @@ internal sealed class PlayerActionModule
     {
         refused++;
         last = outcome;
+        RecordOutcome(outcome, "danger");
         cues.Raise(Cue.Refused);
     }
 }

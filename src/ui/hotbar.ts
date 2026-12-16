@@ -118,7 +118,17 @@ export function mountHotbar(
   modeDetail.className = 'wy-mode-cue-detail';
   modeCue.append(modeTitle, modeDetail);
 
-  dock.append(selectedName, hotbar, modeCue);
+  const lbCue = doc.createElement('kbd');
+  lbCue.className = 'wy-hotbar-pad-cue';
+  lbCue.textContent = 'LB';
+  lbCue.setAttribute('aria-hidden', 'true');
+
+  const rbCue = doc.createElement('kbd');
+  rbCue.className = 'wy-hotbar-pad-cue';
+  rbCue.textContent = 'RB';
+  rbCue.setAttribute('aria-hidden', 'true');
+
+  dock.append(selectedName, lbCue, hotbar, rbCue, modeCue);
   host.append(dock);
 
   let suppressed = false;
@@ -171,7 +181,13 @@ export function mountHotbar(
       cell.setAttribute('aria-label', entry.label);
     }
 
-    cell.addEventListener('click', () => claim({ action: 'select', slot: entry.slot }));
+    cell.addEventListener('click', () => {
+      if (selected && entry.kind !== 'empty') {
+        claim({ action: 'use', slot: entry.slot });
+      } else {
+        claim({ action: 'select', slot: entry.slot });
+      }
+    });
     return cell;
   };
 

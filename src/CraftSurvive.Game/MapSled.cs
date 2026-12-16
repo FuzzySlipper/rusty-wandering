@@ -87,22 +87,26 @@ public sealed partial class CraftSurviveProduct
         ? string.Create(CultureInfo.InvariantCulture, $"sled {sled.Sled.Load}/{Sled.Capacity} ({sled.Sled.Count(ItemCatalog.Ration)} rations)")
         : string.Create(CultureInfo.InvariantCulture, $"sled left behind {Vector2.Distance(party?.Position ?? PlayerGround, sled.Sled.Position) / 1000:F1} km away");
 
-    /// <summary>Stow a kind from the pack into the sled, or take it out, while the player stands beside it.</summary>
-    private void SledTransfer(string op, string itemId)
+    /// <summary>Stow items from the pack into the sled, or take them out, while the player stands beside it (optional count, #11784).</summary>
+    private void SledTransfer(string op, string itemId, int? requestedCount = null)
     {
         if (player.InSeparateSpace || !sled.Sled.Within(PlayerGround)) throw new FormatException("Stand beside the sled to load it.");
         if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) throw new FormatException("Choose something to move.");
+        if (requestedCount is int chosen && chosen <= 0) throw new FormatException("Transfer count must be at least 1.");
         switch (op)
         {
             case "stow":
-                int stowed = sled.Sled.Stow(item, inventory.Count(item));
+                int carry = inventory.Count(item);
+                int toStow = requestedCount is int stowCount ? Math.Min(stowCount, carry) : carry;
+                int stowed = sled.Sled.Stow(item, toStow);
                 int spent = 0;
                 while (spent < stowed && inventory.Spend(item)) spent++;
                 if (spent < stowed) sled.Sled.Take(item, stowed - spent);
                 worldMessage = spent > 0 ? $"Stowed {spent} {item.Name.ToLowerInvariant()} on the sled." : "The sled is full.";
                 break;
             case "take":
-                int wanted = sled.Sled.Count(item);
+                int onSled = sled.Sled.Count(item);
+                int wanted = requestedCount is int takeCount ? Math.Min(takeCount, onSled) : onSled;
                 int granted = inventory.Receive(item, wanted);
                 sled.Sled.Take(item, granted);
                 worldMessage = granted > 0 ? $"Took {granted} {item.Name.ToLowerInvariant()} from the sled." : "The pack is full.";
@@ -121,7 +125,7 @@ public sealed partial class CraftSurviveProduct
         ui.PublishSled(new SledUiFacts(!player.InSeparateSpace && sled.Sled.Within(PlayerGround), sled.Sled.Load, Sled.Capacity,
             string.Join(';', ItemCatalog.All.Where(item => sled.Sled.Count(item) > 0)
                 .Select(item => string.Create(CultureInfo.InvariantCulture, $"{item.Id}|{item.Name}|{sled.Sled.Count(item)}"))),
-            Math.Round(distance), ExpeditionPrompt()));
+            Math.Round(distance), ExpeditionPrompt(), sled.Sled.Position.X, sled.Sled.Position.Y));
     }
 
     /// <summary>The sled in the first-person snapshot, when it stands near enough to be seen.</summary>

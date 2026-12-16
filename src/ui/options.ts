@@ -1,8 +1,11 @@
 import type { RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
 import type { ProductVideoOption, VideoOptionsMount } from '@rusty-engine/video-options';
 import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
+import { createCycler, type Cycler, type CyclerOption } from './cycler.js';
 import { message } from './dom.js';
 import { projectionValues, text, type Values } from './hud.js';
+import { readProjectedUiScale } from './projection.js';
+import { DEFAULT_SCALE_RANGE, type UiScaleRange } from './scale.js';
 
 const SETTLE_MS = 1500;
 const WORLD_GROUP = 'World';
@@ -56,7 +59,7 @@ const CONTROL_SECTIONS: readonly ControlSection[] = [
     heading: 'Movement & World',
     rows: [
       { action: 'Move / Look', keyboard: 'W A S D / Mouse', controller: 'Left / Right Stick' },
-      { action: 'Jump / Climb', keyboard: 'Space / E', controller: 'A / Y' },
+      { action: 'Jump / Climb', keyboard: 'Space / E', controller: 'A / D-Pad Left' },
       { action: 'Sprint / Crouch & Dive', keyboard: 'Shift / Ctrl', controller: 'LS / B' },
       { action: 'Interact / Use Held', keyboard: 'R', controller: 'D-Pad Up' },
     ],
@@ -72,7 +75,7 @@ const CONTROL_SECTIONS: readonly ControlSection[] = [
   {
     heading: 'Menus & Command Radial',
     rows: [
-      { action: 'Command Radial', keyboard: 'X (hold or tap)', controller: 'Select' },
+      { action: 'Command Radial', keyboard: 'X / Middle-Click', controller: 'Y / Select' },
       { action: 'Pack / Character / Fieldcraft / Map', keyboard: 'I / U / K / M', controller: 'Command Radial' },
       { action: 'Step Menu Tabs', keyboard: 'PgUp / PgDn', controller: 'LB / RB' },
       { action: 'Pause / Back', keyboard: 'Esc', controller: 'Start / B' },
@@ -109,6 +112,22 @@ export function formatOptionValue(option: Pick<GameOption, 'id' | 'unit'>, value
     return `${value}${option.unit}`;
   }
   return `${value} ${option.unit}`;
+}
+
+/**
+ * Builds discrete Interface Scale choices from the C#-published scale bounds (`uiScaleRange`):
+ * `Auto` (0) followed by every valid step from `minimum` to `maximum` (e.g. 50%..300% in 25% steps),
+ * so an invalid value such as 25% is never offered.
+ */
+export function buildUiScaleOptions(range: UiScaleRange = DEFAULT_SCALE_RANGE): readonly CyclerOption[] {
+  const stepPct = Math.max(1, Math.round(range.step * 100));
+  const minPct = Math.max(stepPct, Math.round(range.minimum * 100));
+  const maxPct = Math.max(minPct, Math.round(range.maximum * 100));
+  const choices: CyclerOption[] = [{ id: '0', label: 'Auto' }];
+  for (let pct = minPct; pct <= maxPct; pct += stepPct) {
+    choices.push({ id: String(pct), label: `${pct}%` });
+  }
+  return choices;
 }
 
 export function videoGroupBelongsToTab(legendText: string, tab: OptionsTab): boolean {
@@ -223,6 +242,7 @@ export function mountOptions(
 
   let currentTab: OptionsTab = 'game';
   let published: GameOption[] = [];
+  let projectedScale: { readonly chosen: number | null; readonly range: UiScaleRange } = { chosen: null, range: DEFAULT_SCALE_RANGE };
   let videoMount: VideoOptionsMount | null = null;
   let mounting = false;
   let disposed = false;
@@ -231,6 +251,7 @@ export function mountOptions(
 
   // Game tab live inputs map so slider drags aren't clobbered by projection updates
   const gameRowControls = new Map<string, { input: HTMLInputElement; out: HTMLOutputElement; option: GameOption }>();
+  let scaleCycler: { cycler: Cycler; rangeSig: string } | null = null;
 
   const sendOption = (id: string, value: number): void => {
     const chosen = Math.round(value);
@@ -245,21 +266,31 @@ export function mountOptions(
   };
 
   const renderGameTab = (options: readonly GameOption[]): void => {
-    const existingIds = new Set(options.map((o) => o.id));
+    const sliderOptions = options.filter((o) => o.id !== 'uiscale');
+    const scaleOption = options.find((o) => o.id === 'uiscale') ?? null;
+    const rangeSig = `${projectedScale.range.minimum}:${projectedScale.range.maximum}:${projectedScale.range.step}`;
+    const existingIds = new Set(sliderOptions.map((o) => o.id));
     const currentIds = new Set(gameRowControls.keys());
-    const shapeChanged = existingIds.size !== currentIds.size || [...existingIds].some((id) => !currentIds.has(id));
+    const shapeChanged = existingIds.size !== currentIds.size
+      || [...existingIds].some((id) => !currentIds.has(id))
+      || (scaleCycler?.rangeSig ?? '') !== rangeSig;
+
+    const currentScaleId = projectedScale.chosen === null
+      ? '0'
+      : String(Math.round(projectedScale.chosen * 100));
 
     if (shapeChanged) {
       gameRowControls.clear();
+      scaleCycler = null;
       gameSection.replaceChildren();
-      if (options.length === 0) {
+      if (sliderOptions.length === 0 && scaleOption === null) {
         const empty = doc.createElement('p');
         empty.className = 'wy-form-note';
         empty.textContent = 'Game options will appear once the session connects.';
         gameSection.append(empty);
         return;
       }
-      for (const option of options) {
+      for (const option of sliderOptions) {
         const row = doc.createElement('div');
         row.className = 'wy-option-row';
         row.dataset.option = option.id;
@@ -304,10 +335,29 @@ export function mountOptions(
         gameSection.append(row);
         gameRowControls.set(option.id, { input, out, option });
       }
+
+      // Interface scale driven strictly by C#'s structured uiScale + uiScaleRange (Auto or 50%..300% step 25%).
+      const scaleRow = doc.createElement('div');
+      scaleRow.className = 'wy-option-row';
+      scaleRow.dataset.option = 'uiscale';
+      const scaleLabel = doc.createElement('span');
+      scaleLabel.className = 'wy-option-label';
+      scaleLabel.textContent = scaleOption?.label ?? 'Interface scale';
+      const choices = buildUiScaleOptions(projectedScale.range);
+      const cycler = createCycler(scaleLabel.textContent, choices, currentScaleId, (id) => {
+        sendOption('uiscale', Number(id));
+      });
+      const scaleDesc = doc.createElement('p');
+      scaleDesc.className = 'wy-option-desc';
+      scaleDesc.textContent = scaleOption?.description
+        ?? 'Scale of the game HUD and menus. Auto fits your window (100% at 1080p, 200% at 4K); fixed steps run from 50% to 300%.';
+      scaleRow.append(scaleLabel, cycler.element, scaleDesc);
+      gameSection.append(scaleRow);
+      scaleCycler = { cycler, rangeSig };
       return;
     }
 
-    for (const option of options) {
+    for (const option of sliderOptions) {
       const entry = gameRowControls.get(option.id);
       if (!entry) continue;
       entry.option = option;
@@ -319,6 +369,7 @@ export function mountOptions(
         entry.out.textContent = formatOptionValue(option, option.value);
       }
     }
+    scaleCycler?.cycler.set(currentScaleId);
   };
 
   const videoProductOptions = (): ProductVideoOption[] => partitionGameOptions(published).video.map((option) => ({
@@ -416,7 +467,15 @@ export function mountOptions(
   const read = (values: Values | null): void => {
     if (values === null) return;
     const next = parseGameOptions(values);
-    if (JSON.stringify(next) === JSON.stringify(published)) return;
+    const nextScale = readProjectedUiScale(values);
+    const scaleChanged = nextScale !== null
+      && (nextScale.chosen !== projectedScale.chosen
+        || nextScale.range.minimum !== projectedScale.range.minimum
+        || nextScale.range.maximum !== projectedScale.range.maximum
+        || nextScale.range.step !== projectedScale.range.step);
+    if (nextScale !== null) projectedScale = nextScale;
+    const optsChanged = JSON.stringify(next) !== JSON.stringify(published);
+    if (!optsChanged && !scaleChanged) return;
     published = next;
     if (next.some((option) => sent.has(option.id) && sent.get(option.id) !== option.value)) return;
     sent.clear();

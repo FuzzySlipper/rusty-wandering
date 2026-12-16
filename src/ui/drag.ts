@@ -93,9 +93,13 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
   };
 
   const endPress = (clearHold: boolean): void => {
+    const press = activePress;
     const wasDragging = dragging;
     activePress = null;
     dragging = false;
+    if (press !== null) {
+      try { root.releasePointerCapture?.(press.pointerId); } catch { /* ignore if not captured */ }
+    }
     clearGhost();
     root.classList.remove('is-dragging');
     hover(null);
@@ -141,7 +145,8 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
       startX: event.clientX,
       startY: event.clientY,
     };
-    try { el.setPointerCapture?.(event.pointerId); } catch { /* synthetic events may not capture */ }
+    // Capture on the persistent root container so DOM redraws inside root never detach capture (#11784 R11784-6).
+    try { root.setPointerCapture?.(event.pointerId); } catch { /* synthetic events may not capture */ }
   };
 
   const onPointerMove = (event: PointerEvent): void => {
@@ -189,6 +194,12 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
     }
   };
 
+  const onLostPointerCapture = (event: PointerEvent): void => {
+    if (event.target === root && activePress !== null && event.pointerId === activePress.pointerId) {
+      endPress(true);
+    }
+  };
+
   const onClick = (event: MouseEvent): void => {
     if (suppressClick) {
       suppressClick = false;
@@ -223,7 +234,7 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
   doc.addEventListener('pointermove', onPointerMove, true);
   doc.addEventListener('pointerup', onPointerUp, true);
   doc.addEventListener('pointercancel', onPointerCancel, true);
-  doc.addEventListener('lostpointercapture', onPointerCancel, true);
+  root.addEventListener('lostpointercapture', onLostPointerCapture);
   doc.addEventListener('keydown', onKeyDown, true);
   doc.defaultView?.addEventListener('blur', onBlur);
 
@@ -241,7 +252,7 @@ export function mountDrag<S>(options: DragOptions<S>): DragController<S> {
       doc.removeEventListener('pointermove', onPointerMove, true);
       doc.removeEventListener('pointerup', onPointerUp, true);
       doc.removeEventListener('pointercancel', onPointerCancel, true);
-      doc.removeEventListener('lostpointercapture', onPointerCancel, true);
+      root.removeEventListener('lostpointercapture', onLostPointerCapture);
       doc.removeEventListener('keydown', onKeyDown, true);
       doc.defaultView?.removeEventListener('blur', onBlur);
     },

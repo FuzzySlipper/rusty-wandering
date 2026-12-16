@@ -1219,6 +1219,15 @@ internal sealed class PlayerController : IDisposable
             && (playerGlobal.WorldZ + radius) > voxel.Z;
     }
 
+    /// <summary>Steps build / terrain brush mode via the same owner as T and D-pad Down (#11783 R11783-2).</summary>
+    internal string CycleBuildMode()
+    {
+        if (away is not null || Pieces is null) return "building is unavailable here";
+        Pieces.Steer(EyePosition(), AimForward, 0, 0, toggleMode: true, active: true);
+        ui.PublishPlayer(ToUiFacts());
+        return Pieces.HudLine.Length > 0 ? Pieces.HudLine : "building mode off";
+    }
+
     private Vector3 EyePosition() => playerLocal + (Vector3.UnitY * PlayerBody.EyeOffset(motion.Stance));
 
     private PlayerUiFacts ToUiFacts() => new(
@@ -1235,9 +1244,11 @@ internal sealed class PlayerController : IDisposable
         Defeats = Vitals.State.Defeats,
         Experience = Progress.Experience,
         Level = Progress.Level,
+        NextLevelExperience = ProgressionRules.ExperienceForLevel(Progress.Level + 1),
         ItemsCollected = Progress.ItemsCollected,
         Stamina = Stamina.Current,
         MaximumStamina = Stamina.Maximum,
+        Exhausted = Stamina.Exhausted,
         Climbing = climbHeld,
         HitsTaken = Vitals.HitsTaken,
         Submerged = headSubmerged,

@@ -1,5 +1,6 @@
 using System.Globalization;
 using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 
@@ -149,12 +150,18 @@ internal sealed class WorldConditionsModule : IProductModule
         if (force || minute != publishedMinute)
         {
             publishedMinute = minute;
+            double hours = (state.Day + state.DayFraction) * 24d;
+            int year = (int)Math.Floor(state.Day / Seasons.YearDays) + 1;
+            string season = Seasons.At(hours).ToString();
             ui.PublishConditions(new ConditionsUiFacts(
                 WorldClock.Describe(state.Time),
                 WorldClock.Daylight(state.DayFraction),
                 IsNight,
                 state.Difficulty.ToString().ToLowerInvariant(),
-                Difficulties));
+                Difficulties,
+                Day: state.Day + 1,
+                Year: year,
+                Season: season));
         }
     }
 }

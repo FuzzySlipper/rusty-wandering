@@ -13,6 +13,12 @@ using Rusty.Engine;
 using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
 
+if (args.Contains("--dump-ui-snapshot"))
+{
+    Console.WriteLine(UiValueJson.Encode(BuildRepresentativeProjection()));
+    return 0;
+}
+
 DebugOverlayContext SampleContext(Vector3 focus) => new(focus, w => w - focus);
 
 Check.Section("DebugOverlayHost registers layers cleanly, rejects invalid/duplicate names, and costs zero work when off (#11665)", () =>
@@ -1145,70 +1151,231 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
 
 Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees (#11091, #11785)", () =>
 {
-    PlayerUiFacts afflicted = new(0, 1.7, 0, 0, 0, true, false)
+    // 1. Exhausted status appears on ordinary exertion (no Numbed) and clears on recovery (#11785 R11785-2).
+    PlayerUiFacts exhaustedPlayer = new(0, 1.7, 0, 0, 0, true, false) { Stamina = 0, MaximumStamina = 35, Exhausted = true, NumbSeconds = 0 };
+    IReadOnlyList<PlayerStatusEffect> exhaustedList = PlayerStatusEffects.Collect(exhaustedPlayer, null, null);
+    Check.That(exhaustedList.Any(s => s.Id == "exhausted" && s.Name == "Exhausted" && s.Severity == "warn"),
+        "PlayerStatusEffects emits Exhausted when stamina is spent without Numbed");
+    PlayerUiFacts recoveredPlayer = exhaustedPlayer with { Stamina = 12, Exhausted = false };
+    Check.That(PlayerStatusEffects.Collect(recoveredPlayer, null, null).All(s => s.Id != "exhausted"),
+        "Exhausted status clears on stamina recovery");
+
+    // 2. Full representative C# projection decoded strictly via StructuredValueNode Edges/FirstEdge/ChildCount (#11785 R11785-8).
+    UiValue projected = BuildRepresentativeProjection();
+    using JsonDocument doc = JsonDocument.Parse(UiValueJson.Encode(projected));
+    JsonElement root = doc.RootElement;
+
+    // Statuses array edge & child payload verification
+    JsonElement statuses = root.GetProperty("statuses");
+    Check.Equal(JsonValueKind.Array, statuses.ValueKind, "statuses is a structured JSON array");
+    Dictionary<string, JsonElement> byStatus = [];
+    foreach (JsonElement item in statuses.EnumerateArray())
     {
+        byStatus[item.GetProperty("id").GetString()!] = item;
+    }
+    Check.That(byStatus.ContainsKey("seized") && byStatus.ContainsKey("exhausted") && byStatus.ContainsKey("spore-mark")
+        && byStatus.ContainsKey("lantern-dark") && byStatus.ContainsKey("chill") && byStatus.ContainsKey("wet")
+        && byStatus.ContainsKey("hunger") && byStatus.ContainsKey("footing"),
+        "structured statuses[] edges carry all active ruin hazard, exhausted, lantern, survival, and footing children");
+    Check.Equal("Exhausted", byStatus["exhausted"].GetProperty("name").GetString(), "exhausted child carries display name");
+
+    // Mixed hotbarEntries verification (item, formula, action, technique, empty)
+    JsonElement hotbar = root.GetProperty("hotbarEntries");
+    Check.Equal(5, hotbar.GetArrayLength(), "hotbarEntries has 5 slots");
+    Check.Equal("item", hotbar[0].GetProperty("kind").GetString(), "slot 0 is item");
+    Check.Equal("torch", hotbar[0].GetProperty("id").GetString(), "slot 0 item id is torch");
+    Check.Equal("formula", hotbar[1].GetProperty("kind").GetString(), "slot 1 is C#-bound formula");
+    Check.Equal("spark", hotbar[1].GetProperty("id").GetString(), "slot 1 formula id is spark");
+    Check.Equal("action", hotbar[2].GetProperty("kind").GetString(), "slot 2 is C#-bound field action");
+    Check.Equal("rest", hotbar[2].GetProperty("id").GetString(), "slot 2 action id is rest");
+    Check.Equal("technique", hotbar[3].GetProperty("kind").GetString(), "slot 3 is C#-bound technique");
+    Check.Equal("empty", hotbar[4].GetProperty("kind").GetString(), "slot 4 is empty");
+
+    // Structured contextual prompt (town keeper + dungeon cue)
+    JsonElement prompt = root.GetProperty("prompt");
+    Check.Equal("talk", prompt.GetProperty("action").GetString(), "prompt action is talk");
+    Check.Equal("Talk to", prompt.GetProperty("verb").GetString(), "prompt verb owned by C#");
+    Check.Equal("Mara", prompt.GetProperty("target").GetString(), "prompt target owned by C#");
+    Check.Equal("The Gull's Rest", prompt.GetProperty("detail").GetString(), "prompt detail owned by C#");
+    Check.Equal("R", prompt.GetProperty("keyboardKey").GetString(), "prompt keyboard cue owned by C#");
+    Check.Equal("D-Pad Up", prompt.GetProperty("controllerButton").GetString(), "prompt controller cue owned by C#");
+
+    UiValue caveProjected = ProductUiProjection.Create(null, null, null, null, null, null, null,
+        new DungeonUiFacts("outside", 0, "Cave Mouth", true, false, ""));
+    using JsonDocument caveDoc = JsonDocument.Parse(UiValueJson.Encode(caveProjected));
+    JsonElement cavePrompt = caveDoc.RootElement.GetProperty("prompt");
+    Check.Equal("enter", cavePrompt.GetProperty("action").GetString(), "cave prompt action is enter");
+    Check.Equal("X", cavePrompt.GetProperty("keyboardKey").GetString(), "cave prompt exposes keyboard cue");
+    Check.Equal("Select", cavePrompt.GetProperty("controllerButton").GetString(), "cave prompt exposes controller cue");
+
+    // Structured Character Sheet & Calendar facts (#11785 R11785-1)
+    JsonElement character = root.GetProperty("character");
+    Check.Equal(3, character.GetProperty("level").GetInt32(), "character.level projected");
+    Check.Equal(340, character.GetProperty("experience").GetInt32(), "character.experience projected");
+    Check.Equal(600, character.GetProperty("nextLevelExperience").GetInt32(), "character.nextLevelExperience projected");
+    JsonElement calendar = character.GetProperty("calendar");
+    Check.Equal(2, calendar.GetProperty("year").GetInt32(), "character.calendar.year projected");
+    Check.Equal("Autumn", calendar.GetProperty("season").GetString(), "character.calendar.season projected");
+    Check.Equal(92, calendar.GetProperty("day").GetInt32(), "character.calendar.day projected");
+
+    // Structured monotonic outcomeLog preserving identical consecutive messages (#11785 R11785-7)
+    JsonElement outcomeLog = root.GetProperty("outcomeLog");
+    Check.Equal(2, outcomeLog.GetArrayLength(), "outcomeLog retains both consecutive identical refusals");
+    Check.Equal(1, outcomeLog[0].GetProperty("id").GetInt64(), "first refusal has monotonic id 1");
+    Check.Equal(2, outcomeLog[1].GetProperty("id").GetInt64(), "second identical refusal has monotonic id 2");
+    Check.Equal(outcomeLog[0].GetProperty("text").GetString(), outcomeLog[1].GetProperty("text").GetString(),
+        "identical consecutive outcome texts both survive in outcomeLog");
+
+    // UI scale and bounds (#11785 R11785-6)
+    Check.Equal(1.25d, root.GetProperty("uiScale").GetDouble(), "uiScale number matches");
+    JsonElement scaleRange = root.GetProperty("uiScaleRange");
+    Check.Equal(0.5d, scaleRange.GetProperty("minimum").GetDouble(), "uiScaleRange.minimum is 0.5");
+    Check.Equal(3.0d, scaleRange.GetProperty("maximum").GetDouble(), "uiScaleRange.maximum is 3.0");
+    Check.Equal(0.25d, scaleRange.GetProperty("step").GetDouble(), "uiScaleRange.step is 0.25");
+
+    // Compass markers include sled, camp/home, and waypoint (#11783 R11783-3)
+    JsonElement compassMarkers = root.GetProperty("compassMarkers");
+    HashSet<string> markerKinds = [];
+    foreach (JsonElement m in compassMarkers.EnumerateArray()) markerKinds.Add(m.GetProperty("kind").GetString()!);
+    Check.That(markerKinds.Contains("sled") && markerKinds.Contains("camp") && markerKinds.Contains("waypoint"),
+        "compassMarkers includes sled, camp, and waypoint targets");
+
+    // Radial context carries current place and C#-owned rest refusal reason (#11783 R11783-5)
+    JsonElement radialCtx = root.GetProperty("radialContext");
+    Check.Equal("The Gull's Rest", radialCtx.GetProperty("place").GetString(), "radialContext.place reflects active venue when facing a keeper");
+    Check.Equal(false, radialCtx.GetProperty("restAllowed").GetBoolean(), "radialContext.restAllowed reflects hostile proximity");
+    Check.Equal("Hostile creature 12 m away", radialCtx.GetProperty("restReason").GetString(), "radialContext.restReason comes from C#");
+});
+
+return Check.Finish("Observation");
+
+static UiValue BuildRepresentativeProjection()
+{
+    PlayerUiFacts player = new(12.5, 1.7, -4.0, 45.0, -5.0, true, false)
+    {
+        Health = 24,
+        MaximumHealth = 30,
+        Stamina = 0,
+        MaximumStamina = 35,
+        Exhausted = true,
+        Level = 3,
+        Experience = 340,
+        NextLevelExperience = 600,
+        Defeats = 5,
+        ItemsCollected = 18,
         SporeMarkSeconds = 12.5,
         SporeMarkShare = 0.5,
         Seized = true,
         SeizedStruggle = 0.4,
-        NumbSeconds = 6.0,
+        NumbSeconds = 0,
         Footing = "Ice",
     };
-    SurvivalUiFacts exposed = new(Satiety: 10, Breath: 10, MaximumBreath: 10, LastHarm: "", Wetness: 45, Chill: 70, Weather: "Storm", Sheltered: false);
-    DungeonUiFacts darkLantern = new("inside", 1, "", false, false, "", LanternPhase: "Out");
-    InventoryUiFacts pack = new("Torch", "0|torch|Torch|3|light;2|rations|Rations|1|food", "", 4, 20, 3, "")
+    SurvivalUiFacts survival = new(Satiety: 10, Breath: 10, MaximumBreath: 10, LastHarm: "", Wetness: 45, Chill: 70, Weather: "Storm", Sheltered: false, RestRefusal: "Hostile creature 12 m away");
+    DungeonUiFacts dungeon = new("inside", 1, "", false, false, "", LanternPhase: "Out");
+    InventoryUiFacts inventory = new("Torch", "0|torch|Torch|3|light", "", 4, 120, 3, "")
     {
-        HotbarSlots = 4,
+        HotbarSlots = 5,
         PackSlots = 8,
-        Selected = 0,
+        Selected = 1,
     };
+    SledUiFacts sled = new(true, 10, 40, "torch|Torch|4", 8, "", X: 42.0, Z: -18.0);
+    WorldMapUiFacts worldMap = new(false, "12345", 8192, "home|Home Camp|Camp|120|-80|0.1|home", "", 1, "", "idle", "", "", 1,
+        HasWaypoint: true, WaypointX: -200, WaypointZ: -150, CurrentPlace: "Port Lee");
+    ActionUiFacts actions = new(
+        Applied: 3,
+        Refused: 2,
+        Last: "use: the selected slot is empty",
+        Palette: "timber,stone",
+        HotbarBindings:
+        [
+            new HotbarSlotBinding(1, "formula", "spark", "Spark", "formula", 0, true, string.Empty),
+            new HotbarSlotBinding(2, "action", "rest", "Rest", "action", 0, true, string.Empty),
+            new HotbarSlotBinding(3, "technique", "steady", "Steady Footing", "technique", 0, true, string.Empty),
+        ],
+        Outcomes:
+        [
+            new UiOutcomeEntry(1, "use: the selected slot is empty", "danger"),
+            new UiOutcomeEntry(2, "use: the selected slot is empty", "danger"),
+        ]);
+    ConditionsUiFacts conditions = new("Day 92, 16:40", 0.72, false, "normal", "gentle,normal,harsh", Day: 92, Year: 2, Season: "Autumn");
+    DiscoveryUiFacts discovery = new(14, 6, 8, 0, 120, 0, 0, 0, 0, 10, "Old Mill", "");
+    TownUiFacts town = new(false, "", "", "0", null, "Mara at The Gull's Rest", PromptSpeaker: "Mara", PromptPlace: "The Gull's Rest");
 
-    IReadOnlyList<PlayerStatusEffect> collected = PlayerStatusEffects.Collect(afflicted, exposed, darkLantern);
-    HashSet<string> ids = [.. collected.Select(s => s.Id)];
-    Check.That(ids.Contains("seized") && ids.Contains("numbed") && ids.Contains("spore-mark")
-        && ids.Contains("lantern-dark") && ids.Contains("chill") && ids.Contains("wet")
-        && ids.Contains("hunger") && ids.Contains("footing"),
-        "PlayerStatusEffects collects every active ruin hazard, lantern drain, survival, and footing condition");
-
-    UiValue projected = ProductUiProjection.Create(
+    return ProductUiProjection.Create(
         sceneFacts: null,
-        player: afflicted,
-        discovery: null,
-        actions: null,
-        conditions: null,
-        survival: exposed,
-        inventory: pack,
-        dungeon: darkLantern,
+        player: player,
+        discovery: discovery,
+        actions: actions,
+        conditions: conditions,
+        survival: survival,
+        inventory: inventory,
+        dungeon: dungeon,
+        map: worldMap,
+        sled: sled,
+        town: town,
         uiScale: 1.25);
+}
 
-    ReadOnlySpan<StructuredValueNode> nodes = projected.Nodes.Span;
-    ReadOnlySpan<byte> utf8 = projected.Utf8.Span;
-    bool hasStatusesArray = false;
-    bool hasHotbarArray = false;
-    bool hasScaleRange = false;
-    double? projectedScale = null;
-    for (int i = 0; i < nodes.Length; i++)
+/// <summary>Decodes a <see cref="UiValue"/> strictly by following its root, edges, and child slices to JSON.</summary>
+static class UiValueJson
+{
+    internal static string Encode(UiValue value)
     {
-        StructuredValueNode node = nodes[i];
-        if (node.KeyLen == 0) continue;
-        string key = System.Text.Encoding.UTF8.GetString(utf8.Slice((int)node.KeyOffset, (int)node.KeyLen));
-        if (key == "statuses" && node.Kind == StructuredValueKind.Array && node.ChildCount == (uint)collected.Count)
-            hasStatusesArray = true;
-        else if (key == "hotbarEntries" && node.Kind == StructuredValueKind.Array && node.ChildCount == 4)
-            hasHotbarArray = true;
-        else if (key == "uiScaleRange" && node.Kind == StructuredValueKind.Object && node.ChildCount == 3)
-            hasScaleRange = true;
-        else if (key == "uiScale" && node.Kind == StructuredValueKind.Number)
-            projectedScale = node.NumberValue;
+        using MemoryStream ms = new();
+        using Utf8JsonWriter writer = new(ms);
+        WriteNode(writer, value.Nodes.Span, value.Edges.Span, value.Utf8.Span, value.Root);
+        writer.Flush();
+        return Encoding.UTF8.GetString(ms.ToArray());
     }
 
-    Check.That(hasStatusesArray, "ProductUiProjection emits structured statuses[] array matching PlayerStatusEffects");
-    Check.That(hasHotbarArray, "ProductUiProjection emits structured hotbarEntries[] array matching hotbar slot count");
-    Check.That(hasScaleRange, "ProductUiProjection emits structured uiScaleRange object");
-    Check.Equal(1.25d, projectedScale ?? 0d, "ProductUiProjection emits explicit uiScale number");
-});
-
-return Check.Finish("Observation");
+    private static void WriteNode(
+        Utf8JsonWriter writer,
+        ReadOnlySpan<StructuredValueNode> nodes,
+        ReadOnlySpan<uint> edges,
+        ReadOnlySpan<byte> utf8,
+        uint index)
+    {
+        StructuredValueNode node = nodes[checked((int)index)];
+        switch (node.Kind)
+        {
+            case StructuredValueKind.Null:
+                writer.WriteNullValue();
+                break;
+            case StructuredValueKind.Bool:
+                writer.WriteBooleanValue(node.BoolValue != 0);
+                break;
+            case StructuredValueKind.Number:
+                writer.WriteNumberValue(node.NumberValue);
+                break;
+            case StructuredValueKind.String:
+                writer.WriteStringValue(Encoding.UTF8.GetString(utf8.Slice((int)node.TextOffset, (int)node.TextLen)));
+                break;
+            case StructuredValueKind.Array:
+                writer.WriteStartArray();
+                for (uint i = 0; i < node.ChildCount; i++)
+                {
+                    uint child = edges[checked((int)(node.FirstEdge + i))];
+                    WriteNode(writer, nodes, edges, utf8, child);
+                }
+                writer.WriteEndArray();
+                break;
+            case StructuredValueKind.Object:
+                writer.WriteStartObject();
+                for (uint i = 0; i < node.ChildCount; i++)
+                {
+                    uint child = edges[checked((int)(node.FirstEdge + i))];
+                    StructuredValueNode childNode = nodes[checked((int)child)];
+                    string key = Encoding.UTF8.GetString(utf8.Slice((int)childNode.KeyOffset, (int)childNode.KeyLen));
+                    writer.WritePropertyName(key);
+                    WriteNode(writer, nodes, edges, utf8, child);
+                }
+                writer.WriteEndObject();
+                break;
+            default:
+                throw new InvalidOperationException($"Unsupported StructuredValueKind: {node.Kind}");
+        }
+    }
+}
 
 /// <summary>Tick-based timer &amp; elapsed-time probe verifying fixed-tick ProductStep invariants (#11666 R11666-3).</summary>
 sealed class TickTimerProbeModule(double expectedFixedDt) : IProductModule

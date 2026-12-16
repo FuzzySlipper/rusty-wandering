@@ -53,7 +53,8 @@ export function mountWorld(
 
   const claim = (data: Readonly<Record<string, string | number>>): void => {
     intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data });
-    if (freedCursor) ui.focusGameplay();
+    // Keep keyboard/controller focus on World Map buttons while the map stays open (#11782 R11782-3).
+    // Gameplay canvas focus returns cleanly via freeCursor(false) when leaving the map.
   };
 
   const screen = doc.createElement('section');

@@ -29,6 +29,25 @@ export function skinProperty(id: string): string | null {
   return match ? `--skin-${match[1]!.replace(/\./g, '-')}` : null;
 }
 
+/** Extracts an icon's semantic name from `ui.icon.<name>.vN`, or null for non-icon kit entries. */
+export function skinIconName(id: string): string | null {
+  const match = /^ui\.icon\.([a-z0-9-]+)\.v\d+$/.exec(id);
+  return match ? match[1]! : null;
+}
+
+/**
+ * Generates CSS binding rules bridging `--skin-icon-<name>` onto all three semantic icon hooks
+ * (`[data-icon]`, `[data-status-icon]`, `[data-equip-slot]`) when an art kit supplies icons (#11782 R11782-1).
+ */
+export function buildSkinIconRules(iconNames: readonly string[]): string {
+  return iconNames
+    .map((name) =>
+      `:root[data-skin] [data-icon="${name}"] { --icon: var(--skin-icon-${name}); }\n`
+      + `:root[data-skin] [data-status-icon="${name}"] { --status-icon: var(--skin-icon-${name}); }\n`
+      + `:root[data-skin] [data-equip-slot="${name}"] { --equip-icon: var(--skin-icon-${name}); }`)
+    .join('\n');
+}
+
 /** Reads pixel dimensions from a PNG data URL header, or null if not a PNG data URL. */
 export function pngSize(source: string): { width: number; height: number } | null {
   const comma = source.indexOf(',');
@@ -62,8 +81,11 @@ const applied = new Set<string>();
  * Publishes an authored UI art kit onto `target` (`document.documentElement` by default).
  * Passing an empty list clears any previously applied kit properties and falls back cleanly to CSS.
  */
+const ICON_STYLE_ID = 'wy-skin-icons';
+
 export function applySkin(assets: Iterable<SkinAsset> = [], target: HTMLElement = document.documentElement): void {
   const next = new Map<string, string>();
+  const iconNames: string[] = [];
   for (const asset of assets) {
     const cursor = CURSORS[asset.id];
     if (cursor && asset.display) {
@@ -73,6 +95,8 @@ export function applySkin(assets: Iterable<SkinAsset> = [], target: HTMLElement 
     const property = skinProperty(asset.id);
     if (property === null) continue;
     next.set(property, `url("${asset.source}")`);
+    const iconName = skinIconName(asset.id);
+    if (iconName !== null) iconNames.push(iconName);
     const scale = asset.display?.scale ?? 0.5;
     const size = pngSize(asset.source);
     if (size !== null) {
@@ -96,6 +120,21 @@ export function applySkin(assets: Iterable<SkinAsset> = [], target: HTMLElement 
     applied.add(property);
   }
   target.toggleAttribute('data-skin', next.size > 0);
+
+  const doc = target.ownerDocument;
+  if (doc) {
+    let styleEl = doc.getElementById(ICON_STYLE_ID) as HTMLStyleElement | null;
+    if (iconNames.length > 0) {
+      if (!styleEl) {
+        styleEl = doc.createElement('style');
+        styleEl.id = ICON_STYLE_ID;
+        doc.head?.append(styleEl);
+      }
+      styleEl.textContent = buildSkinIconRules(iconNames);
+    } else if (styleEl) {
+      styleEl.remove();
+    }
+  }
 }
 
 /** Switches the active CSS token preset in `tokens.css` (e.g. `'default'`, `'twilight-slate'`, `'minimal-neutral'`). */

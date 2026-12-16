@@ -51,6 +51,9 @@ internal sealed class ChemistryCasting : IProductModule
     /// <summary>The composition compiled: what a cast now casts.</summary>
     internal Formula Composed { get; private set; }
 
+    /// <summary>The shipped formulas available to cast or bind to hotbar slots (#10529, #11785).</summary>
+    internal IReadOnlyList<Formula> Formulas => chemistry.Formulas;
+
     public void Start() => Publish();
 
     public void Update(ProductStep step)

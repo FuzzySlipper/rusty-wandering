@@ -9,6 +9,29 @@ export interface SlotItem {
   readonly use: string;
 }
 
+export const MAX_STACK = 99;
+
+/**
+ * Matches C#'s `InventorySlots.PlanMove` eligibility exactly (#11784 R11784-5):
+ * - Source slot is never a valid destination.
+ * - Empty slots accept whole stacks and partial splits.
+ * - Same-item slots accept moves/splits when below `maxStack`.
+ * - Different-item slots accept whole-stack swaps only (never partial splits).
+ */
+export function canAcceptSlotDrop(
+  held: ReadonlyMap<number, SlotItem>,
+  source: { readonly item: SlotItem; readonly count: number },
+  targetSlot: number,
+  maxStack = MAX_STACK,
+): boolean {
+  if (!Number.isInteger(targetSlot) || targetSlot < 0 || targetSlot === source.item.slot) return false;
+  const onto = held.get(targetSlot);
+  if (onto === undefined) return true;
+  if (onto.id === source.item.id) return onto.count < maxStack;
+  const isPartial = source.count > 0 && source.count < source.item.count;
+  return !isPartial;
+}
+
 /** Equipment slot labels shown beside the pack until full equipment lands. */
 export const EQUIPMENT = ['Head', 'Body', 'Hands', 'Feet', 'Main hand', 'Off hand'] as const;
 
