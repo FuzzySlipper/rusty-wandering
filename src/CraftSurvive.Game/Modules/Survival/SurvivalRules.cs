@@ -242,3 +242,50 @@ internal static class SurvivalRules
         ExposureProgress = 0d,
     };
 }
+
+/// <summary>
+/// Tracks survival harm episode boundaries so continuous ticks of one ongoing episode (such as
+/// starving across a 4x map march) emit one outcome while a second episode after recovery (such as
+/// surfacing and drowning again) receives a distinct monotonic sequence (#11785 R11785-18, R11785-19).
+/// </summary>
+internal struct SurvivalHarmTracker
+{
+    private SurvivalHarm activeEpisode;
+
+    internal SurvivalHarm LastHarm { get; private set; }
+    internal long Sequence { get; private set; }
+
+    internal void ObserveRecovery(SurvivalState state, WeatherExposure exposure)
+    {
+        bool recovered = activeEpisode switch
+        {
+            SurvivalHarm.Drowning => state.Breath > 0d,
+            SurvivalHarm.Starving => state.Satiety > 0d,
+            SurvivalHarm.Exposure => exposure.Harm <= 0d,
+            _ => false,
+        };
+        if (recovered)
+        {
+            activeEpisode = SurvivalHarm.None;
+        }
+    }
+
+    internal void RecordHit(SurvivalHarm cause)
+    {
+        LastHarm = cause;
+        if (cause != SurvivalHarm.None && cause != activeEpisode)
+        {
+            activeEpisode = cause;
+            Sequence++;
+        }
+    }
+
+    internal void ClearActiveEpisode() => activeEpisode = SurvivalHarm.None;
+
+    internal void Reset()
+    {
+        LastHarm = SurvivalHarm.None;
+        activeEpisode = SurvivalHarm.None;
+        Sequence = 0;
+    }
+}

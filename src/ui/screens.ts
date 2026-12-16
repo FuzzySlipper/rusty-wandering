@@ -82,6 +82,8 @@ export interface PlayerScreens {
   open(tab: ScreenTab): void;
   close(): void;
   stepTab(direction: -1 | 1): void;
+  pageScroll(direction: -1 | 1): void;
+  pageHint(): string | null;
   setSuspended(suspended: boolean): void;
   dispose(): void;
 }
@@ -816,6 +818,9 @@ export function mountScreens(
     for (const place of filtered) {
       const row = doc.createElement('div');
       row.className = 'wy-row-card wy-panel';
+      // Make journal rows focusable so D-pad / Left Stick reach every entry down to row 48 (#11784 R11784-17).
+      row.tabIndex = 0;
+      row.dataset.redrawKey = `journal-place-${place.name}-${Math.round(place.x)}-${Math.round(place.z)}`;
       const swatch = doc.createElement('span');
       swatch.className = 'wy-place-swatch';
       const colour = mark(place);
@@ -1003,12 +1008,26 @@ export function mountScreens(
   latest = projection === undefined ? null : projectionValues(projection.current());
   draw();
 
+  const pageScroll = (direction: -1 | 1): void => {
+    if (!dialog.open) return;
+    const maxScroll = Math.max(0, dialog.scrollHeight - dialog.clientHeight);
+    if (maxScroll <= 0) return;
+    const step = Math.max(120, Math.round(dialog.clientHeight * 0.7));
+    dialog.scrollTop = Math.max(0, Math.min(maxScroll, dialog.scrollTop + direction * step));
+    scrollbar.update();
+  };
+
+  const pageHint = (): string | null =>
+    dialog.open && dialog.scrollHeight > dialog.clientHeight + 2 ? 'Scroll' : null;
+
   return {
     dialog,
     isOpen: () => dialog.open,
     open: show,
     close,
     stepTab,
+    pageScroll,
+    pageHint,
     setSuspended(next: boolean) {
       if (suspended === next) return;
       suspended = next;

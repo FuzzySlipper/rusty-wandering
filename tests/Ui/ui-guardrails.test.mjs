@@ -736,3 +736,16 @@ test('Unified Player Menu dialog switches cleanly across wide, narrow, and full-
   assert.match(layoutCss, /\.wy-screen-dialog\[data-size="wide"\]/, 'layout.css defines wide Player Menu dialog size');
   assert.match(layoutCss, /\.wy-screen-dialog\[data-size="full"\]/, 'layout.css defines full-screen Player Menu dialog size');
 });
+
+test('Overflowing Journal rows are controller-reachable via focus navigation and LT/RT paging (#11784 R11784-17)', () => {
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  assert.match(screensSrc, /row\.tabIndex = 0;[\s\S]*?journal-place-/, 'Journal rows are focusable via D-pad and Left Stick');
+  assert.match(screensSrc, /pageScroll\s*=\s*\(direction: -1 \| 1\)/, 'screens.ts exposes pageScroll for LT/RT and PgUp/PgDn paging');
+  assert.match(mainSrc, /name: 'screens'[\s\S]*?page: screens\.pageScroll[\s\S]*?pageHint: screens\.pageHint/, 'main.ts wires page and pageHint onto the screens navigation surface');
+});
+
+test('Outcome feed bounds queued entries to prevent backlog stalls (#11785 R11785-19)', () => {
+  const overlaySrc = readFileSync(join(uiRoot, 'overlay.ts'), 'utf8');
+  assert.match(overlaySrc, /while \(pendingEntries\.length > 6\) pendingEntries\.shift\(\)/, 'overlay caps pendingEntries to the 6-entry C# outcome window');
+});

@@ -30,8 +30,7 @@ internal sealed class SurvivalModule : IProductModule
     private int lastHealth = -1;
     private long lastSaveStep = long.MinValue;
     private SurvivalUiFacts? published;
-    private SurvivalHarm lastHarm = SurvivalHarm.None;
-    private long harmSequence;
+    private SurvivalHarmTracker harm;
     private long regained;
     private long lost;
 
@@ -76,14 +75,17 @@ internal sealed class SurvivalModule : IProductModule
         if (lastHealth <= 0 && health > 0)
         {
             state = SurvivalRules.Respawned(state);
+            harm.ClearActiveEpisode();
         }
 
+        WeatherExposure exposure = weather();
         SurvivalStep next = SurvivalRules.Advance(
             state,
-            new SurvivalFacts(health, player.Vitals.MaximumHealth, player.HeadSubmerged, player.Sprinting, Hurt: health < lastHealth, Weather: weather()),
+            new SurvivalFacts(health, player.Vitals.MaximumHealth, player.HeadSubmerged, player.Sprinting, Hurt: health < lastHealth, Weather: exposure),
             conditions.Difficulty,
             step.ElapsedSeconds);
         state = next.State;
+        harm.ObserveRecovery(state, exposure);
         if (next.Regained > 0)
         {
             player.Vitals.Heal(next.Regained);
@@ -94,8 +96,7 @@ internal sealed class SurvivalModule : IProductModule
         {
             player.Vitals.TakeHit(next.Lost, step.Step);
             lost += next.Lost;
-            lastHarm = next.Cause;
-            harmSequence++;
+            harm.RecordHit(next.Cause);
         }
 
         lastHealth = player.Vitals.State.Health;
@@ -115,8 +116,7 @@ internal sealed class SurvivalModule : IProductModule
     public void Restart()
     {
         state = SurvivalState.Fresh;
-        lastHarm = SurvivalHarm.None;
-        harmSequence = 0;
+        harm.Reset();
         lastHealth = player.Vitals.State.Health;
         Publish();
     }
@@ -211,6 +211,7 @@ internal sealed class SurvivalModule : IProductModule
     private void Apply(SurvivalStep step)
     {
         state = step.State;
+        harm.ObserveRecovery(state, weather());
         if (step.Regained > 0)
         {
             player.Vitals.Heal(step.Regained);
@@ -220,8 +221,7 @@ internal sealed class SurvivalModule : IProductModule
         {
             player.Vitals.TakeHit(step.Lost, 0);
             lost += step.Lost;
-            lastHarm = step.Cause;
-            harmSequence++;
+            harm.RecordHit(step.Cause);
         }
         lastHealth = player.Vitals.State.Health;
     }
@@ -236,6 +236,7 @@ internal sealed class SurvivalModule : IProductModule
     internal void Eat(double nourishment)
     {
         state = SurvivalRules.Eat(state, nourishment);
+        harm.ObserveRecovery(state, weather());
         Publish();
     }
 
@@ -254,7 +255,7 @@ internal sealed class SurvivalModule : IProductModule
     }
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"survival satiety={state.Satiety:F1} breath={state.Breath:F1} wetness={state.Wetness:F2} chill={state.Chill:F2} weather={weather()} calm={state.SinceHurtSeconds:F1}s regained={regained} lost={lost} lastHarm={lastHarm} difficulty={conditions.Difficulty} health={player.Vitals.State.Health}/{player.Vitals.MaximumHealth} submerged={player.HeadSubmerged} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
+        $"survival satiety={state.Satiety:F1} breath={state.Breath:F1} wetness={state.Wetness:F2} chill={state.Chill:F2} weather={weather()} calm={state.SinceHurtSeconds:F1}s regained={regained} lost={lost} lastHarm={harm.LastHarm} difficulty={conditions.Difficulty} health={player.Vitals.State.Health}/{player.Vitals.MaximumHealth} submerged={player.HeadSubmerged} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
 
     /// <summary>Publishes the tracks when what a player would read of them has changed.</summary>
     private void Publish()
@@ -264,14 +265,14 @@ internal sealed class SurvivalModule : IProductModule
             Math.Ceiling(state.Satiety),
             Math.Ceiling(state.Breath),
             SurvivalRules.MaximumBreathSeconds,
-            lastHarm == SurvivalHarm.None ? string.Empty : lastHarm.ToString().ToLowerInvariant(),
+            harm.LastHarm == SurvivalHarm.None ? string.Empty : harm.LastHarm.ToString().ToLowerInvariant(),
             Math.Round(state.Wetness * UiPercent),
             Math.Round(state.Chill * UiPercent),
             weatherName(),
             exposure.Sheltered,
             exposure.Harm > 0d,
             RestRefusal() ?? string.Empty,
-            harmSequence);
+            harm.Sequence);
         if (published != facts)
         {
             published = facts;

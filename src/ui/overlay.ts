@@ -339,6 +339,8 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
         pendingEntries.push(entry);
       }
     }
+    // Bound pending queue to the visible 6-entry C# window so rapid bursts never stall later action outcomes (#11785 R11785-19).
+    while (pendingEntries.length > 6) pendingEntries.shift();
     pumpOutcomeQueue();
   };
 

@@ -505,6 +505,33 @@ Check.That(continued.ResumeTick == 41, $"a restored journal resumes after its la
 
 Console.WriteLine($"Save checks: {SaveManifest.All.Count} manifest keys, each codec's round trip and tamper matrix, the restore rule, "
     + "the overlay's unchanged layout, block-entity reload, and journal ticks resuming across sessions.");
+
+// Survival harm episode boundaries (#11785 R11785-18, R11785-19)
+SurvivalHarmTracker harmTracker = default;
+SurvivalState starvingState = SurvivalState.Fresh with { Satiety = 0d };
+for (int tick = 0; tick < 40; tick++)
+{
+    harmTracker.ObserveRecovery(starvingState, WeatherExposure.None);
+    harmTracker.RecordHit(SurvivalHarm.Starving);
+}
+Check.That(harmTracker.Sequence == 1 && harmTracker.LastHarm == SurvivalHarm.Starving,
+    "continuous starving ticks in one episode emit a single harm outcome sequence");
+harmTracker.ObserveRecovery(SurvivalRules.Eat(starvingState, 20d), WeatherExposure.None);
+harmTracker.RecordHit(SurvivalHarm.Starving);
+Check.That(harmTracker.Sequence == 2, "a new starving episode after eating increments harm sequence");
+
+SurvivalState drowningState = SurvivalState.Fresh with { Breath = 0d };
+harmTracker.ObserveRecovery(drowningState, WeatherExposure.None);
+harmTracker.RecordHit(SurvivalHarm.Drowning);
+long firstDrownSeq = harmTracker.Sequence;
+harmTracker.ObserveRecovery(drowningState, WeatherExposure.None);
+harmTracker.RecordHit(SurvivalHarm.Drowning);
+Check.That(harmTracker.Sequence == firstDrownSeq, "continuous drowning ticks share one episode sequence");
+harmTracker.ObserveRecovery(SurvivalState.Fresh, WeatherExposure.None);
+harmTracker.RecordHit(SurvivalHarm.Drowning);
+Check.That(harmTracker.Sequence == firstDrownSeq + 1, "a second drowning episode after recovering breath increments harm sequence");
+harmTracker.Reset();
+Check.That(harmTracker.Sequence == 0 && harmTracker.LastHarm == SurvivalHarm.None, "Reset clears harm sequence and cause");
 // The game's own options (#9759, #11785): kept for the install as a small JSON object, read back leniently.
 GameOptions chosenOptions = GameOptions.Defaults.With(GameOptions.ViewDistance, 8).With(GameOptions.FieldOfView, 90).With(GameOptions.WeatherEffects, 25)
     .With(GameOptions.GroundCover, 192).With(GameOptions.UiScale, 150);

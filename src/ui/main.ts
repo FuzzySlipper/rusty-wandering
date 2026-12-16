@@ -174,7 +174,16 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     }),
     navigation.register({ name: 'command-radial', root: commandRadial.dialog, layer: 85, isOpen: commandRadial.isOpen, back: commandRadial.back, showHints: false }),
     navigation.register({ name: 'casting-ring', root: castingRing.dialog, layer: 80, isOpen: castingRing.isOpen, back: castingRing.back, showHints: false }),
-    navigation.register({ name: 'screens', root: screens.dialog, layer: 70, isOpen: screens.isOpen, back: screens.close, panel: screens.stepTab }),
+    navigation.register({
+      name: 'screens',
+      root: screens.dialog,
+      layer: 70,
+      isOpen: screens.isOpen,
+      back: screens.close,
+      panel: screens.stepTab,
+      page: screens.pageScroll,
+      pageHint: screens.pageHint,
+    }),
     navigation.register({ name: 'travel-event', root: world.eventDialog, layer: 60, isOpen: world.hasEvent }),
     navigation.register({
       name: 'title',
