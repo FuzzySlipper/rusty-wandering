@@ -366,6 +366,9 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
     readProjectedCompassMarkers,
     readProjectedRadialContext,
     readProjectedUiScale,
+    readProjectedSlotDropRules,
+    readProjectedEquipment,
+    readProjectedEquipmentSummary,
   } = await import(projPath);
   const { readStatusBadges, formatPromptView } = await import(overlayPath);
   const { readDetailedStatuses } = await import(charPath);
@@ -388,6 +391,16 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
   assert.equal(renderedHotbar[1].label, 'Spark');
   assert.equal(renderedHotbar[2].kind, 'action');
   assert.equal(renderedHotbar[2].label, 'Rest');
+
+  // Equipment, EquipmentSummary, and SlotDropRules.equipSlot (#11804)
+  const dropRules = readProjectedSlotDropRules(snapshot);
+  assert.equal(dropRules?.get(5)?.equipSlot, 'body', 'C# snapshot projects equipSlot=body for Oilskin Greatcoat');
+  const eqSlots = readProjectedEquipment(snapshot);
+  assert.equal(eqSlots?.length, 6, 'C# snapshot projects all 6 equipment slots');
+  assert.equal(eqSlots?.find((s) => s.slotId === 'main-hand')?.itemId, 'blade');
+  assert.equal(eqSlots?.find((s) => s.slotId === 'off-hand')?.armour, 5);
+  const eqSummary = readProjectedEquipmentSummary(snapshot);
+  assert.deepEqual(eqSummary, { armour: 5, guardBonus: 6, warmth: 12, waterproof: 20, weapon: 'Frontier Blade' });
 
   // Unified contextual prompt with keyboard vs controller cue switching
   const prompt = readProjectedPrompt(snapshot);

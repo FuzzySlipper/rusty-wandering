@@ -95,6 +95,7 @@ internal sealed class PlayerActionModule
         PlayerActionKind.Move
         or PlayerActionKind.Drop
         or PlayerActionKind.Equip
+        or PlayerActionKind.Unequip
         or PlayerActionKind.Craft
         or PlayerActionKind.Select
         or PlayerActionKind.Bind => true,
@@ -312,8 +313,32 @@ internal sealed class PlayerActionModule
 
         if (action.Kind == PlayerActionKind.Equip)
         {
+            EquipmentSlot? targetSlot = null;
+            if (!string.IsNullOrEmpty(action.Name))
+            {
+                if (!EquipmentSlots.TryParse(action.Name, out EquipmentSlot parsedTarget))
+                {
+                    Refuse($"equip refused: unknown equipment slot \"{action.Name}\"");
+                    return;
+                }
+                targetSlot = parsedTarget;
+            }
+
             long refusedBefore = inventory.Refused;
-            Settle(name, inventory.Equip(action.FromSlot), inventory.Refused > refusedBefore);
+            Settle(name, inventory.Equip(action.FromSlot, targetSlot), inventory.Refused > refusedBefore);
+            return;
+        }
+
+        if (action.Kind == PlayerActionKind.Unequip)
+        {
+            if (!EquipmentSlots.TryParse(action.Name, out EquipmentSlot equipSlot))
+            {
+                Refuse($"unequip refused: unknown equipment slot \"{action.Name}\"");
+                return;
+            }
+
+            long refusedBefore = inventory.Refused;
+            Settle(name, inventory.Unequip(equipSlot, action.Slot), inventory.Refused > refusedBefore);
             return;
         }
 

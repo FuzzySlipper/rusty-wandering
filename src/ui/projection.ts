@@ -331,13 +331,14 @@ export function readProjectedUiScale(values: Values): { readonly chosen: number 
   return { chosen, range };
 }
 
-/** C#-owned valid move & half-split target slots for one occupied inventory slot (#11784 R11784-5). */
+/** C#-owned valid move, half-split, and equipment drop targets for one occupied inventory slot (#11784 R11784-5, #11804). */
 export interface ProjectedSlotDropRule {
   readonly move: ReadonlySet<number>;
   readonly split: ReadonlySet<number>;
+  readonly equipSlot: string;
 }
 
-/** Validates C#-owned `slotDropRules` computed by `InventorySlots.PlanMove` (#11784 R11784-5). */
+/** Validates C#-owned `slotDropRules` computed by `InventorySlots.PlanMove` (#11784 R11784-5, #11804). */
 export function readProjectedSlotDropRules(values: Values): ReadonlyMap<number, ProjectedSlotDropRule> | null {
   const raw = values['slotDropRules'];
   if (!isRecord(raw)) return null;
@@ -354,9 +355,74 @@ export function readProjectedSlotDropRules(values: Values): ReadonlyMap<number, 
       }
       return set;
     };
-    out.set(slot, { move: toSet(entry['move']), split: toSet(entry['split']) });
+    const equipSlot = typeof entry['equipSlot'] === 'string' ? entry['equipSlot'] : '';
+    out.set(slot, { move: toSet(entry['move']), split: toSet(entry['split']), equipSlot });
   }
   return out;
+}
+
+/** One C#-projected equipment slot (empty or occupied, #11804). */
+export interface ProjectedEquipmentSlot {
+  readonly slotId: string;
+  readonly label: string;
+  readonly equipped: boolean;
+  readonly itemId: string;
+  readonly itemName: string;
+  readonly armour: number;
+  readonly guardBonus: number;
+  readonly warmth: number;
+  readonly waterproof: number;
+  readonly weaponId: string;
+  readonly summary: string;
+}
+
+/** Aggregate combat and weather stats from all worn gear (#11804). */
+export interface ProjectedEquipmentSummary {
+  readonly armour: number;
+  readonly guardBonus: number;
+  readonly warmth: number;
+  readonly waterproof: number;
+  readonly weapon: string;
+}
+
+/** Validates the structured C#-owned `equipment[]` array (#11804). */
+export function readProjectedEquipment(values: Values): readonly ProjectedEquipmentSlot[] | null {
+  const raw = values['equipment'];
+  if (!Array.isArray(raw)) return null;
+  const out: ProjectedEquipmentSlot[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const slotId = strOrNull(item['slotId']);
+    const label = strOrNull(item['label']);
+    if (!slotId || !label) continue;
+    out.push({
+      slotId,
+      label,
+      equipped: item['equipped'] === true,
+      itemId: strOrNull(item['itemId']) ?? '',
+      itemName: strOrNull(item['itemName']) ?? '',
+      armour: numOrNull(item['armour']) ?? 0,
+      guardBonus: numOrNull(item['guardBonus']) ?? 0,
+      warmth: numOrNull(item['warmth']) ?? 0,
+      waterproof: numOrNull(item['waterproof']) ?? 0,
+      weaponId: strOrNull(item['weaponId']) ?? '',
+      summary: strOrNull(item['summary']) ?? '',
+    });
+  }
+  return out;
+}
+
+/** Validates the structured C#-owned `equipmentSummary` object (#11804). */
+export function readProjectedEquipmentSummary(values: Values): ProjectedEquipmentSummary | null {
+  const raw = values['equipmentSummary'];
+  if (!isRecord(raw)) return null;
+  return {
+    armour: numOrNull(raw['armour']) ?? 0,
+    guardBonus: numOrNull(raw['guardBonus']) ?? 0,
+    warmth: numOrNull(raw['warmth']) ?? 0,
+    waterproof: numOrNull(raw['waterproof']) ?? 0,
+    weapon: strOrNull(raw['weapon']) ?? 'Unarmed',
+  };
 }
 
 /** Validates C#-owned bindable hotbar catalog entries (`bindableHotbarEntries`, #11785 R11785-9). */

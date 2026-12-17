@@ -262,8 +262,17 @@ internal sealed class PlayerController : IDisposable
     /// <summary>What the player's climbs spend.</summary>
     internal PlayerStamina Stamina { get; } = new(CharacterSheet.Starting.Derived.MaximumStamina);
 
-    /// <summary>The player's character as the rules see it, at the level they have reached.</summary>
-    internal CharacterSheet Sheet => CharacterSheet.Starting with { Level = Progress.Level };
+    /// <summary>Armour points and guard evasion granted by currently equipped gear (#11804).</summary>
+    internal int EquippedArmour { get; set; }
+    internal int EquippedGuardBonus { get; set; }
+
+    /// <summary>The player's character as the rules see it, at the level and equipment they have reached.</summary>
+    internal CharacterSheet Sheet => CharacterSheet.Starting with
+    {
+        Level = Progress.Level,
+        ArmourPoints = EquippedArmour,
+        GuardBonus = EquippedGuardBonus,
+    };
 
     /// <summary>The Engine step the latest update brought the player to.</summary>
     internal long CurrentStep { get; private set; }

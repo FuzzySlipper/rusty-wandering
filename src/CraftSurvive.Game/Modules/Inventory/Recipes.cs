@@ -13,7 +13,7 @@ internal sealed record Recipe(string Id, ItemCount[] Inputs, ItemCount Output)
         $"{Output.Count} {Output.Item.Id} from {string.Join(" + ", Inputs.Select(input => $"{input.Count} {input.Item.Id}"))}";
 }
 
-/// <summary>The recipe catalogue: food that keeps, bandages, and light. Small on purpose.</summary>
+/// <summary>The recipe catalogue: supplies (rations, bandages, torches) and frontier wearable gear (#11804).</summary>
 internal static class Recipes
 {
     internal static Recipe Ration { get; } = new("ration", [new(ItemCatalog.Meat, 2)], new(ItemCatalog.Ration, 1));
@@ -22,7 +22,29 @@ internal static class Recipes
 
     internal static Recipe Torch { get; } = new("torch", [new(ItemCatalog.Cloth, 1), new(ItemCatalog.Oil, 1)], new(ItemCatalog.Torch, 2));
 
-    internal static IReadOnlyList<Recipe> All { get; } = [Ration, Bandage, Torch];
+    internal static Recipe Hat { get; } = new("hat", [new(ItemCatalog.Hide, 1), new(ItemCatalog.Oil, 1)], new(ItemCatalog.Hat, 1));
+
+    internal static Recipe Coat { get; } = new("coat", [new(ItemCatalog.Hide, 2), new(ItemCatalog.Cloth, 1), new(ItemCatalog.Oil, 1)], new(ItemCatalog.Coat, 1));
+
+    internal static Recipe Gloves { get; } = new("gloves", [new(ItemCatalog.Hide, 1), new(ItemCatalog.Cloth, 1)], new(ItemCatalog.Gloves, 1));
+
+    internal static Recipe Boots { get; } = new("boots", [new(ItemCatalog.Hide, 2)], new(ItemCatalog.Boots, 1));
+
+    internal static Recipe Blade { get; } = new("blade", [new(ItemCatalog.Claw, 1), new(ItemCatalog.Hide, 1)], new(ItemCatalog.Blade, 1));
+
+    internal static Recipe Hatchet { get; } = new("hatchet", [new(ItemCatalog.Claw, 2), new(ItemCatalog.Hide, 1)], new(ItemCatalog.Hatchet, 1));
+
+    internal static Recipe Spear { get; } = new("spear", [new(ItemCatalog.Claw, 2), new(ItemCatalog.Cloth, 1)], new(ItemCatalog.Spear, 1));
+
+    internal static Recipe Lantern { get; } = new("lantern", [new(ItemCatalog.Cloth, 1), new(ItemCatalog.Oil, 2)], new(ItemCatalog.Lantern, 1));
+
+    internal static Recipe Buckler { get; } = new("buckler", [new(ItemCatalog.Hide, 2), new(ItemCatalog.Claw, 1)], new(ItemCatalog.Buckler, 1));
+
+    internal static IReadOnlyList<Recipe> All { get; } =
+    [
+        Ration, Bandage, Torch,
+        Hat, Coat, Gloves, Boots, Blade, Hatchet, Spear, Lantern, Buckler,
+    ];
 
     internal static bool TryFind(string id, out Recipe recipe)
     {

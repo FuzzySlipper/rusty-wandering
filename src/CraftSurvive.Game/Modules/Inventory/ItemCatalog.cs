@@ -16,19 +16,153 @@ internal enum ItemUse
 
     /// <summary>Spent when a light is placed.</summary>
     Light,
+
+    /// <summary>Worn or wielded in an equipment slot (#11804).</summary>
+    Equipment,
+}
+
+/// <summary>Wearable and wielded equipment slots on the traveller (#11804).</summary>
+internal enum EquipmentSlot
+{
+    Head = 0,
+    Body = 1,
+    Hands = 2,
+    Feet = 3,
+    MainHand = 4,
+    OffHand = 5,
+}
+
+/// <summary>Canonical ordering, wire identifiers, and display labels for <see cref="EquipmentSlot"/> (#11804).</summary>
+internal static class EquipmentSlots
+{
+    internal const int Count = 6;
+
+    internal static IReadOnlyList<EquipmentSlot> All { get; } =
+    [
+        EquipmentSlot.Head,
+        EquipmentSlot.Body,
+        EquipmentSlot.Hands,
+        EquipmentSlot.Feet,
+        EquipmentSlot.MainHand,
+        EquipmentSlot.OffHand,
+    ];
+
+    internal static bool IsValid(EquipmentSlot slot) => (int)slot is >= 0 and < Count;
+
+    internal static string Id(EquipmentSlot slot) => slot switch
+    {
+        EquipmentSlot.Head => "head",
+        EquipmentSlot.Body => "body",
+        EquipmentSlot.Hands => "hands",
+        EquipmentSlot.Feet => "feet",
+        EquipmentSlot.MainHand => "main-hand",
+        EquipmentSlot.OffHand => "off-hand",
+        _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, "Unknown equipment slot."),
+    };
+
+    internal static string Label(EquipmentSlot slot) => slot switch
+    {
+        EquipmentSlot.Head => "Head",
+        EquipmentSlot.Body => "Body",
+        EquipmentSlot.Hands => "Hands",
+        EquipmentSlot.Feet => "Feet",
+        EquipmentSlot.MainHand => "Main hand",
+        EquipmentSlot.OffHand => "Off hand",
+        _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, "Unknown equipment slot."),
+    };
+
+    internal static bool TryParse(string? id, out EquipmentSlot slot)
+    {
+        switch ((id ?? string.Empty).Trim().ToLowerInvariant())
+        {
+            case "head": slot = EquipmentSlot.Head; return true;
+            case "body": slot = EquipmentSlot.Body; return true;
+            case "hands": slot = EquipmentSlot.Hands; return true;
+            case "feet": slot = EquipmentSlot.Feet; return true;
+            case "main-hand":
+            case "mainhand":
+            case "main hand": slot = EquipmentSlot.MainHand; return true;
+            case "off-hand":
+            case "offhand":
+            case "off hand": slot = EquipmentSlot.OffHand; return true;
+            default: slot = default; return false;
+        }
+    }
+}
+
+/// <summary>Gameplay properties of a wearable or wielded item (#11804).</summary>
+internal sealed record GearProfile(
+    EquipmentSlot Slot,
+    int Armour = 0,
+    int GuardBonus = 0,
+    double Warmth = 0d,
+    double Waterproof = 0d,
+    string WeaponId = "",
+    string Summary = "");
+
+/// <summary>Aggregate combat and weather bonuses granted by all currently worn gear (#11804).</summary>
+internal readonly record struct EquipmentTotals(
+    int Armour,
+    int GuardBonus,
+    double Warmth,
+    double Waterproof,
+    string MainHandWeaponId)
+{
+    /// <summary>Weather gear mitigates up to 75% of chill and wetting so storms still press the traveller.</summary>
+    internal const double MaximumWeatherProtection = 0.75d;
+
+    internal static EquipmentTotals Empty => new(0, 0, 0d, 0d, string.Empty);
+
+    internal static EquipmentTotals From(IEnumerable<CatalogItem> worn)
+    {
+        int armour = 0;
+        int guard = 0;
+        double warmth = 0d;
+        double waterproof = 0d;
+        string weaponId = string.Empty;
+        foreach (CatalogItem item in worn)
+        {
+            if (item.Gear is not GearProfile gear) continue;
+            armour += gear.Armour;
+            guard += gear.GuardBonus;
+            warmth += gear.Warmth;
+            waterproof += gear.Waterproof;
+            if (gear.Slot == EquipmentSlot.MainHand && gear.WeaponId.Length > 0)
+            {
+                weaponId = gear.WeaponId;
+            }
+        }
+
+        return new EquipmentTotals(
+            armour,
+            guard,
+            Math.Clamp(warmth, 0d, MaximumWeatherProtection),
+            Math.Clamp(waterproof, 0d, MaximumWeatherProtection),
+            weaponId);
+    }
 }
 
 /// <summary>One kind of item the player can carry. The code is its stored identity: append only.</summary>
-internal sealed record CatalogItem(int Code, string Id, string Name, ItemUse Use, double Value)
+internal sealed record CatalogItem(
+    int Code,
+    string Id,
+    string Name,
+    ItemUse Use,
+    double Value,
+    GearProfile? Gear = null,
+    ulong MaxStack = ItemCatalog.StackMaximum,
+    ulong CarryCost = 1UL)
 {
+    internal bool IsWearable => Gear is not null;
+
     internal ItemDefinitionId DefinitionId { get; } = ItemDefinitionId.Parse($"craftsurvive.{Id}");
 
     internal ItemDefinition Definition => new(
         DefinitionId,
         ItemKind.Fungible,
-        ItemCatalog.StackMaximum,
+        MaxStack,
         [],
-        [new ItemCapacityCost(ItemCatalog.Carry, 1UL)],
+        [new ItemCapacityCost(ItemCatalog.Carry, CarryCost)],
         null,
         []);
 }
@@ -36,14 +170,17 @@ internal sealed record CatalogItem(int Code, string Id, string Name, ItemUse Use
 /// <summary>
 /// The items of an expedition. Supplies come from creatures (meat, hide, claws) and from the caches
 /// at places reached for the first time (cloth, oil, rations); crafting turns them into food that
-/// keeps, bandages and torches. There is no ore, no tool tier and nothing mined.
+/// keeps, bandages, torches, and frontier wearable gear (#11804).
 /// </summary>
 internal static class ItemCatalog
 {
-    /// <summary>How many of one kind a stack may hold.</summary>
+    /// <summary>How many of one fungible kind a stack may hold.</summary>
     internal const ulong StackMaximum = 99UL;
 
-    /// <summary>The carry metric every item costs one of, and how much the player can carry.</summary>
+    /// <summary>Wearable gear items occupy one slot apiece.</summary>
+    internal const ulong EquipmentStackMaximum = 1UL;
+
+    /// <summary>The carry metric items cost against, and how much the player can carry.</summary>
     internal static CapacityMetricId Carry { get; } = CapacityMetricId.Parse("craftsurvive.carry");
 
     internal const ulong CarryLimit = 120UL;
@@ -64,8 +201,68 @@ internal static class ItemCatalog
 
     internal static CatalogItem Torch { get; } = new(8, "torch", "Torch", ItemUse.Light, 0d);
 
+    // --- Frontier wearable gear & melee weapons (append-only codes 9..17, #11804) ---
+
+    internal static CatalogItem Hat { get; } = new(
+        9, "hat", "Waxed Field Hat", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.Head, Armour: 2, Warmth: 0.12d, Waterproof: 0.20d,
+            Summary: "Broad-brimmed waxed felt hat that sheds rain and cuts wind chill."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem Coat { get; } = new(
+        10, "coat", "Oilskin Greatcoat", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.Body, Armour: 6, Warmth: 0.25d, Waterproof: 0.30d,
+            Summary: "Heavy treated canvas coat built for long storms and brush."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Gloves { get; } = new(
+        11, "gloves", "Hide Gloves", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.Hands, Armour: 2, Warmth: 0.15d, Waterproof: 0.08d,
+            Summary: "Supple tanned gauntlets protecting fingers against frost and thorns."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem Boots { get; } = new(
+        12, "boots", "Hobnail Trail Boots", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.Feet, Armour: 3, Warmth: 0.15d, Waterproof: 0.15d,
+            Summary: "Sturdy greased leather boots braced for wet ground and stone."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Blade { get; } = new(
+        13, "blade", "Frontier Blade", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "blade",
+            Summary: "Balanced cutting steel; dependable reach and quick recovery."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Hatchet { get; } = new(
+        14, "hatchet", "Camp Hatchet", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "hatchet",
+            Summary: "Heavy frontier axe with strong chopping power and knockback."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Spear { get; } = new(
+        15, "spear", "Boar Spear", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "spear",
+            Summary: "Long-hafted piercing spear that keeps beasts at arm's length."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Lantern { get; } = new(
+        16, "lantern", "Brass Storm Lantern", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand, Armour: 1, GuardBonus: 2, Warmth: 0.08d, Waterproof: 0.05d,
+            Summary: "Shuttered brass lantern warming the hand on dark watches."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem Buckler { get; } = new(
+        17, "buckler", "Ironbound Buckler", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand, Armour: 5, GuardBonus: 6,
+            Summary: "Compact iron-rimmed cedar targe for turning claws and fangs."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
     /// <summary>Every item, in code order.</summary>
-    internal static IReadOnlyList<CatalogItem> All { get; } = [Meat, Hide, Claw, Cloth, Oil, Ration, Bandage, Torch];
+    internal static IReadOnlyList<CatalogItem> All { get; } =
+    [
+        Meat, Hide, Claw, Cloth, Oil, Ration, Bandage, Torch,
+        Hat, Coat, Gloves, Boots, Blade, Hatchet, Spear, Lantern, Buckler,
+    ];
 
     internal static bool TryFind(string id, out CatalogItem item)
     {

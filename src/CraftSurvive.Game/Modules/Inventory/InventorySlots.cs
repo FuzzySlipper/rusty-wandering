@@ -52,7 +52,7 @@ internal static class InventorySlots
 
     internal static bool IsHotbar(int slot) => slot is >= 0 and < HotbarSlots;
 
-    private static int Room => (int)ItemCatalog.StackMaximum;
+    private static int Room(CatalogItem item) => (int)item.MaxStack;
 
     /// <summary>
     /// Where items taken in go, all of them or none: onto stacks of the same kind first, then into
@@ -64,12 +64,13 @@ internal static class InventorySlots
         List<SlotChange> given = [];
         foreach (ItemCount taken in items)
         {
+            int limit = Room(taken.Item);
             int left = taken.Count;
             for (int slot = 0; slot < Count && left > 0; slot++)
             {
-                if (slots.TryGetValue(slot, out (CatalogItem Item, int Count) there) && there.Item == taken.Item && there.Count < Room)
+                if (slots.TryGetValue(slot, out (CatalogItem Item, int Count) there) && there.Item == taken.Item && there.Count < limit)
                 {
-                    int moved = Math.Min(left, Room - there.Count);
+                    int moved = Math.Min(left, limit - there.Count);
                     slots[slot] = (there.Item, there.Count + moved);
                     given.Add(new SlotChange(slot, taken.Item, moved));
                     left -= moved;
@@ -80,7 +81,7 @@ internal static class InventorySlots
             {
                 if (!slots.ContainsKey(slot))
                 {
-                    int moved = Math.Min(left, Room);
+                    int moved = Math.Min(left, limit);
                     slots[slot] = (taken.Item, moved);
                     given.Add(new SlotChange(slot, taken.Item, moved));
                     left -= moved;
@@ -155,7 +156,7 @@ internal static class InventorySlots
 
         if (onto.Item == moving.Item)
         {
-            int moved = Math.Min(amount, Room - onto.Count);
+            int moved = Math.Min(amount, Room(onto.Item) - onto.Count);
             return moved <= 0
                 ? SlotPlan.Refused($"the {onto.Item.Id} in slot {to} is a full stack")
                 : new SlotPlan([new(from, moving.Item, moved)], [new(to, moving.Item, moved)]);

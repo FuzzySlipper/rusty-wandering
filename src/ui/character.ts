@@ -1,6 +1,6 @@
 import { number, text, type Values } from './hud.js';
 import type { StatusTone } from './overlay.js';
-import { readProjectedCharacter, readProjectedStatuses } from './projection.js';
+import { readProjectedCharacter, readProjectedEquipmentSummary, readProjectedStatuses } from './projection.js';
 
 /** Detailed player status entry for the Character & Status sheet (#11091-ready). */
 export interface DetailedStatus {
@@ -314,6 +314,15 @@ export function buildCharacterView(doc: Document, values: Values): HTMLElement {
   const load = character?.packLoad ?? number(values, 'packLoad');
   const limit = character?.packLimit ?? number(values, 'packLimit');
   if (load !== null && limit !== null) addFact('Pack Load', `${load} / ${limit}`);
+
+  const gear = readProjectedEquipmentSummary(values);
+  if (gear !== null) {
+    addFact('Weapon', gear.weapon || 'Unarmed');
+    addFact('Armour', gear.guardBonus > 0 ? `${gear.armour} (+${gear.guardBonus} guard)` : String(gear.armour));
+    if (gear.warmth > 0 || gear.waterproof > 0) {
+      addFact('Weather Gear', `Warmth ${Math.round(gear.warmth)}% · Waterproof ${Math.round(gear.waterproof)}%`);
+    }
+  }
 
   const placesFound = character?.placesCharted ?? number(values, 'discoveryPlaces');
   const placesVisited = character?.placesVisited ?? number(values, 'discoveryVisited');

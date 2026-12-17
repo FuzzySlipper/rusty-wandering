@@ -73,6 +73,18 @@ internal sealed class CombatModule : IProductModule
 
     internal void MarkViewUnpublished() => heldView.MarkUnpublished();
 
+    /// <summary>Synchronizes the active melee weapon and first-person held mesh with the Main Hand equipment slot (#11804).</summary>
+    internal void SyncEquippedWeapon(string? weaponId)
+    {
+        string targetId = string.IsNullOrWhiteSpace(weaponId) ? WeaponCatalog.FistsId : weaponId;
+        if (string.Equals(swing.Equipped.Id, targetId, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (swing.Busy)
+            swing.Reset();
+        if (swing.Select(targetId))
+            heldView.SetWeapon(targetId);
+    }
+
     /// <summary>HUD status line published on the product projection.</summary>
     internal string HudSummary
     {

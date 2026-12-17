@@ -1,4 +1,5 @@
 import { number, text, type Values } from './hud.js';
+import type { ProjectedEquipmentSlot } from './projection.js';
 
 /** What one occupied slot holds, from the product's `packItems`. */
 export interface SlotItem {
@@ -159,15 +160,16 @@ export function createSlotButton(
     const useHint = item.use === 'food' ? 'Food · press or double-click to eat'
       : item.use === 'healing' ? 'Healing · press or double-click to apply'
       : item.use === 'light' ? 'Light source'
+      : item.use === 'equipment' ? 'Wearable gear · press or double-click to equip'
       : 'Material';
-    cell.dataset.tooltip = `${item.name} ×${item.count}\n${useHint}`;
-    cell.setAttribute('aria-label', `${item.name} ×${item.count}`);
+    cell.dataset.tooltip = `${item.name}${item.count > 1 ? ` ×${item.count}` : ''}\n${useHint}`;
+    cell.setAttribute('aria-label', item.count > 1 ? `${item.name} ×${item.count}` : item.name);
     cell.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       options.onActivate?.(index, item);
     });
     cell.addEventListener('dblclick', () => {
-      if (item.use === 'food' || item.use === 'healing') options.onDoubleUse?.(item);
+      if (item.use === 'food' || item.use === 'healing' || item.use === 'equipment') options.onDoubleUse?.(item);
     });
   }
 
@@ -175,19 +177,64 @@ export function createSlotButton(
   return cell;
 }
 
-/** Builds a placeholder equipment socket ready for future worn gear. */
-export function createEquipmentButton(doc: Document, name: string, onRefuse: (why: string) => void): HTMLButtonElement {
+export interface EquipmentButtonOptions {
+  readonly active?: boolean;
+  readonly onSelect?: (slot: ProjectedEquipmentSlot) => void;
+  readonly onDoubleUnequip?: (slot: ProjectedEquipmentSlot) => void;
+}
+
+/** Formats concise stat bullets for one equipped gear item tooltip or Action Bar summary (#11804). */
+export function formatGearStats(slot: ProjectedEquipmentSlot): string {
+  const parts: string[] = [];
+  if (slot.armour > 0) parts.push(`Armour +${slot.armour}`);
+  if (slot.guardBonus > 0) parts.push(`Guard +${slot.guardBonus}`);
+  if (slot.warmth > 0) parts.push(`Warmth +${Math.round(slot.warmth)}%`);
+  if (slot.waterproof > 0) parts.push(`Waterproof +${Math.round(slot.waterproof)}%`);
+  if (slot.weaponId) parts.push('Melee weapon');
+  return parts.join(' · ');
+}
+
+/** Builds an interactive equipment socket (empty or occupied by worn/wielded gear, #11804). */
+export function createEquipmentButton(
+  doc: Document,
+  slot: ProjectedEquipmentSlot,
+  options: EquipmentButtonOptions = {},
+): HTMLButtonElement {
   const cell = doc.createElement('button');
   cell.type = 'button';
-  cell.className = 'wy-slot is-placeholder';
-  cell.dataset.equipment = name;
-  cell.dataset.equipSlot = name.toLowerCase().replace(/\s+/g, '-');
-  cell.dataset.tooltip = `${name}\nEquipment slots are not active yet.`;
-  cell.setAttribute('aria-label', `${name} equipment slot`);
-  const label = doc.createElement('span');
-  label.className = 'wy-slot-placeholder-label';
-  label.textContent = name;
-  cell.append(label);
-  cell.addEventListener('click', () => onRefuse(`${name}: equipment is not in the game yet`));
+  cell.className = slot.equipped ? 'wy-slot is-equipped' : 'wy-slot is-placeholder';
+  if (options.active) cell.classList.add('is-active-item');
+  cell.dataset.equipment = slot.label;
+  cell.dataset.equipSlot = slot.slotId;
+  cell.dataset.redrawKey = `equip-${slot.slotId}`;
+
+  if (slot.equipped && slot.itemId) {
+    cell.dataset.itemId = slot.itemId;
+    cell.dataset.icon = slot.itemId;
+    cell.append(...renderSlotFace(doc, {
+      slot: -1,
+      id: slot.itemId,
+      name: slot.itemName || slot.itemId,
+      count: 1,
+      use: 'equipment',
+    }));
+    const stats = formatGearStats(slot);
+    const lines = [`${slot.itemName} (${slot.label})`];
+    if (stats) lines.push(stats);
+    if (slot.summary) lines.push(slot.summary);
+    lines.push('Click for actions, double-click to unequip, or drag to pack.');
+    cell.dataset.tooltip = lines.join('\n');
+    cell.setAttribute('aria-label', `${slot.label}: ${slot.itemName}`);
+    cell.addEventListener('dblclick', () => options.onDoubleUnequip?.(slot));
+  } else {
+    cell.dataset.tooltip = `${slot.label} (empty)\nSelect matching gear in Pack and choose Equip, or drag it here.`;
+    cell.setAttribute('aria-label', `${slot.label} equipment slot (empty)`);
+    const label = doc.createElement('span');
+    label.className = 'wy-slot-placeholder-label';
+    label.textContent = slot.label;
+    cell.append(label);
+  }
+
+  cell.addEventListener('click', () => options.onSelect?.(slot));
   return cell;
 }

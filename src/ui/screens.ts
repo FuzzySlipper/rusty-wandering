@@ -12,10 +12,10 @@ import { drawMap, mark, places, standing } from './map.js';
 import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
 import { FOCUSABLE } from './navigation.js';
 import { mountOptions } from './options.js';
-import { readProjectedBindableEntries, readProjectedHotbar, readProjectedSlotDropRules, type ProjectedBindOption, type ProjectedHotbarEntry } from './projection.js';
+import { readProjectedBindableEntries, readProjectedEquipment, readProjectedEquipmentSummary, readProjectedHotbar, readProjectedSlotDropRules, type ProjectedBindOption, type ProjectedEquipmentSlot, type ProjectedHotbarEntry } from './projection.js';
 import { redraw } from './redraw.js';
 import { mountScrollbar } from './scrollbar.js';
-import { createEquipmentButton, createSlotButton, EQUIPMENT, hotbarSlots, packSlots, pickAssignHotbarSlot, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
+import { createEquipmentButton, createSlotButton, EQUIPMENT, formatGearStats, hotbarSlots, packSlots, pickAssignHotbarSlot, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
 import { buildTransferView } from './transfer.js';
 import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 
@@ -69,7 +69,28 @@ type JournalFilter = 'all' | 'visited' | 'seen';
 const matchesFilter = (item: SlotItem, filter: PackFilter): boolean => {
   if (filter === 'all') return true;
   if (filter === 'supplies') return item.use === 'food' || item.use === 'healing';
+  if (filter === 'light') return item.use === 'light' || item.use === 'equipment';
   return item.use === filter;
+};
+
+const defaultEquipmentSlots = (): readonly ProjectedEquipmentSlot[] =>
+  EQUIPMENT.map((label) => ({
+    slotId: label.toLowerCase().replace(/\s+/g, '-'),
+    label,
+    equipped: false,
+    itemId: '',
+    itemName: '',
+    armour: 0,
+    guardBonus: 0,
+    warmth: 0,
+    waterproof: 0,
+    weaponId: '',
+    summary: '',
+  }));
+
+const resolveEquipmentSlots = (values: Values | null): readonly ProjectedEquipmentSlot[] => {
+  const projected = values !== null ? readProjectedEquipment(values) : null;
+  return projected !== null && projected.length > 0 ? projected : defaultEquipmentSlots();
 };
 
 const bearing = (dx: number, dz: number): string => {
@@ -99,10 +120,9 @@ export interface PlayerScreensCallbacks {
   readonly onStateChange?: () => void;
 }
 
-interface DragPayload {
-  readonly item: SlotItem;
-  readonly count: number;
-}
+type DragPayload =
+  | { readonly kind: 'pack'; readonly item: SlotItem; readonly count: number }
+  | { readonly kind: 'equip'; readonly slot: ProjectedEquipmentSlot };
 
 /**
  * Unified Tabbed RPG Player Menu (`<dialog class="wy-screen-dialog wy-frame">`):
@@ -254,6 +274,7 @@ export function mountScreens(
   const transferAmounts = new Map<string, number>();
   let packFilter: PackFilter = 'all';
   let inspectedSlot: number | null = null;
+  let inspectedEquipSlot: string | null = null;
   let selectedRecipeId: string | null = null;
   let journalFilter: JournalFilter = 'all';
 
@@ -287,45 +308,83 @@ export function mountScreens(
 
   const drag = mountDrag<DragPayload>({
     root: body,
-    sourceSelector: '[data-slot][data-item-id]',
-    targetSelector: '[data-slot], [data-equipment]',
+    sourceSelector: '[data-slot][data-item-id], [data-equip-slot][data-item-id]',
+    targetSelector: '[data-slot], [data-equip-slot]',
     source(element, event) {
       if (latest === null) return null;
+      if (element.dataset.equipSlot !== undefined) {
+        const eq = resolveEquipmentSlots(latest).find((s) => s.slotId === element.dataset.equipSlot && s.equipped);
+        return eq ? { kind: 'equip', slot: eq } : null;
+      }
       const slotIndex = Number(element.dataset.slot);
       const item = slotItems(latest).get(slotIndex);
       if (!item) return null;
       const half = event ? (event.shiftKey || event.button === 2) : false;
-      return { item, count: half && item.count > 1 ? Math.ceil(item.count / 2) : 0 };
+      return { kind: 'pack', item, count: half && item.count > 1 ? Math.ceil(item.count / 2) : 0 };
     },
     accepts(source, target) {
-      if (target.dataset.slot === undefined || latest === null) return false;
-      // Drop/split eligibility comes solely from C#'s InventorySlots.PlanMove projection (#11784 R11784-5).
+      if (latest === null) return false;
+      // Drop/split/equip eligibility comes solely from C#'s slotDropRules projection (#11784 R11784-5, #11804).
       const rules = readProjectedSlotDropRules(latest);
-      if (rules === null) return false;
-      const entry = rules.get(source.item.slot);
-      if (!entry) return false;
+      if (source.kind === 'pack') {
+        if (rules === null) return false;
+        const entry = rules.get(source.item.slot);
+        if (!entry) return false;
+        if (target.dataset.equipSlot !== undefined) {
+          return source.count === 0 && entry.equipSlot !== '' && entry.equipSlot === target.dataset.equipSlot;
+        }
+        if (target.dataset.slot === undefined) return false;
+        const to = Number(target.dataset.slot);
+        return (source.count > 0 ? entry.split : entry.move).has(to);
+      }
+      if (target.dataset.slot === undefined) return false;
       const to = Number(target.dataset.slot);
-      return (source.count > 0 ? entry.split : entry.move).has(to);
+      const held = slotItems(latest);
+      if (!held.has(to)) return true;
+      return rules?.get(to)?.equipSlot === source.slot.slotId;
     },
     drop(source, target) {
-      const to = Number(target.dataset.slot);
-      if (to !== source.item.slot) {
-        claim(source.count > 0 ? { action: 'move', from: source.item.slot, to, count: source.count } : { action: 'move', from: source.item.slot, to });
+      if (source.kind === 'pack') {
+        if (target.dataset.equipSlot !== undefined) {
+          claim({ action: 'equip', slot: source.item.slot, target: target.dataset.equipSlot });
+          inspectedSlot = null;
+          inspectedEquipSlot = target.dataset.equipSlot;
+          return;
+        }
+        const to = Number(target.dataset.slot);
+        if (to !== source.item.slot) {
+          claim(source.count > 0 ? { action: 'move', from: source.item.slot, to, count: source.count } : { action: 'move', from: source.item.slot, to });
+        }
+        inspectedEquipSlot = null;
+        inspectedSlot = to;
+        return;
       }
+      const to = Number(target.dataset.slot);
+      claim({ action: 'unequip', equipSlot: source.slot.slotId, slot: to });
+      inspectedEquipSlot = null;
       inspectedSlot = to;
     },
     renderGhost(source) {
+      if (source.kind === 'equip') {
+        return renderSlotFace(doc, { slot: -1, id: source.slot.itemId, name: source.slot.itemName, count: 1, use: 'equipment' });
+      }
       const shown = source.count > 0 ? { ...source.item, count: source.count } : source.item;
       return renderSlotFace(doc, shown);
     },
     onHold() { draw(); },
     onRefused(source, target) {
-      if (target.dataset.equipment) {
-        claim({ action: 'equip', slot: source.item.slot });
+      if (source.kind === 'pack') {
+        if (target.dataset.equipSlot !== undefined) {
+          claim({ action: 'equip', slot: source.item.slot, target: target.dataset.equipSlot });
+        } else if (target.dataset.slot !== undefined) {
+          const to = Number(target.dataset.slot);
+          if (to === source.item.slot) showRefusal('Choose a different slot to place the stack.');
+          else showRefusal('A split stack can only go into an empty slot or onto the same item.');
+        }
       } else if (target.dataset.slot !== undefined) {
-        const to = Number(target.dataset.slot);
-        if (to === source.item.slot) showRefusal('Choose a different slot to place the stack.');
-        else showRefusal('A split stack can only go into an empty slot or onto the same item.');
+        showRefusal('Choose an empty pack slot or matching gear to swap.');
+      } else if (target.dataset.equipSlot !== undefined) {
+        showRefusal('Drag equipped gear to a pack slot to unequip it.');
       }
     },
     onEnd() { draw(); },
@@ -425,6 +484,7 @@ export function mountScreens(
     hotbarCount: number,
     hotbarEntries: readonly ProjectedHotbarEntry[] | null,
     bindables: readonly ProjectedBindOption[],
+    equipmentSlots: readonly ProjectedEquipmentSlot[],
   ): HTMLElement => {
     const bar = doc.createElement('div');
     bar.className = 'wy-action-bar wy-panel';
@@ -435,13 +495,52 @@ export function mountScreens(
     if (activeDrag !== null) {
       const prompt = doc.createElement('span');
       prompt.className = 'wy-action-summary';
-      const qty = activeDrag.count > 0 ? activeDrag.count : activeDrag.item.count;
-      prompt.textContent = `Placing ${activeDrag.item.name} ×${qty} — choose a highlighted slot or press Back to cancel.`;
+      if (activeDrag.kind === 'equip') {
+        prompt.textContent = `Placing ${activeDrag.slot.itemName} — choose an empty pack slot or matching gear to swap, or press Back to cancel.`;
+      } else {
+        const qty = activeDrag.count > 0 ? activeDrag.count : activeDrag.item.count;
+        prompt.textContent = `Placing ${activeDrag.item.name} ×${qty} — choose a highlighted slot or press Back to cancel.`;
+      }
       const cancelMove = button('Cancel move');
       cancelMove.dataset.redrawKey = 'action-cancel-move';
       cancelMove.addEventListener('click', () => { drag.release(); draw(); });
       bar.append(prompt, cancelMove);
       return bar;
+    }
+
+    if (inspectedEquipSlot !== null) {
+      const eq = equipmentSlots.find((s) => s.slotId === inspectedEquipSlot);
+      if (eq) {
+        const summary = doc.createElement('span');
+        summary.className = 'wy-action-summary';
+        const stats = eq.equipped ? formatGearStats(eq) : '';
+        summary.textContent = eq.equipped
+          ? `${eq.label}: ${eq.itemName}${stats ? ` · ${stats}` : ''}`
+          : `${eq.label} (empty)`;
+        const actions = doc.createElement('div');
+        actions.className = 'wy-action-buttons';
+        if (eq.equipped) {
+          const unequipBtn = button('Unequip');
+          unequipBtn.dataset.redrawKey = 'action-unequip';
+          unequipBtn.disabled = intents === undefined;
+          unequipBtn.addEventListener('click', () => {
+            claim({ action: 'unequip', equipSlot: eq.slotId });
+            inspectedEquipSlot = null;
+          });
+          const moveOutBtn = button('Move to slot');
+          moveOutBtn.dataset.redrawKey = 'action-unequip-move';
+          moveOutBtn.disabled = intents === undefined;
+          moveOutBtn.addEventListener('click', () => { drag.hold({ kind: 'equip', slot: eq }); });
+          actions.append(unequipBtn, moveOutBtn);
+        }
+        const clearBtn = button('Clear');
+        clearBtn.dataset.redrawKey = 'action-clear';
+        clearBtn.addEventListener('click', () => { inspectedEquipSlot = null; draw(); });
+        actions.append(clearBtn);
+        bar.append(summary, actions);
+        return bar;
+      }
+      inspectedEquipSlot = null;
     }
 
     const buildBindControls = (slotIdx: number, boundEntry: ProjectedHotbarEntry | undefined): HTMLElement[] => {
@@ -541,24 +640,31 @@ export function mountScreens(
     const useBtn = button(item.use === 'food' ? 'Eat' : item.use === 'healing' ? 'Apply' : 'Use');
     useBtn.dataset.redrawKey = 'action-use';
     useBtn.disabled = intents === undefined || !usable;
-    if (!usable) useBtn.dataset.tooltip = `${item.name} cannot be consumed directly from the pack.`;
+    if (!usable) {
+      useBtn.dataset.tooltip = item.use === 'equipment'
+        ? `Equip ${item.name} to wear or wield it.`
+        : `${item.name} cannot be consumed directly from the pack.`;
+    }
     useBtn.addEventListener('click', () => claim({ action: 'use', item: item.id, slot: item.slot }));
 
     const equipBtn = button('Equip');
     equipBtn.dataset.redrawKey = 'action-equip';
     equipBtn.disabled = intents === undefined;
-    equipBtn.addEventListener('click', () => claim({ action: 'equip', slot: item.slot }));
+    equipBtn.addEventListener('click', () => {
+      claim({ action: 'equip', slot: item.slot });
+      if (item.use === 'equipment') inspectedSlot = null;
+    });
 
     const moveBtn = button('Move');
     moveBtn.dataset.redrawKey = 'action-move';
     moveBtn.disabled = intents === undefined;
-    moveBtn.addEventListener('click', () => { drag.hold({ item, count: 0 }); });
+    moveBtn.addEventListener('click', () => { drag.hold({ kind: 'pack', item, count: 0 }); });
 
     const splitBtn = button('Split half');
     splitBtn.dataset.redrawKey = 'action-split';
     splitBtn.disabled = intents === undefined || item.count <= 1;
     if (item.count <= 1) splitBtn.dataset.tooltip = 'Requires more than one item in the stack.';
-    splitBtn.addEventListener('click', () => { drag.hold({ item, count: Math.ceil(item.count / 2) }); });
+    splitBtn.addEventListener('click', () => { drag.hold({ kind: 'pack', item, count: Math.ceil(item.count / 2) }); });
 
     actions.append(useBtn, equipBtn);
 
@@ -673,12 +779,26 @@ export function mountScreens(
     const top = doc.createElement('div');
     top.className = 'wy-pack-columns';
 
-    // Left column: Equipment + Carrying load
+    // Left column: Equipment + Gear Totals + Carrying load
     const worn = doc.createElement('section');
     worn.className = 'wy-pack-section wy-panel wy-pack-equip-pane';
     const wornHeading = doc.createElement('h3');
     wornHeading.className = 'wy-section-label';
     wornHeading.textContent = 'Equipment';
+
+    const equipmentSlots = resolveEquipmentSlots(values);
+    const equipSummary = readProjectedEquipmentSummary(values);
+    const onEquipSelect = (eq: ProjectedEquipmentSlot): void => {
+      inspectedSlot = null;
+      inspectedEquipSlot = inspectedEquipSlot === eq.slotId ? null : eq.slotId;
+      draw();
+    };
+    const onDoubleUnequip = (eq: ProjectedEquipmentSlot): void => {
+      if (eq.equipped) {
+        claim({ action: 'unequip', equipSlot: eq.slotId });
+        inspectedEquipSlot = null;
+      }
+    };
 
     const meter = doc.createElement('div');
     meter.className = 'wy-pack-load';
@@ -694,7 +814,30 @@ export function mountScreens(
     loadValue.textContent = `${load} / ${limit}`;
     meter.append(loadLabel, bar, loadValue);
 
-    worn.append(wornHeading, grid(2, EQUIPMENT.map((name) => createEquipmentButton(doc, name, showRefusal))), meter);
+    worn.append(
+      wornHeading,
+      grid(2, equipmentSlots.map((eq) => createEquipmentButton(doc, eq, {
+        active: inspectedEquipSlot === eq.slotId,
+        onSelect: onEquipSelect,
+        onDoubleUnequip,
+      }))),
+    );
+    if (equipSummary !== null) {
+      const statsList = doc.createElement('dl');
+      statsList.className = 'wy-equip-summary';
+      const addStat = (term: string, val: string): void => {
+        const dt = doc.createElement('dt');
+        dt.textContent = term;
+        const dd = doc.createElement('dd');
+        dd.textContent = val;
+        statsList.append(dt, dd);
+      };
+      addStat('Armour', equipSummary.guardBonus > 0 ? `${equipSummary.armour} (+${equipSummary.guardBonus})` : String(equipSummary.armour));
+      addStat('Warmth', `${Math.round(equipSummary.warmth)}%`);
+      addStat('Waterproof', `${Math.round(equipSummary.waterproof)}%`);
+      worn.append(statsList);
+    }
+    worn.append(meter);
 
     // Right column: Category filters, Item Action Bar, Pack grid, Hotbar row
     const packPane = doc.createElement('section');
@@ -712,6 +855,7 @@ export function mountScreens(
 
     const onSlotActivate = (slotIndex: number, item: SlotItem | undefined): void => {
       if (item !== undefined || slotIndex < first) {
+        inspectedEquipSlot = null;
         inspectedSlot = inspectedSlot === slotIndex ? null : slotIndex;
         if (slotIndex < first && item === undefined) {
           claim({ action: 'select', slot: slotIndex });
@@ -720,7 +864,12 @@ export function mountScreens(
       }
     };
     const onDoubleUse = (item: SlotItem): void => {
-      claim({ action: 'use', item: item.id, slot: item.slot });
+      if (item.use === 'equipment') {
+        claim({ action: 'equip', slot: item.slot });
+        inspectedSlot = null;
+      } else {
+        claim({ action: 'use', item: item.id, slot: item.slot });
+      }
     };
 
     const packHeading = doc.createElement('h3');
@@ -740,7 +889,7 @@ export function mountScreens(
     }
     packPane.append(
       filterRow,
-      buildActionBar(held, first, projectedHotbar, bindables),
+      buildActionBar(held, first, projectedHotbar, bindables, equipmentSlots),
       packHeading,
       grid(ROW_SLOTS, Array.from({ length: packSlots(values) }, (_, index) => {
         const slotIndex = first + index;
@@ -869,16 +1018,22 @@ export function mountScreens(
     if (values === null) return 'waiting';
     if (activeTab === 'pack') {
       const heldDrag = drag.held();
+      const dragSig = heldDrag === null ? ''
+        : heldDrag.kind === 'equip' ? `equip:${heldDrag.slot.slotId}:${heldDrag.slot.itemId}`
+        : `pack:${heldDrag.item.slot}:${heldDrag.count}`;
       return [
         packSubView,
         packFilter,
         String(inspectedSlot ?? ''),
-        heldDrag ? `${heldDrag.item.slot}:${heldDrag.count}` : '',
+        String(inspectedEquipSlot ?? ''),
+        dragSig,
         String(openedSledNoticeSeq),
         String(paused),
         ...['packItems', 'packLoad', 'packLimit', 'lastInventory', 'hotbarSelected', 'sledNear', 'sledLoad', 'sledLimit', 'sledCargo', 'sledNotice', 'sledNoticeSeq']
           .map((key) => String(values[key])),
         JSON.stringify(values['hotbarEntries'] ?? null),
+        JSON.stringify(values['equipment'] ?? null),
+        JSON.stringify(values['equipmentSummary'] ?? null),
       ].join('/');
     }
     if (activeTab === 'character') {
@@ -886,7 +1041,7 @@ export function mountScreens(
         'health', 'maximumHealth', 'stamina', 'maximumStamina', 'satiety', 'breath', 'maximumBreath',
         'wetness', 'chill', 'weather', 'sheltered', 'sporeMark', 'footing', 'level', 'experience',
         'worldTime', 'night', 'packLoad', 'packLimit', 'discoveryPlaces', 'discoveryVisited', 'defeats',
-      ].map((key) => String(values[key])).join('/') + `/${JSON.stringify(values['statuses'] ?? null)}/${JSON.stringify(values['character'] ?? null)}`;
+      ].map((key) => String(values[key])).join('/') + `/${JSON.stringify(values['statuses'] ?? null)}/${JSON.stringify(values['character'] ?? null)}/${JSON.stringify(values['equipmentSummary'] ?? null)}`;
     }
     if (activeTab === 'fieldcraft') {
       return `${selectedRecipeId ?? ''}/${String(values['recipeBook'])}/${String(values['packItems'])}/${String(values['lastInventory'])}`;
@@ -907,6 +1062,7 @@ export function mountScreens(
     if (activeTab === null && !wasPaused) return;
     activeTab = null;
     inspectedSlot = null;
+    inspectedEquipSlot = null;
     openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
     transferAmounts.clear();
     showSystemPage('main');

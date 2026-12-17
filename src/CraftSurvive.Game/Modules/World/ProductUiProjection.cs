@@ -191,6 +191,14 @@ internal static class ProductUiProjection
             AddText("lastInventory", carried.Last);
             fields.Add(("hotbarEntries", BuildHotbarEntries(builder, carried, actions)));
             fields.Add(("slotDropRules", BuildSlotDropRulesNode(builder, carried.SlotDropRules)));
+            if (carried.Equipment is IReadOnlyList<EquippedSlotUiFact> wornSlots)
+            {
+                fields.Add(("equipment", BuildEquipmentNode(builder, wornSlots)));
+            }
+            if (carried.EquipmentSummary is EquipmentSummaryUiFact gearSummary)
+            {
+                fields.Add(("equipmentSummary", BuildEquipmentSummaryNode(builder, gearSummary)));
+            }
         }
 
         if (dungeon is DungeonUiFacts below)
@@ -540,6 +548,14 @@ internal static class ProductUiProjection
         {
             entries.Add(("packLoad", builder.Number(inv.Load)));
             entries.Add(("packLimit", builder.Number(inv.Limit)));
+            if (inv.EquipmentSummary is EquipmentSummaryUiFact gear)
+            {
+                entries.Add(("armour", builder.Number(gear.Armour)));
+                entries.Add(("guardBonus", builder.Number(gear.GuardBonus)));
+                entries.Add(("warmth", builder.Number(Math.Round(gear.Warmth * 100d))));
+                entries.Add(("waterproof", builder.Number(Math.Round(gear.Waterproof * 100d))));
+                entries.Add(("weapon", builder.String(gear.WeaponName)));
+            }
         }
 
         if (discovery is DiscoveryUiFacts disc)
@@ -567,11 +583,42 @@ internal static class ProductUiProjection
             foreach (int slot in rule.SplitTargets) splitNodes.Add(builder.Number(slot));
             entries.Add((rule.Slot.ToString(CultureInfo.InvariantCulture), builder.Object(
                 ("move", builder.Array(moveNodes)),
-                ("split", builder.Array(splitNodes)))));
+                ("split", builder.Array(splitNodes)),
+                ("equipSlot", builder.String(rule.EquipSlot ?? string.Empty)))));
         }
 
         return builder.Object(entries);
     }
+
+    private static uint BuildEquipmentNode(UiValueBuilder builder, IReadOnlyList<EquippedSlotUiFact> slots)
+    {
+        List<uint> nodes = new(slots.Count);
+        foreach (EquippedSlotUiFact slot in slots)
+        {
+            nodes.Add(builder.Object(
+                ("slotId", builder.String(slot.SlotId)),
+                ("label", builder.String(slot.Label)),
+                ("equipped", builder.Boolean(slot.Equipped)),
+                ("itemId", builder.String(slot.ItemId)),
+                ("itemName", builder.String(slot.ItemName)),
+                ("armour", builder.Number(slot.Armour)),
+                ("guardBonus", builder.Number(slot.GuardBonus)),
+                ("warmth", builder.Number(Math.Round(slot.Warmth * 100d))),
+                ("waterproof", builder.Number(Math.Round(slot.Waterproof * 100d))),
+                ("weaponId", builder.String(slot.WeaponId)),
+                ("summary", builder.String(slot.Summary))));
+        }
+
+        return builder.Array(nodes);
+    }
+
+    private static uint BuildEquipmentSummaryNode(UiValueBuilder builder, EquipmentSummaryUiFact summary) =>
+        builder.Object(
+            ("armour", builder.Number(summary.Armour)),
+            ("guardBonus", builder.Number(summary.GuardBonus)),
+            ("warmth", builder.Number(Math.Round(summary.Warmth * 100d))),
+            ("waterproof", builder.Number(Math.Round(summary.Waterproof * 100d))),
+            ("weapon", builder.String(summary.WeaponName)));
 
     private static uint BuildHotbarEntries(UiValueBuilder builder, InventoryUiFacts carried, ActionUiFacts? actions)
     {

@@ -34,9 +34,10 @@ internal enum PlayerActionKind
     /// <summary>Bind or clear a typed mixed hotbar slot (formula, action, technique, or empty, #11785).</summary>
     Bind,
 
-    /// <summary>Drop items from a pack/hotbar slot, or attempt to equip a carried item (#11784).</summary>
+    /// <summary>Drop items from a pack/hotbar slot, or equip/unequip wearable gear (#11784, #11804).</summary>
     Drop,
     Equip,
+    Unequip,
 
     /// <summary>Step building / terrain brush mode via the same product owner as T / D-pad Down (#11783 R11783-2).</summary>
     BuildMode,
@@ -124,7 +125,11 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
                 Other: root.TryGetProperty("id", out _) ? NamedOptional(root, "id") : string.Empty),
             "drop" => new(PlayerActionKind.Drop, Size(root, "slot", 0, InventorySlots.Count - 1),
                 Count: root.TryGetProperty("count", out _) ? Size(root, "count", 0, MaximumMoveCount) : 0),
-            "equip" => new(PlayerActionKind.Equip, Size(root, "slot", 0, InventorySlots.Count - 1)),
+            "equip" => new(PlayerActionKind.Equip, Size(root, "slot", 0, InventorySlots.Count - 1),
+                Name: root.TryGetProperty("target", out _) ? NamedOptional(root, "target") : string.Empty),
+            "unequip" => new(PlayerActionKind.Unequip,
+                root.TryGetProperty("slot", out _) ? Size(root, "slot", 0, InventorySlots.Count - 1) + 1 : 0,
+                Name: NamedToken(root, "equipSlot")),
             "buildmode" => new(PlayerActionKind.BuildMode),
             "talk" => new(PlayerActionKind.Talk),
             "move" => new(PlayerActionKind.Move, Size(root, "from", 0, InventorySlots.Count - 1), Size(root, "to", 0, InventorySlots.Count - 1),
@@ -163,6 +168,17 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
         const int MaximumNameLength = 32;
         return root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
             && value.GetString() is { Length: > 0 and <= MaximumNameLength } text && text.All(char.IsAsciiLetterLower)
+            ? text
+            : throw new FormatException($"A UI action of this kind needs a short lower-case \"{name}\".");
+    }
+
+    /// <summary>A required short lower-case identifier allowing hyphens (e.g. equipment slot IDs like "main-hand", #11804).</summary>
+    private static string NamedToken(JsonElement root, string name)
+    {
+        const int MaximumNameLength = 32;
+        return root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            && value.GetString() is { Length: > 0 and <= MaximumNameLength } text
+            && text.All(c => char.IsAsciiLetterLower(c) || c == '-' || c == '_')
             ? text
             : throw new FormatException($"A UI action of this kind needs a short lower-case \"{name}\".");
     }

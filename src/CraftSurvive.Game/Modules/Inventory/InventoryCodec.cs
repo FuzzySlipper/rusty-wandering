@@ -117,7 +117,7 @@ internal sealed class InventoryCodec(SaveIdentity identity) : IProductStateCodec
                 throw new InvalidOperationException($"{Key.Key} names slot {contents.Slot}.");
             }
 
-            if (contents.Count <= 0 || (ulong)contents.Count > ItemCatalog.StackMaximum)
+            if (contents.Count <= 0 || (ulong)contents.Count > contents.Item.MaxStack)
             {
                 throw new InvalidOperationException($"{Key.Key} holds {contents.Count} {contents.Item.Id}.");
             }

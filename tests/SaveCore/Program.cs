@@ -7,6 +7,7 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.People;
@@ -44,6 +45,12 @@ PlayerContinuation player = new(812.5, 14.0, -96.25, 1.25, -0.3, 17, 2, 350, 6);
 WorldConditionsState conditions = new(12, 0.8125, Difficulty.Harsh);
 SurvivalState tracks = SurvivalState.Fresh with { Satiety = 61.25, Breath = 7.5, Wetness = 0.4, Chill = 0.15 };
 CarriedItems carried = new([new SlotContents(0, ItemCatalog.Torch, 4), new SlotContents(3, ItemCatalog.Meat, 3), new SlotContents(20, ItemCatalog.Oil, 1)]);
+EquippedGear wornGear = new([
+    new EquippedItem(EquipmentSlot.Head, ItemCatalog.Hat),
+    new EquippedItem(EquipmentSlot.Body, ItemCatalog.Coat),
+    new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade),
+    new EquippedItem(EquipmentSlot.OffHand, ItemCatalog.Buckler),
+]);
 
 HomeMarker homeMarker = new(-1234.5, 2048.25);
 SledSave sledSave = new(512.75, -96.5, [new ItemCount(ItemCatalog.Meat, 30), new ItemCount(ItemCatalog.Ration, 12), new ItemCount(ItemCatalog.Torch, 4)]);
@@ -89,6 +96,8 @@ SavedForm[] forms =
         (left, right) => left == right, seed => new SurvivalCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PlayerInventory, new InventoryCodec(identity), carried, InventoryCodec.RecordBytes,
         (left, right) => left.Slots.SequenceEqual(right.Slots), seed => new InventoryCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.PlayerEquipment, new EquipmentCodec(identity), wornGear, EquipmentCodec.RecordBytes,
+        (left, right) => left.Items.SequenceEqual(right.Items), seed => new EquipmentCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelHome, new HomeMarkerCodec(identity), homeMarker, HomeMarkerCodec.RecordBytes,
         (left, right) => left == right, seed => new HomeMarkerCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelSled, new SledCodec(identity), sledSave, SledCodec.RecordBytes,
@@ -436,6 +445,35 @@ byte[] unknownItem = inventoryCodec.Encode(carried);
 BinaryPrimitives.WriteInt32LittleEndian(unknownItem.AsSpan(SaveEnvelope.HeaderBytes + sizeof(int)), 99);
 Check.That(Refuses(inventoryCodec, unknownItem), "an unknown item code must be refused");
 Check.That(inventoryCodec.Decode(inventoryCodec.Encode(new CarriedItems([]))).Slots.Count == 0, "carrying nothing round-trips");
+
+// Wearable equipment persistence, slot validation, non-stacking gear, and combat/weather totals (#11804)
+EquipmentCodec equipmentCodec = new(identity);
+Check.That(equipmentCodec.Decode(equipmentCodec.Encode(new EquippedGear([]))).Items.Count == 0, "wearing nothing round-trips");
+Check.That(Throws(() => equipmentCodec.Encode(new EquippedGear([
+        new EquippedItem(EquipmentSlot.Body, ItemCatalog.Coat),
+        new EquippedItem(EquipmentSlot.Head, ItemCatalog.Hat),
+    ]))), "out-of-order equipment slots cannot be saved");
+Check.That(Throws(() => equipmentCodec.Encode(new EquippedGear([new EquippedItem(EquipmentSlot.Head, ItemCatalog.Meat)]))),
+    "non-wearable items cannot be saved as equipped");
+Check.That(Throws(() => equipmentCodec.Encode(new EquippedGear([new EquippedItem(EquipmentSlot.Body, ItemCatalog.Hat)]))),
+    "gear in the wrong equipment slot cannot be saved");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(0, ItemCatalog.Coat, 2)]))),
+    "wearable gear exceeding MaxStack=1 cannot be saved");
+IReadOnlyList<SlotChange>? twoCoats = InventorySlots.PlanTake([new SlotContents(0, ItemCatalog.Coat, 1)], [new ItemCount(ItemCatalog.Coat, 1)]);
+Check.That(twoCoats is not null && twoCoats.Count == 1 && twoCoats[0].Slot == 1,
+    "a second wearable gear piece takes a new slot instead of stacking onto the first");
+EquipmentTotals fullKit = EquipmentTotals.From([ItemCatalog.Hat, ItemCatalog.Coat, ItemCatalog.Gloves, ItemCatalog.Boots, ItemCatalog.Spear, ItemCatalog.Buckler]);
+Check.That(fullKit.Armour == 18 && fullKit.GuardBonus == 6 && fullKit.MainHandWeaponId == "spear",
+    $"full frontier kit must sum armour=18, guard=6, weapon=spear (got armour={fullKit.Armour}, guard={fullKit.GuardBonus}, weapon={fullKit.MainHandWeaponId})");
+Check.That(fullKit.Warmth is > 0.65 and <= EquipmentTotals.MaximumWeatherProtection
+    && fullKit.Waterproof is > 0.70 and <= EquipmentTotals.MaximumWeatherProtection,
+    "weather protection sums and caps cleanly at MaximumWeatherProtection");
+CharacterSheet unarmoured = CharacterSheet.Starting;
+CharacterSheet armoured = CharacterSheet.Starting with { ArmourPoints = fullKit.Armour, GuardBonus = fullKit.GuardBonus };
+Check.That(armoured.Defence.Armour.Points == 18 && armoured.Defence.Evasion == unarmoured.Defence.Evasion + 6,
+    "CharacterSheet.Defence must include equipped armour and guard bonus");
+Check.That(ArmourRules.Reduce(20, DamageType.Cutting, armoured.Defence.Armour) < ArmourRules.Reduce(20, DamageType.Cutting, unarmoured.Defence.Armour),
+    "equipped armour must reduce incoming cutting damage");
 
 // A save from before slots - one count per kind, schema 1 - still loads, laid out into slots as a
 // pickup would place them, so a player's things survive the change.

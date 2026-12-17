@@ -135,12 +135,38 @@ internal readonly record struct DiscoveryUiFacts(
     string LastFound,
     string Journal);
 
-/// <summary>C#-owned eligible move and half-split target slots for one occupied inventory slot (#11784 R11784-5).</summary>
-internal readonly record struct SlotDropRule(int Slot, IReadOnlyList<int> MoveTargets, IReadOnlyList<int> SplitTargets);
+/// <summary>C#-owned eligible move, half-split, and equipment drop targets for one occupied inventory slot (#11784 R11784-5, #11804).</summary>
+internal readonly record struct SlotDropRule(
+    int Slot,
+    IReadOnlyList<int> MoveTargets,
+    IReadOnlyList<int> SplitTargets,
+    string EquipSlot = "");
+
+/// <summary>One projected equipment slot on the traveller (empty or occupied, #11804).</summary>
+internal readonly record struct EquippedSlotUiFact(
+    string SlotId,
+    string Label,
+    bool Equipped,
+    string ItemId = "",
+    string ItemName = "",
+    int Armour = 0,
+    int GuardBonus = 0,
+    double Warmth = 0d,
+    double Waterproof = 0d,
+    string WeaponId = "",
+    string Summary = "");
+
+/// <summary>Aggregate combat and weather bonuses from all equipped gear (#11804).</summary>
+internal readonly record struct EquipmentSummaryUiFact(
+    int Armour,
+    int GuardBonus,
+    double Warmth,
+    double Waterproof,
+    string WeaponName);
 
 /// <summary>
 /// What the player carries, for the UI projection: the items as one line, each occupied slot as a
-/// <c>slot|id|name|count|use</c> entry (use is food, healing, light or material), the recipe book as
+/// <c>slot|id|name|count|use</c> entry (use is food, healing, light, equipment, or material), the recipe book as
 /// <c>id|makes|count|name*count+name*count|ready</c> entries, entries separated by <c>;</c>, how
 /// much is carried of how much can be, the torches for lights, and what the last inventory action
 /// came to.
@@ -161,8 +187,14 @@ internal readonly record struct InventoryUiFacts(string Carried, string Items, s
     /// <summary>Ordered buffer of all automatic pickup / supply-cache outcomes so multi-drop ticks never lose earlier pickups.</summary>
     internal IReadOnlyList<UiOutcomeEntry>? PassiveOutcomes { get; init; }
 
-    /// <summary>C#-owned valid move/split destinations computed by <see cref="Inventory.InventorySlots.PlanMove"/> (#11784 R11784-5).</summary>
+    /// <summary>C#-owned valid move/split/equip destinations computed by <see cref="Inventory.InventorySlots.PlanMove"/> (#11784 R11784-5, #11804).</summary>
     internal IReadOnlyList<SlotDropRule>? SlotDropRules { get; init; }
+
+    /// <summary>Structured snapshot of all 6 wearable/wielded equipment slots (#11804).</summary>
+    internal IReadOnlyList<EquippedSlotUiFact>? Equipment { get; init; }
+
+    /// <summary>Aggregate stats from all currently equipped gear (#11804).</summary>
+    internal EquipmentSummaryUiFact? EquipmentSummary { get; init; }
 }
 
 /// <summary>

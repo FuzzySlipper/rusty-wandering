@@ -284,6 +284,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         creatures.GnawLine = guideline.ApplyGnaw;
         // First-person melee combat, headless Parahuman FPS arms, and interactive debug-room buttons.
         combat = new CombatModule(context.Engine, context.Content, player, creatures, frame, cues);
+        // Sync equipped gear bonuses (armour, guard, weather protection, main-hand weapon) across modules (#11804).
+        inventory.EquipmentChanged += totals =>
+        {
+            player.EquippedArmour = totals.Armour;
+            player.EquippedGuardBonus = totals.GuardBonus;
+            survival.GearWarmth = totals.Warmth;
+            survival.GearWaterproof = totals.Waterproof;
+            combat.SyncEquippedWeapon(totals.MainHandWeaponId);
+        };
         player.InteractButtonHandler = combat.TryPressFocusedButton;
         player.CombatHud = () => combat.HudSummary;
         player.DebugRoomChanged += OnDebugRoomChanged;

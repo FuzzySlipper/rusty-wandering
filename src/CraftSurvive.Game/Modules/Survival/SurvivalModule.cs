@@ -58,6 +58,10 @@ internal sealed class SurvivalModule : IProductModule
 
     internal SurvivalState State => state;
 
+    /// <summary>Warmth (chill mitigation) and waterproofing (wetting mitigation) from equipped gear (0..0.75, #11804).</summary>
+    internal double GearWarmth { get; set; }
+    internal double GearWaterproof { get; set; }
+
     public void Start()
     {
         if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: SurvivalState saved })
@@ -78,7 +82,12 @@ internal sealed class SurvivalModule : IProductModule
             harm.ClearActiveEpisode();
         }
 
-        WeatherExposure exposure = weather();
+        WeatherExposure raw = weather();
+        WeatherExposure exposure = raw with
+        {
+            Wetting = raw.Wetting * (1d - Math.Clamp(GearWaterproof, 0d, Inventory.EquipmentTotals.MaximumWeatherProtection)),
+            Chill = raw.Chill * (1d - Math.Clamp(GearWarmth, 0d, Inventory.EquipmentTotals.MaximumWeatherProtection)),
+        };
         SurvivalStep next = SurvivalRules.Advance(
             state,
             new SurvivalFacts(health, player.Vitals.MaximumHealth, player.HeadSubmerged, player.Sprinting, Hurt: health < lastHealth, Weather: exposure),
@@ -260,7 +269,12 @@ internal sealed class SurvivalModule : IProductModule
     /// <summary>Publishes the tracks when what a player would read of them has changed.</summary>
     private void Publish()
     {
-        WeatherExposure exposure = weather();
+        WeatherExposure raw = weather();
+        WeatherExposure exposure = raw with
+        {
+            Wetting = raw.Wetting * (1d - Math.Clamp(GearWaterproof, 0d, Inventory.EquipmentTotals.MaximumWeatherProtection)),
+            Chill = raw.Chill * (1d - Math.Clamp(GearWarmth, 0d, Inventory.EquipmentTotals.MaximumWeatherProtection)),
+        };
         SurvivalUiFacts facts = new(
             Math.Ceiling(state.Satiety),
             Math.Ceiling(state.Breath),

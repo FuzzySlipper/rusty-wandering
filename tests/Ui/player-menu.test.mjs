@@ -459,17 +459,27 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       hotbarSelected: 0,
       packLoad: 9,
       packLimit: 120,
-      packItems: '0|torch|Torch|4|light;1|ration|Ration|2|food;9|bandage|Bandage|3|healing',
+      packItems: '0|torch|Torch|4|light;1|ration|Ration|2|food;9|bandage|Bandage|3|healing;10|coat|Oilskin Greatcoat|1|equipment',
       hotbarEntries: [
         { slot: 0, kind: 'item', id: 'torch', label: 'Torch', count: 4, use: 'light', usable: true },
         { slot: 1, kind: 'item', id: 'ration', label: 'Ration', count: 2, use: 'food', usable: true },
         { slot: 2, kind: 'formula', id: 'composed', label: 'Composed', count: 0, use: 'formula', usable: true },
       ],
       slotDropRules: {
-        '0': { move: [1, 2, 3, 4], split: [2, 3, 4] },
-        '1': { move: [0, 2, 3, 4], split: [2, 3, 4] },
-        '9': { move: [0, 1, 2, 3], split: [2, 3] },
+        '0': { move: [1, 2, 3, 4], split: [2, 3, 4], equipSlot: '' },
+        '1': { move: [0, 2, 3, 4], split: [2, 3, 4], equipSlot: '' },
+        '9': { move: [0, 1, 2, 3], split: [2, 3], equipSlot: '' },
+        '10': { move: [0, 1, 2, 3, 11], split: [], equipSlot: 'body' },
       },
+      equipment: [
+        { slotId: 'head', label: 'Head', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
+        { slotId: 'body', label: 'Body', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
+        { slotId: 'hands', label: 'Hands', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
+        { slotId: 'feet', label: 'Feet', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
+        { slotId: 'main-hand', label: 'Main hand', equipped: true, itemId: 'blade', itemName: 'Frontier Blade', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: 'blade', summary: 'Balanced cutting steel.' },
+        { slotId: 'off-hand', label: 'Off hand', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
+      ],
+      equipmentSummary: { armour: 6, guardBonus: 2, warmth: 25, waterproof: 30, weapon: 'Frontier Blade' },
       sledNear: 1,
       sledLoad: 4,
       sledLimit: 40,
@@ -585,6 +595,50 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       assert.ok(assignBtn, 'Assign Hotbar action appears for pack slot 9');
       assignBtn.click();
       assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 9, to: 3 });
+      ports.claims.length = 0;
+
+      // Equipment sockets, C# slotDropRules.equipSlot pick-up-and-place, Action Bar Equip & Unequip (#11804)
+      const bodySocket = () => screens.dialog.querySelector('[data-equip-slot="body"]');
+      const headSocket = () => screens.dialog.querySelector('[data-equip-slot="head"]');
+      const mainHandSocket = () => screens.dialog.querySelector('[data-equip-slot="main-hand"]');
+      assert.equal(mainHandSocket().dataset.itemId, 'blade', 'Main hand socket renders equipped Frontier Blade');
+      assert.equal(bodySocket().dataset.itemId, undefined, 'Body socket starts empty');
+
+      // Select wearable Oilskin Greatcoat (slot 10) -> Action Bar Equip emits equip intent
+      slotBtn(10).click();
+      const equipBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Equip');
+      assert.ok(equipBtn, 'Equip button appears for wearable Oilskin Greatcoat');
+      equipBtn.click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'equip', slot: 10 });
+      ports.claims.length = 0;
+
+      // Pick-up-and-place coat -> ONLY body socket is valid per C# slotDropRules.equipSlot; dropping sends target:'body'
+      slotBtn(10).click();
+      const moveCoatBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move');
+      moveCoatBtn.click();
+      assert.equal(bodySocket().classList.contains('is-drop-valid'), true, 'Body socket is valid drop target for Oilskin Greatcoat');
+      assert.equal(headSocket().classList.contains('is-drop-invalid'), true, 'Head socket is invalid drop target for Oilskin Greatcoat');
+      bodySocket().click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'equip', slot: 10, target: 'body' });
+      ports.claims.length = 0;
+
+      // Click occupied Main hand socket -> Action Bar shows Unequip & Move to slot
+      mainHandSocket().click();
+      const unequipBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Unequip');
+      assert.ok(unequipBtn, 'Unequip button appears when selecting occupied Main hand socket');
+      unequipBtn.click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'unequip', equipSlot: 'main-hand' });
+      ports.claims.length = 0;
+
+      // Pick-up-and-place from Main hand socket to empty pack slot 11 -> sends targeted unequip
+      mainHandSocket().click();
+      const moveOutBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move to slot');
+      assert.ok(moveOutBtn, 'Move to slot button appears for equipped gear');
+      moveOutBtn.click();
+      assert.equal(slotBtn(11).classList.contains('is-drop-valid'), true, 'Empty pack slot 11 accepts unequipped gear');
+      assert.equal(slotBtn(9).classList.contains('is-drop-invalid'), true, 'Incompatible occupied slot 9 refuses unequipped Main hand');
+      slotBtn(11).click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'unequip', equipSlot: 'main-hand', slot: 11 });
       ports.claims.length = 0;
 
       // Action Bar: Discard requires explicit confirmation; cancel emits nothing, confirm claims discard

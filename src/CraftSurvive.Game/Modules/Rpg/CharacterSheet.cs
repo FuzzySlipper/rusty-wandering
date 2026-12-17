@@ -4,7 +4,7 @@ namespace CraftSurvive.Game.Modules.Rpg;
 /// The player's character as the rules see it: attributes and level, and everything derived from
 /// them. The live player and the rule checks read the same sheet.
 /// </summary>
-internal sealed record CharacterSheet(CharacterAttributes Attributes, int Level)
+internal sealed record CharacterSheet(CharacterAttributes Attributes, int Level, int ArmourPoints = 0, int GuardBonus = 0)
 {
     /// <summary>How far an unarmed swing reaches.</summary>
     internal const double UnarmedReachMetres = 4.0;
@@ -15,6 +15,6 @@ internal sealed record CharacterSheet(CharacterAttributes Attributes, int Level)
 
     internal AttackProfile Unarmed => AttackProfile.Unarmed(Attributes);
 
-    /// <summary>The player wears no armour yet; their defence is the evasion their agility gives.</summary>
-    internal DefenceProfile Defence => new(Derived.Evasion, ArmourProfile.None);
+    /// <summary>Player defence combining agility evasion, off-hand guard bonus, and worn armour (#11804).</summary>
+    internal DefenceProfile Defence => new(Derived.Evasion + GuardBonus, new ArmourProfile(Math.Max(0, ArmourPoints)));
 }

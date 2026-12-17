@@ -1535,11 +1535,26 @@ static UiValue BuildRepresentativeProjection()
     };
     SurvivalUiFacts survival = new(Satiety: 10, Breath: 10, MaximumBreath: 10, LastHarm: "", Wetness: 45, Chill: 70, Weather: "Storm", Sheltered: false, RestRefusal: "Hostile creature 12 m away");
     DungeonUiFacts dungeon = new("outside", 0, "", false, false, "", LanternPhase: "Out");
-    InventoryUiFacts inventory = new("Torch", "0|torch|Torch|3|light", "", 4, 120, 3, "")
+    InventoryUiFacts inventory = new("Torch", "0|torch|Torch|3|light;5|coat|Oilskin Greatcoat|1|equipment", "", 6, 120, 3, "")
     {
         HotbarSlots = 5,
         PackSlots = 8,
         Selected = 1,
+        SlotDropRules =
+        [
+            new SlotDropRule(0, [1, 2, 3, 4], [1, 2, 3]),
+            new SlotDropRule(5, [0, 1, 2, 3, 4], [], EquipSlot: "body"),
+        ],
+        Equipment =
+        [
+            new EquippedSlotUiFact("head", "Head", false),
+            new EquippedSlotUiFact("body", "Body", false),
+            new EquippedSlotUiFact("hands", "Hands", false),
+            new EquippedSlotUiFact("feet", "Feet", false),
+            new EquippedSlotUiFact("main-hand", "Main hand", true, "blade", "Frontier Blade", WeaponId: "blade", Summary: "Balanced cutting steel."),
+            new EquippedSlotUiFact("off-hand", "Off hand", true, "buckler", "Ironbound Buckler", Armour: 5, GuardBonus: 6, Summary: "Compact targe."),
+        ],
+        EquipmentSummary = new EquipmentSummaryUiFact(Armour: 5, GuardBonus: 6, Warmth: 0.12, Waterproof: 0.2, WeaponName: "Frontier Blade"),
     };
     SledUiFacts sled = new(true, 10, 40, "torch|Torch|4", 8, "", X: 42.0, Z: -18.0, Notice: "The pack is full.", NoticeSequence: 3);
     WorldMapUiFacts worldMap = new(false, "12345", 8192, "home|Home Camp|Camp|120|-80|0.1|home", "", 1, "", "idle", "", "", 1,
