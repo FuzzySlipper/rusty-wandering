@@ -142,7 +142,7 @@ internal readonly record struct SlotDropRule(
     IReadOnlyList<int> SplitTargets,
     string EquipSlot = "");
 
-/// <summary>One projected equipment slot on the traveller (empty or occupied, #11804).</summary>
+/// <summary>One projected equipment slot on the traveller (empty or occupied, with C#-owned valid unequip destinations, #11804).</summary>
 internal readonly record struct EquippedSlotUiFact(
     string SlotId,
     string Label,
@@ -154,7 +154,8 @@ internal readonly record struct EquippedSlotUiFact(
     double Warmth = 0d,
     double Waterproof = 0d,
     string WeaponId = "",
-    string Summary = "");
+    string Summary = "",
+    IReadOnlyList<int>? UnequipTargets = null);
 
 /// <summary>Aggregate combat and weather bonuses from all equipped gear (#11804).</summary>
 internal readonly record struct EquipmentSummaryUiFact(

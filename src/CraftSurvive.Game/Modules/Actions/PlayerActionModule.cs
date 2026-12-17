@@ -338,7 +338,16 @@ internal sealed class PlayerActionModule
             }
 
             long refusedBefore = inventory.Refused;
-            Settle(name, inventory.Unequip(equipSlot, action.Slot), inventory.Refused > refusedBefore);
+            HashSet<int>? boundHotbarSlots = hotbarBindings.Count > 0 ? [.. hotbarBindings.Keys] : null;
+            string outcome = inventory.Unequip(equipSlot, action.Slot, out int placedSlot, boundHotbarSlots);
+            bool wasRefused = inventory.Refused > refusedBefore;
+            if (!wasRefused && placedSlot >= 0)
+            {
+                // Placing an unequipped item into a bound hotbar slot clears the binding so the stowed item is immediately visible and selectable (#11804 R11804-4).
+                hotbarBindings.Remove(placedSlot);
+            }
+
+            Settle(name, outcome, wasRefused);
             return;
         }
 

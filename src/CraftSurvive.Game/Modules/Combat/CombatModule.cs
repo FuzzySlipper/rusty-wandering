@@ -36,6 +36,7 @@ internal sealed class CombatModule : IProductModule
     private readonly FirstPersonHeldView heldView;
     private readonly HashSet<int> struckThisSwing = [];
 
+    private string equippedMainHandWeaponId = WeaponCatalog.BladeId;
     private string lastOutcome = "ready";
     private string notice = string.Empty;
     private float noticeLeft;
@@ -77,6 +78,12 @@ internal sealed class CombatModule : IProductModule
     internal void SyncEquippedWeapon(string? weaponId)
     {
         string targetId = string.IsNullOrWhiteSpace(weaponId) ? WeaponCatalog.FistsId : weaponId;
+        equippedMainHandWeaponId = targetId;
+        ApplyWeapon(targetId);
+    }
+
+    private void ApplyWeapon(string targetId)
+    {
         if (string.Equals(swing.Equipped.Id, targetId, StringComparison.OrdinalIgnoreCase))
             return;
         if (swing.Busy)
@@ -236,7 +243,7 @@ internal sealed class CombatModule : IProductModule
         return ExecuteButtonAction(room, pressed);
     }
 
-    /// <summary>Applies room-level passive/wander defaults when entering a debug room.</summary>
+    /// <summary>Applies room-level passive/wander defaults when entering a debug room, and restores equipped Main Hand gear on exit (#11804 R11804-3).</summary>
     internal void OnDebugRoomEntered(DebugRoomSession? room)
     {
         swing.Reset();
@@ -244,7 +251,10 @@ internal sealed class CombatModule : IProductModule
         heldView.MarkUnpublished();
 
         if (room is null)
+        {
+            ApplyWeapon(equippedMainHandWeaponId);
             return;
+        }
 
         if (room.Blueprint.WanderArea is DebugRoomWanderArea wander)
         {
@@ -256,6 +266,10 @@ internal sealed class CombatModule : IProductModule
             swing.Select(WeaponCatalog.BladeId);
             heldView.SetWeapon(WeaponCatalog.BladeId);
             SetNotice("Combat Arena ready · targets PASSIVE (E on buttons, LMB/J to swing, 1-4 weapons)");
+        }
+        else
+        {
+            ApplyWeapon(equippedMainHandWeaponId);
         }
     }
 

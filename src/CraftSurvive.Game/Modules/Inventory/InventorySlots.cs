@@ -56,9 +56,14 @@ internal static class InventorySlots
 
     /// <summary>
     /// Where items taken in go, all of them or none: onto stacks of the same kind first, then into
-    /// empty slots, hotbar before pack, as they come to hand. Null when they do not all fit.
+    /// empty slots, hotbar before pack, as they come to hand. When <paramref name="avoidSlots"/> is supplied
+    /// (e.g., formula/action-bound hotbar slots, #11804 R11804-4), empty slots outside that set are chosen
+    /// before falling back to any avoided empty slot. Null when they do not all fit.
     /// </summary>
-    internal static IReadOnlyList<SlotChange>? PlanTake(IReadOnlyList<SlotContents> held, IReadOnlyList<ItemCount> items)
+    internal static IReadOnlyList<SlotChange>? PlanTake(
+        IReadOnlyList<SlotContents> held,
+        IReadOnlyList<ItemCount> items,
+        IReadOnlySet<int>? avoidSlots = null)
     {
         Dictionary<int, (CatalogItem Item, int Count)> slots = held.ToDictionary(contents => contents.Slot, contents => (contents.Item, contents.Count));
         List<SlotChange> given = [];
@@ -77,14 +82,30 @@ internal static class InventorySlots
                 }
             }
 
+            // First pass: prefer empty slots not in avoidSlots (e.g. unbound hotbar or pack slots).
             for (int slot = 0; slot < Count && left > 0; slot++)
             {
-                if (!slots.ContainsKey(slot))
+                if (!slots.ContainsKey(slot) && (avoidSlots is null || !avoidSlots.Contains(slot)))
                 {
                     int moved = Math.Min(left, limit);
                     slots[slot] = (taken.Item, moved);
                     given.Add(new SlotChange(slot, taken.Item, moved));
                     left -= moved;
+                }
+            }
+
+            // Fallback pass: use avoided empty slots only when every other empty slot is full.
+            if (avoidSlots is not null && left > 0)
+            {
+                for (int slot = 0; slot < Count && left > 0; slot++)
+                {
+                    if (!slots.ContainsKey(slot))
+                    {
+                        int moved = Math.Min(left, limit);
+                        slots[slot] = (taken.Item, moved);
+                        given.Add(new SlotChange(slot, taken.Item, moved));
+                        left -= moved;
+                    }
                 }
             }
 
@@ -176,4 +197,55 @@ internal static class InventorySlots
             .Select(group => new SlotContents(group.Key, group.First().Item, group.Sum(change => change.Count)))
             .OrderBy(contents => contents.Slot)
             .ToArray();
+
+    /// <summary>True when removing <paramref name="removedCost"/> and adding <paramref name="addedCost"/> stays within <see cref="ItemCatalog.CarryLimit"/> (#11804 R11804-1).</summary>
+    internal static bool CanFitLoadDelta(ulong currentLoad, ulong removedCost, ulong addedCost)
+    {
+        if (addedCost <= removedCost) return true;
+        ulong netIncrease = addedCost - removedCost;
+        return currentLoad <= ItemCatalog.CarryLimit && netIncrease <= ItemCatalog.CarryLimit - currentLoad;
+    }
+
+    /// <summary>True when equipping <paramref name="source"/> into its matching slot (swapping any worn item) fits both slot and carry capacity (#11804 R11804-1).</summary>
+    internal static bool CanEquip(
+        IReadOnlyList<SlotContents> held,
+        IReadOnlyDictionary<EquipmentSlot, CatalogItem> equipped,
+        ulong currentLoad,
+        SlotContents source)
+    {
+        if (source.Count <= 0 || source.Item.Gear is not GearProfile gear) return false;
+        if (!equipped.TryGetValue(gear.Slot, out CatalogItem? previous)) return true;
+        if (!CanFitLoadDelta(currentLoad, source.Item.CarryCost, previous.CarryCost)) return false;
+        if (source.Count == 1) return true;
+        SlotContents[] after =
+        [
+            .. held.Select(c => c.Slot == source.Slot ? c with { Count = c.Count - 1 } : c).Where(c => c.Count > 0),
+        ];
+        return PlanTake(after, [new ItemCount(previous, 1)]) is not null;
+    }
+
+    /// <summary>Computes every pack/hotbar slot that can legally accept unequipping or swapping <paramref name="worn"/> from <paramref name="equipSlot"/> (#11804 R11804-1).</summary>
+    internal static IReadOnlyList<int> PlanUnequipTargets(
+        IReadOnlyList<SlotContents> held,
+        ulong currentLoad,
+        EquipmentSlot equipSlot,
+        CatalogItem worn)
+    {
+        Dictionary<int, SlotContents> bySlot = held.Where(c => c.Count > 0).ToDictionary(c => c.Slot);
+        List<int> valid = [];
+        for (int to = 0; to < Count; to++)
+        {
+            if (!bySlot.TryGetValue(to, out SlotContents existing))
+            {
+                if (CanFitLoadDelta(currentLoad, 0UL, worn.CarryCost)) valid.Add(to);
+            }
+            else if (existing.Item.Gear?.Slot == equipSlot && existing.Count == 1
+                && CanFitLoadDelta(currentLoad, existing.Item.CarryCost, worn.CarryCost))
+            {
+                valid.Add(to);
+            }
+        }
+
+        return valid;
+    }
 }

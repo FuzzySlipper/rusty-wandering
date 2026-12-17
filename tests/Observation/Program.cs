@@ -1551,8 +1551,8 @@ static UiValue BuildRepresentativeProjection()
             new EquippedSlotUiFact("body", "Body", false),
             new EquippedSlotUiFact("hands", "Hands", false),
             new EquippedSlotUiFact("feet", "Feet", false),
-            new EquippedSlotUiFact("main-hand", "Main hand", true, "blade", "Frontier Blade", WeaponId: "blade", Summary: "Balanced cutting steel."),
-            new EquippedSlotUiFact("off-hand", "Off hand", true, "buckler", "Ironbound Buckler", Armour: 5, GuardBonus: 6, Summary: "Compact targe."),
+            new EquippedSlotUiFact("main-hand", "Main hand", true, "blade", "Frontier Blade", WeaponId: "blade", Summary: "Balanced cutting steel.", UnequipTargets: [1, 2, 3]),
+            new EquippedSlotUiFact("off-hand", "Off hand", true, "buckler", "Ironbound Buckler", Armour: 5, GuardBonus: 6, Summary: "Compact targe.", UnequipTargets: []),
         ],
         EquipmentSummary = new EquipmentSummaryUiFact(Armour: 5, GuardBonus: 6, Warmth: 0.12, Waterproof: 0.2, WeaponName: "Frontier Blade"),
     };

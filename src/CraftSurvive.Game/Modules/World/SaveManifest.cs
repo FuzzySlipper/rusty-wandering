@@ -54,13 +54,9 @@ internal static class SaveManifest
     internal static SaveKey PlayerSurvival { get; } =
         new("player/survival", "player/survival.backup", "SurvivalModule", 0x5649_5653, 2);
 
-    /// <summary>What the player carries.</summary>
+    /// <summary>What the player carries and wears (atomic pack + equipment envelope, schema 3, #11804).</summary>
     internal static SaveKey PlayerInventory { get; } =
-        new("player/inventory", "player/inventory.backup", "InventoryModule", 0x5652_4E49, 2);
-
-    /// <summary>What the player wears and wields in their equipment slots (#11804).</summary>
-    internal static SaveKey PlayerEquipment { get; } =
-        new("player/equipment", "player/equipment.backup", "InventoryModule", 0x5051_4550, 1);
+        new("player/inventory", "player/inventory.backup", "InventoryModule", 0x5652_4E49, 3);
 
     /// <summary>Where the expedition calls home on the map.</summary>
     internal static SaveKey TravelHome { get; } =
@@ -99,6 +95,6 @@ internal static class SaveManifest
         new("people/ledger", "people/ledger.backup", "PeopleLedgerStore", 0x4C50_5057, 1);
 
     internal static IReadOnlyList<SaveKey> All { get; } =
-        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, PlayerEquipment, TravelHome, TravelSled, TravelBoat, WaterStage, WeatherSnow,
+        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, TravelHome, TravelSled, TravelBoat, WaterStage, WeatherSnow,
             ChemistryScars, WildlifeLedger, TownDevelopment, PeopleLedger];
 }

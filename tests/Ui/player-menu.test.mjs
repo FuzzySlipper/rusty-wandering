@@ -472,12 +472,12 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
         '10': { move: [0, 1, 2, 3, 11], split: [], equipSlot: 'body' },
       },
       equipment: [
-        { slotId: 'head', label: 'Head', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
-        { slotId: 'body', label: 'Body', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
-        { slotId: 'hands', label: 'Hands', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
-        { slotId: 'feet', label: 'Feet', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
-        { slotId: 'main-hand', label: 'Main hand', equipped: true, itemId: 'blade', itemName: 'Frontier Blade', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: 'blade', summary: 'Balanced cutting steel.' },
-        { slotId: 'off-hand', label: 'Off hand', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '' },
+        { slotId: 'head', label: 'Head', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
+        { slotId: 'body', label: 'Body', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
+        { slotId: 'hands', label: 'Hands', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
+        { slotId: 'feet', label: 'Feet', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
+        { slotId: 'main-hand', label: 'Main hand', equipped: true, itemId: 'blade', itemName: 'Frontier Blade', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: 'blade', summary: 'Balanced cutting steel.', unequipTargets: [2, 3, 11] },
+        { slotId: 'off-hand', label: 'Off hand', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
       ],
       equipmentSummary: { armour: 6, guardBonus: 2, warmth: 25, waterproof: 30, weapon: 'Frontier Blade' },
       sledNear: 1,
@@ -635,10 +635,24 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       const moveOutBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move to slot');
       assert.ok(moveOutBtn, 'Move to slot button appears for equipped gear');
       moveOutBtn.click();
-      assert.equal(slotBtn(11).classList.contains('is-drop-valid'), true, 'Empty pack slot 11 accepts unequipped gear');
+      assert.equal(slotBtn(11).classList.contains('is-drop-valid'), true, 'Empty pack slot 11 in C# unequipTargets accepts unequipped gear');
       assert.equal(slotBtn(9).classList.contains('is-drop-invalid'), true, 'Incompatible occupied slot 9 refuses unequipped Main hand');
       slotBtn(11).click();
       assert.deepEqual(ports.claims.at(-1)?.data, { action: 'unequip', equipSlot: 'main-hand', slot: 11 });
+      ports.claims.length = 0;
+
+      // At carry limit (C# projects unequipTargets: []), empty pack slots are NOT highlighted as valid (#11804 R11804-1)
+      ports.pushProjection({
+        ...baseState,
+        packLoad: 120,
+        equipment: baseState.equipment.map((e) => e.slotId === 'main-hand' ? { ...e, unequipTargets: [] } : e),
+      });
+      mainHandSocket().click();
+      screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move to slot').click();
+      assert.equal(slotBtn(11).classList.contains('is-drop-valid'), false, 'Empty pack slot 11 is NOT marked valid when C# unequipTargets is empty at carry limit');
+      assert.equal(slotBtn(11).classList.contains('is-drop-invalid'), true, 'Empty pack slot 11 is marked invalid at carry limit');
+      screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Cancel move').click();
+      ports.pushProjection(baseState);
       ports.claims.length = 0;
 
       // Action Bar: Discard requires explicit confirmation; cancel emits nothing, confirm claims discard

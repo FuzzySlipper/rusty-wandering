@@ -361,7 +361,7 @@ export function readProjectedSlotDropRules(values: Values): ReadonlyMap<number, 
   return out;
 }
 
-/** One C#-projected equipment slot (empty or occupied, #11804). */
+/** One C#-projected equipment slot (empty or occupied, with C#-owned valid unequip slots, #11804). */
 export interface ProjectedEquipmentSlot {
   readonly slotId: string;
   readonly label: string;
@@ -374,6 +374,7 @@ export interface ProjectedEquipmentSlot {
   readonly waterproof: number;
   readonly weaponId: string;
   readonly summary: string;
+  readonly unequipTargets: ReadonlySet<number>;
 }
 
 /** Aggregate combat and weather stats from all worn gear (#11804). */
@@ -395,6 +396,12 @@ export function readProjectedEquipment(values: Values): readonly ProjectedEquipm
     const slotId = strOrNull(item['slotId']);
     const label = strOrNull(item['label']);
     if (!slotId || !label) continue;
+    const unequipTargets = new Set<number>();
+    if (Array.isArray(item['unequipTargets'])) {
+      for (const n of item['unequipTargets']) {
+        if (typeof n === 'number' && Number.isInteger(n) && n >= 0) unequipTargets.add(n);
+      }
+    }
     out.push({
       slotId,
       label,
@@ -407,6 +414,7 @@ export function readProjectedEquipment(values: Values): readonly ProjectedEquipm
       waterproof: numOrNull(item['waterproof']) ?? 0,
       weaponId: strOrNull(item['weaponId']) ?? '',
       summary: strOrNull(item['summary']) ?? '',
+      unequipTargets,
     });
   }
   return out;

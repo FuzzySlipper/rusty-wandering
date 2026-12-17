@@ -595,6 +595,12 @@ internal static class ProductUiProjection
         List<uint> nodes = new(slots.Count);
         foreach (EquippedSlotUiFact slot in slots)
         {
+            List<uint> unequipNodes = [];
+            if (slot.UnequipTargets is IReadOnlyList<int> targets)
+            {
+                foreach (int target in targets) unequipNodes.Add(builder.Number(target));
+            }
+
             nodes.Add(builder.Object(
                 ("slotId", builder.String(slot.SlotId)),
                 ("label", builder.String(slot.Label)),
@@ -606,7 +612,8 @@ internal static class ProductUiProjection
                 ("warmth", builder.Number(Math.Round(slot.Warmth * 100d))),
                 ("waterproof", builder.Number(Math.Round(slot.Waterproof * 100d))),
                 ("weaponId", builder.String(slot.WeaponId)),
-                ("summary", builder.String(slot.Summary))));
+                ("summary", builder.String(slot.Summary)),
+                ("unequipTargets", builder.Array(unequipNodes))));
         }
 
         return builder.Array(nodes);

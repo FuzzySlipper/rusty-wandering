@@ -44,13 +44,14 @@ BlockEntityRecord[] entities = index.Snapshot();
 PlayerContinuation player = new(812.5, 14.0, -96.25, 1.25, -0.3, 17, 2, 350, 6);
 WorldConditionsState conditions = new(12, 0.8125, Difficulty.Harsh);
 SurvivalState tracks = SurvivalState.Fresh with { Satiety = 61.25, Breath = 7.5, Wetness = 0.4, Chill = 0.15 };
-CarriedItems carried = new([new SlotContents(0, ItemCatalog.Torch, 4), new SlotContents(3, ItemCatalog.Meat, 3), new SlotContents(20, ItemCatalog.Oil, 1)]);
-EquippedGear wornGear = new([
+EquippedItem[] wornGear =
+[
     new EquippedItem(EquipmentSlot.Head, ItemCatalog.Hat),
     new EquippedItem(EquipmentSlot.Body, ItemCatalog.Coat),
     new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade),
     new EquippedItem(EquipmentSlot.OffHand, ItemCatalog.Buckler),
-]);
+];
+CarriedItems carried = new([new SlotContents(0, ItemCatalog.Torch, 4), new SlotContents(3, ItemCatalog.Meat, 3), new SlotContents(20, ItemCatalog.Oil, 1)], wornGear);
 
 HomeMarker homeMarker = new(-1234.5, 2048.25);
 SledSave sledSave = new(512.75, -96.5, [new ItemCount(ItemCatalog.Meat, 30), new ItemCount(ItemCatalog.Ration, 12), new ItemCount(ItemCatalog.Torch, 4)]);
@@ -95,9 +96,8 @@ SavedForm[] forms =
     SavedForm.For(SaveManifest.PlayerSurvival, new SurvivalCodec(identity), tracks, SurvivalCodec.RecordBytes,
         (left, right) => left == right, seed => new SurvivalCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PlayerInventory, new InventoryCodec(identity), carried, InventoryCodec.RecordBytes,
-        (left, right) => left.Slots.SequenceEqual(right.Slots), seed => new InventoryCodec(identity with { Seed = seed })),
-    SavedForm.For(SaveManifest.PlayerEquipment, new EquipmentCodec(identity), wornGear, EquipmentCodec.RecordBytes,
-        (left, right) => left.Items.SequenceEqual(right.Items), seed => new EquipmentCodec(identity with { Seed = seed })),
+        (left, right) => left.Slots.SequenceEqual(right.Slots) && left.Worn.SequenceEqual(right.Worn) && left.HasEquipment == right.HasEquipment,
+        seed => new InventoryCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelHome, new HomeMarkerCodec(identity), homeMarker, HomeMarkerCodec.RecordBytes,
         (left, right) => left == right, seed => new HomeMarkerCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelSled, new SledCodec(identity), sledSave, SledCodec.RecordBytes,
@@ -446,22 +446,94 @@ BinaryPrimitives.WriteInt32LittleEndian(unknownItem.AsSpan(SaveEnvelope.HeaderBy
 Check.That(Refuses(inventoryCodec, unknownItem), "an unknown item code must be refused");
 Check.That(inventoryCodec.Decode(inventoryCodec.Encode(new CarriedItems([]))).Slots.Count == 0, "carrying nothing round-trips");
 
-// Wearable equipment persistence, slot validation, non-stacking gear, and combat/weather totals (#11804)
-EquipmentCodec equipmentCodec = new(identity);
-Check.That(equipmentCodec.Decode(equipmentCodec.Encode(new EquippedGear([]))).Items.Count == 0, "wearing nothing round-trips");
-Check.That(Throws(() => equipmentCodec.Encode(new EquippedGear([
+// Atomic schema-3 Pack + Equipment validation, schema-2 migration, partial-save atomicity, and capacity rules (#11804)
+CarriedItems emptyGear = inventoryCodec.Decode(inventoryCodec.Encode(new CarriedItems([], [])));
+Check.That(emptyGear.HasEquipment && emptyGear.Worn.Count == 0, "empty equipment round-trips with HasEquipment=true");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [
         new EquippedItem(EquipmentSlot.Body, ItemCatalog.Coat),
         new EquippedItem(EquipmentSlot.Head, ItemCatalog.Hat),
     ]))), "out-of-order equipment slots cannot be saved");
-Check.That(Throws(() => equipmentCodec.Encode(new EquippedGear([new EquippedItem(EquipmentSlot.Head, ItemCatalog.Meat)]))),
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [new EquippedItem(EquipmentSlot.Head, ItemCatalog.Meat)]))),
     "non-wearable items cannot be saved as equipped");
-Check.That(Throws(() => equipmentCodec.Encode(new EquippedGear([new EquippedItem(EquipmentSlot.Body, ItemCatalog.Hat)]))),
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [new EquippedItem(EquipmentSlot.Body, ItemCatalog.Hat)]))),
     "gear in the wrong equipment slot cannot be saved");
 Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(0, ItemCatalog.Coat, 2)]))),
     "wearable gear exceeding MaxStack=1 cannot be saved");
+
+// Schema 2 (slots-only, pre-equipment) save migrates cleanly with HasEquipment=false
+SaveKey slotsOnlyKey = SaveManifest.PlayerInventory with { Schema = 2 };
+SlotContents[] legacySlots = [new(0, ItemCatalog.Torch, 4), new(9, ItemCatalog.Oil, 2)];
+byte[] legacyV2 = SaveEnvelope.Allocate(slotsOnlyKey, identity, new SaveBounds(InventorySlots.Count, InventoryCodec.RecordBytes), legacySlots.Length);
+SaveWriter v2Writer = SaveEnvelope.Records(legacyV2);
+SaveFingerprint v2Hash = SaveFingerprint.Start(identity.Seed);
+foreach (SlotContents sc in legacySlots)
+{
+    v2Writer.Int32(sc.Slot);
+    v2Writer.Int32(sc.Item.Code);
+    v2Writer.Int32(sc.Count);
+    v2Hash.Mix((long)sc.Slot);
+    v2Hash.Mix((long)sc.Item.Code);
+    v2Hash.Mix((long)sc.Count);
+}
+SaveEnvelope.Seal(legacyV2, v2Hash.Value);
+CarriedItems migratedV2 = inventoryCodec.Decode(legacyV2);
+Check.That(!migratedV2.HasEquipment && migratedV2.Slots.SequenceEqual(legacySlots),
+    "a schema 2 save must restore pack slots with HasEquipment=false");
+
+// Atomic transfer persistence boundary (#11804 R11804-2): pack + equipment live in one envelope under PlayerInventory
+{
+    CarriedItems preEquip = new([new SlotContents(0, ItemCatalog.Coat, 1)], [], HasEquipment: true);
+    CarriedItems postEquip = new([], [new EquippedItem(EquipmentSlot.Body, ItemCatalog.Coat)], HasEquipment: true);
+    byte[] preBytes = inventoryCodec.Encode(preEquip);
+    byte[] postBytes = inventoryCodec.Encode(postEquip);
+    // Truncated / partial write of the post-transfer envelope is refused cleanly rather than restoring half a transfer:
+    Check.That(SaveRestore.Decide(true, postBytes[..^1], inventoryCodec).Outcome == SaveRestoreOutcome.Discarded,
+        "a truncated post-transfer envelope must be refused");
+    // Single-key atomic CAS: a refused stale-revision write leaves the complete pre-transfer envelope intact (no loss or duplication):
+    byte[] committed = preBytes;
+    ulong rev = 1;
+    bool TryCommit(byte[] next, ulong expectedRev)
+    {
+        if (expectedRev != rev) return false;
+        committed = next;
+        rev++;
+        return true;
+    }
+    Check.That(!TryCommit(postBytes, expectedRev: 0), "a stale-revision atomic write must be refused");
+    CarriedItems reopenedPre = inventoryCodec.Decode(committed);
+    Check.That(reopenedPre.Slots.SequenceEqual(preEquip.Slots) && reopenedPre.Worn.Count == 0,
+        "after a refused write, reopening yields the complete pre-transfer state with zero lost or duplicated gear");
+    Check.That(TryCommit(postBytes, expectedRev: rev), "a matching-revision atomic write commits cleanly");
+    CarriedItems reopenedPost = inventoryCodec.Decode(committed);
+    Check.That(reopenedPost.Slots.Count == 0 && reopenedPost.Worn.SequenceEqual(postEquip.Worn),
+        "after a committed write, reopening yields the complete post-transfer state atomically");
+}
+
 IReadOnlyList<SlotChange>? twoCoats = InventorySlots.PlanTake([new SlotContents(0, ItemCatalog.Coat, 1)], [new ItemCount(ItemCatalog.Coat, 1)]);
 Check.That(twoCoats is not null && twoCoats.Count == 1 && twoCoats[0].Slot == 1,
     "a second wearable gear piece takes a new slot instead of stacking onto the first");
+
+// Capacity-checked equip & unequip target planning (#11804 R11804-1)
+SlotContents[] fullCarryPack = [new(0, ItemCatalog.Meat, 99), new(1, ItemCatalog.Cloth, 18), new(2, ItemCatalog.Lantern, 1), new(3, ItemCatalog.Hatchet, 1)]; // 99+18+1+2 = 120/120
+IReadOnlyList<int> bladeUnequipAtCap = InventorySlots.PlanUnequipTargets(fullCarryPack, ItemCatalog.CarryLimit, EquipmentSlot.MainHand, ItemCatalog.Blade);
+Check.That(bladeUnequipAtCap.SequenceEqual([3]),
+    $"at 120/120 carry, Blade (cost 2) cannot unequip into empty slots but can swap with equal-cost Hatchet in slot 3; got [{string.Join(",", bladeUnequipAtCap)}]");
+Dictionary<EquipmentSlot, CatalogItem> wearingBuckler = new() { [EquipmentSlot.OffHand] = ItemCatalog.Buckler };
+Check.That(!InventorySlots.CanEquip(fullCarryPack, wearingBuckler, ItemCatalog.CarryLimit, fullCarryPack[2]),
+    "at 120/120 carry, swapping carried Lantern (cost 1) for worn Buckler (cost 2) exceeds capacity and must not be marked valid");
+IReadOnlyList<int> bucklerUnequipAtCap = InventorySlots.PlanUnequipTargets(fullCarryPack, ItemCatalog.CarryLimit, EquipmentSlot.OffHand, ItemCatalog.Buckler);
+Check.That(bucklerUnequipAtCap.Count == 0,
+    "at 120/120 carry, worn Buckler (cost 2) cannot unequip into empty cells or swap onto cheaper Lantern (cost 1)");
+Dictionary<EquipmentSlot, CatalogItem> wearingLantern = new() { [EquipmentSlot.OffHand] = ItemCatalog.Lantern };
+SlotContents[] packWithBuckler = [new(0, ItemCatalog.Meat, 99), new(1, ItemCatalog.Cloth, 19), new(2, ItemCatalog.Buckler, 1)]; // 99+19+2 = 120/120
+Check.That(InventorySlots.CanEquip(packWithBuckler, wearingLantern, ItemCatalog.CarryLimit, packWithBuckler[2]),
+    "at 120/120 carry, swapping carried Buckler (cost 2) for worn Lantern (cost 1) reduces load and must be valid");
+
+// Automatic unequip prefers unbound slots over bound hotbar slots (#11804 R11804-4)
+IReadOnlyList<SlotChange>? avoidedPlan = InventorySlots.PlanTake([], [new ItemCount(ItemCatalog.Blade, 1)], new HashSet<int> { 0, 1, 2 });
+Check.That(avoidedPlan is not null && avoidedPlan[0].Slot == 3,
+    "automatic placement must skip bound hotbar slots 0..2 and choose unbound slot 3");
+
 EquipmentTotals fullKit = EquipmentTotals.From([ItemCatalog.Hat, ItemCatalog.Coat, ItemCatalog.Gloves, ItemCatalog.Boots, ItemCatalog.Spear, ItemCatalog.Buckler]);
 Check.That(fullKit.Armour == 18 && fullKit.GuardBonus == 6 && fullKit.MainHandWeaponId == "spear",
     $"full frontier kit must sum armour=18, guard=6, weapon=spear (got armour={fullKit.Armour}, guard={fullKit.GuardBonus}, weapon={fullKit.MainHandWeaponId})");

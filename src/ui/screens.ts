@@ -86,6 +86,7 @@ const defaultEquipmentSlots = (): readonly ProjectedEquipmentSlot[] =>
     waterproof: 0,
     weaponId: '',
     summary: '',
+    unequipTargets: new Set<number>(),
   }));
 
 const resolveEquipmentSlots = (values: Values | null): readonly ProjectedEquipmentSlot[] => {
@@ -339,9 +340,9 @@ export function mountScreens(
       }
       if (target.dataset.slot === undefined) return false;
       const to = Number(target.dataset.slot);
-      const held = slotItems(latest);
-      if (!held.has(to)) return true;
-      return rules?.get(to)?.equipSlot === source.slot.slotId;
+      // Unequip/swap destinations come solely from C#'s capacity-checked unequipTargets (#11804 R11804-1).
+      const liveEq = resolveEquipmentSlots(latest).find((s) => s.slotId === source.slot.slotId && s.equipped);
+      return liveEq !== undefined && liveEq.unequipTargets.has(to);
     },
     drop(source, target) {
       if (source.kind === 'pack') {
@@ -382,7 +383,7 @@ export function mountScreens(
           else showRefusal('A split stack can only go into an empty slot or onto the same item.');
         }
       } else if (target.dataset.slot !== undefined) {
-        showRefusal('Choose an empty pack slot or matching gear to swap.');
+        showRefusal('Pack capacity or slot contents prevent unequipping there.');
       } else if (target.dataset.equipSlot !== undefined) {
         showRefusal('Drag equipped gear to a pack slot to unequip it.');
       }

@@ -398,7 +398,9 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
   const eqSlots = readProjectedEquipment(snapshot);
   assert.equal(eqSlots?.length, 6, 'C# snapshot projects all 6 equipment slots');
   assert.equal(eqSlots?.find((s) => s.slotId === 'main-hand')?.itemId, 'blade');
+  assert.deepEqual([...(eqSlots?.find((s) => s.slotId === 'main-hand')?.unequipTargets ?? [])], [1, 2, 3]);
   assert.equal(eqSlots?.find((s) => s.slotId === 'off-hand')?.armour, 5);
+  assert.equal(eqSlots?.find((s) => s.slotId === 'off-hand')?.unequipTargets.size, 0);
   const eqSummary = readProjectedEquipmentSummary(snapshot);
   assert.deepEqual(eqSummary, { armour: 5, guardBonus: 6, warmth: 12, waterproof: 20, weapon: 'Frontier Blade' });
 
