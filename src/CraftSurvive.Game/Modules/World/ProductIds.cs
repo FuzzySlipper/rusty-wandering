@@ -307,8 +307,10 @@ internal static class ProductIds
 
     internal const int GuidelineAppearanceLimit = 0x40;
 
-    /// <summary>First-person held weapon and headless Parahuman arms on RenderLayer.Viewmodel.</summary>
+    /// <summary>First-person held weapon, off-hand item, and headless Parahuman arms on RenderLayer.Viewmodel.</summary>
     internal const ulong FirstPersonWeaponObject = 0xA_9500UL;
+
+    internal const ulong FirstPersonOffHandObject = 0xA_9501UL;
 
     internal const ulong FirstPersonArmsObject = 0xA_9502UL;
 

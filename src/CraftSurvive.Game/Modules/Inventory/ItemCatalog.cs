@@ -257,11 +257,17 @@ internal static class ItemCatalog
             Summary: "Compact iron-rimmed cedar targe for turning claws and fangs."),
         MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
 
+    internal static CatalogItem Pickaxe { get; } = new(
+        18, "pickaxe", "Miner's Pickaxe", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "pickaxe",
+            Summary: "Forged double-ended delving pickaxe with rock spike and chisel edge."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
         Meat, Hide, Claw, Cloth, Oil, Ration, Bandage, Torch,
-        Hat, Coat, Gloves, Boots, Blade, Hatchet, Spear, Lantern, Buckler,
+        Hat, Coat, Gloves, Boots, Blade, Hatchet, Spear, Lantern, Buckler, Pickaxe,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

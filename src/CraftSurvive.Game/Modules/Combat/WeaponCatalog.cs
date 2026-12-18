@@ -45,6 +45,7 @@ internal static class WeaponCatalog
 {
     internal const string BladeId = "blade";
     internal const string HatchetId = "hatchet";
+    internal const string PickaxeId = "pickaxe";
     internal const string SpearId = "spear";
     internal const string FistsId = "fists";
 
@@ -78,6 +79,21 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 2,
         HasMesh: true);
 
+    internal static WeaponDefinition Pickaxe { get; } = new(
+        Id: PickaxeId,
+        Name: "Miner's Pickaxe",
+        DamageType: DamageType.Piercing,
+        Power: 14,
+        AccuracyBonus: 10,
+        ReachMetres: 2.55f,
+        ArcHalfAngleDegrees: 32f,
+        WindupSeconds: 0.28f,
+        ActiveSeconds: 0.14f,
+        RecoverySeconds: 0.36f,
+        KnockbackMetres: 1.50f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
     internal static WeaponDefinition Spear { get; } = new(
         Id: SpearId,
         Name: "Boar Spear",
@@ -108,7 +124,7 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 1,
         HasMesh: false);
 
-    internal static IReadOnlyList<WeaponDefinition> All { get; } = [Blade, Hatchet, Spear, Fists];
+    internal static IReadOnlyList<WeaponDefinition> All { get; } = [Blade, Hatchet, Pickaxe, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));

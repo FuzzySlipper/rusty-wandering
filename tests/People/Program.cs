@@ -3215,6 +3215,28 @@ Check.Section("Institutional austere culture, resident Reckoners on offices/sign
     Check.Equal("parlor-spencer", miriamNotable.Notable.Look.EnsembleId, "Miriam Delacroix resolves to parlor-spencer ensemble");
 });
 
+Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFromContent", () =>
+{
+    string[] heldGlbs =
+    [
+        "held/cavalry_sabre_1840.glb",
+        "held/camp_hatchet.glb",
+        "held/miners_pickaxe.glb",
+        "held/bullseye_lantern.glb",
+    ];
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        foreach (string path in heldGlbs)
+        {
+            using ContentReference reference = engine.Content.OpenReference(new(path));
+            using RenderResource source = engine.Animation.OpenAnimatedMeshFromContent(new(reference));
+            using Appearance look = engine.Animation.CreateAnimatedMeshAppearance(new(source));
+            Check.That(true, $"loaded held GLB '{path}' cleanly");
+        }
+    });
+});
+
 return Check.Finish("People");
 
 /// <summary>Minimal <see cref="IProductModule"/> running real <see cref="SurvivalRules.Advance"/> and <see cref="ProductSaveSlot{SurvivalState}"/> autosaves every 300 steps (#11666).</summary>
