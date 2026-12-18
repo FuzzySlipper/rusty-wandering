@@ -263,11 +263,36 @@ internal static class ItemCatalog
             Summary: "Forged double-ended delving pickaxe with rock spike and chisel edge."),
         MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
 
+    internal static CatalogItem Cutlass { get; } = new(
+        19, "cutlass", "Naval Cutlass", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "cutlass",
+            Summary: "Short heavy Pattern 1841 boarding cutlass with blackened iron basket guard."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Spadroon { get; } = new(
+        20, "spadroon", "Officer's Spadroon", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "spadroon",
+            Summary: "Slender straight gilt-hilted officer's blade built for quick thrusts."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Bowie { get; } = new(
+        21, "bowie", "Bowie Knife", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "bowie",
+            Summary: "Broad clip-point frontier belt knife with brass guard and riveted walnut grip."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem Dirk { get; } = new(
+        22, "dirk", "Sailor's Dirk", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "dirk",
+            Summary: "Compact double-edged maritime dirk with cuffed leather grip and brass quillons."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
         Meat, Hide, Claw, Cloth, Oil, Ration, Bandage, Torch,
         Hat, Coat, Gloves, Boots, Blade, Hatchet, Spear, Lantern, Buckler, Pickaxe,
+        Cutlass, Spadroon, Bowie, Dirk,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

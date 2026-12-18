@@ -38,7 +38,18 @@ if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 
 import build_starter_held as starter  # noqa: E402
+import build_blades_batch2 as batch2  # noqa: E402
 import weapon_materials as wm  # noqa: E402
+
+ALL_BUILDERS = {
+    **starter.BUILDERS,
+    **batch2.BUILDERS,
+}
+
+PROP_OUT_DIRS = {
+    **{k: starter.OUT_DIR for k in starter.BUILDERS},
+    **{k: batch2.OUT_DIR for k in batch2.BUILDERS},
+}
 
 
 # Color-coded clay tints so NB3 immediately distinguishes wood vs forged iron vs brass vs steel vs leather vs glass
@@ -150,7 +161,7 @@ def _alpha_bbox(alpha: np.ndarray, thresh: float = 0.5) -> Optional[List[int]]:
 
 
 def render_clay_4view(prop_name: str, out_dir: Path, tile_px: int = 512) -> None:
-    parts, _contact_r = starter.BUILDERS[prop_name]()
+    parts, _contact_r = ALL_BUILDERS[prop_name]()
     _assign_clay_materials(parts)
     bmin, bmax = _world_bbox(parts)
     center = (bmin + bmax) * 0.5
@@ -292,8 +303,8 @@ def _extract_quadrant_aligned(
     )
     bg_rgb = np.median(corners, axis=0)
     diff = np.linalg.norm(painted_tile[:, :, :3] - bg_rgb[None, None, :], axis=-1)
-    # Also exclude very light grey pixels within 0.055 of bg
-    fg = diff > 0.065
+    # Exclude light grey backdrop + subtle JPEG anti-alias fringe
+    fg = diff > 0.095
 
     # Remove tiny isolated specks near edges by checking 3x3 neighbor count
     nb = np.zeros(fg.shape, dtype=np.int32)
@@ -302,10 +313,14 @@ def _extract_quadrant_aligned(
             nb += np.roll(np.roll(fg.astype(np.int32), dy, axis=0), dx, axis=1)
     fg = fg & (nb >= 4)
 
-    # Border erosion by 1px before interior dilation eliminates bright backdrop fringe halo
+    # Border erosion by 2px before interior dilation eliminates bright backdrop fringe halo on thin guards
     fg_inner = fg.copy()
-    for dy, dx in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-        fg_inner &= np.roll(np.roll(fg, dy, axis=0), dx, axis=1)
+    for _ in range(2):
+        nxt = fg_inner.copy()
+        for dy, dx in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            nxt &= np.roll(np.roll(fg_inner, dy, axis=0), dx, axis=1)
+        if nxt.sum() >= 60:
+            fg_inner = nxt
 
     ys, xs = np.where(fg_inner)
     if len(xs) < 40:
@@ -316,7 +331,7 @@ def _extract_quadrant_aligned(
     cx0, cy0, cx1, cy1 = clay_bbox
 
     # Dilate interior RGB into outside before warping so edges stay rich painted color (zero grey fringe!)
-    clean_rgb = _dilate_rgb_nearest(painted_tile[:, :, :3], fg_inner, iterations=14)
+    clean_rgb = _dilate_rgb_nearest(painted_tile[:, :, :3], fg_inner, iterations=20)
 
     # Map every pixel (x, y) in clay coordinate space -> corresponding pixel in painted quadrant
     pw = max(1, px1 - px0)
@@ -361,7 +376,7 @@ def bake_nb3_painted_glb(
     alpha_path = work_dir / f"{prop_name}_clay_alpha.png"
     meta = json.loads(meta_path.read_text("utf-8"))
 
-    parts, contact_r = starter.BUILDERS[prop_name]()
+    parts, contact_r = ALL_BUILDERS[prop_name]()
     for obj, _ in parts:
         wm.set_flat_or_auto_shading(obj, angle_deg=38.0)
 
@@ -576,21 +591,25 @@ def main() -> int:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["render-clay", "bake-paint"], required=True)
-    parser.add_argument("--prop", choices=list(starter.BUILDERS.keys()), required=True)
-    parser.add_argument("--work-dir", type=Path, default=starter.OUT_DIR / "nb3_paint")
+    parser.add_argument("--prop", choices=list(ALL_BUILDERS.keys()), required=True)
+    parser.add_argument("--work-dir", type=Path, default=None)
     parser.add_argument("--painted", type=Path, default=None)
     parser.add_argument("--res", type=int, default=256)
     args = parser.parse_args(argv)
 
-    args.work_dir.mkdir(parents=True, exist_ok=True)
+    base_out = PROP_OUT_DIRS[args.prop]
+    work_dir = args.work_dir or (base_out / "nb3_paint")
+    work_dir.mkdir(parents=True, exist_ok=True)
     if args.mode == "render-clay":
-        render_clay_4view(args.prop, args.work_dir, tile_px=512)
+        render_clay_4view(args.prop, work_dir, tile_px=512)
     else:
         if args.painted is None:
             raise SystemExit("--painted is required in bake-paint mode")
-        out_glb = starter.OUT_DIR / f"{args.prop}.glb"
-        proof_png = starter.PROOF_DIR / f"{args.prop}_nb3_proof.png"
-        bake_nb3_painted_glb(args.prop, args.painted, args.work_dir, out_glb, proof_png, atlas_res=args.res)
+        out_glb = base_out / f"{args.prop}.glb"
+        proof_dir = base_out / "proofs"
+        proof_dir.mkdir(parents=True, exist_ok=True)
+        proof_png = proof_dir / f"{args.prop}_nb3_proof.png"
+        bake_nb3_painted_glb(args.prop, args.painted, work_dir, out_glb, proof_png, atlas_res=args.res)
     return 0
 
 

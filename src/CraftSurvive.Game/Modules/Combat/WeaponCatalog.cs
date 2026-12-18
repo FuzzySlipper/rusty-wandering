@@ -44,6 +44,10 @@ internal sealed record WeaponDefinition(
 internal static class WeaponCatalog
 {
     internal const string BladeId = "blade";
+    internal const string CutlassId = "cutlass";
+    internal const string SpadroonId = "spadroon";
+    internal const string BowieId = "bowie";
+    internal const string DirkId = "dirk";
     internal const string HatchetId = "hatchet";
     internal const string PickaxeId = "pickaxe";
     internal const string SpearId = "spear";
@@ -62,6 +66,66 @@ internal static class WeaponCatalog
         RecoverySeconds: 0.26f,
         KnockbackMetres: 0.85f,
         MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
+    internal static WeaponDefinition Cutlass { get; } = new(
+        Id: CutlassId,
+        Name: "Naval Cutlass",
+        DamageType: DamageType.Cutting,
+        Power: 10,
+        AccuracyBonus: 15,
+        ReachMetres: 2.55f,
+        ArcHalfAngleDegrees: 48f,
+        WindupSeconds: 0.19f,
+        ActiveSeconds: 0.13f,
+        RecoverySeconds: 0.29f,
+        KnockbackMetres: 1.10f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
+    internal static WeaponDefinition Spadroon { get; } = new(
+        Id: SpadroonId,
+        Name: "Officer's Spadroon",
+        DamageType: DamageType.Piercing,
+        Power: 8,
+        AccuracyBonus: 24,
+        ReachMetres: 3.05f,
+        ArcHalfAngleDegrees: 30f,
+        WindupSeconds: 0.15f,
+        ActiveSeconds: 0.11f,
+        RecoverySeconds: 0.24f,
+        KnockbackMetres: 0.70f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition Bowie { get; } = new(
+        Id: BowieId,
+        Name: "Bowie Knife",
+        DamageType: DamageType.Cutting,
+        Power: 8,
+        AccuracyBonus: 20,
+        ReachMetres: 2.05f,
+        ArcHalfAngleDegrees: 42f,
+        WindupSeconds: 0.12f,
+        ActiveSeconds: 0.10f,
+        RecoverySeconds: 0.20f,
+        KnockbackMetres: 0.60f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition Dirk { get; } = new(
+        Id: DirkId,
+        Name: "Sailor's Dirk",
+        DamageType: DamageType.Piercing,
+        Power: 6,
+        AccuracyBonus: 26,
+        ReachMetres: 1.95f,
+        ArcHalfAngleDegrees: 32f,
+        WindupSeconds: 0.10f,
+        ActiveSeconds: 0.09f,
+        RecoverySeconds: 0.18f,
+        KnockbackMetres: 0.45f,
+        MaxTargetsPerSwing: 1,
         HasMesh: true);
 
     internal static WeaponDefinition Hatchet { get; } = new(
@@ -124,7 +188,7 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 1,
         HasMesh: false);
 
-    internal static IReadOnlyList<WeaponDefinition> All { get; } = [Blade, Hatchet, Pickaxe, Spear, Fists];
+    internal static IReadOnlyList<WeaponDefinition> All { get; } = [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, Pickaxe, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));

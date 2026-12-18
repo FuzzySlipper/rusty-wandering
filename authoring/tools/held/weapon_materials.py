@@ -389,6 +389,30 @@ def export_assembled_glb(
     # exporting with export_yup=False preserves exact coordinates 1:1 with Rusty Engine & studio motion grip!
     total_verts = 0
     total_tris = 0
+    for obj, _mat in part_objects:
+        if obj.type != "MESH":
+            continue
+        # Remove any zero-area/degenerate triangles (e.g., razor blade tips or closed wire seams) so
+        # Rusty Engine's strict `rusty asset check` admits every sand3d GLB with 0 diagnostics.
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+        mw = obj.matrix_world
+        bad_faces = []
+        for f in bm.faces:
+            vs = [mw @ v.co for v in f.verts]
+            if len(vs) != 3:
+                bad_faces.append(f)
+                continue
+            area = 0.5 * (vs[1] - vs[0]).cross(vs[2] - vs[0]).length
+            if area < 1e-8:
+                bad_faces.append(f)
+        if bad_faces:
+            bmesh.ops.delete(bm, geom=bad_faces, context="FACES")
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj.data.update()
+
     deps = bpy.context.evaluated_depsgraph_get()
     for obj, _mat in part_objects:
         if obj.type != "MESH":

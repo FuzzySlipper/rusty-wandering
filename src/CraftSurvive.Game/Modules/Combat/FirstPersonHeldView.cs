@@ -17,6 +17,10 @@ internal sealed class FirstPersonHeldView : IDisposable
 {
     private const string RigPath = "held/parahuman-traveler.rig.json";
     private const string SabreGlbPath = "held/cavalry_sabre_1840.glb";
+    private const string CutlassGlbPath = "held/naval_cutlass_1841.glb";
+    private const string SpadroonGlbPath = "held/officer_spadroon.glb";
+    private const string BowieGlbPath = "held/bowie_knife.glb";
+    private const string DirkGlbPath = "held/sailors_dirk.glb";
     private const string HatchetGlbPath = "held/camp_hatchet.glb";
     private const string PickaxeGlbPath = "held/miners_pickaxe.glb";
     private const string LanternGlbPath = "held/bullseye_lantern.glb";
@@ -347,6 +351,14 @@ internal sealed class FirstPersonHeldView : IDisposable
 
         // Prefer authored sand3d + NB3 pixel-art GLBs when staged in content/game/held/, falling back to procedural boxes in synthetic tests.
         weapons[WeaponCatalog.BladeId] = TryLoadHeldGlb(SabreGlbPath) ?? BuildFrontierBlade();
+        if (TryLoadHeldGlb(CutlassGlbPath) is { } cutlass)
+            weapons[WeaponCatalog.CutlassId] = cutlass;
+        if (TryLoadHeldGlb(SpadroonGlbPath) is { } spadroon)
+            weapons[WeaponCatalog.SpadroonId] = spadroon;
+        if (TryLoadHeldGlb(BowieGlbPath) is { } bowie)
+            weapons[WeaponCatalog.BowieId] = bowie;
+        if (TryLoadHeldGlb(DirkGlbPath) is { } dirk)
+            weapons[WeaponCatalog.DirkId] = dirk;
         weapons[WeaponCatalog.HatchetId] = TryLoadHeldGlb(HatchetGlbPath) ?? BuildCampHatchet();
         if (TryLoadHeldGlb(PickaxeGlbPath) is { } pickaxe)
             weapons[WeaponCatalog.PickaxeId] = pickaxe;

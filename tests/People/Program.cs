@@ -3220,6 +3220,10 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
     string[] heldGlbs =
     [
         "held/cavalry_sabre_1840.glb",
+        "held/naval_cutlass_1841.glb",
+        "held/officer_spadroon.glb",
+        "held/bowie_knife.glb",
+        "held/sailors_dirk.glb",
         "held/camp_hatchet.glb",
         "held/miners_pickaxe.glb",
         "held/bullseye_lantern.glb",
