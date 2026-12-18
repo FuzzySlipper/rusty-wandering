@@ -71,8 +71,9 @@ def _finalize_and_export(
 # ---------------------------------------------------------------------------
 # 1. Hudson Bay Frontier Camp Hatchet (0.42 m overall, palm grip at z = 0)
 # ---------------------------------------------------------------------------
-def build_camp_hatchet() -> None:
-    mats = _reset_scene()
+def make_camp_hatchet() -> Tuple[List[Tuple[bpy.types.Object, str]], float]:
+    s3d.empty_scene()
+    s3d.units("m")
     s3d.facets(14)
 
     # S-curved oiled hickory haft (z = -0.105 fawn's-foot pommel -> z = +0.295 eye top)
@@ -110,27 +111,28 @@ def build_camp_hatchet() -> None:
         on=s3d.Frame((0.0, 0.0, 0.294)),
     )
 
-    # Bearded forged-iron head body (distinct eye wrap, chunky rear poll, tapering forward cheeks)
-    # Lofted along -Y (poll at y = +0.038 -> eye y = 0 -> thin cheek shoulder at y = -0.092)
-    # Cross-section lies in X-Z plane (normal=(0, -1, 0), up=(0, 0, 1))
+    # Single seamlessly-fitted bearded forged-iron head loft (poll -> eye wrap -> pinched cheeks -> razor cutting edge)
+    # Zero step or seam ridge between forged cheeks and cutting bevel — material/painted texture carries the honed transition!
     head_stations = [
         # (y_pos, thickness_x, height_z, z_center)
         (+0.038, 0.029, 0.048, 0.273),  # flat forged hammer poll face
         (+0.026, 0.032, 0.052, 0.273),  # poll cheek shoulder
         ( 0.000, 0.034, 0.055, 0.272),  # eye wrap (thickest around haft!)
-        (-0.026, 0.028, 0.058, 0.268),  # eye front pinch + slight Hudson Bay beard drop
-        (-0.056, 0.017, 0.072, 0.258),  # flared bearded cheek
-        (-0.088, 0.009, 0.088, 0.252),  # transition line into honed bevel
+        (-0.024, 0.027, 0.058, 0.268),  # eye front pinch + Hudson Bay beard drop
+        (-0.054, 0.017, 0.072, 0.258),  # flared bearded cheek
+        (-0.084, 0.010, 0.086, 0.252),  # bevel shoulder
+        (-0.104, 0.0048, 0.093, 0.250), # primary ground bevel taper
+        (-0.116, 0.0010, 0.095, 0.250), # crisp curved cutting edge
     ]
     head_secs = [
-        s3d.at(s3d.superellipse(tx, hz, n=3.2), on=s3d.Frame((0.0, yp, zc), normal=(0, -1, 0), up=(0, 0, 1)))
+        s3d.at(s3d.superellipse(tx, hz, n=2.6), on=s3d.Frame((0.0, yp, zc), normal=(0, -1, 0), up=(0, 0, 1)))
         for yp, tx, hz, zc in head_stations
     ]
     head_body = s3d.loft("hatchet_head_forged", *head_secs)
-    # Subtle hammered-iron organic irregularity on forged cheeks
-    s3d.displace(head_body, amount=0.0012, size=0.018, noise="perlin", octaves=2, seed=41)
+    # Subtle hammered-iron organic irregularity fading out cleanly before the ground bevel
+    s3d.displace(head_body, amount=0.0009, size=0.018, noise="perlin", octaves=2, seed=41)
 
-    # Distinct forged-iron eye lugs (bottom beard ears hugging the wood shoulder — classic Hudson Bay look!)
+    # Distinct forged-iron eye lugs hugging the wood shoulder (classic Hudson Bay eye transition)
     eye_collar = s3d.extrude(
         "hatchet_eye_collar",
         s3d.ellipse(0.032, 0.048),
@@ -138,34 +140,22 @@ def build_camp_hatchet() -> None:
         on=s3d.Frame((0.0, 0.0, 0.238)),
     )
 
-    # Distinct ground/honed steel cutting bevel strip (flush transition out of forged cheeks -> crisp curved bit!)
-    bevel_stations = [
-        (-0.085, 0.0086, 0.086, 0.252),
-        (-0.102, 0.0046, 0.092, 0.250),
-        (-0.115, 0.0010, 0.094, 0.250),  # crisp honed edge
-    ]
-    bevel_secs = [
-        s3d.at(s3d.ellipse(tx, hz), on=s3d.Frame((0.0, yp, zc), normal=(0, -1, 0), up=(0, 0, 1)))
-        for yp, tx, hz, zc in bevel_stations
-    ]
-    cutting_bevel = s3d.loft("hatchet_honed_edge", *bevel_secs)
-
     parts = [
         (haft, "oiled_hickory"),
         (eye_tongue, "end_grain_wood"),
         (iron_wedge, "forged_iron"),
         (head_body, "forged_iron"),
         (eye_collar, "forged_iron"),
-        (cutting_bevel, "honed_steel"),
     ]
-    _finalize_and_export("camp_hatchet", parts, mats, contact_radius=0.014)
+    return parts, 0.014
 
 
 # ---------------------------------------------------------------------------
 # 2. Prospector's Miner's Pickaxe (0.74 m haft, 0.46 m forged head span)
 # ---------------------------------------------------------------------------
-def build_miners_pickaxe() -> None:
-    mats = _reset_scene()
+def make_miners_pickaxe() -> Tuple[List[Tuple[bpy.types.Object, str]], float]:
+    s3d.empty_scene()
+    s3d.units("m")
     s3d.facets(12)
 
     # Stout oiled ash haft (palm grip at z = 0, heavy flared head eye at z = +0.52)
@@ -277,14 +267,15 @@ def build_miners_pickaxe() -> None:
         (chisel_arm, "forged_iron"),
         (chisel_tip, "honed_steel"),
     ]
-    _finalize_and_export("miners_pickaxe", parts, mats, contact_radius=0.016)
+    return parts, 0.016
 
 
 # ---------------------------------------------------------------------------
 # 3. 1840s Light Cavalry Sabre (0.93 m overall, 0.78 m curved blade)
 # ---------------------------------------------------------------------------
-def build_cavalry_sabre() -> None:
-    mats = _reset_scene()
+def make_cavalry_sabre() -> Tuple[List[Tuple[bpy.types.Object, str]], float]:
+    s3d.empty_scene()
+    s3d.units("m")
     s3d.facets(12)
 
     # 1. Cord-ribbed black leather grip (palm center at z = 0, slight forward ergonomics)
@@ -485,7 +476,7 @@ def build_cavalry_sabre() -> None:
         (blade_spine, "forged_iron"),
         (blade_edge, "honed_steel"),
     ]
-    _finalize_and_export("cavalry_sabre_1840", parts, mats, contact_radius=0.011)
+    return parts, 0.011
 
 
 # ---------------------------------------------------------------------------
@@ -493,8 +484,9 @@ def build_cavalry_sabre() -> None:
 #    Rear grip centered at (0, 0, 0), drum centered at y = -0.072,
 #    convex glowing bullseye lens facing forward (-Y -> glTF +Z)!
 # ---------------------------------------------------------------------------
-def build_bullseye_lantern() -> None:
-    mats = _reset_scene()
+def make_bullseye_lantern() -> Tuple[List[Tuple[bpy.types.Object, str]], float]:
+    s3d.empty_scene()
+    s3d.units("m")
     s3d.facets(16)
 
     cy = -0.074  # lantern drum center ahead of the rear palm grip at (0, 0, 0)
@@ -672,16 +664,24 @@ def build_bullseye_lantern() -> None:
         (rear_grip, "aged_brass"),
         (rear_grip_wrap, "ribbed_leather"),
     ]
-    _finalize_and_export("bullseye_lantern", parts, mats, contact_radius=0.010)
+    return parts, 0.010
+
+
+BUILDERS = {
+    "camp_hatchet": make_camp_hatchet,
+    "miners_pickaxe": make_miners_pickaxe,
+    "cavalry_sabre_1840": make_cavalry_sabre,
+    "bullseye_lantern": make_bullseye_lantern,
+}
 
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     PROOF_DIR.mkdir(parents=True, exist_ok=True)
-    build_camp_hatchet()
-    build_miners_pickaxe()
-    build_cavalry_sabre()
-    build_bullseye_lantern()
+    for name, fn in BUILDERS.items():
+        parts, contact_r = fn()
+        mats = wm.ensure_material_library(TEX_DIR)
+        _finalize_and_export(name, parts, mats, contact_radius=contact_r)
     print(f"Done! 4 starter held GLBs + turntable proofs written to {OUT_DIR}")
     return 0
 
