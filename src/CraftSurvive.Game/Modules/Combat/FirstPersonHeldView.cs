@@ -41,9 +41,9 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const float SwapPitchDegrees = -18f;
     private const float RecoilDurationSeconds = 0.16f;
 
-    // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig: keeps crosshair clear with arm in lower-right.
+    // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig (wy-traveler villager recipe): keeps crosshair clear with arm in lower-right.
     private static readonly Vector3 ClipCarry = new(0.055f, -0.048f, 0.030f);
-    private static readonly Vector3 ShoulderRest = new(0.1936f, -0.2573f, 0.1076f);
+    private static readonly Vector3 ShoulderRest = new(0.1789f, -0.2547f, 0.1031f);
     private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
     private static readonly Vector3 DefaultHold = new(19f, -97f, -14f);
     private static readonly Vector3 OffHandRestGrip = new(-0.30f, -0.70f, -0.15f);

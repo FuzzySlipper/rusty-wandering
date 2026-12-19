@@ -3246,6 +3246,42 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
             using Appearance look = engine.Animation.CreateAnimatedMeshAppearance(new(source));
             Check.That(true, $"loaded held GLB '{path}' cleanly");
         }
+
+        // Verify unified NPC hand-joint prop attachment via PeoplePresence.BeforeAppearanceSnapshot + PublishSnapshot.
+        Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+        TownSite site = TownSite.For(village, towns, Flat)!;
+        TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+        TownAnchor dummyAnchor = new("test", TownAnchorKind.WorkPost, (0d, 0d, 0d), 0f, 0, 0, "work", null, false);
+        ActiveTownPersonSnapshot[] active =
+        [
+            .. roster.People
+                .Where(p => PersonHeldProps.AssignFor(p) is not null)
+                .Take(3)
+                .Select((p, idx) => new ActiveTownPersonSnapshot(
+                    p,
+                    TownPersonState.Anchored,
+                    new Vector3(idx * 2f, 0f, 0f),
+                    0f,
+                    0f,
+                    "work",
+                    "test",
+                    dummyAnchor,
+                    dummyAnchor)),
+        ];
+        Check.That(active.Length > 0, "at least one active town resident receives a role-appropriate held prop");
+        using PeoplePresence presence = new(engine, p => p, archetypes: people.Archetypes, animations: people.Animations, includeGarments: true, deferredBodies: false);
+        presence.Sync(site.Key, active, Vector3.Zero);
+        presence.BeforeAppearanceSnapshot(drawn: true);
+        AppearanceFact[] facts = presence.Facts(visible: true);
+        int bodies = facts.Count(f => !f.HasParentObject);
+        int props = facts.Count(f => f.HasParentObject);
+        Check.Equal(active.Length, bodies, "emits one parent body AppearanceFact per active resident");
+        Check.Equal(active.Length, props, "emits one joint-attached child prop AppearanceFact per equipped resident");
+        Check.That(facts.Where(f => f.HasParentObject).All(f =>
+            f.ObjectId >= ProductIds.PeopleHeldPropBase && f.ObjectId < ProductIds.PeopleHeldPropBase + (ulong)ProductIds.PeopleHeldPropLimit),
+            "child prop ObjectIds stay inside ProductIds.PeopleHeldPropBase range");
+        engine.Graphics.PublishSnapshot(facts);
+        presence.AfterAppearanceSnapshot(drawn: true);
     });
 });
 

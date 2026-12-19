@@ -197,6 +197,10 @@ internal static class ProductIds
     internal const ulong PeopleAppearanceBase = 0x9_4000UL;
     internal const int PeopleAppearanceLimit = 0x400;
 
+    /// <summary>Joint-attached held tools, blades, and lanterns carried by visible town residents.</summary>
+    internal const ulong PeopleHeldPropBase = 0x9_4400UL;
+    internal const int PeopleHeldPropLimit = 0x400;
+
     /// <summary>Reserved 3D parahuman portrait object (#11641), placed in the portrait frame's window.</summary>
     internal const ulong PeoplePortraitId = 0x9_4800UL;
     internal const ulong PeoplePortraitLightId = 0x9_4801UL;

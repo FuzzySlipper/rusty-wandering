@@ -53,6 +53,7 @@ internal sealed class PeoplePresence : IDisposable
     internal const string ClipIdle = "idle";
     internal const string ClipRelaxedIdle = "relaxed_idle";
     internal const string ClipWork = "work";
+    internal const string ClipCrossedArms = "crossed_arms";
     internal const string ClipWalk = "walk";
     internal const string ClipStroll = "stroll";
 
@@ -115,6 +116,9 @@ internal sealed class PeoplePresence : IDisposable
         internal float LookAtPitchRad { get; set; }
         internal bool LookAtApplied { get; set; }
         internal ActiveTownPersonSnapshot LastSnapshot { get; set; }
+        internal PersonHeldPropBinding? HeldProp { get; set; }
+        internal ulong? HeldPropObjectId { get; set; }
+        internal bool PropHung { get; set; }
     }
 
     private sealed class RetiredResources
@@ -180,6 +184,7 @@ internal sealed class PeoplePresence : IDisposable
 
     private readonly IEngineContext engine;
     private readonly Func<Vector3, Vector3> toLocal;
+    private readonly PersonHeldProps heldProps;
     private readonly ParahumanArchetypeCatalog? archetypes;
     private readonly PeopleAnimationsConfig animations;
     private readonly bool deferredBodies;
@@ -212,6 +217,7 @@ internal sealed class PeoplePresence : IDisposable
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
+        heldProps = new PersonHeldProps(this.engine);
         this.archetypes = archetypes;
         this.animations = animations ?? PeopleAnimationsConfig.Default;
         this.deferredBodies = deferredBodies;
@@ -345,28 +351,72 @@ internal sealed class PeoplePresence : IDisposable
         }
     }
 
-    /// <summary>Emits <see cref="AppearanceFact"/> records for every ready visible resident in the active town.</summary>
+    /// <summary>
+    /// Hangs each newly ready or re-entered resident's held tool/weapon/lantern onto its hand joint via
+    /// <see cref="MeshJointAttachment"/> right before <c>PublishSnapshot</c> (matching <c>WildlifeMeshBodies</c> #10956).
+    /// </summary>
+    internal void BeforeAppearanceSnapshot(bool drawn)
+    {
+        if (disposed) return;
+        if (!drawn)
+        {
+            foreach (ResidentBody entry in residents.Values)
+                entry.PropHung = false;
+            return;
+        }
+
+        foreach (ResidentBody entry in residents.Values)
+        {
+            if (entry.PropHung || !entry.Ready || entry.Appearance is not Appearance bodyLook)
+                continue;
+            if (entry.HeldProp is not PersonHeldPropBinding prop || entry.HeldPropObjectId is not ulong propId)
+                continue;
+            if (heldProps.TryGetAppearance(prop.ContentPath) is not Appearance propLook)
+                continue;
+
+            Vector3 localPos = toLocal(entry.LastSnapshot.WorldPos);
+            Quaternion rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LastSnapshot.YawRadians);
+            AppearanceFact bodyFact = new(entry.ObjectId, false, 0, new Transform(localPos, rot, Vector3.One), bodyLook, true, RenderLayer.Scene);
+            AppearanceFact propFact = new(propId, true, entry.ObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene);
+            engine.Graphics.PublishChanges(new(
+                new[] { bodyFact, propFact },
+                ReadOnlyMemory<ulong>.Empty,
+                new[] { new MeshJointAttachment(propId, prop.JointName) }));
+            entry.PropHung = true;
+        }
+    }
+
+    /// <summary>Emits <see cref="AppearanceFact"/> records for every ready visible resident and any attached held prop in the active town.</summary>
     internal AppearanceFact[] Facts(bool visible)
     {
         if (disposed || !visible || residents.Count == 0)
         {
             foreach (ResidentBody entry in residents.Values)
+            {
                 entry.InSnapshot = false;
+                entry.PropHung = false;
+            }
             return [];
         }
 
-        List<AppearanceFact> facts = new(residents.Count);
+        List<AppearanceFact> facts = new(residents.Count * 2);
         foreach (ResidentBody entry in residents.Values)
         {
             if (!entry.Ready || entry.Appearance is not Appearance appearance)
             {
                 entry.InSnapshot = false;
+                entry.PropHung = false;
                 continue;
             }
 
             Vector3 localPos = toLocal(entry.LastSnapshot.WorldPos);
             Quaternion rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LastSnapshot.YawRadians);
             facts.Add(new AppearanceFact(entry.ObjectId, false, 0, new Transform(localPos, rot, Vector3.One), appearance, true, RenderLayer.Scene));
+            if (entry.PropHung && entry.HeldProp is PersonHeldPropBinding prop && entry.HeldPropObjectId is ulong propId
+                && heldProps.TryGetAppearance(prop.ContentPath) is Appearance propLook)
+            {
+                facts.Add(new AppearanceFact(propId, true, entry.ObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene));
+            }
             entry.InSnapshot = true;
         }
 
@@ -430,7 +480,7 @@ internal sealed class PeoplePresence : IDisposable
 
             // Tier 1: Declarative base full-body clip playback with smooth FadeSeconds crossfade.
             (string desiredClip, float desiredSpeed, float fadeSeconds) = SelectClip(
-                entry.LastSnapshot, animations, entry.IdleVariantEpoch);
+                entry.LastSnapshot, animations, entry.IdleVariantEpoch, holdingProp: entry.HeldProp.HasValue);
             float quantizedSpeed = MathF.Round(desiredSpeed / SpeedQuantizeStep) * SpeedQuantizeStep;
             bool changed = !entry.Playing
                 || !string.Equals(entry.PlayingClip, desiredClip, StringComparison.Ordinal)
@@ -518,6 +568,7 @@ internal sealed class PeoplePresence : IDisposable
         if (disposed) return;
         RetireAll();
         FlushRetired();
+        heldProps.Dispose();
         idPool.Clear();
         if (bundle is CharacterBundleHandle b)
         {
@@ -578,11 +629,17 @@ internal sealed class PeoplePresence : IDisposable
         CharacterBodyRequest request = new(
             bundle!.Value, recipe, CharacterLod.Low, clipPack!, CrowdSkinTextureSize, Nearest: true, Deferred: deferredBodies, SoftSlots: "");
         CharacterBody body = engine.Characters.CreateBody(request);
+        PersonHeldPropBinding? propBinding = PersonHeldProps.AssignFor(snap.Person);
+        ulong? propObjectId = propBinding is not null
+            ? ProductIds.PeopleHeldPropBase + (objectId - ProductIds.PeopleAppearanceBase)
+            : null;
         ResidentBody entry = new(snap.Person.Id, objectId, body, snap.Person.RecipeSeed)
         {
             LastSnapshot = snap,
             LastActivity = snap.Activity,
             NextIdleVariationAt = animClockSeconds + NextIdleVariationDuration(snap.Person.Id, 0),
+            HeldProp = propBinding,
+            HeldPropObjectId = propObjectId,
         };
         if (body.Ready)
             FinalizeReadyBody(entry, body);
@@ -856,7 +913,8 @@ internal sealed class PeoplePresence : IDisposable
     internal static (string ClipId, float Speed, float FadeSeconds) SelectClip(
         ActiveTownPersonSnapshot snap,
         PeopleAnimationsConfig config,
-        int variantEpoch)
+        int variantEpoch,
+        bool holdingProp = false)
     {
         if (snap.State == TownPersonState.Walking && snap.Stride >= WalkStrideThreshold)
         {
@@ -866,7 +924,7 @@ internal sealed class PeoplePresence : IDisposable
                     ? "locomotion.stroll"
                     : "locomotion.walk";
             PeopleAnimationStateSpec state = config.States[locoKey];
-            string clip = PickWeightedClip(state.Choices, TownPopulation.Unit($"loco-clip|{snap.Person.Id.Value}|{locoKey}"));
+            string clip = PickWeightedClip(state.Choices, TownPopulation.Unit($"loco-clip|{snap.Person.Id.Value}|{locoKey}"), excludeClip: null);
             float speed = Math.Clamp(0.65f + (snap.Stride * 0.55f), state.MinRate, state.MaxRate);
             return (clip, speed, state.FadeSeconds);
         }
@@ -876,20 +934,27 @@ internal sealed class PeoplePresence : IDisposable
             idleState = config.States["idle.default"];
 
         double pick = TownPopulation.Unit($"idle-clip|{snap.Person.Id.Value}|{snap.Activity}|{variantEpoch}");
-        string idleClip = PickWeightedClip(idleState.Choices, pick);
+        string idleClip = PickWeightedClip(idleState.Choices, pick, excludeClip: holdingProp ? ClipCrossedArms : null);
         float rate = idleState.MinRate + ((float)TownPopulation.Unit($"idle-rate|{snap.Person.Id.Value}|{variantEpoch}") * (idleState.MaxRate - idleState.MinRate));
         return (idleClip, rate, idleState.FadeSeconds);
     }
 
-    private static string PickWeightedClip(PeopleAnimationChoice[] choices, double unit)
+    private static string PickWeightedClip(PeopleAnimationChoice[] choices, double unit, string? excludeClip)
     {
         double total = 0;
-        for (int i = 0; i < choices.Length; i++) total += choices[i].Weight;
+        for (int i = 0; i < choices.Length; i++)
+        {
+            if (excludeClip is not null && string.Equals(choices[i].ClipId, excludeClip, StringComparison.Ordinal))
+                continue;
+            total += choices[i].Weight;
+        }
         if (total <= 0) return choices[0].ClipId;
         double target = Math.Clamp(unit, 0d, 0.9999999d) * total;
         double acc = 0;
         for (int i = 0; i < choices.Length; i++)
         {
+            if (excludeClip is not null && string.Equals(choices[i].ClipId, excludeClip, StringComparison.Ordinal))
+                continue;
             acc += choices[i].Weight;
             if (target <= acc) return choices[i].ClipId;
         }

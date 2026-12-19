@@ -1143,6 +1143,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             AddOverworldFacts(snapshotFacts);
             if (!observerCamera.Schematic) Gather("horizon", () => horizon.Facts);
             Gather("town", TownFacts);
+            peoplePresence?.BeforeAppearanceSnapshot(drawn: watched && sceneDrawn);
             Gather("people", PeopleFacts);
             if (!observerCamera.Schematic) Gather("style", StyleFacts);
             facts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(snapshotFacts);
