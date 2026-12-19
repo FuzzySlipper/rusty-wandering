@@ -82,8 +82,8 @@ internal sealed class CombatModule : IProductModule
         ApplyWeapon(targetId);
     }
 
-    /// <summary>Shows or hides the off-hand brass bullseye expedition lantern in first-person view.</summary>
-    internal void SyncOffHandLantern(bool carried) => heldView.SetOffHandLantern(carried);
+    /// <summary>Shows or hides the equipped off-hand utility item (lantern, pitch torch) in first-person view.</summary>
+    internal void SyncOffHandItem(string? itemId) => heldView.SetOffHandItem(itemId);
 
     private void ApplyWeapon(string targetId)
     {

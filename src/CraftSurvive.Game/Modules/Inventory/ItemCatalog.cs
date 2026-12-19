@@ -305,12 +305,37 @@ internal static class ItemCatalog
             Summary: "Strapped naturalist's masonry hammer and tapered rock-splitting pick."),
         MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
 
+    internal static CatalogItem BlacksmithHammer { get; } = new(
+        26, "blacksmith_hammer", "Blacksmith's Hammer", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "blacksmith_hammer",
+            Summary: "Heavy cross-peen forging hammer with octagonal striking face and ash haft."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Handsaw { get; } = new(
+        27, "handsaw", "Carpenter's Hand-Saw", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "handsaw",
+            Summary: "Tempered crosscut saw with carved walnut grip and brass split-nut medallions."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Alpenstock { get; } = new(
+        28, "alpenstock", "Iron-Shod Alpenstock", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "alpenstock",
+            Summary: "Mountain ash expedition staff fitted with forged alpine spike and trail hook."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem PitchTorch { get; } = new(
+        29, "pitch_torch", "Iron-Caged Pitch Torch", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand, Warmth: 0.14d,
+            Summary: "Tarred oakum expedition torch in a wrought-iron fire basket with drip cup."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
         Meat, Hide, Claw, Cloth, Oil, Ration, Bandage, Torch,
         Hat, Coat, Gloves, Boots, Blade, Hatchet, Spear, Lantern, Buckler, Pickaxe,
         Cutlass, Spadroon, Bowie, Dirk, FellingAxe, Billhook, RockPick,
+        BlacksmithHammer, Handsaw, Alpenstock, PitchTorch,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

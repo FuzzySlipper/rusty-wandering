@@ -292,7 +292,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             survival.GearWarmth = totals.Warmth;
             survival.GearWaterproof = totals.Waterproof;
             combat.SyncEquippedWeapon(totals.MainHandWeaponId);
-            combat.SyncOffHandLantern(inventory.Equipped().Any(e => e.Slot == EquipmentSlot.OffHand && e.Item.Id == ItemCatalog.Lantern.Id));
+            combat.SyncOffHandItem(inventory.Equipped().Where(e => e.Slot == EquipmentSlot.OffHand).Select(e => e.Item.Id).FirstOrDefault());
         };
         player.InteractButtonHandler = combat.TryPressFocusedButton;
         player.CombatHud = () => combat.HudSummary;

@@ -40,18 +40,21 @@ if str(THIS_DIR) not in sys.path:
 import build_starter_held as starter  # noqa: E402
 import build_blades_batch2 as batch2  # noqa: E402
 import build_tools_batch3 as batch3  # noqa: E402
+import build_trade_batch4 as batch4  # noqa: E402
 import weapon_materials as wm  # noqa: E402
 
 ALL_BUILDERS = {
     **starter.BUILDERS,
     **batch2.BUILDERS,
     **batch3.BUILDERS,
+    **batch4.BUILDERS,
 }
 
 PROP_OUT_DIRS = {
     **{k: starter.OUT_DIR for k in starter.BUILDERS},
     **{k: batch2.OUT_DIR for k in batch2.BUILDERS},
     **{k: batch3.OUT_DIR for k in batch3.BUILDERS},
+    **{k: batch4.OUT_DIR for k in batch4.BUILDERS},
 }
 
 

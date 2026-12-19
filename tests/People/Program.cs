@@ -3229,8 +3229,12 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/woodsman_billhook.glb",
         "held/miners_pickaxe.glb",
         "held/geologists_rock_pick.glb",
+        "held/blacksmith_hammer.glb",
+        "held/carpenters_handsaw.glb",
+        "held/alpenstock.glb",
         "held/boar_spear.glb",
         "held/bullseye_lantern.glb",
+        "held/pitch_torch.glb",
     ];
     using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
     host.Call(engine =>

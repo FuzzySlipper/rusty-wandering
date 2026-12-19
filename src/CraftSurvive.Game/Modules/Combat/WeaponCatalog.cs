@@ -53,6 +53,9 @@ internal static class WeaponCatalog
     internal const string BillhookId = "billhook";
     internal const string PickaxeId = "pickaxe";
     internal const string RockPickId = "rock_pick";
+    internal const string BlacksmithHammerId = "blacksmith_hammer";
+    internal const string HandsawId = "handsaw";
+    internal const string AlpenstockId = "alpenstock";
     internal const string SpearId = "spear";
     internal const string FistsId = "fists";
 
@@ -206,6 +209,51 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 1,
         HasMesh: true);
 
+    internal static WeaponDefinition BlacksmithHammer { get; } = new(
+        Id: BlacksmithHammerId,
+        Name: "Blacksmith's Hammer",
+        DamageType: DamageType.Blunt,
+        Power: 14,
+        AccuracyBonus: 12,
+        ReachMetres: 2.15f,
+        ArcHalfAngleDegrees: 40f,
+        WindupSeconds: 0.24f,
+        ActiveSeconds: 0.13f,
+        RecoverySeconds: 0.32f,
+        KnockbackMetres: 1.65f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition Handsaw { get; } = new(
+        Id: HandsawId,
+        Name: "Carpenter's Hand-Saw",
+        DamageType: DamageType.Cutting,
+        Power: 7,
+        AccuracyBonus: 16,
+        ReachMetres: 2.25f,
+        ArcHalfAngleDegrees: 44f,
+        WindupSeconds: 0.17f,
+        ActiveSeconds: 0.12f,
+        RecoverySeconds: 0.25f,
+        KnockbackMetres: 0.65f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition Alpenstock { get; } = new(
+        Id: AlpenstockId,
+        Name: "Iron-Shod Alpenstock",
+        DamageType: DamageType.Blunt,
+        Power: 8,
+        AccuracyBonus: 22,
+        ReachMetres: 3.30f,
+        ArcHalfAngleDegrees: 32f,
+        WindupSeconds: 0.18f,
+        ActiveSeconds: 0.12f,
+        RecoverySeconds: 0.28f,
+        KnockbackMetres: 1.30f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
     internal static WeaponDefinition Spear { get; } = new(
         Id: SpearId,
         Name: "Boar Spear",
@@ -237,7 +285,7 @@ internal static class WeaponCatalog
         HasMesh: false);
 
     internal static IReadOnlyList<WeaponDefinition> All { get; } =
-        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, Spear, Fists];
+        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));

@@ -26,8 +26,12 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string BillhookGlbPath = "held/woodsman_billhook.glb";
     private const string PickaxeGlbPath = "held/miners_pickaxe.glb";
     private const string RockPickGlbPath = "held/geologists_rock_pick.glb";
+    private const string BlacksmithHammerGlbPath = "held/blacksmith_hammer.glb";
+    private const string HandsawGlbPath = "held/carpenters_handsaw.glb";
+    private const string AlpenstockGlbPath = "held/alpenstock.glb";
     private const string SpearGlbPath = "held/boar_spear.glb";
     private const string LanternGlbPath = "held/bullseye_lantern.glb";
+    private const string PitchTorchGlbPath = "held/pitch_torch.glb";
     private const string IdleClipName = "ual_sword_idle";
     private const string AttackClipName = "ual_sword_attack";
     private const float IdleClipSeconds = 1.667f;
@@ -43,20 +47,25 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
     private static readonly Vector3 DefaultHold = new(19f, -97f, -14f);
     private static readonly Vector3 OffHandRestGrip = new(-0.30f, -0.70f, -0.15f);
-    private static readonly Vector3 OffHandLanternGrip = new(-0.24f, -0.22f, -0.44f);
+    private static readonly Vector3 OffHandUtilityGrip = new(-0.24f, -0.22f, -0.44f);
     private static readonly Vector3 OffHandLanternOffset = new(0.026f, -0.010f, -0.026f);
-    private static readonly Vector3 OffHandLanternHold = new(-84f, 0f, 16f);
+    private static readonly Vector3 OffHandTorchOffset = new(0.014f, -0.024f, -0.018f);
+    private static readonly Vector3 OffHandUtilityHold = new(-84f, 0f, 16f);
     private static readonly Vector3 WeaponHandHold = new(-106f, 0f, -68f);
 
     // Long-hafted 2-hand tools choke slightly up the shaft in one-hand FPS idle so the full forged head stays framed cleanly.
     private static readonly Vector3 FellingAxeGripOffset = new(0f, 0f, -0.18f);
     private static readonly Vector3 BoarSpearGripOffset = new(0f, 0f, -0.34f);
+    private static readonly Vector3 AlpenstockGripOffset = new(0f, 0f, -0.30f);
 
     // Canonical sand3d held GLBs use +Y = business end, +Z = cutting edge / lens forward, +X = right.
     // FirstPersonHeldView's palm hold expects -Z = business end, +Y = cutting edge, +X = right (-90° around X).
     private static readonly Quaternion CanonicalHeldTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI * 0.5f);
     // Bullseye lantern sits upright in the left hand with its convex lens aimed forward (-Z) and slightly inward for a 3/4 read.
     private static readonly Quaternion OffHandLanternTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI - 0.24f);
+    // Iron-caged pitch torch tilts slightly forward & outward in the left hand to keep embers clear of the face.
+    private static readonly Quaternion OffHandTorchTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.14f) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.08f));
 
     private static readonly ArmClip AttackClip = new(
         AttackClipName,
@@ -75,8 +84,8 @@ internal sealed class FirstPersonHeldView : IDisposable
     private readonly IEngineContext engine;
     private readonly ProductContent content;
     private readonly Dictionary<string, (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)> weapons = [];
+    private readonly Dictionary<string, (Appearance Look, Vector3 Offset, Quaternion Turn)> offHandItems = [];
     private readonly List<RenderResource> glbSources = [];
-    private Appearance? lanternLook;
     private Material? metalMaterial;
     private Material? woodMaterial;
     private FirstPersonArms? arms;
@@ -84,7 +93,7 @@ internal sealed class FirstPersonHeldView : IDisposable
     private string? glbProblem;
     private bool initialized;
     private bool armsPublished;
-    private bool offHandLantern;
+    private string? activeOffHandId;
     private bool disposed;
 
     private double idleClock;
@@ -119,7 +128,8 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     internal bool ArmsLoaded => arms is not null;
     internal bool UsesAuthoredGlb(string weaponId) => weapons.TryGetValue(weaponId, out var w) && w.Mesh is null;
-    internal bool LanternLoaded => lanternLook is not null;
+    internal bool LanternLoaded => offHandItems.ContainsKey("lantern");
+    internal bool OffHandItemLoaded(string itemId) => offHandItems.ContainsKey(itemId);
     internal string? GlbProblem => glbProblem;
     internal string StatusSummary => arms is not null
         ? $"parahuman-traveler (weapon={shownWeaponId}{(glbProblem is not null ? $", glbErr={glbProblem}" : "")})"
@@ -137,7 +147,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
     }
 
-    internal void SetOffHandLantern(bool carried) => offHandLantern = carried;
+    internal void SetOffHandItem(string? itemId) => activeOffHandId = string.IsNullOrWhiteSpace(itemId) ? null : itemId;
 
     internal void TriggerRecoil(float strength = 1.0f)
     {
@@ -224,16 +234,16 @@ internal sealed class FirstPersonHeldView : IDisposable
                 RenderLayer.Viewmodel);
         }
 
-        if (offHandLantern && lanternLook is not null)
+        if (activeOffHandId is not null && offHandItems.TryGetValue(activeOffHandId, out var offHand))
         {
-            Vector3 lanternPos = OffHandLanternGrip + OffHandLanternOffset + (swayMove * 0.75f);
-            Quaternion lanternTurn = Quaternion.Normalize(HeldFrames.Turn(swayTurn * 0.6f) * OffHandLanternTurn);
+            Vector3 offHandPos = OffHandUtilityGrip + offHand.Offset + (swayMove * 0.75f);
+            Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn(swayTurn * 0.6f) * offHand.Turn);
             yield return new AppearanceFact(
                 ProductIds.FirstPersonOffHandObject,
                 false,
                 0UL,
-                new Transform(lanternPos, lanternTurn, Vector3.One),
-                lanternLook,
+                new Transform(offHandPos, offHandTurn, Vector3.One),
+                offHand.Look,
                 true,
                 RenderLayer.Viewmodel);
         }
@@ -266,8 +276,9 @@ internal sealed class FirstPersonHeldView : IDisposable
             entry.Mesh?.Dispose();
         }
         weapons.Clear();
-        lanternLook?.Dispose();
-        lanternLook = null;
+        foreach (var entry in offHandItems.Values)
+            entry.Look.Dispose();
+        offHandItems.Clear();
         foreach (RenderResource source in glbSources)
             source.Dispose();
         glbSources.Clear();
@@ -284,8 +295,8 @@ internal sealed class FirstPersonHeldView : IDisposable
         return new HandAim(grip, look, WeaponHandHold, 0f, ElbowPole, ShapeClip: true);
     }
 
-    private HandAim OffAim() => offHandLantern
-        ? new(OffHandLanternGrip + (swayMove * 0.75f), Quaternion.Identity, OffHandLanternHold, 0f, HeldFrames.Mirror(ElbowPole), Reach: 1f)
+    private HandAim OffAim() => activeOffHandId is not null && offHandItems.ContainsKey(activeOffHandId)
+        ? new(OffHandUtilityGrip + (swayMove * 0.75f), Quaternion.Identity, OffHandUtilityHold, 0f, HeldFrames.Mirror(ElbowPole), Reach: 1f)
         : new(OffHandRestGrip, Quaternion.Identity, null, 0f, HeldFrames.Mirror(ElbowPole), Reach: 1f);
 
     private (Vector3 Move, Vector3 Turn) SampleRecoil()
@@ -376,10 +387,18 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.PickaxeId] = pickaxe;
         if (TryLoadHeldGlb(RockPickGlbPath) is { } rockPick)
             weapons[WeaponCatalog.RockPickId] = rockPick;
+        if (TryLoadHeldGlb(BlacksmithHammerGlbPath) is { } hammer)
+            weapons[WeaponCatalog.BlacksmithHammerId] = hammer;
+        if (TryLoadHeldGlb(HandsawGlbPath) is { } handsaw)
+            weapons[WeaponCatalog.HandsawId] = handsaw;
+        if (TryLoadHeldGlb(AlpenstockGlbPath, gripOffset: AlpenstockGripOffset) is { } alpenstock)
+            weapons[WeaponCatalog.AlpenstockId] = alpenstock;
         weapons[WeaponCatalog.SpearId] = TryLoadHeldGlb(SpearGlbPath, gripOffset: BoarSpearGripOffset) ?? BuildBoarSpear();
 
         if (TryLoadHeldGlb(LanternGlbPath, OffHandLanternTurn) is { } lantern)
-            lanternLook = lantern.Look;
+            offHandItems["lantern"] = (lantern.Look, OffHandLanternOffset, OffHandLanternTurn);
+        if (TryLoadHeldGlb(PitchTorchGlbPath, OffHandTorchTurn) is { } pitchTorch)
+            offHandItems["pitch_torch"] = (pitchTorch.Look, OffHandTorchOffset, OffHandTorchTurn);
     }
 
     private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)? TryLoadHeldGlb(
