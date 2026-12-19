@@ -533,6 +533,36 @@ internal static class ItemCatalog
             Summary: "1850s blackened bridle-leather paper-cartridge box with overhanging front flap and domed oval tarnished-brass medallion plate."),
         MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
 
+    internal static CatalogItem TinCanteen { get; } = new(
+        64, "tin_canteen", "Wool-Covered Tin Canteen", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s flattened pewter-tin drum canteen stitched in coarse olive-drab wool felt with a chained cork stopper and iron sling loops."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem Tinderbox { get; } = new(
+        65, "tinderbox", "Brass Pocket Tinderbox", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1830s hammered antique-brass oval pocket tinderbox holding charcloth, a scrolled forged-iron firesteel striker, and chipped flint."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem PocketWatch { get; } = new(
+        66, "pocket_watch", "Hunter Pocket Watch", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s engraved antique-brass open-lid hunter pocket watch with cream porcelain dial, blued-steel spade hands, and fluted onion crown."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem MapCase { get; } = new(
+        67, "map_case", "Surveyor's Map Case", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s cylindrical waxed saddle-leather dispatch and map tube with stitched end caps, brass roller buckle cinch strap, and sling D-rings."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem FishingCreel { get; } = new(
+        68, "fishing_creel", "Wicker Fishing Creel", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s curved D-shaped woven willow wicker angler's creel with slotted lid, dark leather rim binding, and tarnished-brass buckle clasp."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -548,6 +578,7 @@ internal static class ItemCatalog
         KentuckyRifle, DragoonRevolver, DragoonShoulderStock, PepperboxRevolver, PocketDerringer,
         CoachGun, BreechCarbine, DuelingPistol, RevolvingRifle,
         PowderHorn, PowderFlask, CapPouch, BulletMold, CartridgeBox,
+        TinCanteen, Tinderbox, PocketWatch, MapCase, FishingCreel,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

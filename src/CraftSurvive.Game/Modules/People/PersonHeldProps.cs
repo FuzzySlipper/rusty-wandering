@@ -97,7 +97,7 @@ internal sealed class PersonHeldProps : IDisposable
                 4UL => RightTool("held/trench_mattock.glb"),
                 _ => RightTool("held/trench_spade.glb"),
             },
-            "dockhand" => (h % 8UL) switch
+            "dockhand" => (h % 9UL) switch
             {
                 0UL => RightTool("held/naval_cutlass_1841.glb"),
                 1UL => LeftUtility("held/bullseye_lantern.glb"),
@@ -106,9 +106,10 @@ internal sealed class PersonHeldProps : IDisposable
                 4UL => LeftUtility("held/brass_spyglass.glb"),
                 5UL => RightTool("held/percussion_pistol.glb"),
                 6UL => RightTool("held/brass_blunderbuss.glb"),
+                7UL => LeftUtility("held/fishing_creel.glb"),
                 _ => RightStaff("held/harbour_gaff.glb"),
             },
-            "traveller" => (h % 23UL) switch
+            "traveller" => (h % 26UL) switch
             {
                 0UL => RightStaff("held/alpenstock.glb"),
                 1UL => RightStaff("held/boar_spear.glb"),
@@ -132,10 +133,13 @@ internal sealed class PersonHeldProps : IDisposable
                 19UL => LeftUtility("held/powder_horn.glb"),
                 20UL => LeftUtility("held/powder_flask.glb"),
                 21UL => LeftUtility("held/cap_pouch.glb"),
-                _ => LeftUtility("held/cartridge_box.glb"),
+                22UL => LeftUtility("held/cartridge_box.glb"),
+                23UL => LeftUtility("held/tin_canteen.glb"),
+                24UL => LeftUtility("held/tinderbox.glb"),
+                _ => LeftUtility("held/map_case.glb"),
             },
             "butcher" => RightTool("held/bowie_knife.glb"),
-            "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 11UL) switch
+            "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 13UL) switch
             {
                 0UL => LeftUtility("held/bullseye_lantern.glb"),
                 1UL => LeftUtility("held/pitch_torch.glb"),
@@ -147,12 +151,15 @@ internal sealed class PersonHeldProps : IDisposable
                 7UL => RightTool("held/pocket_derringer.glb"),
                 8UL => RightTool("held/dueling_pistol.glb"),
                 9UL => LeftUtility("held/bullet_mold.glb"),
+                10UL => LeftUtility("held/pocket_watch.glb"),
+                11UL => LeftUtility("held/map_case.glb"),
                 _ => null,
             },
-            "townsfolk" or "tavern-hand" => (h % 5UL) switch
+            "townsfolk" or "tavern-hand" => (h % 6UL) switch
             {
                 0UL => LeftUtility("held/bullseye_lantern.glb"),
                 1UL => RightStaff("held/alpenstock.glb"),
+                2UL => LeftUtility("held/fishing_creel.glb"),
                 _ => null,
             },
             _ => null,

@@ -68,6 +68,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string CapPouchGlbPath = "held/cap_pouch.glb";
     private const string BulletMoldGlbPath = "held/bullet_mold.glb";
     private const string CartridgeBoxGlbPath = "held/cartridge_box.glb";
+    private const string TinCanteenGlbPath = "held/tin_canteen.glb";
+    private const string TinderboxGlbPath = "held/tinderbox.glb";
+    private const string PocketWatchGlbPath = "held/pocket_watch.glb";
+    private const string MapCaseGlbPath = "held/map_case.glb";
+    private const string FishingCreelGlbPath = "held/fishing_creel.glb";
     private const string IdleClipName = "ual_sword_idle";
     private const string AttackClipName = "ual_sword_attack";
     private const float IdleClipSeconds = 1.667f;
@@ -94,6 +99,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 OffHandCapPouchOffset = new(0.026f, 0.028f, -0.014f);
     private static readonly Vector3 OffHandBulletMoldOffset = new(0.026f, 0.032f, -0.022f);
     private static readonly Vector3 OffHandCartridgeBoxOffset = new(0.032f, 0.024f, -0.020f);
+    private static readonly Vector3 OffHandTinCanteenOffset = new(0.028f, 0.020f, -0.018f);
+    private static readonly Vector3 OffHandTinderboxOffset = new(0.030f, 0.044f, -0.012f);
+    private static readonly Vector3 OffHandPocketWatchOffset = new(0.032f, 0.048f, -0.010f);
+    private static readonly Vector3 OffHandMapCaseOffset = new(0.024f, 0.018f, -0.022f);
+    private static readonly Vector3 OffHandFishingCreelOffset = new(0.036f, 0.012f, -0.024f);
     private static readonly Vector3 OffHandUtilityHold = new(-84f, 0f, 16f);
     private static readonly Vector3 WeaponHandHold = new(-106f, 0f, -68f);
 
@@ -162,6 +172,21 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Blackened bridle-leather paper-cartridge box turns 3/4 inward so the domed oval brass medallion, stitched flap, and side D-rings shine cleanly.
     private static readonly Quaternion OffHandCartridgeBoxTurn = Quaternion.Normalize(
         Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.46f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.14f));
+    // Wool-covered tin drum canteen turns 3/4 toward the eye so the stitched wool cover, pewter rim, cork stopper, and brass tether chain read crisply.
+    private static readonly Quaternion OffHandTinCanteenTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.44f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.10f));
+    // Open oval brass pocket tinderbox tilts up toward the viewer so the open lid, forged C-shaped firesteel, and flint show cleanly inside the palm.
+    private static readonly Quaternion OffHandTinderboxTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.30f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.22f));
+    // Open-lid hunter pocket watch faces right back toward the player's eye so the porcelain dial, blued hands, and engraved hunter lid read crisply.
+    private static readonly Quaternion OffHandPocketWatchTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.24f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.18f));
+    // Cylindrical stitched saddle-leather map case tilts gently forward-inward so the roller buckle cinch strap, end caps, and brass D-rings read clearly.
+    private static readonly Quaternion OffHandMapCaseTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.48f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.22f) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.16f));
+    // Curved woven willow wicker fishing creel turns 3/4 inward so the basket weave, dark leather rim binding, and brass front buckle clasp read cleanly.
+    private static readonly Quaternion OffHandFishingCreelTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.48f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.16f));
 
     private static readonly ArmClip AttackClip = new(
         AttackClipName,
@@ -818,6 +843,16 @@ internal sealed class FirstPersonHeldView : IDisposable
             offHandItems["bullet_mold"] = (bulletMold.Look, OffHandBulletMoldOffset, OffHandBulletMoldTurn);
         if (TryLoadHeldGlb(CartridgeBoxGlbPath, OffHandCartridgeBoxTurn) is { } cartridgeBox)
             offHandItems["cartridge_box"] = (cartridgeBox.Look, OffHandCartridgeBoxOffset, OffHandCartridgeBoxTurn);
+        if (TryLoadHeldGlb(TinCanteenGlbPath, OffHandTinCanteenTurn) is { } tinCanteen)
+            offHandItems["tin_canteen"] = (tinCanteen.Look, OffHandTinCanteenOffset, OffHandTinCanteenTurn);
+        if (TryLoadHeldGlb(TinderboxGlbPath, OffHandTinderboxTurn) is { } tinderbox)
+            offHandItems["tinderbox"] = (tinderbox.Look, OffHandTinderboxOffset, OffHandTinderboxTurn);
+        if (TryLoadHeldGlb(PocketWatchGlbPath, OffHandPocketWatchTurn) is { } pocketWatch)
+            offHandItems["pocket_watch"] = (pocketWatch.Look, OffHandPocketWatchOffset, OffHandPocketWatchTurn);
+        if (TryLoadHeldGlb(MapCaseGlbPath, OffHandMapCaseTurn) is { } mapCase)
+            offHandItems["map_case"] = (mapCase.Look, OffHandMapCaseOffset, OffHandMapCaseTurn);
+        if (TryLoadHeldGlb(FishingCreelGlbPath, OffHandFishingCreelTurn) is { } fishingCreel)
+            offHandItems["fishing_creel"] = (fishingCreel.Look, OffHandFishingCreelOffset, OffHandFishingCreelTurn);
     }
 
     private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)? TryLoadHeldGlb(
