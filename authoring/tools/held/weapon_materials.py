@@ -25,6 +25,7 @@ MATERIAL_SPECS: Dict[str, Tuple[float, float, float, float, str]] = {
     "forged_iron":    (0.72, 0.68, 0.0, 0.22, "forged_iron"),
     "honed_steel":    (0.86, 0.32, 0.0, 0.20, "honed_steel"),
     "aged_brass":     (0.82, 0.38, 0.0, 0.18, "aged_brass"),
+    "aged_copper":    (0.84, 0.40, 0.0, 0.18, "aged_brass"),
     "blackened_tin":  (0.65, 0.56, 0.0, 0.22, "blackened_tin"),
     "oiled_hickory":  (0.00, 0.72, 0.0, 0.28, "oiled_hickory"),
     "end_grain_wood": (0.00, 0.78, 0.0, 0.14, "end_grain_wood"),

@@ -42,6 +42,7 @@ import build_blades_batch2 as batch2  # noqa: E402
 import build_tools_batch3 as batch3  # noqa: E402
 import build_trade_batch4 as batch4  # noqa: E402
 import build_expedition_batch5 as batch5  # noqa: E402
+import build_fieldcraft_batch6 as batch6  # noqa: E402
 import weapon_materials as wm  # noqa: E402
 
 ALL_BUILDERS = {
@@ -50,6 +51,7 @@ ALL_BUILDERS = {
     **batch3.BUILDERS,
     **batch4.BUILDERS,
     **batch5.BUILDERS,
+    **batch6.BUILDERS,
 }
 
 PROP_OUT_DIRS = {
@@ -58,14 +60,16 @@ PROP_OUT_DIRS = {
     **{k: batch3.OUT_DIR for k in batch3.BUILDERS},
     **{k: batch4.OUT_DIR for k in batch4.BUILDERS},
     **{k: batch5.OUT_DIR for k in batch5.BUILDERS},
+    **{k: batch6.OUT_DIR for k in batch6.BUILDERS},
 }
 
 
-# Color-coded clay tints so NB3 immediately distinguishes wood vs forged iron vs brass vs steel vs leather vs glass vs ivory
+# Color-coded clay tints so NB3 immediately distinguishes wood vs forged iron vs brass vs steel vs leather vs glass vs ivory vs copper
 CLAY_COLORS: Dict[str, Tuple[float, float, float]] = {
     "forged_iron":    (0.24, 0.27, 0.31),
     "honed_steel":    (0.68, 0.72, 0.76),
     "aged_brass":     (0.76, 0.59, 0.24),
+    "aged_copper":    (0.74, 0.36, 0.20),
     "blackened_tin":  (0.18, 0.21, 0.25),
     "oiled_hickory":  (0.56, 0.36, 0.19),
     "end_grain_wood": (0.48, 0.30, 0.16),

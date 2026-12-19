@@ -353,6 +353,30 @@ internal static class ItemCatalog
             Summary: "Hinged brass surveyor's compass with inked parchment rose and sighting mirror."),
         MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
 
+    internal static CatalogItem Spade { get; } = new(
+        34, "spade", "Trench Spade", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "spade",
+            Summary: "Strapped frontier digging spade with forged iron foot treads and ash D-grip."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem WoodMaul { get; } = new(
+        35, "wood_maul", "Iron-Banded Maul", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "wood_maul",
+            Summary: "Heavy hardwood splitting beetle bound with four shrink-fit forged iron hoops."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem HarbourGaff { get; } = new(
+        36, "harbour_gaff", "Harbour Boat-Hook", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "harbour_gaff",
+            Summary: "Long ash maritime gaff fitted with wrought-iron pushing pike and curved mooring hook."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem OilFlask { get; } = new(
+        37, "oil_flask", "Copper Oil Flask", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "Hammered copper and brass expedition lamp-oil flask with stitched leather belly band."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -361,6 +385,7 @@ internal static class ItemCatalog
         Cutlass, Spadroon, Bowie, Dirk, FellingAxe, Billhook, RockPick,
         BlacksmithHammer, Handsaw, Alpenstock, PitchTorch,
         Crowbar, Mattock, Spyglass, Compass,
+        Spade, WoodMaul, HarbourGaff, OilFlask,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

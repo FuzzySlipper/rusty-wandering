@@ -58,6 +58,9 @@ internal static class WeaponCatalog
     internal const string AlpenstockId = "alpenstock";
     internal const string CrowbarId = "crowbar";
     internal const string MattockId = "mattock";
+    internal const string SpadeId = "spade";
+    internal const string WoodMaulId = "wood_maul";
+    internal const string HarbourGaffId = "harbour_gaff";
     internal const string SpearId = "spear";
     internal const string FistsId = "fists";
 
@@ -286,6 +289,51 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 2,
         HasMesh: true);
 
+    internal static WeaponDefinition Spade { get; } = new(
+        Id: SpadeId,
+        Name: "Trench Spade",
+        DamageType: DamageType.Blunt,
+        Power: 11,
+        AccuracyBonus: 13,
+        ReachMetres: 2.65f,
+        ArcHalfAngleDegrees: 44f,
+        WindupSeconds: 0.24f,
+        ActiveSeconds: 0.14f,
+        RecoverySeconds: 0.34f,
+        KnockbackMetres: 1.50f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
+    internal static WeaponDefinition WoodMaul { get; } = new(
+        Id: WoodMaulId,
+        Name: "Iron-Banded Maul",
+        DamageType: DamageType.Blunt,
+        Power: 18,
+        AccuracyBonus: 7,
+        ReachMetres: 2.60f,
+        ArcHalfAngleDegrees: 40f,
+        WindupSeconds: 0.34f,
+        ActiveSeconds: 0.16f,
+        RecoverySeconds: 0.44f,
+        KnockbackMetres: 2.10f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
+    internal static WeaponDefinition HarbourGaff { get; } = new(
+        Id: HarbourGaffId,
+        Name: "Harbour Boat-Hook",
+        DamageType: DamageType.Piercing,
+        Power: 10,
+        AccuracyBonus: 20,
+        ReachMetres: 3.35f,
+        ArcHalfAngleDegrees: 30f,
+        WindupSeconds: 0.20f,
+        ActiveSeconds: 0.12f,
+        RecoverySeconds: 0.30f,
+        KnockbackMetres: 1.30f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
     internal static WeaponDefinition Spear { get; } = new(
         Id: SpearId,
         Name: "Boar Spear",
@@ -317,7 +365,7 @@ internal static class WeaponCatalog
         HasMesh: false);
 
     internal static IReadOnlyList<WeaponDefinition> All { get; } =
-        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spear, Fists];
+        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spade, WoodMaul, HarbourGaff, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));
