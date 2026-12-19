@@ -108,7 +108,7 @@ internal sealed class PersonHeldProps : IDisposable
                 6UL => RightTool("held/brass_blunderbuss.glb"),
                 _ => RightStaff("held/harbour_gaff.glb"),
             },
-            "traveller" => (h % 14UL) switch
+            "traveller" => (h % 16UL) switch
             {
                 0UL => RightStaff("held/alpenstock.glb"),
                 1UL => RightStaff("held/boar_spear.glb"),
@@ -123,10 +123,12 @@ internal sealed class PersonHeldProps : IDisposable
                 10UL => RightTool("held/percussion_revolver.glb"),
                 11UL => RightTool("held/rifled_musket.glb"),
                 12UL => RightTool("held/military_rifle.glb"),
-                _ => RightTool("held/cavalry_carbine.glb"),
+                13UL => RightTool("held/cavalry_carbine.glb"),
+                14UL => RightTool("held/kentucky_rifle.glb"),
+                _ => RightTool("held/dragoon_revolver.glb"),
             },
             "butcher" => RightTool("held/bowie_knife.glb"),
-            "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 7UL) switch
+            "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 9UL) switch
             {
                 0UL => LeftUtility("held/bullseye_lantern.glb"),
                 1UL => LeftUtility("held/pitch_torch.glb"),
@@ -134,6 +136,8 @@ internal sealed class PersonHeldProps : IDisposable
                 3UL => LeftUtility("held/brass_spyglass.glb"),
                 4UL => LeftUtility("held/pocket_compass.glb"),
                 5UL => LeftUtility("held/brass_oil_flask.glb"),
+                6UL => RightTool("held/pepperbox_revolver.glb"),
+                7UL => RightTool("held/pocket_derringer.glb"),
                 _ => null,
             },
             "townsfolk" or "tavern-hand" => (h % 5UL) switch

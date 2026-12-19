@@ -449,6 +449,36 @@ internal static class ItemCatalog
             Summary: "1840s short percussion cavalry carbine with steel saddle ring and bar plus a captive hinged swivel ramrod."),
         MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
 
+    internal static CatalogItem KentuckyRifle { get; } = new(
+        50, "kentucky_rifle", "Kentucky Long Rifle", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "kentucky_rifle",
+            Summary: "1815s full-stocked curly tiger-maple Pennsylvania flintlock long rifle with ornate brass patchbox and slender octagonal barrel."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem DragoonRevolver { get; } = new(
+        51, "dragoon_revolver", "1848 Dragoon Revolver", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "dragoon_revolver",
+            Summary: "1848 heavy-framed .44 cap-and-ball horse pistol with square-back brass guard, loading lever, and detachable shoulder-stock mount."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem DragoonShoulderStock { get; } = new(
+        52, "dragoon_shoulder_stock", "Dragoon Shoulder Stock", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "Walnut and tarnished-brass clamping cavalry shoulder stock built to lock onto an 1848 Dragoon revolver."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem PepperboxRevolver { get; } = new(
+        53, "pepperbox_revolver", "6-Barrel Pepperbox", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "pepperbox_revolver",
+            Summary: "1845s scroll-engraved boxlock percussion pepperbox with flat top bar-hammer and rotating six-barrel fluted steel cluster."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem PocketDerringer { get; } = new(
+        54, "pocket_derringer", "Philadelphia Derringer", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "pocket_derringer",
+            Summary: "1850s palm-sized big-bore percussion pocket pistol with checkered bird's-head walnut grip and German-silver inlays."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -461,6 +491,7 @@ internal static class ItemCatalog
         FlintlockPistol, PercussionRifle,
         PercussionPistol, FlintlockMusket, DoubleBarrelFowler, PercussionRevolver,
         SocketBayonet, SwordBayonet, RifledMusket, MilitaryRifle, BrassBlunderbuss, CavalryCarbine,
+        KentuckyRifle, DragoonRevolver, DragoonShoulderStock, PepperboxRevolver, PocketDerringer,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

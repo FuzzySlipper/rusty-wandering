@@ -15,6 +15,7 @@ public sealed class CombatDebugModule : IDebugCommandModule
     private readonly Func<string, string> button;
     private readonly Func<string, float, string>? weaponClip;
     private readonly Func<string, string>? bayonet;
+    private readonly Func<string, string>? stock;
 
     internal CombatDebugModule(
         Func<string> status,
@@ -26,7 +27,8 @@ public sealed class CombatDebugModule : IDebugCommandModule
         Func<string> clear,
         Func<string, string> button,
         Func<string, float, string>? weaponClip = null,
-        Func<string, string>? bayonet = null)
+        Func<string, string>? bayonet = null,
+        Func<string, string>? stock = null)
     {
         this.status = status ?? throw new ArgumentNullException(nameof(status));
         this.weapon = weapon ?? throw new ArgumentNullException(nameof(weapon));
@@ -38,6 +40,7 @@ public sealed class CombatDebugModule : IDebugCommandModule
         this.button = button ?? throw new ArgumentNullException(nameof(button));
         this.weaponClip = weaponClip;
         this.bayonet = bayonet;
+        this.stock = stock;
     }
 
     [DebugCommand("craft.combat.status", Description = "Reads the equipped weapon, swing state, headless Parahuman arms status, and active combat arena targets/AI mode.")]
@@ -69,4 +72,7 @@ public sealed class CombatDebugModule : IDebugCommandModule
 
     [DebugCommand("craft.combat.bayonet", Description = "Fixes, unfixes, or toggles a compatible bayonet on the equipped military long arm (on, off, toggle).")]
     public string Bayonet(string mode = "toggle") => bayonet is not null ? bayonet(mode) : "unavailable";
+
+    [DebugCommand("craft.combat.stock", Description = "Attaches, detaches, or toggles a detachable walnut/brass shoulder stock on compatible revolvers like the 1848 Dragoon (on, off, toggle).")]
+    public string Stock(string mode = "toggle") => stock is not null ? stock(mode) : "unavailable";
 }

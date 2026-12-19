@@ -3242,6 +3242,7 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/flintlock_pistol.glb",
         "held/percussion_pistol.glb",
         "held/percussion_rifle.glb",
+        "held/kentucky_rifle.glb",
         "held/flintlock_musket.glb",
         "held/rifled_musket.glb",
         "held/military_rifle.glb",
@@ -3249,6 +3250,10 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/cavalry_carbine.glb",
         "held/double_barrel_fowler.glb",
         "held/percussion_revolver.glb",
+        "held/dragoon_revolver.glb",
+        "held/dragoon_shoulder_stock.glb",
+        "held/pepperbox_revolver.glb",
+        "held/pocket_derringer.glb",
         "held/boar_spear.glb",
         "held/bullseye_lantern.glb",
         "held/pitch_torch.glb",
@@ -3266,6 +3271,9 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         using ContentReference swordRef = engine.Content.OpenReference(new("held/sword_bayonet.glb"));
         using RenderResource swordSrc = engine.Animation.OpenAnimatedMeshFromContent(new(swordRef));
         using Appearance swordLook = engine.Animation.CreateAnimatedMeshAppearance(new(swordSrc));
+        using ContentReference stockRef = engine.Content.OpenReference(new("held/dragoon_shoulder_stock.glb"));
+        using RenderResource stockSrc = engine.Animation.OpenAnimatedMeshFromContent(new(stockRef));
+        using Appearance stockLook = engine.Animation.CreateAnimatedMeshAppearance(new(stockSrc));
 
         foreach (string path in heldGlbs)
         {
@@ -3274,9 +3282,10 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
             using Appearance look = engine.Animation.CreateAnimatedMeshAppearance(new(source));
             Check.That(true, $"loaded held GLB '{path}' cleanly");
             if (path is "held/flintlock_pistol.glb" or "held/percussion_pistol.glb" or "held/percussion_rifle.glb"
-                or "held/flintlock_musket.glb" or "held/rifled_musket.glb" or "held/military_rifle.glb"
-                or "held/brass_blunderbuss.glb" or "held/cavalry_carbine.glb"
-                or "held/double_barrel_fowler.glb" or "held/percussion_revolver.glb")
+                or "held/kentucky_rifle.glb" or "held/flintlock_musket.glb" or "held/rifled_musket.glb"
+                or "held/military_rifle.glb" or "held/brass_blunderbuss.glb" or "held/cavalry_carbine.glb"
+                or "held/double_barrel_fowler.glb" or "held/percussion_revolver.glb" or "held/dragoon_revolver.glb"
+                or "held/pepperbox_revolver.glb" or "held/pocket_derringer.glb")
             {
                 ulong testObjId = ++firearmTestObj;
                 AppearanceFact gunFact = new(testObjId, false, 0UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), look, true, RenderLayer.Viewmodel);
@@ -3300,6 +3309,13 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
                     AppearanceFact bayFact = new(bayObjId, true, testObjId, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), bayLook, true, RenderLayer.Viewmodel);
                     engine.Graphics.PublishChanges(new(new[] { gunFact, bayFact }, ReadOnlyMemory<ulong>.Empty, new[] { new MeshJointAttachment(bayObjId, "bone_bayonet") }));
                     Check.That(true, $"attached bayonet cleanly to bone_bayonet on '{path}'");
+                }
+                if (path == "held/dragoon_revolver.glb")
+                {
+                    ulong stockObjId = testObjId + 0x200UL;
+                    AppearanceFact stockFact = new(stockObjId, true, testObjId, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), stockLook, true, RenderLayer.Viewmodel);
+                    engine.Graphics.PublishChanges(new(new[] { gunFact, stockFact }, ReadOnlyMemory<ulong>.Empty, new[] { new MeshJointAttachment(stockObjId, "bone_stock") }));
+                    Check.That(true, "attached dragoon_shoulder_stock cleanly to bone_stock on dragoon_revolver.glb");
                 }
             }
         }

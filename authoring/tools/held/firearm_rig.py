@@ -20,6 +20,7 @@ Moving mechanical groups are rigidly skin-weighted (1.0) to named bones under `b
   - `bone_cylinder`      : (revolvers) 6-chamber rotating percussion cylinder (indexes 60 deg on cock & reload)
   - `bone_loading_lever` : (revolvers) hinged under-barrel rammer lever (swings down to seat balls in reload_ram)
   - `bone_bayonet`       : (military long arms) standardized muzzle mount joint for attaching standalone socket/sword bayonet GLBs via MeshJointAttachment
+  - `bone_stock`         : (dragoon revolver) standardized rear grip mount joint for attaching a detachable shoulder stock GLB via MeshJointAttachment
   - `bone_spring_bayonet`: (blunderbuss) animated under-barrel folding spring bayonet (snaps forward in `bayonet_deploy`)
 
 Baked glTF animation clips exported via NLA tracks:
@@ -68,6 +69,8 @@ class FirearmRigSpec:
     loading_lever_open_deg: float = +52.0
     # Optional standardized muzzle bayonet mount joint (`bone_bayonet`) for runtime MeshJointAttachment
     bayonet_mount_pivot: Optional[Tuple[float, float, float]] = None
+    # Optional standardized rear shoulder-stock mount joint (`bone_stock`) for runtime MeshJointAttachment
+    stock_mount_pivot: Optional[Tuple[float, float, float]] = None
     # Optional animated folding under-barrel spring bayonet (e.g. naval blunderbuss)
     spring_bayonet_pivot: Optional[Tuple[float, float, float]] = None
     spring_bayonet_deploy_deg: float = -176.0  # swings down-and-forward from folded (-Z) to locked forward (+Z)!
@@ -158,6 +161,15 @@ def _create_armature(name: str, spec: FirearmRigSpec) -> bpy.types.Object:
         bb.roll = 0.0
         bb.parent = eb["bone_root"]
         bb.use_connect = False
+    if spec.stock_mount_pivot is not None:
+        # Same canonical held glTF orientation on `bone_stock` so detachable shoulder stocks attach with Identity rotation!
+        bs = eb.new("bone_stock")
+        sh = Vector(spec.stock_mount_pivot)
+        bs.head = sh
+        bs.tail = sh + Vector((0.0, 0.0, 0.040))
+        bs.roll = 0.0
+        bs.parent = eb["bone_root"]
+        bs.use_connect = False
     if spec.spring_bayonet_pivot is not None:
         add_bone("bone_spring_bayonet", spec.spring_bayonet_pivot, (0.0, 0.035, 0.0), "bone_root")
 

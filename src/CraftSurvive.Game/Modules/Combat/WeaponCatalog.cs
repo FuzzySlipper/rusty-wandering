@@ -83,7 +83,11 @@ internal static class WeaponCatalog
     internal const string BrassBlunderbussId = "brass_blunderbuss";
     internal const string CavalryCarbineId = "cavalry_carbine";
     internal const string DoubleBarrelFowlerId = "double_barrel_fowler";
+    internal const string KentuckyRifleId = "kentucky_rifle";
     internal const string PercussionRevolverId = "percussion_revolver";
+    internal const string DragoonRevolverId = "dragoon_revolver";
+    internal const string PepperboxRevolverId = "pepperbox_revolver";
+    internal const string PocketDerringerId = "pocket_derringer";
     internal const string SpearId = "spear";
     internal const string FistsId = "fists";
 
@@ -91,13 +95,20 @@ internal static class WeaponCatalog
         string.Equals(id, FlintlockPistolId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, PercussionPistolId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, PercussionRifleId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, KentuckyRifleId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, FlintlockMusketId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, RifledMusketId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, MilitaryRifleId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, BrassBlunderbussId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, CavalryCarbineId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, DoubleBarrelFowlerId, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(id, PercussionRevolverId, StringComparison.OrdinalIgnoreCase);
+        || string.Equals(id, PercussionRevolverId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, DragoonRevolverId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, PepperboxRevolverId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, PocketDerringerId, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool SupportsDetachableStock(string? id) =>
+        string.Equals(id, DragoonRevolverId, StringComparison.OrdinalIgnoreCase);
 
     internal static BayonetMountKind BayonetMountFor(string? id) => (id ?? string.Empty).ToLowerInvariant() switch
     {
@@ -542,6 +553,66 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 1,
         HasMesh: true);
 
+    internal static WeaponDefinition KentuckyRifle { get; } = new(
+        Id: KentuckyRifleId,
+        Name: "Kentucky Long Rifle",
+        DamageType: DamageType.Piercing,
+        Power: 28,
+        AccuracyBonus: 32,
+        ReachMetres: 40.0f,
+        ArcHalfAngleDegrees: 7f,
+        WindupSeconds: 0.17f,
+        ActiveSeconds: 0.10f,
+        RecoverySeconds: 0.44f,
+        KnockbackMetres: 1.85f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition DragoonRevolver { get; } = new(
+        Id: DragoonRevolverId,
+        Name: "1848 Dragoon Revolver",
+        DamageType: DamageType.Piercing,
+        Power: 25,
+        AccuracyBonus: 20,
+        ReachMetres: 22.0f,
+        ArcHalfAngleDegrees: 12f,
+        WindupSeconds: 0.13f,
+        ActiveSeconds: 0.10f,
+        RecoverySeconds: 0.34f,
+        KnockbackMetres: 1.75f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition PepperboxRevolver { get; } = new(
+        Id: PepperboxRevolverId,
+        Name: "6-Barrel Pepperbox",
+        DamageType: DamageType.Piercing,
+        Power: 16,
+        AccuracyBonus: 12,
+        ReachMetres: 10.0f,
+        ArcHalfAngleDegrees: 18f,
+        WindupSeconds: 0.10f,
+        ActiveSeconds: 0.09f,
+        RecoverySeconds: 0.26f,
+        KnockbackMetres: 1.05f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition PocketDerringer { get; } = new(
+        Id: PocketDerringerId,
+        Name: "Philadelphia Derringer",
+        DamageType: DamageType.Piercing,
+        Power: 19,
+        AccuracyBonus: 10,
+        ReachMetres: 8.0f,
+        ArcHalfAngleDegrees: 16f,
+        WindupSeconds: 0.09f,
+        ActiveSeconds: 0.08f,
+        RecoverySeconds: 0.26f,
+        KnockbackMetres: 1.25f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
     internal static WeaponDefinition Spear { get; } = new(
         Id: SpearId,
         Name: "Boar Spear",
@@ -573,7 +644,7 @@ internal static class WeaponCatalog
         HasMesh: false);
 
     internal static IReadOnlyList<WeaponDefinition> All { get; } =
-        [Blade, Cutlass, Spadroon, SwordBayonet, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spade, WoodMaul, HarbourGaff, FlintlockPistol, PercussionPistol, PercussionRifle, FlintlockMusket, RifledMusket, MilitaryRifle, BrassBlunderbuss, CavalryCarbine, DoubleBarrelFowler, PercussionRevolver, Spear, Fists];
+        [Blade, Cutlass, Spadroon, SwordBayonet, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spade, WoodMaul, HarbourGaff, FlintlockPistol, PercussionPistol, PercussionRifle, KentuckyRifle, FlintlockMusket, RifledMusket, MilitaryRifle, BrassBlunderbuss, CavalryCarbine, DoubleBarrelFowler, PercussionRevolver, DragoonRevolver, PepperboxRevolver, PocketDerringer, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));

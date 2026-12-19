@@ -326,6 +326,20 @@ internal sealed class CombatModule : IProductModule
         return $"bayonet={(next ? "fixed" : "unfixed")} mount={mount} {Readout()}";
     }
 
+    internal string SetShoulderStockFromCommand(string mode)
+    {
+        if (!WeaponCatalog.SupportsDetachableStock(swing.Equipped.Id))
+            return $"no shoulder stock mount on {swing.Equipped.Id}";
+        bool next = (mode ?? "toggle").Trim().ToLowerInvariant() switch
+        {
+            "on" or "attach" or "true" or "1" => true,
+            "off" or "detach" or "false" or "0" => false,
+            _ => !heldView.ShoulderStockAttached,
+        };
+        heldView.SetShoulderStockAttached(next);
+        return $"stock={(next ? "attached" : "detached")} {Readout()}";
+    }
+
     internal string SetAggroFromCommand(string mode)
     {
         if (player.ActiveDebugRoom is not DebugRoomSession room)

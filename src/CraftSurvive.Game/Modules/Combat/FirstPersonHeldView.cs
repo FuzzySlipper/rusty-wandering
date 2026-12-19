@@ -45,8 +45,14 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string BrassBlunderbussGlbPath = "held/brass_blunderbuss.glb";
     private const string CavalryCarbineGlbPath = "held/cavalry_carbine.glb";
     private const string DoubleBarrelFowlerGlbPath = "held/double_barrel_fowler.glb";
+    private const string KentuckyRifleGlbPath = "held/kentucky_rifle.glb";
     private const string PercussionRevolverGlbPath = "held/percussion_revolver.glb";
+    private const string DragoonRevolverGlbPath = "held/dragoon_revolver.glb";
+    private const string DragoonShoulderStockGlbPath = "held/dragoon_shoulder_stock.glb";
+    private const string PepperboxRevolverGlbPath = "held/pepperbox_revolver.glb";
+    private const string PocketDerringerGlbPath = "held/pocket_derringer.glb";
     private const string BayonetJointName = "bone_bayonet";
+    private const string StockJointName = "bone_stock";
     private const string SpearGlbPath = "held/boar_spear.glb";
     private const string LanternGlbPath = "held/bullseye_lantern.glb";
     private const string PitchTorchGlbPath = "held/pitch_torch.glb";
@@ -179,11 +185,16 @@ internal sealed class FirstPersonHeldView : IDisposable
     private bool pendingWeaponLoop;
     private Appearance? socketBayonetLook;
     private Appearance? swordBayonetLook;
+    private Appearance? dragoonStockLook;
     private bool bayonetFixed;
     private bool bayonetHung;
     private string? bayonetHungForId;
+    private bool shoulderStockAttached;
+    private bool stockHung;
+    private string? stockHungForId;
     private AppearanceFact? lastWeaponFact;
     private AppearanceFact? lastBayonetFact;
+    private AppearanceFact? lastStockFact;
 
     private (Vector3 Grip, Quaternion Look)? ridden;
 
@@ -211,6 +222,17 @@ internal sealed class FirstPersonHeldView : IDisposable
         : $"unavailable ({loadProblem ?? "not loaded"})";
 
     internal bool BayonetFixed => bayonetFixed;
+    internal bool ShoulderStockAttached => shoulderStockAttached;
+
+    /// <summary>Attaches or detaches a period walnut/brass shoulder stock on compatible horse-pistol revolvers (e.g. 1848 Dragoon).</summary>
+    internal bool SetShoulderStockAttached(bool attached)
+    {
+        if (!WeaponCatalog.SupportsDetachableStock(wantedWeaponId))
+            return false;
+        shoulderStockAttached = attached;
+        stockHung = false;
+        return true;
+    }
 
     /// <summary>Fixes or unfixes a compatible bayonet on the active military long arm (socket, side-bar sword, or blunderbuss spring bayonet).</summary>
     internal bool SetBayonetFixed(bool fixedState)
@@ -239,6 +261,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         bayonetFixed = false;
         bayonetHung = false;
         bayonetHungForId = null;
+        shoulderStockAttached = false;
+        stockHung = false;
+        stockHungForId = null;
         if (WeaponCatalog.IsFirearm(weaponId))
         {
             pendingWeaponClip = "idle";
@@ -346,6 +371,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         weaponPublished = false;
         lastWeaponFact = null;
         lastBayonetFact = null;
+        lastStockFact = null;
         if (weapons.TryGetValue(shownWeaponId, out var meshInfo) && ridden is { } hold)
         {
             weaponPublished = true;
@@ -355,7 +381,9 @@ internal sealed class FirstPersonHeldView : IDisposable
                 (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
                 (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
                 bool reloading = string.Equals(activeWeaponClip, "reload_ram", StringComparison.OrdinalIgnoreCase);
-                bool isRevolver = string.Equals(shownWeaponId, WeaponCatalog.PercussionRevolverId, StringComparison.OrdinalIgnoreCase);
+                bool isRevolver = string.Equals(shownWeaponId, WeaponCatalog.PercussionRevolverId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(shownWeaponId, WeaponCatalog.DragoonRevolverId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(shownWeaponId, WeaponCatalog.PepperboxRevolverId, StringComparison.OrdinalIgnoreCase);
                 Quaternion baseTurn = reloading
                     ? (isRevolver ? RevolverReloadTurn : FirearmReloadTurn)
                     : FirearmAimTurn;
@@ -395,6 +423,20 @@ internal sealed class FirstPersonHeldView : IDisposable
                 lastBayonetFact = bayonetFact;
                 yield return bayonetFact;
             }
+
+            if (shoulderStockAttached && WeaponCatalog.SupportsDetachableStock(shownWeaponId) && dragoonStockLook is Appearance stockLook)
+            {
+                AppearanceFact stockFact = new(
+                    ProductIds.FirstPersonStockObject,
+                    true,
+                    ProductIds.FirstPersonWeaponObject,
+                    new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One),
+                    stockLook,
+                    true,
+                    RenderLayer.Viewmodel);
+                lastStockFact = stockFact;
+                yield return stockFact;
+            }
         }
 
         if (activeOffHandId is not null && offHandItems.TryGetValue(activeOffHandId, out var offHand))
@@ -427,6 +469,26 @@ internal sealed class FirstPersonHeldView : IDisposable
         arms.Reach(MainAim(), OffAim());
         SyncWeaponAnimationInstance();
         SyncBayonetAttachment();
+        SyncStockAttachment();
+    }
+
+    private void SyncStockAttachment()
+    {
+        if (!weaponPublished || !shoulderStockAttached || lastWeaponFact is not AppearanceFact wf || lastStockFact is not AppearanceFact sf)
+        {
+            stockHung = false;
+            stockHungForId = null;
+            return;
+        }
+        if (stockHung && string.Equals(stockHungForId, shownWeaponId, StringComparison.Ordinal))
+            return;
+
+        engine.Graphics.PublishChanges(new(
+            new[] { wf, sf },
+            ReadOnlyMemory<ulong>.Empty,
+            new[] { new MeshJointAttachment(ProductIds.FirstPersonStockObject, StockJointName) }));
+        stockHung = true;
+        stockHungForId = shownWeaponId;
     }
 
     private Appearance? TryResolveBayonetLook(string weaponId) => WeaponCatalog.BayonetMountFor(weaponId) switch
@@ -521,6 +583,8 @@ internal sealed class FirstPersonHeldView : IDisposable
         arms = null;
         socketBayonetLook?.Dispose();
         socketBayonetLook = null;
+        dragoonStockLook?.Dispose();
+        dragoonStockLook = null;
         // swordBayonetLook is owned by weapons[SwordBayonetId] if loaded as standalone weapon
         swordBayonetLook = null;
         foreach (var entry in weapons.Values)
@@ -681,8 +745,18 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.CavalryCarbineId] = cavalryCarbine;
         if (TryLoadHeldGlb(DoubleBarrelFowlerGlbPath, gripOffset: RifleAimOffset) is { } doubleBarrelFowler)
             weapons[WeaponCatalog.DoubleBarrelFowlerId] = doubleBarrelFowler;
+        if (TryLoadHeldGlb(KentuckyRifleGlbPath, gripOffset: RifleAimOffset) is { } kentuckyRifle)
+            weapons[WeaponCatalog.KentuckyRifleId] = kentuckyRifle;
         if (TryLoadHeldGlb(PercussionRevolverGlbPath, gripOffset: PistolAimOffset) is { } percussionRevolver)
             weapons[WeaponCatalog.PercussionRevolverId] = percussionRevolver;
+        if (TryLoadHeldGlb(DragoonRevolverGlbPath, gripOffset: PistolAimOffset) is { } dragoonRevolver)
+            weapons[WeaponCatalog.DragoonRevolverId] = dragoonRevolver;
+        if (TryLoadHeldGlb(DragoonShoulderStockGlbPath) is { } dragoonStock)
+            dragoonStockLook = dragoonStock.Look;
+        if (TryLoadHeldGlb(PepperboxRevolverGlbPath, gripOffset: PistolAimOffset) is { } pepperboxRevolver)
+            weapons[WeaponCatalog.PepperboxRevolverId] = pepperboxRevolver;
+        if (TryLoadHeldGlb(PocketDerringerGlbPath, gripOffset: PistolAimOffset) is { } pocketDerringer)
+            weapons[WeaponCatalog.PocketDerringerId] = pocketDerringer;
         weapons[WeaponCatalog.SpearId] = TryLoadHeldGlb(SpearGlbPath, gripOffset: BoarSpearGripOffset) ?? BuildBoarSpear();
 
         if (TryLoadHeldGlb(LanternGlbPath, OffHandLanternTurn) is { } lantern)
