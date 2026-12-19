@@ -3237,6 +3237,8 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/trench_spade.glb",
         "held/wood_maul.glb",
         "held/harbour_gaff.glb",
+        "held/flintlock_pistol.glb",
+        "held/percussion_rifle.glb",
         "held/boar_spear.glb",
         "held/bullseye_lantern.glb",
         "held/pitch_torch.glb",
@@ -3253,6 +3255,17 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
             using RenderResource source = engine.Animation.OpenAnimatedMeshFromContent(new(reference));
             using Appearance look = engine.Animation.CreateAnimatedMeshAppearance(new(source));
             Check.That(true, $"loaded held GLB '{path}' cleanly");
+            if (path is "held/flintlock_pistol.glb" or "held/percussion_rifle.glb")
+            {
+                ulong testObjId = path == "held/flintlock_pistol.glb" ? 0x9_9101UL : 0x9_9102UL;
+                engine.Graphics.PublishSnapshot(new([new AppearanceFact(testObjId, false, 0UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), look, true, RenderLayer.Viewmodel)]));
+                using AnimationInstance inst = engine.Animation.CreateInstance(new AnimationInstanceRequest(look, testObjId));
+                foreach (string clip in (string[])["idle", "cock", "fire", "reload_ram"])
+                {
+                    engine.Animation.SetPlayback(new AnimationPlaybackRequest(inst, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Once, 1f, 1f, true, 0f, false, 0f));
+                    Check.That(true, $"rigged firearm '{path}' admitted clip '{clip}'");
+                }
+            }
         }
 
         // Verify unified NPC hand-joint prop attachment via PeoplePresence.BeforeAppearanceSnapshot + PublishSnapshot.

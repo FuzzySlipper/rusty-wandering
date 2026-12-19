@@ -296,7 +296,19 @@ internal sealed class CombatModule : IProductModule
     {
         if (!TryBeginSwing())
             return $"busy: {Readout()}";
+        if (WeaponCatalog.IsFirearm(swing.Equipped.Id))
+            heldView.PlayWeaponClip("fire", loop: false);
         return Readout();
+    }
+
+    internal string PlayWeaponClipFromCommand(string clipName, float sampleTimeSeconds)
+    {
+        if (!WeaponCatalog.IsFirearm(swing.Equipped.Id))
+            return $"not a rigged firearm ({swing.Equipped.Id})";
+        float? sample = sampleTimeSeconds >= 0f ? sampleTimeSeconds : null;
+        bool loop = string.Equals(clipName, "idle", StringComparison.OrdinalIgnoreCase);
+        heldView.PlayWeaponClip(clipName, sample, loop);
+        return $"clip={clipName} sample={(sample.HasValue ? sample.Value.ToString("F2", CultureInfo.InvariantCulture) : "play")} {Readout()}";
     }
 
     internal string SetAggroFromCommand(string mode)

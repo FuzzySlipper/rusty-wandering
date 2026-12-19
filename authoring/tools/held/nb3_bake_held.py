@@ -43,6 +43,8 @@ import build_tools_batch3 as batch3  # noqa: E402
 import build_trade_batch4 as batch4  # noqa: E402
 import build_expedition_batch5 as batch5  # noqa: E402
 import build_fieldcraft_batch6 as batch6  # noqa: E402
+import build_firearms_batch7 as batch7  # noqa: E402
+import firearm_rig as frig  # noqa: E402
 import weapon_materials as wm  # noqa: E402
 
 ALL_BUILDERS = {
@@ -52,6 +54,11 @@ ALL_BUILDERS = {
     **batch4.BUILDERS,
     **batch5.BUILDERS,
     **batch6.BUILDERS,
+    **batch7.BUILDERS,
+}
+
+RIG_BUILDERS = {
+    **batch7.RIG_BUILDERS,
 }
 
 PROP_OUT_DIRS = {
@@ -61,6 +68,7 @@ PROP_OUT_DIRS = {
     **{k: batch4.OUT_DIR for k in batch4.BUILDERS},
     **{k: batch5.OUT_DIR for k in batch5.BUILDERS},
     **{k: batch6.OUT_DIR for k in batch6.BUILDERS},
+    **{k: batch7.OUT_DIR for k in batch7.BUILDERS},
 }
 
 
@@ -391,7 +399,11 @@ def bake_nb3_painted_glb(
     alpha_path = work_dir / f"{prop_name}_clay_alpha.png"
     meta = json.loads(meta_path.read_text("utf-8"))
 
-    parts, contact_r = ALL_BUILDERS[prop_name]()
+    rig_spec = None
+    if prop_name in RIG_BUILDERS:
+        parts, contact_r, rig_spec = RIG_BUILDERS[prop_name]()
+    else:
+        parts, contact_r = ALL_BUILDERS[prop_name]()
     for obj, _ in parts:
         wm.set_flat_or_auto_shading(obj, angle_deg=38.0)
 
@@ -594,12 +606,18 @@ def bake_nb3_painted_glb(
         obj.data.materials.clear()
         obj.data.materials.append(mat_cache[mat_name])
 
-    verts, tris = wm.export_assembled_glb(prop_name, parts, out_glb)
-    size_kb = out_glb.stat().st_size / 1024.0
-    print(f"[NB3-BAKED] {out_glb.name} -> {verts} verts, {tris} tris, atlas={atlas_res}px, {size_kb:.1f} KB")
-
+    # Render turntable proof BEFORE joining/skinning parts (render_turntable_proof expects separate parts)
     wm.render_turntable_proof(parts, proof_png, title=prop_name)
     print(f"[NB3-PROOF] {proof_png}")
+
+    if rig_spec is not None:
+        verts, tris, clips = frig.export_rigged_firearm_glb(prop_name, parts, rig_spec, out_glb)
+        size_kb = out_glb.stat().st_size / 1024.0
+        print(f"[NB3-RIGGED] {out_glb.name} -> {verts} verts, {tris} tris, clips={clips}, atlas={atlas_res}px, {size_kb:.1f} KB")
+    else:
+        verts, tris = wm.export_assembled_glb(prop_name, parts, out_glb)
+        size_kb = out_glb.stat().st_size / 1024.0
+        print(f"[NB3-BAKED] {out_glb.name} -> {verts} verts, {tris} tris, atlas={atlas_res}px, {size_kb:.1f} KB")
 
 
 def main() -> int:

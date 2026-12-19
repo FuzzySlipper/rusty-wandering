@@ -377,6 +377,18 @@ internal static class ItemCatalog
             Summary: "Hammered copper and brass expedition lamp-oil flask with stitched leather belly band."),
         MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
 
+    internal static CatalogItem FlintlockPistol { get; } = new(
+        38, "flintlock_pistol", "Dragoon Flintlock Pistol", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "flintlock_pistol",
+            Summary: "1810s brass-mounted sea-service flintlock pistol with working cock, frizzen, and under-barrel ramrod."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem PercussionRifle { get; } = new(
+        39, "percussion_rifle", "Plains Percussion Rifle", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "percussion_rifle",
+            Summary: "1845s Hawken-style octagonal-barrel caplock rifle with brass patchbox and sliding hickory ramrod."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -386,6 +398,7 @@ internal static class ItemCatalog
         BlacksmithHammer, Handsaw, Alpenstock, PitchTorch,
         Crowbar, Mattock, Spyglass, Compass,
         Spade, WoodMaul, HarbourGaff, OilFlask,
+        FlintlockPistol, PercussionRifle,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

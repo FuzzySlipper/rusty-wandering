@@ -34,6 +34,8 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string SpadeGlbPath = "held/trench_spade.glb";
     private const string WoodMaulGlbPath = "held/wood_maul.glb";
     private const string HarbourGaffGlbPath = "held/harbour_gaff.glb";
+    private const string FlintlockPistolGlbPath = "held/flintlock_pistol.glb";
+    private const string PercussionRifleGlbPath = "held/percussion_rifle.glb";
     private const string SpearGlbPath = "held/boar_spear.glb";
     private const string LanternGlbPath = "held/bullseye_lantern.glb";
     private const string PitchTorchGlbPath = "held/pitch_torch.glb";
@@ -73,10 +75,25 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 SpadeGripOffset = new(0f, 0f, -0.22f);
     private static readonly Vector3 WoodMaulGripOffset = new(0f, 0f, -0.20f);
     private static readonly Vector3 HarbourGaffGripOffset = new(0f, 0f, -0.26f);
+    // Camera-space offsets for rigged 19th-century firearms (shows right-side lock & hollow barrel!).
+    private static readonly Vector3 PistolAimOffset = new(-0.025f, 0.055f, -0.045f);
+    private static readonly Vector3 RifleAimOffset = new(-0.030f, 0.050f, -0.020f);
+    private static readonly Vector3 FirearmReloadOffset = new(-0.10f, -0.04f, -0.08f);
 
     // Canonical sand3d held GLBs use +Y = business end, +Z = cutting edge / lens forward, +X = right.
     // FirstPersonHeldView's palm hold expects -Z = business end, +Y = cutting edge, +X = right (-90° around X).
     private static readonly Quaternion CanonicalHeldTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI * 0.5f);
+    // Heroic 3/4 aim & reload orientations for rigged 19th-century firearms (must follow CanonicalHeldTurn!).
+    private static readonly Quaternion FirearmAimTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.24f)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.06f)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.08f)
+        * CanonicalHeldTurn);
+    private static readonly Quaternion FirearmReloadTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.72f)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.48f)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.22f)
+        * CanonicalHeldTurn);
     // Bullseye lantern sits upright in the left hand with its convex lens aimed forward (-Z) and slightly inward for a 3/4 read.
     private static readonly Quaternion OffHandLanternTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI - 0.24f);
     // Iron-caged pitch torch tilts slightly forward & outward in the left hand to keep embers clear of the face.
@@ -120,6 +137,7 @@ internal sealed class FirstPersonHeldView : IDisposable
     private string? glbProblem;
     private bool initialized;
     private bool armsPublished;
+    private bool weaponPublished;
     private string? activeOffHandId;
     private bool disposed;
 
@@ -136,6 +154,12 @@ internal sealed class FirstPersonHeldView : IDisposable
     private string wantedWeaponId = WeaponCatalog.BladeId;
     private bool swapActive;
     private float swapElapsed;
+    private AnimationInstance? weaponAnimInstance;
+    private string? weaponAnimForId;
+    private string? activeWeaponClip;
+    private string? pendingWeaponClip;
+    private float? pendingWeaponSampleTime;
+    private bool pendingWeaponLoop;
 
     private (Vector3 Grip, Quaternion Look)? ridden;
 
@@ -167,11 +191,35 @@ internal sealed class FirstPersonHeldView : IDisposable
         if (string.Equals(wantedWeaponId, weaponId, StringComparison.Ordinal))
             return;
         wantedWeaponId = weaponId;
+        if (WeaponCatalog.IsFirearm(weaponId))
+        {
+            pendingWeaponClip = "idle";
+            pendingWeaponSampleTime = null;
+            pendingWeaponLoop = true;
+        }
+        else
+        {
+            pendingWeaponClip = null;
+            pendingWeaponSampleTime = null;
+            activeWeaponClip = null;
+        }
         if (!swapActive)
         {
             swapActive = true;
             swapElapsed = 0f;
         }
+    }
+
+    /// <summary>Plays or samples a named lock/ramrod animation clip (`idle`, `cock`, `fire`, `reload_ram`) on the active rigged firearm.</summary>
+    internal bool PlayWeaponClip(string clipName, float? sampleTimeSeconds = null, bool loop = false)
+    {
+        if (!WeaponCatalog.IsFirearm(wantedWeaponId) && !WeaponCatalog.IsFirearm(shownWeaponId))
+            return false;
+        pendingWeaponClip = clipName;
+        pendingWeaponSampleTime = sampleTimeSeconds;
+        pendingWeaponLoop = loop;
+        activeWeaponClip = clipName;
+        return true;
     }
 
     internal void SetOffHandItem(string? itemId) => activeOffHandId = string.IsNullOrWhiteSpace(itemId) ? null : itemId;
@@ -247,15 +295,34 @@ internal sealed class FirstPersonHeldView : IDisposable
             ridden = null;
         }
 
+        weaponPublished = false;
         if (weapons.TryGetValue(shownWeaponId, out var meshInfo) && ridden is { } hold)
         {
-            Quaternion weaponTurn = Quaternion.Normalize(hold.Look * meshInfo.LocalTurn);
-            Vector3 weaponPos = hold.Grip - Vector3.Transform(meshInfo.GripOffset, hold.Look);
+            weaponPublished = true;
+            Transform weaponTransform;
+            if (WeaponCatalog.IsFirearm(shownWeaponId))
+            {
+                (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
+                (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
+                bool reloading = string.Equals(activeWeaponClip, "reload_ram", StringComparison.OrdinalIgnoreCase);
+                Quaternion baseTurn = reloading ? FirearmReloadTurn : FirearmAimTurn;
+                Vector3 extraOffset = reloading ? FirearmReloadOffset : Vector3.Zero;
+                Quaternion swayRot = HeldFrames.Turn((swayTurn * 0.55f) + recoilTurn + swapTurn);
+                Quaternion weaponTurn = Quaternion.Normalize(swayRot * baseTurn);
+                Vector3 weaponPos = hold.Grip + meshInfo.GripOffset + extraOffset + (swayMove * 0.55f) + recoilMove + swapMove;
+                weaponTransform = new Transform(weaponPos, weaponTurn, Vector3.One);
+            }
+            else
+            {
+                Quaternion weaponTurn = Quaternion.Normalize(hold.Look * meshInfo.LocalTurn);
+                Vector3 weaponPos = hold.Grip - Vector3.Transform(meshInfo.GripOffset, hold.Look);
+                weaponTransform = new Transform(weaponPos, weaponTurn, Vector3.One);
+            }
             yield return new AppearanceFact(
                 ProductIds.FirstPersonWeaponObject,
                 false,
                 0UL,
-                new Transform(weaponPos, weaponTurn, Vector3.One),
+                weaponTransform,
                 meshInfo.Look,
                 true,
                 RenderLayer.Viewmodel);
@@ -289,12 +356,71 @@ internal sealed class FirstPersonHeldView : IDisposable
 
         armsPublished = true;
         arms.Reach(MainAim(), OffAim());
+        SyncWeaponAnimationInstance();
+    }
+
+    private void SyncWeaponAnimationInstance()
+    {
+        if (!weaponPublished || !WeaponCatalog.IsFirearm(shownWeaponId) || !weapons.TryGetValue(shownWeaponId, out var meshInfo))
+        {
+            weaponAnimInstance?.Dispose();
+            weaponAnimInstance = null;
+            weaponAnimForId = null;
+            return;
+        }
+
+        if (weaponAnimInstance is null || !string.Equals(weaponAnimForId, shownWeaponId, StringComparison.Ordinal))
+        {
+            weaponAnimInstance?.Dispose();
+            weaponAnimInstance = engine.Animation.CreateInstance(
+                new AnimationInstanceRequest(meshInfo.Look, ProductIds.FirstPersonWeaponObject));
+            weaponAnimForId = shownWeaponId;
+            pendingWeaponClip ??= "idle";
+        }
+
+        if (pendingWeaponClip is string clip)
+        {
+            if (pendingWeaponSampleTime is float sampleTime)
+            {
+                engine.Animation.SetPlayback(new AnimationPlaybackRequest(
+                    weaponAnimInstance,
+                    AnimationPlaybackKind.Sample,
+                    clip,
+                    AnimationLoopMode.Once,
+                    0f,
+                    1f,
+                    false,
+                    0f,
+                    false,
+                    sampleTime));
+            }
+            else
+            {
+                engine.Animation.SetPlayback(new AnimationPlaybackRequest(
+                    weaponAnimInstance,
+                    AnimationPlaybackKind.Play,
+                    clip,
+                    pendingWeaponLoop ? AnimationLoopMode.Repeat : AnimationLoopMode.Once,
+                    1f,
+                    1f,
+                    true,
+                    0.06f,
+                    false,
+                    0f));
+            }
+            activeWeaponClip = clip;
+            pendingWeaponClip = null;
+            pendingWeaponSampleTime = null;
+        }
     }
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        weaponAnimInstance?.Dispose();
+        weaponAnimInstance = null;
+        weaponAnimForId = null;
         arms?.Dispose();
         arms = null;
         foreach (var entry in weapons.Values)
@@ -430,6 +556,10 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.WoodMaulId] = woodMaul;
         if (TryLoadHeldGlb(HarbourGaffGlbPath, gripOffset: HarbourGaffGripOffset) is { } harbourGaff)
             weapons[WeaponCatalog.HarbourGaffId] = harbourGaff;
+        if (TryLoadHeldGlb(FlintlockPistolGlbPath, gripOffset: PistolAimOffset) is { } flintlockPistol)
+            weapons[WeaponCatalog.FlintlockPistolId] = flintlockPistol;
+        if (TryLoadHeldGlb(PercussionRifleGlbPath, gripOffset: RifleAimOffset) is { } percussionRifle)
+            weapons[WeaponCatalog.PercussionRifleId] = percussionRifle;
         weapons[WeaponCatalog.SpearId] = TryLoadHeldGlb(SpearGlbPath, gripOffset: BoarSpearGripOffset) ?? BuildBoarSpear();
 
         if (TryLoadHeldGlb(LanternGlbPath, OffHandLanternTurn) is { } lantern)
