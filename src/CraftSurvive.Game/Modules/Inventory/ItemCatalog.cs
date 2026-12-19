@@ -389,6 +389,30 @@ internal static class ItemCatalog
             Summary: "1845s Hawken-style octagonal-barrel caplock rifle with brass patchbox and sliding hickory ramrod."),
         MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
 
+    internal static CatalogItem PercussionPistol { get; } = new(
+        40, "percussion_pistol", "Percussion Belt Pistol", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "percussion_pistol",
+            Summary: "1840s checkered-walnut octagonal-barrel caplock belt pistol with dolphin hammer and steel ramrod."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem FlintlockMusket { get; } = new(
+        41, "flintlock_musket", "Frontier Flintlock Musket", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "flintlock_musket",
+            Summary: "1815s full-stocked three-band trade flintlock musket with sling swivel and trumpet-head ramrod."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem DoubleBarrelFowler { get; } = new(
+        42, "double_barrel_fowler", "Double-Barrel Fowler", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "double_barrel_fowler",
+            Summary: "1845s side-by-side twin-hammer percussion fowling piece with dual triggers and under-rib ramrod."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem PercussionRevolver { get; } = new(
+        43, "percussion_revolver", "Navy Percussion Revolver", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "percussion_revolver",
+            Summary: "1851 six-chamber cap-and-ball percussion revolver with rotating engraved cylinder and hinged loading lever."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -399,6 +423,7 @@ internal static class ItemCatalog
         Crowbar, Mattock, Spyglass, Compass,
         Spade, WoodMaul, HarbourGaff, OilFlask,
         FlintlockPistol, PercussionRifle,
+        PercussionPistol, FlintlockMusket, DoubleBarrelFowler, PercussionRevolver,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

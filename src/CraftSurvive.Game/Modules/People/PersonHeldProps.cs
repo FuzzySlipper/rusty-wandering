@@ -97,16 +97,17 @@ internal sealed class PersonHeldProps : IDisposable
                 4UL => RightTool("held/trench_mattock.glb"),
                 _ => RightTool("held/trench_spade.glb"),
             },
-            "dockhand" => (h % 6UL) switch
+            "dockhand" => (h % 7UL) switch
             {
                 0UL => RightTool("held/naval_cutlass_1841.glb"),
                 1UL => LeftUtility("held/bullseye_lantern.glb"),
                 2UL => RightTool("held/sailors_dirk.glb"),
                 3UL => RightTool("held/iron_crowbar.glb"),
                 4UL => LeftUtility("held/brass_spyglass.glb"),
+                5UL => RightTool("held/percussion_pistol.glb"),
                 _ => RightStaff("held/harbour_gaff.glb"),
             },
-            "traveller" => (h % 8UL) switch
+            "traveller" => (h % 11UL) switch
             {
                 0UL => RightStaff("held/alpenstock.glb"),
                 1UL => RightStaff("held/boar_spear.glb"),
@@ -115,7 +116,10 @@ internal sealed class PersonHeldProps : IDisposable
                 4UL => LeftUtility("held/pocket_compass.glb"),
                 5UL => LeftUtility("held/brass_oil_flask.glb"),
                 6UL => RightTool("held/flintlock_pistol.glb"),
-                _ => RightTool("held/percussion_rifle.glb"),
+                7UL => RightTool("held/percussion_rifle.glb"),
+                8UL => RightTool("held/flintlock_musket.glb"),
+                9UL => RightTool("held/double_barrel_fowler.glb"),
+                _ => RightTool("held/percussion_revolver.glb"),
             },
             "butcher" => RightTool("held/bowie_knife.glb"),
             "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 7UL) switch

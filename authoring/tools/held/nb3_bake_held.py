@@ -44,6 +44,7 @@ import build_trade_batch4 as batch4  # noqa: E402
 import build_expedition_batch5 as batch5  # noqa: E402
 import build_fieldcraft_batch6 as batch6  # noqa: E402
 import build_firearms_batch7 as batch7  # noqa: E402
+import build_firearms_batch8 as batch8  # noqa: E402
 import firearm_rig as frig  # noqa: E402
 import weapon_materials as wm  # noqa: E402
 
@@ -55,10 +56,12 @@ ALL_BUILDERS = {
     **batch5.BUILDERS,
     **batch6.BUILDERS,
     **batch7.BUILDERS,
+    **batch8.BUILDERS,
 }
 
 RIG_BUILDERS = {
     **batch7.RIG_BUILDERS,
+    **batch8.RIG_BUILDERS,
 }
 
 PROP_OUT_DIRS = {
@@ -69,6 +72,7 @@ PROP_OUT_DIRS = {
     **{k: batch5.OUT_DIR for k in batch5.BUILDERS},
     **{k: batch6.OUT_DIR for k in batch6.BUILDERS},
     **{k: batch7.OUT_DIR for k in batch7.BUILDERS},
+    **{k: batch8.OUT_DIR for k in batch8.BUILDERS},
 }
 
 

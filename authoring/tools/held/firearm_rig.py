@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Rigged 19th-century firearm armature builder, NLA clip baker, and glTF 2.0 GLB exporter
-for Wandering Years (flintlocks & percussion caplocks).
+for Wandering Years (flintlocks, percussion caplocks, double-barrel fowlers, and cap-and-ball revolvers).
 
 Every firearm follows the exact same canonical held coordinate frame as all other
 content/game/held/*.glb assets:
@@ -10,17 +10,22 @@ content/game/held/*.glb assets:
   Blender +X -> glTF +X = right side of firearm (lockplate, cock/hammer, frizzen, pan/nipple)
 
 Moving mechanical groups are rigidly skin-weighted (1.0) to named bones under `bone_root`:
-  - `bone_root`    : stock, barrel, lockplate, trigger guard, brass furniture
-  - `bone_hammer`  : flintlock gooseneck cock + jaws + flint, OR percussion dolphin hammer
-  - `bone_frizzen` : (flintlocks only) L-shaped steel frizzen + pan cover
-  - `bone_trigger` : curved firing trigger
-  - `bone_ramrod`  : under-barrel ramrod (slides out, aligns with hollow muzzle bore, rams, reseats)
+  - `bone_root`          : stock, barrel(s), frame/lockplate, trigger guard, brass furniture
+  - `bone_hammer`        : primary/right hammer (flintlock gooseneck cock, dolphin hammer, or central revolver hammer)
+  - `bone_hammer_l`      : (double-barrel only) left dolphin percussion hammer
+  - `bone_frizzen`       : (flintlocks only) L-shaped steel frizzen + pan cover
+  - `bone_trigger`       : primary/front firing trigger
+  - `bone_trigger_l`     : (double-barrel only) rear/left firing trigger
+  - `bone_ramrod`        : (muzzleloaders) under-barrel ramrod (slides out, aligns with hollow bore(s), rams, reseats)
+  - `bone_cylinder`      : (revolvers) 6-chamber rotating percussion cylinder (indexes 60 deg on cock & reload)
+  - `bone_loading_lever` : (revolvers) hinged under-barrel rammer lever (swings down to seat balls in reload_ram)
 
 Baked glTF animation clips exported via NLA tracks:
-  - `idle`       : ready/half-cock resting pose, ramrod seated in pipes
-  - `cock`       : hammer/cock draws back smoothly to full-cock
-  - `fire`       : trigger pulls, hammer/cock snaps forward, flintlock frizzen kicks open
-  - `reload_ram` : ramrod draws forward out of pipes, lifts to bore centerline, rams down hollow barrel, reseats
+  - `idle`       : ready/half-cock resting pose, ramrod seated / lever latched
+  - `cock`       : hammer(s) draw back smoothly to full-cock (plus cylinder indexes 60 deg on revolvers)
+  - `fire`       : trigger pulls, hammer snaps forward (flintlock frizzen kicks open)
+  - `fire_left`  : (double-barrel only) rear trigger pulls, left hammer snaps forward onto left cap
+  - `reload_ram` : muzzleloaders draw ramrod & tamp hollow bore(s); revolvers cycle hinged loading lever & index cylinder
 """
 
 from __future__ import annotations
@@ -39,17 +44,26 @@ from mathutils import Euler, Vector
 class FirearmRigSpec:
     """Exact Blender-space pivot coordinates and animation geometry for one rigged firearm."""
 
-    lock_kind: str  # "flintlock" or "percussion"
+    lock_kind: str  # "flintlock", "percussion", "double_percussion", or "revolver"
     hammer_pivot: Tuple[float, float, float]
     trigger_pivot: Tuple[float, float, float]
-    ramrod_pivot: Tuple[float, float, float]
-    bore_y: float              # Blender Y of hollow barrel bore centerline
-    muzzle_z: float            # Blender Z of muzzle mouth
-    ramrod_y: float            # Blender Y of seated under-barrel ramrod centerline
-    ramrod_draw_dz: float      # How far forward (+Z) ramrod slides to clear muzzle & flip
-    ramrod_ram_depth: float    # How far down (-Z) ramrod plunges into the hollow barrel bore
+    ramrod_pivot: Optional[Tuple[float, float, float]] = None
+    bore_y: float = -0.044
+    muzzle_z: float = 0.30
+    ramrod_y: float = -0.014
+    ramrod_draw_dz: float = 0.0
+    ramrod_ram_depth: float = 0.0
+    # Optional flintlock frizzen
     frizzen_pivot: Optional[Tuple[float, float, float]] = None
-    # Hammer angles in degrees around local +X (negative = cock backward toward -Z/-Y, positive = fall forward toward +Z)
+    # Optional double-barrel left hammer, left trigger, and twin bore X offsets (+X right, -X left)
+    hammer_l_pivot: Optional[Tuple[float, float, float]] = None
+    trigger_l_pivot: Optional[Tuple[float, float, float]] = None
+    twin_bore_half_x: float = 0.0
+    # Optional percussion revolver rotating cylinder & hinged under-barrel loading lever
+    cylinder_pivot: Optional[Tuple[float, float, float]] = None
+    loading_lever_pivot: Optional[Tuple[float, float, float]] = None
+    loading_lever_open_deg: float = +52.0
+    # Angles in degrees around bone local +X (with roll=pi: negative=cock back toward -Z, positive=strike forward / lever swing down)
     hammer_rest_deg: float = 0.0
     hammer_half_cock_deg: float = -22.0
     hammer_full_cock_deg: float = -56.0
@@ -99,23 +113,30 @@ def _create_armature(name: str, spec: FirearmRigSpec) -> bpy.types.Object:
         h = Vector(head)
         b.head = h
         b.tail = h + Vector(tail_offset)
-        # In Blender, a bone pointing along world +Y has roll=0 -> X=-X_w, Z=-Z_w; roll=pi yields exact identity (X=+X_w, Y=+Y_w, Z=+Z_w)!
+        # With tail along world +Y and roll=pi, Blender's bone matrix is diag(-1, +1, -1):
+        #   local +X = -X_w (so negative X-rot cocks hammer back, positive X-rot strikes forward / opens frizzen / swings lever down)
+        #   local +Y = +Y_w (so negative Y-loc lifts up toward bore)
+        #   local +Z = -Z_w (so negative Z-loc slides forward toward muzzle, and Z-rot rotates cylinder cleanly around barrel axis!)
         b.roll = math.pi
         if parent_name:
             b.parent = eb[parent_name]
             b.use_connect = False
 
-    # Note: bone tail along +Z gives clean canonical alignment where pose bone local X == world +X (left-right hinge axis!),
-    # local Y == world +Y (downward toward trigger/ramrod), and local Z == world +Z (barrel forward!).
-    # Wait: Blender edit-bone default +Y is along head->tail!
-    # So if head->tail points along +Y (world down), then local X = world +X, local Y = world +Y, local Z = world +Z!
-    # That makes pose bone location/rotation 1:1 with Blender world axes (+X right, +Y down, +Z forward)!
     add_bone("bone_root", (0.0, 0.0, 0.0), (0.0, 0.05, 0.0), None)
     add_bone("bone_hammer", spec.hammer_pivot, (0.0, 0.035, 0.0), "bone_root")
+    if spec.hammer_l_pivot is not None:
+        add_bone("bone_hammer_l", spec.hammer_l_pivot, (0.0, 0.035, 0.0), "bone_root")
     if spec.frizzen_pivot is not None:
         add_bone("bone_frizzen", spec.frizzen_pivot, (0.0, 0.030, 0.0), "bone_root")
     add_bone("bone_trigger", spec.trigger_pivot, (0.0, 0.028, 0.0), "bone_root")
-    add_bone("bone_ramrod", spec.ramrod_pivot, (0.0, 0.040, 0.0), "bone_root")
+    if spec.trigger_l_pivot is not None:
+        add_bone("bone_trigger_l", spec.trigger_l_pivot, (0.0, 0.028, 0.0), "bone_root")
+    if spec.ramrod_pivot is not None:
+        add_bone("bone_ramrod", spec.ramrod_pivot, (0.0, 0.040, 0.0), "bone_root")
+    if spec.cylinder_pivot is not None:
+        add_bone("bone_cylinder", spec.cylinder_pivot, (0.0, 0.030, 0.0), "bone_root")
+    if spec.loading_lever_pivot is not None:
+        add_bone("bone_loading_lever", spec.loading_lever_pivot, (0.0, 0.035, 0.0), "bone_root")
 
     bpy.ops.object.mode_set(mode="OBJECT")
     return arm_obj
@@ -125,24 +146,32 @@ def _key_pose(
     arm_obj: bpy.types.Object,
     frame: int,
     hammer_deg: float = 0.0,
+    hammer_l_deg: Optional[float] = None,
     frizzen_deg: float = 0.0,
     trigger_deg: float = 0.0,
+    trigger_l_deg: float = 0.0,
     ramrod_loc: Tuple[float, float, float] = (0.0, 0.0, 0.0),
     ramrod_rot_x_deg: float = 0.0,
+    cylinder_deg: float = 0.0,
+    lever_deg: float = 0.0,
 ) -> None:
     pb = arm_obj.pose.bones
 
-    def set_rot(bname: str, deg_x: float) -> None:
+    def set_rot(bname: str, rx_deg: float = 0.0, rz_deg: float = 0.0) -> None:
         if bname not in pb:
             return
         b = pb[bname]
         b.rotation_mode = "XYZ"
-        b.rotation_euler = Euler((math.radians(deg_x), 0.0, 0.0), "XYZ")
+        b.rotation_euler = Euler((math.radians(rx_deg), 0.0, math.radians(rz_deg)), "XYZ")
         b.keyframe_insert(data_path="rotation_euler", frame=frame)
 
-    set_rot("bone_hammer", hammer_deg)
-    set_rot("bone_frizzen", frizzen_deg)
-    set_rot("bone_trigger", trigger_deg)
+    set_rot("bone_hammer", rx_deg=hammer_deg)
+    set_rot("bone_hammer_l", rx_deg=hammer_deg if hammer_l_deg is None else hammer_l_deg)
+    set_rot("bone_frizzen", rx_deg=frizzen_deg)
+    set_rot("bone_trigger", rx_deg=trigger_deg)
+    set_rot("bone_trigger_l", rx_deg=trigger_l_deg)
+    set_rot("bone_cylinder", rz_deg=cylinder_deg)
+    set_rot("bone_loading_lever", rx_deg=lever_deg)
 
     if "bone_ramrod" in pb:
         rb = pb["bone_ramrod"]
@@ -165,74 +194,100 @@ def _push_action_to_nla(arm_obj: bpy.types.Object, action_name: str, start_frame
 
 
 def _build_firearm_clips(arm_obj: bpy.types.Object, spec: FirearmRigSpec) -> List[str]:
-    """Creates 4 baked NLA animation clips: idle, cock, fire, reload_ram (30 fps)."""
+    """Creates baked NLA animation clips: idle, cock, fire, (fire_left), reload_ram (30 fps)."""
     scene = bpy.context.scene
     scene.render.fps = 30
     arm_obj.animation_data_create()
 
-    # Verify pose-bone local axes: head->tail = +Y, roll = 0 -> local X=+X, local Y=+Y, local Z=+Z!
-    # Rotation around +X by +theta moves (0, -1, 0) [up/-Y] toward (0, 0, -1) [back/-Z]!
-    # Wait: right-hand rule around +X: thumb along +X, fingers curl +Y -> +Z -> -Y -> -Z!
-    # So +theta around +X moves -Y (up) -> +Z (forward!!), and -theta around +X moves -Y (up) -> -Z (backward/cocking!!)!
-    # That matches hammer_full_cock_deg < 0 (cock backward!) and hammer_strike_deg > 0 (snap forward!) 100%!
-    # And for trigger (hanging down along +Y): +theta moves +Y -> +Z (forward), so pulling trigger BACK toward -Z is -trigger_pull_deg!
-    dy_to_bore = spec.bore_y - spec.ramrod_y  # negative (lifting up from under-barrel +Y to bore centerline -Y)
-    dz_draw = spec.ramrod_draw_dz             # positive (sliding out forward +Z clear of muzzle)
-    # After sliding forward & lifting onto bore axis, plunging down into hollow bore moves back in -Z by ramrod_ram_depth!
+    dy_to_bore = spec.bore_y - spec.ramrod_y
+    dz_draw = spec.ramrod_draw_dz
     dz_bore_entry = dz_draw * 0.92
     dz_bore_bottom = dz_bore_entry - spec.ramrod_ram_depth
-
+    is_revolver = spec.lock_kind == "revolver"
+    is_double = spec.lock_kind == "double_percussion"
     clips: List[str] = []
 
-    # 1. `idle` (0.5s loop): hammer at half-cock ready, frizzen closed, ramrod seated
+    # 1. `idle` (0.5s loop): hammer(s) at half-cock ready, frizzen closed, ramrod seated / lever latched
     arm_obj.animation_data.action = bpy.data.actions.new("idle")
-    _key_pose(arm_obj, 1, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, trigger_deg=0.0)
-    _key_pose(arm_obj, 16, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, trigger_deg=0.0)
+    _key_pose(arm_obj, 1, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, trigger_deg=0.0, cylinder_deg=0.0, lever_deg=0.0)
+    _key_pose(arm_obj, 16, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, trigger_deg=0.0, cylinder_deg=0.0, lever_deg=0.0)
     _push_action_to_nla(arm_obj, "idle", 1, 16)
     clips.append("idle")
 
-    # 2. `cock` (0.37s): draws hammer/cock smoothly back from half-cock to full-cock notch
+    # 2. `cock` (0.37s): draws hammer(s) smoothly back to full-cock (and rotates revolver cylinder 60 deg!)
     arm_obj.animation_data.action = bpy.data.actions.new("cock")
-    _key_pose(arm_obj, 1, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, trigger_deg=0.0)
-    _key_pose(arm_obj, 8, hammer_deg=spec.hammer_full_cock_deg - 4.0, frizzen_deg=0.0, trigger_deg=0.0)
-    _key_pose(arm_obj, 12, hammer_deg=spec.hammer_full_cock_deg, frizzen_deg=0.0, trigger_deg=0.0)
+    _key_pose(arm_obj, 1, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=0.0)
+    _key_pose(arm_obj, 8, hammer_deg=spec.hammer_full_cock_deg - 4.0, cylinder_deg=52.0 if is_revolver else 0.0)
+    _key_pose(arm_obj, 12, hammer_deg=spec.hammer_full_cock_deg, cylinder_deg=60.0 if is_revolver else 0.0)
     _push_action_to_nla(arm_obj, "cock", 1, 12)
     clips.append("cock")
 
-    # 3. `fire` (0.47s): trigger pulls back, hammer/cock snaps violently forward onto nipple/frizzen, frizzen flips open!
+    # 3. `fire` (0.47s): primary/right trigger pulls, primary/right hammer snaps forward, flintlock frizzen kicks open!
     arm_obj.animation_data.action = bpy.data.actions.new("fire")
-    _key_pose(arm_obj, 1, hammer_deg=spec.hammer_full_cock_deg, frizzen_deg=0.0, trigger_deg=0.0)
-    _key_pose(arm_obj, 3, hammer_deg=spec.hammer_full_cock_deg, frizzen_deg=0.0, trigger_deg=-spec.trigger_pull_deg)
-    _key_pose(arm_obj, 5, hammer_deg=spec.hammer_strike_deg, frizzen_deg=spec.frizzen_open_deg * 0.55, trigger_deg=-spec.trigger_pull_deg)
-    _key_pose(arm_obj, 7, hammer_deg=spec.hammer_strike_deg, frizzen_deg=spec.frizzen_open_deg, trigger_deg=-spec.trigger_pull_deg * 0.6)
-    _key_pose(arm_obj, 15, hammer_deg=spec.hammer_strike_deg, frizzen_deg=spec.frizzen_open_deg, trigger_deg=0.0)
+    l_hold = spec.hammer_full_cock_deg if is_double else None
+    _key_pose(arm_obj, 1, hammer_deg=spec.hammer_full_cock_deg, hammer_l_deg=l_hold, frizzen_deg=0.0, trigger_deg=0.0)
+    _key_pose(arm_obj, 3, hammer_deg=spec.hammer_full_cock_deg, hammer_l_deg=l_hold, frizzen_deg=0.0, trigger_deg=-spec.trigger_pull_deg)
+    _key_pose(arm_obj, 5, hammer_deg=spec.hammer_strike_deg, hammer_l_deg=l_hold, frizzen_deg=spec.frizzen_open_deg * 0.55, trigger_deg=-spec.trigger_pull_deg)
+    _key_pose(arm_obj, 7, hammer_deg=spec.hammer_strike_deg, hammer_l_deg=l_hold, frizzen_deg=spec.frizzen_open_deg, trigger_deg=-spec.trigger_pull_deg * 0.6)
+    _key_pose(arm_obj, 15, hammer_deg=spec.hammer_strike_deg, hammer_l_deg=l_hold, frizzen_deg=spec.frizzen_open_deg, trigger_deg=0.0)
     _push_action_to_nla(arm_obj, "fire", 1, 15)
     clips.append("fire")
 
-    # 4. `reload_ram` (1.60s): hammer lifts to half-cock, ramrod draws forward (+Z_w == -Z_b) out of under-barrel pipes,
-    #    lifts cleanly to hollow muzzle bore centerline (+Y_b == +Y_w), tamps twice deep into the hollow barrel, withdraws, and reseats!
+    # 3b. `fire_left` (double-barrel fowler only): left trigger pulls, left hammer snaps onto left percussion cap!
+    if is_double:
+        arm_obj.animation_data.action = bpy.data.actions.new("fire_left")
+        _key_pose(arm_obj, 1, hammer_deg=spec.hammer_strike_deg, hammer_l_deg=spec.hammer_full_cock_deg, trigger_l_deg=0.0)
+        _key_pose(arm_obj, 3, hammer_deg=spec.hammer_strike_deg, hammer_l_deg=spec.hammer_full_cock_deg, trigger_l_deg=-spec.trigger_pull_deg)
+        _key_pose(arm_obj, 5, hammer_deg=spec.hammer_strike_deg, hammer_l_deg=spec.hammer_strike_deg, trigger_l_deg=-spec.trigger_pull_deg)
+        _key_pose(arm_obj, 15, hammer_deg=spec.hammer_strike_deg, hammer_l_deg=spec.hammer_strike_deg, trigger_l_deg=0.0)
+        _push_action_to_nla(arm_obj, "fire_left", 1, 15)
+        clips.append("fire_left")
+
+    # 4. `reload_ram`:
     arm_obj.animation_data.action = bpy.data.actions.new("reload_ram")
-    _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, 0.0, 0.0))
-    # Draw ramrod straight forward out of pipes (+Z_world = -Z_bone)
-    _key_pose(arm_obj, 10, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, 0.0, -dz_draw))
-    # Lift up onto hollow muzzle bore axis
-    _key_pose(arm_obj, 16, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, dy_to_bore, -dz_bore_entry))
-    # Tamp 1 deep down the hollow barrel bore!
-    _key_pose(arm_obj, 23, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, dy_to_bore, -dz_bore_bottom))
-    # Lift slightly & Tamp 2 firmly seating ball & wadding!
-    _key_pose(arm_obj, 27, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, dy_to_bore, -(dz_bore_bottom + spec.ramrod_ram_depth * 0.42)))
-    _key_pose(arm_obj, 31, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, dy_to_bore, -dz_bore_bottom))
-    # Withdraw straight out of bore
-    _key_pose(arm_obj, 37, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg * 0.4, ramrod_loc=(0.0, dy_to_bore, -dz_bore_entry))
-    # Drop back to under-barrel pipe line & close frizzen
-    _key_pose(arm_obj, 42, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, ramrod_loc=(0.0, 0.0, -dz_draw))
-    # Slide cleanly home into under-barrel brass pipes!
-    _key_pose(arm_obj, 49, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, ramrod_loc=(0.0, 0.0, 0.0))
-    _push_action_to_nla(arm_obj, "reload_ram", 1, 49)
+    if is_revolver:
+        # Cap-and-ball revolver reload: hammer at half-cock, under-barrel hinged loading lever swings downward
+        # twice to seat lead balls into cylinder chambers while cylinder rotates cleanly between chambers!
+        lev = spec.loading_lever_open_deg
+        _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=0.0,   lever_deg=0.0)
+        _key_pose(arm_obj, 10, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=30.0,  lever_deg=lev)
+        _key_pose(arm_obj, 16, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=30.0,  lever_deg=lev * 0.22)
+        _key_pose(arm_obj, 23, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=90.0,  lever_deg=lev)
+        _key_pose(arm_obj, 30, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=90.0,  lever_deg=lev * 0.22)
+        _key_pose(arm_obj, 38, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=150.0, lever_deg=lev * 0.90)
+        _key_pose(arm_obj, 48, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=180.0, lever_deg=0.0)
+        _push_action_to_nla(arm_obj, "reload_ram", 1, 48)
+    elif is_double and spec.twin_bore_half_x > 0.0:
+        # Double-barrel fowler reload: draws ramrod forward, tamps right hollow bore (-X_b = +X_w), then shifts
+        # over to left hollow bore (+X_b = -X_w) to tamp second barrel, then withdraws and reseats!
+        bx_r = -spec.twin_bore_half_x  # world +X == bone -X
+        bx_l = +spec.twin_bore_half_x  # world -X == bone +X
+        _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, 0.0))
+        _key_pose(arm_obj, 9,  hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, -dz_draw))
+        _key_pose(arm_obj, 15, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(bx_r, dy_to_bore, -dz_bore_entry))
+        _key_pose(arm_obj, 22, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(bx_r, dy_to_bore, -dz_bore_bottom))
+        _key_pose(arm_obj, 27, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(bx_r, dy_to_bore, -dz_bore_entry))
+        _key_pose(arm_obj, 31, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(bx_l, dy_to_bore, -dz_bore_entry))
+        _key_pose(arm_obj, 37, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(bx_l, dy_to_bore, -dz_bore_bottom))
+        _key_pose(arm_obj, 42, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(bx_l, dy_to_bore, -dz_bore_entry))
+        _key_pose(arm_obj, 46, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, -dz_draw))
+        _key_pose(arm_obj, 53, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, 0.0))
+        _push_action_to_nla(arm_obj, "reload_ram", 1, 53)
+    else:
+        # Single-barrel flintlock / percussion muzzleloader reload_ram
+        _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, 0.0, 0.0))
+        _key_pose(arm_obj, 10, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, 0.0, -dz_draw))
+        _key_pose(arm_obj, 16, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, dy_to_bore, -dz_bore_entry))
+        _key_pose(arm_obj, 23, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, dy_to_bore, -dz_bore_bottom))
+        _key_pose(arm_obj, 27, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, dy_to_bore, -(dz_bore_bottom + spec.ramrod_ram_depth * 0.42)))
+        _key_pose(arm_obj, 31, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, dy_to_bore, -dz_bore_bottom))
+        _key_pose(arm_obj, 37, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg * 0.4, ramrod_loc=(0.0, dy_to_bore, -dz_bore_entry))
+        _key_pose(arm_obj, 42, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, ramrod_loc=(0.0, 0.0, -dz_draw))
+        _key_pose(arm_obj, 49, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, ramrod_loc=(0.0, 0.0, 0.0))
+        _push_action_to_nla(arm_obj, "reload_ram", 1, 49)
     clips.append("reload_ram")
 
     # Reset pose to neutral rest before export
-    _key_pose(arm_obj, 1, hammer_deg=0.0, frizzen_deg=0.0, trigger_deg=0.0, ramrod_loc=(0.0, 0.0, 0.0))
     for b in arm_obj.pose.bones:
         b.location = Vector((0.0, 0.0, 0.0))
         b.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
@@ -245,8 +300,7 @@ def export_rigged_firearm_glb(
     spec: FirearmRigSpec,
     out_glb: Path,
 ) -> Tuple[int, int, List[str]]:
-    """Skins all parts onto a clean bone armature, bakes idle/cock/fire/reload_ram NLA clips,
-    and exports a single glTF 2.0 rigged GLB ready for Rusty Engine."""
+    """Skins all parts onto a clean bone armature, bakes NLA clips, and exports a single glTF 2.0 rigged GLB."""
     mesh_objs: List[bpy.types.Object] = []
     for obj, _mat in part_objects:
         if obj.type != "MESH":
@@ -260,7 +314,6 @@ def export_rigged_firearm_glb(
             vg.add(all_idx, 1.0, "REPLACE")
         mesh_objs.append(obj)
 
-    # Join all firearm parts into one clean skinned mesh (preserving per-part materials, UVs, Col vertex colors, and bone weights!)
     bpy.ops.object.select_all(action="DESELECT")
     for obj in mesh_objs:
         obj.select_set(True)

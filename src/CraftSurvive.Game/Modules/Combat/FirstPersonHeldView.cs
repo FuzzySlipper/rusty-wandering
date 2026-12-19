@@ -35,7 +35,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string WoodMaulGlbPath = "held/wood_maul.glb";
     private const string HarbourGaffGlbPath = "held/harbour_gaff.glb";
     private const string FlintlockPistolGlbPath = "held/flintlock_pistol.glb";
+    private const string PercussionPistolGlbPath = "held/percussion_pistol.glb";
     private const string PercussionRifleGlbPath = "held/percussion_rifle.glb";
+    private const string FlintlockMusketGlbPath = "held/flintlock_musket.glb";
+    private const string DoubleBarrelFowlerGlbPath = "held/double_barrel_fowler.glb";
+    private const string PercussionRevolverGlbPath = "held/percussion_revolver.glb";
     private const string SpearGlbPath = "held/boar_spear.glb";
     private const string LanternGlbPath = "held/bullseye_lantern.glb";
     private const string PitchTorchGlbPath = "held/pitch_torch.glb";
@@ -93,6 +97,12 @@ internal sealed class FirstPersonHeldView : IDisposable
         Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.72f)
         * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.48f)
         * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.22f)
+        * CanonicalHeldTurn);
+    // Side-on 3/4 inspection/loading angle for the 1851 revolver so the hinged loading lever & 6-chamber cylinder show clearly.
+    private static readonly Quaternion RevolverReloadTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.92f)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.12f)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.14f)
         * CanonicalHeldTurn);
     // Bullseye lantern sits upright in the left hand with its convex lens aimed forward (-Z) and slightly inward for a 3/4 read.
     private static readonly Quaternion OffHandLanternTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI - 0.24f);
@@ -305,7 +315,10 @@ internal sealed class FirstPersonHeldView : IDisposable
                 (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
                 (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
                 bool reloading = string.Equals(activeWeaponClip, "reload_ram", StringComparison.OrdinalIgnoreCase);
-                Quaternion baseTurn = reloading ? FirearmReloadTurn : FirearmAimTurn;
+                bool isRevolver = string.Equals(shownWeaponId, WeaponCatalog.PercussionRevolverId, StringComparison.OrdinalIgnoreCase);
+                Quaternion baseTurn = reloading
+                    ? (isRevolver ? RevolverReloadTurn : FirearmReloadTurn)
+                    : FirearmAimTurn;
                 Vector3 extraOffset = reloading ? FirearmReloadOffset : Vector3.Zero;
                 Quaternion swayRot = HeldFrames.Turn((swayTurn * 0.55f) + recoilTurn + swapTurn);
                 Quaternion weaponTurn = Quaternion.Normalize(swayRot * baseTurn);
@@ -558,8 +571,16 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.HarbourGaffId] = harbourGaff;
         if (TryLoadHeldGlb(FlintlockPistolGlbPath, gripOffset: PistolAimOffset) is { } flintlockPistol)
             weapons[WeaponCatalog.FlintlockPistolId] = flintlockPistol;
+        if (TryLoadHeldGlb(PercussionPistolGlbPath, gripOffset: PistolAimOffset) is { } percussionPistol)
+            weapons[WeaponCatalog.PercussionPistolId] = percussionPistol;
         if (TryLoadHeldGlb(PercussionRifleGlbPath, gripOffset: RifleAimOffset) is { } percussionRifle)
             weapons[WeaponCatalog.PercussionRifleId] = percussionRifle;
+        if (TryLoadHeldGlb(FlintlockMusketGlbPath, gripOffset: RifleAimOffset) is { } flintlockMusket)
+            weapons[WeaponCatalog.FlintlockMusketId] = flintlockMusket;
+        if (TryLoadHeldGlb(DoubleBarrelFowlerGlbPath, gripOffset: RifleAimOffset) is { } doubleBarrelFowler)
+            weapons[WeaponCatalog.DoubleBarrelFowlerId] = doubleBarrelFowler;
+        if (TryLoadHeldGlb(PercussionRevolverGlbPath, gripOffset: PistolAimOffset) is { } percussionRevolver)
+            weapons[WeaponCatalog.PercussionRevolverId] = percussionRevolver;
         weapons[WeaponCatalog.SpearId] = TryLoadHeldGlb(SpearGlbPath, gripOffset: BoarSpearGripOffset) ?? BuildBoarSpear();
 
         if (TryLoadHeldGlb(LanternGlbPath, OffHandLanternTurn) is { } lantern)

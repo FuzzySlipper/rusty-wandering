@@ -62,13 +62,21 @@ internal static class WeaponCatalog
     internal const string WoodMaulId = "wood_maul";
     internal const string HarbourGaffId = "harbour_gaff";
     internal const string FlintlockPistolId = "flintlock_pistol";
+    internal const string PercussionPistolId = "percussion_pistol";
     internal const string PercussionRifleId = "percussion_rifle";
+    internal const string FlintlockMusketId = "flintlock_musket";
+    internal const string DoubleBarrelFowlerId = "double_barrel_fowler";
+    internal const string PercussionRevolverId = "percussion_revolver";
     internal const string SpearId = "spear";
     internal const string FistsId = "fists";
 
     internal static bool IsFirearm(string? id) =>
         string.Equals(id, FlintlockPistolId, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(id, PercussionRifleId, StringComparison.OrdinalIgnoreCase);
+        || string.Equals(id, PercussionPistolId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, PercussionRifleId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, FlintlockMusketId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, DoubleBarrelFowlerId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, PercussionRevolverId, StringComparison.OrdinalIgnoreCase);
 
     internal static WeaponDefinition Blade { get; } = new(
         Id: BladeId,
@@ -370,6 +378,66 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 1,
         HasMesh: true);
 
+    internal static WeaponDefinition PercussionPistol { get; } = new(
+        Id: PercussionPistolId,
+        Name: "Percussion Belt Pistol",
+        DamageType: DamageType.Piercing,
+        Power: 23,
+        AccuracyBonus: 19,
+        ReachMetres: 16.0f,
+        ArcHalfAngleDegrees: 13f,
+        WindupSeconds: 0.12f,
+        ActiveSeconds: 0.10f,
+        RecoverySeconds: 0.34f,
+        KnockbackMetres: 1.55f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition FlintlockMusket { get; } = new(
+        Id: FlintlockMusketId,
+        Name: "Frontier Flintlock Musket",
+        DamageType: DamageType.Piercing,
+        Power: 29,
+        AccuracyBonus: 22,
+        ReachMetres: 28.0f,
+        ArcHalfAngleDegrees: 10f,
+        WindupSeconds: 0.18f,
+        ActiveSeconds: 0.10f,
+        RecoverySeconds: 0.44f,
+        KnockbackMetres: 2.15f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition DoubleBarrelFowler { get; } = new(
+        Id: DoubleBarrelFowlerId,
+        Name: "Double-Barrel Fowler",
+        DamageType: DamageType.Piercing,
+        Power: 34,
+        AccuracyBonus: 18,
+        ReachMetres: 18.0f,
+        ArcHalfAngleDegrees: 18f,
+        WindupSeconds: 0.15f,
+        ActiveSeconds: 0.11f,
+        RecoverySeconds: 0.38f,
+        KnockbackMetres: 2.40f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
+    internal static WeaponDefinition PercussionRevolver { get; } = new(
+        Id: PercussionRevolverId,
+        Name: "Navy Percussion Revolver",
+        DamageType: DamageType.Piercing,
+        Power: 20,
+        AccuracyBonus: 22,
+        ReachMetres: 18.0f,
+        ArcHalfAngleDegrees: 12f,
+        WindupSeconds: 0.11f,
+        ActiveSeconds: 0.09f,
+        RecoverySeconds: 0.28f,
+        KnockbackMetres: 1.35f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
     internal static WeaponDefinition Spear { get; } = new(
         Id: SpearId,
         Name: "Boar Spear",
@@ -401,7 +469,7 @@ internal static class WeaponCatalog
         HasMesh: false);
 
     internal static IReadOnlyList<WeaponDefinition> All { get; } =
-        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spade, WoodMaul, HarbourGaff, FlintlockPistol, PercussionRifle, Spear, Fists];
+        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spade, WoodMaul, HarbourGaff, FlintlockPistol, PercussionPistol, PercussionRifle, FlintlockMusket, DoubleBarrelFowler, PercussionRevolver, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));

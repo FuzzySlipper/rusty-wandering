@@ -3238,7 +3238,11 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/wood_maul.glb",
         "held/harbour_gaff.glb",
         "held/flintlock_pistol.glb",
+        "held/percussion_pistol.glb",
         "held/percussion_rifle.glb",
+        "held/flintlock_musket.glb",
+        "held/double_barrel_fowler.glb",
+        "held/percussion_revolver.glb",
         "held/boar_spear.glb",
         "held/bullseye_lantern.glb",
         "held/pitch_torch.glb",
@@ -3249,18 +3253,23 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
     using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
     host.Call(engine =>
     {
+        ulong firearmTestObj = 0x9_9100UL;
         foreach (string path in heldGlbs)
         {
             using ContentReference reference = engine.Content.OpenReference(new(path));
             using RenderResource source = engine.Animation.OpenAnimatedMeshFromContent(new(reference));
             using Appearance look = engine.Animation.CreateAnimatedMeshAppearance(new(source));
             Check.That(true, $"loaded held GLB '{path}' cleanly");
-            if (path is "held/flintlock_pistol.glb" or "held/percussion_rifle.glb")
+            if (path is "held/flintlock_pistol.glb" or "held/percussion_pistol.glb" or "held/percussion_rifle.glb"
+                or "held/flintlock_musket.glb" or "held/double_barrel_fowler.glb" or "held/percussion_revolver.glb")
             {
-                ulong testObjId = path == "held/flintlock_pistol.glb" ? 0x9_9101UL : 0x9_9102UL;
+                ulong testObjId = ++firearmTestObj;
                 engine.Graphics.PublishSnapshot(new([new AppearanceFact(testObjId, false, 0UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), look, true, RenderLayer.Viewmodel)]));
                 using AnimationInstance inst = engine.Animation.CreateInstance(new AnimationInstanceRequest(look, testObjId));
-                foreach (string clip in (string[])["idle", "cock", "fire", "reload_ram"])
+                string[] clips = path == "held/double_barrel_fowler.glb"
+                    ? ["idle", "cock", "fire", "fire_left", "reload_ram"]
+                    : ["idle", "cock", "fire", "reload_ram"];
+                foreach (string clip in clips)
                 {
                     engine.Animation.SetPlayback(new AnimationPlaybackRequest(inst, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Once, 1f, 1f, true, 0f, false, 0f));
                     Check.That(true, $"rigged firearm '{path}' admitted clip '{clip}'");
