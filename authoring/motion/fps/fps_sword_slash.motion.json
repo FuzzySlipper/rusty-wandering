@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_sword_slash",
   "name": "FPS_Sword_Slash",
-  "description": "Crisp diagonal upper-right to lower-left saber slash across the crosshair with edge alignment and spring settle.",
+  "description": "Crisp diagonal upper-right to center-left saber slash across the crosshair with edge alignment and spring settle.",
   "fps": 30,
   "duration": 0.68,
   "loop": false,
@@ -54,17 +54,17 @@
         ],
         [
           0.15,
-          28.0,
+          24.0,
           "in"
         ],
         [
           0.24,
-          -14.0,
+          -2.0,
           "out"
         ],
         [
           0.34,
-          -22.0,
+          -10.0,
           "inOut"
         ],
         [
@@ -90,17 +90,17 @@
         ],
         [
           0.15,
-          -34.0,
+          -30.0,
           "in"
         ],
         [
           0.24,
-          46.0,
+          42.0,
           "out"
         ],
         [
           0.34,
-          54.0,
+          48.0,
           "inOut"
         ],
         [
@@ -126,17 +126,17 @@
         ],
         [
           0.15,
-          16.0,
+          14.0,
           "in"
         ],
         [
           0.24,
-          -40.0,
+          -34.0,
           "out"
         ],
         [
           0.34,
-          -24.0,
+          -20.0,
           "inOut"
         ],
         [
@@ -157,17 +157,17 @@
         ],
         [
           0.15,
-          -24.0,
+          -22.0,
           "in"
         ],
         [
           0.24,
-          38.0,
+          34.0,
           "out"
         ],
         [
           0.34,
-          42.0,
+          38.0,
           "inOut"
         ],
         [
@@ -193,12 +193,12 @@
         ],
         [
           0.24,
-          -22.0,
+          -20.0,
           "out"
         ],
         [
           0.36,
-          -16.0,
+          -14.0,
           "inOut"
         ],
         [
@@ -224,12 +224,12 @@
         ],
         [
           0.24,
-          16.0,
+          15.0,
           "out"
         ],
         [
           0.36,
-          12.0,
+          10.0,
           "inOut"
         ],
         [

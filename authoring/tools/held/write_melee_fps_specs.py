@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Generate first-pass Wandering Years melee & tool FPS motion specs under authoring/motion/fps/.
+"""Generate Wandering Years melee & tool FPS motion specs under authoring/motion/fps/.
 
-Each archetype defines a shared ready stance (with a closed-fist hilt grip: R.hand.curl ~0.96,
-R.hand.thumb ~0.86, R.hand.spread ~-0.34) plus paired looping Idle and one-shot Attack specs.
-All specs target `parahuman-mpfb-123-v1` and bake cleanly onto the 57-joint MPFB2 first-person
-arms rig (`content/game/held/parahuman-traveler.glb`) via `export-parahuman-arms.py`.
+Pass 2 bank (15 clips):
+  - grip (neutral 0.25 base for FirstPersonArms off-hand IK calibration)
+  - FPS_Sword_Idle / FPS_Sword_Slash (sabre, cutlass, spadroon, sword bayonet)
+  - FPS_Knife_Idle / FPS_Knife_Slash (bowie, dirk)
+  - FPS_Hatchet_Idle / FPS_Hatchet_Chop (hatchet, felling axe, billhook, hammer, rock pick, handsaw, crowbar)
+  - FPS_Pickaxe_Idle / FPS_Pickaxe_Swing (pickaxe, mattock, spade, splitting maul)
+  - FPS_Spear_Idle / FPS_Spear_Thrust (boar spear, alpenstock, harbour gaff)
+  - FPS_Fists_Idle / FPS_Fists_Punch (two-handed bare-knuckle frontier guard & right cross)
+  - FPS_Melee_Equip (low-carry weapon draw with subtle settle)
+  - FPS_Melee_Walk (two-step figure-8 melee locomotion bob)
 
-Every generated `.motion.json` file is directly editable in Asset Studio Hub's `FPS Studio` tab.
+All specs target `parahuman-mpfb-123-v1`, validate cleanly with `studio motion validate --fps`,
+and bake onto the 57-joint MPFB2 first-person arms rig (`content/game/held/parahuman-traveler.glb`)
+via `export-parahuman-arms.py`.
 """
 
 from __future__ import annotations
@@ -18,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_DIR = REPO_ROOT / "authoring" / "motion" / "fps"
 
 # Base left-arm low rest so the off-hand stays clear unless FirstPersonHeldView's OffAim IK raises it
-# for an equipped lantern, torch, spyglass, or field utility.
+# for an equipped lantern/utility OR two-handed shaft support on heavy tools & polearms.
 BASE_LEFT_ARM = {
     "L.shrug": -6.0,
     "L.shoulder.reach": 4.0,
@@ -45,8 +53,6 @@ def merge_stance(right_pose: dict[str, float]) -> dict[str, float]:
 
 
 # 1. SWORD / SABRE / CUTLASS / SPADROON — 19th-century duelist guard
-# Forearm clearly framed in lower-right showing sleeve cuff + tight fist around grip.
-# R.forearm.turn tilts cutting edge gently inward (~14 deg) for a heroic 3/4 silhouette read.
 SWORD_READY = merge_stance({
     "spine.bend": 2.0,
     "spine.lean": 0.0,
@@ -91,11 +97,11 @@ HATCHET_READY = merge_stance({
     "spine.twist": -4.0,
     "R.shrug": -6.0,
     "R.shoulder.reach": 8.0,
-    "R.arm.raise": 63.0,
-    "R.arm.direction": 62.0,
+    "R.arm.raise": 64.0,
+    "R.arm.direction": 66.0,
     "R.arm.twist": -14.0,
-    "R.elbow.bend": 76.0,
-    "R.forearm.turn": 12.0,
+    "R.elbow.bend": 78.0,
+    "R.forearm.turn": 14.0,
     "R.wrist.bend": -6.0,
     "R.wrist.tilt": -10.0,
     "R.hand.curl": 0.96,
@@ -103,43 +109,80 @@ HATCHET_READY = merge_stance({
     "R.hand.thumb": 0.85,
 })
 
-# 4. PICKAXE / MATTOCK / SPADE / MAUL — Weighty diagonal mining/digging carry
+# 4. PICKAXE / FELLING AXE / MATTOCK / SPADE / MAUL — Extended forward slightly so both hands frame cleanly
+# with right hand higher on upper-right haft and left hand lower-left near butt (zero forearm lens blocking).
 PICKAXE_READY = merge_stance({
     "spine.bend": 3.0,
     "spine.lean": -1.0,
-    "spine.twist": -6.0,
-    "R.shrug": -7.0,
-    "R.shoulder.reach": 8.0,
-    "R.arm.raise": 60.0,
-    "R.arm.direction": 58.0,
-    "R.arm.twist": -16.0,
-    "R.elbow.bend": 78.0,
-    "R.forearm.turn": 8.0,
-    "R.wrist.bend": -4.0,
-    "R.wrist.tilt": -12.0,
+    "spine.twist": -4.0,
+    "R.shrug": -6.0,
+    "R.shoulder.reach": 14.0,
+    "R.arm.raise": 64.0,
+    "R.arm.direction": 62.0,
+    "R.arm.twist": -12.0,
+    "R.elbow.bend": 62.0,
+    "R.forearm.turn": -12.0,
+    "R.wrist.bend": -6.0,
+    "R.wrist.tilt": -10.0,
     "R.hand.curl": 0.96,
     "R.hand.spread": -0.32,
     "R.hand.thumb": 0.85,
 })
 
-# 5. SPEAR / ALPENSTOCK / GAFF — Couched forward-angled hunting guard (NOT vertical flagpole)
+# 5. SPEAR / ALPENSTOCK / GAFF — Extended couched hunting guard so both sleeves sit sleekly side-by-side
+# without the left forearm filling the lens, aiming the spearhead cleanly toward center crosshair.
 SPEAR_READY = merge_stance({
     "spine.bend": 3.0,
     "spine.lean": 0.0,
-    "spine.twist": -8.0,
+    "spine.twist": -6.0,
     "R.shrug": -6.0,
-    "R.shoulder.reach": 6.0,
+    "R.shoulder.reach": 16.0,
     "R.arm.raise": 56.0,
-    "R.arm.direction": 64.0,
+    "R.arm.direction": 58.0,
     "R.arm.twist": -8.0,
-    "R.elbow.bend": 86.0,
-    "R.forearm.turn": 20.0,
-    "R.wrist.bend": -10.0,
-    "R.wrist.tilt": -26.0,
+    "R.elbow.bend": 62.0,
+    "R.forearm.turn": 16.0,
+    "R.wrist.bend": -6.0,
+    "R.wrist.tilt": -24.0,
     "R.hand.curl": 0.95,
     "R.hand.spread": -0.30,
     "R.hand.thumb": 0.84,
 })
+
+# 6. FISTS — 19th-century bare-knuckle frontier boxing guard: pronated forearms (negative forearm.turn!)
+# so the backs of the fists & knuckles face forward-up rather than open supinated palms.
+FISTS_READY = {
+    "head.nod": 0.0,
+    "head.tilt": 0.0,
+    "head.turn": 0.0,
+    "spine.bend": 4.0,
+    "spine.lean": 0.0,
+    "spine.twist": -6.0,
+    "R.shrug": -4.0,
+    "R.shoulder.reach": 16.0,
+    "R.arm.raise": 60.0,
+    "R.arm.direction": 68.0,
+    "R.arm.twist": -10.0,
+    "R.elbow.bend": 74.0,
+    "R.forearm.turn": -48.0,
+    "R.wrist.bend": 6.0,
+    "R.wrist.tilt": -6.0,
+    "R.hand.curl": 1.0,
+    "R.hand.spread": -0.18,
+    "R.hand.thumb": 0.96,
+    "L.shrug": -4.0,
+    "L.shoulder.reach": 20.0,
+    "L.arm.raise": 64.0,
+    "L.arm.direction": 62.0,
+    "L.arm.twist": -8.0,
+    "L.elbow.bend": 66.0,
+    "L.forearm.turn": -46.0,
+    "L.wrist.bend": 6.0,
+    "L.wrist.tilt": -6.0,
+    "L.hand.curl": 1.0,
+    "L.hand.spread": -0.18,
+    "L.hand.thumb": 0.96,
+}
 
 
 def write_spec(
@@ -223,11 +266,11 @@ def main() -> None:
         layers=breathing_layers(2.4, amp_raise=1.6, amp_dir=1.1, amp_elbow=1.8),
     ))
 
-    # 1b. FPS_Sword_Slash — Diagonal upper-right to lower-left saber cleave
+    # 1b. FPS_Sword_Slash — Diagonal upper-right to center-left saber cleave (hand & blade stay framed at impact)
     written.append(write_spec(
         "fps_sword_slash",
         "FPS_Sword_Slash",
-        "Crisp diagonal upper-right to lower-left saber slash across the crosshair with edge alignment and spring settle.",
+        "Crisp diagonal upper-right to center-left saber slash across the crosshair with edge alignment and spring settle.",
         duration=0.68,
         loop=False,
         stance_values=SWORD_READY,
@@ -235,22 +278,22 @@ def main() -> None:
         events=[{"time": 0.14, "name": "SwingStart"}, {"time": 0.24, "name": "Hit"}, {"time": 0.42, "name": "Recover"}],
         layers=[
             {"track": "R.arm.raise", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.15, 28.0, "in"], [0.24, -14.0, "out"], [0.34, -22.0, "inOut"], [0.54, 2.0, "inOut"], [0.68, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.15, 24.0, "in"], [0.24, -2.0, "out"], [0.34, -10.0, "inOut"], [0.54, 2.0, "inOut"], [0.68, 0.0, "inOut"]
             ]},
             {"track": "R.arm.direction", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.15, -34.0, "in"], [0.24, 46.0, "out"], [0.34, 54.0, "inOut"], [0.54, -3.0, "inOut"], [0.68, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.15, -30.0, "in"], [0.24, 42.0, "out"], [0.34, 48.0, "inOut"], [0.54, -3.0, "inOut"], [0.68, 0.0, "inOut"]
             ]},
             {"track": "R.elbow.bend", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.15, 16.0, "in"], [0.24, -40.0, "out"], [0.34, -24.0, "inOut"], [0.68, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.15, 14.0, "in"], [0.24, -34.0, "out"], [0.34, -20.0, "inOut"], [0.68, 0.0, "inOut"]
             ]},
             {"track": "R.forearm.turn", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.15, -24.0, "in"], [0.24, 38.0, "out"], [0.34, 42.0, "inOut"], [0.68, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.15, -22.0, "in"], [0.24, 34.0, "out"], [0.34, 38.0, "inOut"], [0.68, 0.0, "inOut"]
             ]},
             {"track": "R.wrist.tilt", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.15, 16.0, "in"], [0.24, -22.0, "out"], [0.36, -16.0, "inOut"], [0.68, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.15, 16.0, "in"], [0.24, -20.0, "out"], [0.36, -14.0, "inOut"], [0.68, 0.0, "inOut"]
             ]},
             {"track": "spine.twist", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.15, -10.0, "in"], [0.24, 16.0, "out"], [0.36, 12.0, "inOut"], [0.68, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.15, -10.0, "in"], [0.24, 15.0, "out"], [0.36, 10.0, "inOut"], [0.68, 0.0, "inOut"]
             ]},
         ],
     ))
@@ -278,19 +321,19 @@ def main() -> None:
         events=[{"time": 0.09, "name": "SwingStart"}, {"time": 0.16, "name": "Hit"}, {"time": 0.30, "name": "Recover"}],
         layers=[
             {"track": "R.arm.raise", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.10, 14.0, "in"], [0.17, -10.0, "out"], [0.25, -14.0, "inOut"], [0.50, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.10, 12.0, "in"], [0.17, -4.0, "out"], [0.25, -8.0, "inOut"], [0.50, 0.0, "inOut"]
             ]},
             {"track": "R.arm.direction", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.10, -24.0, "in"], [0.17, 42.0, "out"], [0.25, 46.0, "inOut"], [0.50, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.10, -22.0, "in"], [0.17, 38.0, "out"], [0.25, 42.0, "inOut"], [0.50, 0.0, "inOut"]
             ]},
             {"track": "R.elbow.bend", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.10, 14.0, "in"], [0.17, -36.0, "out"], [0.26, -18.0, "inOut"], [0.50, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.10, 12.0, "in"], [0.17, -32.0, "out"], [0.26, -16.0, "inOut"], [0.50, 0.0, "inOut"]
             ]},
             {"track": "R.forearm.turn", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.10, -18.0, "in"], [0.17, 36.0, "out"], [0.26, 32.0, "inOut"], [0.50, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.10, -16.0, "in"], [0.17, 32.0, "out"], [0.26, 28.0, "inOut"], [0.50, 0.0, "inOut"]
             ]},
             {"track": "R.wrist.tilt", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.10, 14.0, "in"], [0.17, -24.0, "out"], [0.50, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.10, 14.0, "in"], [0.17, -22.0, "out"], [0.50, 0.0, "inOut"]
             ]},
             {"track": "spine.twist", "mode": "add", "keys": [
                 [0.00, 0.0, "linear"], [0.10, -6.0, "in"], [0.17, 12.0, "out"], [0.50, 0.0, "inOut"]
@@ -309,11 +352,11 @@ def main() -> None:
         layers=breathing_layers(2.4, amp_raise=1.5, amp_dir=0.8, amp_elbow=1.6),
     ))
 
-    # 3b. FPS_Hatchet_Chop — Decisive high-right to center-down hacking chop
+    # 3b. FPS_Hatchet_Chop — Decisive high-right to center chopping hack (stays cleanly framed through impact)
     written.append(write_spec(
         "fps_hatchet_chop",
         "FPS_Hatchet_Chop",
-        "Decisive overhead-right to center-down hatchet/axe chop with crisp forward wrist snap into the cut.",
+        "Decisive overhead-right to center hatchet/axe chop with crisp forward wrist snap into the cut.",
         duration=0.66,
         loop=False,
         stance_values=HATCHET_READY,
@@ -321,19 +364,19 @@ def main() -> None:
         events=[{"time": 0.15, "name": "SwingStart"}, {"time": 0.26, "name": "Hit"}, {"time": 0.42, "name": "Recover"}],
         layers=[
             {"track": "R.arm.raise", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.16, 34.0, "in"], [0.26, -10.0, "out"], [0.35, -16.0, "inOut"], [0.54, 2.0, "inOut"], [0.66, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.16, 30.0, "in"], [0.26, 2.0, "out"], [0.35, -8.0, "inOut"], [0.54, 2.0, "inOut"], [0.66, 0.0, "inOut"]
             ]},
             {"track": "R.arm.direction", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.16, -18.0, "in"], [0.26, 24.0, "out"], [0.35, 28.0, "inOut"], [0.66, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.16, -16.0, "in"], [0.26, 22.0, "out"], [0.35, 24.0, "inOut"], [0.66, 0.0, "inOut"]
             ]},
             {"track": "R.elbow.bend", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.16, 24.0, "in"], [0.26, -34.0, "out"], [0.36, -18.0, "inOut"], [0.66, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.16, 22.0, "in"], [0.26, -28.0, "out"], [0.36, -16.0, "inOut"], [0.66, 0.0, "inOut"]
             ]},
             {"track": "R.forearm.turn", "mode": "add", "keys": [
                 [0.00, 0.0, "linear"], [0.16, -12.0, "in"], [0.26, 16.0, "out"], [0.36, 18.0, "inOut"], [0.66, 0.0, "inOut"]
             ]},
             {"track": "R.wrist.tilt", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.16, 22.0, "in"], [0.26, -28.0, "out"], [0.36, -22.0, "inOut"], [0.66, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.16, 22.0, "in"], [0.26, -28.0, "out"], [0.36, -20.0, "inOut"], [0.66, 0.0, "inOut"]
             ]},
             {"track": "spine.bend", "mode": "add", "keys": [
                 [0.00, 0.0, "linear"], [0.16, -4.0, "in"], [0.26, 7.0, "out"], [0.66, 0.0, "inOut"]
@@ -345,7 +388,7 @@ def main() -> None:
     written.append(write_spec(
         "fps_pickaxe_idle",
         "FPS_Pickaxe_Idle",
-        "Weighty mining pickaxe/mattock/maul first-person ready carry with solid closed haft grip.",
+        "Weighty mining pickaxe/mattock/maul first-person ready carry angled for two-hand off-hand support.",
         duration=2.6,
         loop=True,
         stance_values=PICKAXE_READY,
@@ -364,22 +407,22 @@ def main() -> None:
         events=[{"time": 0.20, "name": "SwingStart"}, {"time": 0.34, "name": "Hit"}, {"time": 0.52, "name": "Recover"}],
         layers=[
             {"track": "R.arm.raise", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.22, 42.0, "in"], [0.34, -12.0, "out"], [0.44, -20.0, "inOut"], [0.66, 2.5, "inOut"], [0.82, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.22, 36.0, "in"], [0.34, 0.0, "out"], [0.44, -10.0, "inOut"], [0.66, 2.5, "inOut"], [0.82, 0.0, "inOut"]
             ]},
             {"track": "R.arm.direction", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.22, -16.0, "in"], [0.34, 22.0, "out"], [0.44, 24.0, "inOut"], [0.82, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.22, -16.0, "in"], [0.34, 20.0, "out"], [0.44, 22.0, "inOut"], [0.82, 0.0, "inOut"]
             ]},
             {"track": "R.elbow.bend", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.22, 28.0, "in"], [0.34, -38.0, "out"], [0.46, -20.0, "inOut"], [0.82, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.22, 24.0, "in"], [0.34, -32.0, "out"], [0.46, -18.0, "inOut"], [0.82, 0.0, "inOut"]
             ]},
             {"track": "R.forearm.turn", "mode": "add", "keys": [
                 [0.00, 0.0, "linear"], [0.22, -10.0, "in"], [0.34, 14.0, "out"], [0.82, 0.0, "inOut"]
             ]},
             {"track": "R.wrist.tilt", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.22, 26.0, "in"], [0.34, -32.0, "out"], [0.46, -26.0, "inOut"], [0.82, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.22, 24.0, "in"], [0.34, -30.0, "out"], [0.46, -22.0, "inOut"], [0.82, 0.0, "inOut"]
             ]},
             {"track": "spine.bend", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.22, -6.0, "in"], [0.34, 9.0, "out"], [0.82, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.22, -6.0, "in"], [0.34, 8.0, "out"], [0.82, 0.0, "inOut"]
             ]},
         ],
     ))
@@ -388,7 +431,7 @@ def main() -> None:
     written.append(write_spec(
         "fps_spear_idle",
         "FPS_Spear_Idle",
-        "Couched forward-leveled boar spear / polearm hunting guard with firm shaft grasp.",
+        "Couched forward-leveled boar spear / polearm hunting guard positioned for two-hand fore-shaft guide grip.",
         duration=2.5,
         loop=True,
         stance_values=SPEAR_READY,
@@ -410,20 +453,119 @@ def main() -> None:
                 [0.00, 0.0, "linear"], [0.12, -12.0, "in"], [0.22, 22.0, "out"], [0.32, 18.0, "inOut"], [0.62, 0.0, "inOut"]
             ]},
             {"track": "R.arm.raise", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.12, -10.0, "in"], [0.22, 18.0, "out"], [0.32, 14.0, "inOut"], [0.62, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.12, -8.0, "in"], [0.22, 16.0, "out"], [0.32, 12.0, "inOut"], [0.62, 0.0, "inOut"]
             ]},
             {"track": "R.arm.direction", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.12, -12.0, "in"], [0.22, 16.0, "out"], [0.32, 14.0, "inOut"], [0.62, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.12, -10.0, "in"], [0.22, 14.0, "out"], [0.32, 12.0, "inOut"], [0.62, 0.0, "inOut"]
             ]},
             {"track": "R.elbow.bend", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.12, 22.0, "in"], [0.22, -62.0, "out"], [0.32, -52.0, "inOut"], [0.62, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.12, 20.0, "in"], [0.22, -56.0, "out"], [0.32, -46.0, "inOut"], [0.62, 0.0, "inOut"]
             ]},
             {"track": "R.wrist.tilt", "mode": "add", "keys": [
-                [0.00, 0.0, "linear"], [0.12, 6.0, "in"], [0.22, -14.0, "out"], [0.62, 0.0, "inOut"]
+                [0.00, 0.0, "linear"], [0.12, 6.0, "in"], [0.22, -12.0, "out"], [0.62, 0.0, "inOut"]
             ]},
             {"track": "spine.twist", "mode": "add", "keys": [
                 [0.00, 0.0, "linear"], [0.12, -8.0, "in"], [0.22, 14.0, "out"], [0.62, 0.0, "inOut"]
             ]},
+        ],
+    ))
+
+    # 6a. FPS_Fists_Idle — Two-handed bare-knuckle frontier brawler guard
+    written.append(write_spec(
+        "fps_fists_idle",
+        "FPS_Fists_Idle",
+        "19th-century bare-knuckle brawler guard with both fists raised cleanly in lower-left and lower-right framing.",
+        duration=2.2,
+        loop=True,
+        stance_values=FISTS_READY,
+        layers=[
+            {"track": "R.arm.raise", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [0.55, 2.2], [1.1, 0.0], [1.65, -1.8], [2.2, 0.0]]},
+            {"track": "L.arm.raise", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [0.55, -1.6], [1.1, 0.0], [1.65, 2.0], [2.2, 0.0]]},
+            {"track": "R.elbow.bend", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [1.1, 2.4], [2.2, 0.0]]},
+            {"track": "L.elbow.bend", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [1.1, -2.0], [2.2, 0.0]]},
+            {"track": "spine.bend", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [1.1, 1.4], [2.2, 0.0]]},
+        ],
+    ))
+
+    # 6b. FPS_Fists_Punch — Crisp bare-knuckle right cross straight through crosshair
+    written.append(write_spec(
+        "fps_fists_punch",
+        "FPS_Fists_Punch",
+        "Snappy bare-knuckle right cross straight toward the crosshair with forearm pronation while left fist braces guard.",
+        duration=0.48,
+        loop=False,
+        stance_values=FISTS_READY,
+        marks={"start": 0.0, "strike": 0.16, "recover": 0.28, "end": 0.48},
+        events=[{"time": 0.08, "name": "SwingStart"}, {"time": 0.16, "name": "Hit"}, {"time": 0.28, "name": "Recover"}],
+        layers=[
+            {"track": "R.shoulder.reach", "mode": "add", "keys": [
+                [0.00, 0.0, "linear"], [0.08, -10.0, "in"], [0.16, 26.0, "out"], [0.24, 20.0, "inOut"], [0.48, 0.0, "inOut"]
+            ]},
+            {"track": "R.arm.raise", "mode": "add", "keys": [
+                [0.00, 0.0, "linear"], [0.08, -4.0, "in"], [0.16, 16.0, "out"], [0.26, 10.0, "inOut"], [0.48, 0.0, "inOut"]
+            ]},
+            {"track": "R.arm.direction", "mode": "add", "keys": [
+                [0.00, 0.0, "linear"], [0.08, -12.0, "in"], [0.16, 22.0, "out"], [0.26, 16.0, "inOut"], [0.48, 0.0, "inOut"]
+            ]},
+            {"track": "R.elbow.bend", "mode": "add", "keys": [
+                [0.00, 0.0, "linear"], [0.08, 12.0, "in"], [0.16, -56.0, "out"], [0.26, -40.0, "inOut"], [0.48, 0.0, "inOut"]
+            ]},
+            {"track": "R.forearm.turn", "mode": "add", "keys": [
+                [0.00, 0.0, "linear"], [0.08, 10.0, "in"], [0.16, -34.0, "out"], [0.26, -24.0, "inOut"], [0.48, 0.0, "inOut"]
+            ]},
+            # Left guard fist tucks protectively back during the right cross
+            {"track": "L.arm.raise", "mode": "add", "keys": [
+                [0.00, 0.0, "linear"], [0.16, -8.0, "out"], [0.48, 0.0, "inOut"]
+            ]},
+            {"track": "L.elbow.bend", "mode": "add", "keys": [
+                [0.00, 0.0, "linear"], [0.16, 16.0, "out"], [0.48, 0.0, "inOut"]
+            ]},
+            {"track": "spine.twist", "mode": "add", "keys": [
+                [0.00, 0.0, "linear"], [0.08, -10.0, "in"], [0.16, 22.0, "out"], [0.28, 14.0, "inOut"], [0.48, 0.0, "inOut"]
+            ]},
+        ],
+    ))
+
+    # 7. FPS_Melee_Equip — Snappy low-carry draw raise into ready guard
+    written.append(write_spec(
+        "fps_melee_equip",
+        "FPS_Melee_Equip",
+        "Snappy low-carry weapon draw raising smoothly from hip into ready guard with slight settle.",
+        duration=0.42,
+        loop=False,
+        stance_values=SWORD_READY,
+        marks={"start": 0.0, "strike": 0.28, "recover": 0.36, "end": 0.42},
+        events=[{"time": 0.28, "name": "Ready"}],
+        layers=[
+            {"track": "R.arm.raise", "mode": "add", "keys": [
+                [0.00, -34.0, "out"], [0.26, 4.0, "inOut"], [0.36, -1.0, "inOut"], [0.42, 0.0, "inOut"]
+            ]},
+            {"track": "R.arm.direction", "mode": "add", "keys": [
+                [0.00, -18.0, "out"], [0.28, 3.0, "inOut"], [0.42, 0.0, "inOut"]
+            ]},
+            {"track": "R.elbow.bend", "mode": "add", "keys": [
+                [0.00, -22.0, "out"], [0.28, 4.0, "inOut"], [0.42, 0.0, "inOut"]
+            ]},
+            {"track": "R.wrist.tilt", "mode": "add", "keys": [
+                [0.00, -24.0, "out"], [0.28, 4.0, "inOut"], [0.42, 0.0, "inOut"]
+            ]},
+        ],
+    ))
+
+    # 8. FPS_Melee_Walk — Reusable two-step figure-8 melee locomotion bob
+    written.append(write_spec(
+        "fps_melee_walk",
+        "FPS_Melee_Walk",
+        "Two-step figure-8 first-person melee locomotion bob synchronized with brisk walking footfalls.",
+        duration=0.84,
+        loop=True,
+        stance_values=SWORD_READY,
+        layers=[
+            {"track": "R.arm.raise", "mode": "add", "ease": "inOut", "keys": [[0.0, 1.4], [0.21, -3.4], [0.42, 1.6], [0.63, -3.4], [0.84, 1.4]]},
+            {"track": "R.arm.direction", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [0.21, 2.8], [0.42, 0.0], [0.63, -2.8], [0.84, 0.0]]},
+            {"track": "R.elbow.bend", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [0.21, 2.8], [0.42, -1.2], [0.63, 2.8], [0.84, 0.0]]},
+            {"track": "R.forearm.turn", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [0.21, -3.6], [0.42, 0.0], [0.63, 3.6], [0.84, 0.0]]},
+            {"track": "spine.twist", "mode": "add", "ease": "inOut", "keys": [[0.0, 0.0], [0.21, -2.0], [0.42, 0.0], [0.63, 2.0], [0.84, 0.0]]},
         ],
     ))
 

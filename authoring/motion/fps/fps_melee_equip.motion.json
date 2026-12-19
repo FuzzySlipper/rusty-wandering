@@ -1,0 +1,148 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_melee_equip",
+  "name": "FPS_Melee_Equip",
+  "description": "Snappy low-carry weapon draw raising smoothly from hip into ready guard with slight settle.",
+  "fps": 30,
+  "duration": 0.42,
+  "loop": false,
+  "stance": {
+    "from": "relaxed",
+    "values": {
+      "L.shrug": -6.0,
+      "L.shoulder.reach": 4.0,
+      "L.arm.raise": 14.0,
+      "L.arm.direction": 22.0,
+      "L.arm.twist": -6.0,
+      "L.elbow.bend": 28.0,
+      "L.forearm.turn": 14.0,
+      "L.wrist.bend": -6.0,
+      "L.wrist.tilt": 0.0,
+      "L.hand.curl": 0.42,
+      "L.hand.spread": -0.18,
+      "L.hand.thumb": 0.35,
+      "head.nod": 0.0,
+      "head.tilt": 0.0,
+      "head.turn": 0.0,
+      "spine.bend": 2.0,
+      "spine.lean": 0.0,
+      "spine.twist": -4.0,
+      "R.shrug": -6.0,
+      "R.shoulder.reach": 10.0,
+      "R.arm.raise": 64.0,
+      "R.arm.direction": 66.0,
+      "R.arm.twist": -12.0,
+      "R.elbow.bend": 74.0,
+      "R.forearm.turn": 16.0,
+      "R.wrist.bend": -8.0,
+      "R.wrist.tilt": -14.0,
+      "R.hand.curl": 0.96,
+      "R.hand.spread": -0.34,
+      "R.hand.thumb": 0.86
+    }
+  },
+  "layers": [
+    {
+      "track": "R.arm.raise",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          -34.0,
+          "out"
+        ],
+        [
+          0.26,
+          4.0,
+          "inOut"
+        ],
+        [
+          0.36,
+          -1.0,
+          "inOut"
+        ],
+        [
+          0.42,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.arm.direction",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          -18.0,
+          "out"
+        ],
+        [
+          0.28,
+          3.0,
+          "inOut"
+        ],
+        [
+          0.42,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.elbow.bend",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          -22.0,
+          "out"
+        ],
+        [
+          0.28,
+          4.0,
+          "inOut"
+        ],
+        [
+          0.42,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.wrist.tilt",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          -24.0,
+          "out"
+        ],
+        [
+          0.28,
+          4.0,
+          "inOut"
+        ],
+        [
+          0.42,
+          0.0,
+          "inOut"
+        ]
+      ]
+    }
+  ],
+  "marks": {
+    "start": 0.0,
+    "strike": 0.28,
+    "recover": 0.36,
+    "end": 0.42
+  },
+  "events": [
+    {
+      "time": 0.28,
+      "name": "Ready"
+    }
+  ]
+}

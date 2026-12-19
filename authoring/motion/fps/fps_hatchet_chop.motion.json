@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_hatchet_chop",
   "name": "FPS_Hatchet_Chop",
-  "description": "Decisive overhead-right to center-down hatchet/axe chop with crisp forward wrist snap into the cut.",
+  "description": "Decisive overhead-right to center hatchet/axe chop with crisp forward wrist snap into the cut.",
   "fps": 30,
   "duration": 0.66,
   "loop": false,
@@ -30,11 +30,11 @@
       "spine.twist": -4.0,
       "R.shrug": -6.0,
       "R.shoulder.reach": 8.0,
-      "R.arm.raise": 63.0,
-      "R.arm.direction": 62.0,
+      "R.arm.raise": 64.0,
+      "R.arm.direction": 66.0,
       "R.arm.twist": -14.0,
-      "R.elbow.bend": 76.0,
-      "R.forearm.turn": 12.0,
+      "R.elbow.bend": 78.0,
+      "R.forearm.turn": 14.0,
       "R.wrist.bend": -6.0,
       "R.wrist.tilt": -10.0,
       "R.hand.curl": 0.96,
@@ -54,17 +54,17 @@
         ],
         [
           0.16,
-          34.0,
+          30.0,
           "in"
         ],
         [
           0.26,
-          -10.0,
+          2.0,
           "out"
         ],
         [
           0.35,
-          -16.0,
+          -8.0,
           "inOut"
         ],
         [
@@ -90,17 +90,17 @@
         ],
         [
           0.16,
-          -18.0,
+          -16.0,
           "in"
         ],
         [
           0.26,
-          24.0,
+          22.0,
           "out"
         ],
         [
           0.35,
-          28.0,
+          24.0,
           "inOut"
         ],
         [
@@ -121,17 +121,17 @@
         ],
         [
           0.16,
-          24.0,
+          22.0,
           "in"
         ],
         [
           0.26,
-          -34.0,
+          -28.0,
           "out"
         ],
         [
           0.36,
-          -18.0,
+          -16.0,
           "inOut"
         ],
         [
@@ -193,7 +193,7 @@
         ],
         [
           0.36,
-          -22.0,
+          -20.0,
           "inOut"
         ],
         [

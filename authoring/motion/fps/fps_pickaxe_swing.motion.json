@@ -27,16 +27,16 @@
       "head.turn": 0.0,
       "spine.bend": 3.0,
       "spine.lean": -1.0,
-      "spine.twist": -6.0,
-      "R.shrug": -7.0,
-      "R.shoulder.reach": 8.0,
-      "R.arm.raise": 60.0,
-      "R.arm.direction": 58.0,
-      "R.arm.twist": -16.0,
-      "R.elbow.bend": 78.0,
-      "R.forearm.turn": 8.0,
-      "R.wrist.bend": -4.0,
-      "R.wrist.tilt": -12.0,
+      "spine.twist": -4.0,
+      "R.shrug": -6.0,
+      "R.shoulder.reach": 14.0,
+      "R.arm.raise": 64.0,
+      "R.arm.direction": 62.0,
+      "R.arm.twist": -12.0,
+      "R.elbow.bend": 62.0,
+      "R.forearm.turn": -12.0,
+      "R.wrist.bend": -6.0,
+      "R.wrist.tilt": -10.0,
       "R.hand.curl": 0.96,
       "R.hand.spread": -0.32,
       "R.hand.thumb": 0.85
@@ -54,17 +54,17 @@
         ],
         [
           0.22,
-          42.0,
+          36.0,
           "in"
         ],
         [
           0.34,
-          -12.0,
+          0.0,
           "out"
         ],
         [
           0.44,
-          -20.0,
+          -10.0,
           "inOut"
         ],
         [
@@ -95,12 +95,12 @@
         ],
         [
           0.34,
-          22.0,
+          20.0,
           "out"
         ],
         [
           0.44,
-          24.0,
+          22.0,
           "inOut"
         ],
         [
@@ -121,17 +121,17 @@
         ],
         [
           0.22,
-          28.0,
+          24.0,
           "in"
         ],
         [
           0.34,
-          -38.0,
+          -32.0,
           "out"
         ],
         [
           0.46,
-          -20.0,
+          -18.0,
           "inOut"
         ],
         [
@@ -178,17 +178,17 @@
         ],
         [
           0.22,
-          26.0,
+          24.0,
           "in"
         ],
         [
           0.34,
-          -32.0,
+          -30.0,
           "out"
         ],
         [
           0.46,
-          -26.0,
+          -22.0,
           "inOut"
         ],
         [
@@ -214,7 +214,7 @@
         ],
         [
           0.34,
-          9.0,
+          8.0,
           "out"
         ],
         [

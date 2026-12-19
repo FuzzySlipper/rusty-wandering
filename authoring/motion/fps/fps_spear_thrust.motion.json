@@ -27,16 +27,16 @@
       "head.turn": 0.0,
       "spine.bend": 3.0,
       "spine.lean": 0.0,
-      "spine.twist": -8.0,
+      "spine.twist": -6.0,
       "R.shrug": -6.0,
-      "R.shoulder.reach": 6.0,
+      "R.shoulder.reach": 16.0,
       "R.arm.raise": 56.0,
-      "R.arm.direction": 64.0,
+      "R.arm.direction": 58.0,
       "R.arm.twist": -8.0,
-      "R.elbow.bend": 86.0,
-      "R.forearm.turn": 20.0,
-      "R.wrist.bend": -10.0,
-      "R.wrist.tilt": -26.0,
+      "R.elbow.bend": 62.0,
+      "R.forearm.turn": 16.0,
+      "R.wrist.bend": -6.0,
+      "R.wrist.tilt": -24.0,
       "R.hand.curl": 0.95,
       "R.hand.spread": -0.3,
       "R.hand.thumb": 0.84
@@ -85,17 +85,17 @@
         ],
         [
           0.12,
-          -10.0,
+          -8.0,
           "in"
         ],
         [
           0.22,
-          18.0,
+          16.0,
           "out"
         ],
         [
           0.32,
-          14.0,
+          12.0,
           "inOut"
         ],
         [
@@ -116,17 +116,17 @@
         ],
         [
           0.12,
-          -12.0,
+          -10.0,
           "in"
         ],
         [
           0.22,
-          16.0,
+          14.0,
           "out"
         ],
         [
           0.32,
-          14.0,
+          12.0,
           "inOut"
         ],
         [
@@ -147,17 +147,17 @@
         ],
         [
           0.12,
-          22.0,
+          20.0,
           "in"
         ],
         [
           0.22,
-          -62.0,
+          -56.0,
           "out"
         ],
         [
           0.32,
-          -52.0,
+          -46.0,
           "inOut"
         ],
         [
@@ -183,7 +183,7 @@
         ],
         [
           0.22,
-          -14.0,
+          -12.0,
           "out"
         ],
         [

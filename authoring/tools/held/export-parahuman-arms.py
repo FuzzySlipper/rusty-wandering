@@ -38,6 +38,10 @@ DEFAULT_CLIPS = [
     CLIPS_DIR / "fps_pickaxe_swing.motion.json",
     CLIPS_DIR / "fps_spear_idle.motion.json",
     CLIPS_DIR / "fps_spear_thrust.motion.json",
+    CLIPS_DIR / "fps_fists_idle.motion.json",
+    CLIPS_DIR / "fps_fists_punch.motion.json",
+    CLIPS_DIR / "fps_melee_equip.motion.json",
+    CLIPS_DIR / "fps_melee_walk.motion.json",
 ]
 
 
