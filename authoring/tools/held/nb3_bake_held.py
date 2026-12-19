@@ -41,6 +41,7 @@ import build_starter_held as starter  # noqa: E402
 import build_blades_batch2 as batch2  # noqa: E402
 import build_tools_batch3 as batch3  # noqa: E402
 import build_trade_batch4 as batch4  # noqa: E402
+import build_expedition_batch5 as batch5  # noqa: E402
 import weapon_materials as wm  # noqa: E402
 
 ALL_BUILDERS = {
@@ -48,6 +49,7 @@ ALL_BUILDERS = {
     **batch2.BUILDERS,
     **batch3.BUILDERS,
     **batch4.BUILDERS,
+    **batch5.BUILDERS,
 }
 
 PROP_OUT_DIRS = {
@@ -55,10 +57,11 @@ PROP_OUT_DIRS = {
     **{k: batch2.OUT_DIR for k in batch2.BUILDERS},
     **{k: batch3.OUT_DIR for k in batch3.BUILDERS},
     **{k: batch4.OUT_DIR for k in batch4.BUILDERS},
+    **{k: batch5.OUT_DIR for k in batch5.BUILDERS},
 }
 
 
-# Color-coded clay tints so NB3 immediately distinguishes wood vs forged iron vs brass vs steel vs leather vs glass
+# Color-coded clay tints so NB3 immediately distinguishes wood vs forged iron vs brass vs steel vs leather vs glass vs ivory
 CLAY_COLORS: Dict[str, Tuple[float, float, float]] = {
     "forged_iron":    (0.24, 0.27, 0.31),
     "honed_steel":    (0.68, 0.72, 0.76),
@@ -68,6 +71,8 @@ CLAY_COLORS: Dict[str, Tuple[float, float, float]] = {
     "end_grain_wood": (0.48, 0.30, 0.16),
     "ribbed_leather": (0.18, 0.14, 0.12),
     "lantern_glass":  (0.98, 0.78, 0.32),
+    "glass_lens":     (0.18, 0.34, 0.48),
+    "ivory_dial":     (0.88, 0.84, 0.72),
 }
 
 # 4 calibrated orthographic views in Blender Z-up (+Z business end, -Y cutting edge / lens forward, +X right)

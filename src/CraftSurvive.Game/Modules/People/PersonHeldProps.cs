@@ -75,33 +75,44 @@ internal sealed class PersonHeldProps : IDisposable
             "millwright" => (h % 2UL) == 0UL
                 ? RightTool("held/blacksmith_hammer.glb")
                 : RightTool("held/camp_hatchet.glb"),
-            "crofter" or "gardener" => (h % 2UL) == 0UL
-                ? RightTool("held/woodsman_billhook.glb")
-                : RightTool("held/felling_axe.glb"),
-            "labourer" => (h % 3UL) switch
+            "crofter" or "gardener" => (h % 3UL) switch
+            {
+                0UL => RightTool("held/woodsman_billhook.glb"),
+                1UL => RightTool("held/felling_axe.glb"),
+                _ => RightTool("held/trench_mattock.glb"),
+            },
+            "labourer" => (h % 5UL) switch
             {
                 0UL => RightTool("held/miners_pickaxe.glb"),
                 1UL => RightTool("held/geologists_rock_pick.glb"),
-                _ => RightTool("held/blacksmith_hammer.glb"),
+                2UL => RightTool("held/blacksmith_hammer.glb"),
+                3UL => RightTool("held/iron_crowbar.glb"),
+                _ => RightTool("held/trench_mattock.glb"),
             },
-            "dockhand" => (h % 3UL) switch
+            "dockhand" => (h % 5UL) switch
             {
                 0UL => RightTool("held/naval_cutlass_1841.glb"),
                 1UL => LeftUtility("held/bullseye_lantern.glb"),
-                _ => RightTool("held/sailors_dirk.glb"),
+                2UL => RightTool("held/sailors_dirk.glb"),
+                3UL => RightTool("held/iron_crowbar.glb"),
+                _ => LeftUtility("held/brass_spyglass.glb"),
             },
-            "traveller" => (h % 3UL) switch
+            "traveller" => (h % 5UL) switch
             {
                 0UL => RightStaff("held/alpenstock.glb"),
                 1UL => RightStaff("held/boar_spear.glb"),
-                _ => RightTool("held/cavalry_sabre_1840.glb"),
+                2UL => RightTool("held/cavalry_sabre_1840.glb"),
+                3UL => LeftUtility("held/brass_spyglass.glb"),
+                _ => LeftUtility("held/pocket_compass.glb"),
             },
             "butcher" => RightTool("held/bowie_knife.glb"),
-            "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 4UL) switch
+            "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 6UL) switch
             {
                 0UL => LeftUtility("held/bullseye_lantern.glb"),
                 1UL => LeftUtility("held/pitch_torch.glb"),
                 2UL => RightTool("held/officer_spadroon.glb"),
+                3UL => LeftUtility("held/brass_spyglass.glb"),
+                4UL => LeftUtility("held/pocket_compass.glb"),
                 _ => null,
             },
             "townsfolk" or "tavern-hand" => (h % 5UL) switch

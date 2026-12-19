@@ -29,9 +29,13 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string BlacksmithHammerGlbPath = "held/blacksmith_hammer.glb";
     private const string HandsawGlbPath = "held/carpenters_handsaw.glb";
     private const string AlpenstockGlbPath = "held/alpenstock.glb";
+    private const string CrowbarGlbPath = "held/iron_crowbar.glb";
+    private const string MattockGlbPath = "held/trench_mattock.glb";
     private const string SpearGlbPath = "held/boar_spear.glb";
     private const string LanternGlbPath = "held/bullseye_lantern.glb";
     private const string PitchTorchGlbPath = "held/pitch_torch.glb";
+    private const string SpyglassGlbPath = "held/brass_spyglass.glb";
+    private const string CompassGlbPath = "held/pocket_compass.glb";
     private const string IdleClipName = "ual_sword_idle";
     private const string AttackClipName = "ual_sword_attack";
     private const float IdleClipSeconds = 1.667f;
@@ -50,6 +54,8 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 OffHandUtilityGrip = new(-0.24f, -0.22f, -0.44f);
     private static readonly Vector3 OffHandLanternOffset = new(0.026f, -0.010f, -0.026f);
     private static readonly Vector3 OffHandTorchOffset = new(0.014f, -0.024f, -0.018f);
+    private static readonly Vector3 OffHandSpyglassOffset = new(0.016f, 0.008f, -0.024f);
+    private static readonly Vector3 OffHandCompassOffset = new(0.032f, 0.056f, -0.012f);
     private static readonly Vector3 OffHandUtilityHold = new(-84f, 0f, 16f);
     private static readonly Vector3 WeaponHandHold = new(-106f, 0f, -68f);
 
@@ -57,6 +63,8 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 FellingAxeGripOffset = new(0f, 0f, -0.18f);
     private static readonly Vector3 BoarSpearGripOffset = new(0f, 0f, -0.34f);
     private static readonly Vector3 AlpenstockGripOffset = new(0f, 0f, -0.30f);
+    private static readonly Vector3 CrowbarGripOffset = new(0f, 0f, -0.10f);
+    private static readonly Vector3 MattockGripOffset = new(0f, 0f, -0.22f);
 
     // Canonical sand3d held GLBs use +Y = business end, +Z = cutting edge / lens forward, +X = right.
     // FirstPersonHeldView's palm hold expects -Z = business end, +Y = cutting edge, +X = right (-90° around X).
@@ -66,6 +74,14 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Iron-caged pitch torch tilts slightly forward & outward in the left hand to keep embers clear of the face.
     private static readonly Quaternion OffHandTorchTurn = Quaternion.Normalize(
         Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.14f) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.08f));
+    // Brass spyglass tilts forward-up & slightly inward in the left hand so leather grip, collars, and draw tubes read crisply.
+    private static readonly Quaternion OffHandSpyglassTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.58f)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.35f)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.18f));
+    // Open-lid surveyor's compass dial (+Z in canonical GLB) faces directly back toward the player's eye, tilted slightly into the palm.
+    private static readonly Quaternion OffHandCompassTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.24f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.26f));
 
     private static readonly ArmClip AttackClip = new(
         AttackClipName,
@@ -393,12 +409,20 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.HandsawId] = handsaw;
         if (TryLoadHeldGlb(AlpenstockGlbPath, gripOffset: AlpenstockGripOffset) is { } alpenstock)
             weapons[WeaponCatalog.AlpenstockId] = alpenstock;
+        if (TryLoadHeldGlb(CrowbarGlbPath, gripOffset: CrowbarGripOffset) is { } crowbar)
+            weapons[WeaponCatalog.CrowbarId] = crowbar;
+        if (TryLoadHeldGlb(MattockGlbPath, gripOffset: MattockGripOffset) is { } mattock)
+            weapons[WeaponCatalog.MattockId] = mattock;
         weapons[WeaponCatalog.SpearId] = TryLoadHeldGlb(SpearGlbPath, gripOffset: BoarSpearGripOffset) ?? BuildBoarSpear();
 
         if (TryLoadHeldGlb(LanternGlbPath, OffHandLanternTurn) is { } lantern)
             offHandItems["lantern"] = (lantern.Look, OffHandLanternOffset, OffHandLanternTurn);
         if (TryLoadHeldGlb(PitchTorchGlbPath, OffHandTorchTurn) is { } pitchTorch)
             offHandItems["pitch_torch"] = (pitchTorch.Look, OffHandTorchOffset, OffHandTorchTurn);
+        if (TryLoadHeldGlb(SpyglassGlbPath, OffHandSpyglassTurn) is { } spyglass)
+            offHandItems["spyglass"] = (spyglass.Look, OffHandSpyglassOffset, OffHandSpyglassTurn);
+        if (TryLoadHeldGlb(CompassGlbPath, OffHandCompassTurn) is { } compass)
+            offHandItems["compass"] = (compass.Look, OffHandCompassOffset, OffHandCompassTurn);
     }
 
     private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)? TryLoadHeldGlb(

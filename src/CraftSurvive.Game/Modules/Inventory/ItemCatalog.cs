@@ -329,6 +329,30 @@ internal static class ItemCatalog
             Summary: "Tarred oakum expedition torch in a wrought-iron fire basket with drip cup."),
         MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
 
+    internal static CatalogItem Crowbar { get; } = new(
+        30, "crowbar", "Iron Crowbar", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "crowbar",
+            Summary: "Hand-forged octagonal iron pry bar with split gooseneck claw and leather grip."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem Mattock { get; } = new(
+        31, "mattock", "Grubbing Mattock", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "mattock",
+            Summary: "Frontier pick-adze with broad horizontal digging blade and vertical root cutter."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem Spyglass { get; } = new(
+        32, "spyglass", "Brass Spyglass", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "Three-draw brass and stitched-leather marine spyglass for scouting distant terrain."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem Compass { get; } = new(
+        33, "compass", "Surveyor's Pocket Compass", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "Hinged brass surveyor's compass with inked parchment rose and sighting mirror."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -336,6 +360,7 @@ internal static class ItemCatalog
         Hat, Coat, Gloves, Boots, Blade, Hatchet, Spear, Lantern, Buckler, Pickaxe,
         Cutlass, Spadroon, Bowie, Dirk, FellingAxe, Billhook, RockPick,
         BlacksmithHammer, Handsaw, Alpenstock, PitchTorch,
+        Crowbar, Mattock, Spyglass, Compass,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

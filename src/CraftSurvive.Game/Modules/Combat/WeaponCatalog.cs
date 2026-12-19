@@ -56,6 +56,8 @@ internal static class WeaponCatalog
     internal const string BlacksmithHammerId = "blacksmith_hammer";
     internal const string HandsawId = "handsaw";
     internal const string AlpenstockId = "alpenstock";
+    internal const string CrowbarId = "crowbar";
+    internal const string MattockId = "mattock";
     internal const string SpearId = "spear";
     internal const string FistsId = "fists";
 
@@ -254,6 +256,36 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 2,
         HasMesh: true);
 
+    internal static WeaponDefinition Crowbar { get; } = new(
+        Id: CrowbarId,
+        Name: "Iron Crowbar",
+        DamageType: DamageType.Blunt,
+        Power: 11,
+        AccuracyBonus: 14,
+        ReachMetres: 2.50f,
+        ArcHalfAngleDegrees: 40f,
+        WindupSeconds: 0.21f,
+        ActiveSeconds: 0.13f,
+        RecoverySeconds: 0.30f,
+        KnockbackMetres: 1.45f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
+    internal static WeaponDefinition Mattock { get; } = new(
+        Id: MattockId,
+        Name: "Grubbing Mattock",
+        DamageType: DamageType.Cutting,
+        Power: 16,
+        AccuracyBonus: 9,
+        ReachMetres: 2.75f,
+        ArcHalfAngleDegrees: 42f,
+        WindupSeconds: 0.30f,
+        ActiveSeconds: 0.15f,
+        RecoverySeconds: 0.40f,
+        KnockbackMetres: 1.65f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
     internal static WeaponDefinition Spear { get; } = new(
         Id: SpearId,
         Name: "Boar Spear",
@@ -285,7 +317,7 @@ internal static class WeaponCatalog
         HasMesh: false);
 
     internal static IReadOnlyList<WeaponDefinition> All { get; } =
-        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Spear, Fists];
+        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));

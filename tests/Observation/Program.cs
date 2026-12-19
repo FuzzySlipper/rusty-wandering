@@ -1099,7 +1099,7 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     Check.That(arena.SpawnFeet.Z > arena.Buttons[0].Position.Z, "player spawns on the console deck facing the buttons and arena gallery");
 
     // 2. WeaponCatalog & MeleeSwingMachine cadence (Idle -> Windup -> Active -> Recovery -> Idle) + hit deduplication.
-    Check.Equal(15, WeaponCatalog.All.Count, "WeaponCatalog defines all 15 frontier melee weapons/tools and fists");
+    Check.Equal(17, WeaponCatalog.All.Count, "WeaponCatalog defines all 17 frontier melee weapons/tools and fists");
     MeleeSwingMachine machine = new();
     Check.Equal(WeaponCatalog.BladeId, machine.Equipped.Id, "MeleeSwingMachine defaults to Frontier Blade");
     Check.That(machine.Select(WeaponCatalog.SpearId) && machine.Equipped.Id == WeaponCatalog.SpearId, "Select switches equipped weapon when idle");
