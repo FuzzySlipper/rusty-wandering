@@ -14,6 +14,7 @@ public sealed class CombatDebugModule : IDebugCommandModule
     private readonly Func<string> clear;
     private readonly Func<string, string> button;
     private readonly Func<string, float, string>? weaponClip;
+    private readonly Func<string, string>? bayonet;
 
     internal CombatDebugModule(
         Func<string> status,
@@ -24,7 +25,8 @@ public sealed class CombatDebugModule : IDebugCommandModule
         Func<string> respawn,
         Func<string> clear,
         Func<string, string> button,
-        Func<string, float, string>? weaponClip = null)
+        Func<string, float, string>? weaponClip = null,
+        Func<string, string>? bayonet = null)
     {
         this.status = status ?? throw new ArgumentNullException(nameof(status));
         this.weapon = weapon ?? throw new ArgumentNullException(nameof(weapon));
@@ -35,6 +37,7 @@ public sealed class CombatDebugModule : IDebugCommandModule
         this.clear = clear ?? throw new ArgumentNullException(nameof(clear));
         this.button = button ?? throw new ArgumentNullException(nameof(button));
         this.weaponClip = weaponClip;
+        this.bayonet = bayonet;
     }
 
     [DebugCommand("craft.combat.status", Description = "Reads the equipped weapon, swing state, headless Parahuman arms status, and active combat arena targets/AI mode.")]
@@ -61,6 +64,9 @@ public sealed class CombatDebugModule : IDebugCommandModule
     [DebugCommand("craft.combat.button", Description = "Presses the focused console button (use) or a specific debug-room button by id.")]
     public string Button(string id = "use") => button(id);
 
-    [DebugCommand("craft.combat.weaponclip", Description = "Plays or samples a named animation clip (idle, cock, fire, reload_ram) on a rigged firearm; pass sampleSec >= 0 to freeze at a timestamp.")]
+    [DebugCommand("craft.combat.weaponclip", Description = "Plays or samples a named animation clip (idle, cock, fire, reload_ram, bayonet_deploy) on a rigged firearm; pass sampleSec >= 0 to freeze at a timestamp.")]
     public string WeaponClip(string clip = "idle", float sampleSec = -1f) => weaponClip is not null ? weaponClip(clip, sampleSec) : "unavailable";
+
+    [DebugCommand("craft.combat.bayonet", Description = "Fixes, unfixes, or toggles a compatible bayonet on the equipped military long arm (on, off, toggle).")]
+    public string Bayonet(string mode = "toggle") => bayonet is not null ? bayonet(mode) : "unavailable";
 }

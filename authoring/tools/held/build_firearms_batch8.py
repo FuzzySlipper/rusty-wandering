@@ -395,6 +395,8 @@ def make_flintlock_musket() -> Tuple[List[Tuple[bpy.types.Object, str]], float, 
         s3d.at(s3d.rect(0.0040, 0.007, r=0.0005), on=s3d.Frame((0.0, bore_y - 0.013, +0.838))),
         s3d.at(s3d.rect(0.0026, 0.005, r=0.0004), on=s3d.Frame((0.0, bore_y - 0.021, +0.842))),
     )
+    # Military socket-bayonet stud brazed beneath the round muzzle (locks the slotted socket ring!)
+    bayonet_lug = _box_part("musket_bayonet_lug", center=(0.0, bore_y + 0.0145, +0.836), size=(0.006, 0.006, 0.012))
 
     # 3. Three iconic military brass barrel bands wrapping both stock & barrel (+ sling swivel on mid band!)
     band_rear = s3d.extrude("musket_band_rear", s3d.superellipse(0.037, 0.056, n=2.4), h=0.024, on=s3d.Frame((0.0, -0.034, +0.368)))
@@ -533,6 +535,7 @@ def make_flintlock_musket() -> Tuple[List[Tuple[bpy.types.Object, str]], float, 
         (bore_liner, "blackened_tin"),
         (breech_tang, "forged_iron"),
         (front_sight, "aged_brass"),
+        (bayonet_lug, "forged_iron"),
         (band_rear, "aged_brass"),
         (band_mid, "aged_brass"),
         (sling_lug, "aged_brass"),
@@ -573,6 +576,7 @@ def make_flintlock_musket() -> Tuple[List[Tuple[bpy.types.Object, str]], float, 
         hammer_full_cock_deg=-54.0,
         hammer_strike_deg=+14.0,
         frizzen_open_deg=+72.0,
+        bayonet_mount_pivot=(0.0, bore_y, +0.832),
         part_bones=part_bones,
     )
     return parts, 0.008, rig_spec

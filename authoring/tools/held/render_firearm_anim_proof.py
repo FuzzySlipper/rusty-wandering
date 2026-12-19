@@ -118,8 +118,17 @@ def main() -> int:
     # Each tuple: (clip, frac, eye_dir, focus_z_frac_or_None, zoom_factor)
     has_fire_left = bpy.data.actions.get("fire_left") is not None
     has_cylinder = "bone_cylinder" in arm_obj.pose.bones
+    has_spring_bayonet = bpy.data.actions.get("bayonet_deploy") is not None
 
-    if has_fire_left:
+    if has_spring_bayonet:
+        # Naval brass blunderbuss: idle (bayonet folded), cock, fire, bayonet_deploy (spring bayonet snapped forward!)
+        stages = [
+            ("idle", 0.5, (1.0, -0.18, 0.22), 0.52, 0.92),
+            ("cock", 1.0, (0.88, -0.32, 0.42), 0.44, 0.56),
+            ("fire", 0.55, (0.88, -0.32, 0.42), 0.44, 0.56),
+            ("bayonet_deploy", 0.85, (0.95, -0.18, 0.25), 0.62, 1.08),
+        ]
+    elif has_fire_left:
         # Double-barrel fowler: tight lock closeups for cock/fire/fire_left, and muzzle+ramrod closeup for reload_ram!
         stages = [
             ("cock", 1.0, (0.90, -0.35, 0.45), 0.34, 0.36),

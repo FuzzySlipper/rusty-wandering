@@ -19,6 +19,8 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string SabreGlbPath = "held/cavalry_sabre_1840.glb";
     private const string CutlassGlbPath = "held/naval_cutlass_1841.glb";
     private const string SpadroonGlbPath = "held/officer_spadroon.glb";
+    private const string SwordBayonetGlbPath = "held/sword_bayonet.glb";
+    private const string SocketBayonetGlbPath = "held/socket_bayonet.glb";
     private const string BowieGlbPath = "held/bowie_knife.glb";
     private const string DirkGlbPath = "held/sailors_dirk.glb";
     private const string HatchetGlbPath = "held/camp_hatchet.glb";
@@ -38,8 +40,13 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string PercussionPistolGlbPath = "held/percussion_pistol.glb";
     private const string PercussionRifleGlbPath = "held/percussion_rifle.glb";
     private const string FlintlockMusketGlbPath = "held/flintlock_musket.glb";
+    private const string RifledMusketGlbPath = "held/rifled_musket.glb";
+    private const string MilitaryRifleGlbPath = "held/military_rifle.glb";
+    private const string BrassBlunderbussGlbPath = "held/brass_blunderbuss.glb";
+    private const string CavalryCarbineGlbPath = "held/cavalry_carbine.glb";
     private const string DoubleBarrelFowlerGlbPath = "held/double_barrel_fowler.glb";
     private const string PercussionRevolverGlbPath = "held/percussion_revolver.glb";
+    private const string BayonetJointName = "bone_bayonet";
     private const string SpearGlbPath = "held/boar_spear.glb";
     private const string LanternGlbPath = "held/bullseye_lantern.glb";
     private const string PitchTorchGlbPath = "held/pitch_torch.glb";
@@ -170,6 +177,13 @@ internal sealed class FirstPersonHeldView : IDisposable
     private string? pendingWeaponClip;
     private float? pendingWeaponSampleTime;
     private bool pendingWeaponLoop;
+    private Appearance? socketBayonetLook;
+    private Appearance? swordBayonetLook;
+    private bool bayonetFixed;
+    private bool bayonetHung;
+    private string? bayonetHungForId;
+    private AppearanceFact? lastWeaponFact;
+    private AppearanceFact? lastBayonetFact;
 
     private (Vector3 Grip, Quaternion Look)? ridden;
 
@@ -196,11 +210,35 @@ internal sealed class FirstPersonHeldView : IDisposable
         ? $"parahuman-traveler (weapon={shownWeaponId}{(glbProblem is not null ? $", glbErr={glbProblem}" : "")})"
         : $"unavailable ({loadProblem ?? "not loaded"})";
 
+    internal bool BayonetFixed => bayonetFixed;
+
+    /// <summary>Fixes or unfixes a compatible bayonet on the active military long arm (socket, side-bar sword, or blunderbuss spring bayonet).</summary>
+    internal bool SetBayonetFixed(bool fixedState)
+    {
+        string targetId = wantedWeaponId;
+        BayonetMountKind mount = WeaponCatalog.BayonetMountFor(targetId);
+        if (mount == BayonetMountKind.None)
+            return false;
+        bayonetFixed = fixedState;
+        bayonetHung = false;
+        if (mount == BayonetMountKind.IntegratedSpring)
+        {
+            if (fixedState)
+                PlayWeaponClip("bayonet_deploy", sampleTimeSeconds: 0.72f, loop: false);
+            else
+                PlayWeaponClip("idle", sampleTimeSeconds: null, loop: true);
+        }
+        return true;
+    }
+
     internal void SetWeapon(string weaponId)
     {
         if (string.Equals(wantedWeaponId, weaponId, StringComparison.Ordinal))
             return;
         wantedWeaponId = weaponId;
+        bayonetFixed = false;
+        bayonetHung = false;
+        bayonetHungForId = null;
         if (WeaponCatalog.IsFirearm(weaponId))
         {
             pendingWeaponClip = "idle";
@@ -306,6 +344,8 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
 
         weaponPublished = false;
+        lastWeaponFact = null;
+        lastBayonetFact = null;
         if (weapons.TryGetValue(shownWeaponId, out var meshInfo) && ridden is { } hold)
         {
             weaponPublished = true;
@@ -331,7 +371,7 @@ internal sealed class FirstPersonHeldView : IDisposable
                 Vector3 weaponPos = hold.Grip - Vector3.Transform(meshInfo.GripOffset, hold.Look);
                 weaponTransform = new Transform(weaponPos, weaponTurn, Vector3.One);
             }
-            yield return new AppearanceFact(
+            AppearanceFact weaponFact = new(
                 ProductIds.FirstPersonWeaponObject,
                 false,
                 0UL,
@@ -339,6 +379,22 @@ internal sealed class FirstPersonHeldView : IDisposable
                 meshInfo.Look,
                 true,
                 RenderLayer.Viewmodel);
+            lastWeaponFact = weaponFact;
+            yield return weaponFact;
+
+            if (bayonetFixed && TryResolveBayonetLook(shownWeaponId) is Appearance bayLook)
+            {
+                AppearanceFact bayonetFact = new(
+                    ProductIds.FirstPersonBayonetObject,
+                    true,
+                    ProductIds.FirstPersonWeaponObject,
+                    new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One),
+                    bayLook,
+                    true,
+                    RenderLayer.Viewmodel);
+                lastBayonetFact = bayonetFact;
+                yield return bayonetFact;
+            }
         }
 
         if (activeOffHandId is not null && offHandItems.TryGetValue(activeOffHandId, out var offHand))
@@ -370,6 +426,33 @@ internal sealed class FirstPersonHeldView : IDisposable
         armsPublished = true;
         arms.Reach(MainAim(), OffAim());
         SyncWeaponAnimationInstance();
+        SyncBayonetAttachment();
+    }
+
+    private Appearance? TryResolveBayonetLook(string weaponId) => WeaponCatalog.BayonetMountFor(weaponId) switch
+    {
+        BayonetMountKind.Socket => socketBayonetLook,
+        BayonetMountKind.SwordBar => swordBayonetLook,
+        _ => null,
+    };
+
+    private void SyncBayonetAttachment()
+    {
+        if (!weaponPublished || !bayonetFixed || lastWeaponFact is not AppearanceFact wf || lastBayonetFact is not AppearanceFact bf)
+        {
+            bayonetHung = false;
+            bayonetHungForId = null;
+            return;
+        }
+        if (bayonetHung && string.Equals(bayonetHungForId, shownWeaponId, StringComparison.Ordinal))
+            return;
+
+        engine.Graphics.PublishChanges(new(
+            new[] { wf, bf },
+            ReadOnlyMemory<ulong>.Empty,
+            new[] { new MeshJointAttachment(ProductIds.FirstPersonBayonetObject, BayonetJointName) }));
+        bayonetHung = true;
+        bayonetHungForId = shownWeaponId;
     }
 
     private void SyncWeaponAnimationInstance()
@@ -436,6 +519,10 @@ internal sealed class FirstPersonHeldView : IDisposable
         weaponAnimForId = null;
         arms?.Dispose();
         arms = null;
+        socketBayonetLook?.Dispose();
+        socketBayonetLook = null;
+        // swordBayonetLook is owned by weapons[SwordBayonetId] if loaded as standalone weapon
+        swordBayonetLook = null;
         foreach (var entry in weapons.Values)
         {
             entry.Look.Dispose();
@@ -540,6 +627,13 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.CutlassId] = cutlass;
         if (TryLoadHeldGlb(SpadroonGlbPath) is { } spadroon)
             weapons[WeaponCatalog.SpadroonId] = spadroon;
+        if (TryLoadHeldGlb(SwordBayonetGlbPath) is { } swordBayonet)
+        {
+            weapons[WeaponCatalog.SwordBayonetId] = swordBayonet;
+            swordBayonetLook = swordBayonet.Look;
+        }
+        if (TryLoadHeldGlb(SocketBayonetGlbPath) is { } socketBayonet)
+            socketBayonetLook = socketBayonet.Look;
         if (TryLoadHeldGlb(BowieGlbPath) is { } bowie)
             weapons[WeaponCatalog.BowieId] = bowie;
         if (TryLoadHeldGlb(DirkGlbPath) is { } dirk)
@@ -577,6 +671,14 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.PercussionRifleId] = percussionRifle;
         if (TryLoadHeldGlb(FlintlockMusketGlbPath, gripOffset: RifleAimOffset) is { } flintlockMusket)
             weapons[WeaponCatalog.FlintlockMusketId] = flintlockMusket;
+        if (TryLoadHeldGlb(RifledMusketGlbPath, gripOffset: RifleAimOffset) is { } rifledMusket)
+            weapons[WeaponCatalog.RifledMusketId] = rifledMusket;
+        if (TryLoadHeldGlb(MilitaryRifleGlbPath, gripOffset: RifleAimOffset) is { } militaryRifle)
+            weapons[WeaponCatalog.MilitaryRifleId] = militaryRifle;
+        if (TryLoadHeldGlb(BrassBlunderbussGlbPath, gripOffset: RifleAimOffset) is { } brassBlunderbuss)
+            weapons[WeaponCatalog.BrassBlunderbussId] = brassBlunderbuss;
+        if (TryLoadHeldGlb(CavalryCarbineGlbPath, gripOffset: RifleAimOffset) is { } cavalryCarbine)
+            weapons[WeaponCatalog.CavalryCarbineId] = cavalryCarbine;
         if (TryLoadHeldGlb(DoubleBarrelFowlerGlbPath, gripOffset: RifleAimOffset) is { } doubleBarrelFowler)
             weapons[WeaponCatalog.DoubleBarrelFowlerId] = doubleBarrelFowler;
         if (TryLoadHeldGlb(PercussionRevolverGlbPath, gripOffset: PistolAimOffset) is { } percussionRevolver)

@@ -3222,6 +3222,8 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/cavalry_sabre_1840.glb",
         "held/naval_cutlass_1841.glb",
         "held/officer_spadroon.glb",
+        "held/socket_bayonet.glb",
+        "held/sword_bayonet.glb",
         "held/bowie_knife.glb",
         "held/sailors_dirk.glb",
         "held/camp_hatchet.glb",
@@ -3241,6 +3243,10 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/percussion_pistol.glb",
         "held/percussion_rifle.glb",
         "held/flintlock_musket.glb",
+        "held/rifled_musket.glb",
+        "held/military_rifle.glb",
+        "held/brass_blunderbuss.glb",
+        "held/cavalry_carbine.glb",
         "held/double_barrel_fowler.glb",
         "held/percussion_revolver.glb",
         "held/boar_spear.glb",
@@ -3254,6 +3260,13 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
     host.Call(engine =>
     {
         ulong firearmTestObj = 0x9_9100UL;
+        using ContentReference sockRef = engine.Content.OpenReference(new("held/socket_bayonet.glb"));
+        using RenderResource sockSrc = engine.Animation.OpenAnimatedMeshFromContent(new(sockRef));
+        using Appearance sockLook = engine.Animation.CreateAnimatedMeshAppearance(new(sockSrc));
+        using ContentReference swordRef = engine.Content.OpenReference(new("held/sword_bayonet.glb"));
+        using RenderResource swordSrc = engine.Animation.OpenAnimatedMeshFromContent(new(swordRef));
+        using Appearance swordLook = engine.Animation.CreateAnimatedMeshAppearance(new(swordSrc));
+
         foreach (string path in heldGlbs)
         {
             using ContentReference reference = engine.Content.OpenReference(new(path));
@@ -3261,18 +3274,32 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
             using Appearance look = engine.Animation.CreateAnimatedMeshAppearance(new(source));
             Check.That(true, $"loaded held GLB '{path}' cleanly");
             if (path is "held/flintlock_pistol.glb" or "held/percussion_pistol.glb" or "held/percussion_rifle.glb"
-                or "held/flintlock_musket.glb" or "held/double_barrel_fowler.glb" or "held/percussion_revolver.glb")
+                or "held/flintlock_musket.glb" or "held/rifled_musket.glb" or "held/military_rifle.glb"
+                or "held/brass_blunderbuss.glb" or "held/cavalry_carbine.glb"
+                or "held/double_barrel_fowler.glb" or "held/percussion_revolver.glb")
             {
                 ulong testObjId = ++firearmTestObj;
-                engine.Graphics.PublishSnapshot(new([new AppearanceFact(testObjId, false, 0UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), look, true, RenderLayer.Viewmodel)]));
+                AppearanceFact gunFact = new(testObjId, false, 0UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), look, true, RenderLayer.Viewmodel);
+                engine.Graphics.PublishSnapshot(new([gunFact]));
                 using AnimationInstance inst = engine.Animation.CreateInstance(new AnimationInstanceRequest(look, testObjId));
-                string[] clips = path == "held/double_barrel_fowler.glb"
-                    ? ["idle", "cock", "fire", "fire_left", "reload_ram"]
-                    : ["idle", "cock", "fire", "reload_ram"];
+                string[] clips = path switch
+                {
+                    "held/double_barrel_fowler.glb" => ["idle", "cock", "fire", "fire_left", "reload_ram"],
+                    "held/brass_blunderbuss.glb" => ["idle", "cock", "fire", "reload_ram", "bayonet_deploy"],
+                    _ => ["idle", "cock", "fire", "reload_ram"],
+                };
                 foreach (string clip in clips)
                 {
                     engine.Animation.SetPlayback(new AnimationPlaybackRequest(inst, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Once, 1f, 1f, true, 0f, false, 0f));
                     Check.That(true, $"rigged firearm '{path}' admitted clip '{clip}'");
+                }
+                if (path is "held/flintlock_musket.glb" or "held/rifled_musket.glb" or "held/military_rifle.glb")
+                {
+                    ulong bayObjId = testObjId + 0x100UL;
+                    Appearance bayLook = path == "held/military_rifle.glb" ? swordLook : sockLook;
+                    AppearanceFact bayFact = new(bayObjId, true, testObjId, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), bayLook, true, RenderLayer.Viewmodel);
+                    engine.Graphics.PublishChanges(new(new[] { gunFact, bayFact }, ReadOnlyMemory<ulong>.Empty, new[] { new MeshJointAttachment(bayObjId, "bone_bayonet") }));
+                    Check.That(true, $"attached bayonet cleanly to bone_bayonet on '{path}'");
                 }
             }
         }

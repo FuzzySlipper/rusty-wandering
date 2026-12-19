@@ -311,6 +311,21 @@ internal sealed class CombatModule : IProductModule
         return $"clip={clipName} sample={(sample.HasValue ? sample.Value.ToString("F2", CultureInfo.InvariantCulture) : "play")} {Readout()}";
     }
 
+    internal string SetBayonetFromCommand(string mode)
+    {
+        BayonetMountKind mount = WeaponCatalog.BayonetMountFor(swing.Equipped.Id);
+        if (mount == BayonetMountKind.None)
+            return $"no bayonet mount on {swing.Equipped.Id} (civilian/carbine arm)";
+        bool next = (mode ?? "toggle").Trim().ToLowerInvariant() switch
+        {
+            "on" or "fix" or "true" or "1" => true,
+            "off" or "unfix" or "false" or "0" => false,
+            _ => !heldView.BayonetFixed,
+        };
+        heldView.SetBayonetFixed(next);
+        return $"bayonet={(next ? "fixed" : "unfixed")} mount={mount} {Readout()}";
+    }
+
     internal string SetAggroFromCommand(string mode)
     {
         if (player.ActiveDebugRoom is not DebugRoomSession room)

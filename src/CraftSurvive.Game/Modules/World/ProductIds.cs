@@ -318,6 +318,8 @@ internal static class ProductIds
 
     internal const ulong FirstPersonArmsObject = 0xA_9502UL;
 
+    internal const ulong FirstPersonBayonetObject = 0xA_9503UL;
+
     /// <summary>Interactive debug-room console buttons, pedestals, and range lane markings.</summary>
     internal const ulong DebugRoomButtonAppearanceBase = 0xA_9600UL;
 

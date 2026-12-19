@@ -413,6 +413,42 @@ internal static class ItemCatalog
             Summary: "1851 six-chamber cap-and-ball percussion revolver with rotating engraved cylinder and hinged loading lever."),
         MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
 
+    internal static CatalogItem SocketBayonet { get; } = new(
+        44, "socket_bayonet", "Triangular Socket Bayonet", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1815s-1850s fluted three-sided steel socket bayonet with offset elbow that locks onto round military musket barrels."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem SwordBayonet { get; } = new(
+        45, "sword_bayonet", "Yataghan Sword Bayonet", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "sword_bayonet",
+            Summary: "1850s brass-hilted yataghan sword bayonet usable standalone in hand or fixed onto a military rifle's side lug bar."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem RifledMusket { get; } = new(
+        46, "rifled_musket", "1853 Rifled Musket", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "rifled_musket",
+            Summary: "1853 Pattern percussion rifled musket with Armory-bright barrel, 3 iron bands, folding ladder sight, and socket bayonet lug."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem MilitaryRifle { get; } = new(
+        47, "military_rifle", "Rifleman's Percussion Rifle", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "military_rifle",
+            Summary: "1841/1855 military percussion rifle with twin brass bands, patchbox, and right-side steel lug bar for a yataghan sword bayonet."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem BrassBlunderbuss { get; } = new(
+        48, "brass_blunderbuss", "Naval Brass Blunderbuss", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "brass_blunderbuss",
+            Summary: "1820s flared bell-mouthed cast-brass flintlock blunderbuss fitted with an under-barrel folding spring bayonet."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem CavalryCarbine { get; } = new(
+        49, "cavalry_carbine", "Percussion Cavalry Carbine", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "cavalry_carbine",
+            Summary: "1840s short percussion cavalry carbine with steel saddle ring and bar plus a captive hinged swivel ramrod."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -424,6 +460,7 @@ internal static class ItemCatalog
         Spade, WoodMaul, HarbourGaff, OilFlask,
         FlintlockPistol, PercussionRifle,
         PercussionPistol, FlintlockMusket, DoubleBarrelFowler, PercussionRevolver,
+        SocketBayonet, SwordBayonet, RifledMusket, MilitaryRifle, BrassBlunderbuss, CavalryCarbine,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

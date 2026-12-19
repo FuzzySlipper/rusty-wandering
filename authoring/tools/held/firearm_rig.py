@@ -16,16 +16,19 @@ Moving mechanical groups are rigidly skin-weighted (1.0) to named bones under `b
   - `bone_frizzen`       : (flintlocks only) L-shaped steel frizzen + pan cover
   - `bone_trigger`       : primary/front firing trigger
   - `bone_trigger_l`     : (double-barrel only) rear/left firing trigger
-  - `bone_ramrod`        : (muzzleloaders) under-barrel ramrod (slides out, aligns with hollow bore(s), rams, reseats)
+  - `bone_ramrod`        : (muzzleloaders) under-barrel ramrod (slides out, aligns with hollow bore(s), rams, reseats; or swings out on captive cavalry swivel)
   - `bone_cylinder`      : (revolvers) 6-chamber rotating percussion cylinder (indexes 60 deg on cock & reload)
   - `bone_loading_lever` : (revolvers) hinged under-barrel rammer lever (swings down to seat balls in reload_ram)
+  - `bone_bayonet`       : (military long arms) standardized muzzle mount joint for attaching standalone socket/sword bayonet GLBs via MeshJointAttachment
+  - `bone_spring_bayonet`: (blunderbuss) animated under-barrel folding spring bayonet (snaps forward in `bayonet_deploy`)
 
 Baked glTF animation clips exported via NLA tracks:
-  - `idle`       : ready/half-cock resting pose, ramrod seated / lever latched
-  - `cock`       : hammer(s) draw back smoothly to full-cock (plus cylinder indexes 60 deg on revolvers)
-  - `fire`       : trigger pulls, hammer snaps forward (flintlock frizzen kicks open)
-  - `fire_left`  : (double-barrel only) rear trigger pulls, left hammer snaps forward onto left cap
-  - `reload_ram` : muzzleloaders draw ramrod & tamp hollow bore(s); revolvers cycle hinged loading lever & index cylinder
+  - `idle`           : ready/half-cock resting pose, ramrod seated / lever latched / spring bayonet folded
+  - `cock`           : hammer(s) draw back smoothly to full-cock (plus cylinder indexes 60 deg on revolvers)
+  - `fire`           : trigger pulls, hammer snaps forward (flintlock frizzen kicks open)
+  - `fire_left`      : (double-barrel only) rear trigger pulls, left hammer snaps forward onto left cap
+  - `reload_ram`     : muzzleloaders draw ramrod & tamp hollow bore(s); cavalry carbines swing captive swivel ramrod; revolvers cycle hinged loading lever
+  - `bayonet_deploy` : (spring-bayonet arms only) snaps folded under-barrel spring bayonet forward into locked thrust position
 """
 
 from __future__ import annotations
@@ -63,6 +66,14 @@ class FirearmRigSpec:
     cylinder_pivot: Optional[Tuple[float, float, float]] = None
     loading_lever_pivot: Optional[Tuple[float, float, float]] = None
     loading_lever_open_deg: float = +52.0
+    # Optional standardized muzzle bayonet mount joint (`bone_bayonet`) for runtime MeshJointAttachment
+    bayonet_mount_pivot: Optional[Tuple[float, float, float]] = None
+    # Optional animated folding under-barrel spring bayonet (e.g. naval blunderbuss)
+    spring_bayonet_pivot: Optional[Tuple[float, float, float]] = None
+    spring_bayonet_deploy_deg: float = -176.0  # swings down-and-forward from folded (-Z) to locked forward (+Z)!
+    # Optional captive hinged swivel ramrod (cavalry carbines) swinging out on its muzzle stirrup instead of sliding free
+    captive_swivel_ramrod: bool = False
+    swivel_open_deg: float = +135.0
     # Angles in degrees around bone local +X (with roll=pi: negative=cock back toward -Z, positive=strike forward / lever swing down)
     hammer_rest_deg: float = 0.0
     hammer_half_cock_deg: float = -22.0
@@ -137,6 +148,18 @@ def _create_armature(name: str, spec: FirearmRigSpec) -> bpy.types.Object:
         add_bone("bone_cylinder", spec.cylinder_pivot, (0.0, 0.030, 0.0), "bone_root")
     if spec.loading_lever_pivot is not None:
         add_bone("bone_loading_lever", spec.loading_lever_pivot, (0.0, 0.035, 0.0), "bone_root")
+    if spec.bayonet_mount_pivot is not None:
+        # Canonical held glTF orientation on `bone_bayonet`: tail along +Z_B (+Y_glTF forward), roll=0 ->
+        # bone (+X, +Y, +Z) == glTF (+X right, +Y forward, +Z up), matching every standalone bayonet GLB with Identity rotation!
+        bb = eb.new("bone_bayonet")
+        bh = Vector(spec.bayonet_mount_pivot)
+        bb.head = bh
+        bb.tail = bh + Vector((0.0, 0.0, 0.040))
+        bb.roll = 0.0
+        bb.parent = eb["bone_root"]
+        bb.use_connect = False
+    if spec.spring_bayonet_pivot is not None:
+        add_bone("bone_spring_bayonet", spec.spring_bayonet_pivot, (0.0, 0.035, 0.0), "bone_root")
 
     bpy.ops.object.mode_set(mode="OBJECT")
     return arm_obj
@@ -154,6 +177,7 @@ def _key_pose(
     ramrod_rot_x_deg: float = 0.0,
     cylinder_deg: float = 0.0,
     lever_deg: float = 0.0,
+    spring_bayonet_deg: float = 0.0,
 ) -> None:
     pb = arm_obj.pose.bones
 
@@ -172,6 +196,7 @@ def _key_pose(
     set_rot("bone_trigger_l", rx_deg=trigger_l_deg)
     set_rot("bone_cylinder", rz_deg=cylinder_deg)
     set_rot("bone_loading_lever", rx_deg=lever_deg)
+    set_rot("bone_spring_bayonet", rx_deg=spring_bayonet_deg)
 
     if "bone_ramrod" in pb:
         rb = pb["bone_ramrod"]
@@ -273,6 +298,21 @@ def _build_firearm_clips(arm_obj: bpy.types.Object, spec: FirearmRigSpec) -> Lis
         _key_pose(arm_obj, 46, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, -dz_draw))
         _key_pose(arm_obj, 53, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, 0.0))
         _push_action_to_nla(arm_obj, "reload_ram", 1, 53)
+    elif spec.captive_swivel_ramrod:
+        # Cavalry carbine captive hinged swivel ramrod: swings downward/forward around its muzzle stirrup hinge
+        # into alignment with the hollow bore, tamps down twice inside the bore, then swings back under the barrel!
+        # With bone roll=pi: negative rx swings the rear (-Z_w) end of the rod DOWN (+Y_w) and FORWARD (+Z_w) 180 deg!
+        # Verify: axis=(-1,0,0), v=(0,0,-L) -> axis x v = (0,-L,0) [UP]; so NEGATIVE rx swings v toward +Y_w [DOWN] and forward to +Z_w!
+        _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, 0.0), ramrod_rot_x_deg=0.0)
+        _key_pose(arm_obj, 10, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, -0.025), ramrod_rot_x_deg=-95.0)
+        _key_pose(arm_obj, 18, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, dy_to_bore, -0.035), ramrod_rot_x_deg=-180.0)
+        _key_pose(arm_obj, 25, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, dy_to_bore, +spec.ramrod_ram_depth), ramrod_rot_x_deg=-180.0)
+        _key_pose(arm_obj, 29, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, dy_to_bore, +spec.ramrod_ram_depth * 0.45), ramrod_rot_x_deg=-180.0)
+        _key_pose(arm_obj, 33, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, dy_to_bore, +spec.ramrod_ram_depth), ramrod_rot_x_deg=-180.0)
+        _key_pose(arm_obj, 40, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, dy_to_bore, -0.035), ramrod_rot_x_deg=-180.0)
+        _key_pose(arm_obj, 48, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, -0.025), ramrod_rot_x_deg=-95.0)
+        _key_pose(arm_obj, 55, hammer_deg=spec.hammer_half_cock_deg, ramrod_loc=(0.0, 0.0, 0.0), ramrod_rot_x_deg=0.0)
+        _push_action_to_nla(arm_obj, "reload_ram", 1, 55)
     else:
         # Single-barrel flintlock / percussion muzzleloader reload_ram
         _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=spec.frizzen_open_deg, ramrod_loc=(0.0, 0.0, 0.0))
@@ -286,6 +326,18 @@ def _build_firearm_clips(arm_obj: bpy.types.Object, spec: FirearmRigSpec) -> Lis
         _key_pose(arm_obj, 49, hammer_deg=spec.hammer_half_cock_deg, frizzen_deg=0.0, ramrod_loc=(0.0, 0.0, 0.0))
         _push_action_to_nla(arm_obj, "reload_ram", 1, 49)
     clips.append("reload_ram")
+
+    # 5. Optional `bayonet_deploy` (spring-bayonet naval blunderbuss): snaps folded under-barrel blade forward!
+    if spec.spring_bayonet_pivot is not None:
+        arm_obj.animation_data.action = bpy.data.actions.new("bayonet_deploy")
+        dep = spec.spring_bayonet_deploy_deg
+        _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, spring_bayonet_deg=0.0)
+        _key_pose(arm_obj, 6,  hammer_deg=spec.hammer_half_cock_deg, spring_bayonet_deg=dep * 0.55)
+        _key_pose(arm_obj, 10, hammer_deg=spec.hammer_half_cock_deg, spring_bayonet_deg=dep * 1.03)
+        _key_pose(arm_obj, 13, hammer_deg=spec.hammer_half_cock_deg, spring_bayonet_deg=dep)
+        _key_pose(arm_obj, 22, hammer_deg=spec.hammer_half_cock_deg, spring_bayonet_deg=dep)
+        _push_action_to_nla(arm_obj, "bayonet_deploy", 1, 22)
+        clips.append("bayonet_deploy")
 
     # Reset pose to neutral rest before export
     for b in arm_obj.pose.bones:

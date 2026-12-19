@@ -11,6 +11,18 @@ internal enum MeleeSwingPhase
     Recovery = 3,
 }
 
+/// <summary>Period-authentic bayonet mounting architecture on a 19th-century firearm.</summary>
+internal enum BayonetMountKind
+{
+    None = 0,
+    /// <summary>Round military musket barrel with muzzle lug accepting a fluted triangular socket bayonet.</summary>
+    Socket = 1,
+    /// <summary>Heavy military rifle barrel with brazed right-side lug bar accepting a brass-hilted sword bayonet.</summary>
+    SwordBar = 2,
+    /// <summary>Naval/coach blunderbuss with an animated folding under-barrel spring bayonet.</summary>
+    IntegratedSpring = 3,
+}
+
 /// <summary>Authored definition of one first-person melee weapon or stance in Wandering Years.</summary>
 internal sealed record WeaponDefinition(
     string Id,
@@ -46,6 +58,7 @@ internal static class WeaponCatalog
     internal const string BladeId = "blade";
     internal const string CutlassId = "cutlass";
     internal const string SpadroonId = "spadroon";
+    internal const string SwordBayonetId = "sword_bayonet";
     internal const string BowieId = "bowie";
     internal const string DirkId = "dirk";
     internal const string HatchetId = "hatchet";
@@ -65,6 +78,10 @@ internal static class WeaponCatalog
     internal const string PercussionPistolId = "percussion_pistol";
     internal const string PercussionRifleId = "percussion_rifle";
     internal const string FlintlockMusketId = "flintlock_musket";
+    internal const string RifledMusketId = "rifled_musket";
+    internal const string MilitaryRifleId = "military_rifle";
+    internal const string BrassBlunderbussId = "brass_blunderbuss";
+    internal const string CavalryCarbineId = "cavalry_carbine";
     internal const string DoubleBarrelFowlerId = "double_barrel_fowler";
     internal const string PercussionRevolverId = "percussion_revolver";
     internal const string SpearId = "spear";
@@ -75,8 +92,20 @@ internal static class WeaponCatalog
         || string.Equals(id, PercussionPistolId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, PercussionRifleId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, FlintlockMusketId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, RifledMusketId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, MilitaryRifleId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, BrassBlunderbussId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, CavalryCarbineId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, DoubleBarrelFowlerId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, PercussionRevolverId, StringComparison.OrdinalIgnoreCase);
+
+    internal static BayonetMountKind BayonetMountFor(string? id) => (id ?? string.Empty).ToLowerInvariant() switch
+    {
+        FlintlockMusketId or RifledMusketId => BayonetMountKind.Socket,
+        MilitaryRifleId => BayonetMountKind.SwordBar,
+        BrassBlunderbussId => BayonetMountKind.IntegratedSpring,
+        _ => BayonetMountKind.None,
+    };
 
     internal static WeaponDefinition Blade { get; } = new(
         Id: BladeId,
@@ -120,6 +149,21 @@ internal static class WeaponCatalog
         ActiveSeconds: 0.11f,
         RecoverySeconds: 0.24f,
         KnockbackMetres: 0.70f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition SwordBayonet { get; } = new(
+        Id: SwordBayonetId,
+        Name: "Yataghan Sword Bayonet",
+        DamageType: DamageType.Cutting,
+        Power: 9,
+        AccuracyBonus: 21,
+        ReachMetres: 2.45f,
+        ArcHalfAngleDegrees: 42f,
+        WindupSeconds: 0.15f,
+        ActiveSeconds: 0.11f,
+        RecoverySeconds: 0.24f,
+        KnockbackMetres: 0.75f,
         MaxTargetsPerSwing: 1,
         HasMesh: true);
 
@@ -408,6 +452,66 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 1,
         HasMesh: true);
 
+    internal static WeaponDefinition RifledMusket { get; } = new(
+        Id: RifledMusketId,
+        Name: "1853 Rifled Musket",
+        DamageType: DamageType.Piercing,
+        Power: 31,
+        AccuracyBonus: 27,
+        ReachMetres: 36.0f,
+        ArcHalfAngleDegrees: 8f,
+        WindupSeconds: 0.17f,
+        ActiveSeconds: 0.10f,
+        RecoverySeconds: 0.42f,
+        KnockbackMetres: 2.20f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition MilitaryRifle { get; } = new(
+        Id: MilitaryRifleId,
+        Name: "Rifleman's Percussion Rifle",
+        DamageType: DamageType.Piercing,
+        Power: 30,
+        AccuracyBonus: 26,
+        ReachMetres: 34.0f,
+        ArcHalfAngleDegrees: 8f,
+        WindupSeconds: 0.16f,
+        ActiveSeconds: 0.10f,
+        RecoverySeconds: 0.40f,
+        KnockbackMetres: 2.05f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition BrassBlunderbuss { get; } = new(
+        Id: BrassBlunderbussId,
+        Name: "Naval Brass Blunderbuss",
+        DamageType: DamageType.Piercing,
+        Power: 33,
+        AccuracyBonus: 14,
+        ReachMetres: 12.0f,
+        ArcHalfAngleDegrees: 24f,
+        WindupSeconds: 0.17f,
+        ActiveSeconds: 0.11f,
+        RecoverySeconds: 0.44f,
+        KnockbackMetres: 2.60f,
+        MaxTargetsPerSwing: 3,
+        HasMesh: true);
+
+    internal static WeaponDefinition CavalryCarbine { get; } = new(
+        Id: CavalryCarbineId,
+        Name: "Percussion Cavalry Carbine",
+        DamageType: DamageType.Piercing,
+        Power: 26,
+        AccuracyBonus: 22,
+        ReachMetres: 24.0f,
+        ArcHalfAngleDegrees: 11f,
+        WindupSeconds: 0.14f,
+        ActiveSeconds: 0.10f,
+        RecoverySeconds: 0.36f,
+        KnockbackMetres: 1.80f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
     internal static WeaponDefinition DoubleBarrelFowler { get; } = new(
         Id: DoubleBarrelFowlerId,
         Name: "Double-Barrel Fowler",
@@ -469,7 +573,7 @@ internal static class WeaponCatalog
         HasMesh: false);
 
     internal static IReadOnlyList<WeaponDefinition> All { get; } =
-        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spade, WoodMaul, HarbourGaff, FlintlockPistol, PercussionPistol, PercussionRifle, FlintlockMusket, DoubleBarrelFowler, PercussionRevolver, Spear, Fists];
+        [Blade, Cutlass, Spadroon, SwordBayonet, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, BlacksmithHammer, Handsaw, Alpenstock, Crowbar, Mattock, Spade, WoodMaul, HarbourGaff, FlintlockPistol, PercussionPistol, PercussionRifle, FlintlockMusket, RifledMusket, MilitaryRifle, BrassBlunderbuss, CavalryCarbine, DoubleBarrelFowler, PercussionRevolver, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));
