@@ -22,14 +22,22 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ASSET_STUDIO = (REPO_ROOT.parent / "asset-studio").resolve()
 RUSTY_PARAHUMAN = (REPO_ROOT.parent / "rusty-parahuman").resolve()
-CLIPS_DIR = REPO_ROOT / "authoring" / "assets" / "held" / "parahuman-clips"
+CLIPS_DIR = REPO_ROOT / "authoring" / "motion" / "fps"
 DEFAULT_BUNDLE = REPO_ROOT / "content" / "game" / "people" / "parahuman" / "base"
 DEFAULT_OVERLAY = REPO_ROOT / "content" / "game" / "people" / "parahuman" / "overlay"
 
 DEFAULT_CLIPS = [
     CLIPS_DIR / "grip.motion.json",
-    CLIPS_DIR / "ual_sword_idle.motion.json",
-    CLIPS_DIR / "ual_sword_attack.motion.json",
+    CLIPS_DIR / "fps_sword_idle.motion.json",
+    CLIPS_DIR / "fps_sword_slash.motion.json",
+    CLIPS_DIR / "fps_knife_idle.motion.json",
+    CLIPS_DIR / "fps_knife_slash.motion.json",
+    CLIPS_DIR / "fps_hatchet_idle.motion.json",
+    CLIPS_DIR / "fps_hatchet_chop.motion.json",
+    CLIPS_DIR / "fps_pickaxe_idle.motion.json",
+    CLIPS_DIR / "fps_pickaxe_swing.motion.json",
+    CLIPS_DIR / "fps_spear_idle.motion.json",
+    CLIPS_DIR / "fps_spear_thrust.motion.json",
 ]
 
 

@@ -36,7 +36,7 @@
     ]
   },
   "digits": "Measured",
-  "palm": [0.0, 0.088, -0.025],
+  "palm": [0.002, 0.076, -0.018],
   "grip": {
     "main": {
       "fingers": [

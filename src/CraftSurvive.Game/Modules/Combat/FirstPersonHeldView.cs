@@ -78,20 +78,18 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string TinCoffeePotGlbPath = "held/tin_coffee_pot.glb";
     private const string RationPackGlbPath = "held/ration_pack.glb";
     private const string StraightRazorGlbPath = "held/straight_razor.glb";
-    private const string IdleClipName = "ual_sword_idle";
-    private const string AttackClipName = "ual_sword_attack";
-    private const float IdleClipSeconds = 1.667f;
     private const float SwapDownSeconds = 0.09f;
     private const float SwapUpSeconds = 0.14f;
     private const float SwapDropMetres = 0.22f;
     private const float SwapPitchDegrees = -18f;
     private const float RecoilDurationSeconds = 0.16f;
 
-    // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig (wy-traveler villager recipe): keeps crosshair clear with arm in lower-right.
-    private static readonly Vector3 ClipCarry = new(0.055f, -0.048f, 0.030f);
+    // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig (wy-traveler villager recipe):
+    // keeps crosshair clear while framing the right forearm sleeve cuff, closed fist, and weapon silhouette cleanly.
+    private static readonly Vector3 ClipCarry = new(0.032f, -0.012f, 0.012f);
     private static readonly Vector3 ShoulderRest = new(0.1789f, -0.2547f, 0.1031f);
     private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
-    private static readonly Vector3 DefaultHold = new(19f, -97f, -14f);
+    private static readonly Vector3 DefaultHold = new(0f, -90f, 12f);
     private static readonly Vector3 OffHandRestGrip = new(-0.30f, -0.70f, -0.15f);
     private static readonly Vector3 OffHandUtilityGrip = new(-0.24f, -0.22f, -0.44f);
     private static readonly Vector3 OffHandLanternOffset = new(0.026f, -0.010f, -0.026f);
@@ -115,10 +113,59 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 OffHandRationPackOffset = new(0.032f, 0.022f, -0.018f);
     private static readonly Vector3 OffHandStraightRazorOffset = new(0.024f, 0.038f, -0.018f);
     private static readonly Vector3 OffHandUtilityHold = new(-84f, 0f, 16f);
-    private static readonly Vector3 WeaponHandHold = new(-106f, 0f, -68f);
+
+    /// <summary>Per-archetype clip pairing and canonical palm hold orientation (degrees in HandFrame).</summary>
+    private readonly record struct MeleeAnimProfile(
+        string IdleClip,
+        float IdleSeconds,
+        ArmClip AttackClip,
+        Vector3 HandHold);
+
+    private static readonly MeleeAnimProfile SwordProfile = new(
+        IdleClip: "FPS_Sword_Idle",
+        IdleSeconds: 2.4f,
+        AttackClip: new ArmClip("FPS_Sword_Slash", new ClipMarks(Start: 0f, Strike: 0.353f, Recover: 0.618f, End: 1.0f)) { Fade = 0.08f },
+        HandHold: new Vector3(0f, -90f, 26f));
+
+    private static readonly MeleeAnimProfile KnifeProfile = new(
+        IdleClip: "FPS_Knife_Idle",
+        IdleSeconds: 2.0f,
+        AttackClip: new ArmClip("FPS_Knife_Slash", new ClipMarks(Start: 0f, Strike: 0.320f, Recover: 0.600f, End: 1.0f)) { Fade = 0.07f },
+        HandHold: new Vector3(0f, -90f, 20f));
+
+    private static readonly MeleeAnimProfile HatchetProfile = new(
+        IdleClip: "FPS_Hatchet_Idle",
+        IdleSeconds: 2.4f,
+        AttackClip: new ArmClip("FPS_Hatchet_Chop", new ClipMarks(Start: 0f, Strike: 0.394f, Recover: 0.636f, End: 1.0f)) { Fade = 0.08f },
+        HandHold: new Vector3(0f, -90f, 14f));
+
+    private static readonly MeleeAnimProfile PickaxeProfile = new(
+        IdleClip: "FPS_Pickaxe_Idle",
+        IdleSeconds: 2.6f,
+        AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.415f, Recover: 0.634f, End: 1.0f)) { Fade = 0.09f },
+        HandHold: new Vector3(0f, -90f, 18f));
+
+    private static readonly MeleeAnimProfile SpearProfile = new(
+        IdleClip: "FPS_Spear_Idle",
+        IdleSeconds: 2.5f,
+        AttackClip: new ArmClip("FPS_Spear_Thrust", new ClipMarks(Start: 0f, Strike: 0.355f, Recover: 0.613f, End: 1.0f)) { Fade = 0.08f },
+        HandHold: new Vector3(0f, -90f, 48f));
+
+    private static MeleeAnimProfile ProfileForWeapon(string weaponId) => (weaponId ?? string.Empty).ToLowerInvariant() switch
+    {
+        WeaponCatalog.BowieId or WeaponCatalog.DirkId => KnifeProfile,
+        WeaponCatalog.HatchetId or WeaponCatalog.FellingAxeId or WeaponCatalog.BillhookId
+            or WeaponCatalog.RockPickId or WeaponCatalog.BlacksmithHammerId
+            or WeaponCatalog.HandsawId or WeaponCatalog.CrowbarId => HatchetProfile,
+        WeaponCatalog.PickaxeId or WeaponCatalog.MattockId or WeaponCatalog.SpadeId
+            or WeaponCatalog.WoodMaulId => PickaxeProfile,
+        WeaponCatalog.SpearId or WeaponCatalog.AlpenstockId or WeaponCatalog.HarbourGaffId => SpearProfile,
+        _ => SwordProfile,
+    };
 
     // Long-hafted 2-hand tools choke slightly up the shaft in one-hand FPS idle so the full forged head stays framed cleanly.
     private static readonly Vector3 FellingAxeGripOffset = new(0f, 0f, -0.18f);
+    private static readonly Vector3 PickaxeGripOffset = new(0f, 0f, -0.14f);
     private static readonly Vector3 BoarSpearGripOffset = new(0f, 0f, -0.34f);
     private static readonly Vector3 AlpenstockGripOffset = new(0f, 0f, -0.30f);
     private static readonly Vector3 CrowbarGripOffset = new(0f, 0f, -0.10f);
@@ -212,13 +259,6 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Opened Sheffield straight razor turns 3/4 across the left palm so the mottled horn scales, brass pivot, monkey-tail tang, and hollow-ground steel blade glint.
     private static readonly Quaternion OffHandStraightRazorTurn = Quaternion.Normalize(
         Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.36f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.20f));
-
-    private static readonly ArmClip AttackClip = new(
-        AttackClipName,
-        new ClipMarks(Start: 0f, Strike: 0.243f, Recover: 0.297f, End: 0.81f))
-    {
-        Fade = 0.09f,
-    };
 
     private static readonly Color SteelColor = new(0.78f, 0.82f, 0.88f, 1f);
     private static readonly Color DarkIronColor = new(0.36f, 0.38f, 0.42f, 1f);
@@ -427,9 +467,10 @@ internal sealed class FirstPersonHeldView : IDisposable
         float leadDt = pendingLeadSeconds;
         pendingLeadSeconds = 0f;
 
+        MeleeAnimProfile profile = ProfileForWeapon(shownWeaponId);
         ArmClipFrame frame = swing.Busy
-            ? AttackClip.At(new PhaseTiming(swing.Equipped.WindupSeconds, swing.Equipped.ActiveSeconds, swing.Equipped.RecoverySeconds), swing.Elapsed)
-            : new ArmClipFrame(IdleClipName, (float)((idleClock / IdleClipSeconds) % 1.0));
+            ? profile.AttackClip.At(new PhaseTiming(swing.Equipped.WindupSeconds, swing.Equipped.ActiveSeconds, swing.Equipped.RecoverySeconds), swing.Elapsed)
+            : new ArmClipFrame(profile.IdleClip, (float)((idleClock / profile.IdleSeconds) % 1.0));
 
         if (armsPublished)
         {
@@ -688,9 +729,11 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private HandAim MainAim()
     {
+        MeleeAnimProfile profile = ProfileForWeapon(shownWeaponId);
         Vector3 grip = ridden?.Grip ?? new Vector3(0.24f, -0.24f, -0.45f);
         Quaternion look = ridden?.Look ?? Quaternion.Identity;
-        return new HandAim(grip, look, WeaponHandHold, 0f, ElbowPole, ShapeClip: true);
+        // ShapeClip: false so our baked FPS_* motion specs drive the closed-fist finger & thumb hilt grasp directly.
+        return new HandAim(grip, look, profile.HandHold, 0f, ElbowPole, ShapeClip: false);
     }
 
     private HandAim OffAim() => activeOffHandId is not null && offHandItems.ContainsKey(activeOffHandId)
@@ -788,7 +831,7 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.FellingAxeId] = fellingAxe;
         if (TryLoadHeldGlb(BillhookGlbPath) is { } billhook)
             weapons[WeaponCatalog.BillhookId] = billhook;
-        if (TryLoadHeldGlb(PickaxeGlbPath) is { } pickaxe)
+        if (TryLoadHeldGlb(PickaxeGlbPath, gripOffset: PickaxeGripOffset) is { } pickaxe)
             weapons[WeaponCatalog.PickaxeId] = pickaxe;
         if (TryLoadHeldGlb(RockPickGlbPath) is { } rockPick)
             weapons[WeaponCatalog.RockPickId] = rockPick;

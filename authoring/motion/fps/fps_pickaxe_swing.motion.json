@@ -1,0 +1,248 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_pickaxe_swing",
+  "name": "FPS_Pickaxe_Swing",
+  "description": "Deliberate high overhead pickaxe windup into a heavy downward mining strike with weighty hoist recovery.",
+  "fps": 30,
+  "duration": 0.82,
+  "loop": false,
+  "stance": {
+    "from": "relaxed",
+    "values": {
+      "L.shrug": -6.0,
+      "L.shoulder.reach": 4.0,
+      "L.arm.raise": 14.0,
+      "L.arm.direction": 22.0,
+      "L.arm.twist": -6.0,
+      "L.elbow.bend": 28.0,
+      "L.forearm.turn": 14.0,
+      "L.wrist.bend": -6.0,
+      "L.wrist.tilt": 0.0,
+      "L.hand.curl": 0.42,
+      "L.hand.spread": -0.18,
+      "L.hand.thumb": 0.35,
+      "head.nod": 0.0,
+      "head.tilt": 0.0,
+      "head.turn": 0.0,
+      "spine.bend": 3.0,
+      "spine.lean": -1.0,
+      "spine.twist": -6.0,
+      "R.shrug": -7.0,
+      "R.shoulder.reach": 8.0,
+      "R.arm.raise": 60.0,
+      "R.arm.direction": 58.0,
+      "R.arm.twist": -16.0,
+      "R.elbow.bend": 78.0,
+      "R.forearm.turn": 8.0,
+      "R.wrist.bend": -4.0,
+      "R.wrist.tilt": -12.0,
+      "R.hand.curl": 0.96,
+      "R.hand.spread": -0.32,
+      "R.hand.thumb": 0.85
+    }
+  },
+  "layers": [
+    {
+      "track": "R.arm.raise",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.22,
+          42.0,
+          "in"
+        ],
+        [
+          0.34,
+          -12.0,
+          "out"
+        ],
+        [
+          0.44,
+          -20.0,
+          "inOut"
+        ],
+        [
+          0.66,
+          2.5,
+          "inOut"
+        ],
+        [
+          0.82,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.arm.direction",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.22,
+          -16.0,
+          "in"
+        ],
+        [
+          0.34,
+          22.0,
+          "out"
+        ],
+        [
+          0.44,
+          24.0,
+          "inOut"
+        ],
+        [
+          0.82,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.elbow.bend",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.22,
+          28.0,
+          "in"
+        ],
+        [
+          0.34,
+          -38.0,
+          "out"
+        ],
+        [
+          0.46,
+          -20.0,
+          "inOut"
+        ],
+        [
+          0.82,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.forearm.turn",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.22,
+          -10.0,
+          "in"
+        ],
+        [
+          0.34,
+          14.0,
+          "out"
+        ],
+        [
+          0.82,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.wrist.tilt",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.22,
+          26.0,
+          "in"
+        ],
+        [
+          0.34,
+          -32.0,
+          "out"
+        ],
+        [
+          0.46,
+          -26.0,
+          "inOut"
+        ],
+        [
+          0.82,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "spine.bend",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.22,
+          -6.0,
+          "in"
+        ],
+        [
+          0.34,
+          9.0,
+          "out"
+        ],
+        [
+          0.82,
+          0.0,
+          "inOut"
+        ]
+      ]
+    }
+  ],
+  "marks": {
+    "start": 0.0,
+    "strike": 0.34,
+    "recover": 0.52,
+    "end": 0.82
+  },
+  "events": [
+    {
+      "time": 0.2,
+      "name": "SwingStart"
+    },
+    {
+      "time": 0.34,
+      "name": "Hit"
+    },
+    {
+      "time": 0.52,
+      "name": "Recover"
+    }
+  ]
+}

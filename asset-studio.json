@@ -496,6 +496,26 @@
       "slots": ["tab"]
     },
     {
+      "id": "wandering-fps",
+      "label": "Wandering Years FPS Studio",
+      "tabLabel": "FPS Studio",
+      "icon": "⚔️",
+      "group": "People",
+      "preset": "motion-fps",
+      "uiModule": "authoring/tools/held/fps-studio.mjs",
+      "slots": ["tab"],
+      "config": {
+        "defaultTab": "fps",
+        "viewportMode": "split",
+        "animations": {
+          "specDir": "authoring/motion/fps",
+          "includeEmbedded": true,
+          "embeddedPrefix": "FPS_",
+          "default": "FPS_Sword_Idle"
+        }
+      }
+    },
+    {
       "id": "wandering-inspector",
       "label": "Game data",
       "uiModule": "plugin/inspector.mjs",
