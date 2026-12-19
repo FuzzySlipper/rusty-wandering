@@ -1099,7 +1099,7 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     Check.That(arena.SpawnFeet.Z > arena.Buttons[0].Position.Z, "player spawns on the console deck facing the buttons and arena gallery");
 
     // 2. WeaponCatalog & MeleeSwingMachine cadence (Idle -> Windup -> Active -> Recovery -> Idle) + hit deduplication.
-    Check.Equal(35, WeaponCatalog.All.Count, "WeaponCatalog defines all 35 frontier weapons, bayonets, tools, firearms, and fists");
+    Check.Equal(39, WeaponCatalog.All.Count, "WeaponCatalog defines all 39 frontier weapons, bayonets, tools, firearms, and fists");
     Check.Equal(BayonetMountKind.Socket, WeaponCatalog.BayonetMountFor(WeaponCatalog.FlintlockMusketId), "FlintlockMusket accepts a socket bayonet");
     Check.Equal(BayonetMountKind.Socket, WeaponCatalog.BayonetMountFor(WeaponCatalog.RifledMusketId), "RifledMusket accepts a socket bayonet");
     Check.Equal(BayonetMountKind.SwordBar, WeaponCatalog.BayonetMountFor(WeaponCatalog.MilitaryRifleId), "MilitaryRifle accepts a side-bar sword bayonet");
@@ -1107,6 +1107,9 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     Check.Equal(BayonetMountKind.None, WeaponCatalog.BayonetMountFor(WeaponCatalog.PercussionRifleId), "Civilian Hawken PercussionRifle stays unlugged");
     Check.Equal(BayonetMountKind.None, WeaponCatalog.BayonetMountFor(WeaponCatalog.KentuckyRifleId), "Civilian KentuckyRifle stays unlugged");
     Check.Equal(BayonetMountKind.None, WeaponCatalog.BayonetMountFor(WeaponCatalog.DoubleBarrelFowlerId), "Civilian DoubleBarrelFowler stays unlugged");
+    Check.Equal(BayonetMountKind.None, WeaponCatalog.BayonetMountFor(WeaponCatalog.CoachGunId), "Civilian CoachGun stays unlugged");
+    Check.Equal(BayonetMountKind.None, WeaponCatalog.BayonetMountFor(WeaponCatalog.BreechCarbineId), "Cavalry BreechCarbine stays unlugged");
+    Check.Equal(BayonetMountKind.None, WeaponCatalog.BayonetMountFor(WeaponCatalog.RevolvingRifleId), "RevolvingRifle stays unlugged");
     Check.That(WeaponCatalog.SupportsDetachableStock(WeaponCatalog.DragoonRevolverId), "1848 DragoonRevolver supports detachable shoulder stock");
     MeleeSwingMachine machine = new();
     Check.Equal(WeaponCatalog.BladeId, machine.Equipped.Id, "MeleeSwingMachine defaults to Frontier Blade");

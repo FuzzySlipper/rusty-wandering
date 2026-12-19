@@ -51,6 +51,10 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string DragoonShoulderStockGlbPath = "held/dragoon_shoulder_stock.glb";
     private const string PepperboxRevolverGlbPath = "held/pepperbox_revolver.glb";
     private const string PocketDerringerGlbPath = "held/pocket_derringer.glb";
+    private const string CoachGunGlbPath = "held/coach_gun.glb";
+    private const string BreechCarbineGlbPath = "held/breech_carbine.glb";
+    private const string DuelingPistolGlbPath = "held/dueling_pistol.glb";
+    private const string RevolvingRifleGlbPath = "held/revolving_rifle.glb";
     private const string BayonetJointName = "bone_bayonet";
     private const string StockJointName = "bone_stock";
     private const string SpearGlbPath = "held/boar_spear.glb";
@@ -381,11 +385,13 @@ internal sealed class FirstPersonHeldView : IDisposable
                 (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
                 (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
                 bool reloading = string.Equals(activeWeaponClip, "reload_ram", StringComparison.OrdinalIgnoreCase);
-                bool isRevolver = string.Equals(shownWeaponId, WeaponCatalog.PercussionRevolverId, StringComparison.OrdinalIgnoreCase)
+                bool isSideInspectReload = string.Equals(shownWeaponId, WeaponCatalog.PercussionRevolverId, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(shownWeaponId, WeaponCatalog.DragoonRevolverId, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(shownWeaponId, WeaponCatalog.PepperboxRevolverId, StringComparison.OrdinalIgnoreCase);
+                    || string.Equals(shownWeaponId, WeaponCatalog.PepperboxRevolverId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(shownWeaponId, WeaponCatalog.BreechCarbineId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(shownWeaponId, WeaponCatalog.RevolvingRifleId, StringComparison.OrdinalIgnoreCase);
                 Quaternion baseTurn = reloading
-                    ? (isRevolver ? RevolverReloadTurn : FirearmReloadTurn)
+                    ? (isSideInspectReload ? RevolverReloadTurn : FirearmReloadTurn)
                     : FirearmAimTurn;
                 Vector3 extraOffset = reloading ? FirearmReloadOffset : Vector3.Zero;
                 Quaternion swayRot = HeldFrames.Turn((swayTurn * 0.55f) + recoilTurn + swapTurn);
@@ -757,6 +763,14 @@ internal sealed class FirstPersonHeldView : IDisposable
             weapons[WeaponCatalog.PepperboxRevolverId] = pepperboxRevolver;
         if (TryLoadHeldGlb(PocketDerringerGlbPath, gripOffset: PistolAimOffset) is { } pocketDerringer)
             weapons[WeaponCatalog.PocketDerringerId] = pocketDerringer;
+        if (TryLoadHeldGlb(CoachGunGlbPath, gripOffset: RifleAimOffset) is { } coachGun)
+            weapons[WeaponCatalog.CoachGunId] = coachGun;
+        if (TryLoadHeldGlb(BreechCarbineGlbPath, gripOffset: RifleAimOffset) is { } breechCarbine)
+            weapons[WeaponCatalog.BreechCarbineId] = breechCarbine;
+        if (TryLoadHeldGlb(DuelingPistolGlbPath, gripOffset: PistolAimOffset) is { } duelingPistol)
+            weapons[WeaponCatalog.DuelingPistolId] = duelingPistol;
+        if (TryLoadHeldGlb(RevolvingRifleGlbPath, gripOffset: RifleAimOffset) is { } revolvingRifle)
+            weapons[WeaponCatalog.RevolvingRifleId] = revolvingRifle;
         weapons[WeaponCatalog.SpearId] = TryLoadHeldGlb(SpearGlbPath, gripOffset: BoarSpearGripOffset) ?? BuildBoarSpear();
 
         if (TryLoadHeldGlb(LanternGlbPath, OffHandLanternTurn) is { } lantern)

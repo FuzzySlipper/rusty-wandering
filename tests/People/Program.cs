@@ -3254,6 +3254,10 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/dragoon_shoulder_stock.glb",
         "held/pepperbox_revolver.glb",
         "held/pocket_derringer.glb",
+        "held/coach_gun.glb",
+        "held/breech_carbine.glb",
+        "held/dueling_pistol.glb",
+        "held/revolving_rifle.glb",
         "held/boar_spear.glb",
         "held/bullseye_lantern.glb",
         "held/pitch_torch.glb",
@@ -3285,7 +3289,8 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
                 or "held/kentucky_rifle.glb" or "held/flintlock_musket.glb" or "held/rifled_musket.glb"
                 or "held/military_rifle.glb" or "held/brass_blunderbuss.glb" or "held/cavalry_carbine.glb"
                 or "held/double_barrel_fowler.glb" or "held/percussion_revolver.glb" or "held/dragoon_revolver.glb"
-                or "held/pepperbox_revolver.glb" or "held/pocket_derringer.glb")
+                or "held/pepperbox_revolver.glb" or "held/pocket_derringer.glb" or "held/coach_gun.glb"
+                or "held/breech_carbine.glb" or "held/dueling_pistol.glb" or "held/revolving_rifle.glb")
             {
                 ulong testObjId = ++firearmTestObj;
                 AppearanceFact gunFact = new(testObjId, false, 0UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), look, true, RenderLayer.Viewmodel);
@@ -3293,7 +3298,7 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
                 using AnimationInstance inst = engine.Animation.CreateInstance(new AnimationInstanceRequest(look, testObjId));
                 string[] clips = path switch
                 {
-                    "held/double_barrel_fowler.glb" => ["idle", "cock", "fire", "fire_left", "reload_ram"],
+                    "held/double_barrel_fowler.glb" or "held/coach_gun.glb" => ["idle", "cock", "fire", "fire_left", "reload_ram"],
                     "held/brass_blunderbuss.glb" => ["idle", "cock", "fire", "reload_ram", "bayonet_deploy"],
                     _ => ["idle", "cock", "fire", "reload_ram"],
                 };

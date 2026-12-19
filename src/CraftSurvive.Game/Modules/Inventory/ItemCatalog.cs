@@ -479,6 +479,30 @@ internal static class ItemCatalog
             Summary: "1850s palm-sized big-bore percussion pocket pistol with checkered bird's-head walnut grip and German-silver inlays."),
         MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
 
+    internal static CatalogItem CoachGun { get; } = new(
+        55, "coach_gun", "Percussion Coach Gun", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "coach_gun",
+            Summary: "1850s short twin-barrel 12-gauge stagecoach percussion scattergun with engraved back-action locks and twin dolphin hammers."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem BreechCarbine { get; } = new(
+        56, "breech_carbine", "Falling-Block Breech Carbine", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "breech_carbine",
+            Summary: "1850s Sharps-style falling-block percussion cavalry carbine with under-lever sliding breech, folding ladder sight, and brass saddle ring."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem DuelingPistol { get; } = new(
+        57, "dueling_pistol", "Saw-Handle Dueling Pistol", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "dueling_pistol",
+            Summary: "1820s Manton-style gentleman's flintlock target pistol with slender octagonal browned barrel, saw-handle walnut grip, and silver furniture."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem RevolvingRifle { get; } = new(
+        58, "revolving_rifle", "Sidehammer Revolving Rifle", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "revolving_rifle",
+            Summary: "1855s five-shot fluted revolving percussion rifle with solid tarnished-brass frame, scrolled finger-spur guard, and creeping loading lever."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -492,6 +516,7 @@ internal static class ItemCatalog
         PercussionPistol, FlintlockMusket, DoubleBarrelFowler, PercussionRevolver,
         SocketBayonet, SwordBayonet, RifledMusket, MilitaryRifle, BrassBlunderbuss, CavalryCarbine,
         KentuckyRifle, DragoonRevolver, DragoonShoulderStock, PepperboxRevolver, PocketDerringer,
+        CoachGun, BreechCarbine, DuelingPistol, RevolvingRifle,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

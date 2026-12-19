@@ -65,8 +65,14 @@ class FirearmRigSpec:
     twin_bore_half_x: float = 0.0
     # Optional percussion revolver rotating cylinder & hinged under-barrel loading lever
     cylinder_pivot: Optional[Tuple[float, float, float]] = None
+    cylinder_step_deg: float = 60.0  # 60 deg for 6-chamber revolvers/pepperboxes, 72 deg for 5-chamber revolving rifle
     loading_lever_pivot: Optional[Tuple[float, float, float]] = None
     loading_lever_open_deg: float = +52.0
+    # Optional Sharps-style falling-block breech-loader under-lever & vertical sliding breech block
+    breech_lever_pivot: Optional[Tuple[float, float, float]] = None
+    breech_lever_open_deg: float = -68.0  # negative swings rearward (-Z) trigger-guard loop downward (+Y)
+    breech_block_pivot: Optional[Tuple[float, float, float]] = None
+    breech_block_drop_dy: float = 0.026   # positive local +Y (= world +Y) drops vertical steel breech block open
     # Optional standardized muzzle bayonet mount joint (`bone_bayonet`) for runtime MeshJointAttachment
     bayonet_mount_pivot: Optional[Tuple[float, float, float]] = None
     # Optional standardized rear shoulder-stock mount joint (`bone_stock`) for runtime MeshJointAttachment
@@ -151,6 +157,10 @@ def _create_armature(name: str, spec: FirearmRigSpec) -> bpy.types.Object:
         add_bone("bone_cylinder", spec.cylinder_pivot, (0.0, 0.030, 0.0), "bone_root")
     if spec.loading_lever_pivot is not None:
         add_bone("bone_loading_lever", spec.loading_lever_pivot, (0.0, 0.035, 0.0), "bone_root")
+    if spec.breech_lever_pivot is not None:
+        add_bone("bone_breech_lever", spec.breech_lever_pivot, (0.0, 0.035, 0.0), "bone_root")
+    if spec.breech_block_pivot is not None:
+        add_bone("bone_breech_block", spec.breech_block_pivot, (0.0, 0.030, 0.0), "bone_root")
     if spec.bayonet_mount_pivot is not None:
         # Canonical held glTF orientation on `bone_bayonet`: tail along +Z_B (+Y_glTF forward), roll=0 ->
         # bone (+X, +Y, +Z) == glTF (+X right, +Y forward, +Z up), matching every standalone bayonet GLB with Identity rotation!
@@ -189,6 +199,8 @@ def _key_pose(
     ramrod_rot_x_deg: float = 0.0,
     cylinder_deg: float = 0.0,
     lever_deg: float = 0.0,
+    breech_lever_deg: float = 0.0,
+    breech_block_dy: float = 0.0,
     spring_bayonet_deg: float = 0.0,
 ) -> None:
     pb = arm_obj.pose.bones
@@ -208,7 +220,13 @@ def _key_pose(
     set_rot("bone_trigger_l", rx_deg=trigger_l_deg)
     set_rot("bone_cylinder", rz_deg=cylinder_deg)
     set_rot("bone_loading_lever", rx_deg=lever_deg)
+    set_rot("bone_breech_lever", rx_deg=breech_lever_deg)
     set_rot("bone_spring_bayonet", rx_deg=spring_bayonet_deg)
+
+    if "bone_breech_block" in pb:
+        bb = pb["bone_breech_block"]
+        bb.location = Vector((0.0, breech_block_dy, 0.0))
+        bb.keyframe_insert(data_path="location", frame=frame)
 
     if "bone_ramrod" in pb:
         rb = pb["bone_ramrod"]
@@ -242,6 +260,8 @@ def _build_firearm_clips(arm_obj: bpy.types.Object, spec: FirearmRigSpec) -> Lis
     dz_bore_bottom = dz_bore_entry - spec.ramrod_ram_depth
     is_revolver = spec.lock_kind == "revolver"
     is_double = spec.lock_kind == "double_percussion"
+    is_breech = spec.lock_kind == "breech_percussion"
+    cyl_step = spec.cylinder_step_deg
     clips: List[str] = []
 
     # 1. `idle` (0.5s loop): hammer(s) at half-cock ready, frizzen closed, ramrod seated / lever latched
@@ -251,11 +271,11 @@ def _build_firearm_clips(arm_obj: bpy.types.Object, spec: FirearmRigSpec) -> Lis
     _push_action_to_nla(arm_obj, "idle", 1, 16)
     clips.append("idle")
 
-    # 2. `cock` (0.37s): draws hammer(s) smoothly back to full-cock (and rotates revolver cylinder 60 deg!)
+    # 2. `cock` (0.37s): draws hammer(s) smoothly back to full-cock (and rotates revolver cylinder one chamber!)
     arm_obj.animation_data.action = bpy.data.actions.new("cock")
     _key_pose(arm_obj, 1, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=0.0)
-    _key_pose(arm_obj, 8, hammer_deg=spec.hammer_full_cock_deg - 4.0, cylinder_deg=52.0 if is_revolver else 0.0)
-    _key_pose(arm_obj, 12, hammer_deg=spec.hammer_full_cock_deg, cylinder_deg=60.0 if is_revolver else 0.0)
+    _key_pose(arm_obj, 8, hammer_deg=spec.hammer_full_cock_deg - 4.0, cylinder_deg=(cyl_step * 0.87) if is_revolver else 0.0)
+    _key_pose(arm_obj, 12, hammer_deg=spec.hammer_full_cock_deg, cylinder_deg=cyl_step if is_revolver else 0.0)
     _push_action_to_nla(arm_obj, "cock", 1, 12)
     clips.append("cock")
 
@@ -283,17 +303,28 @@ def _build_firearm_clips(arm_obj: bpy.types.Object, spec: FirearmRigSpec) -> Lis
     # 4. `reload_ram`:
     arm_obj.animation_data.action = bpy.data.actions.new("reload_ram")
     if is_revolver:
-        # Cap-and-ball revolver reload: hammer at half-cock, under-barrel hinged loading lever swings downward
-        # twice to seat lead balls into cylinder chambers while cylinder rotates cleanly between chambers!
+        # Cap-and-ball revolver / revolving rifle reload: hammer at half-cock, under-barrel hinged loading lever swings
+        # downward to seat lead balls into cylinder chambers while cylinder rotates cleanly between chambers!
         lev = spec.loading_lever_open_deg
-        _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=0.0,   lever_deg=0.0)
-        _key_pose(arm_obj, 10, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=30.0,  lever_deg=lev)
-        _key_pose(arm_obj, 16, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=30.0,  lever_deg=lev * 0.22)
-        _key_pose(arm_obj, 23, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=90.0,  lever_deg=lev)
-        _key_pose(arm_obj, 30, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=90.0,  lever_deg=lev * 0.22)
-        _key_pose(arm_obj, 38, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=150.0, lever_deg=lev * 0.90)
-        _key_pose(arm_obj, 48, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=180.0, lever_deg=0.0)
+        _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=0.0,            lever_deg=0.0)
+        _key_pose(arm_obj, 10, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=cyl_step * 0.5, lever_deg=lev)
+        _key_pose(arm_obj, 16, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=cyl_step * 0.5, lever_deg=lev * 0.22)
+        _key_pose(arm_obj, 23, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=cyl_step * 1.5, lever_deg=lev)
+        _key_pose(arm_obj, 30, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=cyl_step * 1.5, lever_deg=lev * 0.22)
+        _key_pose(arm_obj, 38, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=cyl_step * 2.5, lever_deg=lev * 0.90)
+        _key_pose(arm_obj, 48, hammer_deg=spec.hammer_half_cock_deg, cylinder_deg=cyl_step * 3.0, lever_deg=0.0)
         _push_action_to_nla(arm_obj, "reload_ram", 1, 48)
+    elif is_breech:
+        # Sharps-style falling-block breech-loader reload: hammer at half-cock, under-lever trigger guard swings down
+        # and drops the vertical sliding steel breech block cleanly open to expose the rear chamber, then snaps shut!
+        bl = spec.breech_lever_open_deg
+        bd = spec.breech_block_drop_dy
+        _key_pose(arm_obj, 1,  hammer_deg=spec.hammer_half_cock_deg, breech_lever_deg=0.0, breech_block_dy=0.0)
+        _key_pose(arm_obj, 10, hammer_deg=spec.hammer_half_cock_deg, breech_lever_deg=bl,  breech_block_dy=bd)
+        _key_pose(arm_obj, 26, hammer_deg=spec.hammer_half_cock_deg, breech_lever_deg=bl,  breech_block_dy=bd)
+        _key_pose(arm_obj, 36, hammer_deg=spec.hammer_half_cock_deg, breech_lever_deg=0.0, breech_block_dy=0.0)
+        _key_pose(arm_obj, 42, hammer_deg=spec.hammer_half_cock_deg, breech_lever_deg=0.0, breech_block_dy=0.0)
+        _push_action_to_nla(arm_obj, "reload_ram", 1, 42)
     elif is_double and spec.twin_bore_half_x > 0.0:
         # Double-barrel fowler reload: draws ramrod forward, tamps right hollow bore (-X_b = +X_w), then shifts
         # over to left hollow bore (+X_b = -X_w) to tamp second barrel, then withdraws and reseats!
