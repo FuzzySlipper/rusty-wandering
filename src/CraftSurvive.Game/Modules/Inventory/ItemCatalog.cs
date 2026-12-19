@@ -287,12 +287,30 @@ internal static class ItemCatalog
             Summary: "Compact double-edged maritime dirk with cuffed leather grip and brass quillons."),
         MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
 
+    internal static CatalogItem FellingAxe { get; } = new(
+        23, "felling_axe", "Felling Axe", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "felling_axe",
+            Summary: "Long S-hafted frontier timber axe with heavy forged iron head."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
+
+    internal static CatalogItem Billhook { get; } = new(
+        24, "billhook", "Woodsman's Billhook", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "billhook",
+            Summary: "Curved socketed brush-clearing billhook with honed inner beak."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem RockPick { get; } = new(
+        25, "rock_pick", "Geologist's Rock-Pick", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.MainHand, WeaponId: "rock_pick",
+            Summary: "Strapped naturalist's masonry hammer and tapered rock-splitting pick."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
         Meat, Hide, Claw, Cloth, Oil, Ration, Bandage, Torch,
         Hat, Coat, Gloves, Boots, Blade, Hatchet, Spear, Lantern, Buckler, Pickaxe,
-        Cutlass, Spadroon, Bowie, Dirk,
+        Cutlass, Spadroon, Bowie, Dirk, FellingAxe, Billhook, RockPick,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

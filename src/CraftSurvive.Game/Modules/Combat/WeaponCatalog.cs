@@ -49,7 +49,10 @@ internal static class WeaponCatalog
     internal const string BowieId = "bowie";
     internal const string DirkId = "dirk";
     internal const string HatchetId = "hatchet";
+    internal const string FellingAxeId = "felling_axe";
+    internal const string BillhookId = "billhook";
     internal const string PickaxeId = "pickaxe";
+    internal const string RockPickId = "rock_pick";
     internal const string SpearId = "spear";
     internal const string FistsId = "fists";
 
@@ -143,6 +146,36 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 2,
         HasMesh: true);
 
+    internal static WeaponDefinition FellingAxe { get; } = new(
+        Id: FellingAxeId,
+        Name: "Felling Axe",
+        DamageType: DamageType.Cutting,
+        Power: 17,
+        AccuracyBonus: 8,
+        ReachMetres: 2.85f,
+        ArcHalfAngleDegrees: 42f,
+        WindupSeconds: 0.32f,
+        ActiveSeconds: 0.16f,
+        RecoverySeconds: 0.42f,
+        KnockbackMetres: 1.85f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
+    internal static WeaponDefinition Billhook { get; } = new(
+        Id: BillhookId,
+        Name: "Woodsman's Billhook",
+        DamageType: DamageType.Cutting,
+        Power: 11,
+        AccuracyBonus: 16,
+        ReachMetres: 2.45f,
+        ArcHalfAngleDegrees: 46f,
+        WindupSeconds: 0.20f,
+        ActiveSeconds: 0.13f,
+        RecoverySeconds: 0.30f,
+        KnockbackMetres: 1.15f,
+        MaxTargetsPerSwing: 2,
+        HasMesh: true);
+
     internal static WeaponDefinition Pickaxe { get; } = new(
         Id: PickaxeId,
         Name: "Miner's Pickaxe",
@@ -155,6 +188,21 @@ internal static class WeaponCatalog
         ActiveSeconds: 0.14f,
         RecoverySeconds: 0.36f,
         KnockbackMetres: 1.50f,
+        MaxTargetsPerSwing: 1,
+        HasMesh: true);
+
+    internal static WeaponDefinition RockPick { get; } = new(
+        Id: RockPickId,
+        Name: "Geologist's Rock-Pick",
+        DamageType: DamageType.Piercing,
+        Power: 9,
+        AccuracyBonus: 20,
+        ReachMetres: 2.20f,
+        ArcHalfAngleDegrees: 34f,
+        WindupSeconds: 0.16f,
+        ActiveSeconds: 0.11f,
+        RecoverySeconds: 0.24f,
+        KnockbackMetres: 0.80f,
         MaxTargetsPerSwing: 1,
         HasMesh: true);
 
@@ -188,7 +236,8 @@ internal static class WeaponCatalog
         MaxTargetsPerSwing: 1,
         HasMesh: false);
 
-    internal static IReadOnlyList<WeaponDefinition> All { get; } = [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, Pickaxe, Spear, Fists];
+    internal static IReadOnlyList<WeaponDefinition> All { get; } =
+        [Blade, Cutlass, Spadroon, Bowie, Dirk, Hatchet, FellingAxe, Billhook, Pickaxe, RockPick, Spear, Fists];
 
     internal static WeaponDefinition? Find(string id) =>
         All.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));

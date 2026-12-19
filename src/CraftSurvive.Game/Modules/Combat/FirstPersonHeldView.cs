@@ -22,7 +22,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string BowieGlbPath = "held/bowie_knife.glb";
     private const string DirkGlbPath = "held/sailors_dirk.glb";
     private const string HatchetGlbPath = "held/camp_hatchet.glb";
+    private const string FellingAxeGlbPath = "held/felling_axe.glb";
+    private const string BillhookGlbPath = "held/woodsman_billhook.glb";
     private const string PickaxeGlbPath = "held/miners_pickaxe.glb";
+    private const string RockPickGlbPath = "held/geologists_rock_pick.glb";
+    private const string SpearGlbPath = "held/boar_spear.glb";
     private const string LanternGlbPath = "held/bullseye_lantern.glb";
     private const string IdleClipName = "ual_sword_idle";
     private const string AttackClipName = "ual_sword_attack";
@@ -43,6 +47,10 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 OffHandLanternOffset = new(0.026f, -0.010f, -0.026f);
     private static readonly Vector3 OffHandLanternHold = new(-84f, 0f, 16f);
     private static readonly Vector3 WeaponHandHold = new(-106f, 0f, -68f);
+
+    // Long-hafted 2-hand tools choke slightly up the shaft in one-hand FPS idle so the full forged head stays framed cleanly.
+    private static readonly Vector3 FellingAxeGripOffset = new(0f, 0f, -0.18f);
+    private static readonly Vector3 BoarSpearGripOffset = new(0f, 0f, -0.34f);
 
     // Canonical sand3d held GLBs use +Y = business end, +Z = cutting edge / lens forward, +X = right.
     // FirstPersonHeldView's palm hold expects -Z = business end, +Y = cutting edge, +X = right (-90° around X).
@@ -360,9 +368,15 @@ internal sealed class FirstPersonHeldView : IDisposable
         if (TryLoadHeldGlb(DirkGlbPath) is { } dirk)
             weapons[WeaponCatalog.DirkId] = dirk;
         weapons[WeaponCatalog.HatchetId] = TryLoadHeldGlb(HatchetGlbPath) ?? BuildCampHatchet();
+        if (TryLoadHeldGlb(FellingAxeGlbPath, gripOffset: FellingAxeGripOffset) is { } fellingAxe)
+            weapons[WeaponCatalog.FellingAxeId] = fellingAxe;
+        if (TryLoadHeldGlb(BillhookGlbPath) is { } billhook)
+            weapons[WeaponCatalog.BillhookId] = billhook;
         if (TryLoadHeldGlb(PickaxeGlbPath) is { } pickaxe)
             weapons[WeaponCatalog.PickaxeId] = pickaxe;
-        weapons[WeaponCatalog.SpearId] = BuildBoarSpear();
+        if (TryLoadHeldGlb(RockPickGlbPath) is { } rockPick)
+            weapons[WeaponCatalog.RockPickId] = rockPick;
+        weapons[WeaponCatalog.SpearId] = TryLoadHeldGlb(SpearGlbPath, gripOffset: BoarSpearGripOffset) ?? BuildBoarSpear();
 
         if (TryLoadHeldGlb(LanternGlbPath, OffHandLanternTurn) is { } lantern)
             lanternLook = lantern.Look;
@@ -370,7 +384,8 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)? TryLoadHeldGlb(
         string contentPath,
-        Quaternion? turnOverride = null)
+        Quaternion? turnOverride = null,
+        Vector3? gripOffset = null)
     {
         try
         {
@@ -378,7 +393,7 @@ internal sealed class FirstPersonHeldView : IDisposable
             RenderResource source = engine.Animation.OpenAnimatedMeshFromContent(new(reference));
             glbSources.Add(source);
             Appearance look = engine.Animation.CreateAnimatedMeshAppearance(new(source));
-            return (null, look, Vector3.Zero, turnOverride ?? CanonicalHeldTurn);
+            return (null, look, gripOffset ?? Vector3.Zero, turnOverride ?? CanonicalHeldTurn);
         }
         catch (EngineCallException ex)
         {
