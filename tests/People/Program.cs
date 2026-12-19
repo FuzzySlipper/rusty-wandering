@@ -3264,6 +3264,11 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
         "held/brass_spyglass.glb",
         "held/pocket_compass.glb",
         "held/brass_oil_flask.glb",
+        "held/powder_horn.glb",
+        "held/powder_flask.glb",
+        "held/cap_pouch.glb",
+        "held/bullet_mold.glb",
+        "held/cartridge_box.glb",
     ];
     using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
     host.Call(engine =>

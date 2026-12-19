@@ -503,6 +503,36 @@ internal static class ItemCatalog
             Summary: "1855s five-shot fluted revolving percussion rifle with solid tarnished-brass frame, scrolled finger-spur guard, and creeping loading lever."),
         MaxStack: EquipmentStackMaximum, CarryCost: 3UL);
 
+    internal static CatalogItem PowderHorn { get; } = new(
+        59, "powder_horn", "Carved Powder Horn", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "Sweeping frontier cow-horn powder horn with walnut base plug, brass dome tacks, carved banded spout, and wooden stopper."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem PowderFlask { get; } = new(
+        60, "powder_flask", "Copper Powder Flask", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s embossed scallop-fluted hammered copper percussion powder flask with spring-lever brass measuring charger spout."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem CapPouch { get; } = new(
+        61, "cap_pouch", "Leather Cap Pouch", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1850s saddle-stitched chestnut bridle-leather percussion cap pouch with sheepskin throat fleece and brass finial stud."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem BulletMold { get; } = new(
+        62, "bullet_mold", "Iron Bullet Mold", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s forged-iron scissor round-ball bullet mold with pivoted blued-steel sprue cutter, brass hinge screw, and walnut handles."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem CartridgeBox { get; } = new(
+        63, "cartridge_box", "Leather Cartridge Box", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1850s blackened bridle-leather paper-cartridge box with overhanging front flap and domed oval tarnished-brass medallion plate."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -517,6 +547,7 @@ internal static class ItemCatalog
         SocketBayonet, SwordBayonet, RifledMusket, MilitaryRifle, BrassBlunderbuss, CavalryCarbine,
         KentuckyRifle, DragoonRevolver, DragoonShoulderStock, PepperboxRevolver, PocketDerringer,
         CoachGun, BreechCarbine, DuelingPistol, RevolvingRifle,
+        PowderHorn, PowderFlask, CapPouch, BulletMold, CartridgeBox,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)

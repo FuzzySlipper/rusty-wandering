@@ -63,6 +63,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string SpyglassGlbPath = "held/brass_spyglass.glb";
     private const string CompassGlbPath = "held/pocket_compass.glb";
     private const string OilFlaskGlbPath = "held/brass_oil_flask.glb";
+    private const string PowderHornGlbPath = "held/powder_horn.glb";
+    private const string PowderFlaskGlbPath = "held/powder_flask.glb";
+    private const string CapPouchGlbPath = "held/cap_pouch.glb";
+    private const string BulletMoldGlbPath = "held/bullet_mold.glb";
+    private const string CartridgeBoxGlbPath = "held/cartridge_box.glb";
     private const string IdleClipName = "ual_sword_idle";
     private const string AttackClipName = "ual_sword_attack";
     private const float IdleClipSeconds = 1.667f;
@@ -84,6 +89,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 OffHandSpyglassOffset = new(0.016f, 0.008f, -0.024f);
     private static readonly Vector3 OffHandCompassOffset = new(0.032f, 0.056f, -0.012f);
     private static readonly Vector3 OffHandOilFlaskOffset = new(0.024f, 0.014f, -0.016f);
+    private static readonly Vector3 OffHandPowderHornOffset = new(0.030f, 0.024f, -0.024f);
+    private static readonly Vector3 OffHandPowderFlaskOffset = new(0.024f, 0.018f, -0.018f);
+    private static readonly Vector3 OffHandCapPouchOffset = new(0.026f, 0.028f, -0.014f);
+    private static readonly Vector3 OffHandBulletMoldOffset = new(0.026f, 0.032f, -0.022f);
+    private static readonly Vector3 OffHandCartridgeBoxOffset = new(0.032f, 0.024f, -0.020f);
     private static readonly Vector3 OffHandUtilityHold = new(-84f, 0f, 16f);
     private static readonly Vector3 WeaponHandHold = new(-106f, 0f, -68f);
 
@@ -137,6 +147,21 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Hammered copper oil flask rests upright in the left palm turned 3/4 inward so the embossed medallion, leather belt, and brass spout read crisply.
     private static readonly Quaternion OffHandOilFlaskTurn = Quaternion.Normalize(
         Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.42f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.10f));
+    // Carved frontier powder horn sweeps cleanly across the left palm with its ivory arc, brass tacks, and banded spout facing 3/4 toward the camera.
+    private static readonly Quaternion OffHandPowderHornTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.45f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.14f) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.18f));
+    // Embossed copper percussion powder flask faces 3/4 toward the eye so the sculpted scallop-shell flutes and brass thumb-lever charger read crisply.
+    private static readonly Quaternion OffHandPowderFlaskTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.42f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.10f));
+    // Saddle-stitched leather cap pouch faces 3/4 inward so the scalloped flap, sheepskin fleece, and brass finial stud catch sunlight.
+    private static readonly Quaternion OffHandCapPouchTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.48f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.16f));
+    // Forged-iron scissor bullet mold tilts slightly back toward the viewer so the twin walnut handles, brass hinge, iron jaws, and sprue cutter read clearly.
+    private static readonly Quaternion OffHandBulletMoldTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.40f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.26f) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.12f));
+    // Blackened bridle-leather paper-cartridge box turns 3/4 inward so the domed oval brass medallion, stitched flap, and side D-rings shine cleanly.
+    private static readonly Quaternion OffHandCartridgeBoxTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.46f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.14f));
 
     private static readonly ArmClip AttackClip = new(
         AttackClipName,
@@ -783,6 +808,16 @@ internal sealed class FirstPersonHeldView : IDisposable
             offHandItems["compass"] = (compass.Look, OffHandCompassOffset, OffHandCompassTurn);
         if (TryLoadHeldGlb(OilFlaskGlbPath, OffHandOilFlaskTurn) is { } oilFlask)
             offHandItems["oil_flask"] = (oilFlask.Look, OffHandOilFlaskOffset, OffHandOilFlaskTurn);
+        if (TryLoadHeldGlb(PowderHornGlbPath, OffHandPowderHornTurn) is { } powderHorn)
+            offHandItems["powder_horn"] = (powderHorn.Look, OffHandPowderHornOffset, OffHandPowderHornTurn);
+        if (TryLoadHeldGlb(PowderFlaskGlbPath, OffHandPowderFlaskTurn) is { } powderFlask)
+            offHandItems["powder_flask"] = (powderFlask.Look, OffHandPowderFlaskOffset, OffHandPowderFlaskTurn);
+        if (TryLoadHeldGlb(CapPouchGlbPath, OffHandCapPouchTurn) is { } capPouch)
+            offHandItems["cap_pouch"] = (capPouch.Look, OffHandCapPouchOffset, OffHandCapPouchTurn);
+        if (TryLoadHeldGlb(BulletMoldGlbPath, OffHandBulletMoldTurn) is { } bulletMold)
+            offHandItems["bullet_mold"] = (bulletMold.Look, OffHandBulletMoldOffset, OffHandBulletMoldTurn);
+        if (TryLoadHeldGlb(CartridgeBoxGlbPath, OffHandCartridgeBoxTurn) is { } cartridgeBox)
+            offHandItems["cartridge_box"] = (cartridgeBox.Look, OffHandCartridgeBoxOffset, OffHandCartridgeBoxTurn);
     }
 
     private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)? TryLoadHeldGlb(
