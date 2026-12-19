@@ -109,7 +109,7 @@ internal sealed class PersonHeldProps : IDisposable
                 7UL => LeftUtility("held/fishing_creel.glb"),
                 _ => RightStaff("held/harbour_gaff.glb"),
             },
-            "traveller" => (h % 26UL) switch
+            "traveller" => (h % 29UL) switch
             {
                 0UL => RightStaff("held/alpenstock.glb"),
                 1UL => RightStaff("held/boar_spear.glb"),
@@ -136,10 +136,13 @@ internal sealed class PersonHeldProps : IDisposable
                 22UL => LeftUtility("held/cartridge_box.glb"),
                 23UL => LeftUtility("held/tin_canteen.glb"),
                 24UL => LeftUtility("held/tinderbox.glb"),
-                _ => LeftUtility("held/map_case.glb"),
+                25UL => LeftUtility("held/map_case.glb"),
+                26UL => LeftUtility("held/medical_roll.glb"),
+                27UL => LeftUtility("held/ration_pack.glb"),
+                _ => LeftUtility("held/tin_coffee_pot.glb"),
             },
             "butcher" => RightTool("held/bowie_knife.glb"),
-            "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 13UL) switch
+            "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 16UL) switch
             {
                 0UL => LeftUtility("held/bullseye_lantern.glb"),
                 1UL => LeftUtility("held/pitch_torch.glb"),
@@ -153,13 +156,18 @@ internal sealed class PersonHeldProps : IDisposable
                 9UL => LeftUtility("held/bullet_mold.glb"),
                 10UL => LeftUtility("held/pocket_watch.glb"),
                 11UL => LeftUtility("held/map_case.glb"),
+                12UL => LeftUtility("held/apothecary_bottle.glb"),
+                13UL => LeftUtility("held/tin_coffee_pot.glb"),
+                14UL => LeftUtility("held/straight_razor.glb"),
                 _ => null,
             },
-            "townsfolk" or "tavern-hand" => (h % 6UL) switch
+            "townsfolk" or "tavern-hand" => (h % 8UL) switch
             {
                 0UL => LeftUtility("held/bullseye_lantern.glb"),
                 1UL => RightStaff("held/alpenstock.glb"),
                 2UL => LeftUtility("held/fishing_creel.glb"),
+                3UL => LeftUtility("held/tin_coffee_pot.glb"),
+                4UL => LeftUtility("held/ration_pack.glb"),
                 _ => null,
             },
             _ => null,

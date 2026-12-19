@@ -73,6 +73,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string PocketWatchGlbPath = "held/pocket_watch.glb";
     private const string MapCaseGlbPath = "held/map_case.glb";
     private const string FishingCreelGlbPath = "held/fishing_creel.glb";
+    private const string ApothecaryBottleGlbPath = "held/apothecary_bottle.glb";
+    private const string MedicalRollGlbPath = "held/medical_roll.glb";
+    private const string TinCoffeePotGlbPath = "held/tin_coffee_pot.glb";
+    private const string RationPackGlbPath = "held/ration_pack.glb";
+    private const string StraightRazorGlbPath = "held/straight_razor.glb";
     private const string IdleClipName = "ual_sword_idle";
     private const string AttackClipName = "ual_sword_attack";
     private const float IdleClipSeconds = 1.667f;
@@ -104,6 +109,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 OffHandPocketWatchOffset = new(0.032f, 0.048f, -0.010f);
     private static readonly Vector3 OffHandMapCaseOffset = new(0.024f, 0.018f, -0.022f);
     private static readonly Vector3 OffHandFishingCreelOffset = new(0.036f, 0.012f, -0.024f);
+    private static readonly Vector3 OffHandApothecaryBottleOffset = new(0.024f, 0.024f, -0.014f);
+    private static readonly Vector3 OffHandMedicalRollOffset = new(0.032f, 0.028f, -0.016f);
+    private static readonly Vector3 OffHandTinCoffeePotOffset = new(0.036f, 0.012f, -0.026f);
+    private static readonly Vector3 OffHandRationPackOffset = new(0.032f, 0.022f, -0.018f);
+    private static readonly Vector3 OffHandStraightRazorOffset = new(0.024f, 0.038f, -0.018f);
     private static readonly Vector3 OffHandUtilityHold = new(-84f, 0f, 16f);
     private static readonly Vector3 WeaponHandHold = new(-106f, 0f, -68f);
 
@@ -187,6 +197,21 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Curved woven willow wicker fishing creel turns 3/4 inward so the basket weave, dark leather rim binding, and brass front buckle clasp read cleanly.
     private static readonly Quaternion OffHandFishingCreelTurn = Quaternion.Normalize(
         Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.48f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.16f));
+    // Octagonal amber-glass apothecary tincture bottle turns 3/4 inward so the glowing glass facets, crimson wax drips, neck twine bow, and parchment band shine.
+    private static readonly Quaternion OffHandApothecaryBottleTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.38f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.08f));
+    // Half-open saddle-leather field medical roll faces right toward the player so the linen bandage, twin corked vials, steel lancet, and brass buckle read crisply.
+    private static readonly Quaternion OffHandMedicalRollTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.34f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.16f));
+    // Soot-patinated pewter-tin camp coffee pot turns gently 3/4 so the gooseneck spout, domed brass-finial lid, and rear loop handle silhouette read clearly.
+    private static readonly Quaternion OffHandTinCoffeePotTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.36f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.10f));
+    // Folded waxed-canvas trail ration parcel tilts cleanly toward the eye showing its crisscross hemp twine, bow knot, and turned wooden toggle.
+    private static readonly Quaternion OffHandRationPackTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.42f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.22f));
+    // Opened Sheffield straight razor turns 3/4 across the left palm so the mottled horn scales, brass pivot, monkey-tail tang, and hollow-ground steel blade glint.
+    private static readonly Quaternion OffHandStraightRazorTurn = Quaternion.Normalize(
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.36f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.20f));
 
     private static readonly ArmClip AttackClip = new(
         AttackClipName,
@@ -853,6 +878,16 @@ internal sealed class FirstPersonHeldView : IDisposable
             offHandItems["map_case"] = (mapCase.Look, OffHandMapCaseOffset, OffHandMapCaseTurn);
         if (TryLoadHeldGlb(FishingCreelGlbPath, OffHandFishingCreelTurn) is { } fishingCreel)
             offHandItems["fishing_creel"] = (fishingCreel.Look, OffHandFishingCreelOffset, OffHandFishingCreelTurn);
+        if (TryLoadHeldGlb(ApothecaryBottleGlbPath, OffHandApothecaryBottleTurn) is { } apothecaryBottle)
+            offHandItems["apothecary_bottle"] = (apothecaryBottle.Look, OffHandApothecaryBottleOffset, OffHandApothecaryBottleTurn);
+        if (TryLoadHeldGlb(MedicalRollGlbPath, OffHandMedicalRollTurn) is { } medicalRoll)
+            offHandItems["medical_roll"] = (medicalRoll.Look, OffHandMedicalRollOffset, OffHandMedicalRollTurn);
+        if (TryLoadHeldGlb(TinCoffeePotGlbPath, OffHandTinCoffeePotTurn) is { } tinCoffeePot)
+            offHandItems["tin_coffee_pot"] = (tinCoffeePot.Look, OffHandTinCoffeePotOffset, OffHandTinCoffeePotTurn);
+        if (TryLoadHeldGlb(RationPackGlbPath, OffHandRationPackTurn) is { } rationPack)
+            offHandItems["ration_pack"] = (rationPack.Look, OffHandRationPackOffset, OffHandRationPackTurn);
+        if (TryLoadHeldGlb(StraightRazorGlbPath, OffHandStraightRazorTurn) is { } straightRazor)
+            offHandItems["straight_razor"] = (straightRazor.Look, OffHandStraightRazorOffset, OffHandStraightRazorTurn);
     }
 
     private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)? TryLoadHeldGlb(

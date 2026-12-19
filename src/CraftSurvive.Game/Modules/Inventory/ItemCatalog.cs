@@ -563,6 +563,36 @@ internal static class ItemCatalog
             Summary: "1840s curved D-shaped woven willow wicker angler's creel with slotted lid, dark leather rim binding, and tarnished-brass buckle clasp."),
         MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
 
+    internal static CatalogItem ApothecaryBottle { get; } = new(
+        69, "apothecary_bottle", "Apothecary Tincture Bottle", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s octagonal dark amber-glass apothecary bottle with blank weathered parchment wrap, hemp neck twine, and crimson wax-sealed cork."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem MedicalRoll { get; } = new(
+        70, "medical_roll", "Field Surgeon's Roll", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s saddle-stitched leather apothecary and medical roll holding folded linen bandage, corked glass vials, and a steel surgeon's lancet."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem TinCoffeePot { get; } = new(
+        71, "tin_coffee_pot", "Tin Camp Coffee Pot", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s soot-patinated hammered pewter-tin campfire coffee pot with S-curved gooseneck spout, domed lid with brass finial, and loop handle."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 2UL);
+
+    internal static CatalogItem RationPack { get; } = new(
+        72, "ration_pack", "Waxed-Canvas Ration Parcel", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s folded oilcloth trail provisions bundle bound tightly with crisscross hemp butcher's twine and a turned walnut carrying toggle."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
+    internal static CatalogItem StraightRazor { get; } = new(
+        73, "straight_razor", "Sheffield Straight Razor", ItemUse.Equipment, 0d,
+        new GearProfile(EquipmentSlot.OffHand,
+            Summary: "1840s hollow-ground Sheffield steel folding straight razor with curved monkey-tail tang, mottled amber-horn scales, and brass rivets."),
+        MaxStack: EquipmentStackMaximum, CarryCost: 1UL);
+
     /// <summary>Every item, in code order.</summary>
     internal static IReadOnlyList<CatalogItem> All { get; } =
     [
@@ -579,6 +609,7 @@ internal static class ItemCatalog
         CoachGun, BreechCarbine, DuelingPistol, RevolvingRifle,
         PowderHorn, PowderFlask, CapPouch, BulletMold, CartridgeBox,
         TinCanteen, Tinderbox, PocketWatch, MapCase, FishingCreel,
+        ApothecaryBottle, MedicalRoll, TinCoffeePot, RationPack, StraightRazor,
     ];
 
     internal static bool TryFind(string id, out CatalogItem item)
