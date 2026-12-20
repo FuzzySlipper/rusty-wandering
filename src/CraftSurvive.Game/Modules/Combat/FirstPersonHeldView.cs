@@ -171,32 +171,32 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly MeleeAnimProfile SwordProfile = new(
         IdleClip: "FPS_Sword_Idle",
         IdleSeconds: 0.1f,
-        AttackClip: new ArmClip("FPS_Sword_Slash", new ClipMarks(Start: 0f, Strike: 0.328f, Recover: 0.531f, End: 1.0f)) { Fade = 0.06f },
+        AttackClip: new ArmClip("FPS_Sword_Slash", new ClipMarks(Start: 0f, Strike: 0.259f, Recover: 0.414f, End: 1.0f)) { Fade = 0.06f },
         HandHold: new Vector3(0f, -90f, 26f));
 
     private static readonly MeleeAnimProfile KnifeProfile = new(
         IdleClip: "FPS_Knife_Idle",
         IdleSeconds: 0.1f,
-        AttackClip: new ArmClip("FPS_Knife_Slash", new ClipMarks(Start: 0f, Strike: 0.333f, Recover: 0.563f, End: 1.0f)) { Fade = 0.05f },
+        AttackClip: new ArmClip("FPS_Knife_Slash", new ClipMarks(Start: 0f, Strike: 0.271f, Recover: 0.438f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, -90f, 20f));
 
     private static readonly MeleeAnimProfile HatchetProfile = new(
         IdleClip: "FPS_Hatchet_Idle",
         IdleSeconds: 0.1f,
-        AttackClip: new ArmClip("FPS_Hatchet_Chop", new ClipMarks(Start: 0f, Strike: 0.355f, Recover: 0.581f, End: 1.0f)) { Fade = 0.06f },
+        AttackClip: new ArmClip("FPS_Hatchet_Chop", new ClipMarks(Start: 0f, Strike: 0.290f, Recover: 0.452f, End: 1.0f)) { Fade = 0.06f },
         HandHold: new Vector3(0f, -90f, 14f));
 
     private static readonly MeleeAnimProfile TwoHandAxeProfile = new(
         IdleClip: "FPS_Pickaxe_Idle",
         IdleSeconds: 0.1f,
-        AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.372f, Recover: 0.590f, End: 1.0f)) { Fade = 0.07f },
+        AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.321f, Recover: 0.487f, End: 1.0f)) { Fade = 0.07f },
         HandHold: new Vector3(0f, -76f, 14f),
         TwoHand: HeavyToolTwoHand);
 
     private static readonly MeleeAnimProfile PickaxeProfile = new(
         IdleClip: "FPS_Pickaxe_Idle",
         IdleSeconds: 0.1f,
-        AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.372f, Recover: 0.590f, End: 1.0f)) { Fade = 0.07f },
+        AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.321f, Recover: 0.487f, End: 1.0f)) { Fade = 0.07f },
         HandHold: new Vector3(0f, -76f, 16f),
         TwoHand: HeavyToolTwoHand);
 
