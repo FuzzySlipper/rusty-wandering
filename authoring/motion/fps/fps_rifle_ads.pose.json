@@ -14,21 +14,21 @@
     "R.hand.thumb": 0.74,
     "L.hand.curl": 0.38,
     "L.hand.thumb": 0.2,
-    "R.shoulder.reach": 8
+    "R.shoulder.reach": 6
   },
   "weaponIk": {
     "R": {
       "pos": [
-        -15.2,
-        12.5,
+        -12.0,
+        -6.5,
         0.27
       ],
       "aim": [
-        5.2,
-        -12.0
+        3.4,
+        -15.5
       ],
-      "rollDeg": -2.0,
-      "elbowDrop": 0.48,
+      "rollDeg": 6.0,
+      "elbowDrop": 0.86,
       "lockOffHand": true
     }
   }

@@ -93,6 +93,13 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig (wy-traveler villager recipe):
     // keeps crosshair clear while framing the right forearm sleeve cuff, closed fist, and weapon silhouette cleanly.
     private static readonly Vector3 ClipCarry = new(0.032f, -0.012f, 0.012f);
+    // Firearm presentation offsets bring 19th-century stocks, lockplates, flintlock cocks, and hammers
+    // prominently into view in the lower-right at rest, and cancel ClipCarry.X during ADS so the
+    // baked dead-center iron-sight clips stay aligned with zero torso/sleeve lens intrusion.
+    private static readonly Vector3 RifleIdleCarryOffset = new(0.055f, -0.025f, 0.045f);
+    private static readonly Vector3 RifleAdsCarryOffset = new(-0.048f, 0.014f, 0.015f);
+    private static readonly Vector3 PistolIdleCarryOffset = new(0.035f, 0.010f, 0.085f);
+    private static readonly Vector3 PistolAdsCarryOffset = new(-0.044f, 0.025f, 0.025f);
     private static readonly Vector3 ShoulderRest = new(0.1789f, -0.2547f, 0.1031f);
     private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
     private static readonly Vector3 DefaultHold = new(0f, -90f, 12f);
@@ -140,7 +147,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         string EquipClip = MeleeEquipClipName,
         string? AdsIdleClip = null,
         ArmClip? AdsAttackClip = null,
-        float AdsTransitionSeconds = 0.30f);
+        float AdsTransitionSeconds = 0.30f,
+        Vector3 IdleCarryOffset = default,
+        Vector3 AdsCarryOffset = default);
 
     private static readonly TwoHandOffGrip HeavyToolTwoHand = new(
         // Left hand grips the lower haft (+0.20m toward butt) in lower-center-left while right hand grips higher up;
@@ -225,7 +234,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         EquipClip: FirearmEquipClipName,
         AdsIdleClip: "FPS_Pistol_Ads",
         AdsAttackClip: new ArmClip("FPS_Pistol_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.125f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
-        AdsTransitionSeconds: 0.24f);
+        AdsTransitionSeconds: 0.24f,
+        IdleCarryOffset: PistolIdleCarryOffset,
+        AdsCarryOffset: PistolAdsCarryOffset);
 
     private static readonly MeleeAnimProfile RifleProfile = new(
         IdleClip: "FPS_Rifle_Idle",
@@ -238,7 +249,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         EquipClip: FirearmEquipClipName,
         AdsIdleClip: "FPS_Rifle_Ads",
         AdsAttackClip: new ArmClip("FPS_Rifle_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
-        AdsTransitionSeconds: 0.34f);
+        AdsTransitionSeconds: 0.34f,
+        IdleCarryOffset: RifleIdleCarryOffset,
+        AdsCarryOffset: RifleAdsCarryOffset);
 
     private static readonly MeleeAnimProfile StockedRevolverProfile = new(
         IdleClip: "FPS_Rifle_Idle",
@@ -252,7 +265,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         EquipClip: FirearmEquipClipName,
         AdsIdleClip: "FPS_Rifle_Ads",
         AdsAttackClip: new ArmClip("FPS_Rifle_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
-        AdsTransitionSeconds: 0.30f);
+        AdsTransitionSeconds: 0.30f,
+        IdleCarryOffset: RifleIdleCarryOffset,
+        AdsCarryOffset: RifleAdsCarryOffset);
 
     private static readonly MeleeAnimProfile HeavyLongarmProfile = new(
         IdleClip: "FPS_Rifle_Idle",
@@ -265,7 +280,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         EquipClip: FirearmEquipClipName,
         AdsIdleClip: "FPS_Rifle_Ads",
         AdsAttackClip: new ArmClip("FPS_HeavyLongarm_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.097f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
-        AdsTransitionSeconds: 0.38f);
+        AdsTransitionSeconds: 0.38f,
+        IdleCarryOffset: RifleIdleCarryOffset,
+        AdsCarryOffset: RifleAdsCarryOffset);
 
     private MeleeAnimProfile ProfileForWeapon(string weaponId)
     {
@@ -745,6 +762,9 @@ internal sealed class FirstPersonHeldView : IDisposable
             frame = new ArmClipFrame(profile.IdleClip, (float)((idleClock / profile.IdleSeconds) % 1.0), Fade: idleFade);
         }
 
+        float adsSmooth = adsBlend * adsBlend * (3f - (2f * adsBlend));
+        Vector3 profileCarry = Vector3.Lerp(profile.IdleCarryOffset, profile.AdsCarryOffset, adsSmooth);
+
         if (armsPublished)
         {
             arms.Lead(frame, leadDt);
@@ -752,14 +772,14 @@ internal sealed class FirstPersonHeldView : IDisposable
             (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
             (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
             (Vector3 landMove, Vector3 landTurn) = SampleLanding();
-            arms.Carry = ClipCarry + swayMove + recoilMove + swapMove + holsterMove + landMove;
+            arms.Carry = ClipCarry + profileCarry + swayMove + recoilMove + swapMove + holsterMove + landMove;
             arms.CarryTurn = HeldFrames.Turn(swayTurn + recoilTurn + swapTurn + holsterTurn + landTurn);
             ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim()) : null;
         }
         else
         {
             (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
-            arms.Carry = ClipCarry + holsterMove;
+            arms.Carry = ClipCarry + profileCarry + holsterMove;
             arms.CarryTurn = HeldFrames.Turn(holsterTurn);
             ridden = null;
         }
