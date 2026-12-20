@@ -3,40 +3,36 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_sword_slash",
   "name": "FPS_Sword_Slash",
-  "description": "Edge-leading diagonal cavalry sabre slash: anticipation pullback, whipIn diagonal cleave, snapOut follow-through.",
+  "description": "Short right-edge intention pullback, whip-fast diagonal slash straight through center crosshair to off-screen bottom-left stop, and clean rise back to neutral vertical rest.",
   "fps": 30,
-  "duration": 0.68,
+  "duration": 0.64,
   "loop": false,
   "stance": "relaxed",
   "anchor": "./fps_sword_ready.pose.json",
   "marks": {
     "start": 0.0,
-    "strike": 0.24,
-    "recover": 0.44,
-    "end": 0.68
+    "strike": 0.21,
+    "recover": 0.34,
+    "end": 0.64
   },
   "events": [
     {
-      "time": 0.14,
+      "time": 0.11,
       "name": "SwingStart"
     },
     {
-      "time": 0.24,
+      "time": 0.21,
       "name": "Hit"
-    },
-    {
-      "time": 0.44,
-      "name": "Recover"
     }
   ],
   "cameraImpulses": [
     {
-      "time": 0.24,
+      "time": 0.21,
       "pitchDeg": -1.4,
-      "yawDeg": -2.2,
-      "rollDeg": 2.4,
-      "fovKickDeg": 1.4,
-      "decaySec": 0.18
+      "yawDeg": -1.8,
+      "rollDeg": 1.6,
+      "fovKickDeg": 1.0,
+      "decaySec": 0.14
     }
   ],
   "layers": [
@@ -44,7 +40,7 @@
       "weaponIk": "R",
       "mode": "set",
       "leadWith": "cuttingEdge",
-      "elbowDrop": 0.45,
+      "elbowDrop": 0.65,
       "keys": [
         {
           "t": 0.0,
@@ -62,64 +58,100 @@
             0.0,
             0.97
           ],
-          "ease": "anticipation"
+          "ease": "out"
         },
         {
-          "t": 0.14,
+          "t": 0.11,
           "pos": [
-            30,
-            4,
-            0.36
+            52,
+            -4,
+            0.34
           ],
           "aim": [
-            14,
-            60
+            44,
+            72
           ],
           "edgeDir": [
-            -0.72,
-            -0.58,
+            -0.76,
+            -0.52,
             0.38
           ],
           "ease": "whipIn"
         },
         {
-          "t": 0.24,
+          "t": 0.18,
           "pos": [
+            16,
             -2,
-            -6,
             0.45
           ],
           "aim": [
-            -32,
-            16
+            -18,
+            28
           ],
           "edgeDir": [
-            -0.82,
-            -0.48,
-            0.32
+            -0.8,
+            -0.54,
+            0.26
           ],
-          "ease": "snapOut"
+          "ease": "linear"
         },
         {
-          "t": 0.36,
+          "t": 0.24,
           "pos": [
-            -10,
             -14,
-            0.42
+            -22,
+            0.46
           ],
           "aim": [
-            -40,
-            4
+            -48,
+            -12
           ],
           "edgeDir": [
             -0.72,
-            -0.6,
-            0.35
+            -0.64,
+            0.26
           ],
-          "ease": "backOut"
+          "ease": "out"
         },
         {
-          "t": 0.68,
+          "t": 0.31,
+          "pos": [
+            -28,
+            -46,
+            0.4
+          ],
+          "aim": [
+            -56,
+            -34
+          ],
+          "edgeDir": [
+            -0.55,
+            -0.78,
+            0.28
+          ],
+          "ease": "inOut"
+        },
+        {
+          "t": 0.44,
+          "pos": [
+            40,
+            -50,
+            0.36
+          ],
+          "aim": [
+            40,
+            40
+          ],
+          "edgeDir": [
+            -0.3,
+            -0.1,
+            0.95
+          ],
+          "ease": "out"
+        },
+        {
+          "t": 0.64,
           "pos": [
             42,
             -26,

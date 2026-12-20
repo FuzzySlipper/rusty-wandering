@@ -4,34 +4,35 @@
   "name": "FPS_Knife_Ready",
   "stance": "relaxed",
   "values": {
-    "spine.twist": -12,
-    "head.turn": 12,
+    "spine.twist": -4,
+    "head.turn": 4,
+    "R.shrug": -6,
     "R.hand.curl": 0.96,
-    "R.hand.thumb": 0.86,
-    "L.arm.raise": -20,
-    "L.arm.direction": -10,
-    "L.elbow.bend": 22,
+    "R.hand.thumb": 0.85,
+    "L.arm.raise": -24,
+    "L.arm.direction": -12,
+    "L.elbow.bend": 20,
     "L.hand.curl": 0.55,
     "L.hand.thumb": 0.45
   },
   "weaponIk": {
     "R": {
       "pos": [
-        24,
-        -16,
-        0.4
+        38,
+        -26,
+        0.37
       ],
       "aim": [
-        -6,
-        34
+        44,
+        72
       ],
       "leadWith": "cuttingEdge",
       "edgeDir": [
-        0,
-        0,
-        1
+        -0.25,
+        0.0,
+        0.97
       ],
-      "elbowDrop": 0.68
+      "elbowDrop": 0.94
     }
   }
 }

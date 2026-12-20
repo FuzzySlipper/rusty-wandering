@@ -3,87 +3,11 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_pistol_idle",
   "name": "FPS_Pistol_Idle",
-  "description": "19th-century pistol & revolver ready aim aligned to crosshair with calm breathing sway.",
+  "description": "Static relaxed low right-edge pistol rest pose (zero arm clutter, zero idle jitter).",
   "fps": 30,
-  "duration": 2.4,
+  "duration": 0.1,
   "loop": true,
   "stance": "relaxed",
   "anchor": "./fps_pistol_ready.pose.json",
-  "layers": [
-    {
-      "weaponIk": "R",
-      "mode": "add",
-      "keys": [
-        {
-          "t": 0.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0,
-          "ease": "inOut"
-        },
-        {
-          "t": 0.6,
-          "pos": [
-            0.6,
-            0.7,
-            0.005
-          ],
-          "aim": [
-            -0.4,
-            0.5
-          ],
-          "rollDeg": -0.6,
-          "ease": "inOut"
-        },
-        {
-          "t": 1.2,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0,
-          "ease": "inOut"
-        },
-        {
-          "t": 1.8,
-          "pos": [
-            -0.6,
-            -0.7,
-            -0.004
-          ],
-          "aim": [
-            0.4,
-            -0.5
-          ],
-          "rollDeg": 0.6,
-          "ease": "inOut"
-        },
-        {
-          "t": 2.4,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0
-        }
-      ]
-    }
-  ]
+  "layers": []
 }

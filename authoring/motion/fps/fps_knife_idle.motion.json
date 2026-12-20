@@ -3,108 +3,11 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_knife_idle",
   "name": "FPS_Knife_Idle",
-  "description": "Close-quarters Bowie knife / sailor's dirk guard with edge forward and alert breathing.",
+  "description": "Static vertical right-edge knife rest pose (zero arm clutter, zero idle jitter).",
   "fps": 30,
-  "duration": 2.0,
+  "duration": 0.1,
   "loop": true,
   "stance": "relaxed",
   "anchor": "./fps_knife_ready.pose.json",
-  "layers": [
-    {
-      "weaponIk": "R",
-      "mode": "add",
-      "leadWith": "cuttingEdge",
-      "keys": [
-        {
-          "t": 0.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 0.5,
-          "pos": [
-            0.7,
-            0.9,
-            0.006
-          ],
-          "aim": [
-            -0.8,
-            1.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 1.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 1.5,
-          "pos": [
-            -0.7,
-            -0.8,
-            -0.005
-          ],
-          "aim": [
-            0.8,
-            -1.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 2.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ]
-        }
-      ]
-    }
-  ]
+  "layers": []
 }

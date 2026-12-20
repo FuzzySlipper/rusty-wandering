@@ -3,109 +3,11 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_pickaxe_idle",
   "name": "FPS_Pickaxe_Idle",
-  "description": "2H heavy felling axe / pickaxe / mattock ready carry with both hands locked on haft and bit strictly forward.",
+  "description": "Static upright right-edge 2H felling-axe/pickaxe rest pose (zero idle jitter).",
   "fps": 30,
-  "duration": 2.6,
+  "duration": 0.1,
   "loop": true,
   "stance": "relaxed",
   "anchor": "./fps_heavy_tool_ready.pose.json",
-  "layers": [
-    {
-      "weaponIk": "R",
-      "mode": "add",
-      "leadWith": "cuttingEdge",
-      "lockOffHand": true,
-      "keys": [
-        {
-          "t": 0.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 0.65,
-          "pos": [
-            0.7,
-            0.9,
-            0.005
-          ],
-          "aim": [
-            -0.5,
-            1.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 1.3,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 1.95,
-          "pos": [
-            -0.7,
-            -0.8,
-            -0.004
-          ],
-          "aim": [
-            0.5,
-            -0.9
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 2.6,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ]
-        }
-      ]
-    }
-  ]
+  "layers": []
 }

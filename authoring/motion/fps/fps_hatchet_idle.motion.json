@@ -3,108 +3,11 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_hatchet_idle",
   "name": "FPS_Hatchet_Idle",
-  "description": "1H camp hatchet / billhook / hammer / handsaw woodcraft carry with sharp bit strictly forward.",
+  "description": "Static vertical right-edge hatchet/tool rest pose (Vermintide-style, zero idle jitter).",
   "fps": 30,
-  "duration": 2.4,
+  "duration": 0.1,
   "loop": true,
   "stance": "relaxed",
   "anchor": "./fps_hatchet_ready.pose.json",
-  "layers": [
-    {
-      "weaponIk": "R",
-      "mode": "add",
-      "leadWith": "cuttingEdge",
-      "keys": [
-        {
-          "t": 0.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 0.6,
-          "pos": [
-            0.7,
-            1.0,
-            0.005
-          ],
-          "aim": [
-            -0.6,
-            1.2
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 1.2,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 1.8,
-          "pos": [
-            -0.7,
-            -0.9,
-            -0.005
-          ],
-          "aim": [
-            0.6,
-            -1.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ],
-          "ease": "inOut"
-        },
-        {
-          "t": 2.4,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "edgeDir": [
-            0,
-            0,
-            1
-          ]
-        }
-      ]
-    }
-  ]
+  "layers": []
 }

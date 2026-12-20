@@ -4,10 +4,11 @@
   "name": "FPS_Spear_Ready",
   "stance": "relaxed",
   "values": {
-    "spine.twist": -20,
-    "head.turn": 20,
-    "spine.bend": 4,
-    "head.nod": -4,
+    "spine.twist": -12,
+    "head.turn": 12,
+    "spine.bend": 2,
+    "head.nod": -2,
+    "R.shrug": -6,
     "L.shoulder.reach": 16,
     "R.hand.curl": 0.94,
     "R.hand.thumb": 0.82,
@@ -17,16 +18,16 @@
   "weaponIk": {
     "R": {
       "pos": [
-        25,
-        -19,
-        0.43
+        41,
+        -30,
+        0.38
       ],
       "aim": [
-        -6,
-        4
+        48,
+        74
       ],
       "rollDeg": 0,
-      "elbowDrop": 0.74,
+      "elbowDrop": 0.94,
       "lockOffHand": true
     }
   }

@@ -3,22 +3,22 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_spear_thrust",
   "name": "FPS_Spear_Thrust",
-  "description": "2H boar spear axial pullback and snappy forward thrust with locked guide hand.",
+  "description": "Drop polearm from upright carry to level pullback, fast thrust straight through crosshair, and return cleanly to upright rest.",
   "fps": 30,
-  "duration": 0.64,
+  "duration": 0.62,
   "loop": false,
   "stance": "relaxed",
   "anchor": "./fps_spear_ready.pose.json",
   "marks": {
     "start": 0.0,
     "strike": 0.22,
-    "recover": 0.4,
-    "end": 0.64
+    "recover": 0.38,
+    "end": 0.62
   },
   "events": [
     {
-      "time": 0.12,
-      "name": "ThrustStart"
+      "time": 0.11,
+      "name": "SwingStart"
     },
     {
       "time": 0.22,
@@ -28,87 +28,88 @@
   "cameraImpulses": [
     {
       "time": 0.22,
-      "pitchDeg": -0.8,
-      "yawDeg": 0.4,
+      "pitchDeg": -0.9,
+      "yawDeg": 0.5,
       "rollDeg": 0.8,
-      "fovKickDeg": 1.8,
-      "decaySec": 0.16
+      "fovKickDeg": 1.3,
+      "decaySec": 0.14
     }
   ],
   "layers": [
     {
       "weaponIk": "R",
-      "mode": "add",
+      "mode": "set",
+      "elbowDrop": 0.68,
       "lockOffHand": true,
       "keys": [
         {
           "t": 0.0,
           "pos": [
-            0,
-            0,
-            0
+            41,
+            -30,
+            0.38
           ],
           "aim": [
-            0,
-            0
+            48,
+            74
           ],
-          "rollDeg": 0.0,
-          "ease": "anticipation"
+          "rollDeg": 0,
+          "ease": "out"
         },
         {
-          "t": 0.12,
+          "t": 0.11,
           "pos": [
-            2,
-            -2,
-            -0.05
+            28,
+            -22,
+            0.3
           ],
           "aim": [
-            2,
-            -2
+            -6,
+            4
           ],
-          "rollDeg": 0.0,
+          "rollDeg": 0,
           "ease": "whipIn"
         },
         {
           "t": 0.22,
           "pos": [
-            -4,
-            2,
-            0.07
+            12,
+            -14,
+            0.54
           ],
           "aim": [
-            -2,
-            1
+            -4,
+            2
           ],
-          "rollDeg": 0.0,
+          "rollDeg": 0,
           "ease": "snapOut"
         },
         {
-          "t": 0.36,
+          "t": 0.34,
           "pos": [
-            -2,
-            0,
-            0.03
+            16,
+            -22,
+            0.48
           ],
           "aim": [
-            -1,
-            0
+            -4,
+            -4
           ],
-          "rollDeg": 0.0,
-          "ease": "backOut"
+          "rollDeg": 0,
+          "ease": "inOut"
         },
         {
-          "t": 0.64,
+          "t": 0.62,
           "pos": [
-            0,
-            0,
-            0
+            41,
+            -30,
+            0.38
           ],
           "aim": [
-            0,
-            0
+            48,
+            74
           ],
-          "rollDeg": 0.0
+          "rollDeg": 0
         }
       ]
     }

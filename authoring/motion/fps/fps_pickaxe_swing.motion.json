@@ -3,36 +3,36 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_pickaxe_swing",
   "name": "FPS_Pickaxe_Swing",
-  "description": "2H felling axe / pickaxe edge-leading downward cleave with locked support hand and authoritative strike.",
+  "description": "Heavy right-side lift, powerful downward cleave straight through center crosshair to off-screen bottom stop, clean rise back.",
   "fps": 30,
-  "duration": 0.82,
+  "duration": 0.78,
   "loop": false,
   "stance": "relaxed",
   "anchor": "./fps_heavy_tool_ready.pose.json",
   "marks": {
     "start": 0.0,
-    "strike": 0.34,
-    "recover": 0.54,
-    "end": 0.82
+    "strike": 0.29,
+    "recover": 0.46,
+    "end": 0.78
   },
   "events": [
     {
-      "time": 0.18,
+      "time": 0.16,
       "name": "SwingStart"
     },
     {
-      "time": 0.34,
+      "time": 0.29,
       "name": "Hit"
     }
   ],
   "cameraImpulses": [
     {
-      "time": 0.34,
-      "pitchDeg": -2.4,
-      "yawDeg": -0.6,
+      "time": 0.29,
+      "pitchDeg": -2.6,
+      "yawDeg": -1.0,
       "rollDeg": 1.8,
-      "fovKickDeg": 1.6,
-      "decaySec": 0.2
+      "fovKickDeg": 1.5,
+      "decaySec": 0.18
     }
   ],
   "layers": [
@@ -40,96 +40,132 @@
       "weaponIk": "R",
       "mode": "set",
       "leadWith": "cuttingEdge",
+      "elbowDrop": 0.6,
       "lockOffHand": true,
-      "elbowDrop": 0.45,
       "keys": [
         {
           "t": 0.0,
           "pos": [
-            24,
-            -16,
-            0.43
+            38,
+            -25,
+            0.38
           ],
           "aim": [
-            -16,
-            38
+            44,
+            74
           ],
           "edgeDir": [
-            0,
-            0,
-            1
+            -0.25,
+            0.0,
+            0.97
           ],
-          "ease": "anticipation"
+          "ease": "out"
         },
         {
-          "t": 0.18,
+          "t": 0.16,
           "pos": [
-            18,
-            2,
-            0.4
+            34,
+            8,
+            0.36
           ],
           "aim": [
-            -12,
-            62
+            14,
+            78
           ],
           "edgeDir": [
-            0,
             -0.2,
-            0.98
+            -0.3,
+            0.93
           ],
           "ease": "whipIn"
         },
         {
-          "t": 0.34,
+          "t": 0.26,
           "pos": [
-            6,
-            -12,
+            8,
+            -6,
             0.45
           ],
           "aim": [
-            -8,
-            14
+            -10,
+            20
           ],
           "edgeDir": [
-            -0.1,
-            -0.82,
-            0.56
+            -0.24,
+            -0.84,
+            0.48
           ],
-          "ease": "snapOut"
+          "ease": "linear"
         },
         {
-          "t": 0.48,
+          "t": 0.34,
           "pos": [
-            6,
-            -16,
+            -6,
+            -30,
             0.44
           ],
           "aim": [
-            -10,
-            6
+            -22,
+            -24
           ],
           "edgeDir": [
-            -0.12,
-            -0.86,
-            0.5
+            -0.22,
+            -0.9,
+            0.37
           ],
-          "ease": "backOut"
+          "ease": "out"
         },
         {
-          "t": 0.82,
+          "t": 0.44,
           "pos": [
-            24,
-            -16,
-            0.43
+            -10,
+            -48,
+            0.39
           ],
           "aim": [
-            -16,
-            38
+            -24,
+            -40
           ],
           "edgeDir": [
-            0,
-            0,
-            1
+            -0.2,
+            -0.94,
+            0.28
+          ],
+          "ease": "inOut"
+        },
+        {
+          "t": 0.58,
+          "pos": [
+            38,
+            -50,
+            0.37
+          ],
+          "aim": [
+            20,
+            42
+          ],
+          "edgeDir": [
+            -0.25,
+            -0.1,
+            0.96
+          ],
+          "ease": "out"
+        },
+        {
+          "t": 0.78,
+          "pos": [
+            38,
+            -25,
+            0.38
+          ],
+          "aim": [
+            44,
+            74
+          ],
+          "edgeDir": [
+            -0.25,
+            0.0,
+            0.97
           ]
         }
       ]

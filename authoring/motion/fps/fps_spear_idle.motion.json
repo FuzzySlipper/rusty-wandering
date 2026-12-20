@@ -3,88 +3,11 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_spear_idle",
   "name": "FPS_Spear_Idle",
-  "description": "2H couched boar spear / alpenstock / harbour gaff stance with left guide hand locked on forward shaft.",
+  "description": "Static upright right-edge spear/alpenstock travel rest pose (zero idle jitter).",
   "fps": 30,
-  "duration": 2.5,
+  "duration": 0.1,
   "loop": true,
   "stance": "relaxed",
   "anchor": "./fps_spear_ready.pose.json",
-  "layers": [
-    {
-      "weaponIk": "R",
-      "mode": "add",
-      "lockOffHand": true,
-      "keys": [
-        {
-          "t": 0.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0,
-          "ease": "inOut"
-        },
-        {
-          "t": 0.62,
-          "pos": [
-            0.6,
-            0.8,
-            0.006
-          ],
-          "aim": [
-            -0.5,
-            0.8
-          ],
-          "rollDeg": 0.0,
-          "ease": "inOut"
-        },
-        {
-          "t": 1.25,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0,
-          "ease": "inOut"
-        },
-        {
-          "t": 1.88,
-          "pos": [
-            -0.6,
-            -0.8,
-            -0.005
-          ],
-          "aim": [
-            0.5,
-            -0.7
-          ],
-          "rollDeg": 0.0,
-          "ease": "inOut"
-        },
-        {
-          "t": 2.5,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0
-        }
-      ]
-    }
-  ]
+  "layers": []
 }

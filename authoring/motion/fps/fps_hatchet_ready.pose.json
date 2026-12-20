@@ -4,34 +4,35 @@
   "name": "FPS_Hatchet_Ready",
   "stance": "relaxed",
   "values": {
-    "spine.twist": -14,
-    "head.turn": 14,
+    "spine.twist": -4,
+    "head.turn": 4,
+    "R.shrug": -6,
     "R.hand.curl": 0.96,
     "R.hand.thumb": 0.86,
-    "L.arm.raise": -20,
-    "L.arm.direction": -10,
-    "L.elbow.bend": 22,
+    "L.arm.raise": -24,
+    "L.arm.direction": -12,
+    "L.elbow.bend": 20,
     "L.hand.curl": 0.55,
     "L.hand.thumb": 0.45
   },
   "weaponIk": {
     "R": {
       "pos": [
-        25,
-        -16,
-        0.42
+        40,
+        -25,
+        0.38
       ],
       "aim": [
-        -4,
-        42
+        48,
+        76
       ],
       "leadWith": "cuttingEdge",
       "edgeDir": [
-        0,
-        0,
-        1
+        -0.25,
+        0.0,
+        0.97
       ],
-      "elbowDrop": 0.68
+      "elbowDrop": 0.94
     }
   }
 }

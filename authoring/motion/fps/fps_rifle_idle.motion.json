@@ -3,88 +3,11 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_rifle_idle",
   "name": "FPS_Rifle_Idle",
-  "description": "Shouldered 19th-century longarm aim aligned to crosshair with locked 2H forend cradle and calm breathing.",
+  "description": "Static relaxed low-carry 2H longarm rest pose (zero idle jitter).",
   "fps": 30,
-  "duration": 2.6,
+  "duration": 0.1,
   "loop": true,
   "stance": "relaxed",
   "anchor": "./fps_rifle_ready.pose.json",
-  "layers": [
-    {
-      "weaponIk": "R",
-      "mode": "add",
-      "lockOffHand": true,
-      "keys": [
-        {
-          "t": 0.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0,
-          "ease": "inOut"
-        },
-        {
-          "t": 0.65,
-          "pos": [
-            0.5,
-            0.6,
-            0.004
-          ],
-          "aim": [
-            -0.3,
-            0.4
-          ],
-          "rollDeg": -0.5,
-          "ease": "inOut"
-        },
-        {
-          "t": 1.3,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0,
-          "ease": "inOut"
-        },
-        {
-          "t": 1.95,
-          "pos": [
-            -0.5,
-            -0.6,
-            -0.004
-          ],
-          "aim": [
-            0.3,
-            -0.4
-          ],
-          "rollDeg": 0.5,
-          "ease": "inOut"
-        },
-        {
-          "t": 2.6,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0
-        }
-      ]
-    }
-  ]
+  "layers": []
 }

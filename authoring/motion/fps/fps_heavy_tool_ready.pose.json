@@ -4,11 +4,12 @@
   "name": "FPS_HeavyTool_Ready",
   "stance": "relaxed",
   "values": {
-    "spine.twist": -22,
-    "head.turn": 22,
-    "spine.bend": 4,
-    "head.nod": -4,
-    "L.shoulder.reach": 22,
+    "spine.twist": -12,
+    "head.turn": 12,
+    "spine.bend": 2,
+    "head.nod": -2,
+    "R.shrug": -6,
+    "L.shoulder.reach": 16,
     "R.hand.curl": 0.95,
     "R.hand.thumb": 0.84,
     "L.hand.curl": 0.92,
@@ -17,21 +18,21 @@
   "weaponIk": {
     "R": {
       "pos": [
-        24,
-        -16,
-        0.43
+        38,
+        -25,
+        0.38
       ],
       "aim": [
-        -16,
-        38
+        44,
+        74
       ],
       "leadWith": "cuttingEdge",
       "edgeDir": [
-        0,
-        0,
-        1
+        -0.25,
+        0.0,
+        0.97
       ],
-      "elbowDrop": 0.68,
+      "elbowDrop": 0.9,
       "lockOffHand": true
     }
   }

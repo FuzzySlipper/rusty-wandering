@@ -3,131 +3,168 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_knife_slash",
   "name": "FPS_Knife_Slash",
-  "description": "Fast edge-leading Bowie knife slash across center reticle.",
+  "description": "Fast right-edge pullback, whip slash through center crosshair to off-screen bottom-left stop, and clean rise back.",
   "fps": 30,
-  "duration": 0.5,
+  "duration": 0.48,
   "loop": false,
   "stance": "relaxed",
   "anchor": "./fps_knife_ready.pose.json",
   "marks": {
     "start": 0.0,
-    "strike": 0.17,
-    "recover": 0.32,
-    "end": 0.5
+    "strike": 0.16,
+    "recover": 0.27,
+    "end": 0.48
   },
   "events": [
     {
-      "time": 0.09,
+      "time": 0.08,
       "name": "SwingStart"
     },
     {
-      "time": 0.17,
+      "time": 0.16,
       "name": "Hit"
     }
   ],
   "cameraImpulses": [
     {
-      "time": 0.17,
+      "time": 0.16,
       "pitchDeg": -0.9,
-      "yawDeg": -1.5,
-      "rollDeg": 1.8,
-      "fovKickDeg": 0.9,
-      "decaySec": 0.14
+      "yawDeg": -1.4,
+      "rollDeg": 1.2,
+      "fovKickDeg": 0.8,
+      "decaySec": 0.12
     }
   ],
   "layers": [
     {
       "weaponIk": "R",
-      "mode": "add",
+      "mode": "set",
       "leadWith": "cuttingEdge",
+      "elbowDrop": 0.65,
       "keys": [
         {
           "t": 0.0,
           "pos": [
-            0,
-            0,
-            0
+            38,
+            -26,
+            0.37
           ],
           "aim": [
-            0,
-            0
+            44,
+            72
           ],
           "edgeDir": [
-            0,
-            0,
-            1
+            -0.25,
+            0.0,
+            0.97
           ],
-          "ease": "anticipation"
+          "ease": "out"
         },
         {
-          "t": 0.09,
+          "t": 0.08,
           "pos": [
-            8,
-            8,
-            -0.03
+            48,
+            -6,
+            0.34
           ],
           "aim": [
-            12,
-            10
+            40,
+            68
           ],
           "edgeDir": [
             -0.78,
-            -0.52,
-            0.34
+            -0.5,
+            0.37
           ],
           "ease": "whipIn"
         },
         {
-          "t": 0.17,
+          "t": 0.14,
           "pos": [
-            -12,
-            -2,
-            0.06
+            12,
+            -4,
+            0.44
           ],
           "aim": [
-            -22,
-            -16
+            -20,
+            24
           ],
           "edgeDir": [
-            -0.85,
-            -0.42,
-            0.3
+            -0.82,
+            -0.52,
+            0.24
           ],
-          "ease": "snapOut"
+          "ease": "linear"
         },
         {
-          "t": 0.28,
+          "t": 0.2,
           "pos": [
             -16,
-            -8,
-            0.02
+            -24,
+            0.44
           ],
           "aim": [
-            -26,
-            -20
+            -50,
+            -14
           ],
           "edgeDir": [
-            -0.76,
-            -0.56,
-            0.32
+            -0.7,
+            -0.66,
+            0.27
           ],
-          "ease": "backOut"
+          "ease": "out"
         },
         {
-          "t": 0.5,
+          "t": 0.26,
           "pos": [
-            0,
-            0,
-            0
+            -28,
+            -46,
+            0.38
           ],
           "aim": [
-            0,
-            0
+            -56,
+            -34
           ],
           "edgeDir": [
-            0,
-            0,
-            1
+            -0.55,
+            -0.78,
+            0.28
+          ],
+          "ease": "inOut"
+        },
+        {
+          "t": 0.35,
+          "pos": [
+            40,
+            -50,
+            0.35
+          ],
+          "aim": [
+            36,
+            40
+          ],
+          "edgeDir": [
+            -0.3,
+            -0.1,
+            0.95
+          ],
+          "ease": "out"
+        },
+        {
+          "t": 0.48,
+          "pos": [
+            38,
+            -26,
+            0.37
+          ],
+          "aim": [
+            44,
+            72
+          ],
+          "edgeDir": [
+            -0.25,
+            0.0,
+            0.97
           ]
         }
       ]
