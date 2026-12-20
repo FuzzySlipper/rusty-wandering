@@ -1,0 +1,98 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_rifle_ads_fire",
+  "name": "FPS_Rifle_Ads_Fire",
+  "description": "Sighted 19th-century rifle shot kicking straight back into the shoulder with crisp muzzle climb.",
+  "fps": 30,
+  "duration": 0.58,
+  "loop": false,
+  "stance": "relaxed",
+  "anchor": "./fps_rifle_ads.pose.json",
+  "marks": {
+    "start": 0.0,
+    "strike": 0.07,
+    "recover": 0.28,
+    "end": 0.58
+  },
+  "events": [
+    {
+      "time": 0.07,
+      "name": "Fire"
+    }
+  ],
+  "cameraImpulses": [
+    {
+      "time": 0.07,
+      "pitchDeg": 2.2,
+      "yawDeg": 0.25,
+      "rollDeg": -0.8,
+      "fovKickDeg": -0.9,
+      "decaySec": 0.18
+    }
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "add",
+      "lockOffHand": true,
+      "keys": [
+        {
+          "t": 0.0,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0,
+          "ease": "snapOut"
+        },
+        {
+          "t": 0.07,
+          "pos": [
+            0.35,
+            2.2,
+            -0.044
+          ],
+          "aim": [
+            -0.4,
+            5.8
+          ],
+          "rollDeg": -1.8,
+          "ease": "backOut"
+        },
+        {
+          "t": 0.28,
+          "pos": [
+            -0.08,
+            -0.35,
+            0.002
+          ],
+          "aim": [
+            0.1,
+            -0.6
+          ],
+          "rollDeg": 0.25,
+          "ease": "out"
+        },
+        {
+          "t": 0.58,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0
+        }
+      ]
+    }
+  ]
+}

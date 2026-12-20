@@ -1,0 +1,33 @@
+{
+  "schema": "motion-pose/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "name": "FPS_Pistol_Ads_Ready",
+  "stance": "relaxed",
+  "values": {
+    "spine.twist": -18,
+    "head.turn": 18,
+    "spine.bend": 2,
+    "head.nod": -2,
+    "R.hand.curl": 0.92,
+    "R.hand.trigger": 0.22,
+    "R.hand.thumb": 0.74,
+    "L.arm.raise": -22,
+    "L.arm.direction": -12,
+    "L.elbow.bend": 20,
+    "L.hand.curl": 0.52,
+    "L.hand.thumb": 0.42,
+    "R.shoulder.reach": 24
+  },
+  "weaponIk": {
+    "R": {
+      "pos": [
+        1.5,
+        -5.5,
+        0.48
+      ],
+      "aim": "crosshair",
+      "rollDeg": 0,
+      "elbowDrop": 0.48
+    }
+  }
+}

@@ -37,6 +37,7 @@ internal sealed class CombatModule : IProductModule
     private readonly HashSet<int> struckThisSwing = [];
 
     private string equippedMainHandWeaponId = WeaponCatalog.BladeId;
+    private bool adsCommandOverride;
     private string lastOutcome = "ready";
     private string notice = string.Empty;
     private float noticeLeft;
@@ -60,6 +61,17 @@ internal sealed class CombatModule : IProductModule
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         heldView = new FirstPersonHeldView(engine, content);
         this.creatures.ExternalCombatHandlesAttacks = true;
+        this.player.CombatConsumesPointerEdit = ShouldConsumePointerEdit;
+    }
+
+    private bool ShouldConsumePointerEdit(TerrainEditKind edit)
+    {
+        if (!heldView.WeaponReady || !WeaponCatalog.IsFirearm(swing.Equipped.Id))
+            return false;
+        // Right-click hold aims down sights on a readied firearm; left-click while aiming fires instead of digging terrain.
+        if (edit == TerrainEditKind.Set)
+            return true;
+        return edit == TerrainEditKind.Clear && (player.SecondaryHeld || adsCommandOverride);
     }
 
     internal MeleeSwingMachine Swing => swing;
@@ -164,11 +176,33 @@ internal sealed class CombatModule : IProductModule
             }
         }
 
-        // Trigger swing on KeyJ everywhere, or Left Click inside non-editable rooms (such as combat-lab and line-lab).
+        // KeyX toggles between travel-stowed (put away) and ready weapon stances.
+        if (player.ReadyWeaponToggleRequested)
+        {
+            bool nextReady = !heldView.WeaponReady;
+            if (!nextReady)
+                adsCommandOverride = false;
+            heldView.SetWeaponReady(nextReady);
+            SetNotice(nextReady ? $"Readied {swing.Equipped.Name}" : "Weapon put away");
+        }
+
+        // Right-click hold aims down sights on readied 19th-century firearms.
+        bool isFirearm = WeaponCatalog.IsFirearm(swing.Equipped.Id);
+        bool wantsAds = isFirearm && (player.SecondaryHeld || adsCommandOverride);
+        if (wantsAds && !heldView.WeaponReady)
+            heldView.SetWeaponReady(true);
+        heldView.SetAimingDownSights(wantsAds && heldView.WeaponReady);
+
+        // Trigger attack/fire on KeyJ everywhere, Left Click inside non-editable rooms,
+        // or Left Click while aiming down sights on a readied firearm (deliberate RMB-aim -> LMB-fire flow).
         bool wantsSwing = player.AttackRequested
-            || (player.PrimaryClickRequested && room is { AllowEditing: false });
+            || (player.PrimaryClickRequested && (room is { AllowEditing: false } || (isFirearm && heldView.IsAimingDownSights)));
         if (wantsSwing)
+        {
+            if (!heldView.WeaponReady)
+                heldView.SetWeaponReady(true);
             TryBeginSwing();
+        }
 
         // Advance active melee cadence and resolve spatial hits across the active window.
         bool activeWindow = swing.Step(dt);
@@ -218,6 +252,7 @@ internal sealed class CombatModule : IProductModule
 
     public void Dispose()
     {
+        player.CombatConsumesPointerEdit = null;
         creatures.ExternalCombatHandlesAttacks = false;
         heldView.Dispose();
     }
@@ -340,6 +375,38 @@ internal sealed class CombatModule : IProductModule
         return $"stock={(next ? "attached" : "detached")} {Readout()}";
     }
 
+    internal string SetReadyFromCommand(string mode)
+    {
+        bool next = (mode ?? "toggle").Trim().ToLowerInvariant() switch
+        {
+            "on" or "ready" or "draw" or "true" or "1" => true,
+            "off" or "stow" or "holster" or "away" or "false" or "0" => false,
+            _ => !heldView.WeaponReady,
+        };
+        if (!next)
+            adsCommandOverride = false;
+        heldView.SetWeaponReady(next);
+        SetNotice(next ? $"Readied {swing.Equipped.Name}" : "Weapon put away");
+        return $"ready={heldView.WeaponReady} {Readout()}";
+    }
+
+    internal string SetAdsFromCommand(string mode)
+    {
+        if (!WeaponCatalog.IsFirearm(swing.Equipped.Id))
+            return $"not a firearm ({swing.Equipped.Id})";
+        bool next = (mode ?? "toggle").Trim().ToLowerInvariant() switch
+        {
+            "on" or "aim" or "true" or "1" => true,
+            "off" or "rest" or "hip" or "false" or "0" => false,
+            _ => !adsCommandOverride,
+        };
+        adsCommandOverride = next;
+        if (next && !heldView.WeaponReady)
+            heldView.SetWeaponReady(true);
+        heldView.SetAimingDownSights(next);
+        return $"ads={heldView.IsAimingDownSights} {Readout()}";
+    }
+
     internal string SetAggroFromCommand(string mode)
     {
         if (player.ActiveDebugRoom is not DebugRoomSession room)
@@ -408,6 +475,8 @@ internal sealed class CombatModule : IProductModule
         if (player.Vitals.IsDown || !swing.BeginSwing())
             return false;
         struckThisSwing.Clear();
+        if (WeaponCatalog.IsFirearm(swing.Equipped.Id))
+            heldView.PlayWeaponClip("fire", loop: false);
         cues.Raise(Cue.Swing);
         return true;
     }

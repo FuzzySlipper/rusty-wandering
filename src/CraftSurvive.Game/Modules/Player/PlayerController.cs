@@ -242,8 +242,17 @@ internal sealed class PlayerController : IDisposable
     /// <summary>A press-only attack request for this update, for the systems that act on it.</summary>
     internal bool AttackRequested => input.LastFrame.AttackRequested;
 
-    /// <summary>A press-only primary pointer click for this update (used for melee swings in non-editable rooms).</summary>
+    /// <summary>A press-only primary pointer click for this update (used for melee swings in non-editable rooms and sighted firearm fire).</summary>
     internal bool PrimaryClickRequested => input.LastFrame.PrimaryClickRequested;
+
+    /// <summary>True while the player holds the secondary pointer button (used for Aim Down Sights on readied 19th-century firearms).</summary>
+    internal bool SecondaryHeld => input.LastFrame.SecondaryHeld;
+
+    /// <summary>A press-only request (KeyX) to ready or put away the equipped weapon for unobstructed travel.</summary>
+    internal bool ReadyWeaponToggleRequested => input.LastFrame.ReadyWeaponToggleRequested;
+
+    /// <summary>Optional hook letting CombatModule claim primary/secondary pointer edits when aiming or firing a readied firearm.</summary>
+    internal Func<TerrainEditKind, bool>? CombatConsumesPointerEdit { get; set; }
 
     /// <summary>Whether the player pressed the cast key this update (#10529): the development magic compiler casts its composition.</summary>
     internal bool CastRequested => input.LastFrame.CastRequested;
@@ -442,6 +451,7 @@ internal sealed class PlayerController : IDisposable
             NoteTerrainEditOutcome(lastTerrainEdit);
         }
         else if (away is null && frame.Edit is TerrainEditKind edit
+            && CombatConsumesPointerEdit?.Invoke(edit) != true
             && Pieces?.TryEdit(edit, EyePosition(), lookReceipt.Forward) != true)
         {
             lastTerrainEdit = terrain.TryEditFromView(

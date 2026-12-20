@@ -609,7 +609,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             button: id => worldBuilt ? combat.PressButtonFromCommand(id) : "no world",
             weaponClip: (clip, sampleSec) => worldBuilt ? combat.PlayWeaponClipFromCommand(clip, sampleSec) : "no world",
             bayonet: mode => worldBuilt ? combat.SetBayonetFromCommand(mode) : "no world",
-            stock: mode => worldBuilt ? combat.SetShoulderStockFromCommand(mode) : "no world")));
+            stock: mode => worldBuilt ? combat.SetShoulderStockFromCommand(mode) : "no world",
+            ready: mode => worldBuilt ? combat.SetReadyFromCommand(mode) : "no world",
+            ads: mode => worldBuilt ? combat.SetAdsFromCommand(mode) : "no world")));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));

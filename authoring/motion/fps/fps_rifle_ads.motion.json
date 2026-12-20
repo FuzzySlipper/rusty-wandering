@@ -1,0 +1,90 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_rifle_ads",
+  "name": "FPS_Rifle_Ads",
+  "description": "Cheek-welded 19th-century longarm iron-sight aim with locked wooden forend cradle and steady breath.",
+  "fps": 30,
+  "duration": 2.6,
+  "loop": true,
+  "stance": "relaxed",
+  "anchor": "./fps_rifle_ads.pose.json",
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "add",
+      "lockOffHand": true,
+      "keys": [
+        {
+          "t": 0.0,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 0.65,
+          "pos": [
+            0.16,
+            0.2,
+            0.001
+          ],
+          "aim": [
+            -0.08,
+            0.12
+          ],
+          "rollDeg": -0.15,
+          "ease": "inOut"
+        },
+        {
+          "t": 1.3,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 1.95,
+          "pos": [
+            -0.16,
+            -0.2,
+            -0.001
+          ],
+          "aim": [
+            0.08,
+            -0.12
+          ],
+          "rollDeg": 0.15,
+          "ease": "inOut"
+        },
+        {
+          "t": 2.6,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0
+        }
+      ]
+    }
+  ]
+}

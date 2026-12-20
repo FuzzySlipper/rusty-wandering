@@ -32,6 +32,8 @@ internal sealed class PlayerInputState
 
     private bool attackPending;
     private bool primaryClickPending;
+    private bool secondaryHeld;
+    private bool readyWeaponTogglePending;
     private bool castPending;
     private bool lineTogglePending;
 
@@ -84,16 +86,21 @@ internal sealed class PlayerInputState
                 continue;
             }
 
-            if (input.Kind == InputEventKind.PointerButton && input.Edge == InputEdge.Pressed)
+            if (input.Kind == InputEventKind.PointerButton)
             {
-                if (input.PointerButton == PointerButton.Primary)
-                    primaryClickPending = true;
-                pendingEdit = input.PointerButton switch
+                if (input.PointerButton == PointerButton.Secondary && input.Edge != InputEdge.None)
+                    secondaryHeld = input.Edge is InputEdge.Pressed or InputEdge.Held;
+                if (input.Edge == InputEdge.Pressed)
                 {
-                    PointerButton.Primary => TerrainEditKind.Clear,
-                    PointerButton.Secondary => TerrainEditKind.Set,
-                    _ => pendingEdit,
-                };
+                    if (input.PointerButton == PointerButton.Primary)
+                        primaryClickPending = true;
+                    pendingEdit = input.PointerButton switch
+                    {
+                        PointerButton.Primary => TerrainEditKind.Clear,
+                        PointerButton.Secondary => TerrainEditKind.Set,
+                        _ => pendingEdit,
+                    };
+                }
                 continue;
             }
 
@@ -140,7 +147,9 @@ internal sealed class PlayerInputState
             buildModeToggle,
             castPending,
             lineTogglePending,
-            primaryClickPending);
+            primaryClickPending,
+            secondaryHeld,
+            readyWeaponTogglePending);
         pendingLookDelta = Vector2.Zero;
         pieceSteps = 0;
         materialSteps = 0;
@@ -148,6 +157,7 @@ internal sealed class PlayerInputState
         pendingEdit = null;
         attackPending = false;
         primaryClickPending = false;
+        readyWeaponTogglePending = false;
         castPending = false;
         lineTogglePending = false;
         climbPending = false;
@@ -236,6 +246,9 @@ internal sealed class PlayerInputState
             case KeyboardControl.KeyL:
                 lineTogglePending = true;
                 break;
+            case KeyboardControl.KeyX:
+                readyWeaponTogglePending = true;
+                break;
             case >= KeyboardControl.Digit1 and <= KeyboardControl.Digit9:
                 hotbarPick = (int)(key - KeyboardControl.Digit1);
                 break;
@@ -250,6 +263,8 @@ internal sealed class PlayerInputState
         pendingEdit = null;
         attackPending = false;
         primaryClickPending = false;
+        secondaryHeld = false;
+        readyWeaponTogglePending = false;
         castPending = false;
         lineTogglePending = false;
         climbPending = false;
@@ -266,6 +281,7 @@ internal sealed class PlayerInputState
     private void ClearHeld()
     {
         attackPending = false;
+        secondaryHeld = false;
         keyboardForward = false;
         keyboardBackward = false;
         keyboardRight = false;
@@ -397,7 +413,9 @@ internal readonly record struct PlayerInputFrame(
     bool BuildModeToggle = false,
     bool CastRequested = false,
     bool LineToggleRequested = false,
-    bool PrimaryClickRequested = false)
+    bool PrimaryClickRequested = false,
+    bool SecondaryHeld = false,
+    bool ReadyWeaponToggleRequested = false)
 {
     /// <summary>Whether this frame represents active sprinting (sprint held with non-zero movement intent).</summary>
     internal bool IsSprinting => SprintRequested && PlanarIntent != Vector2.Zero;

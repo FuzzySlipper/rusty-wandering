@@ -17,16 +17,16 @@
   "weaponIk": {
     "R": {
       "pos": [
-        22,
+        25,
         -19,
-        0.41
+        0.43
       ],
       "aim": [
-        -8,
-        6
+        -6,
+        4
       ],
       "rollDeg": 0,
-      "elbowDrop": 0.72,
+      "elbowDrop": 0.74,
       "lockOffHand": true
     }
   }

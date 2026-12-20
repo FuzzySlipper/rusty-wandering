@@ -64,12 +64,17 @@ CLIP_GROUPS: list[tuple[str, str | None, list[str]]] = [
     ("pistol", "flintlock_pistol", [
         "fps_pistol_idle.motion.json",
         "fps_pistol_fire.motion.json",
+        "fps_pistol_ads.motion.json",
+        "fps_pistol_ads_fire.motion.json",
         "fps_pistol_reload.motion.json",
     ]),
     ("rifle", "kentucky_rifle", [
         "fps_rifle_idle.motion.json",
         "fps_rifle_fire.motion.json",
         "fps_heavy_longarm_fire.motion.json",
+        "fps_rifle_ads.motion.json",
+        "fps_rifle_ads_fire.motion.json",
+        "fps_heavy_longarm_ads_fire.motion.json",
         "fps_rifle_reload.motion.json",
         "fps_firearm_equip.motion.json",
     ]),

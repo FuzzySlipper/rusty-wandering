@@ -1,0 +1,97 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_pistol_ads_fire",
+  "name": "FPS_Pistol_Ads_Fire",
+  "description": "Sighted 19th-century pistol shot with crisp upward black-powder recoil and deliberate sight re-acquisition.",
+  "fps": 30,
+  "duration": 0.56,
+  "loop": false,
+  "stance": "relaxed",
+  "anchor": "./fps_pistol_ads.pose.json",
+  "marks": {
+    "start": 0.0,
+    "strike": 0.07,
+    "recover": 0.28,
+    "end": 0.56
+  },
+  "events": [
+    {
+      "time": 0.07,
+      "name": "Fire"
+    }
+  ],
+  "cameraImpulses": [
+    {
+      "time": 0.07,
+      "pitchDeg": 2.8,
+      "yawDeg": 0.35,
+      "rollDeg": -1.0,
+      "fovKickDeg": -0.8,
+      "decaySec": 0.18
+    }
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "add",
+      "keys": [
+        {
+          "t": 0.0,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0,
+          "ease": "snapOut"
+        },
+        {
+          "t": 0.07,
+          "pos": [
+            0.6,
+            3.8,
+            -0.042
+          ],
+          "aim": [
+            -0.8,
+            14.5
+          ],
+          "rollDeg": -3.2,
+          "ease": "backOut"
+        },
+        {
+          "t": 0.28,
+          "pos": [
+            -0.1,
+            -0.5,
+            0.003
+          ],
+          "aim": [
+            0.1,
+            -1.0
+          ],
+          "rollDeg": 0.4,
+          "ease": "out"
+        },
+        {
+          "t": 0.56,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0
+        }
+      ]
+    }
+  ]
+}

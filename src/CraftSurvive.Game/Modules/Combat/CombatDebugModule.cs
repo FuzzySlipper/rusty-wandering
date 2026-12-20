@@ -16,6 +16,8 @@ public sealed class CombatDebugModule : IDebugCommandModule
     private readonly Func<string, float, string>? weaponClip;
     private readonly Func<string, string>? bayonet;
     private readonly Func<string, string>? stock;
+    private readonly Func<string, string>? ready;
+    private readonly Func<string, string>? ads;
 
     internal CombatDebugModule(
         Func<string> status,
@@ -28,7 +30,9 @@ public sealed class CombatDebugModule : IDebugCommandModule
         Func<string, string> button,
         Func<string, float, string>? weaponClip = null,
         Func<string, string>? bayonet = null,
-        Func<string, string>? stock = null)
+        Func<string, string>? stock = null,
+        Func<string, string>? ready = null,
+        Func<string, string>? ads = null)
     {
         this.status = status ?? throw new ArgumentNullException(nameof(status));
         this.weapon = weapon ?? throw new ArgumentNullException(nameof(weapon));
@@ -41,6 +45,8 @@ public sealed class CombatDebugModule : IDebugCommandModule
         this.weaponClip = weaponClip;
         this.bayonet = bayonet;
         this.stock = stock;
+        this.ready = ready;
+        this.ads = ads;
     }
 
     [DebugCommand("craft.combat.status", Description = "Reads the equipped weapon, swing state, headless Parahuman arms status, and active combat arena targets/AI mode.")]
@@ -75,4 +81,10 @@ public sealed class CombatDebugModule : IDebugCommandModule
 
     [DebugCommand("craft.combat.stock", Description = "Attaches, detaches, or toggles a detachable walnut/brass shoulder stock on compatible revolvers like the 1848 Dragoon (on, off, toggle).")]
     public string Stock(string mode = "toggle") => stock is not null ? stock(mode) : "unavailable";
+
+    [DebugCommand("craft.combat.ready", Description = "Readies or puts away the equipped weapon for unobstructed travel (on, off, toggle).")]
+    public string Ready(string mode = "toggle") => ready is not null ? ready(mode) : "unavailable";
+
+    [DebugCommand("craft.combat.ads", Description = "Holds or releases Aim Down Sights on the equipped firearm (on, off, toggle).")]
+    public string Ads(string mode = "toggle") => ads is not null ? ads(mode) : "unavailable";
 }
