@@ -238,7 +238,7 @@ internal sealed class CastLook : IDisposable
         };
         engine.CameraView.SetDecal(new DecalRequest(MarkId(slot), frame.ToLocal(cell.X + 0.5, cell.Y + 0.5, cell.Z + 0.5),
             Turn(cell), new Vector3(MarkSize, MarkDepth, MarkSize), region, tint, Roughness: roughness, NormalStrength: 0f, Emission: emission,
-            AngleFalloff: false, OnVegetation: true, OnAnimatedMeshes: false, LifeSeconds: 0f, FadeSeconds: 0f));
+            AngleFalloff: false, OnVegetation: true, OnAnimatedMeshes: false, LifeSeconds: 0f, FadeSeconds: 0f, Atlas: default));
     }
 
     /// <summary>A mark that shows for a while and fades, from the passing pool in turn.</summary>
@@ -248,7 +248,7 @@ internal sealed class CastLook : IDisposable
         nextPassing = (nextPassing + 1) % Passing;
         engine.CameraView.SetDecal(new DecalRequest(id, frame.ToLocal(at.X, at.Y, at.Z), Quaternion.Identity, new Vector3(across, MarkDepth, across),
             region, tint, Roughness: 0f, NormalStrength: 0f, Emission: emission, AngleFalloff: true, OnVegetation: false, OnAnimatedMeshes: false,
-            LifeSeconds: shown, FadeSeconds: fade));
+            LifeSeconds: shown, FadeSeconds: fade, Atlas: default));
     }
 
     /// <summary>A landing's motes: thrown up and out where it adds, sinking in and shrinking where it drains.</summary>

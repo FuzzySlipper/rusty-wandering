@@ -321,7 +321,7 @@ internal sealed class CaveDressing : IDisposable
             Transform at = Compose(place, new Transform(DungeonSpace.InSession(mark.Centre), mark.Turn, Vector3.One));
             engine.CameraView.SetDecal(new DecalRequest(ProductIds.DungeonDecalBase + (ulong)i, at.Translation, at.Rotation, mark.Size, mark.Region,
                 new Color(1f, 1f, 1f, 1f), Roughness: DripRoughness, NormalStrength: 0f, Emission: Vector3.Zero, AngleFalloff: true, OnVegetation: false,
-                OnAnimatedMeshes: false, LifeSeconds: 0f, FadeSeconds: 0f));
+                OnAnimatedMeshes: false, LifeSeconds: 0f, FadeSeconds: 0f, Atlas: default));
         }
     }
 

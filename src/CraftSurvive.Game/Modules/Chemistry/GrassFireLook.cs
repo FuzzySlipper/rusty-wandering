@@ -511,7 +511,7 @@ internal sealed class GrassFireLook : IDisposable
         engine.CameraView.SetDecal(new DecalRequest(id, frame.ToLocal(x, cell.Y + 0.5, z),
             Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2 * (Hash(cell, 7) % 4)), new Vector3(across, DecalDepth, across), region, Tone(cell),
             Roughness: 0f, NormalStrength: 0f, Emission: emission, AngleFalloff: true, OnVegetation: false, OnAnimatedMeshes: false,
-            LifeSeconds: 0f, FadeSeconds: 0f));
+            LifeSeconds: 0f, FadeSeconds: 0f, Atlas: default));
     }
 
     private void Remove(ulong id) => engine.CameraView.RemoveDecal(new DecalRemoval(id));

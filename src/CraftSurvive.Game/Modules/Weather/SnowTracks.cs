@@ -173,7 +173,7 @@ internal sealed class SnowTracks : IProductModule
         Vector4 region = new(u0 * FootprintsU, row / Rows * FootprintsV, u1 * FootprintsU, (row + 1) / Rows * FootprintsV);
         return new DecalRequest(Id(index), frame.ToLocal(print.At.X, print.At.Y, print.At.Z), Quaternion.CreateFromAxisAngle(Vector3.UnitY, print.Heading),
             new Vector3(size, PrintDepth, size), region, new Color(1, 1, 1, 1), Roughness: 0, NormalStrength: 0, Emission: Vector3.Zero, AngleFalloff: true,
-            OnVegetation: false, OnAnimatedMeshes: false, LifeSeconds: 0, FadeSeconds: 0);
+            OnVegetation: false, OnAnimatedMeshes: false, LifeSeconds: 0, FadeSeconds: 0, Atlas: default);
     }
 
     /// <summary>For measuring (#10068): fills the whole pool with fresh prints in rows around the player, as a long trail would.</summary>
