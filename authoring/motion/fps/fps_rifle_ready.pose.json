@@ -4,31 +4,31 @@
   "name": "FPS_Rifle_Ready",
   "stance": "relaxed",
   "values": {
-    "spine.twist": -28,
-    "head.turn": 28,
-    "spine.bend": 4,
-    "head.nod": -4,
-    "L.shoulder.reach": 28,
+    "spine.twist": -24,
+    "head.turn": 24,
+    "spine.bend": 2,
+    "head.nod": -2,
+    "L.shoulder.reach": 24,
     "R.hand.curl": 0.92,
     "R.hand.trigger": 0.2,
     "R.hand.thumb": 0.74,
     "L.hand.curl": 0.38,
     "L.hand.thumb": 0.2,
-    "R.shoulder.reach": -4
+    "R.shoulder.reach": -8
   },
   "weaponIk": {
     "R": {
       "pos": [
-        26,
-        -24,
-        0.32
+        34,
+        -20,
+        0.23
       ],
       "aim": [
-        -22,
-        -16
+        -6,
+        -2
       ],
       "rollDeg": -4,
-      "elbowDrop": 0.86,
+      "elbowDrop": 0.88,
       "lockOffHand": true
     }
   }

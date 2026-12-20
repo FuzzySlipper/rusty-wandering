@@ -216,7 +216,7 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private static readonly MeleeAnimProfile PistolProfile = new(
         IdleClip: "FPS_Pistol_Idle",
-        IdleSeconds: 2.4f,
+        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Pistol_Fire", new ClipMarks(Start: 0f, Strike: 0.125f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -96f),
         ReloadClip: "FPS_Pistol_Reload",
@@ -229,7 +229,7 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private static readonly MeleeAnimProfile RifleProfile = new(
         IdleClip: "FPS_Rifle_Idle",
-        IdleSeconds: 2.6f,
+        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Rifle_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -92f),
         TwoHand: LongarmForendTwoHand,
@@ -242,7 +242,7 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private static readonly MeleeAnimProfile StockedRevolverProfile = new(
         IdleClip: "FPS_Rifle_Idle",
-        IdleSeconds: 2.6f,
+        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Rifle_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -94f),
         TwoHand: StockedRevolverTwoHand,
@@ -256,7 +256,7 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private static readonly MeleeAnimProfile HeavyLongarmProfile = new(
         IdleClip: "FPS_Rifle_Idle",
-        IdleSeconds: 2.6f,
+        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_HeavyLongarm_Fire", new ClipMarks(Start: 0f, Strike: 0.097f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -92f),
         TwoHand: LongarmForendTwoHand,

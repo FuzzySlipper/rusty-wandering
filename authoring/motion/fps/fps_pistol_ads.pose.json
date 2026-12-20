@@ -4,30 +4,32 @@
   "name": "FPS_Pistol_Ads_Ready",
   "stance": "relaxed",
   "values": {
-    "spine.twist": -18,
-    "head.turn": 18,
+    "spine.twist": -14,
+    "head.turn": 14,
     "spine.bend": 2,
     "head.nod": -2,
     "R.hand.curl": 0.92,
     "R.hand.trigger": 0.22,
     "R.hand.thumb": 0.74,
-    "L.arm.raise": -22,
-    "L.arm.direction": -12,
-    "L.elbow.bend": 20,
-    "L.hand.curl": 0.52,
-    "L.hand.thumb": 0.42,
-    "R.shoulder.reach": 24
+    "L.hand.curl": 0.78,
+    "L.hand.thumb": 0.62,
+    "R.shoulder.reach": 22,
+    "L.shoulder.reach": 26
   },
   "weaponIk": {
     "R": {
       "pos": [
-        1.5,
-        -5.5,
-        0.48
+        -6.5,
+        4.0,
+        0.47
       ],
-      "aim": "crosshair",
-      "rollDeg": 0,
-      "elbowDrop": 0.48
+      "aim": [
+        4.6,
+        -5.8
+      ],
+      "rollDeg": -4.0,
+      "elbowDrop": 0.48,
+      "lockOffHand": true
     }
   }
 }
