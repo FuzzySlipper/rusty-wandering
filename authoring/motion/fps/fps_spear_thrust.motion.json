@@ -3,241 +3,114 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_spear_thrust",
   "name": "FPS_Spear_Thrust",
-  "description": "Linear spear thrust: elbow chambers straight back, then drives cleanly forward through the crosshair before retracting.",
+  "description": "2H boar spear axial pullback and snappy forward thrust with locked guide hand.",
   "fps": 30,
-  "duration": 0.62,
+  "duration": 0.64,
   "loop": false,
-  "stance": {
-    "from": "relaxed",
-    "values": {
-      "L.shrug": -6.0,
-      "L.shoulder.reach": 4.0,
-      "L.arm.raise": 14.0,
-      "L.arm.direction": 22.0,
-      "L.arm.twist": -6.0,
-      "L.elbow.bend": 28.0,
-      "L.forearm.turn": 14.0,
-      "L.wrist.bend": -6.0,
-      "L.wrist.tilt": 0.0,
-      "L.hand.curl": 0.42,
-      "L.hand.spread": -0.18,
-      "L.hand.thumb": 0.35,
-      "head.nod": 0.0,
-      "head.tilt": 0.0,
-      "head.turn": 0.0,
-      "spine.bend": 3.0,
-      "spine.lean": 0.0,
-      "spine.twist": -6.0,
-      "R.shrug": -6.0,
-      "R.shoulder.reach": 16.0,
-      "R.arm.raise": 56.0,
-      "R.arm.direction": 58.0,
-      "R.arm.twist": -8.0,
-      "R.elbow.bend": 62.0,
-      "R.forearm.turn": 16.0,
-      "R.wrist.bend": -6.0,
-      "R.wrist.tilt": -24.0,
-      "R.hand.curl": 0.95,
-      "R.hand.spread": -0.3,
-      "R.hand.thumb": 0.84
-    }
-  },
-  "layers": [
-    {
-      "track": "R.shoulder.reach",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.12,
-          -12.0,
-          "in"
-        ],
-        [
-          0.22,
-          22.0,
-          "out"
-        ],
-        [
-          0.32,
-          18.0,
-          "inOut"
-        ],
-        [
-          0.62,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.arm.raise",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.12,
-          -8.0,
-          "in"
-        ],
-        [
-          0.22,
-          16.0,
-          "out"
-        ],
-        [
-          0.32,
-          12.0,
-          "inOut"
-        ],
-        [
-          0.62,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.arm.direction",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.12,
-          -10.0,
-          "in"
-        ],
-        [
-          0.22,
-          14.0,
-          "out"
-        ],
-        [
-          0.32,
-          12.0,
-          "inOut"
-        ],
-        [
-          0.62,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.elbow.bend",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.12,
-          20.0,
-          "in"
-        ],
-        [
-          0.22,
-          -56.0,
-          "out"
-        ],
-        [
-          0.32,
-          -46.0,
-          "inOut"
-        ],
-        [
-          0.62,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.wrist.tilt",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.12,
-          6.0,
-          "in"
-        ],
-        [
-          0.22,
-          -12.0,
-          "out"
-        ],
-        [
-          0.62,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "spine.twist",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.12,
-          -8.0,
-          "in"
-        ],
-        [
-          0.22,
-          14.0,
-          "out"
-        ],
-        [
-          0.62,
-          0.0,
-          "inOut"
-        ]
-      ]
-    }
-  ],
+  "stance": "relaxed",
+  "anchor": "./fps_spear_ready.pose.json",
   "marks": {
     "start": 0.0,
     "strike": 0.22,
-    "recover": 0.38,
-    "end": 0.62
+    "recover": 0.4,
+    "end": 0.64
   },
   "events": [
     {
       "time": 0.12,
-      "name": "SwingStart"
+      "name": "ThrustStart"
     },
     {
       "time": 0.22,
       "name": "Hit"
-    },
+    }
+  ],
+  "cameraImpulses": [
     {
-      "time": 0.38,
-      "name": "Recover"
+      "time": 0.22,
+      "pitchDeg": -0.8,
+      "yawDeg": 0.4,
+      "rollDeg": 0.8,
+      "fovKickDeg": 1.8,
+      "decaySec": 0.16
+    }
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "add",
+      "lockOffHand": true,
+      "keys": [
+        {
+          "t": 0.0,
+          "pos": [
+            0,
+            0,
+            0
+          ],
+          "aim": [
+            0,
+            0
+          ],
+          "rollDeg": 0.0,
+          "ease": "anticipation"
+        },
+        {
+          "t": 0.12,
+          "pos": [
+            2,
+            -2,
+            -0.05
+          ],
+          "aim": [
+            2,
+            -2
+          ],
+          "rollDeg": 0.0,
+          "ease": "whipIn"
+        },
+        {
+          "t": 0.22,
+          "pos": [
+            -4,
+            2,
+            0.07
+          ],
+          "aim": [
+            -2,
+            1
+          ],
+          "rollDeg": 0.0,
+          "ease": "snapOut"
+        },
+        {
+          "t": 0.36,
+          "pos": [
+            -2,
+            0,
+            0.03
+          ],
+          "aim": [
+            -1,
+            0
+          ],
+          "rollDeg": 0.0,
+          "ease": "backOut"
+        },
+        {
+          "t": 0.64,
+          "pos": [
+            0,
+            0,
+            0
+          ],
+          "aim": [
+            0,
+            0
+          ],
+          "rollDeg": 0.0
+        }
+      ]
     }
   ]
 }

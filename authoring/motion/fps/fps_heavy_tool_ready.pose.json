@@ -1,0 +1,38 @@
+{
+  "schema": "motion-pose/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "name": "FPS_HeavyTool_Ready",
+  "stance": "relaxed",
+  "values": {
+    "spine.twist": -24,
+    "head.turn": 24,
+    "spine.bend": 4,
+    "head.nod": -4,
+    "L.shoulder.reach": 22,
+    "R.hand.curl": 0.95,
+    "R.hand.thumb": 0.84,
+    "L.hand.curl": 0.92,
+    "L.hand.thumb": 0.8
+  },
+  "weaponIk": {
+    "R": {
+      "pos": [
+        16,
+        -10,
+        0.42
+      ],
+      "aim": [
+        -18,
+        48
+      ],
+      "leadWith": "cuttingEdge",
+      "edgeDir": [
+        0,
+        0,
+        1
+      ],
+      "elbowDrop": 0.5,
+      "lockOffHand": true
+    }
+  }
+}

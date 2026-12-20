@@ -1,0 +1,377 @@
+{
+  "schema": "asset-studio.weapon-rig/1",
+  "id": "miners_pickaxe",
+  "weapon": "miners_pickaxe.glb",
+  "recipe": "axe",
+  "side": "R",
+  "handBone": "hand_r",
+  "socket": {
+    "position": [
+      -0.1285,
+      0.01215,
+      -0.05076
+    ],
+    "quaternion": [
+      0.2378,
+      0.70216,
+      0.53313,
+      -0.40767
+    ]
+  },
+  "palmFrame": {
+    "gripOffset": [
+      0.0141,
+      -0.1348,
+      -0.0432
+    ],
+    "gripRotationDeg": [
+      18,
+      0,
+      0
+    ],
+    "offHandSocket": [
+      0,
+      -0.04,
+      0
+    ],
+    "tipOffset": [
+      0,
+      0.577,
+      0
+    ]
+  },
+  "aim": {
+    "origin": [
+      0,
+      0.22,
+      0
+    ],
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "up": [
+      0,
+      0,
+      -1
+    ],
+    "muzzle": [
+      0,
+      0.577,
+      0
+    ]
+  },
+  "offHandSocket": [
+    0,
+    -0.04,
+    0
+  ],
+  "offHandGrip": {
+    "mode": "wrap",
+    "center": [
+      0,
+      -0.04,
+      0
+    ],
+    "surfacePoint": [
+      0,
+      -0.04,
+      0
+    ],
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "normal": [
+      0,
+      0,
+      -1
+    ],
+    "halfWidthM": 0.014,
+    "halfHeightM": 0.018,
+    "fingerControls": {
+      "curl": 0.86,
+      "thumb": 0.74,
+      "spread": -0.26
+    }
+  },
+  "parts": {
+    "cuttingEdge": {
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "doubleEdged": false,
+      "end": [
+        0,
+        0.577,
+        0.258
+      ],
+      "kind": "point",
+      "planeNormal": [
+        1,
+        0,
+        0
+      ],
+      "point": [
+        0,
+        0.2085,
+        0.258
+      ],
+      "start": [
+        0,
+        -0.16,
+        0.258
+      ]
+    },
+    "offHand": {
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "halfHeightM": 0.018,
+      "halfWidthM": 0.014,
+      "mode": "wrap",
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "point": [
+        0,
+        -0.04,
+        0
+      ],
+      "surfacePoint": [
+        0,
+        -0.04,
+        0
+      ]
+    },
+    "pommel": {
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "point": [
+        0,
+        -0.16,
+        0
+      ]
+    },
+    "primaryGrip": {
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "facing": [
+        0,
+        0,
+        1
+      ],
+      "lengthM": 0.24,
+      "point": [
+        0,
+        0.22,
+        0
+      ],
+      "radiusM": 0.015
+    },
+    "tip": {
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "point": [
+        0,
+        0.577,
+        0
+      ]
+    }
+  },
+  "fingerQuaternions": {
+    "thumb_01_r": [
+      -0.432101,
+      0.639845,
+      0.433589,
+      -0.464637
+    ],
+    "thumb_02_r": [
+      0.057133,
+      0.037154,
+      0.181629,
+      0.981003
+    ],
+    "thumb_03_r": [
+      0.423344,
+      -2e-06,
+      0.163973,
+      0.891007
+    ],
+    "index_01_r": [
+      0.171372,
+      -0.465314,
+      -0.104152,
+      0.862129
+    ],
+    "index_02_r": [
+      0.726559,
+      0.049522,
+      -0.289139,
+      0.621336
+    ],
+    "index_03_r": [
+      0.204986,
+      0.023315,
+      -0.112471,
+      0.972002
+    ],
+    "middle_01_r": [
+      0.625106,
+      -0.295828,
+      0.145663,
+      0.707467
+    ],
+    "middle_02_r": [
+      0.584762,
+      0.004018,
+      -0.170353,
+      0.793106
+    ],
+    "middle_03_r": [
+      -0.111248,
+      -0.018959,
+      -0.016102,
+      0.993481
+    ],
+    "ring_01_r": [
+      0.561363,
+      -0.240278,
+      0.24757,
+      0.752228
+    ],
+    "ring_02_r": [
+      0.584586,
+      -0.005897,
+      -0.1553,
+      0.796308
+    ],
+    "ring_03_r": [
+      -0.067036,
+      -0.065029,
+      -0.043008,
+      0.9947
+    ],
+    "pinky_01_r": [
+      0.53695,
+      -0.107262,
+      0.376649,
+      0.747205
+    ],
+    "pinky_02_r": [
+      0.604397,
+      -0.006417,
+      -0.055185,
+      0.794744
+    ],
+    "pinky_03_r": [
+      0.201329,
+      -0.085409,
+      -0.139465,
+      0.965775
+    ]
+  },
+  "fit": {
+    "score": 97,
+    "touchingCount": 5,
+    "maxPenetrationMm": 0.5,
+    "missedFingers": [],
+    "repairsTried": 1,
+    "palmGapMm": 0.2
+  },
+  "handle": {
+    "source": "authored-parts",
+    "confidence": 1,
+    "center": [
+      0,
+      0.22,
+      0
+    ],
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "forwardAxis": [
+      0,
+      0,
+      1
+    ],
+    "aimAxis": [
+      0,
+      1,
+      0
+    ],
+    "aimUp": [
+      0,
+      0,
+      -1
+    ],
+    "lengthM": 0.24,
+    "radiusM": 0.015,
+    "crossSectionM": [
+      0.015,
+      0.015
+    ],
+    "guardOffsetM": 0.12,
+    "buttOffsetM": 0.12,
+    "overallLengthM": 0.737,
+    "tipLocal": [
+      0,
+      0.577,
+      0
+    ],
+    "offHandLocal": [
+      0,
+      -0.04,
+      0
+    ],
+    "offHandGrip": {
+      "mode": "wrap",
+      "center": [
+        0,
+        -0.04,
+        0
+      ],
+      "surfacePoint": [
+        0,
+        -0.04,
+        0
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "halfWidthM": 0.014,
+      "halfHeightM": 0.018,
+      "fingerControls": {
+        "curl": 0.86,
+        "thumb": 0.74,
+        "spread": -0.26
+      }
+    }
+  }
+}

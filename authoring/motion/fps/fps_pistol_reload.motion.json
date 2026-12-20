@@ -3,343 +3,12 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_pistol_reload",
   "name": "FPS_Pistol_Reload",
-  "description": "19th-century pistol & revolver reload cant: tilts inward-up in 3/4 view to show hammer, cylinder/lever, or ramrod seating.",
+  "description": "19th-century pistol/revolver reload cant: tilts 3/4 inward to display hammer, cylinder/lever, and ramrod.",
   "fps": 30,
   "duration": 1.8,
   "loop": false,
-  "stance": {
-    "from": "relaxed",
-    "values": {
-      "L.shrug": -6.0,
-      "L.shoulder.reach": 4.0,
-      "L.arm.raise": 14.0,
-      "L.arm.direction": 22.0,
-      "L.arm.twist": -6.0,
-      "L.elbow.bend": 28.0,
-      "L.forearm.turn": 14.0,
-      "L.wrist.bend": -6.0,
-      "L.wrist.tilt": 0.0,
-      "L.hand.curl": 0.42,
-      "L.hand.spread": -0.18,
-      "L.hand.thumb": 0.35,
-      "head.nod": 0.0,
-      "head.tilt": 0.0,
-      "head.turn": 0.0,
-      "spine.bend": 2.0,
-      "spine.lean": 0.0,
-      "spine.twist": -4.0,
-      "R.shrug": -5.0,
-      "R.shoulder.reach": 16.0,
-      "R.arm.raise": 64.0,
-      "R.arm.direction": 72.0,
-      "R.arm.twist": -6.0,
-      "R.elbow.bend": 48.0,
-      "R.forearm.turn": 6.0,
-      "R.wrist.bend": -6.0,
-      "R.wrist.tilt": -10.0,
-      "R.hand.curl": 0.9,
-      "R.hand.spread": -0.32,
-      "R.hand.trigger": -0.45,
-      "R.hand.thumb": 0.74
-    }
-  },
-  "layers": [
-    {
-      "track": "R.arm.raise",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.32,
-          -4.0,
-          "inOut"
-        ],
-        [
-          0.9,
-          -2.0,
-          "inOut"
-        ],
-        [
-          1.36,
-          -6.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.arm.direction",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.32,
-          16.0,
-          "inOut"
-        ],
-        [
-          1.36,
-          16.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.elbow.bend",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.32,
-          24.0,
-          "inOut"
-        ],
-        [
-          1.36,
-          22.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.forearm.turn",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.32,
-          38.0,
-          "inOut"
-        ],
-        [
-          0.9,
-          42.0,
-          "inOut"
-        ],
-        [
-          1.36,
-          34.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.wrist.tilt",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.32,
-          22.0,
-          "inOut"
-        ],
-        [
-          0.9,
-          26.0,
-          "inOut"
-        ],
-        [
-          1.36,
-          18.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "L.arm.raise",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.38,
-          54.0,
-          "inOut"
-        ],
-        [
-          0.75,
-          62.0,
-          "inOut"
-        ],
-        [
-          1.05,
-          52.0,
-          "inOut"
-        ],
-        [
-          1.38,
-          56.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "L.arm.direction",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.38,
-          76.0,
-          "inOut"
-        ],
-        [
-          0.9,
-          82.0,
-          "inOut"
-        ],
-        [
-          1.38,
-          72.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "L.elbow.bend",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.38,
-          38.0,
-          "inOut"
-        ],
-        [
-          0.85,
-          32.0,
-          "inOut"
-        ],
-        [
-          1.1,
-          42.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "L.forearm.turn",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.38,
-          -52.0,
-          "inOut"
-        ],
-        [
-          1.38,
-          -52.0,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "L.hand.curl",
-      "mode": "set",
-      "keys": [
-        [
-          0.0,
-          0.42,
-          "linear"
-        ],
-        [
-          0.38,
-          0.94,
-          "inOut"
-        ],
-        [
-          1.38,
-          0.92,
-          "inOut"
-        ],
-        [
-          1.8,
-          0.42,
-          "inOut"
-        ]
-      ]
-    }
-  ],
+  "stance": "relaxed",
+  "anchor": "./fps_pistol_ready.pose.json",
   "marks": {
     "start": 0.0,
     "strike": 0.9,
@@ -358,6 +27,218 @@
     {
       "time": 1.5,
       "name": "Ready"
+    }
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "add",
+      "keys": [
+        {
+          "t": 0.0,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 0.34,
+          "pos": [
+            -5.0,
+            4.0,
+            -0.04
+          ],
+          "aim": [
+            -14.0,
+            30.0
+          ],
+          "rollDeg": -26.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 0.9,
+          "pos": [
+            -6.0,
+            6.0,
+            -0.04
+          ],
+          "aim": [
+            -16.0,
+            34.0
+          ],
+          "rollDeg": -30.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 1.38,
+          "pos": [
+            -4.0,
+            2.0,
+            -0.03
+          ],
+          "aim": [
+            -10.0,
+            22.0
+          ],
+          "rollDeg": -20.0,
+          "ease": "backOut"
+        },
+        {
+          "t": 1.8,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0
+        }
+      ]
+    },
+    {
+      "track": "L.arm.raise",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.38,
+          56.0,
+          "inOut"
+        ],
+        [
+          0.85,
+          62.0,
+          "inOut"
+        ],
+        [
+          1.36,
+          54.0,
+          "inOut"
+        ],
+        [
+          1.8,
+          0.0
+        ]
+      ]
+    },
+    {
+      "track": "L.arm.direction",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.38,
+          72.0,
+          "inOut"
+        ],
+        [
+          0.85,
+          78.0,
+          "inOut"
+        ],
+        [
+          1.36,
+          68.0,
+          "inOut"
+        ],
+        [
+          1.8,
+          0.0
+        ]
+      ]
+    },
+    {
+      "track": "L.elbow.bend",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.38,
+          54.0,
+          "inOut"
+        ],
+        [
+          0.85,
+          44.0,
+          "inOut"
+        ],
+        [
+          1.36,
+          52.0,
+          "inOut"
+        ],
+        [
+          1.8,
+          0.0
+        ]
+      ]
+    },
+    {
+      "track": "L.forearm.turn",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.38,
+          -48.0,
+          "inOut"
+        ],
+        [
+          1.36,
+          -48.0,
+          "inOut"
+        ],
+        [
+          1.8,
+          0.0
+        ]
+      ]
+    },
+    {
+      "track": "L.hand.curl",
+      "mode": "set",
+      "keys": [
+        [
+          0.0,
+          0.52
+        ],
+        [
+          0.38,
+          0.94,
+          "inOut"
+        ],
+        [
+          1.36,
+          0.92,
+          "inOut"
+        ],
+        [
+          1.8,
+          0.52
+        ]
+      ]
     }
   ]
 }

@@ -368,7 +368,7 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private readonly IEngineContext engine;
     private readonly ProductContent content;
-    private readonly Dictionary<string, (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)> weapons = [];
+    private readonly Dictionary<string, (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket)> weapons = [];
     private readonly Dictionary<string, (Appearance Look, Vector3 Offset, Quaternion Turn)> offHandItems = [];
     private readonly List<RenderResource> glbSources = [];
     private Material? metalMaterial;
@@ -415,6 +415,10 @@ internal sealed class FirstPersonHeldView : IDisposable
     private bool shoulderStockAttached;
     private bool stockHung;
     private string? stockHungForId;
+    private bool weaponHung;
+    private string? weaponHungForId;
+    private string? lastWeaponJoint;
+    private AppearanceFact? lastArmsFact;
     private AppearanceFact? lastWeaponFact;
     private AppearanceFact? lastBayonetFact;
     private AppearanceFact? lastStockFact;
@@ -659,28 +663,52 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
 
         weaponPublished = false;
+        lastArmsFact = null;
         lastWeaponFact = null;
+        lastWeaponJoint = null;
         lastBayonetFact = null;
         lastStockFact = null;
-        if (weapons.TryGetValue(shownWeaponId, out var meshInfo) && ridden is { } hold)
-        {
-            weaponPublished = true;
-            // All held weapons & firearms ride hold.Grip + hold.Look directly via their canonical HandHold & baked FPS_* clips.
-            Quaternion weaponTurn = Quaternion.Normalize(hold.Look * meshInfo.LocalTurn);
-            Vector3 weaponPos = hold.Grip - Vector3.Transform(meshInfo.GripOffset, hold.Look);
-            Transform weaponTransform = new(weaponPos, weaponTurn, Vector3.One);
-            AppearanceFact weaponFact = new(
-                ProductIds.FirstPersonWeaponObject,
-                false,
-                0UL,
-                weaponTransform,
-                meshInfo.Look,
-                true,
-                RenderLayer.Viewmodel);
-            lastWeaponFact = weaponFact;
-            yield return weaponFact;
 
-            if (bayonetFixed && TryResolveBayonetLook(shownWeaponId) is Appearance bayLook)
+        AppearanceFact armsFact = arms.Fact(true);
+        lastArmsFact = armsFact;
+        yield return armsFact;
+
+        if (weapons.TryGetValue(shownWeaponId, out var meshInfo))
+        {
+            if (meshInfo.Socket is var (handBone, socketTransform))
+            {
+                weaponPublished = true;
+                AppearanceFact weaponFact = new(
+                    ProductIds.FirstPersonWeaponObject,
+                    true,
+                    ProductIds.FirstPersonArmsObject,
+                    socketTransform,
+                    meshInfo.Look,
+                    true,
+                    RenderLayer.Viewmodel);
+                lastWeaponFact = weaponFact;
+                lastWeaponJoint = handBone;
+                yield return weaponFact;
+            }
+            else if (ridden is { } hold)
+            {
+                weaponPublished = true;
+                Quaternion weaponTurn = Quaternion.Normalize(hold.Look * meshInfo.LocalTurn);
+                Vector3 weaponPos = hold.Grip - Vector3.Transform(meshInfo.GripOffset, hold.Look);
+                Transform weaponTransform = new(weaponPos, weaponTurn, Vector3.One);
+                AppearanceFact weaponFact = new(
+                    ProductIds.FirstPersonWeaponObject,
+                    false,
+                    0UL,
+                    weaponTransform,
+                    meshInfo.Look,
+                    true,
+                    RenderLayer.Viewmodel);
+                lastWeaponFact = weaponFact;
+                yield return weaponFact;
+            }
+
+            if (weaponPublished && bayonetFixed && TryResolveBayonetLook(shownWeaponId) is Appearance bayLook)
             {
                 AppearanceFact bayonetFact = new(
                     ProductIds.FirstPersonBayonetObject,
@@ -694,7 +722,7 @@ internal sealed class FirstPersonHeldView : IDisposable
                 yield return bayonetFact;
             }
 
-            if (shoulderStockAttached && WeaponCatalog.SupportsDetachableStock(shownWeaponId) && dragoonStockLook is Appearance stockLook)
+            if (weaponPublished && shoulderStockAttached && WeaponCatalog.SupportsDetachableStock(shownWeaponId) && dragoonStockLook is Appearance stockLook)
             {
                 AppearanceFact stockFact = new(
                     ProductIds.FirstPersonStockObject,
@@ -722,8 +750,6 @@ internal sealed class FirstPersonHeldView : IDisposable
                 true,
                 RenderLayer.Viewmodel);
         }
-
-        yield return arms.Fact(true);
     }
 
     internal void AfterAppearanceSnapshot(bool drawn)
@@ -732,33 +758,88 @@ internal sealed class FirstPersonHeldView : IDisposable
         if (!drawn)
         {
             armsPublished = false;
+            weaponHung = false;
+            bayonetHung = false;
+            stockHung = false;
             return;
         }
 
         armsPublished = true;
         arms.Reach(MainAim(), OffAim());
+        SyncJointAttachments();
         SyncWeaponAnimationInstance();
-        SyncBayonetAttachment();
-        SyncStockAttachment();
     }
 
-    private void SyncStockAttachment()
+    private void SyncJointAttachments()
     {
-        if (!weaponPublished || !shoulderStockAttached || lastWeaponFact is not AppearanceFact wf || lastStockFact is not AppearanceFact sf)
+        if (!weaponPublished || lastWeaponFact is not AppearanceFact wf)
         {
+            weaponHung = false;
+            weaponHungForId = null;
+            bayonetHung = false;
+            bayonetHungForId = null;
             stockHung = false;
             stockHungForId = null;
             return;
         }
-        if (stockHung && string.Equals(stockHungForId, shownWeaponId, StringComparison.Ordinal))
+
+        bool wantWeaponAttach = lastArmsFact is not null && !string.IsNullOrEmpty(lastWeaponJoint);
+        bool wantBayonetAttach = bayonetFixed && lastBayonetFact is not null;
+        bool wantStockAttach = shoulderStockAttached && lastStockFact is not null;
+
+        bool weaponCurrent = !wantWeaponAttach || (weaponHung && string.Equals(weaponHungForId, shownWeaponId, StringComparison.Ordinal));
+        bool bayonetCurrent = wantBayonetAttach
+            ? (bayonetHung && string.Equals(bayonetHungForId, shownWeaponId, StringComparison.Ordinal))
+            : !bayonetHung;
+        bool stockCurrent = wantStockAttach
+            ? (stockHung && string.Equals(stockHungForId, shownWeaponId, StringComparison.Ordinal))
+            : !stockHung;
+
+        if (weaponCurrent && bayonetCurrent && stockCurrent)
             return;
 
-        engine.Graphics.PublishChanges(new(
-            new[] { wf, sf },
-            ReadOnlyMemory<ulong>.Empty,
-            new[] { new MeshJointAttachment(ProductIds.FirstPersonStockObject, StockJointName) }));
-        stockHung = true;
-        stockHungForId = shownWeaponId;
+        // Publish all active joint attachments together in one atomic batch so attaching a bayonet or shoulder stock
+        // never overwrites or drops FirstPersonWeaponObject's own hand_r MeshJointAttachment.
+        List<AppearanceFact> facts = [];
+        List<MeshJointAttachment> attachments = [];
+
+        if (wantWeaponAttach && lastArmsFact is AppearanceFact af && lastWeaponJoint is string weaponJoint)
+        {
+            facts.Add(af);
+            facts.Add(wf);
+            attachments.Add(new MeshJointAttachment(ProductIds.FirstPersonWeaponObject, weaponJoint));
+        }
+        else if (wantBayonetAttach || wantStockAttach)
+        {
+            facts.Add(wf);
+        }
+
+        if (wantBayonetAttach && lastBayonetFact is AppearanceFact bf)
+        {
+            facts.Add(bf);
+            attachments.Add(new MeshJointAttachment(ProductIds.FirstPersonBayonetObject, BayonetJointName));
+        }
+
+        if (wantStockAttach && lastStockFact is AppearanceFact sf)
+        {
+            facts.Add(sf);
+            attachments.Add(new MeshJointAttachment(ProductIds.FirstPersonStockObject, StockJointName));
+        }
+
+        if (attachments.Count > 0)
+        {
+            engine.Graphics.PublishChanges(new(
+                facts.ToArray(),
+                ReadOnlyMemory<ulong>.Empty,
+                attachments.ToArray()));
+        }
+
+        weaponHung = wantWeaponAttach;
+        weaponHungForId = wantWeaponAttach ? shownWeaponId : null;
+        bayonetHung = wantBayonetAttach;
+        bayonetHungForId = wantBayonetAttach ? shownWeaponId : null;
+        stockHung = wantStockAttach;
+        stockHungForId = wantStockAttach ? shownWeaponId : null;
     }
 
     private Appearance? TryResolveBayonetLook(string weaponId) => WeaponCatalog.BayonetMountFor(weaponId) switch
@@ -767,25 +848,6 @@ internal sealed class FirstPersonHeldView : IDisposable
         BayonetMountKind.SwordBar => swordBayonetLook,
         _ => null,
     };
-
-    private void SyncBayonetAttachment()
-    {
-        if (!weaponPublished || !bayonetFixed || lastWeaponFact is not AppearanceFact wf || lastBayonetFact is not AppearanceFact bf)
-        {
-            bayonetHung = false;
-            bayonetHungForId = null;
-            return;
-        }
-        if (bayonetHung && string.Equals(bayonetHungForId, shownWeaponId, StringComparison.Ordinal))
-            return;
-
-        engine.Graphics.PublishChanges(new(
-            new[] { wf, bf },
-            ReadOnlyMemory<ulong>.Empty,
-            new[] { new MeshJointAttachment(ProductIds.FirstPersonBayonetObject, BayonetJointName) }));
-        bayonetHung = true;
-        bayonetHungForId = shownWeaponId;
-    }
 
     private void SyncWeaponAnimationInstance()
     {
@@ -898,29 +960,10 @@ internal sealed class FirstPersonHeldView : IDisposable
                 Reach: 1f);
         }
 
-        MeleeAnimProfile profile = ProfileForWeapon(shownWeaponId);
-        if (profile.UsesClipLeftHand || (weaponReloadActive && profile.UsesClipLeftHandOnReload))
-        {
-            // Bare-knuckle Fists & pistol reload choreography: let the baked clip drive the left hand & finger curl directly.
-            return new HandAim(OffHandRestGrip, Quaternion.Identity, null, 0f, leftPole, Reach: 0f, ShapeClip: false);
-        }
-
-        if (profile.TwoHand is { } twoHand && ridden is { } hold)
-        {
-            // Two-handed shaft/forend support on long tools, polearms, and shouldered longarms.
-            Vector3 shaftPoint = hold.Grip + Vector3.Transform(twoHand.ShaftOffset, hold.Look);
-            float reachWeight = swapActive && swapElapsed < SwapDownSeconds ? 0f : 1f;
-            return new HandAim(
-                shaftPoint,
-                hold.Look,
-                twoHand.OffHandHold,
-                twoHand.Close,
-                leftPole,
-                false,
-                Reach: reachWeight);
-        }
-
-        return new HandAim(OffHandRestGrip, Quaternion.Identity, null, 0f, leftPole, Reach: 1f);
+        // All 1H/2H melee, tools, polearms, fists, pistols, and shouldered longarms are solved offline
+        // via asset-studio weaponIk + lockOffHand directly into the baked FPS_* clips in parahuman-traveler.glb,
+        // so Reach: 0f + ShapeClip: false lets the baked left arm & finger curl drive cleanly with zero runtime IK drift.
+        return new HandAim(OffHandRestGrip, Quaternion.Identity, null, 0f, leftPole, Reach: 0f, ShapeClip: false);
     }
 
     private (Vector3 Move, Vector3 Turn) SampleLanding()
@@ -1125,7 +1168,7 @@ internal sealed class FirstPersonHeldView : IDisposable
             offHandItems["straight_razor"] = (straightRazor.Look, OffHandStraightRazorOffset, OffHandStraightRazorTurn);
     }
 
-    private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn)? TryLoadHeldGlb(
+    private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket)? TryLoadHeldGlb(
         string contentPath,
         Quaternion? turnOverride = null,
         Vector3? gripOffset = null)
@@ -1136,7 +1179,8 @@ internal sealed class FirstPersonHeldView : IDisposable
             RenderResource source = engine.Animation.OpenAnimatedMeshFromContent(new(reference));
             glbSources.Add(source);
             Appearance look = engine.Animation.CreateAnimatedMeshAppearance(new(source));
-            return (null, look, gripOffset ?? Vector3.Zero, turnOverride ?? CanonicalHeldTurn);
+            var socket = TryLoadWeaponRigSocket(contentPath);
+            return (null, look, gripOffset ?? Vector3.Zero, turnOverride ?? CanonicalHeldTurn, socket);
         }
         catch (EngineCallException ex)
         {
@@ -1145,7 +1189,44 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
     }
 
-    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn) BuildFrontierBlade()
+    private (string HandBone, Transform LocalTransform)? TryLoadWeaponRigSocket(string glbContentPath)
+    {
+        if (!glbContentPath.StartsWith("held/", StringComparison.OrdinalIgnoreCase)
+            || !glbContentPath.EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        string stem = glbContentPath["held/".Length..^".glb".Length];
+        string rigPath = $"held/rigs/{stem}.weapon-rig.json";
+        try
+        {
+            string json = content.ReadText(rigPath);
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            if (!root.TryGetProperty("socket", out JsonElement sockEl))
+                return null;
+            if (!sockEl.TryGetProperty("position", out JsonElement posEl) || posEl.GetArrayLength() != 3)
+                return null;
+            if (!sockEl.TryGetProperty("quaternion", out JsonElement quatEl) || quatEl.GetArrayLength() != 4)
+                return null;
+
+            string handBone = root.TryGetProperty("handBone", out JsonElement hbEl) && hbEl.GetString() is string hb && hb.Length > 0
+                ? hb
+                : "hand_r";
+            Vector3 pos = new(posEl[0].GetSingle(), posEl[1].GetSingle(), posEl[2].GetSingle());
+            Quaternion quat = Quaternion.Normalize(new Quaternion(
+                quatEl[0].GetSingle(),
+                quatEl[1].GetSingle(),
+                quatEl[2].GetSingle(),
+                quatEl[3].GetSingle()));
+            return (handBone, new Transform(pos, quat, Vector3.One));
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket) BuildFrontierBlade()
     {
         List<Vector3> pos = [];
         List<Vector3> norm = [];
@@ -1169,7 +1250,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
     }
 
-    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn) BuildCampHatchet()
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket) BuildCampHatchet()
     {
         List<Vector3> pos = [];
         List<Vector3> norm = [];
@@ -1191,7 +1272,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
     }
 
-    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn) BuildBoarSpear()
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket) BuildBoarSpear()
     {
         List<Vector3> pos = [];
         List<Vector3> norm = [];
@@ -1214,7 +1295,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
     }
 
-    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn) FinalizeWeaponMesh(
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket) FinalizeWeaponMesh(
         List<Vector3> pos,
         List<Vector3> norm,
         List<Vector2> uv,
@@ -1249,7 +1330,7 @@ internal sealed class FirstPersonHeldView : IDisposable
             pos.ToArray(), norm.ToArray(), uv.ToArray(), col.ToArray(),
             allIndices.ToArray(), groups.ToArray(), bindings.ToArray()));
         Appearance look = engine.Graphics.CreateMeshAppearance(mesh);
-        return (mesh, look, gripOffset, localTurn);
+        return (mesh, look, gripOffset, localTurn, null);
     }
 
     private static void AppendBox(

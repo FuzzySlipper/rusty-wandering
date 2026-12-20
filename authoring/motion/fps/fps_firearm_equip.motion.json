@@ -3,126 +3,66 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_firearm_equip",
   "name": "FPS_Firearm_Equip",
-  "description": "Clean low-port firearm draw raising smoothly from hip into ready aim.",
+  "description": "Brisk shoulder/draw presentation bringing firearm cleanly into crosshair ready aim.",
   "fps": 30,
-  "duration": 0.46,
+  "duration": 0.45,
   "loop": false,
-  "stance": {
-    "from": "relaxed",
-    "values": {
-      "L.shrug": -6.0,
-      "L.shoulder.reach": 4.0,
-      "L.arm.raise": 14.0,
-      "L.arm.direction": 22.0,
-      "L.arm.twist": -6.0,
-      "L.elbow.bend": 28.0,
-      "L.forearm.turn": 14.0,
-      "L.wrist.bend": -6.0,
-      "L.wrist.tilt": 0.0,
-      "L.hand.curl": 0.42,
-      "L.hand.spread": -0.18,
-      "L.hand.thumb": 0.35,
-      "head.nod": 0.0,
-      "head.tilt": 0.0,
-      "head.turn": 0.0,
-      "spine.bend": 2.0,
-      "spine.lean": 0.0,
-      "spine.twist": 6.0,
-      "R.shrug": -6.0,
-      "R.shoulder.reach": 10.0,
-      "R.arm.raise": 54.0,
-      "R.arm.direction": 66.0,
-      "R.arm.twist": -12.0,
-      "R.elbow.bend": 78.0,
-      "R.forearm.turn": 8.0,
-      "R.wrist.bend": -10.0,
-      "R.wrist.tilt": -8.0,
-      "R.hand.curl": 0.88,
-      "R.hand.spread": -0.3,
-      "R.hand.trigger": -0.45,
-      "R.hand.thumb": 0.7
-    }
+  "stance": "relaxed",
+  "anchor": "./fps_rifle_ready.pose.json",
+  "marks": {
+    "start": 0.0,
+    "strike": 0.28,
+    "recover": 0.38,
+    "end": 0.45
   },
   "layers": [
     {
-      "track": "R.arm.raise",
+      "weaponIk": "R",
       "mode": "add",
+      "lockOffHand": true,
       "keys": [
-        [
-          0.0,
-          -28.0,
-          "out"
-        ],
-        [
-          0.3,
-          3.0,
-          "inOut"
-        ],
-        [
-          0.39,
-          -0.8,
-          "inOut"
-        ],
-        [
-          0.46,
-          0.0,
-          "inOut"
-        ]
+        {
+          "t": 0.0,
+          "pos": [
+            3.0,
+            -10.0,
+            -0.02
+          ],
+          "aim": [
+            6.0,
+            -12.0
+          ],
+          "rollDeg": 8.0,
+          "ease": "out"
+        },
+        {
+          "t": 0.28,
+          "pos": [
+            -0.5,
+            1.5,
+            0.01
+          ],
+          "aim": [
+            -0.8,
+            2.0
+          ],
+          "rollDeg": -1.5,
+          "ease": "backOut"
+        },
+        {
+          "t": 0.45,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0
+        }
       ]
-    },
-    {
-      "track": "R.arm.direction",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          -14.0,
-          "out"
-        ],
-        [
-          0.3,
-          2.0,
-          "inOut"
-        ],
-        [
-          0.46,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.wrist.tilt",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          -22.0,
-          "out"
-        ],
-        [
-          0.3,
-          3.0,
-          "inOut"
-        ],
-        [
-          0.46,
-          0.0,
-          "inOut"
-        ]
-      ]
-    }
-  ],
-  "marks": {
-    "start": 0.0,
-    "strike": 0.3,
-    "recover": 0.38,
-    "end": 0.46
-  },
-  "events": [
-    {
-      "time": 0.3,
-      "name": "Ready"
     }
   ]
 }

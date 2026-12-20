@@ -4,67 +4,96 @@
 // focused first-person viewmodel & animation workspace pre-wired with:
 //   - Our headless 57-joint Parahuman FP arms (`content/game/held/parahuman-traveler.glb`)
 //     and full Traveler Parahuman recipe (`authoring/assets/held/parahuman-traveler.json`)
-//   - All canonical 19th-century melee weapons, field tools, firearms, and off-hand utilities
-//     (`content/game/held/*.glb`, canonical +Y business end / +Z cutting edge or top)
-//   - Tracked FPS motion specs under `authoring/motion/fps/*.motion.json`
-//   - Game-matched 70° FOV / 1.55 m eye-height FPS lens
+//   - Project FPS context (`authoring/motion/fps-context.json`)
+//   - All 58 canonical 19th-century melee weapons, field tools, firearms, off-hand utilities,
+//     and fieldcraft items with solved `asset-studio.weapon-rig/1` metadata sidecars
+//     (`content/game/held/rigs/<id>.weapon-rig.json`)
+//   - Tracked `weaponIk` FPS motion specs & shared ready poses under `authoring/motion/fps/`
+//   - Game-matched 70° FOV / 1.66 m eye-height FPS lens
+
+function item(id, label, glbStem, opts) {
+  return {
+    id,
+    label,
+    glb: `content/game/held/${glbStem}.glb`,
+    weaponRig: `content/game/held/rigs/${glbStem}.weapon-rig.json`,
+    muzzleAxis: '+Y',
+    ...opts,
+  };
+}
 
 const MELEE_AND_TOOLS = [
   // Blades
-  { id: 'blade', label: '1840 Cavalry Sabre', glb: 'content/game/held/cavalry_sabre_1840.glb', muzzleAxis: '+Y', recipe: 'sword', defaultAnimation: 'FPS_Sword_Idle', default: true },
-  { id: 'cutlass', label: '1841 Naval Cutlass', glb: 'content/game/held/naval_cutlass_1841.glb', muzzleAxis: '+Y', recipe: 'sword', defaultAnimation: 'FPS_Sword_Idle' },
-  { id: 'spadroon', label: "Officer's Spadroon", glb: 'content/game/held/officer_spadroon.glb', muzzleAxis: '+Y', recipe: 'sword', defaultAnimation: 'FPS_Sword_Idle' },
-  { id: 'sword_bayonet', label: 'Yataghan Sword Bayonet', glb: 'content/game/held/sword_bayonet.glb', muzzleAxis: '+Y', recipe: 'sword', defaultAnimation: 'FPS_Sword_Idle' },
-  { id: 'bowie', label: 'Bowie Knife', glb: 'content/game/held/bowie_knife.glb', muzzleAxis: '+Y', recipe: 'dagger', defaultAnimation: 'FPS_Knife_Idle' },
-  { id: 'dirk', label: "Sailor's Dirk", glb: 'content/game/held/sailors_dirk.glb', muzzleAxis: '+Y', recipe: 'dagger', defaultAnimation: 'FPS_Knife_Idle' },
+  item('blade', '1840 Cavalry Sabre', 'cavalry_sabre_1840', { recipe: 'sword', defaultAnimation: 'FPS_Sword_Idle', default: true }),
+  item('cutlass', '1841 Naval Cutlass', 'naval_cutlass_1841', { recipe: 'sword', defaultAnimation: 'FPS_Sword_Idle' }),
+  item('spadroon', "Officer's Spadroon", 'officer_spadroon', { recipe: 'sword', defaultAnimation: 'FPS_Sword_Idle' }),
+  item('sword_bayonet', 'Yataghan Sword Bayonet', 'sword_bayonet', { recipe: 'sword', defaultAnimation: 'FPS_Sword_Idle' }),
+  item('bowie', 'Bowie Knife', 'bowie_knife', { recipe: 'dagger', defaultAnimation: 'FPS_Knife_Idle' }),
+  item('dirk', "Sailor's Dirk", 'sailors_dirk', { recipe: 'dagger', defaultAnimation: 'FPS_Knife_Idle' }),
 
   // Axes & Chopping Tools
-  { id: 'hatchet', label: 'Camp Hatchet', glb: 'content/game/held/camp_hatchet.glb', muzzleAxis: '+Y', recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' },
-  { id: 'felling_axe', label: 'Felling Axe', glb: 'content/game/held/felling_axe.glb', muzzleAxis: '+Y', recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' },
-  { id: 'billhook', label: "Woodsman's Billhook", glb: 'content/game/held/woodsman_billhook.glb', muzzleAxis: '+Y', recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' },
-  { id: 'wood_maul', label: 'Splitting Maul', glb: 'content/game/held/wood_maul.glb', muzzleAxis: '+Y', recipe: 'axe', defaultAnimation: 'FPS_Pickaxe_Idle' },
+  item('hatchet', 'Camp Hatchet', 'camp_hatchet', { recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' }),
+  item('felling_axe', 'Felling Axe (2H)', 'felling_axe', { recipe: 'axe', defaultAnimation: 'FPS_Pickaxe_Idle' }),
+  item('billhook', "Woodsman's Billhook", 'woodsman_billhook', { recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' }),
+  item('wood_maul', 'Splitting Maul (2H)', 'wood_maul', { recipe: 'axe', defaultAnimation: 'FPS_Pickaxe_Idle' }),
 
   // Mining, Digging & Trade Tools
-  { id: 'pickaxe', label: "Miner's Pickaxe", glb: 'content/game/held/miners_pickaxe.glb', muzzleAxis: '+Y', recipe: 'axe', defaultAnimation: 'FPS_Pickaxe_Idle' },
-  { id: 'rock_pick', label: "Geologist's Rock Pick", glb: 'content/game/held/geologists_rock_pick.glb', muzzleAxis: '+Y', recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' },
-  { id: 'blacksmith_hammer', label: 'Blacksmith Hammer', glb: 'content/game/held/blacksmith_hammer.glb', muzzleAxis: '+Y', recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' },
-  { id: 'handsaw', label: "Carpenter's Handsaw", glb: 'content/game/held/carpenters_handsaw.glb', muzzleAxis: '+Y', recipe: 'sword', defaultAnimation: 'FPS_Hatchet_Idle' },
-  { id: 'mattock', label: 'Trench Mattock', glb: 'content/game/held/trench_mattock.glb', muzzleAxis: '+Y', recipe: 'axe', defaultAnimation: 'FPS_Pickaxe_Idle' },
-  { id: 'spade', label: 'Trench Spade', glb: 'content/game/held/trench_spade.glb', muzzleAxis: '+Y', recipe: 'staff', defaultAnimation: 'FPS_Pickaxe_Idle' },
-  { id: 'crowbar', label: 'Iron Crowbar', glb: 'content/game/held/iron_crowbar.glb', muzzleAxis: '+Y', recipe: 'sword', defaultAnimation: 'FPS_Hatchet_Idle' },
+  item('pickaxe', "Miner's Pickaxe (2H)", 'miners_pickaxe', { recipe: 'axe', defaultAnimation: 'FPS_Pickaxe_Idle' }),
+  item('rock_pick', "Geologist's Rock Pick", 'geologists_rock_pick', { recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' }),
+  item('blacksmith_hammer', 'Blacksmith Hammer', 'blacksmith_hammer', { recipe: 'axe', defaultAnimation: 'FPS_Hatchet_Idle' }),
+  item('handsaw', "Carpenter's Handsaw", 'carpenters_handsaw', { recipe: 'sword', defaultAnimation: 'FPS_Hatchet_Idle' }),
+  item('mattock', 'Trench Mattock (2H)', 'trench_mattock', { recipe: 'axe', defaultAnimation: 'FPS_Pickaxe_Idle' }),
+  item('spade', 'Trench Spade (2H)', 'trench_spade', { recipe: 'staff', defaultAnimation: 'FPS_Pickaxe_Idle' }),
+  item('crowbar', 'Iron Crowbar', 'iron_crowbar', { recipe: 'sword', defaultAnimation: 'FPS_Hatchet_Idle' }),
 
   // Polearms & Expedition Staffs
-  { id: 'spear', label: 'Boar Spear', glb: 'content/game/held/boar_spear.glb', muzzleAxis: '+Y', recipe: 'staff', defaultAnimation: 'FPS_Spear_Idle' },
-  { id: 'alpenstock', label: 'Alpenstock', glb: 'content/game/held/alpenstock.glb', muzzleAxis: '+Y', recipe: 'staff', defaultAnimation: 'FPS_Spear_Idle' },
-  { id: 'harbour_gaff', label: 'Harbour Gaff', glb: 'content/game/held/harbour_gaff.glb', muzzleAxis: '+Y', recipe: 'staff', defaultAnimation: 'FPS_Spear_Idle' },
+  item('spear', 'Boar Spear (2H)', 'boar_spear', { recipe: 'staff', defaultAnimation: 'FPS_Spear_Idle' }),
+  item('alpenstock', 'Alpenstock (2H)', 'alpenstock', { recipe: 'staff', defaultAnimation: 'FPS_Spear_Idle' }),
+  item('harbour_gaff', 'Harbour Gaff (2H)', 'harbour_gaff', { recipe: 'staff', defaultAnimation: 'FPS_Spear_Idle' }),
 ];
 
 const FIREARMS = [
-  { id: 'flintlock_pistol', label: 'Flintlock Pistol', glb: 'content/game/held/flintlock_pistol.glb', muzzleAxis: '+Y', recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' },
-  { id: 'percussion_pistol', label: 'Percussion Pistol', glb: 'content/game/held/percussion_pistol.glb', muzzleAxis: '+Y', recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' },
-  { id: 'dueling_pistol', label: 'Dueling Pistol', glb: 'content/game/held/dueling_pistol.glb', muzzleAxis: '+Y', recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' },
-  { id: 'percussion_revolver', label: '1851 Navy Revolver', glb: 'content/game/held/percussion_revolver.glb', muzzleAxis: '+Y', recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' },
-  { id: 'dragoon_revolver', label: '1848 Dragoon Revolver', glb: 'content/game/held/dragoon_revolver.glb', muzzleAxis: '+Y', recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' },
-  { id: 'pepperbox_revolver', label: 'Pepperbox Revolver', glb: 'content/game/held/pepperbox_revolver.glb', muzzleAxis: '+Y', recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' },
-  { id: 'pocket_derringer', label: 'Pocket Derringer', glb: 'content/game/held/pocket_derringer.glb', muzzleAxis: '+Y', recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' },
-  { id: 'flintlock_musket', label: 'Flintlock Musket', glb: 'content/game/held/flintlock_musket.glb', muzzleAxis: '+Y', recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'rifled_musket', label: 'Rifled Musket', glb: 'content/game/held/rifled_musket.glb', muzzleAxis: '+Y', recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'military_rifle', label: 'Military Rifle', glb: 'content/game/held/military_rifle.glb', muzzleAxis: '+Y', recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'percussion_rifle', label: 'Percussion Rifle', glb: 'content/game/held/percussion_rifle.glb', muzzleAxis: '+Y', recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'kentucky_rifle', label: 'Kentucky Long Rifle', glb: 'content/game/held/kentucky_rifle.glb', muzzleAxis: '+Y', recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'cavalry_carbine', label: 'Cavalry Carbine', glb: 'content/game/held/cavalry_carbine.glb', muzzleAxis: '+Y', recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'breech_carbine', label: 'Breech Carbine', glb: 'content/game/held/breech_carbine.glb', muzzleAxis: '+Y', recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'revolving_rifle', label: 'Revolving Rifle', glb: 'content/game/held/revolving_rifle.glb', muzzleAxis: '+Y', recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'double_barrel_fowler', label: 'Double-Barrel Fowler', glb: 'content/game/held/double_barrel_fowler.glb', muzzleAxis: '+Y', recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'coach_gun', label: 'Coach Gun', glb: 'content/game/held/coach_gun.glb', muzzleAxis: '+Y', recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' },
-  { id: 'brass_blunderbuss', label: 'Brass Blunderbuss', glb: 'content/game/held/brass_blunderbuss.glb', muzzleAxis: '+Y', recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' },
+  item('flintlock_pistol', 'Flintlock Pistol', 'flintlock_pistol', { recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' }),
+  item('percussion_pistol', 'Percussion Pistol', 'percussion_pistol', { recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' }),
+  item('dueling_pistol', 'Dueling Pistol', 'dueling_pistol', { recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' }),
+  item('percussion_revolver', '1851 Navy Revolver', 'percussion_revolver', { recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' }),
+  item('dragoon_revolver', '1848 Dragoon Revolver', 'dragoon_revolver', { recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' }),
+  item('pepperbox_revolver', 'Pepperbox Revolver', 'pepperbox_revolver', { recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' }),
+  item('pocket_derringer', 'Pocket Derringer', 'pocket_derringer', { recipe: 'pistol', defaultAnimation: 'FPS_Pistol_Idle' }),
+  item('flintlock_musket', 'Flintlock Musket', 'flintlock_musket', { recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('rifled_musket', 'Rifled Musket', 'rifled_musket', { recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('military_rifle', 'Military Rifle', 'military_rifle', { recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('percussion_rifle', 'Percussion Rifle', 'percussion_rifle', { recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('kentucky_rifle', 'Kentucky Long Rifle', 'kentucky_rifle', { recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('cavalry_carbine', 'Cavalry Carbine', 'cavalry_carbine', { recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('breech_carbine', 'Breech Carbine', 'breech_carbine', { recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('revolving_rifle', 'Revolving Rifle', 'revolving_rifle', { recipe: 'rifle', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('double_barrel_fowler', 'Double-Barrel Fowler', 'double_barrel_fowler', { recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('coach_gun', 'Coach Gun', 'coach_gun', { recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' }),
+  item('brass_blunderbuss', 'Brass Blunderbuss', 'brass_blunderbuss', { recipe: 'longarm', defaultAnimation: 'FPS_Rifle_Idle' }),
 ];
 
 const OFFHAND_UTILITIES = [
-  { id: 'lantern', label: 'Bullseye Lantern (Off)', glb: 'content/game/held/bullseye_lantern.glb', side: 'L', muzzleAxis: '+Z', recipe: 'torch' },
-  { id: 'pitch_torch', label: 'Pitch Torch (Off)', glb: 'content/game/held/pitch_torch.glb', side: 'L', muzzleAxis: '+Y', recipe: 'torch' },
-  { id: 'spyglass', label: 'Brass Spyglass (Off)', glb: 'content/game/held/brass_spyglass.glb', side: 'L', muzzleAxis: '+Y', recipe: 'torch' },
-  { id: 'compass', label: 'Pocket Compass (Off)', glb: 'content/game/held/pocket_compass.glb', side: 'L', muzzleAxis: '+Z', recipe: 'relaxed' },
+  item('lantern', 'Bullseye Lantern (Off)', 'bullseye_lantern', { side: 'L', recipe: 'torch' }),
+  item('pitch_torch', 'Pitch Torch (Off)', 'pitch_torch', { side: 'L', recipe: 'torch' }),
+  item('spyglass', 'Brass Spyglass (Off)', 'brass_spyglass', { side: 'L', recipe: 'torch' }),
+  item('compass', 'Pocket Compass (Off)', 'pocket_compass', { side: 'L', recipe: 'relaxed' }),
+  item('powder_horn', 'Powder Horn (Off)', 'powder_horn', { side: 'L', recipe: 'relaxed' }),
+  item('powder_flask', 'Powder Flask (Off)', 'powder_flask', { side: 'L', recipe: 'relaxed' }),
+  item('cartridge_box', 'Cartridge Box (Off)', 'cartridge_box', { side: 'L', recipe: 'relaxed' }),
+  item('cap_pouch', 'Cap Pouch (Off)', 'cap_pouch', { side: 'L', recipe: 'relaxed' }),
+  item('bullet_mold', 'Bullet Mold (Off)', 'bullet_mold', { side: 'L', recipe: 'relaxed' }),
+  item('brass_oil_flask', 'Brass Oil Flask (Off)', 'brass_oil_flask', { side: 'L', recipe: 'relaxed' }),
+  item('tin_canteen', 'Tin Canteen (Off)', 'tin_canteen', { side: 'L', recipe: 'relaxed' }),
+  item('fishing_creel', 'Fishing Creel (Off)', 'fishing_creel', { side: 'L', recipe: 'relaxed' }),
+  item('tinderbox', 'Tinderbox (Off)', 'tinderbox', { side: 'L', recipe: 'relaxed' }),
+  item('map_case', 'Map Case (Off)', 'map_case', { side: 'L', recipe: 'torch' }),
+  item('pocket_watch', 'Pocket Watch (Off)', 'pocket_watch', { side: 'L', recipe: 'relaxed' }),
+  item('tin_coffee_pot', 'Tin Coffee Pot (Off)', 'tin_coffee_pot', { side: 'L', recipe: 'relaxed' }),
+  item('ration_pack', 'Ration Pack (Off)', 'ration_pack', { side: 'L', recipe: 'relaxed' }),
+  item('medical_roll', 'Medical Roll (Off)', 'medical_roll', { side: 'L', recipe: 'relaxed' }),
+  item('apothecary_bottle', 'Apothecary Bottle (Off)', 'apothecary_bottle', { side: 'L', recipe: 'torch' }),
+  item('straight_razor', 'Straight Razor (Off)', 'straight_razor', { side: 'L', recipe: 'dagger' }),
 ];
 
 export async function mount(container, ctx) {
@@ -103,6 +132,7 @@ export async function mount(container, ctx) {
     title: 'Wandering Years FPS Studio',
     defaultTab: 'fps',
     viewportMode: 'split',
+    fpsContext: 'authoring/motion/fps-context.json',
     camera: {
       fovDeg: 70,
       nearM: 0.05,

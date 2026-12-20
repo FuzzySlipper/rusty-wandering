@@ -3,163 +3,87 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_spear_idle",
   "name": "FPS_Spear_Idle",
-  "description": "Couched forward-leveled boar spear / polearm hunting guard positioned for two-hand fore-shaft guide grip.",
+  "description": "2H couched boar spear / alpenstock / harbour gaff stance with left guide hand locked on forward shaft.",
   "fps": 30,
   "duration": 2.5,
   "loop": true,
-  "stance": {
-    "from": "relaxed",
-    "values": {
-      "L.shrug": -6.0,
-      "L.shoulder.reach": 4.0,
-      "L.arm.raise": 14.0,
-      "L.arm.direction": 22.0,
-      "L.arm.twist": -6.0,
-      "L.elbow.bend": 28.0,
-      "L.forearm.turn": 14.0,
-      "L.wrist.bend": -6.0,
-      "L.wrist.tilt": 0.0,
-      "L.hand.curl": 0.42,
-      "L.hand.spread": -0.18,
-      "L.hand.thumb": 0.35,
-      "head.nod": 0.0,
-      "head.tilt": 0.0,
-      "head.turn": 0.0,
-      "spine.bend": 3.0,
-      "spine.lean": 0.0,
-      "spine.twist": -6.0,
-      "R.shrug": -6.0,
-      "R.shoulder.reach": 16.0,
-      "R.arm.raise": 56.0,
-      "R.arm.direction": 58.0,
-      "R.arm.twist": -8.0,
-      "R.elbow.bend": 62.0,
-      "R.forearm.turn": 16.0,
-      "R.wrist.bend": -6.0,
-      "R.wrist.tilt": -24.0,
-      "R.hand.curl": 0.95,
-      "R.hand.spread": -0.3,
-      "R.hand.thumb": 0.84
-    }
-  },
+  "stance": "relaxed",
+  "anchor": "./fps_spear_ready.pose.json",
   "layers": [
     {
-      "track": "R.arm.raise",
+      "weaponIk": "R",
       "mode": "add",
-      "ease": "inOut",
+      "lockOffHand": true,
       "keys": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.625,
-          1.2
-        ],
-        [
-          1.25,
-          0.0
-        ],
-        [
-          1.875,
-          -1.02
-        ],
-        [
-          2.5,
-          0.0
-        ]
-      ]
-    },
-    {
-      "track": "R.arm.direction",
-      "mode": "add",
-      "ease": "inOut",
-      "keys": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.625,
-          -0.8
-        ],
-        [
-          1.25,
-          0.0
-        ],
-        [
-          1.875,
-          0.8
-        ],
-        [
-          2.5,
-          0.0
-        ]
-      ]
-    },
-    {
-      "track": "R.elbow.bend",
-      "mode": "add",
-      "ease": "inOut",
-      "keys": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          1.25,
-          1.5
-        ],
-        [
-          2.5,
-          0.0
-        ]
-      ]
-    },
-    {
-      "track": "R.wrist.tilt",
-      "mode": "add",
-      "ease": "inOut",
-      "keys": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.625,
-          -1.2
-        ],
-        [
-          1.25,
-          0.0
-        ],
-        [
-          1.875,
-          1.2
-        ],
-        [
-          2.5,
-          0.0
-        ]
-      ]
-    },
-    {
-      "track": "spine.bend",
-      "mode": "add",
-      "ease": "inOut",
-      "keys": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          1.25,
-          1.0
-        ],
-        [
-          2.5,
-          0.0
-        ]
+        {
+          "t": 0.0,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 0.62,
+          "pos": [
+            0.6,
+            0.8,
+            0.006
+          ],
+          "aim": [
+            -0.5,
+            0.8
+          ],
+          "rollDeg": 0.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 1.25,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 1.88,
+          "pos": [
+            -0.6,
+            -0.8,
+            -0.005
+          ],
+          "aim": [
+            0.5,
+            -0.7
+          ],
+          "rollDeg": 0.0,
+          "ease": "inOut"
+        },
+        {
+          "t": 2.5,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0
+        }
       ]
     }
   ]

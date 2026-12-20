@@ -1,0 +1,23 @@
+{
+  "schema": "asset-studio.fps-context/1",
+  "name": "wandering-years-fps",
+  "rig": "mpfb-57-fps",
+  "characterGlb": "../../content/game/held/parahuman-traveler.glb",
+  "recipeJson": "../assets/held/parahuman-traveler.json",
+  "weaponGlb": "../../content/game/held/cavalry_sabre_1840.glb",
+  "weaponRig": "../../content/game/held/rigs/cavalry_sabre_1840.weapon-rig.json",
+  "camera": {
+    "fovDeg": 70,
+    "nearM": 0.05,
+    "aspect": 1.7778,
+    "eyeHeightM": 1.66,
+    "fpsOffset": [0, 0, 0]
+  },
+  "alignment": {
+    "maxAimYawDeg": 12,
+    "maxAimPitchDeg": 12,
+    "maxRollDeg": 22,
+    "maxScreenCoveragePct": 40,
+    "checkCrosshairOcclusion": true
+  }
+}

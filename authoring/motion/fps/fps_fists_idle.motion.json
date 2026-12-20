@@ -3,45 +3,12 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_fists_idle",
   "name": "FPS_Fists_Idle",
-  "description": "19th-century bare-knuckle brawler guard with both fists raised cleanly in lower-left and lower-right framing.",
+  "description": "Bare-knuckle 19th-century prize-fighter guard with tight vertical closed fists and bobbing rhythm.",
   "fps": 30,
   "duration": 2.2,
   "loop": true,
-  "stance": {
-    "from": "relaxed",
-    "values": {
-      "head.nod": 0.0,
-      "head.tilt": 0.0,
-      "head.turn": 0.0,
-      "spine.bend": 4.0,
-      "spine.lean": 0.0,
-      "spine.twist": -6.0,
-      "R.shrug": -4.0,
-      "R.shoulder.reach": 16.0,
-      "R.arm.raise": 60.0,
-      "R.arm.direction": 68.0,
-      "R.arm.twist": -10.0,
-      "R.elbow.bend": 74.0,
-      "R.forearm.turn": -48.0,
-      "R.wrist.bend": 6.0,
-      "R.wrist.tilt": -6.0,
-      "R.hand.curl": 1.0,
-      "R.hand.spread": -0.18,
-      "R.hand.thumb": 0.96,
-      "L.shrug": -4.0,
-      "L.shoulder.reach": 20.0,
-      "L.arm.raise": 64.0,
-      "L.arm.direction": 62.0,
-      "L.arm.twist": -8.0,
-      "L.elbow.bend": 66.0,
-      "L.forearm.turn": -46.0,
-      "L.wrist.bend": 6.0,
-      "L.wrist.tilt": -6.0,
-      "L.hand.curl": 1.0,
-      "L.hand.spread": -0.18,
-      "L.hand.thumb": 0.96
-    }
-  },
+  "stance": "relaxed",
+  "anchor": "./fps_fists_ready.pose.json",
   "layers": [
     {
       "track": "R.arm.raise",
@@ -62,7 +29,7 @@
         ],
         [
           1.65,
-          -1.8
+          -2.0
         ],
         [
           2.2,
@@ -81,7 +48,7 @@
         ],
         [
           0.55,
-          -1.6
+          -1.8
         ],
         [
           1.1,
@@ -90,44 +57,6 @@
         [
           1.65,
           2.0
-        ],
-        [
-          2.2,
-          0.0
-        ]
-      ]
-    },
-    {
-      "track": "R.elbow.bend",
-      "mode": "add",
-      "ease": "inOut",
-      "keys": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          1.1,
-          2.4
-        ],
-        [
-          2.2,
-          0.0
-        ]
-      ]
-    },
-    {
-      "track": "L.elbow.bend",
-      "mode": "add",
-      "ease": "inOut",
-      "keys": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          1.1,
-          -2.0
         ],
         [
           2.2,

@@ -1,0 +1,33 @@
+{
+  "schema": "motion-pose/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "name": "FPS_Spear_Ready",
+  "stance": "relaxed",
+  "values": {
+    "spine.twist": -20,
+    "head.turn": 20,
+    "spine.bend": 4,
+    "head.nod": -4,
+    "L.shoulder.reach": 16,
+    "R.hand.curl": 0.94,
+    "R.hand.thumb": 0.82,
+    "L.hand.curl": 0.88,
+    "L.hand.thumb": 0.76
+  },
+  "weaponIk": {
+    "R": {
+      "pos": [
+        22,
+        -19,
+        0.41
+      ],
+      "aim": [
+        -8,
+        6
+      ],
+      "rollDeg": 0,
+      "elbowDrop": 0.72,
+      "lockOffHand": true
+    }
+  }
+}

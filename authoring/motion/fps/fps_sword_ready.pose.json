@@ -1,0 +1,37 @@
+{
+  "schema": "motion-pose/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "name": "FPS_Sword_Ready",
+  "stance": "relaxed",
+  "values": {
+    "spine.twist": -14,
+    "head.turn": 14,
+    "R.hand.curl": 0.96,
+    "R.hand.thumb": 0.85,
+    "L.arm.raise": -20,
+    "L.arm.direction": -10,
+    "L.elbow.bend": 22,
+    "L.hand.curl": 0.55,
+    "L.hand.thumb": 0.45
+  },
+  "weaponIk": {
+    "R": {
+      "pos": [
+        22,
+        -11,
+        0.4
+      ],
+      "aim": [
+        -8,
+        48
+      ],
+      "leadWith": "cuttingEdge",
+      "edgeDir": [
+        0,
+        0,
+        1
+      ],
+      "elbowDrop": 0.5
+    }
+  }
+}

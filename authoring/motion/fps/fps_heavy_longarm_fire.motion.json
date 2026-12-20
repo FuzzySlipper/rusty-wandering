@@ -3,240 +3,12 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_heavy_longarm_fire",
   "name": "FPS_HeavyLongarm_Fire",
-  "description": "Heavy black-powder musket, fowler, coach gun, and blunderbuss blast with deep shoulder punch and authoritative climb.",
+  "description": "Heavy black-powder musket, fowler, coach gun, and blunderbuss shoulder blast with deep kick and climb.",
   "fps": 30,
   "duration": 0.72,
   "loop": false,
-  "stance": {
-    "from": "relaxed",
-    "values": {
-      "L.shrug": -6.0,
-      "L.shoulder.reach": 4.0,
-      "L.arm.raise": 14.0,
-      "L.arm.direction": 22.0,
-      "L.arm.twist": -6.0,
-      "L.elbow.bend": 28.0,
-      "L.forearm.turn": 14.0,
-      "L.wrist.bend": -6.0,
-      "L.wrist.tilt": 0.0,
-      "L.hand.curl": 0.42,
-      "L.hand.spread": -0.18,
-      "L.hand.thumb": 0.35,
-      "head.nod": 0.0,
-      "head.tilt": 0.0,
-      "head.turn": 0.0,
-      "spine.bend": 2.0,
-      "spine.lean": 0.0,
-      "spine.twist": 6.0,
-      "R.shrug": -6.0,
-      "R.shoulder.reach": 10.0,
-      "R.arm.raise": 54.0,
-      "R.arm.direction": 66.0,
-      "R.arm.twist": -12.0,
-      "R.elbow.bend": 78.0,
-      "R.forearm.turn": 8.0,
-      "R.wrist.bend": -10.0,
-      "R.wrist.tilt": -8.0,
-      "R.hand.curl": 0.88,
-      "R.hand.spread": -0.3,
-      "R.hand.trigger": -0.45,
-      "R.hand.thumb": 0.7
-    }
-  },
-  "layers": [
-    {
-      "track": "R.hand.trigger",
-      "mode": "set",
-      "keys": [
-        [
-          0.0,
-          -0.45,
-          "linear"
-        ],
-        [
-          0.06,
-          0.72,
-          "out"
-        ],
-        [
-          0.24,
-          -0.45,
-          "inOut"
-        ],
-        [
-          0.72,
-          -0.45,
-          "linear"
-        ]
-      ]
-    },
-    {
-      "track": "R.arm.raise",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.06,
-          -1.0,
-          "in"
-        ],
-        [
-          0.14,
-          17.5,
-          "out"
-        ],
-        [
-          0.34,
-          6.0,
-          "inOut"
-        ],
-        [
-          0.54,
-          -2.0,
-          "inOut"
-        ],
-        [
-          0.72,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.elbow.bend",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.06,
-          1.5,
-          "in"
-        ],
-        [
-          0.14,
-          19.0,
-          "out"
-        ],
-        [
-          0.36,
-          6.5,
-          "inOut"
-        ],
-        [
-          0.72,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.wrist.tilt",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.14,
-          18.0,
-          "out"
-        ],
-        [
-          0.36,
-          5.0,
-          "inOut"
-        ],
-        [
-          0.56,
-          -2.5,
-          "inOut"
-        ],
-        [
-          0.72,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.forearm.turn",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.14,
-          7.0,
-          "out"
-        ],
-        [
-          0.4,
-          2.0,
-          "inOut"
-        ],
-        [
-          0.72,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "spine.bend",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.14,
-          -5.0,
-          "out"
-        ],
-        [
-          0.72,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "spine.twist",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.14,
-          -4.5,
-          "out"
-        ],
-        [
-          0.72,
-          0.0,
-          "inOut"
-        ]
-      ]
-    }
-  ],
+  "stance": "relaxed",
+  "anchor": "./fps_rifle_ready.pose.json",
   "marks": {
     "start": 0.0,
     "strike": 0.07,
@@ -247,6 +19,103 @@
     {
       "time": 0.07,
       "name": "Fire"
+    }
+  ],
+  "cameraImpulses": [
+    {
+      "time": 0.07,
+      "pitchDeg": 3.0,
+      "yawDeg": -0.6,
+      "rollDeg": -1.2,
+      "fovKickDeg": 1.6,
+      "decaySec": 0.22
+    }
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "add",
+      "lockOffHand": true,
+      "keys": [
+        {
+          "t": 0.0,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0,
+          "ease": "snapOut"
+        },
+        {
+          "t": 0.07,
+          "pos": [
+            0.8,
+            4.2,
+            -0.062
+          ],
+          "aim": [
+            -1.2,
+            10.5
+          ],
+          "rollDeg": -3.8,
+          "ease": "backOut"
+        },
+        {
+          "t": 0.36,
+          "pos": [
+            -0.2,
+            -0.6,
+            0.005
+          ],
+          "aim": [
+            0.2,
+            -1.2
+          ],
+          "rollDeg": 0.4,
+          "ease": "out"
+        },
+        {
+          "t": 0.72,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "aim": [
+            0.0,
+            0.0
+          ],
+          "rollDeg": 0.0
+        }
+      ]
+    },
+    {
+      "track": "R.hand.trigger",
+      "mode": "set",
+      "ease": "snapOut",
+      "keys": [
+        [
+          0.0,
+          0.2
+        ],
+        [
+          0.05,
+          0.98
+        ],
+        [
+          0.24,
+          0.2
+        ],
+        [
+          0.72,
+          0.2
+        ]
+      ]
     }
   ]
 }

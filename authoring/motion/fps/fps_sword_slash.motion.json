@@ -3,247 +3,16 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_sword_slash",
   "name": "FPS_Sword_Slash",
-  "description": "Crisp diagonal upper-right to center-left saber slash across the crosshair with edge alignment and spring settle.",
+  "description": "Edge-leading diagonal cavalry sabre slash: anticipation pullback, whipIn diagonal cleave, snapOut follow-through.",
   "fps": 30,
   "duration": 0.68,
   "loop": false,
-  "stance": {
-    "from": "relaxed",
-    "values": {
-      "L.shrug": -6.0,
-      "L.shoulder.reach": 4.0,
-      "L.arm.raise": 14.0,
-      "L.arm.direction": 22.0,
-      "L.arm.twist": -6.0,
-      "L.elbow.bend": 28.0,
-      "L.forearm.turn": 14.0,
-      "L.wrist.bend": -6.0,
-      "L.wrist.tilt": 0.0,
-      "L.hand.curl": 0.42,
-      "L.hand.spread": -0.18,
-      "L.hand.thumb": 0.35,
-      "head.nod": 0.0,
-      "head.tilt": 0.0,
-      "head.turn": 0.0,
-      "spine.bend": 2.0,
-      "spine.lean": 0.0,
-      "spine.twist": -4.0,
-      "R.shrug": -6.0,
-      "R.shoulder.reach": 10.0,
-      "R.arm.raise": 64.0,
-      "R.arm.direction": 66.0,
-      "R.arm.twist": -12.0,
-      "R.elbow.bend": 74.0,
-      "R.forearm.turn": 16.0,
-      "R.wrist.bend": -8.0,
-      "R.wrist.tilt": -14.0,
-      "R.hand.curl": 0.96,
-      "R.hand.spread": -0.34,
-      "R.hand.thumb": 0.86
-    }
-  },
-  "layers": [
-    {
-      "track": "R.arm.raise",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.15,
-          24.0,
-          "in"
-        ],
-        [
-          0.24,
-          -2.0,
-          "out"
-        ],
-        [
-          0.34,
-          -10.0,
-          "inOut"
-        ],
-        [
-          0.54,
-          2.0,
-          "inOut"
-        ],
-        [
-          0.68,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.arm.direction",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.15,
-          -30.0,
-          "in"
-        ],
-        [
-          0.24,
-          42.0,
-          "out"
-        ],
-        [
-          0.34,
-          48.0,
-          "inOut"
-        ],
-        [
-          0.54,
-          -3.0,
-          "inOut"
-        ],
-        [
-          0.68,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.elbow.bend",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.15,
-          14.0,
-          "in"
-        ],
-        [
-          0.24,
-          -34.0,
-          "out"
-        ],
-        [
-          0.34,
-          -20.0,
-          "inOut"
-        ],
-        [
-          0.68,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.forearm.turn",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.15,
-          -22.0,
-          "in"
-        ],
-        [
-          0.24,
-          34.0,
-          "out"
-        ],
-        [
-          0.34,
-          38.0,
-          "inOut"
-        ],
-        [
-          0.68,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "R.wrist.tilt",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.15,
-          16.0,
-          "in"
-        ],
-        [
-          0.24,
-          -20.0,
-          "out"
-        ],
-        [
-          0.36,
-          -14.0,
-          "inOut"
-        ],
-        [
-          0.68,
-          0.0,
-          "inOut"
-        ]
-      ]
-    },
-    {
-      "track": "spine.twist",
-      "mode": "add",
-      "keys": [
-        [
-          0.0,
-          0.0,
-          "linear"
-        ],
-        [
-          0.15,
-          -10.0,
-          "in"
-        ],
-        [
-          0.24,
-          15.0,
-          "out"
-        ],
-        [
-          0.36,
-          10.0,
-          "inOut"
-        ],
-        [
-          0.68,
-          0.0,
-          "inOut"
-        ]
-      ]
-    }
-  ],
+  "stance": "relaxed",
+  "anchor": "./fps_sword_ready.pose.json",
   "marks": {
     "start": 0.0,
     "strike": 0.24,
-    "recover": 0.42,
+    "recover": 0.44,
     "end": 0.68
   },
   "events": [
@@ -256,8 +25,117 @@
       "name": "Hit"
     },
     {
-      "time": 0.42,
+      "time": 0.44,
       "name": "Recover"
+    }
+  ],
+  "cameraImpulses": [
+    {
+      "time": 0.24,
+      "pitchDeg": -1.4,
+      "yawDeg": -2.2,
+      "rollDeg": 2.4,
+      "fovKickDeg": 1.4,
+      "decaySec": 0.18
+    }
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "leadWith": "cuttingEdge",
+      "elbowDrop": 0.45,
+      "keys": [
+        {
+          "t": 0.0,
+          "pos": [
+            22,
+            -11,
+            0.4
+          ],
+          "aim": [
+            -8,
+            48
+          ],
+          "edgeDir": [
+            0,
+            0,
+            1
+          ],
+          "ease": "anticipation"
+        },
+        {
+          "t": 0.14,
+          "pos": [
+            30,
+            4,
+            0.36
+          ],
+          "aim": [
+            14,
+            60
+          ],
+          "edgeDir": [
+            -0.72,
+            -0.58,
+            0.38
+          ],
+          "ease": "whipIn"
+        },
+        {
+          "t": 0.24,
+          "pos": [
+            -2,
+            -6,
+            0.45
+          ],
+          "aim": [
+            -32,
+            16
+          ],
+          "edgeDir": [
+            -0.82,
+            -0.48,
+            0.32
+          ],
+          "ease": "snapOut"
+        },
+        {
+          "t": 0.36,
+          "pos": [
+            -10,
+            -14,
+            0.42
+          ],
+          "aim": [
+            -40,
+            4
+          ],
+          "edgeDir": [
+            -0.72,
+            -0.6,
+            0.35
+          ],
+          "ease": "backOut"
+        },
+        {
+          "t": 0.68,
+          "pos": [
+            22,
+            -11,
+            0.4
+          ],
+          "aim": [
+            -8,
+            48
+          ],
+          "edgeDir": [
+            0,
+            0,
+            1
+          ]
+        }
+      ]
     }
   ]
 }
