@@ -1,0 +1,226 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_rifle_fire",
+  "name": "FPS_Rifle_Fire",
+  "description": "Crisp shouldered rifle & carbine recoil impulse with axial push-back, subtle climb, and steady sight recovery.",
+  "fps": 30,
+  "duration": 0.58,
+  "loop": false,
+  "stance": {
+    "from": "relaxed",
+    "values": {
+      "L.shrug": -6.0,
+      "L.shoulder.reach": 4.0,
+      "L.arm.raise": 14.0,
+      "L.arm.direction": 22.0,
+      "L.arm.twist": -6.0,
+      "L.elbow.bend": 28.0,
+      "L.forearm.turn": 14.0,
+      "L.wrist.bend": -6.0,
+      "L.wrist.tilt": 0.0,
+      "L.hand.curl": 0.42,
+      "L.hand.spread": -0.18,
+      "L.hand.thumb": 0.35,
+      "head.nod": 0.0,
+      "head.tilt": 0.0,
+      "head.turn": 0.0,
+      "spine.bend": 2.0,
+      "spine.lean": 0.0,
+      "spine.twist": 6.0,
+      "R.shrug": -6.0,
+      "R.shoulder.reach": 10.0,
+      "R.arm.raise": 54.0,
+      "R.arm.direction": 66.0,
+      "R.arm.twist": -12.0,
+      "R.elbow.bend": 78.0,
+      "R.forearm.turn": 8.0,
+      "R.wrist.bend": -10.0,
+      "R.wrist.tilt": -8.0,
+      "R.hand.curl": 0.88,
+      "R.hand.spread": -0.3,
+      "R.hand.trigger": -0.45,
+      "R.hand.thumb": 0.7
+    }
+  },
+  "layers": [
+    {
+      "track": "R.hand.trigger",
+      "mode": "set",
+      "keys": [
+        [
+          0.0,
+          -0.45,
+          "linear"
+        ],
+        [
+          0.06,
+          0.68,
+          "out"
+        ],
+        [
+          0.22,
+          -0.45,
+          "inOut"
+        ],
+        [
+          0.58,
+          -0.45,
+          "linear"
+        ]
+      ]
+    },
+    {
+      "track": "R.arm.raise",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.06,
+          -0.8,
+          "in"
+        ],
+        [
+          0.13,
+          10.5,
+          "out"
+        ],
+        [
+          0.28,
+          3.0,
+          "inOut"
+        ],
+        [
+          0.44,
+          -1.2,
+          "inOut"
+        ],
+        [
+          0.58,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.elbow.bend",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.06,
+          1.0,
+          "in"
+        ],
+        [
+          0.13,
+          13.0,
+          "out"
+        ],
+        [
+          0.28,
+          4.0,
+          "inOut"
+        ],
+        [
+          0.58,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.wrist.tilt",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.13,
+          12.0,
+          "out"
+        ],
+        [
+          0.3,
+          2.5,
+          "inOut"
+        ],
+        [
+          0.46,
+          -1.5,
+          "inOut"
+        ],
+        [
+          0.58,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "spine.bend",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.13,
+          -3.2,
+          "out"
+        ],
+        [
+          0.58,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "spine.twist",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.13,
+          -3.0,
+          "out"
+        ],
+        [
+          0.58,
+          0.0,
+          "inOut"
+        ]
+      ]
+    }
+  ],
+  "marks": {
+    "start": 0.0,
+    "strike": 0.07,
+    "recover": 0.28,
+    "end": 0.58
+  },
+  "events": [
+    {
+      "time": 0.07,
+      "name": "Fire"
+    }
+  ]
+}

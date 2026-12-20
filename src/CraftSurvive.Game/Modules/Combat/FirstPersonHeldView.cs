@@ -84,7 +84,8 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const float SwapPitchDegrees = -14f;
     private const float RecoilDurationSeconds = 0.16f;
     private const float LandingDurationSeconds = 0.22f;
-    private const string EquipClipName = "FPS_Melee_Equip";
+    private const string MeleeEquipClipName = "FPS_Melee_Equip";
+    private const string FirearmEquipClipName = "FPS_Firearm_Equip";
 
     // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig (wy-traveler villager recipe):
     // keeps crosshair clear while framing the right forearm sleeve cuff, closed fist, and weapon silhouette cleanly.
@@ -129,7 +130,11 @@ internal sealed class FirstPersonHeldView : IDisposable
         ArmClip AttackClip,
         Vector3 HandHold,
         bool UsesClipLeftHand = false,
-        TwoHandOffGrip? TwoHand = null);
+        TwoHandOffGrip? TwoHand = null,
+        string? ReloadClip = null,
+        float ReloadSeconds = 0f,
+        bool UsesClipLeftHandOnReload = false,
+        string EquipClip = MeleeEquipClipName);
 
     private static readonly TwoHandOffGrip HeavyToolTwoHand = new(
         // Left hand grips the lower haft (+0.20m toward butt) in lower-center-left while right hand grips higher up;
@@ -143,6 +148,19 @@ internal sealed class FirstPersonHeldView : IDisposable
         ShaftOffset: new Vector3(0f, 0f, -0.20f),
         OffHandHold: new Vector3(28f, 90f, -24f),
         Close: 0.35f);
+
+    private static readonly TwoHandOffGrip LongarmForendTwoHand = new(
+        // Cupped left palm seated directly beneath the wooden forend (+0.084 right, -0.024 down, -0.26m ahead of right wrist)
+        // with thumb along the left flank and fingers curled snugly up the right side of the forend.
+        ShaftOffset: new Vector3(0.084f, -0.024f, -0.26f),
+        OffHandHold: new Vector3(44f, 90f, -20f),
+        Close: 0.85f);
+
+    private static readonly TwoHandOffGrip StockedRevolverTwoHand = new(
+        // Compact left support seated directly beneath the barrel/loading-lever frame of a shoulder-stocked 1848 Dragoon revolver.
+        ShaftOffset: new Vector3(0.078f, -0.028f, -0.17f),
+        OffHandHold: new Vector3(44f, 90f, -20f),
+        Close: 0.85f);
 
     private static readonly MeleeAnimProfile SwordProfile = new(
         IdleClip: "FPS_Sword_Idle",
@@ -190,19 +208,76 @@ internal sealed class FirstPersonHeldView : IDisposable
         HandHold: DefaultHold,
         UsesClipLeftHand: true);
 
-    private static MeleeAnimProfile ProfileForWeapon(string weaponId) => (weaponId ?? string.Empty).ToLowerInvariant() switch
+    private static readonly MeleeAnimProfile PistolProfile = new(
+        IdleClip: "FPS_Pistol_Idle",
+        IdleSeconds: 2.4f,
+        AttackClip: new ArmClip("FPS_Pistol_Fire", new ClipMarks(Start: 0f, Strike: 0.125f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
+        HandHold: new Vector3(0f, 90f, -96f),
+        ReloadClip: "FPS_Pistol_Reload",
+        ReloadSeconds: 1.80f,
+        UsesClipLeftHandOnReload: true,
+        EquipClip: FirearmEquipClipName);
+
+    private static readonly MeleeAnimProfile RifleProfile = new(
+        IdleClip: "FPS_Rifle_Idle",
+        IdleSeconds: 2.6f,
+        AttackClip: new ArmClip("FPS_Rifle_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
+        HandHold: new Vector3(0f, 90f, -92f),
+        TwoHand: LongarmForendTwoHand,
+        ReloadClip: "FPS_Rifle_Reload",
+        ReloadSeconds: 2.10f,
+        EquipClip: FirearmEquipClipName);
+
+    private static readonly MeleeAnimProfile StockedRevolverProfile = new(
+        IdleClip: "FPS_Rifle_Idle",
+        IdleSeconds: 2.6f,
+        AttackClip: new ArmClip("FPS_Rifle_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
+        HandHold: new Vector3(0f, 90f, -94f),
+        TwoHand: StockedRevolverTwoHand,
+        ReloadClip: "FPS_Pistol_Reload",
+        ReloadSeconds: 1.80f,
+        UsesClipLeftHandOnReload: true,
+        EquipClip: FirearmEquipClipName);
+
+    private static readonly MeleeAnimProfile HeavyLongarmProfile = new(
+        IdleClip: "FPS_Rifle_Idle",
+        IdleSeconds: 2.6f,
+        AttackClip: new ArmClip("FPS_HeavyLongarm_Fire", new ClipMarks(Start: 0f, Strike: 0.097f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
+        HandHold: new Vector3(0f, 90f, -92f),
+        TwoHand: LongarmForendTwoHand,
+        ReloadClip: "FPS_Rifle_Reload",
+        ReloadSeconds: 2.10f,
+        EquipClip: FirearmEquipClipName);
+
+    private MeleeAnimProfile ProfileForWeapon(string weaponId)
     {
-        WeaponCatalog.FistsId => FistsProfile,
-        WeaponCatalog.BowieId or WeaponCatalog.DirkId => KnifeProfile,
-        WeaponCatalog.FellingAxeId => TwoHandAxeProfile,
-        WeaponCatalog.HatchetId or WeaponCatalog.BillhookId
-            or WeaponCatalog.RockPickId or WeaponCatalog.BlacksmithHammerId
-            or WeaponCatalog.HandsawId or WeaponCatalog.CrowbarId => HatchetProfile,
-        WeaponCatalog.PickaxeId or WeaponCatalog.MattockId or WeaponCatalog.SpadeId
-            or WeaponCatalog.WoodMaulId => PickaxeProfile,
-        WeaponCatalog.SpearId or WeaponCatalog.AlpenstockId or WeaponCatalog.HarbourGaffId => SpearProfile,
-        _ => SwordProfile,
-    };
+        string key = (weaponId ?? string.Empty).ToLowerInvariant();
+        if (string.Equals(key, WeaponCatalog.DragoonRevolverId, StringComparison.Ordinal) && shoulderStockAttached)
+            return StockedRevolverProfile;
+
+        return key switch
+        {
+            WeaponCatalog.FistsId => FistsProfile,
+            WeaponCatalog.BowieId or WeaponCatalog.DirkId => KnifeProfile,
+            WeaponCatalog.FellingAxeId => TwoHandAxeProfile,
+            WeaponCatalog.HatchetId or WeaponCatalog.BillhookId
+                or WeaponCatalog.RockPickId or WeaponCatalog.BlacksmithHammerId
+                or WeaponCatalog.HandsawId or WeaponCatalog.CrowbarId => HatchetProfile,
+            WeaponCatalog.PickaxeId or WeaponCatalog.MattockId or WeaponCatalog.SpadeId
+                or WeaponCatalog.WoodMaulId => PickaxeProfile,
+            WeaponCatalog.SpearId or WeaponCatalog.AlpenstockId or WeaponCatalog.HarbourGaffId => SpearProfile,
+            WeaponCatalog.FlintlockPistolId or WeaponCatalog.PercussionPistolId or WeaponCatalog.DuelingPistolId
+                or WeaponCatalog.PercussionRevolverId or WeaponCatalog.DragoonRevolverId
+                or WeaponCatalog.PepperboxRevolverId or WeaponCatalog.PocketDerringerId => PistolProfile,
+            WeaponCatalog.FlintlockMusketId or WeaponCatalog.RifledMusketId
+                or WeaponCatalog.DoubleBarrelFowlerId or WeaponCatalog.CoachGunId
+                or WeaponCatalog.BrassBlunderbussId => HeavyLongarmProfile,
+            WeaponCatalog.MilitaryRifleId or WeaponCatalog.PercussionRifleId or WeaponCatalog.KentuckyRifleId
+                or WeaponCatalog.CavalryCarbineId or WeaponCatalog.BreechCarbineId
+                or WeaponCatalog.RevolvingRifleId => RifleProfile,
+            _ => SwordProfile,
+        };
+    }
 
     // Long-hafted 2-hand tools place the right hand higher on the upper-middle haft so the left hand cleanly
     // grasps the lower haft (+0.20m toward butt) while polearms place the right hand rear and left hand forward (-0.20m).
@@ -215,31 +290,13 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 SpadeGripOffset = new(0f, 0f, -0.24f);
     private static readonly Vector3 WoodMaulGripOffset = new(0f, 0f, -0.22f);
     private static readonly Vector3 HarbourGaffGripOffset = new(0f, 0f, -0.16f);
-    // Camera-space offsets for rigged 19th-century firearms (shows right-side lock & hollow barrel!).
-    private static readonly Vector3 PistolAimOffset = new(-0.025f, 0.055f, -0.045f);
-    private static readonly Vector3 RifleAimOffset = new(-0.030f, 0.050f, -0.020f);
-    private static readonly Vector3 FirearmReloadOffset = new(-0.10f, -0.04f, -0.08f);
+    // Fine local palm-pocket seating in Look space (-Z barrel, +Y top, +X right) so the trigger guard sits at the index finger.
+    private static readonly Vector3 PistolAimOffset = new(0f, -0.018f, 0.012f);
+    private static readonly Vector3 RifleAimOffset = new(0f, -0.012f, 0.010f);
 
-    // Canonical sand3d held GLBs use +Y = business end, +Z = cutting edge / lens forward, +X = right.
-    // FirstPersonHeldView's palm hold expects -Z = business end, +Y = cutting edge, +X = right (-90° around X).
+    // Canonical sand3d held GLBs use +Y = business end, +Z = cutting edge / top of barrel, +X = right.
+    // FirstPersonHeldView's palm hold expects -Z = business end, +Y = cutting edge / top of barrel, +X = right (-90° around X).
     private static readonly Quaternion CanonicalHeldTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI * 0.5f);
-    // Heroic 3/4 aim & reload orientations for rigged 19th-century firearms (must follow CanonicalHeldTurn!).
-    private static readonly Quaternion FirearmAimTurn = Quaternion.Normalize(
-        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.24f)
-        * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.06f)
-        * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.08f)
-        * CanonicalHeldTurn);
-    private static readonly Quaternion FirearmReloadTurn = Quaternion.Normalize(
-        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.72f)
-        * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.48f)
-        * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.22f)
-        * CanonicalHeldTurn);
-    // Side-on 3/4 inspection/loading angle for the 1851 revolver so the hinged loading lever & 6-chamber cylinder show clearly.
-    private static readonly Quaternion RevolverReloadTurn = Quaternion.Normalize(
-        Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.92f)
-        * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.12f)
-        * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -0.14f)
-        * CanonicalHeldTurn);
     // Bullseye lantern sits upright in the left hand with its convex lens aimed forward (-Z) and slightly inward for a 3/4 read.
     private static readonly Quaternion OffHandLanternTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI - 0.24f);
     // Iron-caged pitch torch tilts slightly forward & outward in the left hand to keep embers clear of the face.
@@ -346,6 +403,9 @@ internal sealed class FirstPersonHeldView : IDisposable
     private string? pendingWeaponClip;
     private float? pendingWeaponSampleTime;
     private bool pendingWeaponLoop;
+    private bool weaponReloadActive;
+    private float weaponReloadClock;
+    private float? weaponReloadFrozenSample;
     private Appearance? socketBayonetLook;
     private Appearance? swordBayonetLook;
     private Appearance? dragoonStockLook;
@@ -427,6 +487,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         shoulderStockAttached = false;
         stockHung = false;
         stockHungForId = null;
+        weaponReloadActive = false;
+        weaponReloadClock = 0f;
+        weaponReloadFrozenSample = null;
         if (WeaponCatalog.IsFirearm(weaponId))
         {
             pendingWeaponClip = "idle";
@@ -455,6 +518,18 @@ internal sealed class FirstPersonHeldView : IDisposable
         pendingWeaponSampleTime = sampleTimeSeconds;
         pendingWeaponLoop = loop;
         activeWeaponClip = clipName;
+        if (string.Equals(clipName, "reload_ram", StringComparison.OrdinalIgnoreCase))
+        {
+            weaponReloadActive = true;
+            weaponReloadClock = 0f;
+            weaponReloadFrozenSample = sampleTimeSeconds;
+        }
+        else
+        {
+            weaponReloadActive = false;
+            weaponReloadClock = 0f;
+            weaponReloadFrozenSample = null;
+        }
         return true;
     }
 
@@ -494,6 +569,18 @@ internal sealed class FirstPersonHeldView : IDisposable
         if (landingElapsed < LandingDurationSeconds)
             landingElapsed = MathF.Min(LandingDurationSeconds, landingElapsed + deltaSeconds);
 
+        if (weaponReloadActive && weaponReloadFrozenSample is null)
+        {
+            MeleeAnimProfile relProfile = ProfileForWeapon(shownWeaponId);
+            weaponReloadClock += deltaSeconds;
+            if (relProfile.ReloadSeconds <= 0f || weaponReloadClock >= relProfile.ReloadSeconds)
+            {
+                weaponReloadActive = false;
+                weaponReloadClock = 0f;
+                activeWeaponClip = "idle";
+            }
+        }
+
         if (recoilElapsed < RecoilDurationSeconds)
             recoilElapsed = MathF.Min(RecoilDurationSeconds, recoilElapsed + deltaSeconds);
 
@@ -523,13 +610,36 @@ internal sealed class FirstPersonHeldView : IDisposable
         bool raisingEquip = swapActive
             && swapElapsed >= SwapDownSeconds
             && !swing.Busy
-            && !profile.UsesClipLeftHand
-            && !WeaponCatalog.IsFirearm(shownWeaponId);
-        ArmClipFrame frame = swing.Busy
-            ? profile.AttackClip.At(new PhaseTiming(swing.Equipped.WindupSeconds, swing.Equipped.ActiveSeconds, swing.Equipped.RecoverySeconds), swing.Elapsed)
-            : raisingEquip
-                ? new ArmClipFrame(EquipClipName, Math.Clamp((swapElapsed - SwapDownSeconds) / SwapUpSeconds, 0f, 1f), Fade: 0.06f)
-                : new ArmClipFrame(profile.IdleClip, (float)((idleClock / profile.IdleSeconds) % 1.0), Fade: 0.10f);
+            && !profile.UsesClipLeftHand;
+        bool playingReload = !swing.Busy
+            && !raisingEquip
+            && weaponReloadActive
+            && profile.ReloadClip is not null
+            && profile.ReloadSeconds > 0f;
+        ArmClipFrame frame;
+        if (swing.Busy)
+        {
+            frame = profile.AttackClip.At(
+                new PhaseTiming(swing.Equipped.WindupSeconds, swing.Equipped.ActiveSeconds, swing.Equipped.RecoverySeconds),
+                swing.Elapsed);
+        }
+        else if (raisingEquip)
+        {
+            frame = new ArmClipFrame(
+                profile.EquipClip,
+                Math.Clamp((swapElapsed - SwapDownSeconds) / SwapUpSeconds, 0f, 1f),
+                Fade: 0.06f);
+        }
+        else if (playingReload && profile.ReloadClip is string relClip)
+        {
+            float relSec = weaponReloadFrozenSample ?? weaponReloadClock;
+            float relNorm = Math.Clamp(relSec / profile.ReloadSeconds, 0f, 1f);
+            frame = new ArmClipFrame(relClip, relNorm, Fade: 0.12f);
+        }
+        else
+        {
+            frame = new ArmClipFrame(profile.IdleClip, (float)((idleClock / profile.IdleSeconds) % 1.0), Fade: 0.10f);
+        }
 
         if (armsPublished)
         {
@@ -555,32 +665,10 @@ internal sealed class FirstPersonHeldView : IDisposable
         if (weapons.TryGetValue(shownWeaponId, out var meshInfo) && ridden is { } hold)
         {
             weaponPublished = true;
-            Transform weaponTransform;
-            if (WeaponCatalog.IsFirearm(shownWeaponId))
-            {
-                (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
-                (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
-                bool reloading = string.Equals(activeWeaponClip, "reload_ram", StringComparison.OrdinalIgnoreCase);
-                bool isSideInspectReload = string.Equals(shownWeaponId, WeaponCatalog.PercussionRevolverId, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(shownWeaponId, WeaponCatalog.DragoonRevolverId, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(shownWeaponId, WeaponCatalog.PepperboxRevolverId, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(shownWeaponId, WeaponCatalog.BreechCarbineId, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(shownWeaponId, WeaponCatalog.RevolvingRifleId, StringComparison.OrdinalIgnoreCase);
-                Quaternion baseTurn = reloading
-                    ? (isSideInspectReload ? RevolverReloadTurn : FirearmReloadTurn)
-                    : FirearmAimTurn;
-                Vector3 extraOffset = reloading ? FirearmReloadOffset : Vector3.Zero;
-                Quaternion swayRot = HeldFrames.Turn((swayTurn * 0.55f) + recoilTurn + swapTurn);
-                Quaternion weaponTurn = Quaternion.Normalize(swayRot * baseTurn);
-                Vector3 weaponPos = hold.Grip + meshInfo.GripOffset + extraOffset + (swayMove * 0.55f) + recoilMove + swapMove;
-                weaponTransform = new Transform(weaponPos, weaponTurn, Vector3.One);
-            }
-            else
-            {
-                Quaternion weaponTurn = Quaternion.Normalize(hold.Look * meshInfo.LocalTurn);
-                Vector3 weaponPos = hold.Grip - Vector3.Transform(meshInfo.GripOffset, hold.Look);
-                weaponTransform = new Transform(weaponPos, weaponTurn, Vector3.One);
-            }
+            // All held weapons & firearms ride hold.Grip + hold.Look directly via their canonical HandHold & baked FPS_* clips.
+            Quaternion weaponTurn = Quaternion.Normalize(hold.Look * meshInfo.LocalTurn);
+            Vector3 weaponPos = hold.Grip - Vector3.Transform(meshInfo.GripOffset, hold.Look);
+            Transform weaponTransform = new(weaponPos, weaponTurn, Vector3.One);
             AppearanceFact weaponFact = new(
                 ProductIds.FirstPersonWeaponObject,
                 false,
@@ -811,15 +899,15 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
 
         MeleeAnimProfile profile = ProfileForWeapon(shownWeaponId);
-        if (profile.UsesClipLeftHand)
+        if (profile.UsesClipLeftHand || (weaponReloadActive && profile.UsesClipLeftHandOnReload))
         {
-            // Bare-knuckle Fists: let the baked FPS_Fists_Idle / FPS_Fists_Punch clip drive the left guard fist directly.
-            return new HandAim(OffHandRestGrip, Quaternion.Identity, null, 0f, leftPole, Reach: 0f);
+            // Bare-knuckle Fists & pistol reload choreography: let the baked clip drive the left hand & finger curl directly.
+            return new HandAim(OffHandRestGrip, Quaternion.Identity, null, 0f, leftPole, Reach: 0f, ShapeClip: false);
         }
 
-        if (profile.TwoHand is { } twoHand && ridden is { } hold && !WeaponCatalog.IsFirearm(shownWeaponId))
+        if (profile.TwoHand is { } twoHand && ridden is { } hold)
         {
-            // Two-handed shaft support on long tools & polearms: left palm rides the wooden haft ahead of the right hand.
+            // Two-handed shaft/forend support on long tools, polearms, and shouldered longarms.
             Vector3 shaftPoint = hold.Grip + Vector3.Transform(twoHand.ShaftOffset, hold.Look);
             float reachWeight = swapActive && swapElapsed < SwapDownSeconds ? 0f : 1f;
             return new HandAim(

@@ -42,6 +42,14 @@ DEFAULT_CLIPS = [
     CLIPS_DIR / "fps_fists_punch.motion.json",
     CLIPS_DIR / "fps_melee_equip.motion.json",
     CLIPS_DIR / "fps_melee_walk.motion.json",
+    CLIPS_DIR / "fps_pistol_idle.motion.json",
+    CLIPS_DIR / "fps_pistol_fire.motion.json",
+    CLIPS_DIR / "fps_pistol_reload.motion.json",
+    CLIPS_DIR / "fps_rifle_idle.motion.json",
+    CLIPS_DIR / "fps_rifle_fire.motion.json",
+    CLIPS_DIR / "fps_heavy_longarm_fire.motion.json",
+    CLIPS_DIR / "fps_rifle_reload.motion.json",
+    CLIPS_DIR / "fps_firearm_equip.motion.json",
 ]
 
 

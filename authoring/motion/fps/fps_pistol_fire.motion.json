@@ -1,0 +1,236 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_pistol_fire",
+  "name": "FPS_Pistol_Fire",
+  "description": "19th-century pistol & revolver firing recoil: trigger squeeze, sharp upward black-powder whip-kick, and calm sight settle.",
+  "fps": 30,
+  "duration": 0.56,
+  "loop": false,
+  "stance": {
+    "from": "relaxed",
+    "values": {
+      "L.shrug": -6.0,
+      "L.shoulder.reach": 4.0,
+      "L.arm.raise": 14.0,
+      "L.arm.direction": 22.0,
+      "L.arm.twist": -6.0,
+      "L.elbow.bend": 28.0,
+      "L.forearm.turn": 14.0,
+      "L.wrist.bend": -6.0,
+      "L.wrist.tilt": 0.0,
+      "L.hand.curl": 0.42,
+      "L.hand.spread": -0.18,
+      "L.hand.thumb": 0.35,
+      "head.nod": 0.0,
+      "head.tilt": 0.0,
+      "head.turn": 0.0,
+      "spine.bend": 2.0,
+      "spine.lean": 0.0,
+      "spine.twist": -4.0,
+      "R.shrug": -5.0,
+      "R.shoulder.reach": 16.0,
+      "R.arm.raise": 64.0,
+      "R.arm.direction": 72.0,
+      "R.arm.twist": -6.0,
+      "R.elbow.bend": 48.0,
+      "R.forearm.turn": 6.0,
+      "R.wrist.bend": -6.0,
+      "R.wrist.tilt": -10.0,
+      "R.hand.curl": 0.9,
+      "R.hand.spread": -0.32,
+      "R.hand.trigger": -0.45,
+      "R.hand.thumb": 0.74
+    }
+  },
+  "layers": [
+    {
+      "track": "R.hand.trigger",
+      "mode": "set",
+      "keys": [
+        [
+          0.0,
+          -0.45,
+          "linear"
+        ],
+        [
+          0.06,
+          0.68,
+          "out"
+        ],
+        [
+          0.22,
+          -0.45,
+          "inOut"
+        ],
+        [
+          0.56,
+          -0.45,
+          "linear"
+        ]
+      ]
+    },
+    {
+      "track": "R.arm.raise",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.06,
+          -1.0,
+          "in"
+        ],
+        [
+          0.13,
+          15.0,
+          "out"
+        ],
+        [
+          0.28,
+          4.5,
+          "inOut"
+        ],
+        [
+          0.42,
+          -1.5,
+          "inOut"
+        ],
+        [
+          0.56,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.elbow.bend",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.06,
+          1.0,
+          "in"
+        ],
+        [
+          0.13,
+          14.0,
+          "out"
+        ],
+        [
+          0.28,
+          3.0,
+          "inOut"
+        ],
+        [
+          0.56,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.wrist.tilt",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.06,
+          -1.5,
+          "in"
+        ],
+        [
+          0.13,
+          28.0,
+          "out"
+        ],
+        [
+          0.28,
+          6.0,
+          "inOut"
+        ],
+        [
+          0.44,
+          -2.5,
+          "inOut"
+        ],
+        [
+          0.56,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "R.forearm.turn",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.13,
+          8.0,
+          "out"
+        ],
+        [
+          0.32,
+          2.0,
+          "inOut"
+        ],
+        [
+          0.56,
+          0.0,
+          "inOut"
+        ]
+      ]
+    },
+    {
+      "track": "spine.bend",
+      "mode": "add",
+      "keys": [
+        [
+          0.0,
+          0.0,
+          "linear"
+        ],
+        [
+          0.13,
+          -2.5,
+          "out"
+        ],
+        [
+          0.56,
+          0.0,
+          "inOut"
+        ]
+      ]
+    }
+  ],
+  "marks": {
+    "start": 0.0,
+    "strike": 0.07,
+    "recover": 0.28,
+    "end": 0.56
+  },
+  "events": [
+    {
+      "time": 0.07,
+      "name": "Fire"
+    }
+  ]
+}
