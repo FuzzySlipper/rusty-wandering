@@ -593,12 +593,13 @@ internal sealed class FirstPersonHeldView : IDisposable
         idleClock += deltaSeconds;
         pendingLeadSeconds += deltaSeconds;
 
-        // Subtle walk/sprint figure-8 sway + stride pitch, damped down during an active weapon swing or iron-sight ADS.
-        float speedShare = grounded ? Math.Clamp(horizontalSpeed / 5.5f, 0f, 1.35f) : 0f;
+        // Subtle walk/sprint figure-8 sway + stride pitch, damped down during an active weapon swing or iron-sight ADS;
+        // standing still settles into a dead-calm neutral rest pose with zero idle bob or jitter.
+        float speedShare = grounded && horizontalSpeed > 0.25f ? Math.Clamp(horizontalSpeed / 5.5f, 0f, 1.35f) : 0f;
         float swayScale = (swinging ? 0.25f : 1f) * (1f - (0.72f * adsBlend));
-        swayPhase += deltaSeconds * (grounded && horizontalSpeed > 0.25f ? 6.8f + (speedShare * 2.2f) : 1.4f);
-        float targetX = MathF.Cos(swayPhase) * (0.009f * speedShare + 0.0015f) * swayScale;
-        float targetY = MathF.Abs(MathF.Sin(swayPhase)) * (-0.012f * speedShare - 0.0015f) * swayScale;
+        swayPhase += deltaSeconds * (speedShare > 0f ? 6.8f + (speedShare * 2.2f) : 0f);
+        float targetX = MathF.Cos(swayPhase) * (0.009f * speedShare) * swayScale;
+        float targetY = MathF.Abs(MathF.Sin(swayPhase)) * (-0.012f * speedShare) * swayScale;
         float targetZ = (speedShare > 0.85f ? -0.012f * (speedShare - 0.85f) : 0f) * swayScale;
         float targetPitch = MathF.Sin(swayPhase * 2f) * (1.1f * speedShare) * swayScale;
         float targetRoll = MathF.Cos(swayPhase) * (1.5f * speedShare) * swayScale;
