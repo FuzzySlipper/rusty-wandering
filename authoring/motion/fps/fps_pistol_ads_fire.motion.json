@@ -35,7 +35,7 @@
     {
       "weaponIk": "R",
       "mode": "add",
-      "lockOffHand": true,
+      "lockOffHand": false,
       "keys": [
         {
           "t": 0.0,
