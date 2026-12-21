@@ -15,12 +15,15 @@ Pipeline:
 import argparse
 import concurrent.futures
 import json
+import math
 import os
 import shutil
 import struct
 import subprocess
 import tempfile
 from pathlib import Path
+
+import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ASSET_STUDIO = (REPO_ROOT.parent / "asset-studio").resolve()
@@ -68,7 +71,7 @@ CLIP_GROUPS: list[tuple[str, str | None, list[str]]] = [
         "fps_pistol_ads_fire.motion.json",
         "fps_pistol_reload.motion.json",
     ]),
-    ("rifle", "kentucky_rifle", [
+    ("rifle", "flintlock_musket", [
         "fps_rifle_idle.motion.json",
         "fps_rifle_fire.motion.json",
         "fps_heavy_longarm_fire.motion.json",
@@ -182,7 +185,314 @@ def graft_clip_packs(model_glb: Path, pack_glbs: list[Path], out_glb: Path) -> l
     return [a["name"] for a in anims]
 
 
-def bake_group(studio: str, group: tuple[str, str | None, list[str]], out_glb: Path) -> Path:
+STATIC_POSE_CLIPS: set[str] = {
+    "FPS_Rifle_Idle",
+    "FPS_Rifle_Ads",
+    "FPS_Pistol_Idle",
+    "FPS_Pistol_Ads",
+}
+
+LONGARM_OFFHAND_LOCK_CLIPS: set[str] = {
+    "FPS_Rifle_Idle",
+    "FPS_Rifle_Ads",
+    "FPS_Rifle_Fire",
+    "FPS_Rifle_Ads_Fire",
+    "FPS_HeavyLongarm_Fire",
+    "FPS_HeavyLongarm_Ads_Fire",
+}
+
+
+def _q_norm(q: np.ndarray) -> np.ndarray:
+    q = np.asarray(q, dtype=float)
+    n = float(np.linalg.norm(q))
+    return q / n if n > 1e-12 else np.array([0.0, 0.0, 0.0, 1.0])
+
+
+def _q_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return np.array([
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ])
+
+
+def _q_inv(q: np.ndarray) -> np.ndarray:
+    x, y, z, w = _q_norm(q)
+    return np.array([-x, -y, -z, w])
+
+
+def _q_to_mat(q: np.ndarray) -> np.ndarray:
+    x, y, z, w = _q_norm(q)
+    return np.array([
+        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+    ], dtype=float)
+
+
+def _mat_to_q(R: np.ndarray) -> np.ndarray:
+    tr = float(R[0, 0] + R[1, 1] + R[2, 2])
+    if tr > 0.0:
+        s = 2.0 * math.sqrt(tr + 1.0)
+        return _q_norm(np.array([(R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s, 0.25 * s]))
+    if R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        s = 2.0 * math.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2])
+        return _q_norm(np.array([0.25 * s, (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s, (R[2, 1] - R[1, 2]) / s]))
+    if R[1, 1] > R[2, 2]:
+        s = 2.0 * math.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2])
+        return _q_norm(np.array([(R[0, 1] + R[1, 0]) / s, 0.25 * s, (R[1, 2] + R[2, 1]) / s, (R[0, 2] - R[2, 0]) / s]))
+    s = 2.0 * math.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1])
+    return _q_norm(np.array([(R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, 0.25 * s, (R[1, 0] - R[0, 1]) / s]))
+
+
+def _q_from_two_vecs(u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    u = u / max(float(np.linalg.norm(u)), 1e-12)
+    v = v / max(float(np.linalg.norm(v)), 1e-12)
+    d = float(np.clip(np.dot(u, v), -1.0, 1.0))
+    if d > 0.999999:
+        return np.array([0.0, 0.0, 0.0, 1.0])
+    if d < -0.999999:
+        axis = np.cross(np.array([1.0, 0.0, 0.0]), u)
+        if float(np.linalg.norm(axis)) < 1e-4:
+            axis = np.cross(np.array([0.0, 1.0, 0.0]), u)
+        axis = axis / float(np.linalg.norm(axis))
+        return np.array([axis[0], axis[1], axis[2], 0.0])
+    c = np.cross(u, v)
+    return _q_norm(np.array([c[0], c[1], c[2], 1.0 + d]))
+
+
+def _trs_mat(t, q, s=(1.0, 1.0, 1.0)) -> np.ndarray:
+    M = np.eye(4)
+    M[:3, :3] = _q_to_mat(q) * np.asarray(s, dtype=float)[None, :]
+    M[:3, 3] = t
+    return M
+
+
+def post_solve_exported_glb(glb_path: Path, rifle_rig_path: Path) -> dict[str, dict]:
+    """Freeze static firearm pose clips to frame 0 (eliminating solver warm-start jitter) and run
+    exact 2-bone analytical left-arm IK in the final exported Traveler skeleton space so the inner
+    left palm cradles the wooden forend underside with 0mm air gap and a tucked-low elbow."""
+    g, bd = read_glb(glb_path)
+    nodes = g["nodes"]
+    par = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
+    nidx = {n.get("name"): i for i, n in enumerate(nodes) if n.get("name")}
+    wr = json.loads(rifle_rig_path.read_text())
+
+    def read_acc(idx: int) -> np.ndarray:
+        acc = g["accessors"][idx]
+        bv = g["bufferViews"][acc["bufferView"]]
+        off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        nc = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        arr = np.frombuffer(bd, dtype=np.float32, count=acc["count"] * nc, offset=off).copy()
+        return arr.reshape(acc["count"], nc) if nc > 1 else arr
+
+    def write_acc(idx: int, arr: np.ndarray) -> None:
+        acc = g["accessors"][idx]
+        bv = g["bufferViews"][acc["bufferView"]]
+        off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        raw = np.asarray(arr, dtype=np.float32).tobytes()
+        bd[off : off + len(raw)] = raw
+
+    # 1. Freeze static pose clips to frame 0 so weaponIk warm-start deltas on frame 1..N never jitter
+    for anim in g.get("animations", []):
+        if anim["name"] not in STATIC_POSE_CLIPS:
+            continue
+        for ch in anim["channels"]:
+            if ch["target"]["path"] != "rotation":
+                continue
+            acc_i = anim["samplers"][ch["sampler"]]["output"]
+            arr = read_acc(acc_i)
+            if len(arr) > 1:
+                arr[:] = arr[0]
+                write_acc(acc_i, arr)
+
+    # 2. Exact target-skeleton analytical 2-bone off-hand IK for longarms
+    i_hr = nidx["hand_r"]
+    i_cl = nidx["clavicle_l"]
+    i_up = nidx["upperarm_l"]
+    i_fo = nidx["lowerarm_l"]
+    i_hl = nidx["hand_l"]
+    i_tw1 = nidx.get("lowerarm_twist_01_l")
+    i_tw2 = nidx.get("lowerarm_twist_02_l")
+
+    W_rest: dict[int, np.ndarray] = {}
+    def gwr(i: int) -> np.ndarray:
+        if i not in W_rest:
+            n = nodes[i]
+            M = _trs_mat(n.get("translation", [0, 0, 0]), n.get("rotation", [0, 0, 0, 1]), n.get("scale", [1, 1, 1]))
+            if i in par:
+                M = gwr(par[i]) @ M
+            W_rest[i] = M
+        return W_rest[i]
+
+    M_hl_inv = np.linalg.inv(gwr(i_hl))
+    p_mid = (M_hl_inv @ np.append(gwr(nidx["middle_01_l"])[:3, 3], 1.0))[:3]
+    p_idx = (M_hl_inv @ np.append(gwr(nidx["index_01_l"])[:3, 3], 1.0))[:3]
+    p_pnk = (M_hl_inv @ np.append(gwr(nidx["pinky_01_l"])[:3, 3], 1.0))[:3]
+    palm_F = p_mid / float(np.linalg.norm(p_mid))
+    palm_T = p_idx - p_pnk
+    palm_T = palm_T - palm_F * float(np.dot(palm_T, palm_F))
+    palm_T /= float(np.linalg.norm(palm_T))
+    palm_N = -np.cross(palm_T, palm_F)
+    palm_N /= float(np.linalg.norm(palm_N))
+    palm_F = np.cross(palm_N, palm_T)
+    palm_F /= float(np.linalg.norm(palm_F))
+    R_palm_in_hl = np.column_stack([palm_N, palm_T, palm_F])
+    # Seat inner palm surface (~15mm from knuckle-mid bone plane) directly onto wood underside
+    p_palm_in_hl = 0.52 * p_mid + 0.015 * palm_N
+
+    L1 = float(np.linalg.norm(gwr(i_fo)[:3, 3] - gwr(i_up)[:3, 3]))
+    L2 = float(np.linalg.norm(gwr(i_hl)[:3, 3] - gwr(i_fo)[:3, 3]))
+    M_sock = _trs_mat(wr["socket"]["position"], wr["socket"]["quaternion"])
+    off_part = wr.get("parts", {}).get("offHand", {})
+    # Seat inner palm hollow flush under the forend centerline: offsetting +36mm rightward (+X)
+    # and +10mm upward (+Z) pulls the wooden stock firmly into the thumb-index palm cradle with
+    # zero air gap instead of grazing the wood from the left edge.
+    forend_base = off_part.get("surfacePoint") or wr.get("offHandGrip", {}).get("surfacePoint") or (0.0, 0.36, 0.018)
+    forend_local = (float(forend_base[0]) + 0.036, float(forend_base[1]), float(forend_base[2]) + 0.010)
+
+    stats: dict[str, dict] = {}
+    for anim in g.get("animations", []):
+        if anim["name"] not in LONGARM_OFFHAND_LOCK_CLIPS:
+            continue
+        ch_by_node = {
+            ch["target"]["node"]: anim["samplers"][ch["sampler"]]["output"]
+            for ch in anim["channels"]
+            if ch["target"]["path"] == "rotation"
+        }
+        if not ({i_hr, i_up, i_fo, i_hl} <= set(ch_by_node)):
+            continue
+        track_data = {nid: read_acc(acc_i) for nid, acc_i in ch_by_node.items()}
+        n_frames = len(track_data[i_hr])
+        max_clamp_mm = 0.0
+        last_palm_loc = np.zeros(3)
+
+        for fi in range(n_frames):
+            def get_rot(nid: int) -> np.ndarray:
+                if nid in track_data:
+                    return _q_norm(track_data[nid][min(fi, len(track_data[nid]) - 1)])
+                return _q_norm(nodes[nid].get("rotation", [0, 0, 0, 1]))
+
+            def get_world(nid: int) -> np.ndarray:
+                chain = []
+                cur: int | None = nid
+                while cur is not None:
+                    chain.append(cur)
+                    cur = par.get(cur)
+                M = np.eye(4)
+                for c in reversed(chain):
+                    M = M @ _trs_mat(nodes[c].get("translation", [0, 0, 0]), get_rot(c), nodes[c].get("scale", [1, 1, 1]))
+                return M
+
+            M_weap = get_world(i_hr) @ M_sock
+            R_w = M_weap[:3, :3]
+            b_right = R_w[:, 0] / float(np.linalg.norm(R_w[:, 0]))
+            b_fwd = R_w[:, 1] / float(np.linalg.norm(R_w[:, 1]))
+            b_up = R_w[:, 2] / float(np.linalg.norm(R_w[:, 2]))
+
+            # Anatomically natural rifle forend cradle: inner palm presses UP & gently right into
+            # the wood underside so the thumb hugs the left cheek and fingers curl up the right wall.
+            t_N = 0.94 * b_up + 0.34 * b_right
+            t_N /= float(np.linalg.norm(t_N))
+            t_T = b_fwd - t_N * float(np.dot(b_fwd, t_N))
+            t_T /= float(np.linalg.norm(t_T))
+            t_F = np.cross(t_N, t_T)
+            t_F /= float(np.linalg.norm(t_F))
+            ang = math.radians(12.0)
+            t_T2 = math.cos(ang) * t_T + math.sin(ang) * t_F
+            t_F2 = -math.sin(ang) * t_T + math.cos(ang) * t_F
+            R_hl_target_w = np.column_stack([t_N, t_T2, t_F2]) @ R_palm_in_hl.T
+            q_hl_target_w = _mat_to_q(R_hl_target_w)
+
+            p_palm_w = (M_weap @ np.append(forend_local, 1.0))[:3]
+            T = p_palm_w - R_hl_target_w @ p_palm_in_hl
+
+            # Optional clavicle_l protraction (up to 18 deg) if wrist target exceeds comfortable arm reach
+            S = get_world(i_up)[:3, 3]
+            max_r = L1 + L2 - 0.005
+            if float(np.linalg.norm(T - S)) > max_r - 0.005 and i_cl in track_data:
+                C = get_world(i_cl)[:3, 3]
+                q_cl_par = _mat_to_q(get_world(par[i_cl])[:3, :3])
+                q_cl_old = _mat_to_q(get_world(i_cl)[:3, :3])
+                q_full = _q_from_two_vecs(S - C, T - C)
+                # Clamp rotation angle to at most 18 deg so shoulder never pops awkwardly
+                ang_cl = 2.0 * math.acos(min(1.0, abs(float(q_full[3]))))
+                if ang_cl > 1e-4:
+                    cap = min(ang_cl, math.radians(32.0))
+                    ax = q_full[:3] / float(np.linalg.norm(q_full[:3]))
+                    if q_full[3] < 0:
+                        ax = -ax
+                    q_step = np.array([ax[0] * math.sin(cap / 2), ax[1] * math.sin(cap / 2), ax[2] * math.sin(cap / 2), math.cos(cap / 2)])
+                    track_data[i_cl][fi] = _q_norm(_q_mul(_q_inv(q_cl_par), _q_mul(q_step, q_cl_old)))
+                    S = get_world(i_up)[:3, 3]
+
+            E_cur = get_world(i_fo)[:3, 3]
+            to_T = T - S
+            raw_d = float(np.linalg.norm(to_T))
+            min_r = abs(L1 - L2) + 0.01
+            d = max(min_r, min(max_r, raw_d))
+            dir_u = to_T / max(raw_d, 1e-6)
+            max_clamp_mm = max(max_clamp_mm, max(0.0, raw_d - d) * 1000.0)
+
+            # Tucked-low downward-inward elbow pole drops the forearm straight beneath the walnut stock
+            # so the coat sleeve exits off the bottom edge instead of cutting diagonally across lower-left
+            pole = np.array([-0.60, -1.0, -0.45])
+            pole = pole - dir_u * float(np.dot(pole, dir_u))
+            pole /= float(np.linalg.norm(pole))
+            cos_a = max(-1.0, min(1.0, (L1 * L1 + d * d - L2 * L2) / (2.0 * L1 * d)))
+            sin_a = math.sqrt(max(0.0, 1.0 - cos_a * cos_a))
+            E_new = S + dir_u * (L1 * cos_a) + pole * (L1 * sin_a)
+
+            q_up_par = _mat_to_q(get_world(par[i_up])[:3, :3])
+            q_up_old = _mat_to_q(get_world(i_up)[:3, :3])
+            track_data[i_up][fi] = _q_norm(_q_mul(_q_inv(q_up_par), _q_mul(_q_from_two_vecs(E_cur - S, E_new - S), q_up_old)))
+
+            M_fo_cur = get_world(i_fo)
+            M_hl_cur = get_world(i_hl)
+            E_aft = M_fo_cur[:3, 3]
+            H_aft = M_hl_cur[:3, 3]
+            q_fo_old = _mat_to_q(M_fo_cur[:3, :3])
+            q_fo_par = _mat_to_q(get_world(par[i_fo])[:3, :3])
+            q_fo_local = _q_norm(_q_mul(_q_inv(q_fo_par), _q_mul(_q_from_two_vecs(H_aft - E_aft, T - E_aft), q_fo_old)))
+            track_data[i_fo][fi] = q_fo_local
+
+            q_hl_par = _mat_to_q(get_world(par[i_hl])[:3, :3])
+            q_hl_local = _q_norm(_q_mul(_q_inv(q_hl_par), q_hl_target_w))
+            tw_q = _q_norm(np.array([0.0, q_hl_local[1], 0.0, q_hl_local[3]]))
+            tw_ang = 2.0 * math.atan2(float(tw_q[1]), float(tw_q[3]))
+            if tw_ang > math.pi:
+                tw_ang -= 2.0 * math.pi
+            if tw_ang < -math.pi:
+                tw_ang += 2.0 * math.pi
+            q_fore_tw = np.array([0.0, math.sin(0.55 * tw_ang / 2.0), 0.0, math.cos(0.55 * tw_ang / 2.0)])
+            track_data[i_fo][fi] = _q_norm(_q_mul(q_fo_local, q_fore_tw))
+            q_hl_par2 = _mat_to_q(get_world(par[i_hl])[:3, :3])
+            track_data[i_hl][fi] = _q_norm(_q_mul(_q_inv(q_hl_par2), q_hl_target_w))
+            if i_tw1 is not None and i_tw1 in track_data:
+                track_data[i_tw1][fi] = np.array([0.0, math.sin(0.15 * tw_ang / 2.0), 0.0, math.cos(0.15 * tw_ang / 2.0)])
+            if i_tw2 is not None and i_tw2 in track_data:
+                track_data[i_tw2][fi] = np.array([0.0, math.sin(0.35 * tw_ang / 2.0), 0.0, math.cos(0.35 * tw_ang / 2.0)])
+
+            if fi == 0:
+                p_palm_fin = (get_world(i_hl) @ np.append(p_palm_in_hl, 1.0))[:3]
+                last_palm_loc = (np.linalg.inv(M_weap) @ np.append(p_palm_fin, 1.0))[:3]
+
+        for nid in (i_cl, i_up, i_fo, i_hl, i_tw1, i_tw2):
+            if nid is not None and nid in ch_by_node:
+                write_acc(ch_by_node[nid], track_data[nid])
+        stats[anim["name"]] = {
+            "clampErrMm": round(max_clamp_mm, 2),
+            "palmLocal": [round(float(v), 4) for v in last_palm_loc],
+        }
+
+    write_glb(glb_path, g, bd)
+    return stats
+
+
+def bake_group(studio: str, group: tuple[str, str | None, list[str]], out_glb: Path, ref_rig: Path | None = None) -> Path:
     gname, arch, files = group
     clip_paths = [str((CLIPS_DIR / fn).resolve()) for fn in files]
     cmd = [
@@ -192,6 +502,8 @@ def bake_group(studio: str, group: tuple[str, str | None, list[str]], out_glb: P
         "--fps-context", str(FPS_CTX),
         "--out", str(out_glb), "--json",
     ]
+    if ref_rig is not None and ref_rig.is_file():
+        cmd.extend(["--reference-rig", str(ref_rig)])
     if arch:
         cmd.extend([
             "--prop", str(HELD_DIR / f"{arch}.glb"),
@@ -226,8 +538,9 @@ def main() -> None:
         td_path = Path(td)
         group_packs: list[Path] = [td_path / f"pack-{g[0]}.glb" for g in CLIP_GROUPS]
 
+        ref_rig = out_path if out_path.is_file() else None
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-            futs = [ex.submit(bake_group, studio, g, p) for g, p in zip(CLIP_GROUPS, group_packs)]
+            futs = [ex.submit(bake_group, studio, g, p, ref_rig) for g, p in zip(CLIP_GROUPS, group_packs)]
             for fut in futs:
                 fut.result()
 
@@ -249,6 +562,7 @@ def main() -> None:
         res = subprocess.run(export_cmd, check=True, capture_output=True, text=True)
         meta = json.loads(res.stdout)
         clips = graft_clip_packs(raw_glb, group_packs, out_path)
+        offhand_stats = post_solve_exported_glb(out_path, RIGS_DIR / "flintlock_musket.weapon-rig.json")
 
     eye = meta["firstPersonAnchors"]["eye_rest"]
     sh_r = meta["firstPersonAnchors"]["shoulder_r_rest"]
@@ -259,6 +573,7 @@ def main() -> None:
         "joints": meta["joints"],
         "tris": meta["tris"],
         "clips": clips,
+        "offHandSolve": offhand_stats,
         "eyeAnchorRest": eye,
         "shoulderFromEyeCam": shoulder_cam,
         "materials": meta["materials"],

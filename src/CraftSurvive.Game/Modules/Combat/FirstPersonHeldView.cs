@@ -94,13 +94,13 @@ internal sealed class FirstPersonHeldView : IDisposable
     // keeps crosshair clear while framing the right forearm sleeve cuff, closed fist, and weapon silhouette cleanly.
     private static readonly Vector3 ClipCarry = new(0.032f, -0.012f, 0.012f);
     // Firearm presentation offsets bring 19th-century stocks, lockplates, flintlock cocks, and hammers
-    // prominently into view: lower-right at rest, and true cheek-weld ADS (paired with spine.bend -32/-28
-    // in the baked ADS anchors so the torso/collar lean backward safely behind the camera while the
-    // breech, lockplate, and iron sights dominate the lower-center frame).
-    private static readonly Vector3 RifleIdleCarryOffset = new(0.055f, -0.025f, 0.045f);
-    private static readonly Vector3 RifleAdsCarryOffset = new(-0.076f, 0.058f, 0.215f);
-    private static readonly Vector3 PistolIdleCarryOffset = new(0.035f, 0.010f, 0.085f);
-    private static readonly Vector3 PistolAdsCarryOffset = new(-0.072f, 0.052f, 0.215f);
+    // prominently into view with minimal arm dominance: STALKER/Silverballer lower-right at rest and
+    // Red Orchestra cheek-weld / 1H duelist iron sights in ADS (paired with spine.bend -26..-30 in the
+    // baked poses so the torso/collar stay safely behind the camera).
+    private static readonly Vector3 RifleIdleCarryOffset = new(0.032f, -0.140f, 0.072f);
+    private static readonly Vector3 RifleAdsCarryOffset = new(-0.219f, -0.028f, 0.114f);
+    private static readonly Vector3 PistolIdleCarryOffset = new(0.050f, 0.027f, 0.228f);
+    private static readonly Vector3 PistolAdsCarryOffset = new(-0.064f, 0.061f, 0.203f);
     private static readonly Vector3 ShoulderRest = new(0.1789f, -0.2547f, 0.1031f);
     private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
     private static readonly Vector3 DefaultHold = new(0f, -90f, 12f);

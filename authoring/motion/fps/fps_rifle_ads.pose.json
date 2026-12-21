@@ -4,33 +4,33 @@
   "name": "FPS_Rifle_Ads_Ready",
   "stance": "relaxed",
   "values": {
-    "spine.twist": -26,
-    "head.turn": 26,
-    "spine.bend": -32,
-    "head.nod": 32,
-    "L.shoulder.reach": 22,
+    "spine.twist": -30,
+    "head.turn": 30,
+    "spine.bend": -10,
+    "head.nod": 10,
+    "L.shoulder.reach": 44,
     "R.hand.curl": 0.92,
     "R.hand.trigger": 0.22,
     "R.hand.thumb": 0.74,
-    "L.hand.curl": 0.62,
-    "L.hand.thumb": 0.72,
-    "R.shoulder.reach": -10,
-    "R.shrug": -20,
-    "L.shrug": -16
+    "L.hand.curl": 0.94,
+    "L.hand.thumb": 0.92,
+    "R.shoulder.reach": -8,
+    "R.shrug": -18,
+    "L.shrug": -34
   },
   "weaponIk": {
     "R": {
       "pos": [
-        -10.0,
-        -7.0,
-        0.24
+        -4.0,
+        -8.0,
+        0.12
       ],
       "aim": [
-        2.6,
-        -11.5
+        2.0,
+        -22.5
       ],
-      "rollDeg": 4.0,
-      "elbowDrop": 0.96,
+      "rollDeg": 3.0,
+      "elbowDrop": 1.0,
       "lockOffHand": true
     }
   }
