@@ -10,7 +10,7 @@
     "fovDeg": 70,
     "nearM": 0.05,
     "aspect": 1.7778,
-    "eyeAnchorM": [-0.003, 1.66, 0.055],
+    "eyeAnchorM": [-0.003, 1.66, 0.075],
     "fpsOffset": [0, 0, 0]
   },
   "clipOffsets": {
