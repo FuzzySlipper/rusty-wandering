@@ -17,8 +17,10 @@
     "FPS_": [0.032, -0.012, -0.012],
     "FPS_Rifle_": [0.064, -0.152, -0.084],
     "FPS_HeavyLongarm_": [0.064, -0.152, -0.084],
-    "FPS_Rifle_Ads": [-0.187, -0.040, -0.126],
-    "FPS_HeavyLongarm_Ads": [-0.187, -0.040, -0.126],
+    "FPS_Rifle_Ads": [-0.187, -0.040, -0.071],
+    "FPS_HeavyLongarm_Ads": [-0.187, -0.040, -0.071],
+    "FPS_Rifle_Ads@dragoon_revolver": [-0.187, -0.040, -0.031],
+    "FPS_Rifle_Ads_Fire@dragoon_revolver": [-0.187, -0.040, -0.031],
     "FPS_Pistol_": [0.068, 0.032, -0.300],
     "FPS_Pistol_Ads": [-0.032, 0.049, -0.120]
   },
