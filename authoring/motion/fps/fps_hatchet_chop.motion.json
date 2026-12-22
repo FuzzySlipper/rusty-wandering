@@ -4,7 +4,7 @@
   "id": "fps_hatchet_chop",
   "name": "FPS_Hatchet_Chop",
   "description": "Sharp constant-depth diagonal chop across center crosshair, off-screen downward stop with zero sideways rotation, and relaxed rise back to vertical rest.",
-  "fps": 30,
+  "fps": 60,
   "duration": 0.62,
   "loop": false,
   "stance": "relaxed",
@@ -38,6 +38,7 @@
   "layers": [
     {
       "weaponIk": "R",
+      "curve": "flow",
       "mode": "set",
       "leadWith": "cuttingEdge",
       "elbowDrop": 0.72,
@@ -57,8 +58,7 @@
             -0.25,
             0.0,
             0.97
-          ],
-          "ease": "out"
+          ]
         },
         {
           "t": 0.11,
@@ -75,8 +75,7 @@
             -0.36,
             -0.25,
             0.9
-          ],
-          "ease": "whipIn"
+          ]
         },
         {
           "t": 0.18,
@@ -94,7 +93,7 @@
             -0.66,
             0.56
           ],
-          "ease": "linear"
+          "speed": 1.6
         },
         {
           "t": 0.25,
@@ -111,8 +110,7 @@
             -0.44,
             -0.78,
             0.44
-          ],
-          "ease": "out"
+          ]
         },
         {
           "t": 0.44,
@@ -129,8 +127,7 @@
             -0.26,
             -0.05,
             0.96
-          ],
-          "ease": "inOut"
+          ]
         },
         {
           "t": 0.62,

@@ -10,6 +10,14 @@ Pipeline:
      assembles the Wandering Years character (base + overlay) and fits rest rotations to the clip pack.
   3. Rotation channels for the 57 joints are grafted into the exported GLB so Engine `FirstPersonArms`
      loads and plays all 23 clips directly.
+
+`--groups sword,spear` instead rebakes only the named clip groups and swaps them into the existing
+`--out` GLB. The body and every other clip keep their exact data, so tuning melee cannot move the
+firearm poses. Firearm groups need the off-hand post-solve and are only rebuilt by a full export.
+
+The shipped spear clips were baked before the 2026-12-21 arm solver. Their authored hold is outside the
+arm's joint limits, and rebaking them (by `--groups spear` or a full export) swings the point right and
+puts the left sleeve over the crosshair. Re-key `fps_spear_thrust` before rebaking that group.
 """
 
 import argparse
@@ -183,6 +191,58 @@ def graft_clip_packs(model_glb: Path, pack_glbs: list[Path], out_glb: Path) -> l
     g["animations"] = anims
     write_glb(out_glb, g, bin_data)
     return [a["name"] for a in anims]
+
+
+def replace_clips(glb_path: Path, pack_glbs: list[Path]) -> list[str]:
+    """Swap clips in `glb_path` for the same-named clips in `pack_glbs`, keeping clip order and all other data."""
+    src_g, src_bin = read_glb(glb_path)
+    dst_by_name = {nd.get("name"): i for i, nd in enumerate(src_g["nodes"]) if nd.get("name")}
+    fresh: dict[str, tuple[dict, dict, bytearray]] = {}
+    for pack in pack_glbs:
+        pack_g, pack_bin = read_glb(pack)
+        for anim in pack_g.get("animations", []):
+            fresh[anim["name"]] = (anim, pack_g, pack_bin)
+    missing = set(fresh) - {a["name"] for a in src_g["animations"]}
+    if missing:
+        raise RuntimeError(f"{glb_path.name} has no clips named {sorted(missing)}; run a full export")
+
+    # Clip data is one block at the end of the file: cut there, then write every clip back in order.
+    first_acc = min(s[k] for a in src_g["animations"] for s in a["samplers"] for k in ("input", "output"))
+    first_bv = min(acc["bufferView"] for acc in src_g["accessors"][first_acc:])
+    cut = src_g["bufferViews"][first_bv]["byteOffset"]
+    kept = src_g["bufferViews"][:first_bv]
+    if any(bv.get("byteOffset", 0) + bv["byteLength"] > cut for bv in kept) or any(
+        img.get("bufferView", -1) >= first_bv for img in src_g.get("images", [])
+    ):
+        raise RuntimeError(f"{glb_path.name}: clip data is not at the end of the file; run a full export")
+    g = {**src_g, "accessors": src_g["accessors"][:first_acc], "bufferViews": list(kept)}
+    bin_data = bytearray(src_bin[:cut])
+
+    anims = []
+    for old in src_g["animations"]:
+        anim, from_g, from_bin = fresh.get(old["name"], (old, src_g, src_bin))
+        is_new = old["name"] in fresh
+        acc_cache: dict[int, int] = {}
+        samplers, channels = [], []
+        for ch in anim["channels"]:
+            t = ch["target"]
+            node = t["node"]
+            if is_new:
+                node = dst_by_name.get(from_g["nodes"][node].get("name"))
+                if t["path"] != "rotation" or node is None:
+                    continue
+            s = anim["samplers"][ch["sampler"]]
+            for k in ("input", "output"):
+                if s[k] not in acc_cache:
+                    acc_cache[s[k]] = append_accessor(g, bin_data, from_g, from_bin, s[k])
+            channels.append({"sampler": len(samplers), "target": {"node": node, "path": t["path"]}})
+            samplers.append({**s, "input": acc_cache[s["input"]], "output": acc_cache[s["output"]]})
+        anims.append({**old, "samplers": samplers, "channels": channels})
+    g["animations"] = anims
+    tmp = glb_path.with_suffix(".tmp.glb")
+    write_glb(tmp, g, bin_data)
+    os.replace(tmp, glb_path)
+    return sorted(fresh)
 
 
 STATIC_POSE_CLIPS: set[str] = {
@@ -525,9 +585,25 @@ def main() -> None:
     ap.add_argument("--out", default=str(REPO_ROOT / "content/game/held/parahuman-traveler.glb"))
     ap.add_argument("--lod", default="medium", choices=["low", "medium"])
     ap.add_argument("--eye-clearance", type=float, default=0.24)
+    ap.add_argument("--groups", help="comma-separated clip groups to rebake into the existing --out GLB")
     args = ap.parse_args()
 
     studio = find_studio()
+    if args.groups:
+        names = [n.strip() for n in args.groups.split(",") if n.strip()]
+        swappable = {g[0]: g for g in CLIP_GROUPS if g[0] not in ("pistol", "rifle")}
+        unknown = [n for n in names if n not in swappable]
+        if unknown:
+            ap.error(f"--groups: {', '.join(unknown)} not one of {', '.join(swappable)}")
+        out_path = Path(args.out).resolve()
+        with tempfile.TemporaryDirectory() as td:
+            packs = [Path(td) / f"pack-{n}.glb" for n in names]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+                list(ex.map(lambda n, p: bake_group(studio, swappable[n], p, out_path), names, packs))
+            clips = replace_clips(out_path, packs)
+        print(json.dumps({"out": str(out_path), "bytes": out_path.stat().st_size, "replaced": clips}, indent=2))
+        return
+
     parahuman = find_parahuman()
     recipe_path = Path(args.recipe).resolve()
     bundle_dir = Path(args.bundle).resolve()

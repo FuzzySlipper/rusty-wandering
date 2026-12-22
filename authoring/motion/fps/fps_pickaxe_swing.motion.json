@@ -4,7 +4,7 @@
   "id": "fps_pickaxe_swing",
   "name": "FPS_Pickaxe_Swing",
   "description": "Heavy constant-depth downward cleave straight across center crosshair, off-screen bottom stop with zero sideways rotation, and unhurried return to vertical rest.",
-  "fps": 30,
+  "fps": 60,
   "duration": 0.78,
   "loop": false,
   "stance": "relaxed",
@@ -38,6 +38,7 @@
   "layers": [
     {
       "weaponIk": "R",
+      "curve": "flow",
       "mode": "set",
       "leadWith": "cuttingEdge",
       "elbowDrop": 0.68,
@@ -58,8 +59,7 @@
             -0.25,
             0.0,
             0.97
-          ],
-          "ease": "out"
+          ]
         },
         {
           "t": 0.16,
@@ -76,8 +76,7 @@
             -0.26,
             -0.25,
             0.93
-          ],
-          "ease": "whipIn"
+          ]
         },
         {
           "t": 0.25,
@@ -95,7 +94,7 @@
             -0.74,
             0.58
           ],
-          "ease": "linear"
+          "speed": 1.6
         },
         {
           "t": 0.34,
@@ -112,8 +111,7 @@
             -0.28,
             -0.84,
             0.46
-          ],
-          "ease": "out"
+          ]
         },
         {
           "t": 0.56,
@@ -130,8 +128,7 @@
             -0.25,
             -0.06,
             0.97
-          ],
-          "ease": "inOut"
+          ]
         },
         {
           "t": 0.78,

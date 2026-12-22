@@ -4,7 +4,7 @@
   "id": "fps_sword_slash",
   "name": "FPS_Sword_Slash",
   "description": "Sharp constant-depth diagonal slash straight across center crosshair, off-screen downward stop with zero sideways rotation/wiggle, and relaxed return to static vertical rest.",
-  "fps": 30,
+  "fps": 60,
   "duration": 0.58,
   "loop": false,
   "stance": "relaxed",
@@ -38,6 +38,7 @@
   "layers": [
     {
       "weaponIk": "R",
+      "curve": "flow",
       "mode": "set",
       "leadWith": "cuttingEdge",
       "elbowDrop": 0.72,
@@ -57,8 +58,7 @@
             -0.25,
             0.0,
             0.97
-          ],
-          "ease": "out"
+          ]
         },
         {
           "t": 0.09,
@@ -75,8 +75,7 @@
             -0.45,
             -0.25,
             0.86
-          ],
-          "ease": "whipIn"
+          ]
         },
         {
           "t": 0.15,
@@ -94,7 +93,7 @@
             -0.56,
             0.52
           ],
-          "ease": "linear"
+          "speed": 1.6
         },
         {
           "t": 0.22,
@@ -111,8 +110,7 @@
             -0.58,
             -0.68,
             0.45
-          ],
-          "ease": "out"
+          ]
         },
         {
           "t": 0.4,
@@ -129,8 +127,7 @@
             -0.3,
             -0.05,
             0.95
-          ],
-          "ease": "inOut"
+          ]
         },
         {
           "t": 0.58,
