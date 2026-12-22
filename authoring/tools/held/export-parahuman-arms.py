@@ -997,6 +997,7 @@ def main() -> None:
     ap.add_argument("--groups", help="comma-separated clip groups to rebake into the existing --out GLB")
     ap.add_argument("--keep", default="rifle", help="comma-separated clip groups a full export copies from --keep-from ('none' rebakes all)")
     ap.add_argument("--keep-from", help="GLB to copy the kept clips from (default: the existing --out GLB)")
+    ap.add_argument("--body-only", action="store_true", help="re-export the body/textures from --recipe while preserving all clips in --out verbatim")
     args = ap.parse_args()
 
     studio = find_studio()
@@ -1028,6 +1029,44 @@ def main() -> None:
     bundle_dir = Path(args.bundle).resolve()
     overlay_dir = Path(args.overlay).resolve() if args.overlay else None
     out_path = Path(args.out).resolve()
+
+    if args.body_only:
+        if not out_path.is_file():
+            ap.error(f"--body-only needs an existing GLB to preserve clips from; {out_path} is missing")
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            saved_clips = td_path / "existing-clips.glb"
+            shutil.copy2(out_path, saved_clips)
+            raw_glb = td_path / "body-57.glb"
+            export_cmd = [
+                parahuman, "export", str(bundle_dir), str(recipe_path), str(raw_glb),
+                "--lod", args.lod,
+                "--headless",
+                "--profile", "first-person",
+                "--eye-clearance", str(args.eye_clearance),
+                "--clip-pack", str(saved_clips),
+            ]
+            if overlay_dir is not None and overlay_dir.is_dir():
+                export_cmd.extend(["--overlay", str(overlay_dir)])
+            res = subprocess.run(export_cmd, check=True, capture_output=True, text=True)
+            meta = json.loads(res.stdout)
+            clips = graft_clip_packs(raw_glb, [saved_clips], out_path)
+        eye = meta["firstPersonAnchors"]["eye_rest"]
+        sh_r = meta["firstPersonAnchors"]["shoulder_r_rest"]
+        shoulder_cam = [round(-(sh_r[0] - eye[0]), 4), round(sh_r[1] - eye[1], 4), round(-(sh_r[2] - eye[2]), 4)]
+        print(json.dumps({
+            "out": str(out_path),
+            "bytes": out_path.stat().st_size,
+            "joints": meta["joints"],
+            "tris": meta["tris"],
+            "clipCount": len(clips),
+            "bodyOnly": True,
+            "eyeAnchorRest": eye,
+            "shoulderFromEyeCam": shoulder_cam,
+            "materials": meta["materials"],
+        }, indent=2))
+        return
+
     by_name = {g[0]: g for g in CLIP_GROUPS}
     keep = [n.strip() for n in args.keep.split(",") if n.strip() and n.strip() != "none"]
     if unknown := [n for n in keep if n not in by_name]:
