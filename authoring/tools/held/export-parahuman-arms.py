@@ -8,8 +8,9 @@ Pipeline:
      against each archetype's exact `asset-studio.weapon-rig/1` sidecar and merged into one pack.
   2. `rusty-parahuman`'s `parahuman export --profile first-person --headless --eye-clearance`
      assembles the Wandering Years character (base + overlay) and fits rest rotations to the clip pack.
-  3. Rotation channels for the 57 joints are grafted into the exported GLB so Engine `FirstPersonArms`
-     loads and plays all 23 clips directly.
+  3. Finish the Traveler's waxed coat sleeves and graft the rotation channels into the GLB
+     for Engine `FirstPersonArms` playback. Use `--sleeves-only` to refresh the existing GLB
+     with NumPy and Pillow, preserving all other mesh and animation data.
 
 Each group's archetype gives the plain clips (`FPS_Pistol_Idle`). Every other weapon of the family has its own
 copy, `FPS_Pistol_Idle@<weapon>`, with that weapon's grip and fingers at its first-person size; the game plays it
@@ -183,8 +184,11 @@ def append_accessor(dst_g: dict, dst_bin: bytearray, src_g: dict, src_bin: bytea
     return new_acc_idx
 
 
-def graft_clip_packs(model_glb: Path, pack_glbs: list[Path], out_glb: Path) -> list[str]:
+def graft_clip_packs(model_glb: Path, pack_glbs: list[Path], out_glb: Path, recipe: Path | None = None) -> list[str]:
     g, bin_data = read_glb(model_glb)
+    if recipe is not None:
+        from traveler_sleeves import finish_coat
+        finish_coat(g, bin_data, json.loads(recipe.read_text()))
     dst_by_name = {nd.get("name"): i for i, nd in enumerate(g["nodes"]) if nd.get("name")}
     anims = []
     for pack_glb in pack_glbs:
@@ -998,7 +1002,16 @@ def main() -> None:
     ap.add_argument("--keep", default="rifle", help="comma-separated clip groups a full export copies from --keep-from ('none' rebakes all)")
     ap.add_argument("--keep-from", help="GLB to copy the kept clips from (default: the existing --out GLB)")
     ap.add_argument("--body-only", action="store_true", help="re-export the body/textures from --recipe while preserving all clips in --out verbatim")
+    ap.add_argument("--sleeves-only", action="store_true", help="refresh the waxed coat in --out without regenerating the body or clips")
     args = ap.parse_args()
+
+    if args.sleeves_only:
+        from traveler_sleeves import finish_coat
+        out_path = Path(args.out).resolve()
+        g, data = read_glb(out_path)
+        finish_coat(g, data, json.loads(Path(args.recipe).read_text()))
+        write_glb(out_path, g, data)
+        return
 
     studio = find_studio()
     if args.groups:
@@ -1050,7 +1063,7 @@ def main() -> None:
                 export_cmd.extend(["--overlay", str(overlay_dir)])
             res = subprocess.run(export_cmd, check=True, capture_output=True, text=True)
             meta = json.loads(res.stdout)
-            clips = graft_clip_packs(raw_glb, [saved_clips], out_path)
+            clips = graft_clip_packs(raw_glb, [saved_clips], out_path, recipe_path)
         eye = meta["firstPersonAnchors"]["eye_rest"]
         sh_r = meta["firstPersonAnchors"]["shoulder_r_rest"]
         shoulder_cam = [round(-(sh_r[0] - eye[0]), 4), round(sh_r[1] - eye[1], 4), round(-(sh_r[2] - eye[2]), 4)]
@@ -1106,7 +1119,7 @@ def main() -> None:
 
         res = subprocess.run(export_cmd, check=True, capture_output=True, text=True)
         meta = json.loads(res.stdout)
-        clips = graft_clip_packs(raw_glb, group_packs, out_path)
+        clips = graft_clip_packs(raw_glb, group_packs, out_path, recipe_path)
         offhand_stats = post_solve_exported_glb(out_path, RIGS_DIR / "flintlock_musket.weapon-rig.json")
         if kept_pack is not None:
             replace_clips(out_path, [kept_pack])
