@@ -1885,6 +1885,62 @@
         "pixel"
       ],
       "source": "nb3-face-closeup"
+    },
+    {
+      "id": "wy-gloves-leather",
+      "slot": "body_skin",
+      "label": "Wandering Years Dark Leather Riding Gloves (19th-Century, Tintable)",
+      "file": "body_skin/wy-gloves-leather.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#6b4a36",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "gloves",
+        "leather",
+        "tintable",
+        "amiga",
+        "pixel"
+      ],
+      "source": "3d-projected-pixel-glove"
+    },
+    {
+      "id": "wy-gloves-buckskin",
+      "slot": "body_skin",
+      "label": "Wandering Years Weathered Buckskin Work Gloves (19th-Century, Tintable)",
+      "file": "body_skin/wy-gloves-buckskin.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#c4935a",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "gloves",
+        "buckskin",
+        "frontier",
+        "tintable",
+        "amiga",
+        "pixel"
+      ],
+      "source": "3d-projected-pixel-glove"
+    },
+    {
+      "id": "wy-gloves-fingerless",
+      "slot": "body_skin",
+      "label": "Wandering Years Marksman Fingerless Leather Gloves (19th-Century, Tintable)",
+      "file": "body_skin/wy-gloves-fingerless.png",
+      "blendMode": "tint-alpha",
+      "defaultTint": "#6b4c38",
+      "tags": [
+        "wandering-years",
+        "1840s",
+        "gloves",
+        "fingerless",
+        "shooter",
+        "tintable",
+        "amiga",
+        "pixel"
+      ],
+      "source": "3d-projected-pixel-glove"
     }
   ]
 }

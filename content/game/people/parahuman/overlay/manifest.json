@@ -6,8 +6,8 @@
   "facesIndex": "faces/index.json",
   "garmentsIndex": "garments/index.json",
   "wardrobeIndex": "wardrobe/index.json",
-  "totalBytes": 49506854,
-  "fileCount": 372,
+  "totalBytes": 49522458,
+  "fileCount": 375,
   "files": [
     {
       "path": "archetypes/wy-craftsman.json",
@@ -79,6 +79,24 @@
       "path": "archetypes/wy-woodsman.json",
       "bytes": 21177,
       "sha256": "cf3ea80b7398aab9a3a3290bf78002c01dc240b4c9e33594315d8fa7854ae4e7",
+      "kind": "asset"
+    },
+    {
+      "path": "faces/body_skin/wy-gloves-buckskin.png",
+      "bytes": 5311,
+      "sha256": "d67d16fd82faf5e7ef3889d419232f000fb35b82c61605541e6d9a1b3351a8a5",
+      "kind": "asset"
+    },
+    {
+      "path": "faces/body_skin/wy-gloves-fingerless.png",
+      "bytes": 4009,
+      "sha256": "6fbcf1a27a8c5210f3ba328a48f3c2dd651865d0f9a9d8e65ddddf3640866058",
+      "kind": "asset"
+    },
+    {
+      "path": "faces/body_skin/wy-gloves-leather.png",
+      "bytes": 4796,
+      "sha256": "0e8d0e3b9c11cae8347674778ef15e495f28afb65f39eee1b7d42f6739c49259",
       "kind": "asset"
     },
     {
@@ -569,9 +587,9 @@
     },
     {
       "path": "faces/index.json",
-      "bytes": 49112,
-      "sha256": "a5b42e78e62ae40be26019573d1ef653e29a1aceca2f4599fff2b35f80da0332",
-      "kind": "face-layer"
+      "bytes": 50600,
+      "sha256": "0ab734f66e5699b88946b78f1244bb0080dc32a943efb871e6a0e6d95151529a",
+      "kind": "index"
     },
     {
       "path": "faces/lips/wy-apothecary-m.png",
