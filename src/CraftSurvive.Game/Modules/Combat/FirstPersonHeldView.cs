@@ -98,10 +98,14 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Red Orchestra cheek-weld in rifle ADS (paired with spine.bend -26..-30 in the baked poses so the
     // torso/collar stay safely behind the camera). An aimed pistol is posed at arm's length and carried back
     // toward the eye. Keep authoring/motion/fps-context.json's clipOffsets equal to ClipCarry plus these.
-    private static readonly Vector3 RifleIdleCarryOffset = new(0.032f, -0.140f, 0.072f);
+    private static readonly Vector3 RifleIdleCarryOffset = new(0.052f, -0.030f, 0.072f);
     private static readonly Vector3 RifleAdsCarryOffset = new(-0.219f, -0.028f, 0.114f);
-    private static readonly Vector3 PistolIdleCarryOffset = new(0.036f, 0.044f, 0.288f);
+    private static readonly Vector3 PistolIdleCarryOffset = new(0.056f, 0.154f, 0.288f);
     private static readonly Vector3 PistolAdsCarryOffset = new(-0.064f, 0.061f, 0.108f);
+    // A gun at the hip points loosely ahead with its muzzle low, never at the crosshair: the shot is a raycast, and a
+    // level barrel hides the gun's side behind a line to the middle of the screen. Its clips are baked level, so the
+    // arms tilt about the shoulder until the gun is aimed. The same tilt is in authoring/motion/fps-context.json's clipTilts.
+    private const float HipGunPitchDegrees = -12f;
     // An aimed pistol is drawn through a narrower view, so its sights are large and the arm falls below the frame.
     // Keep it equal to fovDeg in authoring/motion/fps-context-pistol-aim.json.
     private const float PistolAdsFieldOfViewDegrees = 45f;
@@ -160,6 +164,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         float AdsTransitionSeconds = 0.30f,
         Vector3 IdleCarryOffset = default,
         Vector3 AdsCarryOffset = default,
+        float IdlePitchDegrees = 0f,
         float AdsFieldOfViewDegrees = 0f);
 
     private static readonly TwoHandOffGrip HeavyToolTwoHand = new(
@@ -240,6 +245,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         AdsAttackClip: new ArmClip("FPS_Pistol_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.125f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         AdsTransitionSeconds: 0.24f,
         IdleCarryOffset: PistolIdleCarryOffset,
+        IdlePitchDegrees: HipGunPitchDegrees,
         AdsCarryOffset: PistolAdsCarryOffset,
         AdsFieldOfViewDegrees: PistolAdsFieldOfViewDegrees);
 
@@ -255,6 +261,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         AdsAttackClip: new ArmClip("FPS_Rifle_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
         AdsTransitionSeconds: 0.34f,
         IdleCarryOffset: RifleIdleCarryOffset,
+        IdlePitchDegrees: HipGunPitchDegrees,
         AdsCarryOffset: RifleAdsCarryOffset);
 
     private static readonly MeleeAnimProfile StockedRevolverProfile = new(
@@ -270,6 +277,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         AdsAttackClip: new ArmClip("FPS_Rifle_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
         AdsTransitionSeconds: 0.30f,
         IdleCarryOffset: RifleIdleCarryOffset,
+        IdlePitchDegrees: HipGunPitchDegrees,
         AdsCarryOffset: RifleAdsCarryOffset);
 
     private static readonly MeleeAnimProfile HeavyLongarmProfile = new(
@@ -284,6 +292,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         AdsAttackClip: new ArmClip("FPS_HeavyLongarm_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.097f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         AdsTransitionSeconds: 0.38f,
         IdleCarryOffset: RifleIdleCarryOffset,
+        IdlePitchDegrees: HipGunPitchDegrees,
         AdsCarryOffset: RifleAdsCarryOffset);
 
     private MeleeAnimProfile ProfileForWeapon(string weaponId)
@@ -773,6 +782,8 @@ internal sealed class FirstPersonHeldView : IDisposable
             profile.IdleCarryOffset.Y + ((profile.AdsCarryOffset.Y - profile.IdleCarryOffset.Y) * adsSmooth),
             profile.IdleCarryOffset.Z + ((profile.AdsCarryOffset.Z - profile.IdleCarryOffset.Z) * adsDepthBlend));
 
+        Vector3 hipTurn = new(profile.IdlePitchDegrees * (1f - adsSmooth), 0f, 0f);
+
         if (armsPublished)
         {
             arms.Lead(frame with { Clip = FittedClip(arms, frame.Clip) }, leadDt);
@@ -781,14 +792,14 @@ internal sealed class FirstPersonHeldView : IDisposable
             (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
             (Vector3 landMove, Vector3 landTurn) = SampleLanding();
             arms.Carry = ClipCarry + profileCarry + swayMove + recoilMove + swapMove + holsterMove + landMove;
-            arms.CarryTurn = HeldFrames.Turn(swayTurn + recoilTurn + swapTurn + holsterTurn + landTurn);
+            arms.CarryTurn = HeldFrames.Turn(hipTurn + swayTurn + recoilTurn + swapTurn + holsterTurn + landTurn);
             ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim()) : null;
         }
         else
         {
             (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
             arms.Carry = ClipCarry + profileCarry + holsterMove;
-            arms.CarryTurn = HeldFrames.Turn(holsterTurn);
+            arms.CarryTurn = HeldFrames.Turn(hipTurn + holsterTurn);
             ridden = null;
         }
 

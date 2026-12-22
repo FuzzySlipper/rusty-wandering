@@ -12,6 +12,7 @@ For each weapon, in the clips the game picks for it (its own `<clip>@<weapon>`, 
   - a pistol is held by its handle, not by its trigger guard;
   - no pistol's handle runs through the thumb that should cross over it;
   - an aimed pistol's sleeve stays out of the view;
+  - a gun at the hip points loosely ahead with its muzzle low, not at the crosshair;
   - an aimed gun points down the view with its front sight on the middle of the view;
   - the camera's near plane never slices an aimed gun open, held still or kicking.
 
@@ -57,6 +58,7 @@ SLEEVE_TOP = 0.25  # An aimed pistol's sleeve stays in the bottom of the lower h
 CUFF_M, SLEEVE_RADIUS_M = 0.05, 0.05
 AIM_FOV_DEG = json.loads((ROOT / "authoring/motion/fps-context-pistol-aim.json").read_text())["camera"]["fovDeg"]
 NEAR_M = 0.05  # PlayerConstants.CameraNearDistance: nearer than this the camera slices the gun open.
+HIP_OFF_AXIS_DEG = 7.0  # A barrel nearer than this to the view's direction points at the crosshair. The shot is a raycast.
 PISTOL_SIGHT_DEG = 3.0  # How far each sight may sit from the crosshair.
 
 
@@ -214,14 +216,20 @@ def main():
     ap.add_argument("--arms", type=Path, default=HELD / "parahuman-traveler.glb")
     arms = Arms(ap.parse_args().arms)
     context = json.loads((ROOT / "authoring/motion/fps-context.json").read_text())
-    eye, offsets = context["camera"]["eyeAnchorM"], context["clipOffsets"]
+    eye, offsets, tilts = context["camera"]["eyeAnchorM"], context["clipOffsets"], context["clipTilts"]
     rigs = {p.name.removesuffix(".weapon-rig.json"): json.loads(p.read_text()) for p in (HELD / "rigs").glob("*.weapon-rig.json")}
     problems = []
 
     def view(clip, p):
         """A model point as the game's camera sees it: metres right, up and ahead."""
-        right, up, ahead = offsets[max((k for k in offsets if clip.startswith(k)), key=len)]
-        return [eye[0] - p[0] + right, p[1] - eye[1] + up, p[2] - eye[2] + ahead]
+        entry = lambda table: table.get(max((k for k in table if clip.startswith(k)), key=len, default=None))
+        seen, move, tilt = [eye[0] - p[0], p[1] - eye[1], p[2] - eye[2]], entry(offsets), entry(tilts)
+        if tilt:
+            turn, about = math.radians(tilt["pitchDeg"]), tilt["about"]
+            _, up, ahead = sub(seen, about)
+            seen[1] = about[1] + up * math.cos(turn) + ahead * math.sin(turn)
+            seen[2] = about[2] - up * math.sin(turn) + ahead * math.cos(turn)
+        return [a + b for a, b in zip(seen, move)]
 
     def check(weapon, clip, support):
         played = f"{clip}@{weapon}" if f"{clip}@{weapon}" in arms.clips else clip
@@ -280,6 +288,12 @@ def main():
                     off, at = away, frame
             if off > support:
                 problems.append(f"{weapon} in {played}: the support hand is {off:.0f} mm off the shaft at frame {at}")
+        if clip in ("FPS_Pistol_Idle", "FPS_Rifle_Idle"):
+            muzzle, held = rig["parts"]["muzzle"], arms.place(played, 0, "hand_r").then(socket)
+            barrel = sub(view(clip, held.point([p + d for p, d in zip(muzzle["point"], muzzle["dir"])])), view(clip, held.point(muzzle["point"])))
+            off = math.degrees(math.acos(barrel[2] / math.sqrt(dot(barrel, barrel))))
+            if off < HIP_OFF_AXIS_DEG:
+                problems.append(f"{weapon} in {played}: the gun points at the crosshair ({off:.0f}° off it); drop its muzzle")
         if clip.endswith("_Ads"):
             held = arms.place(played, 0, "hand_r").then(socket)
             rear, front = (view(clip, held.point(rig["parts"]["sights"][k])) for k in ("rear", "front"))

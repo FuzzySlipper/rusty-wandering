@@ -15,12 +15,20 @@
   },
   "clipOffsets": {
     "FPS_": [0.032, -0.012, -0.012],
-    "FPS_Rifle_": [0.064, -0.152, -0.084],
-    "FPS_HeavyLongarm_": [0.064, -0.152, -0.084],
+    "FPS_Rifle_": [0.084, -0.042, -0.084],
+    "FPS_HeavyLongarm_": [0.084, -0.042, -0.084],
     "FPS_Rifle_Ads": [-0.187, -0.040, -0.126],
     "FPS_HeavyLongarm_Ads": [-0.187, -0.040, -0.126],
-    "FPS_Pistol_": [0.068, 0.032, -0.300],
+    "FPS_Pistol_": [0.088, 0.142, -0.300],
     "FPS_Pistol_Ads": [-0.032, 0.049, -0.120]
+  },
+  "clipTilts": {
+    "FPS_Rifle_": { "pitchDeg": -12, "about": [0.1789, -0.2547, -0.1031] },
+    "FPS_HeavyLongarm_": { "pitchDeg": -12, "about": [0.1789, -0.2547, -0.1031] },
+    "FPS_Rifle_Ads": { "pitchDeg": 0, "about": [0.1789, -0.2547, -0.1031] },
+    "FPS_HeavyLongarm_Ads": { "pitchDeg": 0, "about": [0.1789, -0.2547, -0.1031] },
+    "FPS_Pistol_": { "pitchDeg": -12, "about": [0.1789, -0.2547, -0.1031] },
+    "FPS_Pistol_Ads": { "pitchDeg": 0, "about": [0.1789, -0.2547, -0.1031] }
   },
   "alignment": {
     "maxAimYawDeg": 12,
