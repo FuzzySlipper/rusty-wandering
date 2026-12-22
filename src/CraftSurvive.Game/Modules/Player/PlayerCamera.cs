@@ -19,6 +19,15 @@ internal sealed class PlayerCamera(IEngineContext engine) : IDisposable
     /// <summary>The vertical field of view, in degrees: the player's option (#9759), taken on the next publication.</summary>
     internal double FieldOfViewDegrees { get; set; } = PlayerConstants.CameraFieldOfViewDegrees;
 
+    /// <summary>How far the player is into aiming a gun, 0 to 1. The view narrows with it.</summary>
+    internal float Aiming { get; set; }
+
+    /// <summary>The arms' and gun's own field of view when fully aimed; 0 leaves it at the player's.</summary>
+    internal double AimedViewmodelFovDegrees { get; set; }
+
+    /// <summary>How much smaller aiming makes the view, by its half width: 1 at the hip.</summary>
+    internal float AimScale => 1f - ((1f - PlayerConstants.AimedViewScale) * Aiming);
+
     /// <summary>
     /// The far clip, in metres, taken on the next publication: far enough for all the far field draws
     /// (R9781-1), so its ground, not the sunk horizon beneath it, is what the player sees out to its reach.
@@ -72,12 +81,26 @@ internal sealed class PlayerCamera(IEngineContext engine) : IDisposable
         camera = null;
     }
 
+    /// <summary>A field of view whose half width is this many times that of <paramref name="degrees"/>.</summary>
+    private static double Narrowed(double degrees, double scale) => 2 * Math.Atan(Math.Tan(degrees * Math.PI / 360) * scale) * 180 / Math.PI;
+
+    /// <summary>The arms and gun keep the player's field of view while the world zooms, or ease to the aimed gun's own.</summary>
+    private double ViewmodelFovDegrees()
+    {
+        if (Aiming <= 0f) return 0d;
+        double aimed = AimedViewmodelFovDegrees > 0d
+            ? Math.Tan(AimedViewmodelFovDegrees * Math.PI / 360) / Math.Tan(FieldOfViewDegrees * Math.PI / 360)
+            : 1d;
+        return Narrowed(FieldOfViewDegrees, 1 + ((aimed - 1) * Aiming));
+    }
+
     private CameraDescriptor Descriptor(Vector3 eye, LookState look) => new(
         new CameraPose(eye, Angles.ToDegrees(look.PitchRadians), Angles.ToDegrees(look.YawRadians)),
         CameraBasisMode.Derived,
         default,
-        new CameraProjection(CameraProjectionKind.Perspective, FieldOfViewDegrees, 0d,
+        new CameraProjection(CameraProjectionKind.Perspective, Narrowed(FieldOfViewDegrees, AimScale), 0d,
             PlayerConstants.CameraNearDistance, FarDistance),
         new CameraViewport(PlayerConstants.CameraViewportOrigin, PlayerConstants.CameraViewportOrigin,
-            PlayerConstants.CameraViewportExtent, PlayerConstants.CameraViewportExtent));
+            PlayerConstants.CameraViewportExtent, PlayerConstants.CameraViewportExtent),
+        ViewmodelFovYDegrees: ViewmodelFovDegrees());
 }

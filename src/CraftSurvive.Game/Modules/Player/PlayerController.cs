@@ -48,6 +48,16 @@ internal sealed class PlayerController : IDisposable
         set => camera.FieldOfViewDegrees = value;
     }
 
+    /// <summary>Narrows the view as a gun is aimed (0 to 1); the gun itself eases to its own field of view.</summary>
+    internal void AimView(float aiming, float viewmodelFovDegrees)
+    {
+        camera.Aiming = aiming;
+        camera.AimedViewmodelFovDegrees = viewmodelFovDegrees;
+    }
+
+    /// <summary>A gun is up and its sights stand in for the crosshair.</summary>
+    internal bool AimingThroughSights => camera.Aiming > 0.35f;
+
     /// <summary>The first-person camera's far clip in metres: as far as the far field draws.</summary>
     internal double FarDistance
     {
@@ -378,7 +388,7 @@ internal sealed class PlayerController : IDisposable
         diagnostics.Capture(update.Input, updateCount);
         lastUpdatePositionBefore = playerLocal;
         PlayerInputFrame frame = input.Consume(update.Input, checked((float)step.ElapsedSeconds));
-        LookReceipt lookReceipt = Look.IntegrateClamped(new LookRequest(look, frame.LookDelta, PlayerBody.Look));
+        LookReceipt lookReceipt = Look.IntegrateClamped(new LookRequest(look, frame.LookDelta * camera.AimScale, PlayerBody.Look));
         look = lookReceipt.After;
         aimForward = lookReceipt.Forward;
 
@@ -1311,6 +1321,7 @@ internal sealed class PlayerController : IDisposable
         DebugRoom = debugRoom?.Spec.Id ?? string.Empty,
         Guideline = GuidelineHud?.Invoke() ?? string.Empty,
         Combat = CombatHud?.Invoke() ?? string.Empty,
+        AimingThroughSights = AimingThroughSights,
     };
 
     private FootingSample ResolveFooting()

@@ -129,6 +129,7 @@ internal static class ProductUiProjection
             AddText("debugRoom", facts.DebugRoom ?? string.Empty);
             AddText("guideline", facts.Guideline ?? string.Empty);
             AddText("combat", facts.Combat ?? string.Empty);
+            AddNumber("aiming", facts.AimingThroughSights ? 1d : 0d);
         }
 
         if (discovery is DiscoveryUiFacts journal)

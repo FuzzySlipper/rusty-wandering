@@ -9,7 +9,11 @@ For each weapon, in the clips the game picks for it (its own `<clip>@<weapon>`, 
   - on two-handed tools and long guns the support hand is on the shaft, in the ready pose and through the strike;
   - no wrist bends so far that the Engine would turn the hand, and the weapon with it, off the clip;
   - a gun comes back to its hold after a shot;
-  - an aimed gun points down the view with its sights just under the crosshair.
+  - a pistol is held by its handle, not by its trigger guard;
+  - no pistol's handle runs through the thumb that should cross over it;
+  - an aimed pistol's sleeve stays out of the view;
+  - an aimed gun points down the view with its front sight on the middle of the view;
+  - the camera's near plane never slices an aimed gun open, held still or kicking.
 
 It reads the shipped GLB and the weapon rigs, needs only the standard library, and runs in scripts/check-product.sh.
 """
@@ -36,13 +40,23 @@ CLIPS = {
 }
 RIFLE_CLIPS = ("FPS_Rifle_Idle", "FPS_Rifle_Fire", "FPS_Rifle_Ads", "FPS_Rifle_Ads_Fire")
 
+# The guns FirstPersonHeldView gives its HeavyLongarmProfile.
+HEAVY_SHOTS = ("flintlock_musket", "rifled_musket", "double_barrel_fowler", "coach_gun", "brass_blunderbuss")
 FINGER_DEG = 3.0  # The index finger is left out: it works the trigger.
 SHAFT_MM = 30.0  # From the middle of the closed fingers to the shaft's axis. The shafts' radius is about 22.
 CRADLE_MM = 115.0  # An open hand under a fore-end: its knuckles hang below the wood.
 SIGHT_TURN_DEG = 2.0
+LONG_GUN_TIP_DEG = 4.0
+FRONT_SIGHT_DEG = 0.5  # No crosshair shows while aiming, so the front sight has to be where the shot goes.
 WRIST_DEG = 1.0
 GRIP_MM = 45.0  # The fingers' middle from the grip point, along the handle.
 SETTLE_MM = 5.0
+HANDLE_RAKE_DEG = 20.0  # A pistol's handle leaves the barrel by at least this much.
+HANDLE_MM = 45.0  # From the middle of the three closed fingers' joints to the wood.
+SLEEVE_TOP = 0.25  # An aimed pistol's sleeve stays in the bottom of the lower half of the view.
+CUFF_M, SLEEVE_RADIUS_M = 0.05, 0.05
+AIM_FOV_DEG = json.loads((ROOT / "authoring/motion/fps-context-pistol-aim.json").read_text())["camera"]["fovDeg"]
+NEAR_M = 0.05  # PlayerConstants.CameraNearDistance: nearer than this the camera slices the gun open.
 PISTOL_SIGHT_DEG = 3.0  # How far each sight may sit from the crosshair.
 
 
@@ -128,6 +142,73 @@ def degrees_apart(a, b):
     return math.degrees(2 * math.acos(min(1.0, abs(dot(a, b)) / size)))
 
 
+def wood(path, all_parts=False):
+    """The corners of every triangle of a gun's wooden stock, or of the whole gun."""
+    raw = path.read_bytes()
+    size = struct.unpack("<I", raw[12:16])[0]
+    gltf, data = json.loads(raw[20:20 + size]), raw[28 + size:]
+
+    def read(index, kind):
+        acc = gltf["accessors"][index]
+        start = gltf["bufferViews"][acc["bufferView"]].get("byteOffset", 0) + acc.get("byteOffset", 0)
+        width = 3 if acc["type"] == "VEC3" else 1
+        return struct.unpack_from(f"<{acc['count'] * width}{kind}", data, start)
+
+    found = []
+    for mesh in gltf["meshes"]:
+        for prim in mesh["primitives"]:
+            if all_parts or "hickory" in gltf["materials"][prim["material"]]["name"]:
+                p = read(prim["attributes"]["POSITION"], "f")
+                order = read(prim["indices"], "I" if gltf["accessors"][prim["indices"]]["componentType"] == 5125 else "H")
+                corners = [p[3 * i:3 * i + 3] for i in order]
+                found += zip(corners[::3], corners[1::3], corners[2::3])
+    return found
+
+
+def cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def crosses(start, end, triangles):
+    """Whether the line between two points goes through any of the triangles."""
+    way = sub(end, start)
+    for a, b, c in triangles:
+        one, two = sub(b, a), sub(c, a)
+        h = cross(way, two)
+        d = dot(one, h)
+        if abs(d) < 1e-15:
+            continue
+        s = sub(start, a)
+        u = dot(s, h) / d
+        q = cross(s, one)
+        v = dot(way, q) / d
+        if u >= 0 and v >= 0 and u + v <= 1 and 0 <= dot(two, q) / d <= 1:
+            return True
+    return False
+
+
+def sliced(corners, half, wide):
+    """Whether a triangle, in the camera's metres right, up and ahead, crosses the near plane inside the view."""
+    for a, b in zip(corners, corners[1:] + corners[:1]):
+        if (a[2] - NEAR_M) * (b[2] - NEAR_M) < 0:
+            u = (NEAR_M - a[2]) / (b[2] - a[2])
+            if abs(a[0] + u * (b[0] - a[0])) < wide and abs(a[1] + u * (b[1] - a[1])) < half:
+                return True
+    return False
+
+
+def sleeve_top(view, clip, elbow, wrist):
+    """How far up the lower half of the aimed view the sleeve reaches: 0 at its bottom edge, 1 at its middle."""
+    half = math.tan(math.radians(AIM_FOV_DEG / 2))
+    length, top = math.dist(elbow, wrist), 0.0
+    for step in range(int((length - CUFF_M) / 0.01)):
+        t = (CUFF_M + 0.01 * step) / length
+        right, up, ahead = view(clip, [w + (e - w) * t for w, e in zip(wrist, elbow)])
+        if ahead > 0.05 and abs(right) < 1.7778 * half * ahead:
+            top = max(top, 1 + (up + SLEEVE_RADIUS_M) / (ahead * half))
+    return top
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arms", type=Path, default=HELD / "parahuman-traveler.glb")
@@ -153,15 +234,30 @@ def main():
                     for f, q in rig["fingerQuaternions"].items() if not f.startswith("index"))
         if worst[0] > FINGER_DEG:
             problems.append(f"{weapon} in {played}: {worst[1]} is {worst[0]:.0f}° from the weapon's solved grip")
-        if not clip.startswith(("FPS_Pistol", "FPS_Rifle")):
+        if not clip.startswith("FPS_Rifle"):
+            gun = clip.startswith("FPS_Pistol")
             held = arms.place(played, 0, "hand_r").then(socket)
-            knuckles = [arms.place(played, 0, f"{f}_02_r").move for f in ("index", "middle", "ring", "pinky")]
+            fingers = ("middle", "ring", "pinky") if gun else ("index", "middle", "ring", "pinky")  # A gun's is at the trigger.
+            knuckles = [arms.place(played, 0, f"{f}_02_r").move for f in fingers]
             grip = rig["parts"]["primaryGrip"]
             axis = held.direction(grip["axis"])
-            away = sub([sum(k[i] for k in knuckles) / 4 for i in range(3)], held.point(grip["point"]))
-            along = 1000 * dot(away, axis) / math.sqrt(dot(axis, axis))
+            axis = [c / math.sqrt(dot(axis, axis)) for c in axis]
+            away = sub([sum(k[i] for k in knuckles) / len(knuckles) for i in range(3)], held.point(grip["point"]))
+            along = 1000 * dot(away, axis)
             if abs(along) > GRIP_MM:
                 problems.append(f"{weapon} in {played}: the hand is {along:.0f} mm along the handle from its grip")
+            if gun:
+                rake = math.degrees(math.acos(min(1.0, abs(dot(grip["axis"], rig["parts"]["muzzle"]["dir"])))))
+                if rake < HANDLE_RAKE_DEG:
+                    problems.append(f"{weapon}: its grip runs along the barrel ({rake:.0f}° off it), not down the handle")
+                stock = [[held.point(p) for p in t] for t in wood(HELD / f"{weapon}.glb")]
+                thumb = [arms.place(played, 0, f"thumb_0{n}_r").move for n in (1, 2, 3)]
+                if any(crosses(a, b, stock) for a, b in zip(thumb, thumb[1:])):
+                    problems.append(f"{weapon} in {played}: the handle runs through the thumb")
+                middle = [sum(k[i] for k in knuckles) / 3 for i in range(3)]
+                off = 1000 * min(math.dist(middle, p) for t in stock for p in t)
+                if off > HANDLE_MM:
+                    problems.append(f"{weapon} in {played}: the closed fingers are {off:.0f} mm off the handle")
         for side in ("r", "l") if support == SHAFT_MM else ("r",):
             joints = ("upperarm", "lowerarm", "hand", "index_01", "middle_01", "pinky_01")
             past, at = max((turned_back(*(arms.place(played, f, f"{j}_{side}").move for j in joints), left=side == "l"), f)
@@ -189,9 +285,16 @@ def main():
             rear, front = (view(clip, held.point(rig["parts"]["sights"][k])) for k in ("rear", "front"))
             line = sub(front, rear)
             pitch, yaw = (math.degrees(math.atan2(line[i], line[2])) for i in (1, 0))
-            if max(abs(pitch), abs(yaw)) > SIGHT_TURN_DEG:
+            # A long gun tips up a little to bring its front sight to the centre from under the eye.
+            if abs(yaw) > SIGHT_TURN_DEG or abs(pitch) > (SIGHT_TURN_DEG if clip.startswith("FPS_Pistol") else LONG_GUN_TIP_DEG):
                 problems.append(f"{weapon} in {played}: the sight line points {pitch:.1f}° up and {yaw:.1f}° right")
+            right, up = (math.degrees(math.atan2(front[i], front[2])) for i in (0, 1))
+            if max(abs(right), abs(up)) > FRONT_SIGHT_DEG:
+                problems.append(f"{weapon} in {played}: the front sight is {right:.1f}° right, {up:.1f}° up of the view's centre")
             if clip.startswith("FPS_Pistol"):
+                top = sleeve_top(view, clip, *(arms.place(played, 0, j).move for j in ("lowerarm_r", "hand_r")))
+                if top > SLEEVE_TOP:
+                    problems.append(f"{weapon} in {played}: the sleeve stands {100 * top:.0f}% up the lower half of the view")
                 for name, p in (("rear", rear), ("front", front)):
                     right, up = (math.degrees(math.atan2(p[i], p[2])) for i in (0, 1))
                     if abs(right) > PISTOL_SIGHT_DEG / 3 or not -PISTOL_SIGHT_DEG < up < 0:
@@ -209,6 +312,22 @@ def main():
                 off = max(1000 * math.dist(arms.place(base, 0, h).move, arms.place(played, last, h).move) for h in ("hand_r", "hand_l"))
                 if off > SETTLE_MM:
                     problems.append(f"{played}: ends {off:.0f} mm from {base}")
+
+    # An aimed gun is right under the eye, and a kick straight back pushes its lock through the camera's near plane.
+    for weapon, shot in [*((w, "FPS_Pistol_Ads_Fire") for w in FAMILIES["pistol"]),
+                         *((w, "FPS_HeavyLongarm_Ads_Fire" if w in HEAVY_SHOTS else "FPS_Rifle_Ads_Fire") for w in [*LONG_GUNS, STOCKED])]:
+        rig = rigs[weapon]
+        socket = Place(rig["socket"]["position"], rig["socket"]["quaternion"], [rig["socket"].get("scale", 1)] * 3)
+        gun = wood(HELD / f"{weapon}.glb", all_parts=True)
+        half = NEAR_M * math.tan(math.radians((AIM_FOV_DEG if "Pistol" in shot else context["camera"]["fovDeg"]) / 2))
+        for clip in ("FPS_Pistol_Ads" if "Pistol" in shot else "FPS_Rifle_Ads", shot):
+            played = f"{clip}@{weapon}" if f"{clip}@{weapon}" in arms.clips else clip
+            for frame in range(arms.frames(played)):
+                held = arms.place(played, frame, "hand_r").then(socket)
+                seen = {p: view(clip, held.point(p)) for p in {p for t in gun for p in t}}
+                if any(sliced([seen[p] for p in t], half, half * context["camera"]["aspect"]) for t in gun):
+                    problems.append(f"{weapon} in {played}: the camera's near plane slices the gun open in view at frame {frame}")
+                    break
 
     checked = set()
     for family, weapons in FAMILIES.items():

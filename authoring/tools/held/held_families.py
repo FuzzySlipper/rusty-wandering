@@ -11,7 +11,8 @@ FAMILIES: dict[str, list[str]] = {
     "pistol": ["flintlock_pistol", "percussion_pistol", "dueling_pistol", "percussion_revolver",
                "dragoon_revolver", "pepperbox_revolver", "pocket_derringer"],
 }
-# The long guns share one solved grip, so they share its clips. The Dragoon with its shoulder stock plays its own
+# The long guns share one solved grip, so they share its clips, but each has its own aimed ones, which put its front
+# sight on the view's centre. The Dragoon with its shoulder stock plays its own
 # copies of them.
 LONG_GUNS = ["flintlock_musket", "rifled_musket", "double_barrel_fowler", "coach_gun", "brass_blunderbuss",
              "military_rifle", "percussion_rifle", "kentucky_rifle", "cavalry_carbine", "breech_carbine",

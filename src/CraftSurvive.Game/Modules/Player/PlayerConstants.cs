@@ -113,6 +113,9 @@ internal static class PlayerConstants
     internal const int MaximumBrushRadius = 2;
 
     internal const double CameraFieldOfViewDegrees = 70d;
+
+    /// <summary>Aiming a gun shows this much of the view's width: 70 degrees narrows to 51.</summary>
+    internal const float AimedViewScale = 0.68f;
     internal const double CameraNearDistance = 0.05d;
     /// <summary>The camera's least far clip; the far field's extent raises it (<see cref="Terrain.FarField.FarthestMetres"/>).</summary>
     internal const double CameraFarDistance = 1_000d;

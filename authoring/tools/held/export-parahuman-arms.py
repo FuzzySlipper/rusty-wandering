@@ -44,7 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
-from held_families import FAMILIES, STOCKED, STOCKED_CLIPS
+from held_families import FAMILIES, LONG_GUNS, STOCKED, STOCKED_CLIPS
 from wrist_range import turned_back
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -115,7 +115,7 @@ SOLVED_EACH = ("heavy_tool", "pistol")
 # Aiming poses whose hand is placed per weapon, so each one's own sights sit just under the crosshair.
 # Each names the clip whose carry the game adds to it (`clipOffsets` in the FPS context).
 SIGHTED_POSES = {"fps_pistol_ads.pose.json": "FPS_Pistol_Ads"}
-SIGHT_DROP_M = 0.010
+SIGHT_DROP_M = 0.004
 
 
 def find_studio() -> str:
@@ -727,7 +727,7 @@ class ClipPoser:
 
 
 # Where an aiming elbow may point, lowest first: down with less or more to the right (the arms face +Z).
-AIMING_ELBOWS = [np.array([-out, -1.0, 0.0]) for out in (0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0, 3.0)]
+AIMING_ELBOWS = [np.array([-out, -1.0, 0.0]) for out in (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0, 3.0)]
 
 
 def drop_aiming_elbow(glb_path: Path) -> None:
@@ -870,6 +870,50 @@ def steady_long_gun_shots(glb_path: Path) -> None:
     write_glb(glb_path, g, bd)
 
 
+# Where an aimed long gun's sights go, in metres above the view's centre line. The front sight is the aim: nothing else
+# marks it once the crosshair is gone. The eye stays a little over the breech, so the barrel is seen from above.
+LONG_GUN_SIGHTS_UP = {"rear": -0.026, "front": -0.002}
+# The revolving rifle's hammer stands so far back that the camera's near plane slices it, so it is held further out.
+LONG_GUN_FORWARD_M = {"revolving_rifle": 0.035}
+LONG_GUN_AIMS = ("FPS_Rifle_Ads", "FPS_Rifle_Ads_Fire", "FPS_HeavyLongarm_Ads_Fire")
+
+
+def sight_long_guns(glb_path: Path, out_pack: Path) -> Path:
+    """Each long gun's own aimed clips, with the gun and both hands moved so its front sight is on the view's centre."""
+    g, bd = read_glb(glb_path)
+    clips = {a["name"]: a for a in g["animations"]}
+    context = json.loads(FPS_CTX.read_text())
+    right, up, ahead = context["clipOffsets"]["FPS_Rifle_Ads"]
+    # A view point (right, up, ahead) in the arms' space, which faces +Z with its right along -X.
+    centre = np.array(context["camera"]["eyeAnchorM"]) + np.array([right, -up, -ahead])
+    fitted = []
+    for weapon in [*LONG_GUNS, STOCKED]:
+        rig = load_rig(weapon)
+        # The stocked revolver already has copies of its own to start from.
+        source = {c: clips.get(f"{c}@{weapon}" if weapon == STOCKED else c) for c in LONG_GUN_AIMS}
+        aim = ClipPoser(g, bd, source["FPS_Rifle_Ads"])
+        hand = aim.world(aim.joint["hand_r"], 0)
+        socket = _q_to_mat(np.array(rig["socket"]["quaternion"])) * rig["socket"].get("scale", 1.0)
+        rear, front = (hand[:3, :3] @ (np.array(rig["socket"]["position"]) + socket @ np.array(rig["parts"]["sights"][k]))
+                       + hand[:3, 3] for k in ("rear", "front"))
+        goal = {k: centre + [0, LONG_GUN_SIGHTS_UP[k], (p - centre)[2] + LONG_GUN_FORWARD_M.get(weapon, 0)] for k, p in (("rear", rear), ("front", front))}
+        turn = _q_to_mat(_q_from_two_vecs(front - rear, goal["front"] - goal["rear"]))
+        for name, anim in source.items():
+            if anim is None:
+                continue
+            poser = ClipPoser(g, bd, anim)
+            for f in range(poser.frames):
+                for side, was in [(s, poser.world(poser.joint[f"hand_{s}"], f)) for s in "rl"]:
+                    poser.reach(side, f, goal["front"] + turn @ (was[:3, 3] - front), turn @ was[:3, :3])
+            own = {**anim, "name": f"{name}@{weapon}",
+                   "samplers": [{**s, "output": append_accessor(g, bd, g, bd, s["output"])} for s in anim["samplers"]]}
+            write_tracks(g, bd, own, poser)
+            fitted.append(own)
+    g["animations"] = fitted
+    write_glb(out_pack, g, bd)
+    return out_pack
+
+
 def write_tracks(g: dict, bd: bytearray, anim: dict, poser: ClipPoser) -> None:
     for ch in anim["channels"]:
         acc = g["accessors"][anim["samplers"][ch["sampler"]]["output"]]
@@ -969,6 +1013,8 @@ def main() -> None:
             if "stocked" in names:
                 steady_long_gun_shots(out_path)
             clips += replace_clips(out_path, [refit(out_path, names, Path(td) / "refit.glb")])
+            if "stocked" in names:
+                clips += replace_clips(out_path, [sight_long_guns(out_path, Path(td) / "sighted.glb")])
             freeze_static_poses(out_path)
             if "heavy_tool" in names:
                 slide_support_hand(out_path)
@@ -1028,6 +1074,7 @@ def main() -> None:
         replace_clips(out_path, own_packs)
         steady_long_gun_shots(out_path)
         replace_clips(out_path, [refit(out_path, [*by_name, "stocked"], td_path / "refit.glb")])
+        replace_clips(out_path, [sight_long_guns(out_path, td_path / "sighted.glb")])
         freeze_static_poses(out_path)
         slide_support_hand(out_path)
         drop_aiming_elbow(out_path)

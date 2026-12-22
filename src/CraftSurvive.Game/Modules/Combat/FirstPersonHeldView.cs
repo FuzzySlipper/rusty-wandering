@@ -96,12 +96,18 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Firearm presentation offsets bring 19th-century stocks, lockplates, flintlock cocks, and hammers
     // prominently into view with minimal arm dominance: STALKER/Silverballer lower-right at rest and
     // Red Orchestra cheek-weld in rifle ADS (paired with spine.bend -26..-30 in the baked poses so the
-    // torso/collar stay safely behind the camera). An aimed pistol is held out at arm's length instead, so its
-    // carry adds no depth. Keep authoring/motion/fps-context.json's clipOffsets equal to ClipCarry plus these.
+    // torso/collar stay safely behind the camera). An aimed pistol is posed at arm's length and carried back
+    // toward the eye. Keep authoring/motion/fps-context.json's clipOffsets equal to ClipCarry plus these.
     private static readonly Vector3 RifleIdleCarryOffset = new(0.032f, -0.140f, 0.072f);
     private static readonly Vector3 RifleAdsCarryOffset = new(-0.219f, -0.028f, 0.114f);
-    private static readonly Vector3 PistolIdleCarryOffset = new(0.050f, 0.027f, 0.228f);
-    private static readonly Vector3 PistolAdsCarryOffset = new(-0.064f, 0.061f, -0.012f);
+    private static readonly Vector3 PistolIdleCarryOffset = new(0.036f, 0.044f, 0.288f);
+    private static readonly Vector3 PistolAdsCarryOffset = new(-0.064f, 0.061f, 0.108f);
+    // An aimed pistol is drawn through a narrower view, so its sights are large and the arm falls below the frame.
+    // Keep it equal to fovDeg in authoring/motion/fps-context-pistol-aim.json.
+    private const float PistolAdsFieldOfViewDegrees = 45f;
+    // Ready and aimed holds are still poses, played at one time. A looped one starts its fade again each time round, so
+    // the arms never reach it and a gun's sights stay off the centre.
+    private const float HoldTime = 0f;
     private static readonly Vector3 ShoulderRest = new(0.1789f, -0.2547f, 0.1031f);
     private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
     private static readonly Vector3 DefaultHold = new(0f, -90f, 12f);
@@ -141,7 +147,6 @@ internal sealed class FirstPersonHeldView : IDisposable
     /// <summary>Per-archetype clip pairing, canonical palm hold orientation (degrees in HandFrame), and optional two-hand/ADS support.</summary>
     private readonly record struct MeleeAnimProfile(
         string IdleClip,
-        float IdleSeconds,
         ArmClip AttackClip,
         Vector3 HandHold,
         bool UsesClipLeftHand = false,
@@ -154,7 +159,8 @@ internal sealed class FirstPersonHeldView : IDisposable
         ArmClip? AdsAttackClip = null,
         float AdsTransitionSeconds = 0.30f,
         Vector3 IdleCarryOffset = default,
-        Vector3 AdsCarryOffset = default);
+        Vector3 AdsCarryOffset = default,
+        float AdsFieldOfViewDegrees = 0f);
 
     private static readonly TwoHandOffGrip HeavyToolTwoHand = new(
         // Left hand grips the lower haft (+0.20m toward butt) in lower-center-left while right hand grips higher up;
@@ -184,53 +190,45 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private static readonly MeleeAnimProfile SwordProfile = new(
         IdleClip: "FPS_Sword_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Sword_Slash", new ClipMarks(Start: 0f, Strike: 0.259f, Recover: 0.414f, End: 1.0f)) { Fade = 0.06f },
         HandHold: new Vector3(0f, -90f, 26f));
 
     private static readonly MeleeAnimProfile KnifeProfile = new(
         IdleClip: "FPS_Knife_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Knife_Slash", new ClipMarks(Start: 0f, Strike: 0.271f, Recover: 0.438f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, -90f, 20f));
 
     private static readonly MeleeAnimProfile HatchetProfile = new(
         IdleClip: "FPS_Hatchet_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Hatchet_Chop", new ClipMarks(Start: 0f, Strike: 0.290f, Recover: 0.452f, End: 1.0f)) { Fade = 0.06f },
         HandHold: new Vector3(0f, -90f, 14f));
 
     private static readonly MeleeAnimProfile TwoHandAxeProfile = new(
         IdleClip: "FPS_Pickaxe_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.321f, Recover: 0.487f, End: 1.0f)) { Fade = 0.07f },
         HandHold: new Vector3(0f, -76f, 14f),
         TwoHand: HeavyToolTwoHand);
 
     private static readonly MeleeAnimProfile PickaxeProfile = new(
         IdleClip: "FPS_Pickaxe_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.321f, Recover: 0.487f, End: 1.0f)) { Fade = 0.07f },
         HandHold: new Vector3(0f, -76f, 16f),
         TwoHand: HeavyToolTwoHand);
 
     private static readonly MeleeAnimProfile SpearProfile = new(
         IdleClip: "FPS_Spear_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Spear_Thrust", new ClipMarks(Start: 0f, Strike: 0.355f, Recover: 0.613f, End: 1.0f)) { Fade = 0.06f },
         HandHold: new Vector3(0f, -104f, 50f),
         TwoHand: PolearmTwoHand);
 
     private static readonly MeleeAnimProfile FistsProfile = new(
         IdleClip: "FPS_Fists_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Fists_Punch", new ClipMarks(Start: 0f, Strike: 0.333f, Recover: 0.583f, End: 1.0f)) { Fade = 0.06f },
         HandHold: DefaultHold,
         UsesClipLeftHand: true);
 
     private static readonly MeleeAnimProfile PistolProfile = new(
         IdleClip: "FPS_Pistol_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Pistol_Fire", new ClipMarks(Start: 0f, Strike: 0.125f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -96f),
         ReloadClip: "FPS_Pistol_Reload",
@@ -242,11 +240,11 @@ internal sealed class FirstPersonHeldView : IDisposable
         AdsAttackClip: new ArmClip("FPS_Pistol_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.125f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         AdsTransitionSeconds: 0.24f,
         IdleCarryOffset: PistolIdleCarryOffset,
-        AdsCarryOffset: PistolAdsCarryOffset);
+        AdsCarryOffset: PistolAdsCarryOffset,
+        AdsFieldOfViewDegrees: PistolAdsFieldOfViewDegrees);
 
     private static readonly MeleeAnimProfile RifleProfile = new(
         IdleClip: "FPS_Rifle_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Rifle_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -92f),
         TwoHand: LongarmForendTwoHand,
@@ -261,7 +259,6 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private static readonly MeleeAnimProfile StockedRevolverProfile = new(
         IdleClip: "FPS_Rifle_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_Rifle_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -94f),
         TwoHand: StockedRevolverTwoHand,
@@ -277,7 +274,6 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private static readonly MeleeAnimProfile HeavyLongarmProfile = new(
         IdleClip: "FPS_Rifle_Idle",
-        IdleSeconds: 0.1f,
         AttackClip: new ArmClip("FPS_HeavyLongarm_Fire", new ClipMarks(Start: 0f, Strike: 0.097f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -92f),
         TwoHand: LongarmForendTwoHand,
@@ -424,7 +420,6 @@ internal sealed class FirstPersonHeldView : IDisposable
     private string? activeOffHandId;
     private bool disposed;
 
-    private double idleClock;
     private float pendingLeadSeconds;
     private float swayPhase;
     private Vector3 swayMove;
@@ -491,12 +486,14 @@ internal sealed class FirstPersonHeldView : IDisposable
     internal bool OffHandItemLoaded(string itemId) => offHandItems.ContainsKey(itemId);
     internal string? GlbProblem => glbProblem;
     internal string StatusSummary => arms is not null
-        ? $"parahuman-traveler (weapon={shownWeaponId}, ready={weaponReady}, ads={IsAimingDownSights}{(glbProblem is not null ? $", glbErr={glbProblem}" : "")})"
+        ? $"parahuman-traveler (weapon={shownWeaponId}, ready={weaponReady}, ads={IsAimingDownSights}, clip={arms.Clip.Playing?.Clip} blend={arms.Clip.Blend:F2} wristTurnedBack={arms.WristClamp.Main.Clamped:F1}{(glbProblem is not null ? $", glbErr={glbProblem}" : "")})"
         : $"unavailable ({loadProblem ?? "not loaded"})";
 
     internal bool WeaponReady => weaponReady;
     internal bool IsAimingDownSights => aimingDownSights && weaponReady && WeaponCatalog.IsFirearm(shownWeaponId);
-    internal float AdsBlend => adsBlend;
+    /// <summary>How far the gun has come up to the eye, eased as its carry is, and the field of view it is aimed through.</summary>
+    internal (float Amount, float FieldOfViewDegrees) AimView =>
+        (adsBlend * adsBlend * (3f - (2f * adsBlend)), ProfileForWeapon(shownWeaponId).AdsFieldOfViewDegrees);
     internal bool BayonetFixed => bayonetFixed;
     internal bool ShoulderStockAttached => shoulderStockAttached;
 
@@ -614,7 +611,6 @@ internal sealed class FirstPersonHeldView : IDisposable
     {
         if (disposed || deltaSeconds <= 0f) return;
 
-        idleClock += deltaSeconds;
         pendingLeadSeconds += deltaSeconds;
 
         // Subtle walk/sprint figure-8 sway + stride pitch, damped down during an active weapon swing or iron-sight ADS;
@@ -761,12 +757,12 @@ internal sealed class FirstPersonHeldView : IDisposable
         else if (inAds && profile.AdsIdleClip is string adsIdle)
         {
             float adsFade = MathF.Max(0.12f, profile.AdsTransitionSeconds * 0.85f);
-            frame = new ArmClipFrame(adsIdle, (float)((idleClock / profile.IdleSeconds) % 1.0), Fade: adsFade);
+            frame = new ArmClipFrame(adsIdle, HoldTime, Fade: adsFade);
         }
         else
         {
             float idleFade = adsBlend > 0.01f ? MathF.Max(0.14f, profile.AdsTransitionSeconds * 0.85f) : 0.10f;
-            frame = new ArmClipFrame(profile.IdleClip, (float)((idleClock / profile.IdleSeconds) % 1.0), Fade: idleFade);
+            frame = new ArmClipFrame(profile.IdleClip, HoldTime, Fade: idleFade);
         }
 
         float adsSmooth = adsBlend * adsBlend * (3f - (2f * adsBlend));
@@ -1130,6 +1126,8 @@ internal sealed class FirstPersonHeldView : IDisposable
             return (Vector3.Zero, Vector3.Zero);
         float u = recoilElapsed / RecoilDurationSeconds;
         float wave = MathF.Sin(u * MathF.PI) * MathF.Pow(1f - u, 1.5f) * recoilStrength;
+        // An aimed gun is right in front of the eye and its clip already kicks: a second kick puts its lock in the camera.
+        wave *= 1f - adsBlend;
         return (new Vector3(0f, 0.015f * wave, 0.045f * wave), new Vector3(9f * wave, -4f * wave, 5f * wave));
     }
 

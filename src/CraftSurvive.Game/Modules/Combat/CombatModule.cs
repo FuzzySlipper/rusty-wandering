@@ -237,6 +237,8 @@ internal sealed class CombatModule : IProductModule
 
         float horizSpeed = new Vector2(player.Velocity.X, player.Velocity.Z).Length();
         heldView.Step(dt, horizSpeed, player.Grounded, swing.Busy);
+        (float aiming, float aimedFov) = heldView.AimView;
+        player.AimView(aiming, aimedFov);
     }
 
     public void Restart()

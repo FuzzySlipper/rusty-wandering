@@ -10,7 +10,7 @@
     "fovDeg": 70,
     "nearM": 0.05,
     "aspect": 1.7778,
-    "eyeAnchorM": [-0.003, 1.66, 0.075],
+    "eyeAnchorM": [-0.003, 1.66, 0.138],
     "fpsOffset": [0, 0, 0]
   },
   "clipOffsets": {
@@ -19,8 +19,8 @@
     "FPS_HeavyLongarm_": [0.064, -0.152, -0.084],
     "FPS_Rifle_Ads": [-0.187, -0.040, -0.126],
     "FPS_HeavyLongarm_Ads": [-0.187, -0.040, -0.126],
-    "FPS_Pistol_": [0.082, 0.015, -0.240],
-    "FPS_Pistol_Ads": [-0.032, 0.049, 0]
+    "FPS_Pistol_": [0.068, 0.032, -0.300],
+    "FPS_Pistol_Ads": [-0.032, 0.049, -0.120]
   },
   "alignment": {
     "maxAimYawDeg": 12,

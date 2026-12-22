@@ -485,6 +485,7 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
 
     latestValues = values;
     lowHealth.hidden = !(hpShare !== null && hpShare > 0 && hpShare <= LOW_HEALTH_SHARE);
+    reticle.hidden = (number(values, 'aiming') ?? 0) > 0;
     spores.hidden = (number(values, 'sporeMark') ?? 0) <= 0;
 
     // Unified C#-owned contextual prompt (#11308, #11785), rendered for the active input device.

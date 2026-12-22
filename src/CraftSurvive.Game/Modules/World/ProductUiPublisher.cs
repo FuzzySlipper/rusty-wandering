@@ -81,6 +81,9 @@ internal readonly record struct PlayerUiFacts(
     /// <summary>First-person combat weapon, arena AI state, and console button prompt.</summary>
     internal string Combat { get; init; } = string.Empty;
 
+    /// <summary>A gun's own sights are up, so the crosshair is not drawn.</summary>
+    internal bool AimingThroughSights { get; init; }
+
     /// <summary>True while the player stands inside a separate space (cave/dungeon or debug room) whose coordinates are not overworld coordinates (#11783 R11783-12).</summary>
     internal bool InSeparateSpace { get; init; }
 

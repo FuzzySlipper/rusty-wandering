@@ -36,7 +36,7 @@
     ]
   },
   "digits": "Measured",
-  "wrist": { "flexion": 70, "extension": 60, "radial": 45, "ulnar": 40, "roll": 125, "elbow": 30 },
+  "wrist": { "flexion": 70, "extension": 60, "radial": 45, "ulnar": 60, "roll": 125, "elbow": 30 },
   "palm": [0.002, 0.076, -0.018],
   "grip": {
     "main": {

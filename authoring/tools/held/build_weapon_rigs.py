@@ -77,13 +77,14 @@ ITEMS: list[tuple[str, str, str, str, dict]] = [
     # --- Pistols & Revolvers (7) ---
     # `pitch` sets how far the barrel stands above the line of the hand: 82 - pitch degrees. A wrist bends about 30
     # that way, so keep it near 54; at 34 no arm could level the sights.
-    ("flintlock_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 54}),
-    ("percussion_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 54}),
-    ("dueling_pistol", "pistol", "pistol", "R", {"primaryY": 0.05, "primaryZ": -0.015, "pitch": 54}),
-    ("percussion_revolver", "pistol", "pistol", "R", {"primaryY": 0.015, "primaryZ": -0.015, "pitch": 54}),
-    ("dragoon_revolver", "pistol", "pistol", "R", {"primaryY": 0.04, "primaryZ": -0.015, "pitch": 54, "offHandY": 0.16, "offHandZ": -0.012}),
-    ("pepperbox_revolver", "pistol", "pistol", "R", {"primaryY": 0.02, "primaryZ": -0.012, "pitch": 54}),
-    ("pocket_derringer", "pistol", "pistol", "R", {"primaryY": 0.005, "primaryZ": -0.010, "pitch": 54}),
+    # `web` seats the hand up the handle's back, so the thumb crosses over the wood and not through it.
+    ("flintlock_pistol", "pistol", "pistol", "R", {"handleAt": (-0.02, 0.005), "web": .035, "pitch": 32, "slide": .06}),
+    ("percussion_pistol", "pistol", "pistol", "R", {"handleAt": (-0.03, -0.01), "web": .048, "pitch": 18, "slide": 0.012}),
+    ("dueling_pistol", "pistol", "pistol", "R", {"handleAt": (-0.035, -0.015), "web": .052, "pitch": 8, "slide": .03}),
+    ("percussion_revolver", "pistol", "pistol", "R", {"handleAt": (-0.005, -0.005), "web": 0.052, "pitch": 4, "slide": 0.024}),
+    ("dragoon_revolver", "pistol", "pistol", "R", {"handleAt": (-0.012, -0.035), "web": 0.055, "pitch": 4, "slide": 0.010, "offHandY": 0.16, "offHandZ": -0.012}),
+    ("pepperbox_revolver", "pistol", "pistol", "R", {"handleAt": (-0.01, -0.02), "web": 0.052, "pitch": 6, "slide": 0.012}),
+    ("pocket_derringer", "pistol", "pistol", "R", {"handleAt": (-0.015, -0.005), "web": .035, "pitch": 28, "slide": .055}),
 
     # --- Longarms (11) ---
     ("flintlock_musket", "longarm", "longarm", "R", {"primaryY": -0.02, "primaryZ": -0.012, "offHandY": 0.30}),
@@ -229,6 +230,54 @@ def barrel_lines(points: np.ndarray, muzzle_y: float) -> tuple[np.ndarray, np.nd
     return rear, front, float(widest[:, 2].mean())
 
 
+def wooden_triangles(path: Path) -> np.ndarray:
+    """Every triangle of a gun's wooden stock, seen from the side: (n, 3, 2) of weapon Y and Z."""
+    b = path.read_bytes()
+    size = struct.unpack("<I", b[12:16])[0]
+    g, data = json.loads(b[20 : 20 + size]), b[28 + size :]
+
+    def read(index: int, kind: str, width: int) -> np.ndarray:
+        acc = g["accessors"][index]
+        view = g["bufferViews"][acc["bufferView"]]
+        start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        return np.frombuffer(data, kind, acc["count"] * width, start).reshape(-1, width)
+
+    found = []
+    for mesh in g["meshes"]:
+        for prim in mesh["primitives"]:
+            if "hickory" in g["materials"][prim["material"]]["name"]:
+                points = read(prim["attributes"]["POSITION"], "<f4", 3).astype(float)
+                wide = g["accessors"][prim["indices"]]["componentType"] == 5125
+                found.append(points[read(prim["indices"], "<u4" if wide else "<u2", 1).reshape(-1, 3)][:, :, 1:])
+    return np.concatenate(found)
+
+
+def handle_line(path: Path, near: tuple[float, float]) -> tuple[np.ndarray, np.ndarray, float]:
+    """The middle of a gun's handle beside `near` (weapon Y, Z), the way it runs up to the barrel, and its half depth.
+
+    A handle leaves the barrel at its own angle. A grip solved along the barrel instead leaves the wood across the
+    wrist and closes the fingers on the trigger guard."""
+    wood = wooden_triangles(path)
+    edges = np.concatenate([wood[:, [0, 1]], wood[:, [1, 2]], wood[:, [2, 0]]])
+    centre, axis = np.array(near, float), np.array([0.7, 0.7])
+
+    def middle(at: np.ndarray, along: np.ndarray) -> tuple[np.ndarray, float]:
+        across = np.array([-along[1], along[0]])
+        side = (edges - at) @ along
+        cut = side[:, 0] * side[:, 1] < 0
+        a, b, d = edges[cut, 0], edges[cut, 1], side[cut]
+        hits = ((a + (b - a) * (d[:, 0] / (d[:, 0] - d[:, 1]))[:, None]) - at) @ across
+        hits = hits[np.abs(hits) < 0.045]
+        return at + across * (hits.min() + hits.max()) / 2, float(hits.max() - hits.min()) / 2
+
+    for _ in range(12):
+        top, bottom = middle(centre + axis * 0.03, axis)[0], middle(centre - axis * 0.03, axis)[0]
+        axis = (axis + (top - bottom) / np.linalg.norm(top - bottom)) / 2
+        axis /= np.linalg.norm(axis)
+        centre, half = middle(centre, axis)
+    return centre, axis, half
+
+
 def r4(v) -> list[float]:
     return [round(float(x), 4) for x in v]
 
@@ -289,11 +338,17 @@ def build_meta(item_id: str, category: str, recipe: str, side: str, opts: dict) 
         py = float(opts.get("primaryY", -0.018))
         pz = float(opts.get("primaryZ", -0.012))
         rear, front, bore_z = barrel_lines(points, float(mx[1]))
+        grip_axis, half = [0, 1, 0], 0.017
+        if "handleAt" in opts:
+            (py, pz), along, half = handle_line(glb, opts["handleAt"])
+            grip_axis = r4([0.0, *along])
+            # The hand closes round this point, so one up the handle's back leaves room for the web of the thumb.
+            py, pz = np.array([py, pz]) + opts.get("web", 0.0) * np.array([-along[1], along[0]])
         parts["primaryGrip"] = {
             "point": r4([0.0, py, pz]),
-            "axis": [0, 1, 0],
+            "axis": grip_axis,
             "facing": [0, 0, -1],
-            "radiusM": 0.017,
+            "radiusM": round(half, 4),
             "lengthM": 0.11,
         }
         parts["muzzle"] = {
@@ -491,6 +546,9 @@ def solve_one(studio: str, entry: tuple[str, str, str, str, dict], render_proof:
         ]
         if category in ("pistol", "longarm"):
             cmd.extend(["--muzzle-axis", "+Y"])
+            if "handleAt" in opts:  # The measured handle, held where `slide` says and not up against the guard.
+                axis = ",".join(str(v) for v in meta["parts"]["primaryGrip"]["axis"])
+                cmd.extend(["--handle-axis", axis, "--stop", "mid"])
         else:
             cmd.extend(["--handle-axis", opts.get("handleAxis", "+Y")])
         if "slide" in opts:  # Metres along the handle, where the seating rule stops short of the grip.
