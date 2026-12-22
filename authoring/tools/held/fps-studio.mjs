@@ -107,7 +107,7 @@ export async function mount(container, ctx) {
           glb: 'content/game/held/parahuman-traveler.glb',
           camera: {
             fovDeg: 70,
-            eyeHeightM: 1.66,
+            eyeAnchorM: [-0.003, 1.66, 0.055],
             fpsOffset: [0, 0, 0],
           },
           default: true,
@@ -118,7 +118,7 @@ export async function mount(container, ctx) {
           recipe: 'authoring/assets/held/parahuman-traveler.json',
           camera: {
             fovDeg: 70,
-            eyeHeightM: 1.66,
+            eyeAnchorM: [-0.003, 1.66, 0.055],
             fpsOffset: [0, 0, 0],
           },
         },
@@ -137,7 +137,7 @@ export async function mount(container, ctx) {
       fovDeg: 70,
       nearM: 0.05,
       aspect: 16 / 9,
-      eyeHeightM: 1.66,
+      eyeAnchorM: [-0.003, 1.66, 0.055],
       fpsOffset: [0, 0, 0],
       crosshair: true,
       safeZone: true,
