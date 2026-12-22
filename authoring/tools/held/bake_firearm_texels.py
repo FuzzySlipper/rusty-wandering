@@ -4,8 +4,8 @@
     python3 -I authoring/tools/held/bake_firearm_texels.py [coach_gun ...] [--out-dir DIR]
 
 Start from the unscaled batch GLBs under authoring/assets/held (assets-sync.sh pull).
-The meshes are already unwrapped and painted. Keep their seams, contact colours,
-mechanical clips and sockets. Lay out the charts at the final size of the prop,
+The meshes are already unwrapped and painted. Fit the side hammers before laying
+out the charts, retaining the original mechanical clips and sockets. Work at final size,
 giving the near lockwork enough samples for a stepped, worn metal finish.
 """
 import argparse
@@ -31,6 +31,65 @@ BODY_DENSITY = 368
 LONGARM_LOCK_DENSITY = 640
 PISTOL_LOCK_DENSITY = 440
 STEEL = ("honed_steel", "forged_iron")
+HUB_RADIUS = 0.014
+SPUR_ROOT = 0.009
+LONGARM_SPUR_HEIGHT = 0.074
+
+
+def fit_side_hammer(points, normals, pivot, flintlock, pistol):
+    """Shorten the high arch and the thumb spur, keeping the axle and striking edge fixed.
+
+    Coordinates are in metres from the hinge, +Y down the barrel and +Z up.
+    Both halves of a double gun use the same profile. The three centre hammers
+    also serve as rear sights, so they keep their measured outline.
+    """
+    local = points - pivot
+    # The lower edge of the forward cup meets the cap. The flintlock has
+    # several meshes sharing the hinge, with the flint ahead of the jaws.
+    if flintlock:
+        contact = 0.078 if pistol else 0.069
+        rise = 0.14 if pistol else 0.21
+    else:
+        nose = local[local[:, 1] == local[:, 1].max()]
+        contact = nose[:, 2].min()
+        rise = 0.13 if pistol else 0.18
+        trim = 0.30 if pistol else 0.60
+        # Roll the long gun's thumb spur down towards the arch. A tall
+        # upturned end swings back through the bottom of the aimed view.
+        reach = max(-local[:, 1].min() - SPUR_ROOT, 0.0)
+        peak = local[:, 2].max()
+        slope = 0.18 * trim
+        if not pistol and reach:
+            excess = peak - rise * (peak - HUB_RADIUS) - LONGARM_SPUR_HEIGHT
+            slope = max(slope, excess / reach)
+
+    def profile(local):
+        x, y, z = local.T
+        above_boss = np.maximum(z - HUB_RADIUS, 0)
+        crown = np.maximum(z - contact, 0)
+        if flintlock:
+            # Bring the screw and swan neck down together. Fade to zero at
+            # the forward jaw so the edge of the flint stays put.
+            rear = np.clip((0.042 - y) / 0.028, 0, 1)
+            forward = (0.004 if pistol else 0.010) * np.minimum(above_boss / 0.060, 1)
+            y = y + forward * rear
+            z = z - rise * above_boss * rear - 0.29 * crown * (1 - rear)
+        else:
+            # Pull in the swept-back tab. Its reach towards the camera
+            # magnifies the last few millimetres disproportionately.
+            rear = np.clip((0.030 - y) / 0.016, 0, 1)
+            overhang = np.maximum(-y - SPUR_ROOT, 0) * np.minimum(above_boss / 0.040, 1)
+            y = y + trim * overhang
+            z = z - rise * above_boss * rear - 0.38 * crown * (1 - rear) - slope * overhang
+        return np.column_stack((x, y, z))
+
+    # Transform the painted mesh's split normals with the local inverse
+    # transpose, preserving the smooth arch and the flat ends.
+    step = 1e-6
+    transpose = np.stack([(profile(local + d) - profile(local - d)) / (2 * step)
+                          for d in np.eye(3) * step], axis=1)
+    turned = np.linalg.solve(transpose, normals[:, :, None])[:, :, 0]
+    return profile(local) + pivot, turned / np.linalg.norm(turned, axis=1, keepdims=True)
 
 
 def components(triangles):
@@ -83,7 +142,7 @@ def raster(uv, faces, attrs, shape):
     return covered, samples[covered]
 
 
-def hammer_wear(tone, xyz, normals, bounds, grain):
+def hammer_wear(tone, xyz, normals, bounds, grain, detail):
     """Polished arrises, thumb serrations and the slot in the flintlock jaw screw."""
     low, high = bounds
     size = high - low
@@ -93,7 +152,7 @@ def hammer_wear(tone, xyz, normals, bounds, grain):
     across = np.abs(x - centre[0]) * 2 / max(size[0], 1)
     edge = (across > 0.68) & (np.abs(nx) < 0.95)
     tone += np.where(edge, 28 + 12 * grain, 0)
-    if size[1] > 32 and 28 < size[2] < 60:
+    if detail == "spur":
         # The short, swept thumb spur projects right back towards the eye.
         cut = (y - low[1] + high[2] - z) / 1.42
         top = (nz > 0.35) & (cut < 30) & (across < 0.72)
@@ -103,7 +162,7 @@ def hammer_wear(tone, xyz, normals, bounds, grain):
         end = (ny < -0.99) & (y < low[1] + 0.1) & (below < 12)
         file_marks = np.cos((x - centre[0]) * 1.55 + below * 0.8)
         tone[end] = (145 - 7 * below + 17 * file_marks + 5 * grain)[end]
-    elif low[2] > 100 and size[1] < 21 and size[2] > 18:
+    elif detail == "screw":
         below = high[2] - z
         tone += np.where(below < 3, 30, 0)
         tone -= np.where((below > 10) & (below < 12), 23, 0)
@@ -111,7 +170,7 @@ def hammer_wear(tone, xyz, normals, bounds, grain):
         tone[(nz > 0.95) & (slot < 1.2)] = 38
 
 
-def finish(samples, source, material, joint, bounds, near):
+def finish(samples, source, material, joint, bounds, near, detail):
     # The original orthographic bake sampled [0, size-1]. Reconstruct its
     # broad strokes here, then paint individual steps in the new UV grid.
     coords = samples[:, :2].T[::-1] * (np.array(source.shape[:2]) - 1)[:, None]
@@ -133,7 +192,7 @@ def finish(samples, source, material, joint, bounds, near):
         tone = (104 if steel else 77) + np.clip(value - 88, -48, 70) * 0.36
         tone += 14 * nz - 6 * nx + 6 * grain + 6 * fleck
         if moving:
-            hammer_wear(tone, xyz, samples[:, 5:], bounds * 1000, grain)
+            hammer_wear(tone, xyz, samples[:, 5:], bounds * 1000, grain, detail)
         metal = tone[:, None] * [0.95, 0.985, 1.04]
         weight = 0.88 if moving else 0.68 if near else 0.30
         paint = paint * (1 - weight) + metal * weight
@@ -152,18 +211,34 @@ def charts(gltf, data, source, pistol):
         view = gltf["bufferViews"][acc["bufferView"]]
         start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
         dtype = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}[acc["componentType"]]
-        width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}[acc["type"]]
         return np.frombuffer(data, dtype, acc["count"] * width, start).reshape(-1, width)
 
-    bones = [gltf["nodes"][idx]["name"] for idx in gltf["skins"][0]["joints"]]
+    skin = gltf["skins"][0]
+    bones = [gltf["nodes"][idx]["name"] for idx in skin["joints"]]
+    inverse_binds = read(skin["inverseBindMatrices"]).reshape(-1, 4, 4)
+    pivots = {i: np.linalg.inv(inverse_binds[i].T.astype(float))[:3, 3]
+              for i, name in enumerate(bones) if name in ("bone_hammer", "bone_hammer_l")}
     for prim in gltf["meshes"][0]["primitives"]:
         mat = gltf["materials"][prim["material"]]["name"].removeprefix("nb3_")
         attrs = prim["attributes"]
         faces = read(prim["indices"]).reshape(-1, 3)
-        positions = read(attrs["POSITION"]).astype(float)
+        xyz = read(attrs["POSITION"])
+        master = xyz.copy()
+        normals = read(attrs["NORMAL"])
         joints = read(attrs["JOINTS_0"])
+        for joint, pivot in pivots.items():
+            selected = joints[:, 0] == joint
+            if abs(pivot[0]) < 0.001 or not selected.any():
+                continue
+            xyz[selected], normals[selected] = fit_side_hammer(
+                xyz[selected], normals[selected], pivot, "bone_frizzen" in bones, pistol)
+            accessor = gltf["accessors"][attrs["POSITION"]]
+            accessor["min"] = xyz.min(axis=0).tolist()
+            accessor["max"] = xyz.max(axis=0).tolist()
+        positions = xyz.astype(float)
         uv = read(attrs["TEXCOORD_0"])
-        fields = np.column_stack((uv, positions, read(attrs["NORMAL"])))
+        fields = np.column_stack((uv, positions, normals))
         # Weld coincident points only to identify the part. For UVs keep
         # the export's hard-normal splits, even where two islands touch.
         _, welded = np.unique(positions, axis=0, return_inverse=True)
@@ -174,6 +249,15 @@ def charts(gltf, data, source, pistol):
             points = positions[verts]
             bounds = np.array([points.min(axis=0), points.max(axis=0)])
             joint = bones[joints[verts[0], 0]]
+            # Identify the original parts before the shorter spurs and jaws
+            # become similar in size. Paint on the final surface below.
+            detail = None
+            if joint.startswith("bone_hammer"):
+                _, length, height = np.ptp(master[verts], axis=0)
+                if length > 0.032 and 0.028 < height < 0.060:
+                    detail = "spur"
+                elif master[verts, 2].min() > 0.100 and length < 0.021 and height > 0.018:
+                    detail = "screw"
             # Grip is the origin, +Y is down the barrel, +Z is up.
             # Include fixed lockplates, tangs and caps with the moving parts,
             # but exclude long pieces passing through this region.
@@ -190,7 +274,7 @@ def charts(gltf, data, source, pistol):
                 size = np.ceil(local.max(axis=0)).astype(int) + GUTTER
                 mask, samples = raster(local, tris, fields[ids], tuple(size[::-1]))
                 tile = np.zeros((*mask.shape, 3), np.uint8)
-                tile[mask] = finish(samples, source, mat, joint, bounds, near)
+                tile[mask] = finish(samples, source, mat, joint, bounds, near, detail)
                 nearest = distance_transform_edt(~mask, return_distances=False, return_indices=True)
                 yield tile[tuple(nearest)], uv, ids, local
 
