@@ -29,9 +29,9 @@ env:
 
 jobs:
   propose:
-    # den-k8's self-hosted runner, as verify's product job.
+    # The den's self-hosted runners, as verify's check.
     runs-on: [self-hosted, den-llvmpipe]
-    # Includes up to an hour waiting for den-k8's lanes lock before the product check.
+    # Includes up to an hour waiting for the machine's lanes lock before the product check.
     timeout-minutes: 135
     steps:
       - uses: actions/checkout@v4
@@ -44,8 +44,9 @@ jobs:
       - run: npm install --global pnpm@10.15.0
 
       - name: Install the software Vulkan driver the runtime renderer draws with
-        # mesa-vulkan-drivers supplies llvmpipe (lavapipe); the runner has no GPU.
-        run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers libvulkan1
+        # mesa-vulkan-drivers supplies llvmpipe (lavapipe), which the check draws with whatever GPU the runner has.
+        # The runners are shared machines, so a driver already there is left at its version.
+        run: sudo apt-get update && sudo apt-get install --yes --no-upgrade mesa-vulkan-drivers libvulkan1
 
       - name: Get rusty
         run: |
@@ -83,14 +84,14 @@ jobs:
       - name: Check the product on the proposed pair
         # Every lane: a pin commit starts no verify run, so this is all it gets until the next push.
         if: steps.propose.outputs.changed == 'true'
-        # Under den-k8's lanes lock, as in the verify workflow.
+        # Under the machine's lanes lock, as in the verify workflow.
         env:
           CHECK_PRODUCT_DIR: ${{ runner.temp }}/check-product
           LANES_LOCK: /home/agent/build/wandering-lanes.lock
         run: |
           set -o pipefail
           mkdir -p "$(dirname "$LANES_LOCK")"
-          echo "Waiting for den-k8's lanes lock: $LANES_LOCK" | tee check.log
+          echo "Waiting for $(hostname)'s lanes lock: $LANES_LOCK" | tee check.log
           flock -o -w 3600 -E 75 "$LANES_LOCK" scripts/check-product.sh --managed 2>&1 | tee -a check.log
 
       - name: Advance the pin

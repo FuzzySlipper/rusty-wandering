@@ -4,13 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label to check on (den-m5 for that machine alone)"
+        default: den-llvmpipe
 
 permissions:
   contents: read
 
 # Share a group per ref (PR or branch) so a newer push cancels superseded queued or running checks.
 concurrency:
-  group: verify-${{ github.ref }}
+  group: verify-${{ github.ref }}-${{ inputs.runner || 'den-llvmpipe' }}
   cancel-in-progress: true
 
 env:
@@ -22,10 +27,10 @@ jobs:
   check:
     # The whole check is scripts/check-product.sh, the same command a machine on the den runs by hand:
     # the product build, the texture audit, the DOM companion, every managed lane, and the product
-    # served and walked on llvmpipe. den-k8's self-hosted runner: Ubuntu 26.04 and Mesa's llvmpipe like
-    # ubuntu-latest, with the den NAS mounted at /mnt/den-nas-backup. Its jobs queue while den-k8 is down.
-    runs-on: [self-hosted, den-llvmpipe]
-    # The check takes a few minutes; the rest is room to wait for den-k8's lanes lock (below).
+    # served and walked on llvmpipe. The self-hosted runners on den-k8 and den-m5 both carry
+    # den-llvmpipe, so either takes a job; only den-k8 mounts the den NAS, which the check does not read.
+    runs-on: [self-hosted, "${{ inputs.runner || 'den-llvmpipe' }}"]
+    # The check takes a few minutes; the rest is room to wait for the machine's lanes lock (below).
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -42,20 +47,21 @@ jobs:
           curl -fsSL "$RUSTY_INSTALLER" | bash -s -- --version "$pin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install the software Vulkan driver the runtime renderer draws with
-        # mesa-vulkan-drivers supplies llvmpipe (lavapipe); the runner has no GPU.
-        run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers libvulkan1
+        # mesa-vulkan-drivers supplies llvmpipe (lavapipe), which the check draws with whatever GPU the runner has.
+        # The runners are shared machines, so a driver already there is left at its version.
+        run: sudo apt-get update && sudo apt-get install --yes --no-upgrade mesa-vulkan-drivers libvulkan1
       - name: Check the product (scripts/check-product.sh --managed)
-        # Sessions run heavy lanes on den-k8 under the same lock; a WorldMap lane beside this check
+        # Sessions run heavy lanes on the runners' machines under the same lock; a WorldMap lane beside this check
         # can starve it of memory. Wait up to an hour for the lock, then fail with that reason.
         env:
           CHECK_PRODUCT_DIR: ${{ runner.temp }}/check-product
           LANES_LOCK: /home/agent/build/wandering-lanes.lock
         run: |
           mkdir -p "$(dirname "$LANES_LOCK")"
-          echo "Waiting for den-k8's lanes lock: $LANES_LOCK"
+          echo "Waiting for $(hostname)'s lanes lock: $LANES_LOCK"
           flock -o -w 3600 -E 75 "$LANES_LOCK" scripts/check-product.sh --managed || {
             status=$?
-            [ "$status" -eq 75 ] && echo "::error::den-k8's lanes lock stayed busy for an hour"
+            [ "$status" -eq 75 ] && echo "::error::$(hostname)'s lanes lock stayed busy for an hour"
             exit "$status"
           }
       - name: Keep the failed check's logs

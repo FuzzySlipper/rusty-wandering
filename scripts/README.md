@@ -17,7 +17,8 @@ installed runtime pack and is the only lane that can prove host-bound mechanisms
 load paths. A build passing is not evidence about the live lane.
 
 CI is `scripts/check-product.sh`: the verify workflow runs `scripts/check-product.sh --managed` on
-den-k8's self-hosted runner, and anyone can run the same command on a den machine. From a clean
+a self-hosted runner, den-k8's or den-m5's (both labelled `den-llvmpipe`; `gh workflow run verify.yml -f
+runner=den-m5` picks that one), and anyone can run the same command on a den machine. From a clean
 checkout of one commit it builds and stages the product, audits the terrain textures, type-checks the
 DOM companion, runs every managed lane (with `--managed`), and makes the one automated live check:
 it serves the product on llvmpipe alone, checks it keeps updating with a matching generator
@@ -25,11 +26,11 @@ fingerprint, and walks the player a short way on input with the client below. Ev
 walk draws a software-rendered frame, so the check walks 12 steps at a 1 m bar and the longer
 default is for a machine with a GPU. The engine-pair workflow runs the same check on its proposed
 pin, committed locally, before it pushes that commit; `--propose` tries a pair the same way by hand,
-without committing the pin. Both workflows take den-k8's lanes lock
+without committing the pin. Both workflows take the machine's lanes lock
 (`~/build/wandering-lanes.lock`, the agent account's) around the check, so a heavy lane a session
 runs there under `flock -o` on the same lock and a CI check never run side by side.
 
-Den-k8 is shared, and work that does not take the lock (another project's build, say) can still
+Both machines are shared, and work that does not take the lock (another project's build, say) can still
 starve a check of processor time. So a lane never judges its work by the clock: it waits with
 `Work.Until` and budgets with `Work.Used` (`tests/Shared/Work.cs`), which count the lane's own
 processor time. A starved lane then only takes longer, while one that stalls or runs away still
