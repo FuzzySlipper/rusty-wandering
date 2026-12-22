@@ -186,14 +186,17 @@ internal static class StageChecks
         reopened.Dispose();
     }
 
+    /// <summary>Processor time the stage's first pass may take.</summary>
+    private static readonly TimeSpan ReadyWork = TimeSpan.FromMinutes(5);
+
     private static void Ready(RiverStageModule module)
     {
-        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
-        while (!module.Ready && waited.Elapsed.TotalSeconds < 120)
+        Work.Wait ready = Work.Until(() =>
         {
-            module.Follow();
-            Thread.Sleep(20);
-        }
+            if (!module.Ready) module.Follow();
+            return module.Ready;
+        }, ReadyWork);
+        Check.That(ready.Done, $"the river stage is made ready off the update ({ready})");
     }
 
     private sealed class MemoryArchive : IRiverStageArchive

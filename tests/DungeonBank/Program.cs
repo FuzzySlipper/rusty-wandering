@@ -1188,15 +1188,11 @@ KarstCave.Result[] sharedKarst = [.. Enumerable.Range(1, 4).Select(seed => Karst
     (int x, int y, int z) chosen = (KarstCave.ChunksX, KarstCave.ChunksY, KarstCave.ChunksZ);
     KarstCave.ChunksX = 3;
     DungeonCandidate? background = null;
-    var waiting = System.Diagnostics.Stopwatch.StartNew();
-    while (background is null && waiting.Elapsed.TotalSeconds < 120)
-    {
-        background = generator.Finished<DungeonCandidate>("cave");
-        Thread.Sleep(20);
-    }
+    // Two caves of about a second each.
+    Work.Wait cave = Work.Until(() => (background = generator.Finished<DungeonCandidate>("cave")) is not null, TimeSpan.FromMinutes(3));
 
     (KarstCave.ChunksX, KarstCave.ChunksY, KarstCave.ChunksZ) = chosen;
-    Check.That(background is not null, "a cave asked for in the background must finish");
+    Check.That(background is not null, $"a cave asked for in the background must finish ({cave})");
     if (background is not null)
     {
         (ulong volumeHere, ulong placedHere) = CaveHashes(here);

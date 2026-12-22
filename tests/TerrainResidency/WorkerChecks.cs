@@ -9,8 +9,8 @@ namespace CraftSurvive.Game.Tests;
 /// </summary>
 internal static class WorkerChecks
 {
-    /// <summary>How long the checks wait for the workers before calling it a hang.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromMinutes(2);
+    /// <summary>Processor time the workers may take over the checks' chunks before it is called a fault.</summary>
+    private static readonly TimeSpan ChunkWork = TimeSpan.FromMinutes(5);
 
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(5);
 
@@ -87,15 +87,13 @@ internal static class WorkerChecks
 
     private static Dictionary<TerrainChunkAddress, TerrainChunkPreparer.Prepared> Drain(TerrainChunkPreparer preparer, IReadOnlyList<TerrainChunkAddress> chunks)
     {
-        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
-        do
+        Work.Wait drained = Work.Until(() =>
         {
-            Thread.Sleep(Poll);
             preparer.Collect();
-        }
-        while (preparer.Queued > 0 && waited.Elapsed < Patience);
+            return preparer.Queued == 0;
+        }, ChunkWork, Poll);
 
-        Check.That(preparer.Queued == 0, "the chunk workers did not finish");
+        Check.That(drained.Done, $"the chunk workers did not finish ({drained})");
         Dictionary<TerrainChunkAddress, TerrainChunkPreparer.Prepared> done = [];
         foreach (TerrainChunkAddress chunk in chunks)
         {

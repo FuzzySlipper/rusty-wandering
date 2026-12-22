@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
@@ -10,8 +9,8 @@ using CraftSurvive.Game.Tests;
 /// </summary>
 internal static class ArrivalChecks
 {
-    private const int WaitMs = 900_000;
-    private const int PollMs = 50;
+    /// <summary>Processor time a cold arrival's plan may take: it costs about 40 s.</summary>
+    private static readonly TimeSpan PlanWork = TimeSpan.FromMinutes(5);
 
     /// <summary>The ground about the arrival is read at columns this far apart.</summary>
     private const double SampleStepMetres = 32;
@@ -26,11 +25,11 @@ internal static class ArrivalChecks
         Check.That(!plan.PreparedNear(x, z, reach), "a cold arrival's plan is not prepared, and asking builds nothing");
         Check.That(plan.Planner.Counts.Built == 0, $"asking whether an arrival is prepared builds no system ({plan.Planner.Counts})");
 
-        Stopwatch clock = Stopwatch.StartNew();
         plan.PrepareNear(x, z, reach);
         plan.PrepareNear(x, z, reach);
-        while (!plan.PreparedNear(x, z, reach) && clock.ElapsedMilliseconds < WaitMs) Thread.Sleep(PollMs);
-        Check.That(plan.PreparedNear(x, z, reach), $"preparing an arrival builds its plan off the calling thread ({clock.ElapsedMilliseconds} ms, {plan.Planner.Counts})");
+        Work.Wait prepared = Work.Until(() => plan.PreparedNear(x, z, reach), PlanWork);
+        Console.WriteLine($"cold arrival plan: {prepared}");
+        Check.That(plan.PreparedNear(x, z, reach), $"preparing an arrival builds its plan off the calling thread ({prepared}, {plan.Planner.Counts})");
 
         // Everything the update reads about the arrival: the walked ground with its karst, the caves' boxes, the landmark cells.
         (int Skeletons, int Uncut, int Built) before = plan.Planner.Counts;

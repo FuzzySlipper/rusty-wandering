@@ -96,13 +96,26 @@ internal static class CaveChecks
             return clock.Elapsed.TotalMilliseconds / Math.Max(1, n);
         }
 
+        // The least of several runs, taken turn about: anything else on the machine only ever adds to a run, and a chunk
+        // that really costs more costs more in every one.
+        (double Cave, double Ground) Least(TerrainChunkAddress[] cave, TerrainChunkAddress[] plain)
+        {
+            const int Runs = 9;
+            double least = double.MaxValue, leastPlain = double.MaxValue;
+            for (int run = 0; run < Runs; run++)
+            {
+                least = Math.Min(least, Time(cave));
+                leastPlain = Math.Min(leastPlain, Time(plain));
+            }
+
+            return (least, leastPlain);
+        }
+
         TerrainChunkAddress[] round = [.. Enumerable.Range(-1, 3).SelectMany(dx => Enumerable.Range(-1, 3).Select(dy => new TerrainChunkAddress(inside.Chunk.X + dx, inside.Chunk.Y + dy, inside.Chunk.Z)))];
         long plainX = cave.BoxMaximum.X + 900, plainZ = cave.BoxMaximum.Z + 900;
         VoxelAddress plain = new(plainX, recipe.SurfaceAt(plainX, plainZ), plainZ);
         TerrainChunkAddress[] ground = [.. Enumerable.Range(-1, 3).SelectMany(dx => Enumerable.Range(-1, 3).Select(dy => new TerrainChunkAddress(plain.Chunk.X + dx, plain.Chunk.Y + dy, plain.Chunk.Z)))];
-        Time(round);
-        Time(ground);
-        double caveMs = Time(round), groundMs = Time(ground);
+        (double caveMs, double groundMs) = Least(round, ground);
         Console.WriteLine(System.FormattableString.Invariant(
             $"cave under the mouth at {mouth.X},{mouth.Z}: tendril {start}..{end}, box {cave.BoxMinimum}..{cave.BoxMaximum}; tendril wall {smooth}/{solid} smooth; a chunk round the tendril {caveMs:F2} ms, of plain ground {groundMs:F2} ms"));
         Check.That(caveMs < Math.Max(4d, groundMs * 3d), $"a chunk a tendril reaches must cost about what any chunk does ({caveMs:F2} ms against {groundMs:F2} ms)");

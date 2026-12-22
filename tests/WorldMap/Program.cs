@@ -45,11 +45,7 @@ try
             "a fresh store starts its first world in the background instead of generating it at startup");
         Check.Throws<InvalidOperationException>(() => _ = catalog.Current, "no world is readable before it is committed");
         WorldMapSave? first = null;
-        for (int poll = 0; poll < 600 && first is null; poll++)
-        {
-            first = catalog.TakePrepared();
-            if (first is null) Thread.Sleep(50);
-        }
+        Work.Until(() => (first = catalog.TakePrepared()) is not null, GenerationWork);
         Check.That(first is not null && first.Generation == 1 && first.Map.Configuration == TerrainConfiguration.Default,
             "the first world is the default configuration in the first generation namespace");
         Check.That(catalog.Commit(first!) && catalog.HasWorld, "an update commits the first world");
@@ -77,11 +73,7 @@ try
         catalog.BeginPrepare(777, 4096);
         Check.Throws<InvalidOperationException>(() => catalog.BeginPrepare(778, 4096), "only one world is prepared at a time");
         WorldMapSave? background = null;
-        for (int poll = 0; poll < 600 && background is null; poll++)
-        {
-            background = catalog.TakePrepared();
-            if (background is null) Thread.Sleep(50);
-        }
+        Work.Until(() => (background = catalog.TakePrepared()) is not null, GenerationWork);
         Check.That(background is not null && !catalog.Preparing, "a background preparation completes and is taken once");
         Check.That(background!.Map.Fingerprint == catalog.Prepare(777, 4096).Map.Fingerprint
             && background.Generation == catalog.Current.Generation + 1, "background and in-update preparation produce the same world");
@@ -168,11 +160,13 @@ try
         WorldCatalog restored = new(engine, store);
         // A restored continent is admitted once its arrival tile is rebuilt off-thread (#9551).
         Check.That(!restored.HasWorld && restored.Preparing, "a restored continent waits for its arrival tile without blocking load");
-        Stopwatch waited = Stopwatch.StartNew();
         WorldMapSave? admitted = null;
-        while (admitted is null && waited.ElapsedMilliseconds < PrefetchWaitMs) { admitted = restored.TakePrepared(); Thread.Sleep(20); }
+        Work.Wait restore = Work.Until(() => (admitted = restored.TakePrepared()) is not null, RestoreWork);
+        Console.WriteLine($"continent restore: {restore}");
         Check.That(admitted is not null && restored.Commit(admitted) && restored.HasWorld && MapRegions.For(restored.Current.Map).IsReady((0, 0)),
-            $"the restored continent is admitted with its arrival tile built ({waited.ElapsedMilliseconds} ms)");
+            $"the restored continent is admitted with its arrival tile built ({restore})");
+        // Without a world there is nothing more to compare, and reading it would end the lane before its other sections.
+        if (!restored.HasWorld) return;
         Check.That(restored.RestoreOutcome == "restored" && restored.GenerationMilliseconds == 0
             && restored.Current.Map.Fingerprint == continentFingerprint && restored.Current.Map.Configuration.Size == MapScale.DefaultContinentalSize,
             "a fresh host restores the continent from its save without generating it again");
@@ -243,16 +237,22 @@ partial class Program
     /// <summary>Region tile (0, 0) of the <see cref="ContinentSeed"/> continent (geography version 17, #11184); only geography changes update it.</summary>
     private const ulong RegionTileGolden = 0xf7274351182b343dUL;
     /// <summary>
-    /// A tile builds in about 1.5 s in Release on an idle machine; this wall-clock bound leaves room for a
-    /// heavily shared runner (5.6 s was seen at a load average of 40) while still catching a regression.
+    /// Processor time over all its threads, which a busy machine barely changes; the spare is for a slower one.
     /// </summary>
     private const double RegionTileBudgetMs = 8000;
     /// <summary>The steepest metre-to-metre rise across a seam may not exceed the steepest within a tile by more than this.</summary>
     private const double SeamStepAllowance = 1.25;
     private const double SeamProbeMetres = 3000;
-    // A world's start seats only the walked places about its arrival and port (MapRegions.PrepareArrival, #11514), so it does not grow
-    // with the settled land's places.
-    private const int PrefetchWaitMs = 60_000;
+    /// <summary>
+    /// Processor time a restored continent's arrival may take: it costs about 90 s, spread over some 45 s on 16 cores. A world's
+    /// start seats only the walked places about its arrival and port (MapRegions.PrepareArrival, #11514), so it does not grow with
+    /// the settled land's places.
+    /// </summary>
+    private static readonly TimeSpan RestoreWork = TimeSpan.FromMinutes(10);
+    /// <summary>Processor time a new world's generation may take off the update.</summary>
+    private static readonly TimeSpan GenerationWork = TimeSpan.FromMinutes(5);
+    /// <summary>Processor time the tiles along a route or a journey may take.</summary>
+    private static readonly TimeSpan PrefetchWork = TimeSpan.FromMinutes(5);
 
     /// <summary>Region tiles (#9550): deterministic, seamless in height and rivers, quick, and built ahead of a party.</summary>
     private static void RegionChecks(WorldMap continent)
@@ -261,13 +261,13 @@ partial class Program
         Stopwatch clock = Stopwatch.StartNew();
         MapDrainage drainage = regions.Drainage;
         double drainageMs = clock.Elapsed.TotalMilliseconds;
-        clock.Restart();
+        TimeSpan before = Work.Used;
         RegionTile origin = regions.Tile((0, 0));
-        double tileMs = clock.Elapsed.TotalMilliseconds;
+        double tileMs = (Work.Used - before).TotalMilliseconds;
         RegionTile east = regions.Tile((1, 0));
-        Console.WriteLine($"regions: drainage reaches={drainage.ReachCount} buildMs={drainageMs:F0}; tile (0,0) {origin.Map.Fingerprint:x16} buildMs={tileMs:F0} rivers={origin.Rivers.Reaches.Count}");
+        Console.WriteLine($"regions: drainage reaches={drainage.ReachCount} buildMs={drainageMs:F0}; tile (0,0) {origin.Map.Fingerprint:x16} workMs={tileMs:F0} rivers={origin.Rivers.Reaches.Count}");
         Check.That(drainage.ReachCount > 0 && origin.Rivers.Reaches.Count > 0, "the continent's drainage network reaches the arrival tile");
-        Check.That(tileMs < RegionTileBudgetMs, $"a region tile builds within its budget ({tileMs:F0} ms)");
+        Check.That(tileMs < RegionTileBudgetMs, $"a region tile builds within its budget ({tileMs:F0} ms of processor)");
         MapRegions.PrepareArrival(continent);
         Check.That(MapRegions.For(continent) == regions && regions.IsReady((0, 0)), "world preparation leaves the arrival tile built in the continent's one region cache");
         Check.That(origin.Map.Fingerprint == RegionTileGolden, $"the arrival tile matches its golden ({origin.Map.Fingerprint:x16})");
@@ -298,9 +298,8 @@ partial class Program
         // Within the lookahead (MapRegions.RouteAheadMetres), so the whole route is refined ahead.
         System.Numerics.Vector2[] route = [new(0, 0), new(6_000, 0), new(10_000, 4_000)];
         regions.PrefetchAhead(route[0], route);
-        clock.Restart();
-        while (regions.Pending > 0 && clock.ElapsedMilliseconds < PrefetchWaitMs) Thread.Sleep(50);
-        Check.That(regions.Pending == 0 && regions.IsReady(MapRegions.TileAt(10_000, 4_000)), $"tiles along a route are built ahead of the party ({clock.ElapsedMilliseconds} ms)");
+        Work.Wait prefetch = Work.Until(() => regions.Pending == 0, PrefetchWork);
+        Check.That(regions.Pending == 0 && regions.IsReady(MapRegions.TileAt(10_000, 4_000)), $"tiles along a route are built ahead of the party ({prefetch})");
     }
 
     /// <summary>Points 5 km inside each corner of the 390 km continent, all land for <see cref="ContinentSeed"/>: where #9551 audits precision.</summary>
@@ -512,7 +511,6 @@ partial class Program
 
     private const double CrossContinentPlanBudgetMs = 1000;
     private static readonly Vector2 CrossFrom = new(-135_000, 20_000), CrossTo = new(90_000, 80_000);
-    private const int RefineWaitMs = 90_000;
     private const float TravelProbeEast = 20_000, TravelProbeNorth = 8_000;
     private const int FastestSpeed = 4;
     private const double TravelTickSeconds = 0.05;
@@ -530,12 +528,12 @@ partial class Program
         Stopwatch clock = Stopwatch.StartNew();
         TravelCostModel cost = new(continent);
         double costMs = clock.Elapsed.TotalMilliseconds;
-        clock.Restart();
+        TimeSpan before = Work.Used;
         TravelRoute? across = TravelRouter.Plan(cost, CrossFrom, CrossTo, "far shore");
-        double planMs = clock.Elapsed.TotalMilliseconds;
+        double planMs = (Work.Used - before).TotalMilliseconds;
         Console.WriteLine($"continent travel: costMs={costMs:F0} planMs={planMs:F0} km={(across?.Metres ?? 0) / 1000:F0} days={TravelCalendar.Days(across?.Hours ?? 0):F0} daylightHoursPerDay={TravelCalendar.DaylightHoursPerDay:F1}");
         Check.That(across is not null && across.Metres >= Vector2.Distance(CrossFrom, CrossTo), "a route crosses the continent");
-        Check.That(planMs < CrossContinentPlanBudgetMs, $"a cross-continent route plans within its budget ({planMs:F0} ms)");
+        Check.That(planMs < CrossContinentPlanBudgetMs, $"a cross-continent route plans within its budget ({planMs:F0} ms of processor)");
         Check.That(across is not null && TravelCalendar.Describe(across.Metres, across.Hours).Contains("days", StringComparison.Ordinal)
             && TravelCalendar.Days(across.Hours) >= 30, "a crossing previews in days, and takes at least a month");
 
@@ -549,9 +547,9 @@ partial class Program
         PartyTravel party = new(new(0, 0));
         Check.That(party.Plan(cost, new(TravelProbeEast, TravelProbeNorth), "east") && party.Begin(), "a party sets out across the continent");
         int refinements = 0, synchronousBefore = regions.SynchronousBuilds;
-        clock.Restart();
-        while (party.State == TravelState.Travelling && clock.ElapsedMilliseconds < RefineWaitMs)
+        Work.Wait journey = Work.Until(() =>
         {
+            if (party.State != TravelState.Travelling) return true;
             party.Advance(PartyTravel.HoursPerSecond * FastestSpeed * TravelTickSeconds, _ => false);
             regions.PrefetchAhead(party.Position, party.Route?.Points);
             if (party.Refine(cost))
@@ -560,8 +558,9 @@ partial class Program
                 Check.That(Vector2.Distance(party.Route!.Points[0], party.Position) < 1, "refinement starts where the party stands");
             }
             if (regions.Pending > 0) Thread.Sleep(10);
-        }
-        Console.WriteLine($"continental journey: state={party.State} refinements={refinements} synchronousBuilds={regions.SynchronousBuilds - synchronousBefore} ms={clock.ElapsedMilliseconds}");
+            return false;
+        }, PrefetchWork, TimeSpan.Zero);
+        Console.WriteLine($"continental journey: state={party.State} refinements={refinements} synchronousBuilds={regions.SynchronousBuilds - synchronousBefore} {journey}");
         Check.That(party.State == TravelState.Arrived && refinements >= 1, $"the party arrives, refining its route as it travels ({refinements})");
         Check.That(regions.SynchronousBuilds == synchronousBefore, "ordinary travel never waits on a region tile: every tile it reads was built ahead");
 
@@ -580,18 +579,19 @@ partial class Program
         Check.That(boating.Afloat && walkRefinements <= 1, $"a party walking to its boat reaches the water, its walk refined once ({walkRefinements})");
         regions.Prefetch(3000, 0, TravelRouter.RefineAheadMetres);
         bool landed = false, tailRefined = false;
-        clock.Restart();
-        while (boating.State == TravelState.Travelling && clock.ElapsedMilliseconds < RefineWaitMs)
+        Work.Until(() =>
         {
+            if (boating.State != TravelState.Travelling) return true;
             boating.Advance(PartyTravel.HoursPerSecond * TravelTickSeconds, _ => false);
             landed |= !boating.Afloat;
             if (landed && boating.Refine(cost))
             {
                 tailRefined = boating.Route is { RefinedLegs: > 0 } tail && !tail.Afloat(0);
-                break;
+                return true;
             }
             if (regions.Pending > 0) Thread.Sleep(10);
-        }
+            return false;
+        }, PrefetchWork, TimeSpan.Zero);
 
         Check.That(landed && tailRefined, $"a party ashore past the water has its walk on refined again (landed={landed}, refined={tailRefined})");
     }

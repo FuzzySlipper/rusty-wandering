@@ -15,9 +15,8 @@ internal static class ResidencyHoldChecks
     /// <summary>The window's reach about the centre, in chunks: 81 chunks, nine of them round the player, so a hand-over can fill.</summary>
     private const int Reach = 4;
 
-    private static readonly TimeSpan Patience = TimeSpan.FromMinutes(2);
-    /// <summary>How long the cache write may take once the player stands: its rest is half a second of updates.</summary>
-    private static readonly TimeSpan Settling = TimeSpan.FromSeconds(15);
+    /// <summary>Processor time a wait may take, its workers' and its updates' together.</summary>
+    private static readonly TimeSpan ChunkWork = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan Update = TimeSpan.FromMilliseconds(5);
 
     internal static void Run()
@@ -61,10 +60,13 @@ internal static class ResidencyHoldChecks
         TerrainResidencyStreamer streamer = new(engine, policy, generator, cache, new TerrainOverlayState(config.Seed), config.Seed);
         try
         {
-            long started = Stopwatch.GetTimestamp(), lastHandOver = started;
+            // Taken before the update that hands over, and read after the next one's, so a pause between never looks like an early one.
+            long lastHandOver = Stopwatch.GetTimestamp();
             int nearBefore = 0, farBefore = 0, handOvers = 0, early = 0, miscounted = 0, nearWaited = 0;
-            while (streamer.ResidentCount < window.Count && Stopwatch.GetElapsedTime(started) < Patience)
+            Work.Wait filled = Work.Until(() =>
             {
+                if (streamer.ResidentCount >= window.Count) return true;
+                long before = Stopwatch.GetTimestamp();
                 streamer.Synchronize(session, center);
                 long now = Stopwatch.GetTimestamp();
                 int near = streamer.Resident.Count(Round), far = streamer.ResidentCount - near;
@@ -76,14 +78,14 @@ internal static class ResidencyHoldChecks
                     // Full, the rest of it round the player, or the first of them held the whole wait.
                     if ((far - farBefore) + (near - nearBefore) < TerrainConstants.ResidencyHeldBatchChunks
                         && Stopwatch.GetElapsedTime(lastHandOver, now).TotalMilliseconds < TerrainConstants.ResidencyHoldMs) early++;
-                    lastHandOver = now;
+                    lastHandOver = before;
                 }
 
                 (nearBefore, farBefore) = (near, far);
-                Thread.Sleep(Update);
-            }
+                return false;
+            }, ChunkWork, Update);
 
-            Check.That(streamer.ResidentCount == window.Count, $"the window fills: {streamer.ResidentCount} of {window.Count}, {streamer.Readout()}");
+            Check.That(streamer.ResidentCount == window.Count, $"the window fills ({filled}): {streamer.ResidentCount} of {window.Count}, {streamer.Readout()}");
             Check.That(nearWaited == 0, $"the chunks round the player are handed over at once: {nearWaited} updates passed without one");
             Check.That(handOvers > 0 && early == 0, $"chunks away from the player go together: {early} of {handOvers} hand-overs were neither full nor held their time");
             Check.That(miscounted == 0, $"the pending count is the requested chunks not resident: wrong in {miscounted} updates");
@@ -118,35 +120,37 @@ internal static class ResidencyHoldChecks
         TerrainResidencyPolicy policy = new(recipe, generator);
         policy.SetRequestedRadius(Reach);
         TerrainResidencyStreamer streamer = new(engine, policy, generator, cache, new TerrainOverlayState(config.Seed), config.Seed);
-        bool Until(TerrainChunkAddress at, Func<bool> done, TimeSpan patience)
+        bool Until(TerrainChunkAddress at, Func<bool> done) => Work.Until(() =>
         {
-            long started = Stopwatch.GetTimestamp();
-            while (!done() && Stopwatch.GetElapsedTime(started) < patience)
-            {
-                streamer.Synchronize(session, at);
-                Thread.Sleep(Update);
-            }
-
-            return done();
-        }
+            if (done()) return true;
+            streamer.Synchronize(session, at);
+            return false;
+        }, ChunkWork, Update).Done;
 
         long Reads(string name) => long.Parse(System.Text.RegularExpressions.Regex.Match(streamer.Readout(), $@"\b{name}=(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
         try
         {
             // The player's own chunk comes in and is let go, which leaves it a cache write; the edge's chunks are asked of the workers.
             policy.SetUnderground(new TerrainResidencyPolicy.UndergroundResidency(1, -1, false, new HashSet<TerrainChunkAddress> { center }));
-            Check.That(Until(center, () => streamer.IsResident(center), Patience), "the player's chunk comes in");
+            Check.That(Until(center, () => streamer.IsResident(center)), "the player's chunk comes in");
             policy.SetUnderground(new TerrainResidencyPolicy.UndergroundResidency(2, -1, false, edge));
-            Check.That(Until(center, () => Reads("ready") == edge.Count, Patience) && Reads("pendingWrites") == 1 && !edge.Any(streamer.IsResident),
+            Check.That(Until(center, () => Reads("ready") == edge.Count) && Reads("pendingWrites") == 1 && !edge.Any(streamer.IsResident),
                 $"the edge's chunks are finished and held, the evicted chunk waiting for its write: {streamer.Readout()}");
 
             long releases = Reads("releases");
-            Check.That(Until(away, () => cache.Count == 1, Settling), $"the evicted chunk is written once the player has moved on and stands: {streamer.Readout()}");
-            Until(away, () => false, TimeSpan.FromMilliseconds(TerrainConstants.ResidencyHoldMs * 2));
+            Check.That(Until(away, () => cache.Count == 1), $"the evicted chunk is written once the player has moved on and stands: {streamer.Readout()}");
+            // Long enough for a held hand-over to come due: the clock is what is being checked here.
+            long waiting = Stopwatch.GetTimestamp();
+            while (Stopwatch.GetElapsedTime(waiting).TotalMilliseconds < TerrainConstants.ResidencyHoldMs * 2)
+            {
+                streamer.Synchronize(session, away);
+                Thread.Sleep(Update);
+            }
+
             Check.That(Reads("releases") == releases && streamer.PendingAdmissions == 0, $"chunks no longer asked for release no hand-over: {streamer.Readout()}");
 
             long asked = Reads("asked");
-            Check.That(Until(center, () => edge.All(streamer.IsResident), Patience) && Reads("asked") == asked, $"stepping back takes them as they were, not generated again: {streamer.Readout()}");
+            Check.That(Until(center, () => edge.All(streamer.IsResident)) && Reads("asked") == asked, $"stepping back takes them as they were, not generated again: {streamer.Readout()}");
         }
         finally
         {

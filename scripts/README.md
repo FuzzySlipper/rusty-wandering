@@ -29,6 +29,12 @@ without committing the pin. Both workflows take den-k8's lanes lock
 (`~/build/wandering-lanes.lock`, the agent account's) around the check, so a heavy lane a session
 runs there under `flock -o` on the same lock and a CI check never run side by side.
 
+Den-k8 is shared, and work that does not take the lock (another project's build, say) can still
+starve a check of processor time. So a lane never judges its work by the clock: it waits with
+`Work.Until` and budgets with `Work.Used` (`tests/Shared/Work.cs`), which count the lane's own
+processor time. A starved lane then only takes longer, while one that stalls or runs away still
+fails and says which. Use the clock only where elapsed time is itself what is checked.
+
 The live substrate proof that established the Engine constraints this product builds on left
 with the authoring lane; its record is Den `history/live-substrate-proof`.
 The product map and the known limitations (Den `product-map` and `known-limitations`)
