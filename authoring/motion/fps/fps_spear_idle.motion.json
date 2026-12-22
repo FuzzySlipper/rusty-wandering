@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_spear_idle",
   "name": "FPS_Spear_Idle",
-  "description": "Static upright right-edge spear/alpenstock travel rest pose (zero idle jitter).",
+  "description": "Static polearm rest: head high right, shaft running off the lower right corner (zero idle jitter).",
   "fps": 30,
   "duration": 0.1,
   "loop": true,

@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_pickaxe_idle",
   "name": "FPS_Pickaxe_Idle",
-  "description": "Static upright right-edge 2H felling-axe/pickaxe rest pose (zero idle jitter).",
+  "description": "Static 2H tool rest: head high at the right edge, clear of the crosshair, hands off screen (zero idle jitter).",
   "fps": 30,
   "duration": 0.1,
   "loop": true,

@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_hatchet_idle",
   "name": "FPS_Hatchet_Idle",
-  "description": "Static vertical right-edge hatchet/tool rest pose (Vermintide-style, zero idle jitter).",
+  "description": "Static hatchet/tool rest: oversized head leaning in from the right edge, hand cropped low (zero idle jitter).",
   "fps": 30,
   "duration": 0.1,
   "loop": true,

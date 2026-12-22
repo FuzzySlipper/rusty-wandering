@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_pistol_ads",
   "name": "FPS_Pistol_Ads",
-  "description": "Static steady 19th-century pistol iron-sight ADS pose (zero IK jitter).",
+  "description": "Static 19th-century pistol iron-sight pose, sights centred (zero IK jitter).",
   "fps": 30,
   "duration": 0.1,
   "loop": true,

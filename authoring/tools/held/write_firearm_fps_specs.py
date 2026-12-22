@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate Wandering Years 19th-century firearm FPS motion specs under authoring/motion/fps/.
+"""HISTORICAL: do not rerun. The JSON specs in authoring/motion/fps/ are the source now and have been
+re-keyed since; running this overwrites them with the old holds and swings.
+
+Generate Wandering Years 19th-century firearm FPS motion specs under authoring/motion/fps/.
 
 Firearm bank (8 clips):
   - FPS_Pistol_Idle       : One-hand duelist/frontier pistol & revolver ready aim (index finger on trigger)

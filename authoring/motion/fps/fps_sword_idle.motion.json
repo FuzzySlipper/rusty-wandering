@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_sword_idle",
   "name": "FPS_Sword_Idle",
-  "description": "Static neutral right-edge vertical sabre rest pose (zero IK sway jitter; runtime walk bob handles motion).",
+  "description": "Static sabre rest: large blade leaning in from the lower right (zero sway; the runtime walk bob adds motion).",
   "fps": 30,
   "duration": 0.1,
   "loop": true,

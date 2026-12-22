@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_sword_slash",
   "name": "FPS_Sword_Slash",
-  "description": "Sharp constant-depth diagonal slash straight across center crosshair, off-screen downward stop with zero sideways rotation/wiggle, and relaxed return to static vertical rest.",
+  "description": "Quick sabre flourish: the whole blade sweeps right to left through the frame and returns to rest.",
   "fps": 60,
   "duration": 0.58,
   "loop": false,
@@ -41,109 +41,126 @@
       "curve": "flow",
       "mode": "set",
       "leadWith": "cuttingEdge",
-      "elbowDrop": 0.72,
+      "elbowDrop": 0.94,
       "keys": [
         {
-          "t": 0.0,
+          "t": 0,
           "pos": [
-            42,
-            -26,
-            0.38
+            37,
+            -29,
+            0.4
           ],
           "aim": [
-            52,
-            75
+            -4,
+            64
           ],
           "edgeDir": [
-            -0.25,
-            0.0,
-            0.97
+            -0.72,
+            0,
+            0.69
           ]
         },
         {
           "t": 0.09,
           "pos": [
-            50,
-            -8,
-            0.36
+            44,
+            -10,
+            0.4
           ],
           "aim": [
-            56,
-            78
+            34,
+            70
           ],
           "edgeDir": [
-            -0.45,
-            -0.25,
-            0.86
+            -0.6,
+            -0.2,
+            0.77
           ]
         },
         {
           "t": 0.15,
           "pos": [
-            14,
-            -8,
-            0.36
+            34,
+            -32,
+            0.38
           ],
           "aim": [
-            -4,
-            34
+            -58,
+            32
           ],
           "edgeDir": [
-            -0.64,
-            -0.56,
-            0.52
+            -0.74,
+            -0.55,
+            0.38
           ],
-          "speed": 1.6
+          "speed": 1.5
         },
         {
-          "t": 0.22,
+          "t": 0.2,
           "pos": [
-            -16,
-            -42,
-            0.36
+            16,
+            -46,
+            0.38
           ],
           "aim": [
-            -14,
-            -28
+            -68,
+            -4
           ],
           "edgeDir": [
-            -0.58,
-            -0.68,
-            0.45
+            -0.62,
+            -0.74,
+            0.25
           ]
         },
         {
-          "t": 0.4,
+          "t": 0.28,
           "pos": [
-            36,
-            -42,
-            0.37
+            4,
+            -58,
+            0.42
           ],
           "aim": [
-            44,
-            58
+            -60,
+            -34
           ],
           "edgeDir": [
-            -0.3,
-            -0.05,
-            0.95
+            -0.4,
+            -0.86,
+            0.3
+          ]
+        },
+        {
+          "t": 0.42,
+          "pos": [
+            38,
+            -52,
+            0.4
+          ],
+          "aim": [
+            6,
+            44
+          ],
+          "edgeDir": [
+            -0.72,
+            -0.1,
+            0.68
           ]
         },
         {
           "t": 0.58,
           "pos": [
-            42,
-            -26,
-            0.38
+            37,
+            -29,
+            0.4
           ],
           "aim": [
-            52,
-            75
+            -4,
+            64
           ],
           "edgeDir": [
-            -0.25,
-            0.0,
-            0.97
+            -0.72,
+            0,
+            0.69
           ]
         }
       ]

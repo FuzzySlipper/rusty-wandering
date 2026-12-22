@@ -1353,7 +1353,9 @@ internal sealed class FirstPersonHeldView : IDisposable
                 quatEl[1].GetSingle(),
                 quatEl[2].GetSingle(),
                 quatEl[3].GetSingle()));
-            return (handBone, new Transform(pos, quat, Vector3.One));
+            // First-person weapons are drawn larger than life (build_weapon_rigs.py sets the size per weapon).
+            float scale = sockEl.TryGetProperty("scale", out JsonElement scaleEl) ? scaleEl.GetSingle() : 1f;
+            return (handBone, new Transform(pos, quat, new Vector3(scale)));
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException or InvalidOperationException)
         {

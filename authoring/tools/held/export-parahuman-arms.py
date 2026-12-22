@@ -15,9 +15,10 @@ Pipeline:
 `--out` GLB. The body and every other clip keep their exact data, so tuning melee cannot move the
 firearm poses. Firearm groups need the off-hand post-solve and are only rebuilt by a full export.
 
-The shipped spear clips were baked before the 2026-12-21 arm solver. Their authored hold is outside the
-arm's joint limits, and rebaking them (by `--groups spear` or a full export) swings the point right and
-puts the left sleeve over the crosshair. Re-key `fps_spear_thrust` before rebaking that group.
+A full export keeps the `rifle` clips of the existing `--out` GLB (`--keep rifle`, the default). They were
+baked before the 2026-12-21 arm solver from targets the arm cannot quite reach, and rebaking them puts the
+support sleeve over the gun and rolls the sights off centre. Re-key `fps_rifle_ready` and `fps_rifle_ads`
+to a reachable hold first, then rebake with `--keep none`.
 """
 
 import argparse
@@ -64,7 +65,7 @@ CLIP_GROUPS: list[tuple[str, str | None, list[str]]] = [
         "fps_hatchet_idle.motion.json",
         "fps_hatchet_chop.motion.json",
     ]),
-    ("heavy_tool", "felling_axe", [
+    ("heavy_tool", "miners_pickaxe", [
         "fps_pickaxe_idle.motion.json",
         "fps_pickaxe_swing.motion.json",
     ]),
@@ -586,6 +587,8 @@ def main() -> None:
     ap.add_argument("--lod", default="medium", choices=["low", "medium"])
     ap.add_argument("--eye-clearance", type=float, default=0.24)
     ap.add_argument("--groups", help="comma-separated clip groups to rebake into the existing --out GLB")
+    ap.add_argument("--keep", default="rifle", help="comma-separated clip groups a full export copies from --keep-from ('none' rebakes all)")
+    ap.add_argument("--keep-from", help="GLB to copy the kept clips from (default: the existing --out GLB)")
     args = ap.parse_args()
 
     studio = find_studio()
@@ -609,9 +612,25 @@ def main() -> None:
     bundle_dir = Path(args.bundle).resolve()
     overlay_dir = Path(args.overlay).resolve() if args.overlay else None
     out_path = Path(args.out).resolve()
+    by_name = {g[0]: g for g in CLIP_GROUPS}
+    keep = [n.strip() for n in args.keep.split(",") if n.strip() and n.strip() != "none"]
+    if unknown := [n for n in keep if n not in by_name]:
+        ap.error(f"--keep: {', '.join(unknown)} not one of {', '.join(by_name)}")
+    keep_from = Path(args.keep_from).resolve() if args.keep_from else out_path
 
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
+        kept_pack = None
+        if keep:
+            if not keep_from.is_file():
+                ap.error(f"--keep needs an existing GLB to copy from; {keep_from} is missing")
+            wanted = {json.loads((CLIPS_DIR / f).read_text())["name"] for n in keep for f in by_name[n][2]}
+            kept_pack = td_path / "kept.glb"
+            kept_g, kept_bin = read_glb(keep_from)
+            kept_g["animations"] = [a for a in kept_g["animations"] if a["name"] in wanted]
+            if lost := wanted - {a["name"] for a in kept_g["animations"]}:
+                ap.error(f"--keep: {keep_from.name} has no clips named {', '.join(sorted(lost))}")
+            write_glb(kept_pack, kept_g, kept_bin)
         group_packs: list[Path] = [td_path / f"pack-{g[0]}.glb" for g in CLIP_GROUPS]
 
         ref_rig = out_path if out_path.is_file() else None
@@ -639,6 +658,8 @@ def main() -> None:
         meta = json.loads(res.stdout)
         clips = graft_clip_packs(raw_glb, group_packs, out_path)
         offhand_stats = post_solve_exported_glb(out_path, RIGS_DIR / "flintlock_musket.weapon-rig.json")
+        if kept_pack is not None:
+            replace_clips(out_path, [kept_pack])
 
     eye = meta["firstPersonAnchors"]["eye_rest"]
     sh_r = meta["firstPersonAnchors"]["shoulder_r_rest"]
@@ -649,6 +670,7 @@ def main() -> None:
         "joints": meta["joints"],
         "tris": meta["tris"],
         "clips": clips,
+        "keptGroups": keep,
         "offHandSolve": offhand_stats,
         "eyeAnchorRest": eye,
         "shoulderFromEyeCam": shoulder_cam,

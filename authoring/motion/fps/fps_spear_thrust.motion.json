@@ -3,8 +3,8 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_spear_thrust",
   "name": "FPS_Spear_Thrust",
-  "description": "Drop polearm from upright carry to level pullback, fast thrust straight through crosshair, and return cleanly to upright rest.",
-  "fps": 30,
+  "description": "Pull back, then a fast thrust up the frame towards the centre and a clean return to rest.",
+  "fps": 60,
   "duration": 0.62,
   "loop": false,
   "stance": "relaxed",
@@ -39,79 +39,77 @@
     {
       "weaponIk": "R",
       "mode": "set",
-      "elbowDrop": 0.68,
-      "lockOffHand": true,
+      "elbowDrop": 0.94,
+      "lockOffHand": false,
       "keys": [
         {
-          "t": 0.0,
+          "t": 0,
           "pos": [
-            41,
-            -30,
-            0.38
+            31,
+            -24,
+            0.44
           ],
           "aim": [
-            48,
-            74
+            2,
+            36
           ],
-          "rollDeg": 0,
-          "ease": "out"
+          "rollDeg": -35
         },
         {
-          "t": 0.11,
+          "t": 0.12,
           "pos": [
-            28,
-            -22,
+            42,
+            -34,
             0.3
           ],
           "aim": [
-            -6,
-            4
+            4,
+            46
           ],
-          "rollDeg": 0,
-          "ease": "whipIn"
+          "rollDeg": -35
         },
         {
           "t": 0.22,
           "pos": [
-            12,
-            -14,
-            0.54
+            26,
+            -23,
+            0.52
           ],
           "aim": [
-            -4,
-            2
+            -20,
+            6
           ],
-          "rollDeg": 0,
-          "ease": "snapOut"
+          "rollDeg": -35,
+          "speed": 1.4
         },
         {
-          "t": 0.34,
+          "t": 0.3,
           "pos": [
-            16,
-            -22,
-            0.48
+            28,
+            -27,
+            0.5
           ],
           "aim": [
-            -4,
-            -4
+            -22,
+            4
           ],
-          "rollDeg": 0,
-          "ease": "inOut"
+          "rollDeg": -35
         },
         {
           "t": 0.62,
           "pos": [
-            41,
-            -30,
-            0.38
+            31,
+            -24,
+            0.44
           ],
           "aim": [
-            48,
-            74
+            2,
+            36
           ],
-          "rollDeg": 0
+          "rollDeg": -35
         }
-      ]
+      ],
+      "curve": "flow"
     }
   ]
 }

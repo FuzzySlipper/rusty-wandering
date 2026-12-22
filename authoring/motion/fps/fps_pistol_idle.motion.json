@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_pistol_idle",
   "name": "FPS_Pistol_Idle",
-  "description": "Static relaxed low right-edge pistol rest pose (zero arm clutter, zero idle jitter).",
+  "description": "Static low-right pistol rest: the gun fills the corner, the trigger hand is mostly cropped (zero idle jitter).",
   "fps": 30,
   "duration": 0.1,
   "loop": true,

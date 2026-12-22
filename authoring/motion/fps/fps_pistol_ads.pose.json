@@ -9,7 +9,7 @@
     "spine.bend": -28,
     "head.nod": 28,
     "R.hand.curl": 0.92,
-    "R.hand.trigger": 0.22,
+    "R.hand.trigger": 0.95,
     "R.hand.thumb": 0.74,
     "L.hand.curl": 0.35,
     "L.hand.thumb": 0.3,
@@ -22,15 +22,15 @@
   "weaponIk": {
     "R": {
       "pos": [
-        -6.5,
-        -9.5,
-        0.42
+        2,
+        -21,
+        0.54
       ],
       "aim": [
-        3.0,
-        -19.5
+        -0.6,
+        3.5
       ],
-      "rollDeg": 4.5,
+      "rollDeg": 3,
       "elbowDrop": 0.96,
       "lockOffHand": false
     }

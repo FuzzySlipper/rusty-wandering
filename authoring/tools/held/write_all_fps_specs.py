@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate all Wandering Years FPS ready poses (motion-pose/1) and camera-space weaponIk
+"""HISTORICAL: do not rerun. The JSON specs in authoring/motion/fps/ are the source now and have been
+re-keyed since; running this overwrites them with the old holds and swings.
+
+Generate all Wandering Years FPS ready poses (motion-pose/1) and camera-space weaponIk
 motion specs (motion-spec/1) using the updated asset-studio FPS authoring pipeline.
 
 Key properties:

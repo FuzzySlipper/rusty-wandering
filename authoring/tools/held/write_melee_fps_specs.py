@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate Wandering Years melee & tool FPS motion specs under authoring/motion/fps/.
+"""HISTORICAL: do not rerun. The JSON specs in authoring/motion/fps/ are the source now and have been
+re-keyed since; running this overwrites them with the old holds and swings.
+
+Generate Wandering Years melee & tool FPS motion specs under authoring/motion/fps/.
 
 Pass 2 bank (15 clips):
   - grip (neutral 0.25 base for FirstPersonArms off-hand IK calibration)

@@ -18,21 +18,21 @@
   "weaponIk": {
     "R": {
       "pos": [
-        38,
-        -25,
-        0.38
+        47,
+        -31,
+        0.42
       ],
       "aim": [
-        44,
-        74
+        20,
+        62
       ],
       "leadWith": "cuttingEdge",
       "edgeDir": [
-        -0.25,
-        0.0,
-        0.97
+        -0.74,
+        0,
+        0.67
       ],
-      "elbowDrop": 0.9,
+      "elbowDrop": 0.94,
       "lockOffHand": true
     }
   }

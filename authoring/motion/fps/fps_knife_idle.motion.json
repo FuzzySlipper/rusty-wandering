@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_knife_idle",
   "name": "FPS_Knife_Idle",
-  "description": "Static vertical right-edge knife rest pose (zero arm clutter, zero idle jitter).",
+  "description": "Static knife rest: large blade leaning in from the lower right (zero idle jitter).",
   "fps": 30,
   "duration": 0.1,
   "loop": true,

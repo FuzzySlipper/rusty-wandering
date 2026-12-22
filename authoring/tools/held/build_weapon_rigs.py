@@ -31,6 +31,19 @@ PROOFS_DIR = REPO_ROOT / "authoring" / "assets" / "held" / "fps-proofs" / "weapo
 CHAR_GLB = HELD_DIR / "parahuman-traveler.glb"
 ASSET_STUDIO = (REPO_ROOT.parent / "asset-studio").resolve()
 
+# First-person size of each kind of melee weapon, written to `socket.scale`. A weapon drawn at its real size
+# looks like a toy beside the hands, so first-person games draw it larger. Only the first-person view uses
+# this: NPCs hold the same GLB at its true size. Firearm GLBs were already enlarged by scale_firearms.py, so
+# long guns need nothing more here. An item can override its category with an `fpScale` option.
+FIRST_PERSON_SCALE: dict[str, float] = {
+    "melee_sword": 1.45,
+    "melee_knife": 1.6,
+    "melee_1h_tool": 1.55,
+    "melee_2h_tool": 1.45,
+    "melee_polearm": 1.45,
+    "pistol": 1.05,
+}
+
 # Item catalog: (id, category, recipe, side, opts)
 ITEMS: list[tuple[str, str, str, str, dict]] = [
     # --- Melee Blades (6) ---
@@ -43,7 +56,7 @@ ITEMS: list[tuple[str, str, str, str, dict]] = [
 
     # --- Axes & Chopping Tools (4) ---
     ("camp_hatchet", "melee_1h_tool", "axe", "R", {"primaryY": 0.0, "edgeKind": "edge", "bladeHint": "head"}),
-    ("felling_axe", "melee_2h_tool", "axe", "R", {"primaryY": 0.24, "offHandY": -0.04, "edgeKind": "edge", "bladeHint": "head"}),
+    ("felling_axe", "melee_2h_tool", "axe", "R", {"fpScale": 1.45, "primaryY": 0.24, "offHandY": -0.04, "edgeKind": "edge", "bladeHint": "head"}),
     ("woodsman_billhook", "melee_1h_tool", "axe", "R", {"primaryY": 0.0, "edgeKind": "edge", "bladeHint": "blade"}),
     ("wood_maul", "melee_2h_tool", "axe", "R", {"primaryY": 0.24, "offHandY": -0.02, "edgeKind": "blunt", "bladeHint": "face_front"}),
 
@@ -51,9 +64,9 @@ ITEMS: list[tuple[str, str, str, str, dict]] = [
     ("miners_pickaxe", "melee_2h_tool", "axe", "R", {"primaryY": 0.22, "offHandY": -0.04, "edgeKind": "point", "bladeHint": "pick"}),
     ("geologists_rock_pick", "melee_1h_tool", "axe", "R", {"primaryY": 0.0, "edgeKind": "point", "bladeHint": "head"}),
     ("blacksmith_hammer", "melee_1h_tool", "axe", "R", {"primaryY": 0.0, "edgeKind": "blunt", "bladeHint": "head"}),
-    ("carpenters_handsaw", "melee_1h_tool", "sword", "R", {"primaryY": 0.0, "edgeKind": "edge", "bladeHint": "blade"}),
+    ("carpenters_handsaw", "melee_1h_tool", "sword", "R", {"fpScale": 1.4, "primaryY": 0.0, "edgeKind": "edge", "bladeHint": "blade"}),
     ("trench_mattock", "melee_2h_tool", "axe", "R", {"primaryY": 0.24, "offHandY": -0.04, "edgeKind": "edge", "bladeHint": "adze"}),
-    ("trench_spade", "melee_2h_tool", "staff", "R", {"primaryY": 0.20, "offHandY": -0.08, "edgeKind": "edge", "bladeHint": "bevel"}),
+    ("trench_spade", "melee_2h_tool", "staff", "R", {"fpScale": 1.35, "primaryY": 0.20, "offHandY": -0.08, "edgeKind": "edge", "bladeHint": "bevel"}),
     ("iron_crowbar", "melee_1h_tool", "sword", "R", {"primaryY": 0.04, "edgeKind": "blunt", "bladeHint": "claw"}),
 
     # --- Polearms & Staffs (3) ---
@@ -62,13 +75,13 @@ ITEMS: list[tuple[str, str, str, str, dict]] = [
     ("harbour_gaff", "melee_polearm", "staff", "R", {"primaryY": -0.10, "offHandY": 0.22, "edgeKind": "point", "bladeHint": "hook"}),
 
     # --- Pistols & Revolvers (7) ---
-    ("flintlock_pistol", "pistol", "pistol", "R", {"primaryY": -0.015, "primaryZ": -0.015, "pitch": 34}),
-    ("percussion_pistol", "pistol", "pistol", "R", {"primaryY": -0.015, "primaryZ": -0.015, "pitch": 34}),
-    ("dueling_pistol", "pistol", "pistol", "R", {"primaryY": -0.015, "primaryZ": -0.015, "pitch": 34}),
-    ("percussion_revolver", "pistol", "pistol", "R", {"primaryY": -0.015, "primaryZ": -0.015, "pitch": 34}),
-    ("dragoon_revolver", "pistol", "pistol", "R", {"primaryY": -0.015, "primaryZ": -0.015, "pitch": 34, "offHandY": 0.16, "offHandZ": -0.012}),
-    ("pepperbox_revolver", "pistol", "pistol", "R", {"primaryY": -0.012, "primaryZ": -0.012, "pitch": 34}),
-    ("pocket_derringer", "pistol", "pistol", "R", {"primaryY": -0.012, "primaryZ": -0.010, "pitch": 34}),
+    ("flintlock_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 34}),
+    ("percussion_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 34}),
+    ("dueling_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 34}),
+    ("percussion_revolver", "pistol", "pistol", "R", {"primaryY": 0.015, "primaryZ": -0.015, "pitch": 34}),
+    ("dragoon_revolver", "pistol", "pistol", "R", {"primaryY": 0.015, "primaryZ": -0.015, "pitch": 34, "offHandY": 0.16, "offHandZ": -0.012}),
+    ("pepperbox_revolver", "pistol", "pistol", "R", {"primaryY": 0.015, "primaryZ": -0.012, "pitch": 34}),
+    ("pocket_derringer", "pistol", "pistol", "R", {"primaryY": 0.005, "primaryZ": -0.010, "pitch": 34}),
 
     # --- Longarms (11) ---
     ("flintlock_musket", "longarm", "longarm", "R", {"primaryY": -0.02, "primaryZ": -0.012, "offHandY": 0.30}),
@@ -438,7 +451,7 @@ def build_meta(item_id: str, category: str, recipe: str, side: str, opts: dict) 
     return meta
 
 
-def solve_one(studio: str, entry: tuple[str, str, str, str, dict], render_proof: bool) -> dict:
+def solve_one(studio: str, entry: tuple[str, str, str, str, dict], render_proof: bool, character: Path = CHAR_GLB) -> dict:
     item_id, category, recipe, side, opts = entry
     glb = HELD_DIR / f"{item_id}.glb"
     out_rig = RIGS_DIR / f"{item_id}.weapon-rig.json"
@@ -452,7 +465,8 @@ def solve_one(studio: str, entry: tuple[str, str, str, str, dict], render_proof:
             studio, "motion", "grip", str(glb),
             "--recipe", recipe,
             "--hand", side,
-            "--rig-glb", str(CHAR_GLB),
+            "--rig-glb", str(character),
+            "--weapon-scale", str(opts.get("fpScale", FIRST_PERSON_SCALE.get(category, 1.0))),
             "--weapon-rig", str(meta_path),
             "--out-weapon-rig", str(out_rig),
             "--json",
@@ -494,6 +508,7 @@ def solve_one(studio: str, entry: tuple[str, str, str, str, dict], render_proof:
             "touching": fit.get("touchingCount"),
             "palmGapMm": fit.get("palmGapMm"),
             "maxPenMm": fit.get("maxPenetrationMm"),
+            "open": fit.get("openFingers"),
             "parts": sorted(rig.get("parts", {}).keys()),
             "movingParts": sorted(rig.get("movingParts", {}).keys()),
         }
@@ -505,7 +520,8 @@ def main() -> None:
     ap.add_argument("--proofs", action="store_true", help="Render 4-angle --weapon-gizmos proof sheets for pilot items.")
     ap.add_argument("--all-proofs", action="store_true", help="Render proof sheets for every item.")
     ap.add_argument("--only", nargs="*", help="Only solve specific item IDs.")
-    ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--character", type=Path, default=CHAR_GLB, help="Arms GLB whose hand the grips are solved on.")
     args = ap.parse_args()
 
     studio = find_studio()
@@ -521,7 +537,7 @@ def main() -> None:
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
         futs = [
-            ex.submit(solve_one, studio, e, args.all_proofs or (args.proofs and e[0] in PILOT_IDS) or args.pilot)
+            ex.submit(solve_one, studio, e, args.all_proofs or (args.proofs and e[0] in PILOT_IDS) or args.pilot, args.character)
             for e in selected
         ]
         for fut in concurrent.futures.as_completed(futs):
@@ -529,7 +545,7 @@ def main() -> None:
             results.append(r)
             status = "OK " if r["ok"] else "ERR"
             if r["ok"]:
-                print(f"{status} {r['id']:24s} score={r['score']} touch={r['touching']}/5 gap={r['palmGapMm']}mm pen={r['maxPenMm']}mm parts={r['parts']} mov={r['movingParts']}", flush=True)
+                print(f"{status} {r['id']:24s} score={r['score']} touch={r['touching']}/5 gap={r['palmGapMm']}mm pen={r['maxPenMm']}mm open={r['open']}", flush=True)
             else:
                 print(f"{status} {r['id']:24s} {r['error']}", flush=True)
 

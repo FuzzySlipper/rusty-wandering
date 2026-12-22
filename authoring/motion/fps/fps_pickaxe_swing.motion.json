@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_pickaxe_swing",
   "name": "FPS_Pickaxe_Swing",
-  "description": "Heavy constant-depth downward cleave straight across center crosshair, off-screen bottom stop with zero sideways rotation, and unhurried return to vertical rest.",
+  "description": "Heavy cleave sweeping down through the frame on the tool head, off the bottom edge, with an unhurried return to rest.",
   "fps": 60,
   "duration": 0.78,
   "loop": false,
@@ -41,110 +41,127 @@
       "curve": "flow",
       "mode": "set",
       "leadWith": "cuttingEdge",
-      "elbowDrop": 0.68,
+      "elbowDrop": 0.94,
       "lockOffHand": true,
       "keys": [
         {
-          "t": 0.0,
+          "t": 0,
           "pos": [
-            38,
-            -25,
-            0.38
+            47,
+            -31,
+            0.42
           ],
           "aim": [
-            44,
-            74
+            10,
+            62
           ],
           "edgeDir": [
-            -0.25,
-            0.0,
-            0.97
+            -0.85,
+            0,
+            0.53
           ]
         },
         {
           "t": 0.16,
           "pos": [
-            34,
-            4,
-            0.36
+            36,
+            -2,
+            0.42
           ],
           "aim": [
-            22,
-            78
+            24,
+            80
           ],
           "edgeDir": [
-            -0.26,
-            -0.25,
-            0.93
+            -0.4,
+            -0.3,
+            0.86
           ]
         },
         {
           "t": 0.25,
           "pos": [
-            10,
-            -6,
-            0.37
-          ],
-          "aim": [
-            -4,
-            30
-          ],
-          "edgeDir": [
-            -0.34,
-            -0.74,
-            0.58
-          ],
-          "speed": 1.6
-        },
-        {
-          "t": 0.34,
-          "pos": [
-            -10,
-            -42,
-            0.37
-          ],
-          "aim": [
-            -10,
-            -30
-          ],
-          "edgeDir": [
-            -0.28,
-            -0.84,
-            0.46
-          ]
-        },
-        {
-          "t": 0.56,
-          "pos": [
-            34,
-            -42,
+            32,
+            -32,
             0.38
           ],
           "aim": [
-            34,
-            54
+            -60,
+            42
           ],
           "edgeDir": [
-            -0.25,
-            -0.06,
-            0.97
+            -0.5,
+            -0.78,
+            0.38
+          ],
+          "speed": 1.5
+        },
+        {
+          "t": 0.31,
+          "pos": [
+            10,
+            -46,
+            0.4
+          ],
+          "aim": [
+            -46,
+            -10
+          ],
+          "edgeDir": [
+            -0.4,
+            -0.88,
+            0.25
+          ]
+        },
+        {
+          "t": 0.41,
+          "pos": [
+            10,
+            -58,
+            0.44
+          ],
+          "aim": [
+            -40,
+            -38
+          ],
+          "edgeDir": [
+            -0.3,
+            -0.9,
+            0.3
+          ]
+        },
+        {
+          "t": 0.58,
+          "pos": [
+            36,
+            -52,
+            0.42
+          ],
+          "aim": [
+            0,
+            42
+          ],
+          "edgeDir": [
+            -0.85,
+            -0.1,
+            0.52
           ]
         },
         {
           "t": 0.78,
           "pos": [
-            38,
-            -25,
-            0.38
+            47,
+            -31,
+            0.42
           ],
           "aim": [
-            44,
-            74
+            10,
+            62
           ],
           "edgeDir": [
-            -0.25,
-            0.0,
-            0.97
+            -0.85,
+            0,
+            0.53
           ]
         }
       ]
