@@ -64,10 +64,10 @@ ITEMS: list[tuple[str, str, str, str, dict]] = [
     ("miners_pickaxe", "melee_2h_tool", "axe", "R", {"primaryY": 0.22, "offHandY": -0.04, "edgeKind": "point", "bladeHint": "pick"}),
     ("geologists_rock_pick", "melee_1h_tool", "axe", "R", {"primaryY": 0.0, "edgeKind": "point", "bladeHint": "head"}),
     ("blacksmith_hammer", "melee_1h_tool", "axe", "R", {"primaryY": 0.0, "edgeKind": "blunt", "bladeHint": "head"}),
-    ("carpenters_handsaw", "melee_1h_tool", "sword", "R", {"fpScale": 1.4, "primaryY": 0.0, "edgeKind": "edge", "bladeHint": "blade"}),
+    ("carpenters_handsaw", "melee_1h_tool", "axe", "R", {"fpScale": 1.4, "slide": -0.06, "primaryY": 0.0, "edgeKind": "edge", "bladeHint": "blade"}),
     ("trench_mattock", "melee_2h_tool", "axe", "R", {"primaryY": 0.24, "offHandY": -0.04, "edgeKind": "edge", "bladeHint": "adze"}),
     ("trench_spade", "melee_2h_tool", "staff", "R", {"fpScale": 1.35, "primaryY": 0.20, "offHandY": -0.08, "edgeKind": "edge", "bladeHint": "bevel"}),
-    ("iron_crowbar", "melee_1h_tool", "sword", "R", {"primaryY": 0.04, "edgeKind": "blunt", "bladeHint": "claw"}),
+    ("iron_crowbar", "melee_1h_tool", "axe", "R", {"primaryY": 0.04, "edgeKind": "blunt", "bladeHint": "claw"}),
 
     # --- Polearms & Staffs (3) ---
     ("boar_spear", "melee_polearm", "staff", "R", {"primaryY": -0.14, "offHandY": 0.20, "edgeKind": "point", "doubleEdged": True, "bladeHint": "blade"}),
@@ -75,13 +75,15 @@ ITEMS: list[tuple[str, str, str, str, dict]] = [
     ("harbour_gaff", "melee_polearm", "staff", "R", {"primaryY": -0.10, "offHandY": 0.22, "edgeKind": "point", "bladeHint": "hook"}),
 
     # --- Pistols & Revolvers (7) ---
-    ("flintlock_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 34}),
-    ("percussion_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 34}),
-    ("dueling_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 34}),
-    ("percussion_revolver", "pistol", "pistol", "R", {"primaryY": 0.015, "primaryZ": -0.015, "pitch": 34}),
-    ("dragoon_revolver", "pistol", "pistol", "R", {"primaryY": 0.015, "primaryZ": -0.015, "pitch": 34, "offHandY": 0.16, "offHandZ": -0.012}),
-    ("pepperbox_revolver", "pistol", "pistol", "R", {"primaryY": 0.015, "primaryZ": -0.012, "pitch": 34}),
-    ("pocket_derringer", "pistol", "pistol", "R", {"primaryY": 0.005, "primaryZ": -0.010, "pitch": 34}),
+    # `pitch` sets how far the barrel stands above the line of the hand: 82 - pitch degrees. A wrist bends about 30
+    # that way, so keep it near 54; at 34 no arm could level the sights.
+    ("flintlock_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 54}),
+    ("percussion_pistol", "pistol", "pistol", "R", {"primaryY": 0.03, "primaryZ": -0.015, "pitch": 54}),
+    ("dueling_pistol", "pistol", "pistol", "R", {"primaryY": 0.05, "primaryZ": -0.015, "pitch": 54}),
+    ("percussion_revolver", "pistol", "pistol", "R", {"primaryY": 0.015, "primaryZ": -0.015, "pitch": 54}),
+    ("dragoon_revolver", "pistol", "pistol", "R", {"primaryY": 0.04, "primaryZ": -0.015, "pitch": 54, "offHandY": 0.16, "offHandZ": -0.012}),
+    ("pepperbox_revolver", "pistol", "pistol", "R", {"primaryY": 0.02, "primaryZ": -0.012, "pitch": 54}),
+    ("pocket_derringer", "pistol", "pistol", "R", {"primaryY": 0.005, "primaryZ": -0.010, "pitch": 54}),
 
     # --- Longarms (11) ---
     ("flintlock_musket", "longarm", "longarm", "R", {"primaryY": -0.02, "primaryZ": -0.012, "offHandY": 0.30}),
@@ -142,7 +144,7 @@ def find_studio() -> str:
     raise FileNotFoundError("studio CLI not found")
 
 
-def read_glb_geometry(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]], dict[str, np.ndarray]]:
+def read_glb_geometry(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]], dict[str, np.ndarray], np.ndarray]:
     b = path.read_bytes()
     jlen = struct.unpack("<I", b[12:16])[0]
     g = json.loads(b[20 : 20 + jlen])
@@ -207,7 +209,24 @@ def read_glb_geometry(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, tup
                 all_pts.append(wp)
 
     stacked = np.vstack(all_pts) if all_pts else np.zeros((1, 3))
-    return stacked.min(axis=0), stacked.max(axis=0), node_bounds, bones
+    return stacked.min(axis=0), stacked.max(axis=0), node_bounds, bones, stacked
+
+
+def barrel_lines(points: np.ndarray, muzzle_y: float) -> tuple[np.ndarray, np.ndarray, float]:
+    """The rear and front sight of a gun as its mesh has them, and the height of its bore.
+
+    The front sight is the highest metal near the muzzle. The rear is whatever stands highest behind it on the
+    centre line: the breech, or a revolver's hammer, whose notch was its rear sight."""
+    centre = points[np.abs(points[:, 0]) < 0.012]
+    nose = centre[centre[:, 1] > muzzle_y - 0.06]
+    front = nose[nose[:, 2].argmax()]
+    behind = centre[(centre[:, 1] < 0.45 * muzzle_y) & (centre[:, 1] > -0.03)]
+    # The one that hides most of the front sight from an eye behind the gun.
+    slope = (behind[:, 2] - front[2]) / (front[1] - behind[:, 1])
+    rear = behind[slope.argmax()]
+    ring = points[points[:, 1] > muzzle_y - 0.01]
+    widest = ring[np.abs(ring[:, 0]) > 0.98 * np.abs(ring[:, 0]).max()]
+    return rear, front, float(widest[:, 2].mean())
 
 
 def r4(v) -> list[float]:
@@ -216,7 +235,7 @@ def r4(v) -> list[float]:
 
 def build_meta(item_id: str, category: str, recipe: str, side: str, opts: dict) -> dict:
     glb = HELD_DIR / f"{item_id}.glb"
-    mn, mx, node_bounds, bones = read_glb_geometry(glb)
+    mn, mx, node_bounds, bones, points = read_glb_geometry(glb)
     parts: dict = {}
     moving: dict = {}
 
@@ -269,8 +288,7 @@ def build_meta(item_id: str, category: str, recipe: str, side: str, opts: dict) 
     elif category in ("pistol", "longarm"):
         py = float(opts.get("primaryY", -0.018))
         pz = float(opts.get("primaryZ", -0.012))
-        barrel_top_z = float(min(mx[2], 0.068))
-        bore_z = float(max(0.025, barrel_top_z - 0.016))
+        rear, front, bore_z = barrel_lines(points, float(mx[1]))
         parts["primaryGrip"] = {
             "point": r4([0.0, py, pz]),
             "axis": [0, 1, 0],
@@ -284,8 +302,8 @@ def build_meta(item_id: str, category: str, recipe: str, side: str, opts: dict) 
             "up": [0, 0, 1],
         }
         parts["sights"] = {
-            "rear": r4([0.0, 0.06, barrel_top_z]),
-            "front": r4([0.0, max(0.11, mx[1] - 0.025), barrel_top_z]),
+            "rear": r4([0.0, rear[1], rear[2]]),
+            "front": r4([0.0, front[1], front[2]]),
             "up": [0, 0, 1],
         }
         if "bone_trigger" in bones:
@@ -475,6 +493,8 @@ def solve_one(studio: str, entry: tuple[str, str, str, str, dict], render_proof:
             cmd.extend(["--muzzle-axis", "+Y"])
         else:
             cmd.extend(["--handle-axis", opts.get("handleAxis", "+Y")])
+        if "slide" in opts:  # Metres along the handle, where the seating rule stops short of the grip.
+            cmd.extend(["--slide", str(opts["slide"])])
         if "pitch" in opts:
             cmd.extend(["--pitch", str(opts["pitch"])])
 

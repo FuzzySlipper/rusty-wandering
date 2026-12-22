@@ -20,7 +20,7 @@
     "FPS_Rifle_Ads": [-0.187, -0.040, -0.126],
     "FPS_HeavyLongarm_Ads": [-0.187, -0.040, -0.126],
     "FPS_Pistol_": [0.082, 0.015, -0.240],
-    "FPS_Pistol_Ads": [-0.032, 0.049, -0.215]
+    "FPS_Pistol_Ads": [-0.032, 0.049, 0]
   },
   "alignment": {
     "maxAimYawDeg": 12,

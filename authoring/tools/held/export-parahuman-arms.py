@@ -11,9 +11,19 @@ Pipeline:
   3. Rotation channels for the 57 joints are grafted into the exported GLB so Engine `FirstPersonArms`
      loads and plays all 23 clips directly.
 
-`--groups sword,spear` instead rebakes only the named clip groups and swaps them into the existing
+Each group's archetype gives the plain clips (`FPS_Pistol_Idle`). Every other weapon of the family has its own
+copy, `FPS_Pistol_Idle@<weapon>`, with that weapon's grip and fingers at its first-person size; the game plays it
+when the arms have one. Pistols (for their sights) and heavy tools (for the support hand) are solved weapon by
+weapon; the rest follow the archetype's motion. Sharing one weapon's clip leaves the others' fingers open and
+their support hand off the shaft, so a new weapon belongs in `held_families.py`. `check_held_fit.py` tests every one.
+
+The Engine turns a hand back where a clip bends its wrist past the `wrist` range of `parahuman-traveler.rig.json`,
+which moves the weapon off its solved place. That range is set to what these clips use.
+
+`--groups sword,pistol` instead rebakes only the named clip groups and swaps them into the existing
 `--out` GLB. The body and every other clip keep their exact data, so tuning melee cannot move the
-firearm poses. Firearm groups need the off-hand post-solve and are only rebuilt by a full export.
+firearm poses. `rifle` needs the off-hand post-solve and is only rebuilt by a full export; `stocked` rebuilds
+the long guns' shots on their hold and refits the stocked revolver's copies of the rifle clips.
 
 A full export keeps the `rifle` clips of the existing `--out` GLB (`--keep rifle`, the default). They were
 baked before the 2026-12-21 arm solver from targets the arm cannot quite reach, and rebaking them puts the
@@ -33,6 +43,9 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+
+from held_families import FAMILIES, STOCKED, STOCKED_CLIPS
+from wrist_range import turned_back
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ASSET_STUDIO = (REPO_ROOT.parent / "asset-studio").resolve()
@@ -91,6 +104,18 @@ CLIP_GROUPS: list[tuple[str, str | None, list[str]]] = [
         "fps_firearm_equip.motion.json",
     ]),
 ]
+
+MELEE_GROUPS = ("sword", "knife", "hatchet", "heavy_tool", "spear")
+MELEE_EQUIP = "FPS_Melee_Equip"  # Baked on the sabre; every other melee weapon has its own copy.
+# Families whose weapons each get their own solve, for their support hand or their sights. In the others a weapon
+# follows the family's motion with its own grip and fingers: solved alone, a strike can settle on another bend of the
+# arm and fold the forearm over the weapon.
+SOLVED_EACH = ("heavy_tool", "pistol")
+
+# Aiming poses whose hand is placed per weapon, so each one's own sights sit just under the crosshair.
+# Each names the clip whose carry the game adds to it (`clipOffsets` in the FPS context).
+SIGHTED_POSES = {"fps_pistol_ads.pose.json": "FPS_Pistol_Ads"}
+SIGHT_DROP_M = 0.010
 
 
 def find_studio() -> str:
@@ -195,7 +220,9 @@ def graft_clip_packs(model_glb: Path, pack_glbs: list[Path], out_glb: Path) -> l
 
 
 def replace_clips(glb_path: Path, pack_glbs: list[Path]) -> list[str]:
-    """Swap clips in `glb_path` for the same-named clips in `pack_glbs`, keeping clip order and all other data."""
+    """Swap clips in `glb_path` for the same-named clips in `pack_glbs`, keeping clip order and all other data.
+
+    A weapon's own copy (`clip@weapon`) that is not there yet is added after the rest."""
     src_g, src_bin = read_glb(glb_path)
     dst_by_name = {nd.get("name"): i for i, nd in enumerate(src_g["nodes"]) if nd.get("name")}
     fresh: dict[str, tuple[dict, dict, bytearray]] = {}
@@ -203,7 +230,8 @@ def replace_clips(glb_path: Path, pack_glbs: list[Path]) -> list[str]:
         pack_g, pack_bin = read_glb(pack)
         for anim in pack_g.get("animations", []):
             fresh[anim["name"]] = (anim, pack_g, pack_bin)
-    missing = set(fresh) - {a["name"] for a in src_g["animations"]}
+    have = {a["name"] for a in src_g["animations"]}
+    missing = {n for n in fresh if n not in have and "@" not in n}
     if missing:
         raise RuntimeError(f"{glb_path.name} has no clips named {sorted(missing)}; run a full export")
 
@@ -220,7 +248,8 @@ def replace_clips(glb_path: Path, pack_glbs: list[Path]) -> list[str]:
     bin_data = bytearray(src_bin[:cut])
 
     anims = []
-    for old in src_g["animations"]:
+    added = [{"name": n} for n in fresh if n not in have and "@" in n]
+    for old in [*src_g["animations"], *added]:
         anim, from_g, from_bin = fresh.get(old["name"], (old, src_g, src_bin))
         is_new = old["name"] in fresh
         acc_cache: dict[int, int] = {}
@@ -332,10 +361,24 @@ def _trs_mat(t, q, s=(1.0, 1.0, 1.0)) -> np.ndarray:
     return M
 
 
-def post_solve_exported_glb(glb_path: Path, rifle_rig_path: Path) -> dict[str, dict]:
-    """Freeze static firearm pose clips to frame 0 (eliminating solver warm-start jitter) and run
-    exact 2-bone analytical left-arm IK in the final exported Traveler skeleton space so the inner
-    left palm cradles the wooden forend underside with 0mm air gap and a tucked-low elbow."""
+def freeze_static_poses(glb_path: Path) -> None:
+    """Holds the still firearm poses at their first frame, so the solver's warm-start differences never jitter."""
+    g, bd = read_glb(glb_path)
+    for anim in g["animations"]:
+        if anim["name"].partition("@")[0] not in STATIC_POSE_CLIPS:
+            continue
+        for ch in anim["channels"]:
+            acc = g["accessors"][anim["samplers"][ch["sampler"]]["output"]]
+            start = g["bufferViews"][acc["bufferView"]].get("byteOffset", 0) + acc.get("byteOffset", 0)
+            if ch["target"]["path"] == "rotation":
+                bd[start : start + 16 * acc["count"]] = bytes(bd[start : start + 16]) * acc["count"]
+    write_glb(glb_path, g, bd)
+
+
+def post_solve_exported_glb(glb_path: Path, rifle_rig_path: Path, suffix: str = "") -> dict[str, dict]:
+    """Run exact 2-bone analytical left-arm IK in the final exported Traveler skeleton space so the inner
+    left palm cradles the wooden forend underside with 0mm air gap and a tucked-low elbow.
+    With `suffix`, only the off hand of the clips so named is solved."""
     g, bd = read_glb(glb_path)
     nodes = g["nodes"]
     par = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
@@ -357,20 +400,7 @@ def post_solve_exported_glb(glb_path: Path, rifle_rig_path: Path) -> dict[str, d
         raw = np.asarray(arr, dtype=np.float32).tobytes()
         bd[off : off + len(raw)] = raw
 
-    # 1. Freeze static pose clips to frame 0 so weaponIk warm-start deltas on frame 1..N never jitter
-    for anim in g.get("animations", []):
-        if anim["name"] not in STATIC_POSE_CLIPS:
-            continue
-        for ch in anim["channels"]:
-            if ch["target"]["path"] != "rotation":
-                continue
-            acc_i = anim["samplers"][ch["sampler"]]["output"]
-            arr = read_acc(acc_i)
-            if len(arr) > 1:
-                arr[:] = arr[0]
-                write_acc(acc_i, arr)
-
-    # 2. Exact target-skeleton analytical 2-bone off-hand IK for longarms
+    # Exact target-skeleton analytical 2-bone off-hand IK for longarms
     i_hr = nidx["hand_r"]
     i_cl = nidx["clavicle_l"]
     i_up = nidx["upperarm_l"]
@@ -407,7 +437,7 @@ def post_solve_exported_glb(glb_path: Path, rifle_rig_path: Path) -> dict[str, d
 
     L1 = float(np.linalg.norm(gwr(i_fo)[:3, 3] - gwr(i_up)[:3, 3]))
     L2 = float(np.linalg.norm(gwr(i_hl)[:3, 3] - gwr(i_fo)[:3, 3]))
-    M_sock = _trs_mat(wr["socket"]["position"], wr["socket"]["quaternion"])
+    M_sock = _trs_mat(wr["socket"]["position"], wr["socket"]["quaternion"], [wr["socket"].get("scale", 1.0)] * 3)
     off_part = wr.get("parts", {}).get("offHand", {})
     # Seat inner palm hollow flush under the forend centerline: offsetting +36mm rightward (+X)
     # and +10mm upward (+Z) pulls the wooden stock firmly into the thumb-index palm cradle with
@@ -417,7 +447,7 @@ def post_solve_exported_glb(glb_path: Path, rifle_rig_path: Path) -> dict[str, d
 
     stats: dict[str, dict] = {}
     for anim in g.get("animations", []):
-        if anim["name"] not in LONGARM_OFFHAND_LOCK_CLIPS:
+        if anim["name"].removesuffix(suffix) not in LONGARM_OFFHAND_LOCK_CLIPS or not anim["name"].endswith(suffix):
             continue
         ch_by_node = {
             ch["target"]["node"]: anim["samplers"][ch["sampler"]]["output"]
@@ -553,29 +583,363 @@ def post_solve_exported_glb(glb_path: Path, rifle_rig_path: Path) -> dict[str, d
     return stats
 
 
-def bake_group(studio: str, group: tuple[str, str | None, list[str]], out_glb: Path, ref_rig: Path | None = None) -> Path:
-    gname, arch, files = group
-    clip_paths = [str((CLIPS_DIR / fn).resolve()) for fn in files]
+def load_rig(weapon: str) -> dict:
+    return json.loads((RIGS_DIR / f"{weapon}.weapon-rig.json").read_text())
+
+
+def place_sights(pose: dict, weapon: str, clip: str) -> None:
+    """Moves a level aiming pose's grip so the weapon's own sight line runs just under the crosshair.
+
+    A pose is solved from the eye; the game then carries the arms by the clip's offset, which is taken off here."""
+    rig = load_rig(weapon)
+    size = rig["socket"].get("scale", 1.0)
+    sights, grip = rig["parts"]["sights"], rig["parts"]["primaryGrip"]["point"]
+    side, ahead, up = (size * (sights["rear"][i] - grip[i]) for i in range(3))
+    # The sight line is level, not the bore: the gun tips by the angle between them.
+    tip = -math.atan2(sights["front"][2] - sights["rear"][2], sights["front"][1] - sights["rear"][1])
+    up = ahead * math.sin(tip) + up * math.cos(tip)
+    offsets = json.loads(FPS_CTX.read_text())["clipOffsets"]
+    carry = offsets[max((k for k in offsets if clip.startswith(k)), key=len)]
+    hold = pose["weaponIk"]["R"]
+    if hold["aim"] != [0, 0] or hold.get("rollDeg"):
+        raise RuntimeError(f"{pose['name']}: a sighted pose aims straight ahead (aim [0, 0], rollDeg 0)")
+    hold["aim"] = [0, round(math.degrees(tip), 3)]
+    hold["pos"] = grip_direction(-side - carry[0], -up - SIGHT_DROP_M - carry[1], hold["pos"][2])
+
+
+def grip_direction(right: float, up: float, distance: float) -> list[float]:
+    """`weaponIk.pos` ([right deg, up deg, metres]) for a grip this far right of and above the view's centre."""
+    pitch = math.asin(up / distance)
+    return [round(math.degrees(math.asin(right / (distance * math.cos(pitch)))), 3), round(math.degrees(pitch), 3), distance]
+
+
+def bake(studio: str, weapon: str | None, files: list[str], out_glb: Path, ref_rig: Path | None = None) -> Path:
+    """Bakes clip specs held on one weapon (none: empty hands)."""
+    specs = out_glb.with_suffix(".specs")
+    shutil.copytree(CLIPS_DIR, specs, dirs_exist_ok=True)
+    if weapon and "sights" in load_rig(weapon)["parts"]:
+        for name, clip in SIGHTED_POSES.items():
+            pose = json.loads((specs / name).read_text())
+            place_sights(pose, weapon, clip)
+            (specs / name).write_text(json.dumps(pose))
     cmd = [
         studio, "motion", "bake",
-        "--clips", ",".join(clip_paths),
+        "--clips", ",".join(str(specs / fn) for fn in files),
         "--skeleton-only", "--rig", "mpfb-57-fps",
         "--fps-context", str(FPS_CTX),
         "--out", str(out_glb), "--json",
     ]
     if ref_rig is not None and ref_rig.is_file():
         cmd.extend(["--reference-rig", str(ref_rig)])
-    if arch:
+    if weapon:
         cmd.extend([
-            "--prop", str(HELD_DIR / f"{arch}.glb"),
-            "--weapon-rig", str(RIGS_DIR / f"{arch}.weapon-rig.json"),
+            "--prop", str(HELD_DIR / f"{weapon}.glb"),
+            "--weapon-rig", str(RIGS_DIR / f"{weapon}.weapon-rig.json"),
         ])
     else:
         cmd.extend(["--prop", "none"])
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"bake group '{gname}' failed: {(res.stderr or res.stdout)[:500]}")
+        raise RuntimeError(f"bake on '{weapon}' failed: {(res.stderr or res.stdout)[:500]}")
     return out_glb
+
+
+def bake_groups(studio: str, names: list[str], out_dir: Path, ref_rig: Path | None) -> tuple[list[Path], list[Path]]:
+    """Bakes the named groups: the packs of plain clips, in order, and the packs of the copies solved per weapon."""
+    by_name = {g[0]: g for g in CLIP_GROUPS}
+    plain = [(by_name[n][1], by_name[n][2], out_dir / f"pack-{n}.glb", False) for n in names]
+    own = [(weapon, by_name[n][2], out_dir / f"own-{weapon}.glb", True)
+           for n in names if n in SOLVED_EACH for weapon in FAMILIES[n][1:]]
+
+    def run(job: tuple[str | None, list[str], Path, bool]) -> None:
+        weapon, files, pack, is_own = job
+        bake(studio, weapon, files, pack, ref_rig)
+        if is_own:
+            g, bd = read_glb(pack)
+            for anim in g["animations"]:
+                anim["name"] += f"@{weapon}"
+            write_glb(pack, g, bd)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        list(ex.map(run, [*plain, *own]))
+    return [j[2] for j in plain], [j[2] for j in own]
+
+
+class ClipPoser:
+    """One clip of a GLB, frame by frame: where its joints are, and turns that move them."""
+
+    def __init__(self, g: dict, bd: bytearray, anim: dict) -> None:
+        self.nodes = g["nodes"]
+        self.parent = {c: i for i, n in enumerate(self.nodes) for c in n.get("children", [])}
+        self.joint = {n.get("name"): i for i, n in enumerate(self.nodes) if n.get("name")}
+        self.tracks: dict[int, np.ndarray] = {}
+        for ch in anim["channels"]:
+            acc = g["accessors"][anim["samplers"][ch["sampler"]]["output"]]
+            start = g["bufferViews"][acc["bufferView"]].get("byteOffset", 0) + acc.get("byteOffset", 0)
+            self.tracks[ch["target"]["node"]] = np.frombuffer(bd, np.float32, acc["count"] * 4, start).reshape(-1, 4).astype(float)
+        self.frames = max(len(t) for t in self.tracks.values())
+
+    def world(self, i: int, f: int) -> np.ndarray:
+        n = self.nodes[i]
+        q = self.tracks[i][min(f, len(self.tracks[i]) - 1)] if i in self.tracks else np.array(n.get("rotation", [0, 0, 0, 1]))
+        m = _trs_mat(n.get("translation", [0, 0, 0]), q, n.get("scale", [1, 1, 1]))
+        return self.world(self.parent[i], f) @ m if i in self.parent else m
+
+    def at(self, i: int, f: int) -> np.ndarray:
+        return self.world(i, f)[:3, 3]
+
+    def turn_to(self, i: int, f: int, turn: np.ndarray) -> None:
+        self.tracks[i][f] = _mat_to_q(self.world(self.parent[i], f)[:3, :3].T @ turn)
+
+    def swing(self, i: int, f: int, was: np.ndarray, now: np.ndarray) -> None:
+        self.turn_to(i, f, _q_to_mat(_q_from_two_vecs(was, now)) @ self.world(i, f)[:3, :3])
+
+    def reach(self, side: str, f: int, wrist: np.ndarray, hand_turn: np.ndarray) -> None:
+        """Puts a hand at `wrist`, turned to `hand_turn`, its elbow bending the way it did."""
+        up, fo, hand = (self.joint[f"{n}_{side}"] for n in ("upperarm", "lowerarm", "hand"))
+        shoulder, elbow, was = self.at(up, f), self.at(fo, f), self.at(hand, f)
+        l1, l2 = float(np.linalg.norm(elbow - shoulder)), float(np.linalg.norm(was - elbow))
+        along = wrist - shoulder
+        d = min(float(np.linalg.norm(along)), (l1 + l2) * 0.999)
+        along /= np.linalg.norm(along)
+        bend = (elbow - shoulder) - along * float((elbow - shoulder) @ along)
+        bend /= np.linalg.norm(bend)
+        cos = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)
+        self.swing(up, f, elbow - shoulder, l1 * (along * cos + bend * math.sqrt(1 - cos * cos)))
+        elbow = self.at(fo, f)
+        self.swing(fo, f, self.at(hand, f) - elbow, wrist - elbow)
+        self.turn_to(hand, f, hand_turn)
+
+    def swivel_elbow(self, side: str, f: int, toward: np.ndarray) -> None:
+        """Turns the elbow about the line from shoulder to hand until it points `toward`; the hand stays put."""
+        up, fo, hand = (self.joint[f"{n}_{side}"] for n in ("upperarm", "lowerarm", "hand"))
+        shoulder, elbow, wrist = self.at(up, f), self.at(fo, f), self.at(hand, f)
+        hand_turn = self.world(hand, f)[:3, :3]
+        axis = (wrist - shoulder) / np.linalg.norm(wrist - shoulder)
+        out = (elbow - shoulder) - axis * float((elbow - shoulder) @ axis)
+        goal = toward - axis * float(toward @ axis)
+        angle = math.atan2(float(np.cross(out, goal) @ axis), float(out @ goal))
+        turn = _q_to_mat(np.array([*(axis * math.sin(angle / 2)), math.cos(angle / 2)]))
+        self.swing(up, f, elbow - shoulder, turn @ (elbow - shoulder))
+        elbow = self.at(fo, f)
+        self.swing(fo, f, self.at(hand, f) - elbow, wrist - elbow)
+        self.turn_to(hand, f, hand_turn)
+
+
+# Where an aiming elbow may point, lowest first: down with less or more to the right (the arms face +Z).
+AIMING_ELBOWS = [np.array([-out, -1.0, 0.0]) for out in (0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0, 3.0)]
+
+
+def drop_aiming_elbow(glb_path: Path) -> None:
+    """Sends the forearm of an aimed pistol down out of the frame.
+
+    A real one-handed aim runs the forearm along the line of sight, where it hides the hand and half the view. The
+    elbow swings below the gun instead, as low as the wrist's range lets each pistol; the hand and the gun do not move."""
+    g, bd = read_glb(glb_path)
+    aimed = [a for a in g["animations"] if a["name"].startswith("FPS_Pistol_Ads")]
+    for weapon in sorted({a["name"].partition("@")[2] for a in aimed}):
+        for toward in AIMING_ELBOWS:
+            posers = [(a, ClipPoser(g, bd, a)) for a in aimed if a["name"].partition("@")[2] == weapon]
+            past = 0.0
+            for _, poser in posers:
+                joints = [poser.joint[f"{j}_r"] for j in ("upperarm", "lowerarm", "hand", "index_01", "middle_01", "pinky_01")]
+                for f in range(poser.frames):
+                    poser.swivel_elbow("r", f, toward)
+                    past = max(past, turned_back(*(poser.at(j, f) for j in joints)))
+            if past < 0.5:
+                break
+        else:
+            raise RuntimeError(f"{weapon or FAMILIES['pistol'][0]}: no aiming elbow keeps the wrist in range")
+        for anim, poser in posers:
+            write_tracks(g, bd, anim, poser)
+    write_glb(glb_path, g, bd)
+
+
+def slide_support_hand(glb_path: Path) -> None:
+    """Keeps the support hand of the heavy tools on the shaft through the strike.
+
+    The shaft's lower grip passes out of the left arm's reach there, so the hand slides up the shaft just as far as it
+    must and back, as it does in a real swing. It holds the shaft as it does in the ready pose, rolling round it to
+    keep the wrist easy."""
+    g, bd = read_glb(glb_path)
+    clips = {a["name"]: a for a in g["animations"]}
+    for weapon in FAMILIES["heavy_tool"]:
+        rig = load_rig(weapon)
+        size = rig["socket"]["scale"]
+        socket = _trs_mat(rig["socket"]["position"], rig["socket"]["quaternion"])
+        lower = np.array(rig["offHandGrip"]["center"]) * size
+        axis = np.array(rig["offHandGrip"]["axis"], dtype=float)
+        room = float((np.array(rig["parts"]["primaryGrip"]["point"]) * size - lower) @ axis) - 0.10  # Short of the other hand.
+        own = f"@{weapon}" if weapon != FAMILIES["heavy_tool"][0] else ""
+        ready = ClipPoser(g, bd, clips[f"FPS_Pickaxe_Idle{own}"])
+        up, fo, hand, main_hand = (ready.joint[n] for n in ("upperarm_l", "lowerarm_l", "hand_l", "hand_r"))
+        held = np.linalg.inv(ready.world(main_hand, 0) @ socket) @ ready.world(hand, 0)
+        knuckles = [ready.nodes[ready.joint[f"{k}_01_l"]]["translation"] for k in ("index", "middle", "pinky")]
+        arm = sum(float(np.linalg.norm(ready.at(b, 0) - ready.at(a, 0))) for a, b in ((up, fo), (fo, hand)))
+
+        anim = clips[f"FPS_Pickaxe_Swing{own}"]
+        poser = ClipPoser(g, bd, anim)
+        rolls = [math.radians(r) for r in range(-90, 91, 5)]
+
+        def hold(f: int, slide: float, roll: float) -> np.ndarray:
+            turn = _trs_mat(axis * slide, [*(axis * math.sin(roll / 2)), math.cos(roll / 2)])
+            about = _trs_mat(lower, [0, 0, 0, 1]) @ turn @ _trs_mat(-lower, [0, 0, 0, 1])
+            return poser.world(main_hand, f) @ socket @ about @ held
+
+        def smooth(v: np.ndarray, spread: float = 2.0) -> np.ndarray:
+            k = np.exp(-0.5 * (np.arange(-6, 7) / spread) ** 2)
+            return np.convolve(np.pad(v, 6, mode="edge"), k / k.sum(), mode="valid")
+
+        # How far up the shaft the hand must be on each frame, eased in and out of the frames that need it most.
+        slides = np.zeros(poser.frames)
+        for f in range(poser.frames):
+            shoulder = poser.at(up, f)
+            for slide in np.linspace(0, room, 25):
+                slides[f] = slide
+                if np.linalg.norm(hold(f, slide, 0)[:3, 3] - shoulder) < 0.94 * arm:
+                    break
+        slides = smooth(np.array([slides[max(0, f - 3):f + 4].max() for f in range(poser.frames)]))
+        turns = np.zeros(poser.frames)
+        for f in range(poser.frames):
+            shoulder, elbow = poser.at(up, f), poser.at(fo, f)
+
+            def strain(roll: float) -> float:
+                m = hold(f, float(slides[f]), roll)
+                fingers = m[:3, :3] @ np.array(knuckles[1])
+                fore = m[:3, 3] - (shoulder + elbow) / 2
+                bent = math.acos(max(-1.0, min(1.0, float(fingers @ fore / np.linalg.norm(fingers) / np.linalg.norm(fore)))))
+                far = max(0.0, float(np.linalg.norm(m[:3, 3] - shoulder)) - 0.97 * arm)
+                past = turned_back(shoulder, elbow, m[:3, 3], *((m @ np.append(k, 1.0))[:3] for k in knuckles), left=True)
+                return bent + 0.6 * abs(roll) + 0.2 * past + 200 * far + (0.8 * abs(roll - turns[f - 1]) if f else 0)
+
+            turns[f] = min(rolls, key=strain)
+        turns = smooth(turns)
+        ease = np.minimum(1, np.minimum(np.arange(poser.frames), np.arange(poser.frames)[::-1]) / 5)
+        for f in range(poser.frames):
+            m = hold(f, float(slides[f] * ease[f]), float(turns[f] * ease[f]))
+            poser.reach("l", f, m[:3, 3], m[:3, :3])
+        write_tracks(g, bd, anim, poser)
+    write_glb(glb_path, g, bd)
+
+
+LONG_GUN_SHOTS = ("fps_rifle_fire", "fps_heavy_longarm_fire", "fps_rifle_ads_fire", "fps_heavy_longarm_ads_fire")
+
+
+def steady_long_gun_shots(glb_path: Path) -> None:
+    """Rebuilds the long guns' shots on their hold: the gun and both hands kick together as the spec's keys say.
+
+    The kept rifle clips start on the hold, but their solve then settles up to 100 mm and 23 degrees off it, so a shot
+    threw the gun across the view. The body and the elbows stay the hold's; the fingers keep the clip's motion."""
+    g, bd = read_glb(glb_path)
+    clips = {a["name"]: a for a in g["animations"]}
+    for file in LONG_GUN_SHOTS:
+        spec = json.loads((CLIPS_DIR / f"{file}.motion.json").read_text())
+        keys = next(layer for layer in spec["layers"] if layer.get("weaponIk") == "R")["keys"]
+        depth = json.loads((CLIPS_DIR / spec["anchor"]).read_text())["weaponIk"]["R"]["pos"][2]
+        anim = clips[spec["name"]]
+        poser = ClipPoser(g, bd, anim)
+        times = g["accessors"][anim["samplers"][0]["input"]]
+        start = g["bufferViews"][times["bufferView"]].get("byteOffset", 0) + times.get("byteOffset", 0)
+        times = np.frombuffer(bd, np.float32, times["count"], start).astype(float)
+        fingers = {i for name, i in poser.joint.items() if name.startswith(("index", "middle", "ring", "pinky", "thumb"))}
+        for i, track in poser.tracks.items():
+            if i not in fingers:
+                track[:] = track[0]
+        hands = {s: poser.world(poser.joint[f"hand_{s}"], 0) for s in "rl"}
+        grip = hands["r"][:3, 3].copy()
+
+        def kick(t: float) -> np.ndarray:
+            """Right and up in degrees, ahead in metres, then yaw, pitch and roll in degrees."""
+            k = max(i for i in range(len(keys) - 1) if keys[i]["t"] <= t + 1e-6)
+            a, b = ([*key["pos"], *key["aim"], key["rollDeg"]] for key in keys[k:k + 2])
+            u = min(1.0, (t - keys[k]["t"]) / (keys[k + 1]["t"] - keys[k]["t"]))
+            u = 1 - (1 - u) ** 3 if k == 0 else u * u * (3 - 2 * u)  # The blast is sudden, the settling smooth.
+            return np.array(a) + (np.array(b) - np.array(a)) * u
+
+        for f in range(poser.frames):
+            right, up, ahead, yaw, pitch, roll = kick(float(times[f]))
+            # The arms face +Z with their right along -X.
+            move = np.array([-math.radians(right) * depth, math.radians(up) * depth, ahead])
+            turn = np.eye(3)
+            for axis, degrees in (([0, 0, 1], roll), ([-1, 0, 0], pitch), ([0, -1, 0], yaw)):
+                half = math.radians(degrees) / 2
+                turn = _q_to_mat(np.array([*(np.array(axis) * math.sin(half)), math.cos(half)])) @ turn
+            for side, hand in hands.items():
+                poser.reach(side, f, grip + turn @ (hand[:3, 3] - grip) + move, turn @ hand[:3, :3])
+        write_tracks(g, bd, anim, poser)
+    write_glb(glb_path, g, bd)
+
+
+def write_tracks(g: dict, bd: bytearray, anim: dict, poser: ClipPoser) -> None:
+    for ch in anim["channels"]:
+        acc = g["accessors"][anim["samplers"][ch["sampler"]]["output"]]
+        start = g["bufferViews"][acc["bufferView"]].get("byteOffset", 0) + acc.get("byteOffset", 0)
+        raw = poser.tracks[ch["target"]["node"]].astype(np.float32).tobytes()
+        bd[start:start + len(raw)] = raw
+
+
+def refit_clip(g: dict, bd: bytearray, anim: dict, was: dict, now: dict, name: str) -> dict:
+    """A copy of a clip in which the weapon `now` moves as `was` did.
+
+    Frame by frame it points where `was` pointed, with its grip (and a gun's sights) where that weapon's were; the
+    right arm reaches the grip there and the fingers take this weapon's own solve."""
+
+    def held(rig: dict) -> tuple[np.ndarray, np.ndarray]:
+        """The weapon's turn in the hand, and where its grip lies in the hand (on a gun, the sights over the grip)."""
+        turn = _q_to_mat(np.array(rig["socket"]["quaternion"]))
+        point, sights = np.array(rig["parts"]["primaryGrip"]["point"], dtype=float), rig["parts"].get("sights")
+        if sights:
+            point = np.array([sights["rear"][0], point[1], sights["rear"][2]])
+        return turn, np.array(rig["socket"]["position"]) + turn @ (point * rig["socket"].get("scale", 1.0))
+
+    (turn_was, point_was), (turn_now, point_now) = held(was), held(now)
+    poser = ClipPoser(g, bd, anim)
+    for f in range(poser.frames):
+        old = poser.world(poser.joint["hand_r"], f)
+        hand_turn = old[:3, :3] @ turn_was @ turn_now.T
+        poser.reach("r", f, old[:3, 3] + old[:3, :3] @ point_was - hand_turn @ point_now, hand_turn)
+    added = []
+    for finger, q in now["fingerQuaternions"].items():
+        if poser.joint[finger] not in poser.tracks:
+            added.append(poser.joint[finger])
+            rest = poser.nodes[poser.joint[finger]].get("rotation", [0, 0, 0, 1])
+            poser.tracks[poser.joint[finger]] = np.tile(np.array(rest, dtype=float), (len(poser.tracks[poser.joint["hand_r"]]), 1))
+        # Keeps what the clip does with the finger, such as squeezing a trigger, over this weapon's solve.
+        i, base = poser.joint[finger], _q_mul(np.array(q), _q_inv(np.array(was["fingerQuaternions"][finger])))
+        poser.tracks[i] = np.array([_q_mul(base, k) for k in poser.tracks[i]])
+
+    # A finger the clip left at rest gets a track of its own, laid out like an existing one.
+    hand = next(c for c in anim["channels"] if c["target"]["node"] == poser.joint["hand_r"])
+    still = [{"sampler": len(anim["samplers"]) + k, "target": {"node": i, "path": "rotation"}} for k, i in enumerate(added)]
+    samplers = [{**s, "output": append_accessor(g, bd, g, bd, s["output"])}
+                for s in [*anim["samplers"], *(anim["samplers"][hand["sampler"]] for _ in still)]]
+    own = {"name": name, "samplers": samplers, "channels": [*(dict(c) for c in anim["channels"]), *still]}
+    write_tracks(g, bd, own, poser)
+    return own
+
+
+def refit(glb_path: Path, names: list[str], out_pack: Path) -> Path:
+    """The weapons' own copies that follow another weapon's clips in `glb_path`, for the named groups, as a pack."""
+    g, bd = read_glb(glb_path)
+    clips = {a["name"]: a for a in g["animations"]}
+    by_name = {c[0]: c for c in CLIP_GROUPS}
+    jobs: list[tuple[str, str, str]] = []  # A clip, the weapon it was baked on and the one that follows it.
+    for n in names:
+        if n == "stocked":
+            jobs += [(c, "flintlock_musket", STOCKED) for c in STOCKED_CLIPS]
+        if n not in MELEE_GROUPS:
+            continue
+        first, *others = FAMILIES[n]
+        sabre = FAMILIES["sword"][0]
+        jobs += [(MELEE_EQUIP, sabre, w) for w in FAMILIES[n] if w != sabre]
+        if n not in SOLVED_EACH:
+            titles = [json.loads((CLIPS_DIR / f).read_text())["name"] for f in by_name[n][2]]
+            jobs += [(c, first, w) for w in others for c in titles if c not in (MELEE_EQUIP, "FPS_Melee_Walk")]
+    g["animations"] = [refit_clip(g, bd, clips[c], load_rig(was), load_rig(now), f"{c}@{now}") for c, was, now in jobs]
+    write_glb(out_pack, g, bd)
+    if "stocked" in names:
+        post_solve_exported_glb(out_pack, RIGS_DIR / f"{STOCKED}.weapon-rig.json", f"@{STOCKED}")
+    return out_pack
 
 
 def main() -> None:
@@ -594,16 +958,22 @@ def main() -> None:
     studio = find_studio()
     if args.groups:
         names = [n.strip() for n in args.groups.split(",") if n.strip()]
-        swappable = {g[0]: g for g in CLIP_GROUPS if g[0] not in ("pistol", "rifle")}
+        swappable = [*(g[0] for g in CLIP_GROUPS if g[0] != "rifle"), "stocked"]
         unknown = [n for n in names if n not in swappable]
         if unknown:
             ap.error(f"--groups: {', '.join(unknown)} not one of {', '.join(swappable)}")
         out_path = Path(args.out).resolve()
         with tempfile.TemporaryDirectory() as td:
-            packs = [Path(td) / f"pack-{n}.glb" for n in names]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-                list(ex.map(lambda n, p: bake_group(studio, swappable[n], p, out_path), names, packs))
-            clips = replace_clips(out_path, packs)
+            plain, own = bake_groups(studio, [n for n in names if n != "stocked"], Path(td), out_path)
+            clips = replace_clips(out_path, [*plain, *own]) if plain else []
+            if "stocked" in names:
+                steady_long_gun_shots(out_path)
+            clips += replace_clips(out_path, [refit(out_path, names, Path(td) / "refit.glb")])
+            freeze_static_poses(out_path)
+            if "heavy_tool" in names:
+                slide_support_hand(out_path)
+            if "pistol" in names:
+                drop_aiming_elbow(out_path)
         print(json.dumps({"out": str(out_path), "bytes": out_path.stat().st_size, "replaced": clips}, indent=2))
         return
 
@@ -631,13 +1001,8 @@ def main() -> None:
             if lost := wanted - {a["name"] for a in kept_g["animations"]}:
                 ap.error(f"--keep: {keep_from.name} has no clips named {', '.join(sorted(lost))}")
             write_glb(kept_pack, kept_g, kept_bin)
-        group_packs: list[Path] = [td_path / f"pack-{g[0]}.glb" for g in CLIP_GROUPS]
-
         ref_rig = out_path if out_path.is_file() else None
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-            futs = [ex.submit(bake_group, studio, g, p, ref_rig) for g, p in zip(CLIP_GROUPS, group_packs)]
-            for fut in futs:
-                fut.result()
+        group_packs, own_packs = bake_groups(studio, list(by_name), td_path, ref_rig)
 
         merged_pack = td_path / "pack-57.glb"
         graft_clip_packs(group_packs[0], group_packs, merged_pack)
@@ -660,6 +1025,12 @@ def main() -> None:
         offhand_stats = post_solve_exported_glb(out_path, RIGS_DIR / "flintlock_musket.weapon-rig.json")
         if kept_pack is not None:
             replace_clips(out_path, [kept_pack])
+        replace_clips(out_path, own_packs)
+        steady_long_gun_shots(out_path)
+        replace_clips(out_path, [refit(out_path, [*by_name, "stocked"], td_path / "refit.glb")])
+        freeze_static_poses(out_path)
+        slide_support_hand(out_path)
+        drop_aiming_elbow(out_path)
 
     eye = meta["firstPersonAnchors"]["eye_rest"]
     sh_r = meta["firstPersonAnchors"]["shoulder_r_rest"]

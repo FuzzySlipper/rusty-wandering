@@ -95,12 +95,13 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly Vector3 ClipCarry = new(0.032f, -0.012f, 0.012f);
     // Firearm presentation offsets bring 19th-century stocks, lockplates, flintlock cocks, and hammers
     // prominently into view with minimal arm dominance: STALKER/Silverballer lower-right at rest and
-    // Red Orchestra cheek-weld / 1H duelist iron sights in ADS (paired with spine.bend -26..-30 in the
-    // baked poses so the torso/collar stay safely behind the camera).
+    // Red Orchestra cheek-weld in rifle ADS (paired with spine.bend -26..-30 in the baked poses so the
+    // torso/collar stay safely behind the camera). An aimed pistol is held out at arm's length instead, so its
+    // carry adds no depth. Keep authoring/motion/fps-context.json's clipOffsets equal to ClipCarry plus these.
     private static readonly Vector3 RifleIdleCarryOffset = new(0.032f, -0.140f, 0.072f);
     private static readonly Vector3 RifleAdsCarryOffset = new(-0.219f, -0.028f, 0.114f);
     private static readonly Vector3 PistolIdleCarryOffset = new(0.050f, 0.027f, 0.228f);
-    private static readonly Vector3 PistolAdsCarryOffset = new(-0.064f, 0.061f, 0.203f);
+    private static readonly Vector3 PistolAdsCarryOffset = new(-0.064f, 0.061f, -0.012f);
     private static readonly Vector3 ShoulderRest = new(0.1789f, -0.2547f, 0.1031f);
     private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
     private static readonly Vector3 DefaultHold = new(0f, -90f, 12f);
@@ -133,6 +134,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         Vector3 ShaftOffset,
         Vector3 OffHandHold,
         float Close);
+
+    /// <summary>Where a weapon sits in the hand at its first-person size, and the name its own arm clips carry.</summary>
+    private readonly record struct HeldSocket(string HandBone, Transform LocalTransform, string Weapon);
 
     /// <summary>Per-archetype clip pairing, canonical palm hold orientation (degrees in HandFrame), and optional two-hand/ADS support.</summary>
     private readonly record struct MeleeAnimProfile(
@@ -232,7 +236,8 @@ internal sealed class FirstPersonHeldView : IDisposable
         ReloadClip: "FPS_Pistol_Reload",
         ReloadSeconds: 1.80f,
         UsesClipLeftHandOnReload: true,
-        EquipClip: FirearmEquipClipName,
+        // The long guns' draw is posed on a shouldered gun; the swap's own rise raises a pistol.
+        EquipClip: "FPS_Pistol_Idle",
         AdsIdleClip: "FPS_Pistol_Ads",
         AdsAttackClip: new ArmClip("FPS_Pistol_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.125f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         AdsTransitionSeconds: 0.24f,
@@ -404,9 +409,10 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private readonly IEngineContext engine;
     private readonly ProductContent content;
-    private readonly Dictionary<string, (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket)> weapons = [];
+    private readonly Dictionary<string, (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, HeldSocket? Socket)> weapons = [];
     private readonly Dictionary<string, (Appearance Look, Vector3 Offset, Quaternion Turn)> offHandItems = [];
     private readonly List<RenderResource> glbSources = [];
+    private readonly Dictionary<(string Weapon, string Clip), string> fittedClips = [];
     private Material? metalMaterial;
     private Material? woodMaterial;
     private FirstPersonArms? arms;
@@ -773,7 +779,7 @@ internal sealed class FirstPersonHeldView : IDisposable
 
         if (armsPublished)
         {
-            arms.Lead(frame, leadDt);
+            arms.Lead(frame with { Clip = FittedClip(arms, frame.Clip) }, leadDt);
             (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
             (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
             (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
@@ -803,7 +809,7 @@ internal sealed class FirstPersonHeldView : IDisposable
 
         if (weapons.TryGetValue(shownWeaponId, out var meshInfo))
         {
-            if (meshInfo.Socket is var (handBone, socketTransform))
+            if (meshInfo.Socket is var (handBone, socketTransform, _))
             {
                 weaponPublished = true;
                 AppearanceFact weaponFact = new(
@@ -1065,6 +1071,21 @@ internal sealed class FirstPersonHeldView : IDisposable
         woodMaterial = null;
     }
 
+    /// <summary>
+    /// The shown weapon's own copy of a clip (`FPS_Pistol_Idle@dueling_pistol`), whose fingers, support hand and sights
+    /// were solved on that weapon, or the plain clip for the weapon its family's clips were baked on.
+    /// </summary>
+    private string FittedClip(FirstPersonArms arms, string clip)
+    {
+        if (!weapons.TryGetValue(shownWeaponId, out var held) || held.Socket is not { } socket) return clip;
+        if (!fittedClips.TryGetValue((socket.Weapon, clip), out string? fitted))
+        {
+            string own = $"{clip}@{socket.Weapon}";
+            fittedClips[(socket.Weapon, clip)] = fitted = arms.Clips.Contains(own) ? own : clip;
+        }
+        return fitted;
+    }
+
     private HandAim MainAim()
     {
         MeleeAnimProfile profile = ProfileForWeapon(shownWeaponId);
@@ -1303,7 +1324,7 @@ internal sealed class FirstPersonHeldView : IDisposable
             offHandItems["straight_razor"] = (straightRazor.Look, OffHandStraightRazorOffset, OffHandStraightRazorTurn);
     }
 
-    private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket)? TryLoadHeldGlb(
+    private (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, HeldSocket? Socket)? TryLoadHeldGlb(
         string contentPath,
         Quaternion? turnOverride = null,
         Vector3? gripOffset = null)
@@ -1324,7 +1345,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
     }
 
-    private (string HandBone, Transform LocalTransform)? TryLoadWeaponRigSocket(string glbContentPath)
+    private HeldSocket? TryLoadWeaponRigSocket(string glbContentPath)
     {
         if (!glbContentPath.StartsWith("held/", StringComparison.OrdinalIgnoreCase)
             || !glbContentPath.EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
@@ -1355,7 +1376,7 @@ internal sealed class FirstPersonHeldView : IDisposable
                 quatEl[3].GetSingle()));
             // First-person weapons are drawn larger than life (build_weapon_rigs.py sets the size per weapon).
             float scale = sockEl.TryGetProperty("scale", out JsonElement scaleEl) ? scaleEl.GetSingle() : 1f;
-            return (handBone, new Transform(pos, quat, new Vector3(scale)));
+            return new HeldSocket(handBone, new Transform(pos, quat, new Vector3(scale)), stem);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException or InvalidOperationException)
         {
@@ -1363,7 +1384,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
     }
 
-    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket) BuildFrontierBlade()
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, HeldSocket? Socket) BuildFrontierBlade()
     {
         List<Vector3> pos = [];
         List<Vector3> norm = [];
@@ -1387,7 +1408,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
     }
 
-    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket) BuildCampHatchet()
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, HeldSocket? Socket) BuildCampHatchet()
     {
         List<Vector3> pos = [];
         List<Vector3> norm = [];
@@ -1409,7 +1430,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
     }
 
-    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket) BuildBoarSpear()
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, HeldSocket? Socket) BuildBoarSpear()
     {
         List<Vector3> pos = [];
         List<Vector3> norm = [];
@@ -1432,7 +1453,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         return FinalizeWeaponMesh(pos, norm, uv, col, metalIdx, woodIdx, Vector3.Zero, Quaternion.Identity);
     }
 
-    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, (string HandBone, Transform LocalTransform)? Socket) FinalizeWeaponMesh(
+    private (MeshResource Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, HeldSocket? Socket) FinalizeWeaponMesh(
         List<Vector3> pos,
         List<Vector3> norm,
         List<Vector2> uv,
