@@ -16,6 +16,9 @@ Workflow:
        PYTHONPATH=/home/agent/.local/lib/sand3d-py313 \\
          blender --background --python-use-system-env --python authoring/tools/held/nb3_bake_held.py \\
          -- --mode bake-paint --prop camp_hatchet --painted path/to/painted.png --res 256
+  4. For rigged firearms, keep that unscaled GLB as the batch master (use --res 384).
+     Finish the first-person UVs and publish the scaled model with system Python:
+       python3 -I authoring/tools/held/bake_firearm_texels.py flintlock_musket
 """
 
 from __future__ import annotations

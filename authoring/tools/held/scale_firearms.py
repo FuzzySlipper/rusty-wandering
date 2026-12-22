@@ -3,8 +3,9 @@
 for heroic first-person & third-person silhouette readability (preserving baked NB3 textures,
 normals, skin weights, and mechanical bone animations).
 
-Records `heroicScale` in each `.weapon-rig.json` (and skips already-scaled files unless
-re-scaling relative to previous `heroicScale`) so repeated runs are safely idempotent.
+This is the in-place scale conversion for rigs with a known `heroicScale`.
+Use bake_firearm_texels.py to publish from the unscaled NB3 masters. That step
+already scales the meshes and leaves fitted rig sidecars alone.
 """
 
 from __future__ import annotations
@@ -51,15 +52,38 @@ ATTACHMENTS = [
 ]
 
 
-def scale_glb_uniform(path: Path, scale: float) -> None:
+def read_glb(path: Path) -> tuple[dict, bytearray]:
+    """The single-buffer GLBs exported by firearm_rig.py."""
     data = path.read_bytes()
-    magic, version, _ = struct.unpack_from("<III", data, 0)
-    jlen, _ = struct.unpack_from("<II", data, 12)
+    jlen = struct.unpack_from("<I", data, 12)[0]
     gltf = json.loads(data[20 : 20 + jlen])
-    b_hdr = 20 + jlen
-    blen, _ = struct.unpack_from("<II", data, b_hdr)
-    bin_buf = bytearray(data[b_hdr + 8 : b_hdr + 8 + blen])
+    return gltf, bytearray(data[28 + jlen :])
 
+
+def write_glb(path: Path, gltf: dict, bin_buf: bytearray) -> None:
+    gltf["buffers"][0]["byteLength"] = len(bin_buf)
+    jbytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    while len(jbytes) % 4:
+        jbytes += b" "
+    while len(bin_buf) % 4:
+        bin_buf += b"\x00"
+    total = 12 + 8 + len(jbytes) + 8 + len(bin_buf)
+    out = bytearray()
+    out += struct.pack("<4sII", b"glTF", 2, total)
+    out += struct.pack("<II", len(jbytes), 0x4E4F534A)
+    out += jbytes
+    out += struct.pack("<II", len(bin_buf), 0x004E4942)
+    out += bin_buf
+    path.write_bytes(bytes(out))
+
+
+def scale_glb_uniform(path: Path, scale: float) -> None:
+    gltf, bin_buf = read_glb(path)
+    scale_firearm(gltf, bin_buf, scale)
+    write_glb(path, gltf, bin_buf)
+
+
+def scale_firearm(gltf: dict, bin_buf: bytearray, scale: float) -> None:
     def acc_slice(idx: int):
         acc = gltf["accessors"][idx]
         bv = gltf["bufferViews"][acc["bufferView"]]
@@ -139,20 +163,6 @@ def scale_glb_uniform(path: Path, scale: float) -> None:
                     acc["min"] = [v * scale for v in acc["min"]]
                 if "max" in acc:
                     acc["max"] = [v * scale for v in acc["max"]]
-
-    jbytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
-    while len(jbytes) % 4:
-        jbytes += b" "
-    while len(bin_buf) % 4:
-        bin_buf += b"\x00"
-    total = 12 + 8 + len(jbytes) + 8 + len(bin_buf)
-    out = bytearray()
-    out += struct.pack("<III", magic, version, total)
-    out += struct.pack("<II", len(jbytes), 0x4E4F534A)
-    out += jbytes
-    out += struct.pack("<II", len(bin_buf), 0x004E4942)
-    out += bin_buf
-    path.write_bytes(bytes(out))
 
 
 def scale_rig_json(path: Path, scale: float, target_scale: float) -> None:
@@ -248,37 +258,15 @@ def main() -> None:
     # Attachments have no weapon-rig sidecar; record marker in glTF asset.extras.heroicScale
     for wid, target_scale in ATTACHMENTS:
         glb = HELD_DIR / f"{wid}.glb"
-        data = glb.read_bytes()
-        jlen = struct.unpack_from("<I", data, 12)[0]
-        gltf = json.loads(data[20 : 20 + jlen])
+        gltf, bin_buf = read_glb(glb)
         prev_scale = float(gltf.get("asset", {}).get("extras", {}).get("heroicScale", 1.0))
         ratio = target_scale / prev_scale
         if abs(ratio - 1.0) < 1e-4:
             print(f"SKIP {wid:24s} (already at {target_scale:.2f}x)")
             continue
-        scale_glb_uniform(glb, ratio)
-        # Stamp asset.extras.heroicScale cleanly
-        data = glb.read_bytes()
-        magic, version, _ = struct.unpack_from("<III", data, 0)
-        jlen, _ = struct.unpack_from("<II", data, 12)
-        gltf = json.loads(data[20 : 20 + jlen])
+        scale_firearm(gltf, bin_buf, ratio)
         gltf.setdefault("asset", {}).setdefault("extras", {})["heroicScale"] = target_scale
-        b_hdr = 20 + jlen
-        blen, _ = struct.unpack_from("<II", data, b_hdr)
-        bin_buf = bytearray(data[b_hdr + 8 : b_hdr + 8 + blen])
-        jbytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
-        while len(jbytes) % 4:
-            jbytes += b" "
-        while len(bin_buf) % 4:
-            bin_buf += b"\x00"
-        total = 12 + 8 + len(jbytes) + 8 + len(bin_buf)
-        out = bytearray()
-        out += struct.pack("<III", magic, version, total)
-        out += struct.pack("<II", len(jbytes), 0x4E4F534A)
-        out += jbytes
-        out += struct.pack("<II", len(bin_buf), 0x004E4942)
-        out += bin_buf
-        glb.write_bytes(bytes(out))
+        write_glb(glb, gltf, bin_buf)
         print(f"OK   {wid:24s} {prev_scale:.2f}x -> {target_scale:.2f}x (attachment)")
 
 
