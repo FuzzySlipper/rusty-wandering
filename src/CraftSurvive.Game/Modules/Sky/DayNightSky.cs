@@ -97,8 +97,12 @@ internal sealed class DayNightSky : IDisposable
     private const float NightCooling = -0.12f, NightDesaturation = -0.35f;
     private float gradeNight;
 
-    /// <summary>The sun's and moon's lights follow them across the sky in steps of this cosine (about half a degree).</summary>
-    private const float SkyMoveStep = 0.99996f;
+    /// <summary>
+    /// The sun's and moon's lights follow them across the sky in steps of this cosine (a quarter of a
+    /// degree, a turn each 0.85 s). Each turn draws the sun's shadows again, and moves the edge of a long evening
+    /// shadow no more than the wind in the grass does.
+    /// </summary>
+    private const float SkyMoveStep = 0.99999048f;
 
     /// <summary>
     /// After sunset and before sunrise the sky still glows from the sun's side: the sun's light
