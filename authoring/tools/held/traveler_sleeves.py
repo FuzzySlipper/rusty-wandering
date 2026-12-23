@@ -90,10 +90,43 @@ def canvas(side):
                   ((0, 0), (BORDER, BORDER), (0, 0)), mode="edge")
 
 
+def finish_riding_gloves(g, data, layers):
+    """Extend the riding leather beneath a bent cuff on the Traveler's own skin atlas."""
+    from generate_painted_gloves import build_hand_uv_fields
+
+    skin = next(m for m in g["materials"] if m["name"] == "skin")
+    texture = skin["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    image = g["images"][g["textures"][texture]["source"]]
+    view = g["bufferViews"][image["bufferView"]]
+    start = view["byteOffset"]
+    atlas = np.array(Image.open(io.BytesIO(data[start:start + view["byteLength"]])).convert("RGBA"))
+    # The sleeve ends at least 55 mm behind the wrist. The shorter shared
+    # glove leaves bare skin around that opening, especially in a rifle hold.
+    fields = build_hand_uv_fields(len(atlas), model=(g, data), wrist_depth=0.19)
+    depth = -fields["along"]
+    wrist = fields["mask"] & (depth >= 0.009) & (depth <= 0.145)
+    tint = np.array(list(bytes.fromhex(layers.get("bodySkinColor", "#6b4a36").lstrip("#"))))
+    # Turned leather band, recessed piping and short saddle stitches.
+    mm = depth * 1000
+    around = fields["across"] * 1000
+    grain = np.random.default_rng(1844).normal(0, 0.035, depth.shape)
+    value = 0.62 + 0.08 * fields["palm"] + grain
+    value -= 0.15 * np.clip((mm - 54) / 50, 0, 1)
+    value += 0.12 * ((mm > 19) & (mm < 40))
+    value -= 0.23 * ((abs(mm - 18) < 3) | (abs(mm - 42) < 3))
+    value += 0.32 * ((abs(mm - 25) < 3) & (np.mod(around, 14) < 8))
+    atlas[wrist, :3] = np.clip(np.round(value[wrist, None] * tint), 0, 255).astype(np.uint8)
+    atlas[wrist, 3] = 255
+    write_atlas(g, data, view, atlas)
+
+
 def finish_coat(g, data, recipe):
     """Bake only the player's embedded coat. Leave the common NPC overlay alone."""
     if recipe.get("garmentTextures", {}).get("cloak") != COAT:
         return
+    layers = recipe.get("faceLayers", {})
+    if layers.get("bodySkin") == "wy-gloves-leather":
+        finish_riding_gloves(g, data, layers)
     for mesh in g["meshes"]:
         for prim in mesh["primitives"]:
             mat = g["materials"][prim["material"]]
@@ -131,10 +164,16 @@ def bake(g, data, prim, material):
     for side in (0, 1):
         atlas[BODY_ROWS:, side * PANEL_WIDTH:(side + 1) * PANEL_WIDTH] = canvas(side)
 
+    image["name"] = TEXTURE
+    write_atlas(g, data, view, atlas)
+
+
+def write_atlas(g, data, view, atlas):
+    start = view["byteOffset"]
+    end = start + view["byteLength"]
     png = io.BytesIO()
     Image.fromarray(atlas).save(png, "PNG")
     payload = png.getvalue()
-    image["name"] = TEXTURE
     view["byteLength"] = len(payload)
     end = (end + 3) & ~3
     padded = payload + bytes(-len(payload) % 4)

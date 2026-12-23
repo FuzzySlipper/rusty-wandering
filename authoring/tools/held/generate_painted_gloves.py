@@ -72,9 +72,9 @@ def trs_mat(n: dict) -> np.ndarray:
     return M
 
 
-def build_hand_uv_fields(size: int = 256) -> dict[str, np.ndarray]:
+def build_hand_uv_fields(size: int = 256, *, model=None, wrist_depth: float = 0.055) -> dict[str, np.ndarray]:
     """Rasterize exact 3D hand + wrist-cuff attributes into canonical UV space."""
-    g, bd = read_glb(TRAVELER_GLB)
+    g, bd = model if model is not None else read_glb(TRAVELER_GLB)
     nodes = g["nodes"]
     par = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
     nidx = {n.get("name"): i for i, n in enumerate(nodes) if n.get("name")}
@@ -207,13 +207,13 @@ def build_hand_uv_fields(size: int = 256) -> dict[str, np.ndarray]:
 
     for si, side in enumerate(("l", "r")):
         fr = hand_frames[side]
-        # Candidate verts: weighted to hand OR lowerarm within 3.5cm of wrist
+        # Include enough lower arm for the glove to tuck into the chosen sleeve.
         rel = pos - fr["wrist"][None, :]
         along = rel @ fr["f_ax"]
         across = rel @ fr["t_ax"]
         # Strictly exclude feet/body by requiring arm/hand weight AND 3D proximity to wrist/hand
         dist_w = np.linalg.norm(rel, axis=1)
-        is_c = ((hand_w[side] > 0.05) | ((fore_w[side] > 0.05) & (along > -0.055))) & (dist_w < 0.28)
+        is_c = ((hand_w[side] > 0.05) | ((fore_w[side] > 0.05) & (along > -wrist_depth))) & (dist_w < 0.28)
         v_side[is_c] = si
         v_along[is_c] = along[is_c]
         v_across[is_c] = across[is_c]
@@ -264,7 +264,8 @@ def build_hand_uv_fields(size: int = 256) -> dict[str, np.ndarray]:
     f_cut = np.full((size, size), -0.05, dtype=np.float32)
     f_side = np.full((size, size), -1, dtype=np.int8)
 
-    uv_px = uv * (size - 1)
+    # Embedded first-person maps sample nearest texels at their centres.
+    uv_px = uv * size - 0.5 if model is not None else uv * (size - 1)
 
     for tri in idx:
         i0, i1, i2 = int(tri[0]), int(tri[1]), int(tri[2])
