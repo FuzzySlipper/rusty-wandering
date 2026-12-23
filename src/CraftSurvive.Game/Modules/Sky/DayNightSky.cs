@@ -290,7 +290,8 @@ internal sealed class DayNightSky : IDisposable
     private Light? skyShadow;
     private Light? fill;
     private Light? moon;
-    private Vector3 litSunToward, litMoonToward;
+    /// <summary>The ways the sun's and moon's lights last turned to shine: only a turn redraws their shadows.</summary>
+    private Vector3 sunTravel, moonTravel;
     private double litDaylight = double.NaN;
     private SkyBlend litBlend;
 
@@ -946,7 +947,9 @@ internal sealed class DayNightSky : IDisposable
             engine.CameraView.SetSkyBackgroundBlend(new SkyBackgroundBlendRequest(panoramas[open.From], panoramas[open.To], open.Amount));
             if (sun is null || double.IsNaN(litDaylight) || Math.Abs(daylight - litDaylight) >= RelightStep)
             {
-                Relight(Sunlight(time.DayFraction), SkyShadow(0d, Vector3.Zero) with { Intensity = 0f, ShadowIntent = LightShadowIntent.Disabled },
+                LightDescriptor shaft = Sunlight(time.DayFraction);
+                sunTravel = Stood(sunTravel, SunTravel(shaft, time));
+                Relight(shaft with { Direction = sunTravel }, SkyShadow(0d, Vector3.Zero) with { Intensity = 0f, ShadowIntent = LightShadowIntent.Disabled },
                     LightDescriptor.Hemisphere(NightSkyColour, NightGroundColour, 0f, enabled: false), Off);
                 // The sky itself (its atmosphere, sun disc and haze) as in the open; then the cave's own fog over it.
                 Air(time, daylight, open, observer(), 0f, uniformFog: true);
@@ -967,8 +970,8 @@ internal sealed class DayNightSky : IDisposable
 
         Vector3 eyes = observer();
         bool moved = skyShadowAround is not Vector3 around || Vector3.Distance(around, eyes) > SkyFollowStepMetres;
-        Vector3 sunToward = WorldClock.TowardSun(time.DayFraction), moonToward = WorldClock.TowardMoon(time);
-        bool skyMoved = Vector3.Dot(sunToward, litSunToward) < SkyMoveStep || Vector3.Dot(moonToward, litMoonToward) < SkyMoveStep;
+        LightDescriptor sunlight = Sunlight(time.DayFraction);
+        bool skyMoved = Turned(sunTravel, SunTravel(sunlight, time)) || Turned(moonTravel, -WorldClock.TowardMoon(time));
         if (sun is not null && Math.Abs(daylight - litDaylight) < RelightStep && !moved && !skyMoved && blend.From == litBlend.From)
         {
             return;
@@ -976,16 +979,17 @@ internal sealed class DayNightSky : IDisposable
 
         Vector3 skyCentre = moved ? eyes : skyShadowAround!.Value;
         skyShadowAround = skyCentre;
-        LightDescriptor sunlight = Sunlight(time.DayFraction);
+        sunTravel = Stood(sunTravel, SunTravel(sunlight, time));
+        moonTravel = Stood(moonTravel, -WorldClock.TowardMoon(time));
         float moonShare = Moon.Share(time) * (1f - (CloudMoonDim * weather.Cloud));
         // Going down a cave (#10889) every light from the sky fades with the share of the day that reaches the player.
         LightDescriptor skyShadowLight = SkyShadow(daylight, skyCentre), fillLight = Fill(time.DayFraction, daylight, moonShare),
             moonLight = Moonlight(time, moonShare, sunOff: !sunlight.Enabled);
         Relight(
-            sunlight with { Intensity = sunlight.Intensity * (1f - (CloudSunDim * weather.Cloud)) * caveShare },
+            sunlight with { Intensity = sunlight.Intensity * (1f - (CloudSunDim * weather.Cloud)) * caveShare, Direction = sunTravel },
             skyShadowLight with { Intensity = skyShadowLight.Intensity * caveShare },
             fillLight with { Intensity = fillLight.Intensity * caveShare },
-            moonLight with { Intensity = moonLight.Intensity * caveShare });
+            moonLight with { Intensity = moonLight.Intensity * caveShare, Direction = moonTravel });
         // The eyes adapt to the light that reaches them: going down a cave as they do at nightfall (#10889), toward the
         // underground's own eyes as the day's share falls (#11389).
         Eyes(1f - ((float)daylight * caveShare), caveShare);
@@ -995,8 +999,6 @@ internal sealed class DayNightSky : IDisposable
             Weathered();
         }
 
-        litSunToward = sunToward;
-        litMoonToward = moonToward;
         spectacle = Twilight.Mood(vividness) == TwilightMood.Vivid ? 1f : MutedTwilight;
         double sunElevation = WorldClock.SunElevation(time.DayFraction);
         cloudGlow = (float)TwilightGlow(sunElevation) * spectacle;
@@ -1050,6 +1052,16 @@ internal sealed class DayNightSky : IDisposable
         fill = null;
         litDaylight = double.NaN;
     }
+
+    /// <summary>The way the sun's light travels, or would while it is off.</summary>
+    private static Vector3 SunTravel(LightDescriptor sunlight, WorldTime time) =>
+        sunlight.Enabled ? sunlight.Direction : -WorldClock.TowardSun(time.DayFraction);
+
+    /// <summary>Whether a light that last turned to <paramref name="held"/> is a step (<see cref="SkyMoveStep"/>) from <paramref name="next"/>.</summary>
+    private static bool Turned(Vector3 held, Vector3 next) => Vector3.Dot(held, next) < SkyMoveStep;
+
+    /// <summary>The way a light shines now: on to <paramref name="next"/> once that is a step away, and as it stood until then.</summary>
+    private static Vector3 Stood(Vector3 held, Vector3 next) => Turned(held, next) ? next : held;
 
     private void Relight(LightDescriptor sunlight, LightDescriptor sky, LightDescriptor hemisphere, LightDescriptor moonlight)
     {
