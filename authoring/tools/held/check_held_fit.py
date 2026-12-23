@@ -9,6 +9,7 @@ For each weapon, in the clips the game picks for it (its own `<clip>@<weapon>`, 
   - on two-handed tools and long guns the support hand is on the shaft, in the ready pose and through the strike;
   - no wrist bends so far that the Engine would turn the hand, and the weapon with it, off the clip;
   - a gun comes back to its hold after a shot;
+  - the percussion rifle opens its support hand, clears the stock and closes on the same grip;
   - a pistol is held by its handle, not by its trigger guard;
   - no pistol's handle runs through the thumb that should cross over it;
   - an aimed pistol's sleeve stays out of the view;
@@ -52,6 +53,8 @@ FRONT_SIGHT_DEG = 0.5  # No crosshair shows while aiming, so the front sight has
 WRIST_DEG = 1.0
 GRIP_MM = 45.0  # The fingers' middle from the grip point, along the handle.
 SETTLE_MM = 5.0
+RELEASE_MM = 60.0  # A clear palm-width withdrawal, measured at the original hand-to-stock contact.
+OPEN_DEG = 20.0  # The hand must open as well as leave the stock.
 HANDLE_RAKE_DEG = 20.0  # A pistol's handle leaves the barrel by at least this much.
 HANDLE_MM = 45.0  # From the middle of the three closed fingers' joints to the wood.
 SLEEVE_TOP = 0.25  # An aimed pistol's sleeve stays in the bottom of the lower half of the view.
@@ -326,6 +329,41 @@ def main():
                 off = max(1000 * math.dist(arms.place(base, 0, h).move, arms.place(played, last, h).move) for h in ("hand_r", "hand_l"))
                 if off > SETTLE_MM:
                     problems.append(f"{played}: ends {off:.0f} mm from {base}")
+
+    # The other long guns use the shared reload. Inspect this rifle's own
+    # take and compare the two sockets in model space as the weapon moves.
+    reload = "FPS_Rifle_Reload@percussion_rifle"
+    rifle = rigs["percussion_rifle"]
+    if reload not in arms.clips or not rifle.get("support"):
+        problems.append("percussion_rifle: missing fitted support hand or release clip")
+    else:
+        support = rifle["support"]
+        def contact(socket):
+            mount = Place(socket["position"], socket["quaternion"], [socket.get("scale", 1)] * 3)
+            return mount.point(rifle["parts"]["offHand"]["point"])
+
+        left_contact = contact(support["handLocal"])
+        right_contact = contact(rifle["socket"])
+        fingers = support["fingerQuaternions"]
+        distances, bends = [], []
+        for f in range(arms.frames(reload)):
+            left = arms.place(reload, f, "hand_l").point(left_contact)
+            right = arms.place(reload, f, "hand_r").point(right_contact)
+            distances.append(1000 * math.dist(left, right))
+            bends.append({key: degrees_apart(arms.turn(reload, f, arms.by_name[key]), value)
+                          for key, value in fingers.items()})
+        for f in (0, -1):
+            if distances[f] > SETTLE_MM or max(bends[f].values()) > FINGER_DEG:
+                problems.append(f"{reload}: support hand misses its fitted grip at frame {f}")
+        if not any(d >= RELEASE_MM and min(b["thumb_01_l"], b["middle_02_l"]) >= OPEN_DEG
+                   for d, b in zip(distances, bends)):
+            problems.append(f"{reload}: support hand never opens clear of the stock")
+        for side in ("l", "r"):
+            past = max(turned_back(*(arms.place(reload, f, f"{j}_{side}").move for j in
+                                     ("upperarm", "lowerarm", "hand", "index_01", "middle_01", "pinky_01")),
+                                   left=side == "l") for f in range(arms.frames(reload)))
+            if past > WRIST_DEG:
+                problems.append(f"{reload}: {side} wrist exceeds the playable range by {past:.1f}°")
 
     # An aimed gun is right under the eye, and a kick straight back pushes its lock through the camera's near plane.
     for weapon, shot in [*((w, "FPS_Pistol_Ads_Fire") for w in FAMILIES["pistol"]),

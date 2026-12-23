@@ -26,6 +26,12 @@ which moves the weapon off its solved place. That range is set to what these cli
 firearm poses. `rifle` needs the off-hand post-solve and is only rebuilt by a full export; `stocked` rebuilds
 the long guns' shots on their hold and refits the stocked revolver's copies of the rifle clips.
 
+Use --import-fits DIR to install the output of studio motion retarget --first-person with the Traveler
+as both source and --reference-rig, --source-forward +Z and identical source and target eyes. Put each
+<weapon>.glb and <weapon>.weapon-rig.json pair in DIR. Include the family's idle, attack, equip (if used),
+sights and reload clips, selecting the weapon-specific originals when available. For the percussion rifle
+add --support-release FPS_Rifle_Reload,0.35,1.75. Run check_held_fit.py on the result.
+
 A full export keeps the `rifle` clips of the existing `--out` GLB (`--keep rifle`, the default). They were
 baked before the 2026-12-21 arm solver from targets the arm cannot quite reach, and rebaking them puts the
 support sleeve over the gun and rolls the sights off centre. Re-key `fps_rifle_ready` and `fps_rifle_ads`
@@ -990,6 +996,146 @@ def refit(glb_path: Path, names: list[str], out_pack: Path) -> Path:
     return out_pack
 
 
+def reach_fitted_hand(poser: ClipPoser, frame: int, side: str, target: np.ndarray, weapon: str, clip: str) -> None:
+    """Trade the Studio arms-only shoulder translation for clavicle and elbow turns on the Traveler."""
+    clav, upper, lower, hand = (poser.joint[f"{bone}_{side}"] for bone in ("clavicle", "upperarm", "lowerarm", "hand"))
+    wrist = target[:3, 3].copy()
+    shoulder, pole = None, None
+    # Model-space clavicle direction and elbow pole. A fixed pole keeps the elbow
+    # on the same side throughout the shot, even when the arm is nearly straight.
+    aiming = clip.startswith("FPS_Pistol_Ads")
+    if weapon == "flintlock_pistol":
+        if aiming:
+            # Draw in along the line of sight to put the cuff below the aimed view.
+            wrist[2] -= 0.125
+            shoulder, pole = [-0.8208, 0.4009, -0.407], [-0.0982, -0.3421, 0.9345]
+        else:
+            shoulder, pole = [-0.524, -0.04, 0.851], [-0.273, 0.067, 0.96]
+    elif weapon == "percussion_rifle":
+        if side == "r":
+            shoulder, pole = [-0.354, 0.545, -0.76], [-0.08, -0.317, -0.945]
+        else:
+            lift = math.sin(math.pi * frame / max(1, poser.frames - 1)) ** 2 if "Reload" in clip else 0
+            shoulder = [0.9264 - 0.0592 * lift, 0.004 + 0.2952 * lift, 0.3766 + 0.0215 * lift]
+            pole = [-0.0216 + 0.0358 * lift, -0.9973 + 0.0017 * lift, -0.0699 + 0.1621 * lift]
+
+    root = poser.at(clav, frame)
+    if shoulder is not None:
+        poser.swing(clav, frame, poser.at(upper, frame) - root, np.array(shoulder))
+    arm, elbow = poser.at(upper, frame), poser.at(lower, frame)
+    span = np.linalg.norm(elbow - arm) + np.linalg.norm(poser.at(hand, frame) - elbow)
+    reach = span * (0.986 if side == "l" else 1.0 if aiming and weapon == "flintlock_pistol" else 0.97)
+    if np.linalg.norm(wrist - arm) > reach:
+        # Intersect the clavicle sphere with the arm's reach sphere. Move the
+        # shoulder along the shortest arc to that circle, keeping both bone lengths.
+        length = np.linalg.norm(arm - root)
+        axis = wrist - root
+        distance = np.linalg.norm(axis)
+        axis /= distance
+        cosine = np.clip((length**2 + distance**2 - reach**2) / (2 * length * distance), -1, 1)
+        across = (arm - root) - axis * ((arm - root) @ axis)
+        direction = axis * cosine + across / np.linalg.norm(across) * math.sqrt(1 - cosine * cosine)
+        poser.swing(clav, frame, arm - root, direction * length)
+    poser.reach(side, frame, wrist, target[:3, :3])
+    if pole is not None:
+        poser.swivel_elbow(side, frame, np.array(pole))
+    elif aiming:
+        poser.swivel_elbow(side, frame, np.array([0., -1., 0.]))
+
+
+def fitted_clips(g: dict, bd: bytearray, pack_path: Path, rig: dict) -> list[dict]:
+    """Resample Studio's sparse local tracks on each original clip clock and solve the posed arm chain."""
+    pack, data = read_glb(pack_path)
+    clips = {a["name"]: a for a in g["animations"]}
+    joint = {node["name"]: i for i, node in enumerate(pack["nodes"]) if "name" in node}
+    parent = {c: i for i, node in enumerate(pack["nodes"]) for c in node.get("children", [])}
+
+    def read(doc, blob, index):
+        acc = doc["accessors"][index]
+        start = doc["bufferViews"][acc["bufferView"]].get("byteOffset", 0) + acc.get("byteOffset", 0)
+        width = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        return np.frombuffer(blob, np.float32, acc["count"] * width, start).astype(float).reshape(-1, width)
+
+    def resample(anim, times):
+        tracks = {}
+        for channel in anim["channels"]:
+            sampler = anim["samplers"][channel["sampler"]]
+            src = read(pack, data, sampler["input"]).ravel()
+            values = read(pack, data, sampler["output"])
+            if values.shape[1] == 4:
+                # Adjacent quaternions need the same hemisphere before interpolation.
+                dots = np.sum(values[1:] * values[:-1], axis=1)
+                values[1:] *= np.cumprod(np.where(dots < 0, -1, 1))[:, None]
+            sampled = np.column_stack([np.interp(times, src, col) for col in values.T])
+            if values.shape[1] == 4:
+                sampled /= np.linalg.norm(sampled, axis=1)[:, None]
+            target = channel["target"]
+            tracks[target["node"], target["path"]] = sampled
+        return tracks
+
+    def world(i, frame):
+        node = pack["nodes"][i]
+
+        def component(path, default):
+            track = tracks.get((i, path))
+            return track[frame] if track is not None else node.get(path, default)
+
+        local = _trs_mat(component("translation", [0, 0, 0]), component("rotation", [0, 0, 0, 1]), node.get("scale", [1] * 3))
+        return world(parent[i], frame) @ local if i in parent else local
+
+    output = []
+    for anim in pack["animations"]:
+        name = anim["name"]
+        original = clips[name]
+        hand = next(c for c in original["channels"] if g["nodes"][c["target"]["node"]]["name"] == "hand_r")
+        sampler = original["samplers"][hand["sampler"]]
+        tracks = resample(anim, read(g, bd, sampler["input"]).ravel())
+        poser = ClipPoser(g, bd, original)
+        channels = list(original["channels"])
+        samplers = [dict(s) for s in original["samplers"]]
+        for side in ("rl" if rig.get("support") else "r"):
+            for frame in range(poser.frames):
+                target = world(joint["hand_" + side], frame)
+                reach_fitted_hand(poser, frame, side, target, rig["id"], name)
+            for digit in ("thumb", "index", "middle", "ring", "pinky"):
+                for segment in (1, 2, 3):
+                    bone = f"{digit}_0{segment}_{side}"
+                    i = poser.joint[bone]
+                    if i not in poser.tracks:
+                        channels.append({"sampler": len(samplers), "target": {"node": i, "path": "rotation"}})
+                        samplers.append(dict(sampler))
+                    poser.tracks[i] = tracks[joint[bone], "rotation"]
+        # Never edit the shared source pose. Other weapons still use it.
+        for s in samplers:
+            s["output"] = append_accessor(g, bd, g, bd, s["output"])
+        own = name.partition("@")[0] + "@" + rig["id"]
+        out = {"name": own, "samplers": samplers, "channels": channels}
+        write_tracks(g, bd, out, poser)
+        output.append(out)
+    return output
+
+
+def import_fits(arms: Path, folder: Path) -> list[str]:
+    g, bd = read_glb(arms)
+    fitted, rigs = [], {}
+    for path in sorted(folder.glob("*.weapon-rig.json")):
+        rig = json.loads(path.read_text())
+        fitted.extend(fitted_clips(g, bd, folder / (rig["id"] + ".glb"), rig))
+        rigs[path.name] = path
+    if not fitted:
+        return []
+    g["animations"] = fitted
+    with tempfile.TemporaryDirectory() as td:
+        pack = Path(td) / "fitted.glb"
+        write_glb(pack, g, bd)
+        names = replace_clips(arms, [pack])
+    target = arms.parent / "rigs"
+    target.mkdir(exist_ok=True)
+    for name, src in rigs.items():
+        shutil.copyfile(src, target / name)
+    return names
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--recipe", default=str(REPO_ROOT / "authoring/assets/held/parahuman-traveler.json"))
@@ -1003,7 +1149,12 @@ def main() -> None:
     ap.add_argument("--keep-from", help="GLB to copy the kept clips from (default: the existing --out GLB)")
     ap.add_argument("--body-only", action="store_true", help="re-export the body/textures from --recipe while preserving all clips in --out verbatim")
     ap.add_argument("--sleeves-only", action="store_true", help="refresh the waxed coat in --out without regenerating the body or clips")
+    ap.add_argument("--import-fits", type=Path, help="merge Studio first-person <weapon>.glb and <weapon>.weapon-rig.json pairs into --out and its adjacent rigs/")
     args = ap.parse_args()
+    if args.import_fits:
+        names = import_fits(Path(args.out).resolve(), args.import_fits)
+        print(json.dumps({"out": args.out, "fitted": names}, indent=2))
+        return
 
     if args.sleeves_only:
         from traveler_sleeves import finish_coat
