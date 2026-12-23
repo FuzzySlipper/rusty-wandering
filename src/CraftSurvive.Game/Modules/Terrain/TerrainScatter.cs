@@ -73,6 +73,14 @@ internal sealed class TerrainScatter : IDisposable
     private static readonly uint[] DryGrassKeys = [11, 12, 13, 14];
     private const float DryGrassShare = 0.8f;
     private static readonly Color DryCardColor = new(1.3f, 1.05f, 0.55f, 1);
+
+    /// <summary>
+    /// The cards past the blades (rusty-engine #12262) stand between the blades and the bare far ground, and must match
+    /// both. The texture is painted darker than the blades, so these colours lift it, meadow and dry; and they are lit
+    /// nearly as the ground is, from both sides, or a low sun picks their ring out of the plain.
+    /// </summary>
+    private const float FarNormalUp = 0.9f;
+    private static readonly Color FarMeadowColor = new(1.25f, 1.4f, 0.72f, 1), FarDryColor = new(2.7f, 1.85f, 0.9f, 1);
     private static readonly Layer[] Layers =
     [
         new(4, "flowers-1", true, 0.1f, 0.7f, 1.2f, 30f, 0.3f, false, 4_000, PlantTintLow, PlantTintHigh, Meadow),
@@ -113,12 +121,13 @@ internal sealed class TerrainScatter : IDisposable
     /// </summary>
     private const bool SinksUnderSnow = true;
 
-    private readonly Material grass, dryCard, shadeGrass, blade, plant, stone;
+    private readonly Material grass, dryCard, farMeadow, farDry, shadeGrass, blade, plant, stone;
     /// <summary>Textured props (leaf-card bushes, frond ferns, #9685, and field stones, #9831), and each layer's material.</summary>
     private readonly PropMaterials textured;
     private readonly Dictionary<uint, Material> layerMaterials = [];
     private readonly List<MeshResource> grassMeshes = [];
     private readonly Dictionary<uint, Appearance> grassLooks = [];
+    private readonly List<Appearance> farLooks = [];
     private readonly List<(Appearance Look, float Share)> shadeLooks = [];
     private readonly List<(Appearance Near, Appearance Lite)> meadowBlades = [], dryBlades = [], shadeBlades = [];
     private readonly List<Appearance> bladeLooks = [];
@@ -146,6 +155,22 @@ internal sealed class TerrainScatter : IDisposable
             SinksUnderSnow = SinksUnderSnow,
         });
         dryCard = engine.Graphics.CreateMaterial(new MaterialRequest(DryCardColor, grassTexture, GrassRoughness, white, Vector3.Zero, 0, true) with
+        {
+            AlphaMode = MaterialAlphaMode.Mask,
+            AlphaCutoff = GrassAlphaCutoff,
+            WindBend = GrassWindBend,
+            WindFlutter = GrassWindFlutter,
+            SinksUnderSnow = SinksUnderSnow,
+        });
+        farMeadow = engine.Graphics.CreateMaterial(new MaterialRequest(FarMeadowColor, grassTexture, GrassRoughness, white, Vector3.Zero, 0, false) with
+        {
+            AlphaMode = MaterialAlphaMode.Mask,
+            AlphaCutoff = GrassAlphaCutoff,
+            WindBend = GrassWindBend,
+            WindFlutter = GrassWindFlutter,
+            SinksUnderSnow = SinksUnderSnow,
+        });
+        farDry = engine.Graphics.CreateMaterial(new MaterialRequest(FarDryColor, grassTexture, GrassRoughness, white, Vector3.Zero, 0, false) with
         {
             AlphaMode = MaterialAlphaMode.Mask,
             AlphaCutoff = GrassAlphaCutoff,
@@ -191,10 +216,13 @@ internal sealed class TerrainScatter : IDisposable
 
         foreach (GrassVariant variant in GrassVariants)
         {
-            MeshResource mesh = engine.Graphics.CreateMeshResource(Clump(grass, variant, ClumpRoot, ClumpTip));
+            MeshResource mesh = engine.Graphics.CreateMeshResource(Clump(grass, variant, ClumpRoot, ClumpTip, 0));
             grassMeshes.Add(mesh);
             grassLooks[variant.Id] = engine.Graphics.CreateMeshAppearance(mesh);
-            MeshResource shade = engine.Graphics.CreateMeshResource(Clump(shadeGrass, variant, ShadeRoot, ShadeTip));
+            MeshResource far = engine.Graphics.CreateMeshResource(Clump(farMeadow, variant, ClumpRoot, ClumpTip, FarNormalUp));
+            grassMeshes.Add(far);
+            farLooks.Add(engine.Graphics.CreateMeshAppearance(far));
+            MeshResource shade = engine.Graphics.CreateMeshResource(Clump(shadeGrass, variant, ShadeRoot, ShadeTip, 0));
             grassMeshes.Add(shade);
             shadeLooks.Add((engine.Graphics.CreateMeshAppearance(shade), variant.Share));
         }
@@ -245,9 +273,10 @@ internal sealed class TerrainScatter : IDisposable
             (Appearance Look, Material Material) card = (grassLooks[variant.Id], grass);
             (Appearance Look, Material Material) near = Blades ? (meadowBlades[index].Near, blade) : card;
             (Appearance Look, Material Material) mid = Blades ? (meadowBlades[index].Lite, blade) : card;
+            (Appearance Look, Material Material) far = Blades ? (farLooks[index], farMeadow) : card;
             yield return new(variant.Id, near.Look, near.Material, grassDensity * variant.Share, Meadow, GrassSlopeDegrees,
                 GrassLean, GrassScaleMin, GrassScaleMax, GrassTintLow, GrassTintHigh, variant.Id + GrassSeedOffset, false,
-                (uint)(MaximumGrass * variant.Share), mid, card, Math.Min(grassDensity, TileGrassDensityLimit) * variant.Share);
+                (uint)(MaximumGrass * variant.Share), mid, far, Math.Min(grassDensity, TileGrassDensityLimit) * variant.Share);
         }
 
         for (int index = 0; index < GrassVariants.Length; index++)
@@ -256,10 +285,11 @@ internal sealed class TerrainScatter : IDisposable
             (Appearance Look, Material Material) card = (grassLooks[variant.Id], dryCard);
             (Appearance Look, Material Material) near = Blades ? (dryBlades[index].Near, blade) : card;
             (Appearance Look, Material Material) mid = Blades ? (dryBlades[index].Lite, blade) : card;
+            (Appearance Look, Material Material) far = Blades ? (farLooks[index], farDry) : card;
             float share = DryGrassShare * variant.Share;
             yield return new(DryGrassKeys[index], near.Look, near.Material, grassDensity * share, DryMeadow, GrassSlopeDegrees,
                 GrassLean, GrassScaleMin, GrassScaleMax, GrassTintLow, GrassTintHigh, DryGrassKeys[index] + GrassSeedOffset, false,
-                (uint)(MaximumGrass * share), mid, card, Math.Min(grassDensity, TileGrassDensityLimit) * share);
+                (uint)(MaximumGrass * share), mid, far, Math.Min(grassDensity, TileGrassDensityLimit) * share);
         }
 
         foreach (Layer layer in Layers)
@@ -316,6 +346,8 @@ internal sealed class TerrainScatter : IDisposable
         looks.Clear();
         foreach (Appearance look in grassLooks.Values) look.Dispose();
         grassLooks.Clear();
+        foreach (Appearance look in farLooks) look.Dispose();
+        farLooks.Clear();
         foreach ((Appearance look, _) in shadeLooks) look.Dispose();
         shadeLooks.Clear();
         foreach (Appearance look in bladeLooks) look.Dispose();
@@ -327,6 +359,8 @@ internal sealed class TerrainScatter : IDisposable
         grass.Dispose();
         shadeGrass.Dispose();
         dryCard.Dispose();
+        farMeadow.Dispose();
+        farDry.Dispose();
         blade.Dispose();
         plant.Dispose();
         stone.Dispose();
@@ -350,7 +384,7 @@ internal sealed class TerrainScatter : IDisposable
         return look;
     }
 
-    private static MeshResourceCreateRequest Clump(Material material, GrassVariant variant, Color rootColor, Color tipColor)
+    private static MeshResourceCreateRequest Clump(Material material, GrassVariant variant, Color rootColor, Color tipColor, float normalUp)
     {
         float u0 = (float)(variant.Cell % AtlasCells) / AtlasCells, v0 = (float)(variant.Cell / AtlasCells) / AtlasCells;
         float u1 = u0 + (1f / AtlasCells), v1 = v0 + (1f / AtlasCells);
@@ -364,7 +398,7 @@ internal sealed class TerrainScatter : IDisposable
         {
             float angle = card * MathF.PI / GrassCards;
             Vector3 across = new(MathF.Cos(angle) * CardWidth / 2, 0, MathF.Sin(angle) * CardWidth / 2);
-            Vector3 normal = new(-MathF.Sin(angle), 0, MathF.Cos(angle));
+            Vector3 normal = Vector3.Normalize(Vector3.Lerp(new(-MathF.Sin(angle), 0, MathF.Cos(angle)), Vector3.UnitY, normalUp));
             Vector3 root = new(((float)layout.NextDouble() - 0.5f) * ClumpSpread, 0, ((float)layout.NextDouble() - 0.5f) * ClumpSpread);
             uint first = (uint)positions.Count;
             positions.AddRange([root - across, root + across, root + across + up, root - across + up]);
@@ -372,6 +406,11 @@ internal sealed class TerrainScatter : IDisposable
             uvs.AddRange([new(u0, v1), new(u1, v1), new(u1, v0), new(u0, v0)]);
             colors.AddRange([rootColor, rootColor, tipColor, tipColor]);
             indices.AddRange([first, first + 1, first + 2, first, first + 2, first + 3]);
+            if (normalUp > 0)
+            {
+                // Its own back, with the same normals: a two-sided material would turn them down, and light the back from below.
+                indices.AddRange([first, first + 2, first + 1, first, first + 3, first + 2]);
+            }
         }
 
         return new MeshResourceCreateRequest(positions.ToArray(), normals.ToArray(), uvs.ToArray(), colors.ToArray(), indices.ToArray(),
