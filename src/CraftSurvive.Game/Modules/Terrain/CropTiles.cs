@@ -68,7 +68,7 @@ internal sealed class CropTiles : IDisposable
 
         Season = season;
         VegetationGround ground = new(recipe);
-        streamer = new VegetationStreamer(engine, crops,
+        streamer = new VegetationStreamer(engine.Vegetation, crops,
             new CropSampler(new CropPlanting(recipe, fields, ground), ground), Commit, CommitsPerUpdate);
 
         // The boundaries: each kind's meshes, one layer each, keyed in order; then the fields' own pieces (#11483).
@@ -100,7 +100,7 @@ internal sealed class CropTiles : IDisposable
         ShowRicks();
         SetBoundLayer(pieces.Scarecrow, BoundLook(content, FarmMesh(ScarecrowMesh)));
 
-        boundStreamer = new VegetationStreamer(engine, bounds,
+        boundStreamer = new VegetationStreamer(engine.Vegetation, bounds,
             new BoundSampler(ground, new CropBounds(recipe, fields, ground, recipe.Configuration.Seed ^ CropBounds.Seed, boundKeys, pieces)), Commit, CommitsPerUpdate);
     }
 

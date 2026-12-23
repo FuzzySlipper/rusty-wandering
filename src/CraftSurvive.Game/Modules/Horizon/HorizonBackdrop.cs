@@ -239,7 +239,7 @@ internal sealed class HorizonBackdrop : IProductModule
         heightfield = engine.Heightfield.Create(new HeightfieldCreateRequest(HorizonGround.TileCells, ground.Rings,
             new HeightfieldMaterial[] { new(0, material) }, RenderLayer.Backdrop, BackdropOrigin, (float)(1 / Scale),
             HeightfieldFocus.Following(view)) with { ShadowCasting = ShadowCasting.None });
-        streamer = new HeightfieldStreamer(engine, heightfield, ground, commitsPerUpdate);
+        streamer = new HeightfieldStreamer(engine.Heightfield, heightfield, ground, commitsPerUpdate);
         readyRegions.Clear();
         sinkCentre = (double.NaN, double.NaN);
         sinkMoves = 0;

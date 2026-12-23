@@ -209,7 +209,7 @@ internal sealed class FarField : IDisposable
             },
             RenderLayer.Scene, Vector3.Zero, 1f, HeightfieldFocus.At(worldX, worldZ))
             with { Session = walking(), Anchor = new WorldOriginGlobalPosition(0, 0, 0, 0, 0, 0), Water = water });
-        streamer = new HeightfieldStreamer(engine, heightfield, sampler, CommitsPerUpdate);
+        streamer = new HeightfieldStreamer(engine.Heightfield, heightfield, sampler, CommitsPerUpdate);
         focus = (worldX, worldZ);
         if (!visible)
         {

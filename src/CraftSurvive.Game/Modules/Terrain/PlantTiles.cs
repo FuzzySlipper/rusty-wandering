@@ -160,9 +160,9 @@ internal sealed class PlantTiles : IDisposable
         ShadeGrass(shadeGrass);
 
         VegetationGround ground = new(recipe);
-        plantStreamer = new VegetationStreamer(engine, plants,
+        plantStreamer = new VegetationStreamer(engine.Vegetation, plants,
             new PlantSampler(recipe, ground, recipe.Configuration.Seed ^ PlacementSeed, variantCounts, deadwoodLying), CommitPlants, CommitsPerUpdate);
-        floorStreamer = new VegetationStreamer(engine, floor,
+        floorStreamer = new VegetationStreamer(engine.Vegetation, floor,
             new FloorSampler(recipe, ground, recipe.Configuration.Seed ^ FloorSeed, shadeShares), DropEdited, CommitsPerUpdate);
     }
 

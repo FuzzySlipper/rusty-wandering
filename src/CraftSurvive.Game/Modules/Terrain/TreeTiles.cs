@@ -89,7 +89,7 @@ internal sealed class TreeTiles : IDisposable
         focus = (centre.X + CellCentre, centre.Z + CellCentre);
         field = engine.Vegetation.Create(new VegetationFieldCreateRequest(session, TileMetres, TileCells,
             VegetationFocus.At(focus.X, centre.Y, focus.Z)));
-        streamer = new VegetationStreamer(engine, field, new VegetationTiles.Sampler(new VegetationGround(recipe)), AddTrees, CommitsPerUpdate);
+        streamer = new VegetationStreamer(engine.Vegetation, field, new VegetationTiles.Sampler(new VegetationGround(recipe)), AddTrees, CommitsPerUpdate);
     }
 
     /// <summary>Sets every species variant's layer out to <paramref name="farReach"/>: near mesh, far mesh, then impostor.</summary>

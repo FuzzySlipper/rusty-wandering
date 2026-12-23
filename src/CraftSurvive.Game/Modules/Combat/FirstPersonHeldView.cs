@@ -1171,7 +1171,7 @@ internal sealed class FirstPersonHeldView : IDisposable
                 ElbowPole,
                 DefaultHold,
                 BuildDefaultDigits());
-            arms = new FirstPersonArms(engine, heldArms, rig, ProductIds.FirstPersonArmsObject);
+            arms = new FirstPersonArms(engine.Animation, engine.Content, heldArms, rig, ProductIds.FirstPersonArmsObject);
         }
         catch (Exception ex) when (ex is EngineCallException or InvalidOperationException or JsonException)
         {

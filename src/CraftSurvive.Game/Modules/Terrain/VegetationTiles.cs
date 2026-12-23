@@ -72,8 +72,8 @@ internal sealed class VegetationTiles : IDisposable
         mid = engine.Vegetation.Create(new VegetationFieldCreateRequest(session, MidTileMetres, MidCells, at));
         far = engine.Vegetation.Create(new VegetationFieldCreateRequest(session, FarTileMetres, FarCells, at));
         Sampler sampler = new(new VegetationGround(recipe));
-        midStreamer = new VegetationStreamer(engine, mid, sampler, Mask, CommitsPerUpdate);
-        farStreamer = new VegetationStreamer(engine, far, sampler, Mask, CommitsPerUpdate);
+        midStreamer = new VegetationStreamer(engine.Vegetation, mid, sampler, Mask, CommitsPerUpdate);
+        farStreamer = new VegetationStreamer(engine.Vegetation, far, sampler, Mask, CommitsPerUpdate);
     }
 
     /// <summary>Sets every kind's layer in both fields: the far field out to <paramref name="reach"/>, thinning with distance.</summary>
