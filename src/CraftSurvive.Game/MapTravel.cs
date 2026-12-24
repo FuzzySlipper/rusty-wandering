@@ -91,7 +91,7 @@ public sealed partial class CraftSurviveProduct
         double homeKilometres = Vector2.Distance(route.Points[^1], new((float)home.Home.X, (float)home.Home.Z)) / 1000;
         string danger = TravelEventDirector.DangerName(TravelEventDirector.Danger(homeKilometres));
         return string.Create(CultureInfo.InvariantCulture,
-            $"{party!.Last} At least {rations} ration{(rations == 1 ? "" : "s")} (carrying {inventory.Count(ItemCatalog.Ration) + (sledWithParty ? sled.Sled.Count(ItemCatalog.Ration) : 0)}); danger {danger}; {(sledWithParty ? "hauling the sled" : "the sled stays behind")}. {WeatherOnRoute(route)} Set out to confirm.");
+            $"{party!.Last} At least {rations} ration{(rations == 1 ? "" : "s")} (carrying {inventory.Count(ItemCatalog.Ration) + (sledWithParty ? holdings.OnSled(ItemCatalog.Ration) : 0)}); danger {danger}; {(sledWithParty ? "hauling the sled" : "the sled stays behind")}. {WeatherOnRoute(route)} Set out to confirm.");
     }
 
     /// <summary>

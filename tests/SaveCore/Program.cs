@@ -51,10 +51,11 @@ EquippedItem[] wornGear =
     new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade),
     new EquippedItem(EquipmentSlot.OffHand, ItemCatalog.Buckler),
 ];
-CarriedItems carried = new([new SlotContents(0, ItemCatalog.Torch, 4), new SlotContents(3, ItemCatalog.Meat, 3), new SlotContents(20, ItemCatalog.Oil, 1)], wornGear);
+CarriedItems carried = new([new SlotContents(0, ItemCatalog.Torch, 4), new SlotContents(3, ItemCatalog.Meat, 3), new SlotContents(20, ItemCatalog.Oil, 1)], wornGear,
+    [new ItemCount(ItemCatalog.Meat, 130), new ItemCount(ItemCatalog.Ration, 12), new ItemCount(ItemCatalog.Coat, 2)]);
 
 HomeMarker homeMarker = new(-1234.5, 2048.25);
-SledSave sledSave = new(512.75, -96.5, [new ItemCount(ItemCatalog.Meat, 30), new ItemCount(ItemCatalog.Ration, 12), new ItemCount(ItemCatalog.Torch, 4)]);
+SledSave sledSave = new(512.75, -96.5);
 
 WorldMapSave mapSave = new(3, WorldMapGenerator.Generate(new TerrainConfiguration(Seed, 4096)));
 
@@ -96,12 +97,12 @@ SavedForm[] forms =
     SavedForm.For(SaveManifest.PlayerSurvival, new SurvivalCodec(identity), tracks, SurvivalCodec.RecordBytes,
         (left, right) => left == right, seed => new SurvivalCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PlayerInventory, new InventoryCodec(identity), carried, InventoryCodec.RecordBytes,
-        (left, right) => left.Slots.SequenceEqual(right.Slots) && left.Worn.SequenceEqual(right.Worn) && left.HasEquipment == right.HasEquipment,
+        (left, right) => left.Slots.SequenceEqual(right.Slots) && left.Worn.SequenceEqual(right.Worn) && left.Sled.SequenceEqual(right.Sled),
         seed => new InventoryCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelHome, new HomeMarkerCodec(identity), homeMarker, HomeMarkerCodec.RecordBytes,
         (left, right) => left == right, seed => new HomeMarkerCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelSled, new SledCodec(identity), sledSave, SledCodec.RecordBytes,
-        (left, right) => left.X == right.X && left.Z == right.Z && left.Cargo.SequenceEqual(right.Cargo), seed => new SledCodec(identity with { Seed = seed })),
+        (left, right) => left == right, seed => new SledCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelBoat, new BoatCodec(identity), new BoatSave(CraftSurvive.Game.Modules.Travel.BoatKind.Canoe, -1200.5, 3400.25, 1.25), BoatCodec.RecordBytes,
         (left, right) => left == right, seed => new BoatCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.WaterStage, new RiverStageCodec(identity),
@@ -202,11 +203,6 @@ KnownPlace[] chain = [new("poi:h", "Ruin", KnownPlaceKind.Seen, new(495, 100)), 
     new("poi:j", "Ruin", KnownPlaceKind.Seen, new(504, 100))];
 Check.That(PlaceClusters.Group(chain, 10).Count == 1 && PlaceClusters.Group([.. chain.Reverse()], 10).Count == 1,
     "a place close to a cluster's member joins it, whatever order the places come in");
-
-bool overfull;
-try { new SledCodec(identity).Encode(sledSave with { Cargo = [new ItemCount(ItemCatalog.Ration, CraftSurvive.Game.Modules.Travel.Sled.Capacity + 1)] }); overfull = false; }
-catch (InvalidOperationException) { overfull = true; }
-Check.That(overfull, "a sled is never saved holding more than it carries");
 
 // A wildlife ledger no session could have written is refused (#10567).
 Check.Throws<InvalidOperationException>(() => new WildlifeLedgerCodec(identity).Encode([new HerdLoss(1, 0, 3)]), "a herd that lost nothing is not saved");
@@ -437,53 +433,40 @@ Check.That(Throws(() => survivalCodec.Encode(tracks with { Wetness = 1.5 })) && 
     "wetness and chill past their range cannot be saved");
 
 InventoryCodec inventoryCodec = new(identity);
-Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(5, ItemCatalog.Torch, 1), new SlotContents(2, ItemCatalog.Meat, 1)]))),
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(5, ItemCatalog.Torch, 1), new SlotContents(2, ItemCatalog.Meat, 1)], [], []))),
     "slots out of order cannot be saved");
-Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(0, ItemCatalog.Meat, 0)]))), "an empty stack is not carried");
-Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(InventorySlots.Count, ItemCatalog.Meat, 1)]))), "a slot past the last cannot be saved");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(0, ItemCatalog.Meat, 0)], [], []))), "an empty stack is not carried");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(InventorySlots.Count, ItemCatalog.Meat, 1)], [], []))), "a slot past the last cannot be saved");
 byte[] unknownItem = inventoryCodec.Encode(carried);
 BinaryPrimitives.WriteInt32LittleEndian(unknownItem.AsSpan(SaveEnvelope.HeaderBytes + sizeof(int)), 99);
 Check.That(Refuses(inventoryCodec, unknownItem), "an unknown item code must be refused");
-Check.That(inventoryCodec.Decode(inventoryCodec.Encode(new CarriedItems([]))).Slots.Count == 0, "carrying nothing round-trips");
+Check.That(inventoryCodec.Decode(inventoryCodec.Encode(new CarriedItems([], [], []))).Slots.Count == 0, "carrying nothing round-trips");
 
-// Atomic schema-3 Pack + Equipment validation, schema-2 migration, partial-save atomicity, and capacity rules (#11804)
-CarriedItems emptyGear = inventoryCodec.Decode(inventoryCodec.Encode(new CarriedItems([], [])));
-Check.That(emptyGear.HasEquipment && emptyGear.Worn.Count == 0, "empty equipment round-trips with HasEquipment=true");
+// Pack, equipment and the sled's goods in one record, partial-save atomicity, and capacity rules (#11804, #12503)
+CarriedItems emptyGear = inventoryCodec.Decode(inventoryCodec.Encode(new CarriedItems([], [], [])));
+Check.That(emptyGear.Worn.Count == 0 && emptyGear.Sled.Count == 0, "empty equipment and an empty sled round-trip");
 Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [
         new EquippedItem(EquipmentSlot.Body, ItemCatalog.Coat),
         new EquippedItem(EquipmentSlot.Head, ItemCatalog.Hat),
-    ]))), "out-of-order equipment slots cannot be saved");
-Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [new EquippedItem(EquipmentSlot.Head, ItemCatalog.Meat)]))),
+    ], []))), "out-of-order equipment slots cannot be saved");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [new EquippedItem(EquipmentSlot.Head, ItemCatalog.Meat)], []))),
     "non-wearable items cannot be saved as equipped");
-Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [new EquippedItem(EquipmentSlot.Body, ItemCatalog.Hat)]))),
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [new EquippedItem(EquipmentSlot.Body, ItemCatalog.Hat)], []))),
     "gear in the wrong equipment slot cannot be saved");
-Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(0, ItemCatalog.Coat, 2)]))),
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(0, ItemCatalog.Coat, 2)], [], []))),
     "wearable gear exceeding MaxStack=1 cannot be saved");
 
-// Schema 2 (slots-only, pre-equipment) save migrates cleanly with HasEquipment=false
-SaveKey slotsOnlyKey = SaveManifest.PlayerInventory with { Schema = 2 };
-SlotContents[] legacySlots = [new(0, ItemCatalog.Torch, 4), new(9, ItemCatalog.Oil, 2)];
-byte[] legacyV2 = SaveEnvelope.Allocate(slotsOnlyKey, identity, new SaveBounds(InventorySlots.Count, InventoryCodec.RecordBytes), legacySlots.Length);
-SaveWriter v2Writer = SaveEnvelope.Records(legacyV2);
-SaveFingerprint v2Hash = SaveFingerprint.Start(identity.Seed);
-foreach (SlotContents sc in legacySlots)
-{
-    v2Writer.Int32(sc.Slot);
-    v2Writer.Int32(sc.Item.Code);
-    v2Writer.Int32(sc.Count);
-    v2Hash.Mix((long)sc.Slot);
-    v2Hash.Mix((long)sc.Item.Code);
-    v2Hash.Mix((long)sc.Count);
-}
-SaveEnvelope.Seal(legacyV2, v2Hash.Value);
-CarriedItems migratedV2 = inventoryCodec.Decode(legacyV2);
-Check.That(!migratedV2.HasEquipment && migratedV2.Slots.SequenceEqual(legacySlots),
-    "a schema 2 save must restore pack slots with HasEquipment=false");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [new ItemCount(ItemCatalog.Ration, ItemCatalog.SledLimit), new ItemCount(ItemCatalog.Torch, 1)]))),
+    "a sled is never saved holding more than it carries");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [new ItemCount(ItemCatalog.Meat, 0)]))), "nothing of a kind is not on the sled");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [new ItemCount(ItemCatalog.Ration, 1), new ItemCount(ItemCatalog.Meat, 1)])))
+    && Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [new ItemCount(ItemCatalog.Meat, 1), new ItemCount(ItemCatalog.Meat, 1)]))),
+    "the sled's kinds are saved in order, once each");
 
 // Atomic transfer persistence boundary (#11804 R11804-2): pack + equipment live in one envelope under PlayerInventory
 {
-    CarriedItems preEquip = new([new SlotContents(0, ItemCatalog.Coat, 1)], [], HasEquipment: true);
-    CarriedItems postEquip = new([], [new EquippedItem(EquipmentSlot.Body, ItemCatalog.Coat)], HasEquipment: true);
+    CarriedItems preEquip = new([new SlotContents(0, ItemCatalog.Coat, 1)], [], []);
+    CarriedItems postEquip = new([], [new EquippedItem(EquipmentSlot.Body, ItemCatalog.Coat)], []);
     byte[] preBytes = inventoryCodec.Encode(preEquip);
     byte[] postBytes = inventoryCodec.Encode(postEquip);
     // Truncated / partial write of the post-transfer envelope is refused cleanly rather than restoring half a transfer:
@@ -547,28 +530,8 @@ Check.That(armoured.Defence.Armour.Points == 18 && armoured.Defence.Evasion == u
 Check.That(ArmourRules.Reduce(20, DamageType.Cutting, armoured.Defence.Armour) < ArmourRules.Reduce(20, DamageType.Cutting, unarmoured.Defence.Armour),
     "equipped armour must reduce incoming cutting damage");
 
-// A save from before slots - one count per kind, schema 1 - still loads, laid out into slots as a
-// pickup would place them, so a player's things survive the change.
-SaveKey kindKey = SaveManifest.PlayerInventory with { Schema = 1 };
-ItemCount[] kinds = [new(ItemCatalog.Meat, 3), new(ItemCatalog.Oil, 1), new(ItemCatalog.Torch, 4)];
-byte[] kindSave = SaveEnvelope.Allocate(kindKey, identity, new SaveBounds(ItemCatalog.All.Count, InventoryCodec.KindRecordBytes), kinds.Length);
-SaveWriter kindWriter = SaveEnvelope.Records(kindSave);
-SaveFingerprint kindHash = SaveFingerprint.Start(identity.Seed);
-foreach (ItemCount kind in kinds)
-{
-    kindWriter.Int32(kind.Item.Code);
-    kindWriter.Int32(kind.Count);
-    kindHash.Mix((long)kind.Item.Code);
-    kindHash.Mix((long)kind.Count);
-}
-
-SaveEnvelope.Seal(kindSave, kindHash.Value);
-CarriedItems migrated = inventoryCodec.Decode(kindSave);
-Check.That(migrated.Slots.SequenceEqual([new SlotContents(0, ItemCatalog.Meat, 3), new SlotContents(1, ItemCatalog.Oil, 1), new SlotContents(2, ItemCatalog.Torch, 4)]),
-    $"a schema 1 save must load into the first slots, loaded {string.Join(", ", migrated.Slots)}");
-
 // Slots: a pickup tops up its kind first, then the first empty slot, hotbar before pack, or leaves
-// everything when it cannot all fit; spending takes from the pack before the hotbar; a move goes
+// everything when it cannot all fit; a move goes
 // into an empty slot, merges onto its kind up to a full stack, or swaps a whole stack with another kind.
 SlotContents[] held = [new(0, ItemCatalog.Meat, 98), new(4, ItemCatalog.Meat, 2), new(10, ItemCatalog.Oil, 5)];
 IReadOnlyList<SlotChange>? pickup = InventorySlots.PlanTake(held, [new ItemCount(ItemCatalog.Meat, 4), new ItemCount(ItemCatalog.Hide, 1)]);
@@ -576,12 +539,6 @@ Check.That(pickup is not null && pickup.SequenceEqual([new SlotChange(0, ItemCat
     $"a pickup must top up its kind, then take the first empty slot, planned {string.Join(", ", pickup ?? [])}");
 SlotContents[] full = [.. Enumerable.Range(0, InventorySlots.Count).Select(slot => new SlotContents(slot, ItemCatalog.Claw, 99))];
 Check.That(InventorySlots.PlanTake(full, [new ItemCount(ItemCatalog.Claw, 1)]) is null, "a pickup that does not fit must be left whole");
-IReadOnlyList<SlotChange>? spent = InventorySlots.PlanSpend([new(0, ItemCatalog.Meat, 2), new(12, ItemCatalog.Meat, 1)], ItemCatalog.Meat, 2);
-Check.That(spent is not null && spent.SequenceEqual([new SlotChange(12, ItemCatalog.Meat, 1), new SlotChange(0, ItemCatalog.Meat, 1)]),
-    "spending must take from the pack before the hotbar");
-Check.That(InventorySlots.PlanSpend([new(0, ItemCatalog.Meat, 2), new(12, ItemCatalog.Meat, 1)], ItemCatalog.Meat, 1, preferredSlot: 0)![0].Slot == 0,
-    "spending must take from the slot asked for first");
-Check.That(InventorySlots.PlanSpend(held, ItemCatalog.Hide, 1) is null, "spending what is not carried must be refused");
 SlotPlan intoEmpty = InventorySlots.PlanMove(held, 10, 20, 2);
 Check.That(intoEmpty.Refusal is null && intoEmpty.Given.SequenceEqual([new SlotChange(20, ItemCatalog.Oil, 2)]), "part of a stack can move into an empty slot");
 SlotPlan merge = InventorySlots.PlanMove(held, 4, 0, 0);

@@ -162,7 +162,7 @@ internal sealed record CatalogItem(
         ItemKind.Fungible,
         MaxStack,
         [],
-        [new ItemCapacityCost(ItemCatalog.Carry, CarryCost)],
+        [new ItemCapacityCost(ItemCatalog.Carry, CarryCost), new ItemCapacityCost(ItemCatalog.SledSpace, 1UL)],
         null,
         []);
 }
@@ -184,6 +184,11 @@ internal static class ItemCatalog
     internal static CapacityMetricId Carry { get; } = CapacityMetricId.Parse("craftsurvive.carry");
 
     internal const ulong CarryLimit = 120UL;
+
+    /// <summary>What an item takes up on the sled, one each whatever it weighs, and how many the sled holds.</summary>
+    internal static CapacityMetricId SledSpace { get; } = CapacityMetricId.Parse("craftsurvive.sled");
+
+    internal const int SledLimit = 400;
 
     internal static CatalogItem Meat { get; } = new(1, "meat", "Meat", ItemUse.Food, 12d);
 
@@ -611,6 +616,11 @@ internal static class ItemCatalog
         TinCanteen, Tinderbox, PocketWatch, MapCase, FishingCreel,
         ApothecaryBottle, MedicalRoll, TinCoffeePot, RationPack, StraightRazor,
     ];
+
+    private static readonly Dictionary<ItemDefinitionId, CatalogItem> ByDefinition = All.ToDictionary(item => item.DefinitionId);
+
+    /// <summary>The item an Engine stack is of.</summary>
+    internal static CatalogItem Of(ItemDefinitionId definition) => ByDefinition[definition];
 
     internal static bool TryFind(string id, out CatalogItem item)
     {

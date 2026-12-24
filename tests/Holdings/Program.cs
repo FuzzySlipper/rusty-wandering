@@ -1,25 +1,22 @@
 using System.Security.Cryptography;
 using System.Text;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Tests;
 
-// What the traveller owns, in the pack and on the sled (#12503): what is left of the goods when the game stops while they
-// move between the two, and that moving them does and says what it always did. The game's own classes run here over the
-// Engine's own store, with real saves in a temporary folder.
+// What the expedition owns (#12503): the pack, the gear worn and the goods on the sled are one store and one save, so goods
+// that move are never doubled or lost, whenever the game stops, and moving them does and says what it always did. The game's
+// own classes run here over the Engine's own store, with real saves in a temporary folder.
 
 string root = Directory.CreateTempSubdirectory("craft-holdings-").FullName;
 try
 {
-    Check.Section("today a stop between a transfer's two writes doubles or loses the goods", () =>
+    Check.Section("goods stay as many as they were, whenever the game stops during a transfer", () =>
     {
         const int Rations = 10;
-        // What is left of the ten in the pack and on the sled when the game stops after so many of a transfer's writes.
-        // The pack and the sled are saved apart, so stopping between the two doubles what was stowed and loses what was taken.
-        (string Op, int Writes, int Pack, int Sled)[] left =
-        [
-            ("stow", 0, 10, 0), ("stow", 1, 10, 10), ("stow", 2, 0, 10),
-            ("take", 0, 0, 10), ("take", 1, 0, 0), ("take", 2, 10, 0),
-        ];
+        // What is in the pack and on the sled when the game stops after so many of a transfer's writes. The two were saved
+        // apart once, and a stop between them left 20 rations of 10 after a stow, and none after a take.
+        (string Op, int Writes, int Pack, int Sled)[] left = [("stow", 0, 10, 0), ("stow", 1, 0, 10), ("take", 0, 0, 10), ("take", 1, 10, 0)];
         foreach ((string op, int writes, int pack, int sled) in left)
         {
             string folder = Path.Combine(root, $"{op}-{writes}");
@@ -32,14 +29,167 @@ try
 
             using (TestGame stopped = new(folder))
             {
-                stopped.StopAfter(writes);
+                stopped.WritesLeft = writes;
+                bool finished = true;
                 try { stopped.Transfer(op, ItemCatalog.Ration); }
-                catch (GameStopped) { }
+                catch (GameStopped) { finished = false; }
+                Check.Equal(writes == 1, finished, $"{op}: a transfer is saved by one write");
             }
 
             using TestGame after = new(folder);
             Check.Equal((pack, sled), (after.Pack.Count(ItemCatalog.Ration), after.OnSled(ItemCatalog.Ration)),
                 $"{op}, stopped after {writes} write(s): in the pack and on the sled");
+        }
+    });
+
+    Check.Section("what is carried, worn and on the sled comes back as it was", () =>
+    {
+        string folder = Path.Combine(root, "return");
+        IReadOnlyList<SlotContents> held;
+        using (TestGame game = new(folder))
+        {
+            for (int load = 0; load < 2; load++)
+            {
+                game.Play(() => game.Pack.Grant(ItemCatalog.Meat.Id, 80));
+                game.Transfer("stow", ItemCatalog.Meat);
+            }
+
+            game.Play(() => game.Pack.Grant(ItemCatalog.Spear.Id, 3));
+            game.Transfer("stow", ItemCatalog.Spear, 2);
+            game.Play(() => game.Pack.Equip(0));
+            game.Play(() => game.Pack.Grant(ItemCatalog.Torch.Id, 7));
+            game.Play(() => game.Pack.Move(1, 30, 3));
+            held = game.Pack.Held();
+            game.Quit();
+        }
+
+        using TestGame again = new(folder);
+        Check.That(held.Count == 3 && again.Pack.Held().SequenceEqual(held), "every slot of the pack");
+        Check.That(again.Pack.Equipped().SequenceEqual([new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Spear)]), "the gear worn");
+        Check.Equal((160, 2, 162), (again.OnSled(ItemCatalog.Meat), again.OnSled(ItemCatalog.Spear), again.SledLoad), "the goods on the sled");
+        // The blade the spear replaced weighs 2 and the torches 7, which leaves 111 of 120.
+        Check.Equal("Took 111 of 160 meat from the sled; the pack is full.", again.Transfer("take", ItemCatalog.Meat), "goods that came back are taken as before");
+    });
+
+    Check.Section("a sled holds 400 things, in however many stacks", () =>
+    {
+        string folder = Path.Combine(root, "full");
+        using (TestGame game = new(folder))
+        {
+            string said = "";
+            for (int load = 0; load < 12; load++)
+            {
+                game.Play(() => game.Pack.Grant(ItemCatalog.Spyglass.Id, InventorySlots.Count));
+                said = game.Transfer("stow", ItemCatalog.Spyglass);
+            }
+
+            Check.Equal("Stowed 4 of 36 brass spyglass on the sled; the sled is full.", said, "the last load fits in part");
+            Check.Equal("The sled is full.", game.Transfer("stow", ItemCatalog.Spyglass), "a full sled takes no more");
+        }
+
+        using TestGame again = new(folder);
+        Check.Equal((400, 32), (again.OnSled(ItemCatalog.Spyglass), again.Pack.Count(ItemCatalog.Spyglass)), "a full sled comes back full");
+    });
+
+    Check.Section("an expedition without a save it can read starts armed and with nothing else", () =>
+    {
+        string folder = Path.Combine(root, "older");
+        byte[] older = TestGame.OlderSave();
+        TestGame.Put(folder, SaveManifest.PlayerInventory.Key, older);
+        foreach ((string found, string where) in new[] { ("absent", Path.Combine(root, "fresh")), ("discarded", folder) })
+        {
+            using TestGame game = new(where);
+            Check.That(game.Restored.StartsWith(found, StringComparison.OrdinalIgnoreCase), $"the save is {found}, not {game.Restored}");
+            Check.That(game.Pack.Held().Count == 0 && game.SledLoad == 0, $"{found}: the pack and the sled are empty");
+            Check.That(game.Pack.Equipped().SequenceEqual([new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade)]), $"{found}: the Frontier Blade is in hand");
+        }
+
+        Check.That(TestGame.Get(folder, SaveManifest.PlayerInventory.BackupKey).AsSpan().SequenceEqual(older), "a save set aside is kept as the backup");
+    });
+
+    Check.Section("a fresh session empties the pack and leaves the sled's goods", () =>
+    {
+        string folder = Path.Combine(root, "restart");
+        using (TestGame game = new(folder))
+        {
+            game.Play(() => game.Pack.Grant(ItemCatalog.Oil.Id, 9));
+            game.Transfer("stow", ItemCatalog.Oil, 5);
+            game.Play(() => { game.Pack.Restart(); return true; });
+            Check.Equal((0, 5), (game.Pack.Held().Count, game.OnSled(ItemCatalog.Oil)), "after the restart");
+        }
+
+        using TestGame again = new(folder);
+        Check.Equal((0, 5), (again.Pack.Held().Count, again.OnSled(ItemCatalog.Oil)), "after the restart and a stop");
+    });
+
+    Check.Section("a ration eaten from the sled on the road stays eaten", () =>
+    {
+        string folder = Path.Combine(root, "road");
+        using (TestGame game = new(folder))
+        {
+            game.Play(() => game.Pack.Grant(ItemCatalog.Ration.Id, 2));
+            game.Transfer("stow", ItemCatalog.Ration);
+            game.WritesLeft = 0;
+            Check.That(game.EatFromSled(), "a meal comes off the sled, and nothing is saved for it on the way");
+            game.WritesLeft = 1;
+            game.Quit();
+        }
+
+        using TestGame again = new(folder);
+        Check.Equal(1, again.OnSled(ItemCatalog.Ration), "quitting before the journey's end saves what was eaten");
+        Check.That(again.EatFromSled() && !again.EatFromSled() && again.SledLoad == 0, "an empty sled feeds nobody");
+    });
+
+    Check.Section("what is used up leaves the pack before the hotbar", () =>
+    {
+        using TestGame game = new(Path.Combine(root, "use"), saves: false);
+        SlotContents[] scattered = [new(0, ItemCatalog.Meat, 2), new(12, ItemCatalog.Meat, 2)];
+        void Scatter()
+        {
+            game.Play(() => { game.Pack.Restart(); return true; });
+            game.Play(() => game.Pack.Grant(ItemCatalog.Meat.Id, 4));
+            game.Play(() => game.Pack.Move(0, 12, 2));
+            Check.That(game.Pack.Held().SequenceEqual(scattered), "two on the hotbar and two in the pack");
+        }
+
+        Scatter();
+        Check.That(game.Play(() => game.Pack.Spend(ItemCatalog.Meat)) && game.Pack.Held()[1].Count == 1, "one is spent from the pack");
+        Check.That(game.Play(() => game.Pack.Spend(ItemCatalog.Meat, 0)) && game.Pack.Held()[0].Count == 1, "or from the slot asked for");
+        Check.That(!game.Play(() => game.Pack.Spend(ItemCatalog.Hide)), "what isn't carried can't be spent");
+        Scatter();
+        game.Play(() => game.Pack.Spend(ItemCatalog.Meat));
+        Check.Equal("crafted 1 ration from 2 meat", game.Play(() => game.Pack.Craft("ration")), "a recipe takes from both");
+        Check.That(game.Pack.Held().SequenceEqual([new(0, ItemCatalog.Meat, 1), new(1, ItemCatalog.Ration, 1)]), "the pack's first, then the hotbar's");
+
+        game.Play(() => { game.Pack.Restart(); return true; });
+        game.Play(() => game.Pack.Grant(ItemCatalog.Meat.Id, 3));
+        game.Play(() => game.Pack.Grant(ItemCatalog.Spyglass.Id, InventorySlots.Count - 1));
+        IReadOnlyList<SlotContents> full = game.Pack.Held();
+        Check.Equal("craft ration refused: no slot for the ration", game.Play(() => game.Pack.Craft("ration")), "a recipe needs a place for what it makes");
+        Check.That(game.Pack.Held().SequenceEqual(full), "and uses nothing up without one");
+    });
+
+    // Goods from the sled go into the slots by Rusty Worlds' order, and new ones by PlanTake's. They are one rule.
+    Check.Section("goods from the sled and new ones fill the pack alike", () =>
+    {
+        using TestGame game = new(Path.Combine(root, "alike"), saves: false);
+        Random random = new(12503);
+        for (int round = 0; round < 150; round++)
+        {
+            CatalogItem item = ItemCatalog.All[random.Next(ItemCatalog.All.Count)];
+            game.Play(() => game.Pack.Grant(item.Id, random.Next(1, 60)));
+            game.Play(() => game.Pack.Move(random.Next(InventorySlots.Count), random.Next(InventorySlots.Count), random.Next(20)));
+            game.Transfer("stow", item, random.Next(1, 60));
+            if (round % 10 == 9) game.Play(() => { game.Pack.Restart(); return true; });
+            IReadOnlyList<SlotContents> before = game.Pack.Held();
+            int there = game.OnSled(item);
+            if (there == 0) continue;
+            game.Transfer("take", item, random.Next(1, there + 1));
+            IReadOnlyList<SlotChange>? planned = InventorySlots.PlanTake(before, [new ItemCount(item, there - game.OnSled(item))]);
+            Check.That(planned is not null && before.Concat(planned.Select(change => new SlotContents(change.Slot, change.Item, change.Count)))
+                .GroupBy(contents => contents.Slot).OrderBy(slot => slot.Key)
+                .Select(slot => new SlotContents(slot.Key, slot.First().Item, slot.Sum(contents => contents.Count))).SequenceEqual(game.Pack.Held()),
+                $"round {round}: {there - game.OnSled(item)} {item.Id}");
         }
     });
 

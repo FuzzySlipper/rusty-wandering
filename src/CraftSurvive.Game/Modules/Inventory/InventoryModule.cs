@@ -5,38 +5,29 @@ using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
-using Rusty.Engine;
-using Rusty.Engine.Entities;
-using Rusty.Engine.Mechanics;
 
 namespace CraftSurvive.Game.Modules.Inventory;
 
 /// <summary>
-/// The one owner of what the player carries, held in the Engine's <see cref="InventoryStore"/> as
-/// one stack per occupied slot (<see cref="InventorySlots"/>: the hotbar and the pack). It takes in
-/// what creatures drop and what a place's cache holds on a first reach, moves stacks between slots
-/// as the player drags them, crafts by recipe, and uses items: food through survival, bandages
-/// through the player's vitals, torches when a light is placed. Every change is one inventory edit,
-/// all of it or none. It publishes the slots and recipes to the UI and saves them.
+/// What the player does with what they carry (<see cref="Holdings"/>), one stack to a slot
+/// (<see cref="InventorySlots"/>: the hotbar and the pack). It takes in what creatures drop and what
+/// a place's cache holds on a first reach, moves stacks between slots as the player drags them and
+/// goods to and from the sled, crafts by recipe, and uses items: food through survival, bandages
+/// through the player's vitals, torches when a light is placed. Every change is one edit, all of it
+/// or none. It publishes the slots and recipes to the UI and decides when they are saved.
 /// </summary>
 internal sealed class InventoryModule : IProductModule
 {
     /// <summary>A changed inventory is saved within a second.</summary>
     internal const long SaveDelaySteps = 60;
 
+    private readonly Holdings holdings;
     private readonly PlayerController player;
     private readonly DiscoveryModule discovery;
     private readonly SurvivalModule survival;
     private readonly ProductUiPublisher ui;
     private readonly Cues cues;
     private readonly ulong seed;
-    private readonly ProductSaveSlot<CarriedItems> slot;
-    private readonly EntityId owner = new(ProductIds.PlayerEntity);
-    private readonly Dictionary<EquipmentSlot, CatalogItem> equipped = [];
-    private InventoryStore store = new();
-    private ulong savedRevision;
-    private ulong equipmentRevision;
-    private ulong savedEquipmentRevision;
     private long changedAtStep = long.MinValue;
     private long crafted;
     private long refused;
@@ -65,60 +56,27 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Raised whenever equipped gear changes (including start/restore/restart) so Combat, Armour, and Survival stay in sync (#11804).</summary>
     internal event Action<EquipmentTotals>? EquipmentChanged;
 
-    internal InventoryModule(IEngineContext engine, ProductStore saves, SaveIdentity identity, PlayerController player,
+    internal InventoryModule(Holdings holdings, ulong seed, PlayerController player,
         DiscoveryModule discovery, SurvivalModule survival, ProductUiPublisher ui, Cues cues)
     {
-        ArgumentNullException.ThrowIfNull(engine);
+        this.holdings = holdings ?? throw new ArgumentNullException(nameof(holdings));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.discovery = discovery ?? throw new ArgumentNullException(nameof(discovery));
         this.survival = survival ?? throw new ArgumentNullException(nameof(survival));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
-        seed = identity.Seed;
-        slot = new ProductSaveSlot<CarriedItems>(engine, saves, SaveManifest.PlayerInventory, new InventoryCodec(identity));
+        this.seed = seed;
     }
 
     /// <summary>Aggregate combat and weather bonuses from all currently worn gear (#11804).</summary>
-    internal EquipmentTotals Totals => EquipmentTotals.From(equipped.Values);
+    internal EquipmentTotals Totals => EquipmentTotals.From(holdings.Worn.Values);
 
     /// <summary>Currently occupied equipment slots in canonical order (#11804).</summary>
-    internal IReadOnlyList<EquippedItem> Equipped() =>
-        [.. EquipmentSlots.All.Where(equipped.ContainsKey).Select(s => new EquippedItem(s, equipped[s]))];
+    internal IReadOnlyList<EquippedItem> Equipped() => holdings.Equipped();
 
     public void Start()
     {
-        Register();
-        equipped.Clear();
-        var restored = slot.Restore();
-        if (restored is { Outcome: SaveRestoreOutcome.Restored, State: CarriedItems saved })
-        {
-            foreach (SlotContents contents in saved.Slots)
-            {
-                store.Grant(owner, contents.Item.Definition, InventorySlots.Stack(contents.Slot), (ulong)contents.Count);
-            }
-
-            if (saved.HasEquipment)
-            {
-                foreach (EquippedItem entry in saved.Worn)
-                {
-                    equipped[entry.Slot] = entry.Item;
-                }
-            }
-            else
-            {
-                // Legacy schema 1/2 saves predate wearable equipment; arm with the starter Frontier Blade.
-                equipped[EquipmentSlot.MainHand] = ItemCatalog.Blade;
-            }
-        }
-        else if (restored.Outcome == SaveRestoreOutcome.Absent)
-        {
-            // A fresh expedition starts armed with the starter Frontier Blade (matching CombatModule's default).
-            equipped[EquipmentSlot.MainHand] = ItemCatalog.Blade;
-        }
-
-        savedRevision = store.Revision;
-        equipmentRevision++;
-        savedEquipmentRevision = equipmentRevision;
+        holdings.Start();
         EquipmentChanged?.Invoke(Totals);
         Publish();
     }
@@ -145,7 +103,7 @@ internal sealed class InventoryModule : IProductModule
             cues.Raise(Cue.Discovery);
         }
 
-        if (store.Revision != savedRevision || equipmentRevision != savedEquipmentRevision)
+        if (holdings.Unsaved)
         {
             if (changedAtStep == long.MinValue)
             {
@@ -160,14 +118,10 @@ internal sealed class InventoryModule : IProductModule
         Publish();
     }
 
-    /// <summary>A fresh session carries nothing and starts armed with the Frontier Blade.</summary>
+    /// <summary>A fresh session carries nothing and starts armed with the Frontier Blade. The sled keeps its goods.</summary>
     public void Restart()
     {
-        store = new InventoryStore();
-        Register();
-        equipped.Clear();
-        equipped[EquipmentSlot.MainHand] = ItemCatalog.Blade;
-        equipmentRevision++;
+        holdings.StartOver();
         crafted = refused = leftBehind = caches = 0;
         selected = 0;
         last = "none";
@@ -182,10 +136,10 @@ internal sealed class InventoryModule : IProductModule
 
     public void Dispose() => SaveNow();
 
-    /// <summary>Saves the carried items and equipped gear at once if either changed (map travel / shutdown).</summary>
+    /// <summary>Saves what the expedition owns at once if any of it changed (map travel / shutdown).</summary>
     internal void SaveNow()
     {
-        if (store.Revision != savedRevision || equipmentRevision != savedEquipmentRevision)
+        if (holdings.Unsaved)
         {
             Save();
         }
@@ -219,9 +173,7 @@ internal sealed class InventoryModule : IProductModule
     }
 
     /// <summary>What each occupied slot holds, in slot order.</summary>
-    internal IReadOnlyList<SlotContents> Held() => [.. store.View(owner).Stacks
-        .Select(stack => new SlotContents(InventorySlots.SlotOf(stack.Id), ItemCatalog.All.First(item => item.DefinitionId.Equals(stack.Definition)), (int)stack.Quantity))
-        .OrderBy(contents => contents.Slot)];
+    internal IReadOnlyList<SlotContents> Held() => holdings.Held();
 
     /// <summary>
     /// Moves a stack, or <paramref name="count"/> of it (zero for all), from one slot to another, as
@@ -264,18 +216,26 @@ internal sealed class InventoryModule : IProductModule
             }
         }
 
-        List<SlotChange> taken = [];
-        foreach (ItemCount input in recipe.Inputs)
+        string? failed = holdings.Change(edit =>
         {
-            taken.AddRange(InventorySlots.PlanSpend(After(Held(), taken), input.Item, input.Count)!);
-        }
+            foreach (ItemCount input in recipe.Inputs)
+            {
+                holdings.Use(edit, input.Item, input.Count);
+            }
 
-        if (InventorySlots.PlanTake(After(Held(), taken), [recipe.Output]) is not IReadOnlyList<SlotChange> given)
-        {
-            return Refuse($"craft {recipe.Id} refused: no slot for the {recipe.Output.Item.Id}");
-        }
+            if (InventorySlots.PlanTake(holdings.Held(edit), [recipe.Output]) is not IReadOnlyList<SlotChange> given)
+            {
+                return $"no slot for the {recipe.Output.Item.Id}";
+            }
 
-        if (Apply(taken, given) is string failed)
+            foreach (SlotChange change in given)
+            {
+                holdings.Give(edit, change);
+            }
+
+            return null;
+        });
+        if (failed is not null)
         {
             return Refuse($"craft {recipe.Id} refused: {failed}");
         }
@@ -330,7 +290,14 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Spends one of an item, from a slot when it is asked and holds one, or returns false when none is carried.</summary>
     internal bool Spend(CatalogItem item, int fromSlot = -1)
     {
-        if (InventorySlots.PlanSpend(Held(), item, 1, fromSlot) is not IReadOnlyList<SlotChange> taken || Apply(taken, []) is not null)
+        bool fromThere = Held().Any(contents => contents.Slot == fromSlot && contents.Item == item);
+        string? failed = holdings.Change(edit =>
+        {
+            if (fromThere) holdings.Take(edit, new SlotChange(fromSlot, item, 1));
+            else holdings.Use(edit, item, 1);
+            return null;
+        });
+        if (failed is not null)
         {
             return false;
         }
@@ -395,7 +362,7 @@ internal sealed class InventoryModule : IProductModule
 
         SlotChange[] taken = [new SlotChange(slot, candidate.Item, 1)];
         IReadOnlyList<SlotChange> given = [];
-        equipped.TryGetValue(gear.Slot, out CatalogItem? previous);
+        holdings.Worn.TryGetValue(gear.Slot, out CatalogItem? previous);
         if (previous is not null)
         {
             if (candidate.Count == 1)
@@ -417,8 +384,7 @@ internal sealed class InventoryModule : IProductModule
             return Refuse($"equip refused: {failed}");
         }
 
-        equipped[gear.Slot] = candidate.Item;
-        equipmentRevision++;
+        holdings.Wear(gear.Slot, candidate.Item);
         last = previous is not null
             ? $"equipped {candidate.Item.Name} (stowed {previous.Name})"
             : $"equipped {candidate.Item.Name}";
@@ -444,7 +410,7 @@ internal sealed class InventoryModule : IProductModule
             return Refuse("unequip refused: unknown equipment slot");
         }
 
-        if (!equipped.TryGetValue(equipSlot, out CatalogItem? worn))
+        if (!holdings.Worn.TryGetValue(equipSlot, out CatalogItem? worn))
         {
             return Refuse($"unequip refused: nothing is equipped in {EquipmentSlots.Label(equipSlot)}");
         }
@@ -468,8 +434,7 @@ internal sealed class InventoryModule : IProductModule
                     }
 
                     placedSlot = targetSlot;
-                    equipped[equipSlot] = swapping.Item;
-                    equipmentRevision++;
+                    holdings.Wear(equipSlot, swapping.Item);
                     last = $"equipped {swapping.Item.Name} (stowed {worn.Name})";
                     EquipmentChanged?.Invoke(Totals);
                     Publish();
@@ -501,8 +466,7 @@ internal sealed class InventoryModule : IProductModule
             placedSlot = given[0].Slot;
         }
 
-        equipped.Remove(equipSlot);
-        equipmentRevision++;
+        holdings.Wear(equipSlot, null);
         last = $"unequipped {worn.Name}";
         EquipmentChanged?.Invoke(Totals);
         Publish();
@@ -510,12 +474,12 @@ internal sealed class InventoryModule : IProductModule
     }
 
     /// <summary>
-    /// Takes in as many of an item as fit the carry limit and the free slots, up to a count, as one
-    /// edit; returns how many came in (taking from the sled, #9473).
+    /// Takes in as many new items as fit the carry limit and the free slots, up to a count, as one
+    /// edit; returns how many came in (a town's resupply).
     /// </summary>
     internal int Receive(CatalogItem item, int count)
     {
-        ulong room = ItemCatalog.CarryLimit - Math.Min(ItemCatalog.CarryLimit, Load());
+        ulong room = ItemCatalog.CarryLimit - Math.Min(ItemCatalog.CarryLimit, holdings.PackLoad);
         ulong maxByCarry = item.CarryCost > 0UL ? room / item.CarryCost : (ulong)Math.Max(0, count);
         for (int fits = (int)Math.Min((ulong)Math.Max(0, count), maxByCarry); fits > 0; fits--)
         {
@@ -525,6 +489,37 @@ internal sealed class InventoryModule : IProductModule
             return fits;
         }
         return 0;
+    }
+
+    /// <summary>
+    /// Stows items from the pack on the sled, or takes them back, as many as fit, and saves (#9473; optional count, #11784).
+    /// Returns what to tell the player. Whether they stand near enough to the sled is the caller's to check.
+    /// </summary>
+    internal string SledTransfer(string op, string itemId, int? requestedCount)
+    {
+        if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) throw new FormatException("Choose something to move.");
+        if (requestedCount is <= 0) throw new FormatException("Transfer count must be at least 1.");
+        bool stow = op switch { "stow" => true, "take" => false, _ => throw new FormatException("Stow or take.") };
+        int there = stow ? Count(item) : holdings.OnSled(item);
+        int wanted = Math.Min(requestedCount ?? there, there);
+        int moved = stow ? holdings.Stow(item, wanted) : holdings.Unstow(item, wanted);
+        if (moved > 0)
+        {
+            if (!stow) last = $"took {moved} {item.Id}";
+            Publish();
+        }
+
+        SaveNow();
+        string name = item.Name.ToLowerInvariant();
+        return (stow, moved) switch
+        {
+            (true, 0) => "The sled is full.",
+            (true, _) when moved < wanted => $"Stowed {moved} of {wanted} {name} on the sled; the sled is full.",
+            (true, _) => $"Stowed {moved} {name} on the sled.",
+            (false, 0) => "The pack is full.",
+            (false, _) when moved < wanted => $"Took {moved} of {wanted} {name} from the sled; the pack is full.",
+            (false, _) => $"Took {moved} {name} from the sled.",
+        };
     }
 
     /// <summary>Gives the player items, for a live check of crafting and use.</summary>
@@ -540,10 +535,7 @@ internal sealed class InventoryModule : IProductModule
     }
 
     internal string Readout() =>
-        $"inventory carrying=[{Carried()}] equipped=[{EquippedSummary()}] carry={Load()}/{ItemCatalog.CarryLimit} crafted={crafted} refused={refused} leftBehind={leftBehind} caches={caches} last={last} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}";
-
-    private void Register() =>
-        store.RegisterInventory(new InventoryState(owner, [new InventoryCapacityLimit(ItemCatalog.Carry, ItemCatalog.CarryLimit)]));
+        $"inventory carrying=[{Carried()}] equipped=[{EquippedSummary()}] carry={holdings.PackLoad}/{ItemCatalog.CarryLimit} crafted={crafted} refused={refused} leftBehind={leftBehind} caches={caches} last={last} {holdings.SaveReadout}";
 
     /// <summary>Takes items in as one edit; when they do not all fit, they are left behind together and counted.</summary>
     private void Take(IReadOnlyList<ItemCount> items, string outcome)
@@ -572,29 +564,12 @@ internal sealed class InventoryModule : IProductModule
     /// Carries out a plan as one edit: everything taken out first, so a swap never holds both stacks
     /// at once, then everything put in. Returns why the Engine refused it, or null when it is done.
     /// </summary>
-    private string? Apply(IReadOnlyList<SlotChange> taken, IReadOnlyList<SlotChange> given)
+    private string? Apply(IReadOnlyList<SlotChange> taken, IReadOnlyList<SlotChange> given) => holdings.Change(edit =>
     {
-        try
-        {
-            using InventoryEdit edit = store.Prepare();
-            foreach (SlotChange change in taken)
-            {
-                edit.Consume(owner, InventorySlots.Stack(change.Slot), (ulong)change.Count);
-            }
-
-            foreach (SlotChange change in given)
-            {
-                edit.Grant(owner, change.Item.Definition, InventorySlots.Stack(change.Slot), (ulong)change.Count);
-            }
-
-            edit.Publish();
-            return null;
-        }
-        catch (MechanicsException exception)
-        {
-            return exception.Reason.ToString();
-        }
-    }
+        foreach (SlotChange change in taken) holdings.Take(edit, change);
+        foreach (SlotChange change in given) holdings.Give(edit, change);
+        return null;
+    });
 
     /// <summary>What the slots would hold after some counts are taken out of them.</summary>
     private static IReadOnlyList<SlotContents> After(IReadOnlyList<SlotContents> held, IReadOnlyList<SlotChange> taken) =>
@@ -611,26 +586,7 @@ internal sealed class InventoryModule : IProductModule
 
     private void Save()
     {
-        // Persist pack and equipment in one atomic schema-3 envelope; only clear dirty revisions on confirmed write (#11804 R11804-2).
-        if (slot.Save(new CarriedItems(Held(), Equipped(), HasEquipment: true)))
-        {
-            savedRevision = store.Revision;
-            savedEquipmentRevision = equipmentRevision;
-            changedAtStep = long.MinValue;
-        }
-    }
-
-    private ulong Load()
-    {
-        foreach (CapacityUsage usage in store.View(owner).Capacity)
-        {
-            if (usage.Metric.Equals(ItemCatalog.Carry))
-            {
-                return usage.Used;
-            }
-        }
-
-        return 0UL;
+        if (holdings.Save()) changedAtStep = long.MinValue;
     }
 
     private string Carried() => string.Join(", ", ItemCatalog.All.Where(item => Count(item) > 0).Select(item => $"{item.Id} {Count(item)}"));
@@ -667,7 +623,7 @@ internal sealed class InventoryModule : IProductModule
             }
 
             string equipSlot = source.Item.Gear is GearProfile gear
-                && InventorySlots.CanEquip(held, equipped, currentLoad, source)
+                && InventorySlots.CanEquip(held, holdings.Worn, currentLoad, source)
                 ? EquipmentSlots.Id(gear.Slot)
                 : string.Empty;
             rules.Add(new SlotDropRule(source.Slot, move, split, equipSlot));
@@ -678,7 +634,7 @@ internal sealed class InventoryModule : IProductModule
 
     private void RefreshEquipmentSnapshots(IReadOnlyList<SlotContents> held, string slotsText, ulong currentLoad)
     {
-        if (equipmentSnapshotRevision == equipmentRevision
+        if (equipmentSnapshotRevision == holdings.WornRevision
             && equipmentSnapshotLoad == currentLoad
             && string.Equals(equipmentSnapshotSlotsSource, slotsText, StringComparison.Ordinal)
             && equipmentSnapshot is not null
@@ -692,7 +648,7 @@ internal sealed class InventoryModule : IProductModule
         {
             string slotId = EquipmentSlots.Id(eq);
             string label = EquipmentSlots.Label(eq);
-            if (equipped.TryGetValue(eq, out CatalogItem? item) && item.Gear is GearProfile gear)
+            if (holdings.Worn.TryGetValue(eq, out CatalogItem? item) && item.Gear is GearProfile gear)
             {
                 IReadOnlyList<int> unequipTargets = InventorySlots.PlanUnequipTargets(held, currentLoad, eq, item);
                 slots.Add(new EquippedSlotUiFact(
@@ -716,10 +672,10 @@ internal sealed class InventoryModule : IProductModule
         }
 
         EquipmentTotals totals = Totals;
-        string weaponName = equipped.TryGetValue(EquipmentSlot.MainHand, out CatalogItem? main) ? main.Name : "Unarmed";
+        string weaponName = holdings.Worn.TryGetValue(EquipmentSlot.MainHand, out CatalogItem? main) ? main.Name : "Unarmed";
         equipmentSnapshot = slots;
         equipmentSummarySnapshot = new EquipmentSummaryUiFact(totals.Armour, totals.GuardBonus, totals.Warmth, totals.Waterproof, weaponName);
-        equipmentSnapshotRevision = equipmentRevision;
+        equipmentSnapshotRevision = holdings.WornRevision;
         equipmentSnapshotLoad = currentLoad;
         equipmentSnapshotSlotsSource = slotsText;
     }
@@ -734,17 +690,17 @@ internal sealed class InventoryModule : IProductModule
         }
 
         IReadOnlyList<SlotContents> held = Held();
-        ulong currentLoad = Load();
+        ulong currentLoad = holdings.PackLoad;
         string slotsText = string.Join(";", held.Select(contents => $"{contents.Slot}|{contents.Item.Id}|{contents.Item.Name}|{contents.Count}|{UseName(contents.Item.Use)}"));
 
         RefreshEquipmentSnapshots(held, slotsText, currentLoad);
 
         if (!string.Equals(dropRulesSource, slotsText, StringComparison.Ordinal)
-            || dropRulesEquipmentRevision != equipmentRevision
+            || dropRulesEquipmentRevision != holdings.WornRevision
             || dropRulesLoad != currentLoad)
         {
             dropRulesSource = slotsText;
-            dropRulesEquipmentRevision = equipmentRevision;
+            dropRulesEquipmentRevision = holdings.WornRevision;
             dropRulesLoad = currentLoad;
             dropRulesSnapshot = BuildSlotDropRules(held, currentLoad);
         }

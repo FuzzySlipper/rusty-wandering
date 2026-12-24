@@ -18,8 +18,5 @@
     <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
     <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
-    <!-- What the sled's own class loads when the game makes it. -->
-    <None Include="../../content/game/models/sled.prop-mesh.json" Link="content/models/sled.prop-mesh.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../content/game/textures/props/sled.png" Link="content/textures/props/sled.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

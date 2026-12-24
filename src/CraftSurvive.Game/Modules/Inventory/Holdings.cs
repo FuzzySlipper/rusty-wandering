@@ -1,0 +1,201 @@
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
+using RustyWorlds.Containers;
+
+namespace CraftSurvive.Game.Modules.Inventory;
+
+/// <summary>
+/// Everything the expedition owns, in one Engine <see cref="InventoryStore"/> and one save: the pack, the gear worn, and the
+/// goods on the sled. Goods move between the pack and the sled in one edit and are saved together, so whenever the game stops
+/// they are in one place or the other. Where the sled stands is <c>SledStore</c>'s.
+/// </summary>
+internal sealed class Holdings
+{
+    private static readonly InventoryCapacityLimit[] PackLimits = [new(ItemCatalog.Carry, ItemCatalog.CarryLimit)];
+    private static readonly InventoryCapacityLimit[] SledLimits = [new(ItemCatalog.SledSpace, ItemCatalog.SledLimit)];
+
+    private readonly InventoryStore store = new();
+    private readonly ItemContainers containers;
+    private readonly Container pack = new PackContainer();
+    private readonly Container sled = new(new EntityId(ProductIds.SledObject));
+    private readonly Dictionary<EquipmentSlot, CatalogItem> worn = [];
+    private readonly ProductSaveSlot<CarriedItems> slot;
+    private (ulong Goods, ulong Worn) saved;
+    private IReadOnlyList<ItemCount> sledGoods = [];
+    private ulong? sledGoodsAt;
+
+    internal Holdings(IEngineContext engine, ProductStore saves, SaveIdentity identity)
+    {
+        slot = new ProductSaveSlot<CarriedItems>(engine, saves, SaveManifest.PlayerInventory, new InventoryCodec(identity));
+        containers = new ItemContainers(store, item => ItemCatalog.Of(item).Definition);
+    }
+
+    /// <summary>Takes up what was saved. Without a save it can read, an expedition owns nothing but the Frontier Blade it is armed with.</summary>
+    internal void Start()
+    {
+        CarriedItems owned = slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: CarriedItems restored }
+            ? restored
+            : new CarriedItems([], [new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade)], []);
+        containers.Restore(pack, new ContainerContents(
+            [.. owned.Slots.Select(held => new InventoryStack(InventorySlots.Stack(held.Slot), held.Item.DefinitionId, (ulong)held.Count))], []), PackLimits);
+        containers.Restore(sled, new ContainerContents([.. SledStacks(owned.Sled)], []), SledLimits);
+        foreach (EquippedItem entry in owned.Worn) worn[entry.Slot] = entry.Item;
+        WornRevision++;
+        saved = (store.Revision, WornRevision);
+    }
+
+    /// <summary>What the pack holds, in slot order.</summary>
+    internal IReadOnlyList<SlotContents> Held() => Slots(store.View(pack.Owner));
+
+    /// <summary>What the pack holds partway through an edit.</summary>
+    internal IReadOnlyList<SlotContents> Held(ContainerEdit edit) => Slots(edit.Inventory.View(pack.Owner));
+
+    /// <summary>What the pack weighs, against <see cref="ItemCatalog.CarryLimit"/>.</summary>
+    internal ulong PackLoad => store.View(pack.Owner).Capacity.FirstOrDefault(usage => usage.Metric == ItemCatalog.Carry).Used;
+
+    internal IReadOnlyDictionary<EquipmentSlot, CatalogItem> Worn => worn;
+
+    /// <summary>Changes whenever something is put on or taken off.</summary>
+    internal ulong WornRevision { get; private set; }
+
+    /// <summary>Puts gear on, or takes it off with null. What it came from or goes back to is the caller's own edit.</summary>
+    internal void Wear(EquipmentSlot where, CatalogItem? item)
+    {
+        if (item is null) worn.Remove(where);
+        else worn[where] = item;
+        WornRevision++;
+    }
+
+    /// <summary>The goods on the sled, one count per kind in the catalogue's order. It is read every update, so it is kept until something changes.</summary>
+    internal IReadOnlyList<ItemCount> SledGoods
+    {
+        get
+        {
+            if (sledGoodsAt != store.Revision)
+            {
+                sledGoods = [.. store.View(sled.Owner).Stacks.GroupBy(stack => ItemCatalog.Of(stack.Definition), stack => (int)stack.Quantity)
+                    .Select(kind => new ItemCount(kind.Key, kind.Sum())).OrderBy(goods => goods.Item.Code)];
+                sledGoodsAt = store.Revision;
+            }
+
+            return sledGoods;
+        }
+    }
+
+    /// <summary>How many things the sled holds, against <see cref="ItemCatalog.SledLimit"/>.</summary>
+    internal int SledLoad => SledGoods.Sum(goods => goods.Count);
+
+    internal int OnSled(CatalogItem item) => SledGoods.FirstOrDefault(goods => goods.Item == item).Count;
+
+    /// <summary>Moves up to this many of an item from the pack to the sled; returns how many there was space for.</summary>
+    internal int Stow(CatalogItem item, int count) => Move(pack, sled, item, count);
+
+    /// <summary>Moves up to this many of an item from the sled to the pack; returns how many the pack could take.</summary>
+    internal int Unstow(CatalogItem item, int count) => Move(sled, pack, item, count);
+
+    /// <summary>Uses up one of an item on the sled, or returns false when it holds none.</summary>
+    internal bool UseFromSled(CatalogItem item)
+    {
+        using ContainerEdit edit = containers.Edit();
+        edit.Use(sled, item.DefinitionId, 1);
+        return edit.Publish();
+    }
+
+    /// <summary>Uses up some of an item in the pack as part of an edit, the hotbar's last.</summary>
+    internal void Use(ContainerEdit edit, CatalogItem item, int count) => edit.Use(pack, item.DefinitionId, (ulong)count);
+
+    /// <summary>Takes a count out of one of the pack's slots as part of an edit.</summary>
+    internal void Take(ContainerEdit edit, SlotChange change) =>
+        edit.Inventory.Consume(pack.Owner, InventorySlots.Stack(change.Slot), (ulong)change.Count);
+
+    /// <summary>Puts new items into one of the pack's slots as part of an edit.</summary>
+    internal void Give(ContainerEdit edit, SlotChange change) =>
+        edit.Inventory.Grant(pack.Owner, change.Item.Definition, InventorySlots.Stack(change.Slot), (ulong)change.Count);
+
+    /// <summary>
+    /// Changes the pack in one edit: all of it happens or none does. <paramref name="change"/> may stop it with a reason of its
+    /// own. Returns why it didn't happen, or null when it is done.
+    /// </summary>
+    internal string? Change(Func<ContainerEdit, string?> change)
+    {
+        try
+        {
+            using ContainerEdit edit = containers.Edit();
+            if (change(edit) is string stopped) return stopped;
+            return edit.Publish() ? null : edit.Refusal.ToString();
+        }
+        catch (MechanicsException refusal)
+        {
+            return refusal.Reason.ToString();
+        }
+    }
+
+    /// <summary>Empties the pack and leaves the traveller armed with the Frontier Blade alone. The sled keeps its goods.</summary>
+    internal void StartOver()
+    {
+        using ContainerEdit edit = containers.Edit();
+        edit.Empty(pack);
+        edit.Publish();
+        worn.Clear();
+        Wear(EquipmentSlot.MainHand, ItemCatalog.Blade);
+    }
+
+    /// <summary>Whether anything changed since the last save.</summary>
+    internal bool Unsaved => saved != (store.Revision, WornRevision);
+
+    /// <summary>Saves all of it as one record. Returns whether it was written; if not, it still counts as unsaved.</summary>
+    internal bool Save()
+    {
+        if (!slot.Save(new CarriedItems(Held(), Equipped(), SledGoods))) return false;
+        saved = (store.Revision, WornRevision);
+        return true;
+    }
+
+    /// <summary>What is worn, in canonical slot order.</summary>
+    internal IReadOnlyList<EquippedItem> Equipped() => [.. EquipmentSlots.All.Where(worn.ContainsKey).Select(where => new EquippedItem(where, worn[where]))];
+
+    internal string SaveReadout => $"restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}";
+
+    internal string SledReadout => $"load={SledLoad}/{ItemCatalog.SledLimit} cargo=[{(SledGoods.Count == 0 ? "empty"
+        : string.Join(", ", SledGoods.Select(goods => $"{goods.Count} {goods.Item.Name.ToLowerInvariant()}")))}]";
+
+    private int Move(Container from, Container to, CatalogItem item, int count)
+    {
+        if (count <= 0) return 0;
+        using ContainerEdit edit = containers.Edit();
+        ContainerMove move = edit.Move(from, to, item.DefinitionId, (ulong)count, WhenFull.MoveWhatFits);
+        if (move.Moved > 0) edit.Publish();
+        return (int)move.Moved;
+    }
+
+    private static IReadOnlyList<SlotContents> Slots(InventoryView view) => [.. view.Stacks
+        .Select(stack => new SlotContents(InventorySlots.SlotOf(stack.Id), ItemCatalog.Of(stack.Definition), (int)stack.Quantity))
+        .OrderBy(contents => contents.Slot)];
+
+    /// <summary>Lays saved counts out as stacks no larger than the pack's.</summary>
+    private static IEnumerable<InventoryStack> SledStacks(IReadOnlyList<ItemCount> goods)
+    {
+        int number = 0;
+        foreach (ItemCount kind in goods)
+        {
+            for (ulong left = (ulong)kind.Count; left > 0;)
+            {
+                ulong amount = Math.Min(left, kind.Item.MaxStack);
+                yield return new InventoryStack(InventoryStackId.Parse($"stack.{++number}"), kind.Item.DefinitionId, amount);
+                left -= amount;
+            }
+        }
+    }
+
+    /// <summary>The hotbar and the pack's slots. They fill in order and are used up by <see cref="InventorySlots.SpendRank"/>.</summary>
+    private sealed class PackContainer : Container
+    {
+        internal PackContainer() : base(new EntityId(ProductIds.PlayerEntity)) =>
+            Slots = [.. Enumerable.Range(0, InventorySlots.Count).Select(InventorySlots.Stack)];
+
+        public override IEnumerable<InventoryStack> EmptyOrder(InventoryView contents) =>
+            contents.Stacks.OrderBy(stack => InventorySlots.SpendRank(InventorySlots.SlotOf(stack.Id)));
+    }
+}

@@ -77,10 +77,10 @@ public sealed partial class CraftSurviveProduct
 
     private void ApplySledLoad()
     {
-        if (party is not null) party.LoadMultiplier = sledWithParty ? SledTravel.LoadMultiplier(sled.Sled.LoadFraction) : 1;
+        if (party is not null) party.LoadMultiplier = sledWithParty ? SledTravel.LoadMultiplier((double)holdings.SledLoad / ItemCatalog.SledLimit) : 1;
     }
 
-    /// <summary>A hitched sled stops where the party stops, and is saved there; a party stopping beside its sled hitches it.</summary>
+    /// <summary>A hitched sled stops where the party stops, and its place is saved; a party stopping beside its sled hitches it.</summary>
     private void SettleSled()
     {
         if (party is null) return;
@@ -97,26 +97,25 @@ public sealed partial class CraftSurviveProduct
     }
 
     /// <summary>A ration from the hitched sled, once the pack has none.</summary>
-    private bool TakeSledRation() => sledWithParty && sled.Sled.Take(ItemCatalog.Ration, 1) == 1;
+    private bool TakeSledRation() => sledWithParty && holdings.UseFromSled(ItemCatalog.Ration);
 
     private string SledSupplies() => sledWithParty
-        ? string.Create(CultureInfo.InvariantCulture, $"sled {sled.Sled.Load}/{Sled.Capacity} ({sled.Sled.Count(ItemCatalog.Ration)} rations)")
+        ? string.Create(CultureInfo.InvariantCulture, $"sled {holdings.SledLoad}/{ItemCatalog.SledLimit} ({holdings.OnSled(ItemCatalog.Ration)} rations)")
         : string.Create(CultureInfo.InvariantCulture, $"sled left behind {Vector2.Distance(party?.Position ?? PlayerGround, sled.Sled.Position) / 1000:F1} km away");
 
     /// <summary>Stow items from the pack into the sled, or take them out, while the player stands beside it (optional count, #11784).</summary>
     private void SledTransfer(string op, string itemId, int? requestedCount = null)
     {
         if (player.InSeparateSpace || !sled.Sled.Within(PlayerGround)) throw new FormatException("Stand beside the sled to load it.");
-        RecordSledNotice(new SledLoading(sled, inventory).Transfer(op, itemId, requestedCount));
+        RecordSledNotice(inventory.SledTransfer(op, itemId, requestedCount));
         PublishSled();
     }
 
     private void PublishSled()
     {
         float distance = Vector2.Distance(PlayerGround, sled.Sled.Position);
-        ui.PublishSled(new SledUiFacts(!player.InSeparateSpace && sled.Sled.Within(PlayerGround), sled.Sled.Load, Sled.Capacity,
-            string.Join(';', ItemCatalog.All.Where(item => sled.Sled.Count(item) > 0)
-                .Select(item => string.Create(CultureInfo.InvariantCulture, $"{item.Id}|{item.Name}|{sled.Sled.Count(item)}"))),
+        ui.PublishSled(new SledUiFacts(!player.InSeparateSpace && sled.Sled.Within(PlayerGround), holdings.SledLoad, ItemCatalog.SledLimit,
+            string.Join(';', holdings.SledGoods.Select(goods => string.Create(CultureInfo.InvariantCulture, $"{goods.Item.Id}|{goods.Item.Name}|{goods.Count}"))),
             Math.Round(distance), ExpeditionPrompt(), sled.Sled.Position.X, sled.Sled.Position.Y, sledNotice, sledNoticeSequence));
     }
 

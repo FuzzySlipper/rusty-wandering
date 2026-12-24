@@ -236,12 +236,8 @@ internal static class TravelChecks
             && PartyTravel.Exertion(LegMode.Drift) < PartyTravel.Exertion(LegMode.Walk) && PartyTravel.Exertion(LegMode.Portage) > PartyTravel.Exertion(LegMode.Walk),
             "on the water the load rides free and drifting rests the party; portaging tires it more than walking");
 
-        // The sled (#9473): finite cargo, glides on snow and drags on rock, slower when loaded.
+        // The sled (#9473): glides on snow and drags on rock, slower when loaded.
         Sled sled = new(Vector2.Zero);
-        Check.That(sled.Stow(CraftSurvive.Game.Modules.Inventory.ItemCatalog.Ration, Sled.Capacity + 50) == Sled.Capacity && sled.Free == 0
-            && sled.Stow(CraftSurvive.Game.Modules.Inventory.ItemCatalog.Meat, 1) == 0, "the sled holds only its capacity");
-        Check.That(sled.Take(CraftSurvive.Game.Modules.Inventory.ItemCatalog.Ration, 10) == 10 && sled.Load == Sled.Capacity - 10
-            && sled.Take(CraftSurvive.Game.Modules.Inventory.ItemCatalog.Meat, 1) == 0, "taking from the sled gives back only what it holds");
         Check.That(sled.Within(new(Sled.ReachMetres - 1, 0)) && !sled.Within(new(Sled.ReachMetres + 1, 0)), "the sled is reached only from beside it");
         Check.That(SledTravel.Terrain(MapBiome.IceField) < 1 && SledTravel.Terrain(MapBiome.Alpine) > 1
             && SledTravel.LoadMultiplier(1) > SledTravel.LoadMultiplier(0) && SledTravel.LoadMultiplier(0) == 1, "runners glide on ice, drag on rock, and a load slows the march");

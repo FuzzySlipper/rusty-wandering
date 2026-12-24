@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
-using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
@@ -11,8 +10,8 @@ using Rusty.Engine.Persistence;
 namespace CraftSurvive.Game.Modules.Places;
 
 /// <summary>
-/// Owns the expedition's sled in the running product (#9473): restores and saves it under its own
-/// key, and stands it on the ground in first person where the party left it. Absent a save, the sled
+/// Owns where the expedition's sled is in the running product (#9473): restores and saves its place under its
+/// own key, and stands it on the ground in first person where the party left it. Absent a save, the sled
 /// waits at home. Its model is a textured prop mesh (#9831), in metres.
 /// </summary>
 internal sealed class SledStore : IDisposable
@@ -41,11 +40,10 @@ internal sealed class SledStore : IDisposable
     internal void Start()
     {
         if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: SledSave saved })
-            Sled.Restore(new((float)saved.X, (float)saved.Z), saved.Cargo.Select(carried => (carried.Item, carried.Count)));
+            Sled.MoveTo(new((float)saved.X, (float)saved.Z));
     }
 
-    internal void Save() => slot.Save(new SledSave(Sled.Position.X, Sled.Position.Y,
-        [.. ItemCatalog.All.Where(item => Sled.Count(item) > 0).Select(item => new ItemCount(item, Sled.Count(item)))]));
+    internal void Save() => slot.Save(new SledSave(Sled.Position.X, Sled.Position.Y));
 
     /// <summary>The sled standing on the ground where it was left, in the player's local frame.</summary>
     internal AppearanceFact Fact(WorldFrame frame, float ground) => new(
@@ -54,7 +52,7 @@ internal sealed class SledStore : IDisposable
         appearance, Visible: true, RenderLayer.Scene);
 
     internal string Readout => string.Create(CultureInfo.InvariantCulture,
-        $"sled at={Sled.Position.X:F0},{Sled.Position.Y:F0} load={Sled.Load}/{Sled.Capacity} cargo=[{Sled.Describe()}] restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
+        $"sled at={Sled.Position.X:F0},{Sled.Position.Y:F0} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
 
     public void Dispose()
     {

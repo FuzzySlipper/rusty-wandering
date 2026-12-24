@@ -54,17 +54,17 @@ internal static class SaveManifest
     internal static SaveKey PlayerSurvival { get; } =
         new("player/survival", "player/survival.backup", "SurvivalModule", 0x5649_5653, 2);
 
-    /// <summary>What the player carries and wears (atomic pack + equipment envelope, schema 3, #11804).</summary>
+    /// <summary>What the expedition owns, in one record: the pack, the gear worn and the goods on the sled (#11804, #12503).</summary>
     internal static SaveKey PlayerInventory { get; } =
-        new("player/inventory", "player/inventory.backup", "InventoryModule", 0x5652_4E49, 3);
+        new("player/inventory", "player/inventory.backup", "Holdings", 0x5652_4E49, 4);
 
     /// <summary>Where the expedition calls home on the map.</summary>
     internal static SaveKey TravelHome { get; } =
         new("travel/home", "travel/home.backup", "HomeMarkerStore", 0x454D_4F48, 1);
 
-    /// <summary>Where the expedition's sled stands and what it holds.</summary>
+    /// <summary>Where the expedition's sled stands.</summary>
     internal static SaveKey TravelSled { get; } =
-        new("travel/sled", "travel/sled.backup", "SledStore", 0x4445_4C53, 1);
+        new("travel/sled", "travel/sled.backup", "SledStore", 0x4445_4C53, 2);
 
     /// <summary>The expedition's boat (#9879): its kind, where it lies and its heading.</summary>
     internal static SaveKey TravelBoat { get; } =

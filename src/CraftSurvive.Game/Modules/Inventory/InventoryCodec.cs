@@ -8,48 +8,32 @@ namespace CraftSurvive.Game.Modules.Inventory;
 internal readonly record struct EquippedItem(EquipmentSlot Slot, CatalogItem Item);
 
 /// <summary>
-/// What the player carries and wears, persisted together as one atomic save record (#11804 R11804-2):
-/// each occupied pack/hotbar slot in slot order plus each occupied equipment slot in canonical slot order.
-/// <see cref="HasEquipment"/> is false only for legacy schema 1/2 saves that predate wearable equipment.
+/// What the expedition owns, persisted together as one record (#11804 R11804-2, #12503): each occupied pack or hotbar slot in
+/// slot order, each occupied equipment slot in canonical order, and one count per kind on the sled in the catalogue's order.
 /// </summary>
-internal sealed record CarriedItems(
-    IReadOnlyList<SlotContents> Slots,
-    IReadOnlyList<EquippedItem>? Equipped = null,
-    bool HasEquipment = true)
-{
-    internal IReadOnlyList<EquippedItem> Worn => Equipped ?? [];
-}
+internal sealed record CarriedItems(IReadOnlyList<SlotContents> Slots, IReadOnlyList<EquippedItem> Worn, IReadOnlyList<ItemCount> Sled);
 
 /// <summary>
-/// The carried items and equipped gear stored atomically under <see cref="SaveManifest.PlayerInventory"/>
-/// (schema 3, #11804 R11804-2): one shared header, one fingerprint, pack/hotbar records first (slot 0..35),
-/// then equipment records (slot <see cref="EquipmentRecordBase"/> + ordinal, count 1). Legacy schema 1
-/// (per-kind counts) and schema 2 (pack/hotbar slots only) still decode cleanly.
+/// The stored form under <see cref="SaveManifest.PlayerInventory"/>: one shared header, one fingerprint, and one kind of record,
+/// a place, an item's code and a count. A place below <see cref="EquipmentRecordBase"/> is a pack or hotbar slot, one from there
+/// an equipment slot, and <see cref="SledRecord"/> the sled.
 /// </summary>
 internal sealed class InventoryCodec(SaveIdentity identity) : IProductStateCodec<CarriedItems>
 {
-    /// <summary>A 32-bit slot, a 32-bit code and a 32-bit count.</summary>
+    /// <summary>A 32-bit place, a 32-bit code and a 32-bit count.</summary>
     internal const int RecordBytes = sizeof(int) * 3;
 
-    /// <summary>Schema 1's record: a 32-bit code and a 32-bit count, one per kind carried.</summary>
-    internal const int KindRecordBytes = sizeof(int) * 2;
-
-    /// <summary>Slot-number offset distinguishing equipment records from pack/hotbar slots inside the atomic envelope.</summary>
+    /// <summary>Where equipment's places start, apart from the pack and hotbar slots.</summary>
     internal const int EquipmentRecordBase = 1000;
 
-    internal static SaveBounds Bounds { get; } = new(MaximumRecords: InventorySlots.Count + EquipmentSlots.Count, RecordBytes);
+    /// <summary>The place of everything on the sled.</summary>
+    internal const int SledRecord = 2000;
 
-    private static SaveBounds SlotsOnlyBounds { get; } = new(MaximumRecords: InventorySlots.Count, RecordBytes);
-
-    private static SaveBounds KindBounds { get; } = new(MaximumRecords: ItemCatalog.All.Count, KindRecordBytes);
+    internal static SaveBounds Bounds { get; } = new(MaximumRecords: InventorySlots.Count + EquipmentSlots.Count + ItemCatalog.All.Count, RecordBytes);
 
     private static SaveKey Key => SaveManifest.PlayerInventory;
 
-    /// <summary>The same key as it was before slots (schema 1).</summary>
-    private static SaveKey KindKey => Key with { Schema = 1 };
-
-    /// <summary>The same key as it was before equipment (schema 2).</summary>
-    private static SaveKey SlotsOnlyKey => Key with { Schema = 2 };
+    private readonly record struct Record(int Place, CatalogItem Item, int Count);
 
     public void Encode(in CarriedItems state, IBufferWriter<byte> destination)
     {
@@ -60,129 +44,54 @@ internal sealed class InventoryCodec(SaveIdentity identity) : IProductStateCodec
     internal byte[] Encode(CarriedItems state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        IReadOnlyList<EquippedItem> worn = state.Worn;
-        Validate(state.Slots, worn);
-        byte[] bytes = SaveEnvelope.Allocate(Key, identity, Bounds, state.Slots.Count + worn.Count);
+        Validate(state);
+        Record[] records = Records(state);
+        byte[] bytes = SaveEnvelope.Allocate(Key, identity, Bounds, records.Length);
         SaveWriter writer = SaveEnvelope.Records(bytes);
-        foreach (SlotContents contents in state.Slots)
+        foreach (Record record in records)
         {
-            writer.Int32(contents.Slot);
-            writer.Int32(contents.Item.Code);
-            writer.Int32(contents.Count);
+            writer.Int32(record.Place);
+            writer.Int32(record.Item.Code);
+            writer.Int32(record.Count);
         }
 
-        foreach (EquippedItem entry in worn)
-        {
-            writer.Int32(EquipmentRecordBase + (int)entry.Slot);
-            writer.Int32(entry.Item.Code);
-            writer.Int32(1);
-        }
-
-        SaveEnvelope.Seal(bytes, Fingerprint(identity.Seed, state.Slots, worn));
+        SaveEnvelope.Seal(bytes, Fingerprint(identity.Seed, records));
         return bytes;
     }
 
     public CarriedItems Decode(ReadOnlySpan<byte> payload)
     {
-        int? schema = SaveEnvelope.SchemaOf(payload);
-        if (schema == KindKey.Schema)
-        {
-            return new CarriedItems(InventorySlots.LayOut(DecodeKinds(payload)), [], HasEquipment: false);
-        }
-
-        if (schema == SlotsOnlyKey.Schema)
-        {
-            return new CarriedItems(DecodeSlotsOnly(payload), [], HasEquipment: false);
-        }
-
-        int count = SaveEnvelope.Open(Key, identity, Bounds, payload);
+        Record[] records = new Record[SaveEnvelope.Open(Key, identity, Bounds, payload)];
         SaveReader reader = SaveEnvelope.Records(payload);
-        List<SlotContents> slots = [];
-        List<EquippedItem> worn = [];
-        bool seenEquipment = false;
-        for (int index = 0; index < count; index++)
+        for (int index = 0; index < records.Length; index++)
         {
-            int rawSlot = reader.Int32();
-            CatalogItem item = Item(reader.Int32());
-            int qty = reader.Int32();
-            if (rawSlot >= EquipmentRecordBase)
-            {
-                seenEquipment = true;
-                if (qty != 1)
-                {
-                    throw new InvalidOperationException($"{Key.Key} holds equipped count {qty} for {item.Id}.");
-                }
-
-                worn.Add(new EquippedItem((EquipmentSlot)(rawSlot - EquipmentRecordBase), item));
-            }
-            else
-            {
-                if (seenEquipment)
-                {
-                    throw new InvalidOperationException($"{Key.Key} holds pack slots after equipment slots.");
-                }
-
-                slots.Add(new SlotContents(rawSlot, item, qty));
-            }
+            records[index] = new Record(reader.Int32(), Item(reader.Int32()), reader.Int32());
         }
 
-        SaveEnvelope.Verify(Key, payload, Fingerprint(identity.Seed, slots, worn));
-        Validate(slots, worn);
-        return new CarriedItems(slots, worn, HasEquipment: true);
+        SaveEnvelope.Verify(Key, payload, Fingerprint(identity.Seed, records));
+        CarriedItems state = new(
+            [.. records.Where(record => record.Place < EquipmentRecordBase).Select(record => new SlotContents(record.Place, record.Item, record.Count))],
+            [.. records.Where(record => record.Place is >= EquipmentRecordBase and < SledRecord).Select(record => new EquippedItem((EquipmentSlot)(record.Place - EquipmentRecordBase), record.Item))],
+            [.. records.Where(record => record.Place >= SledRecord).Select(record => new ItemCount(record.Item, record.Count))]);
+        Validate(state);
+        // Written again it is the same, or a record was out of its order or held something the state has no place for.
+        return Records(state).SequenceEqual(records) ? state : throw new InvalidOperationException($"{Key.Key} holds a record out of place.");
     }
 
-    /// <summary>Reads a legacy schema 2 save: pack/hotbar slots only, no equipment records.</summary>
-    private List<SlotContents> DecodeSlotsOnly(ReadOnlySpan<byte> payload)
-    {
-        int count = SaveEnvelope.Open(SlotsOnlyKey, identity, SlotsOnlyBounds, payload);
-        SaveReader reader = SaveEnvelope.Records(payload);
-        List<SlotContents> slots = new(count);
-        for (int index = 0; index < count; index++)
-        {
-            int slot = reader.Int32();
-            CatalogItem item = Item(reader.Int32());
-            slots.Add(new SlotContents(slot, item, reader.Int32()));
-        }
-
-        SaveEnvelope.Verify(SlotsOnlyKey, payload, Fingerprint(identity.Seed, slots, []));
-        Validate(slots, []);
-        return slots;
-    }
-
-    /// <summary>Reads a schema 1 save: one count per kind, in catalogue-code order.</summary>
-    private List<ItemCount> DecodeKinds(ReadOnlySpan<byte> payload)
-    {
-        int count = SaveEnvelope.Open(KindKey, identity, KindBounds, payload);
-        SaveReader reader = SaveEnvelope.Records(payload);
-        List<ItemCount> items = new(count);
-        for (int index = 0; index < count; index++)
-        {
-            CatalogItem item = Item(reader.Int32());
-            items.Add(new ItemCount(item, reader.Int32()));
-        }
-
-        SaveFingerprint hash = SaveFingerprint.Start(identity.Seed);
-        foreach (ItemCount carried in items)
-        {
-            hash.Mix((long)carried.Item.Code);
-            hash.Mix((long)carried.Count);
-        }
-
-        SaveEnvelope.Verify(KindKey, payload, hash.Value);
-        if (items.Any(carried => carried.Count <= 0 || (ulong)carried.Count > carried.Item.MaxStack))
-        {
-            throw new InvalidOperationException($"{Key.Key} holds a count out of range.");
-        }
-
-        return items;
-    }
+    private static Record[] Records(CarriedItems state) =>
+    [
+        .. state.Slots.Select(held => new Record(held.Slot, held.Item, held.Count)),
+        .. state.Worn.Select(entry => new Record(EquipmentRecordBase + (int)entry.Slot, entry.Item, 1)),
+        .. state.Sled.Select(goods => new Record(SledRecord, goods.Item, goods.Count)),
+    ];
 
     private static CatalogItem Item(int code) =>
         ItemCatalog.TryFind(code, out CatalogItem item) ? item : throw new InvalidOperationException($"{Key.Key} holds an unknown item code {code}.");
 
-    /// <summary>Refuses a load no session could have produced: slots out of range or order, counts out of range, or invalid worn gear.</summary>
-    private static void Validate(IReadOnlyList<SlotContents> slots, IReadOnlyList<EquippedItem> worn)
+    /// <summary>Refuses a load no session could have produced: slots or kinds out of range or order, counts out of range, or invalid worn gear.</summary>
+    private static void Validate(CarriedItems state)
     {
+        IReadOnlyList<SlotContents> slots = state.Slots;
         for (int index = 0; index < slots.Count; index++)
         {
             SlotContents contents = slots[index];
@@ -202,6 +111,7 @@ internal sealed class InventoryCodec(SaveIdentity identity) : IProductStateCodec
             }
         }
 
+        IReadOnlyList<EquippedItem> worn = state.Worn;
         for (int index = 0; index < worn.Count; index++)
         {
             EquippedItem entry = worn[index];
@@ -225,23 +135,35 @@ internal sealed class InventoryCodec(SaveIdentity identity) : IProductStateCodec
                 throw new InvalidOperationException($"{Key.Key} holds equipment slots out of order.");
             }
         }
-    }
 
-    private static ulong Fingerprint(ulong seed, IReadOnlyList<SlotContents> slots, IReadOnlyList<EquippedItem> worn)
-    {
-        SaveFingerprint hash = SaveFingerprint.Start(seed);
-        foreach (SlotContents contents in slots)
+        IReadOnlyList<ItemCount> goods = state.Sled;
+        for (int index = 0; index < goods.Count; index++)
         {
-            hash.Mix((long)contents.Slot);
-            hash.Mix((long)contents.Item.Code);
-            hash.Mix((long)contents.Count);
+            if (goods[index].Count is <= 0 or > ItemCatalog.SledLimit)
+            {
+                throw new InvalidOperationException($"{Key.Key} holds {goods[index].Count} {goods[index].Item.Id} on the sled.");
+            }
+
+            if (index > 0 && goods[index - 1].Item.Code >= goods[index].Item.Code)
+            {
+                throw new InvalidOperationException($"{Key.Key} holds the sled's kinds out of order.");
+            }
         }
 
-        foreach (EquippedItem entry in worn)
+        if (goods.Sum(kind => kind.Count) > ItemCatalog.SledLimit)
         {
-            hash.Mix((long)(EquipmentRecordBase + (int)entry.Slot));
-            hash.Mix((long)entry.Item.Code);
-            hash.Mix(1L);
+            throw new InvalidOperationException($"{Key.Key} holds more than a sled carries.");
+        }
+    }
+
+    private static ulong Fingerprint(ulong seed, ReadOnlySpan<Record> records)
+    {
+        SaveFingerprint hash = SaveFingerprint.Start(seed);
+        foreach (Record record in records)
+        {
+            hash.Mix((long)record.Place);
+            hash.Mix((long)record.Item.Code);
+            hash.Mix((long)record.Count);
         }
 
         return hash.Value;

@@ -119,31 +119,10 @@ internal static class InventorySlots
     }
 
     /// <summary>
-    /// Which slots give up a number of one kind: the slot asked for first when it holds that kind,
-    /// then the pack from its last slot back, then the hotbar, so what the player put on the hotbar
-    /// is spent last. Null when not that many are carried.
+    /// The order slots give items up in, lowest first: the pack from its last slot back, then the hotbar, so what the player
+    /// put on the hotbar is spent last.
     /// </summary>
-    internal static IReadOnlyList<SlotChange>? PlanSpend(IReadOnlyList<SlotContents> held, CatalogItem item, int count, int preferredSlot = -1)
-    {
-        IEnumerable<SlotContents> order = held.Where(contents => contents.Item == item)
-            .OrderBy(contents => contents.Slot == preferredSlot ? 0 : contents.Slot >= HotbarSlots ? 1 : 2)
-            .ThenByDescending(contents => contents.Slot);
-        List<SlotChange> taken = [];
-        int left = count;
-        foreach (SlotContents contents in order)
-        {
-            if (left == 0)
-            {
-                break;
-            }
-
-            int spent = Math.Min(left, contents.Count);
-            taken.Add(new SlotChange(contents.Slot, item, spent));
-            left -= spent;
-        }
-
-        return left == 0 ? taken : null;
-    }
+    internal static int SpendRank(int slot) => IsHotbar(slot) ? Count - slot : -slot;
 
     /// <summary>
     /// Moves a stack, or some of it (<paramref name="count"/>, zero for all), from one slot to another:
@@ -189,14 +168,6 @@ internal static class InventorySlots
                 [new(from, moving.Item, moving.Count), new(to, onto.Item, onto.Count)],
                 [new(to, moving.Item, moving.Count), new(from, onto.Item, onto.Count)]);
     }
-
-    /// <summary>Lays counts of each kind out into slots, as a pickup would, for a save from before there were slots.</summary>
-    internal static IReadOnlyList<SlotContents> LayOut(IReadOnlyList<ItemCount> items) =>
-        (PlanTake([], items) ?? throw new InvalidOperationException("Carried items do not fit the slots."))
-            .GroupBy(change => change.Slot)
-            .Select(group => new SlotContents(group.Key, group.First().Item, group.Sum(change => change.Count)))
-            .OrderBy(contents => contents.Slot)
-            .ToArray();
 
     /// <summary>True when removing <paramref name="removedCost"/> and adding <paramref name="addedCost"/> stays within <see cref="ItemCatalog.CarryLimit"/> (#11804 R11804-1).</summary>
     internal static bool CanFitLoadDelta(ulong currentLoad, ulong removedCost, ulong addedCost)

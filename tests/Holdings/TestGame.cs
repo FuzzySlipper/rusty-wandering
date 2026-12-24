@@ -1,11 +1,8 @@
-using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.RegularExpressions;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Inventory;
-using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.World;
@@ -21,73 +18,88 @@ namespace CraftSurvive.Game.Tests;
 /// </summary>
 internal sealed class TestGame : IDisposable
 {
-    private const string SledTexture = "textures/props/sled.png";
     private static readonly SaveIdentity Identity = new(TerrainGeneratorContract.CurrentVersion, 0x5EED_CAFE_F00DUL);
-    private static readonly Vector2 Home = new(8, 8);
 
     private readonly EngineTestHost host;
     private readonly StoppableEngine engine;
     private readonly ProductStore store;
-    private readonly SledStore sled;
-    private readonly InventoryModule pack;
+    private readonly Holdings holdings;
 
     internal TestGame(string folder, bool saves = true)
     {
-        byte[] texture = File.ReadAllBytes(ContentPath(SledTexture));
-        host = EngineTestHost.Create(new EngineTestHostOptions
-        {
-            PersistenceRoot = folder,
-            Content = new Dictionary<string, ReadOnlyMemory<byte>> { [SledTexture] = texture },
-        });
+        host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder });
         engine = new StoppableEngine(host.Engine);
         store = new ProductStore(engine) { DiagnosticSavesSuppressed = !saves };
-        ProductContent content = new(new[] { new ProductContentFile(Encoding.UTF8.GetBytes(SledStore.ModelPath), File.ReadAllBytes(ContentPath(SledStore.ModelPath))) });
-        (sled, pack) = host.Call(_ =>
-        {
-            SledStore madeSled = new(engine, content, store, Identity, Home);
-            madeSled.Start();
-            // The pack only asks these three for things that no check here does: loot, first visits, eating and healing.
-            InventoryModule madePack = new(engine, store, Identity, Unmade<PlayerController>(), Unmade<DiscoveryModule>(), Unmade<SurvivalModule>(),
-                new ProductUiPublisher(engine), new Cues());
-            madePack.Start();
-            return (madeSled, madePack);
-        });
+        holdings = new Holdings(engine, store, Identity);
+        // The pack only asks these three for things that no check here does: loot, first visits, eating and healing.
+        Pack = new InventoryModule(holdings, Identity.Seed, Unmade<PlayerController>(), Unmade<DiscoveryModule>(), Unmade<SurvivalModule>(),
+            new ProductUiPublisher(engine), new Cues());
+        Play(() => { Pack.Start(); return true; });
     }
 
-    internal InventoryModule Pack => pack;
+    internal InventoryModule Pack { get; }
 
-    internal int OnSled(CatalogItem item) => sled.Sled.Count(item);
+    internal int OnSled(CatalogItem item) => holdings.OnSled(item);
 
-    internal int SledLoad => sled.Sled.Load;
+    internal int SledLoad => holdings.SledLoad;
 
     /// <summary>What the pack last said it did, as its readout and the screen show it.</summary>
-    internal string Last => Regex.Match(pack.Readout(), "last=(.*) restore=").Groups[1].Value;
+    internal string Last => Regex.Match(Pack.Readout(), "last=(.*) restore=").Groups[1].Value;
+
+    /// <summary>What became of the save this run found.</summary>
+    internal string Restored => Regex.Match(Pack.Readout(), "restore=(.*) saves=").Groups[1].Value;
 
     internal T Play<T>(Func<T> does) => host.Call(_ => does());
 
     /// <summary>Stows or takes as the pack screen asks for it, and returns what the player is told.</summary>
-    internal string Transfer(string op, CatalogItem item, int? count = null) => Play(() => new SledLoading(sled, pack).Transfer(op, item.Id, count));
+    internal string Transfer(string op, CatalogItem item, int? count = null) => Play(() => Pack.SledTransfer(op, item.Id, count));
 
-    /// <summary>Lets this many more writes reach the disk, then stops the game at the next one.</summary>
-    internal void StopAfter(int writes) => engine.WritesLeft = writes;
+    /// <summary>A meal on the road, from the sled.</summary>
+    internal bool EatFromSled() => Play(() => holdings.UseFromSled(ItemCatalog.Ration));
 
-    /// <summary>Ends an orderly run, which saves the pack.</summary>
-    internal void Quit()
-    {
-        Play(() => { pack.Dispose(); return true; });
-        Dispose();
-    }
+    /// <summary>How many more writes reach the disk; the game stops at the one after them.</summary>
+    internal int WritesLeft { set => engine.WritesLeft = value; }
+
+    /// <summary>Ends an orderly run, which saves what changed.</summary>
+    internal void Quit() => Play(() => { Pack.Dispose(); return true; });
 
     /// <summary>Lets go of the Engine without saving anything, as when the game is stopped.</summary>
     public void Dispose()
     {
-        Play(() => { sled.Dispose(); store.Dispose(); return true; });
+        Play(() => { store.Dispose(); return true; });
         host.Dispose();
     }
 
-    private static T Unmade<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+    /// <summary>The pack's save as it was before it held the sled's goods too.</summary>
+    internal static byte[] OlderSave()
+    {
+        byte[] bytes = SaveEnvelope.Allocate(SaveManifest.PlayerInventory with { Schema = 3 }, Identity, InventoryCodec.Bounds, count: 0);
+        SaveEnvelope.Seal(bytes, SaveFingerprint.Start(Identity.Seed).Value);
+        return bytes;
+    }
 
-    private static string ContentPath(string file) => Path.Combine(AppContext.BaseDirectory, "content", file);
+    internal static void Put(string folder, string key, byte[] bytes)
+    {
+        using EngineTestHost disk = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder });
+        disk.Call(engine =>
+        {
+            using ProductStore saves = new(engine);
+            engine.Persistence.Save(new PersistenceSaveRequest(saves.Store, key, PersistenceRevisionGuard.Absent, 0, bytes));
+        });
+    }
+
+    internal static byte[] Get(string folder, string key)
+    {
+        using EngineTestHost disk = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder });
+        return disk.Call(engine =>
+        {
+            using ProductStore saves = new(engine);
+            using PersistenceBlob blob = engine.Persistence.Load(new PersistenceLoadRequest(saves.Store, key));
+            return engine.Persistence.ReadBlobBytes(blob).ToArray();
+        });
+    }
+
+    private static T Unmade<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
 }
 
 /// <summary>Thrown in place of the write that never happened.</summary>
@@ -97,8 +109,6 @@ internal sealed class GameStopped : Exception;
 internal sealed class StoppableEngine(IEngineContext real) : EngineFake, IEngineContext, IPersistenceService
 {
     internal int WritesLeft { get; set; } = int.MaxValue;
-
-    IGraphicsService IEngineContext.Graphics => real.Graphics;
 
     IPersistenceService IEngineContext.Persistence => this;
 

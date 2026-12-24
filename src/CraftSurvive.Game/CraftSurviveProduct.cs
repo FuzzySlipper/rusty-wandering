@@ -83,7 +83,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>The rivers' stage from the weather and the seasons (#9878): fords, ice and dry beds.</summary>
     private Modules.Water.RiverStageModule riverStage = null!;
 
-    /// <summary>What the player carries: drops and caches in, crafting and use out.</summary>
+    /// <summary>What the expedition owns: the pack, the gear worn and the goods on the sled.</summary>
+    private Holdings holdings = null!;
+    /// <summary>What the player does with what they carry: drops and caches in, crafting and use out.</summary>
     private InventoryModule inventory = null!;
     private HomeMarkerStore home = null!;
 
@@ -240,7 +242,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         build = new BuildModule(terrain, entities, player.Occupies);
         entityStore = new BlockEntityStore(context.Engine, store, terrain, entities);
         lamps = new LampLights(context.Engine, entities, player, frame);
-        inventory = new InventoryModule(context.Engine, store, terrain.SaveIdentity, player, discovery, survival, ui, cues);
+        holdings = new Holdings(context.Engine, store, terrain.SaveIdentity);
+        inventory = new InventoryModule(holdings, terrain.SaveIdentity.Seed, player, discovery, survival, ui, cues);
         dungeons = new DungeonModule(context.Engine, terrain, player, conditions, sky, ui);
         // An assisted hold (craft.tower, craft.cave.resume) waits on the walking update: it says so while that rests (#11291).
         dungeons.WalkingRests = WalkingRests;
