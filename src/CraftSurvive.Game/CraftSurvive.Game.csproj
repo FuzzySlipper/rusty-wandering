@@ -38,6 +38,9 @@
          across a 1 m block, so piece corners and grass bases read under overcast fill
          (rusty-engine #9565). -->
     <RustyEngineProductSceneShadows>enabled</RustyEngineProductSceneShadows>
+    <!-- The sun moves in steps, so its shadows stay in squares fixed in the world and are redrawn
+         only where something changed; disabled goes back to cascades that follow the camera (#12341). -->
+    <RustyEngineProductSteadySunShadows>enabled</RustyEngineProductSteadySunShadows>
     <RustyEngineProductShadowBudget>24</RustyEngineProductShadowBudget>
     <RustyEngineProductAmbientOcclusion>enabled</RustyEngineProductAmbientOcclusion>
     <RustyEngineProductAmbientOcclusionStrength>1</RustyEngineProductAmbientOcclusionStrength>
