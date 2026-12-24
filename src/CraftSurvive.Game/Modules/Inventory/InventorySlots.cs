@@ -27,6 +27,9 @@ internal static class InventorySlots
     internal const int PackSlots = 27;
     internal const int Count = HotbarSlots + PackSlots;
 
+    /// <summary>What the player is told when the slots have no space, whatever the weight.</summary>
+    internal const string NoFreeSlot = "no free slot";
+
     private const string StackPrefix = "slot.";
 
     private static readonly InventoryStackId[] Stacks = [.. Enumerable.Range(0, Count).Select(slot => InventoryStackId.Parse($"{StackPrefix}{slot}"))];
@@ -54,68 +57,18 @@ internal static class InventorySlots
 
     private static int Room(CatalogItem item) => (int)item.MaxStack;
 
-    /// <summary>
-    /// Where items taken in go, all of them or none: onto stacks of the same kind first, then into
-    /// empty slots, hotbar before pack, as they come to hand. When <paramref name="avoidSlots"/> is supplied
-    /// (e.g., formula/action-bound hotbar slots, #11804 R11804-4), empty slots outside that set are chosen
-    /// before falling back to any avoided empty slot. Null when they do not all fit.
-    /// </summary>
-    internal static IReadOnlyList<SlotChange>? PlanTake(
-        IReadOnlyList<SlotContents> held,
-        IReadOnlyList<ItemCount> items,
-        IReadOnlySet<int>? avoidSlots = null)
+    /// <summary>Whether the slots have space for all of these, whatever they weigh. Where they then go is the pack's own fill order.</summary>
+    internal static bool HaveSpace(IReadOnlyList<SlotContents> held, params IReadOnlyList<ItemCount> arriving)
     {
-        Dictionary<int, (CatalogItem Item, int Count)> slots = held.ToDictionary(contents => contents.Slot, contents => (contents.Item, contents.Count));
-        List<SlotChange> given = [];
-        foreach (ItemCount taken in items)
+        int empty = Count - held.Count;
+        foreach (ItemCount kind in arriving)
         {
-            int limit = Room(taken.Item);
-            int left = taken.Count;
-            for (int slot = 0; slot < Count && left > 0; slot++)
-            {
-                if (slots.TryGetValue(slot, out (CatalogItem Item, int Count) there) && there.Item == taken.Item && there.Count < limit)
-                {
-                    int moved = Math.Min(left, limit - there.Count);
-                    slots[slot] = (there.Item, there.Count + moved);
-                    given.Add(new SlotChange(slot, taken.Item, moved));
-                    left -= moved;
-                }
-            }
-
-            // First pass: prefer empty slots not in avoidSlots (e.g. unbound hotbar or pack slots).
-            for (int slot = 0; slot < Count && left > 0; slot++)
-            {
-                if (!slots.ContainsKey(slot) && (avoidSlots is null || !avoidSlots.Contains(slot)))
-                {
-                    int moved = Math.Min(left, limit);
-                    slots[slot] = (taken.Item, moved);
-                    given.Add(new SlotChange(slot, taken.Item, moved));
-                    left -= moved;
-                }
-            }
-
-            // Fallback pass: use avoided empty slots only when every other empty slot is full.
-            if (avoidSlots is not null && left > 0)
-            {
-                for (int slot = 0; slot < Count && left > 0; slot++)
-                {
-                    if (!slots.ContainsKey(slot))
-                    {
-                        int moved = Math.Min(left, limit);
-                        slots[slot] = (taken.Item, moved);
-                        given.Add(new SlotChange(slot, taken.Item, moved));
-                        left -= moved;
-                    }
-                }
-            }
-
-            if (left > 0)
-            {
-                return null;
-            }
+            int most = Room(kind.Item);
+            int left = kind.Count - held.Where(contents => contents.Item == kind.Item).Sum(contents => most - contents.Count);
+            if (left > 0) empty -= (left + most - 1) / most;
         }
 
-        return given;
+        return empty >= 0;
     }
 
     /// <summary>
@@ -179,20 +132,13 @@ internal static class InventorySlots
 
     /// <summary>True when equipping <paramref name="source"/> into its matching slot (swapping any worn item) fits both slot and carry capacity (#11804 R11804-1).</summary>
     internal static bool CanEquip(
-        IReadOnlyList<SlotContents> held,
         IReadOnlyDictionary<EquipmentSlot, CatalogItem> equipped,
         ulong currentLoad,
         SlotContents source)
     {
         if (source.Count <= 0 || source.Item.Gear is not GearProfile gear) return false;
         if (!equipped.TryGetValue(gear.Slot, out CatalogItem? previous)) return true;
-        if (!CanFitLoadDelta(currentLoad, source.Item.CarryCost, previous.CarryCost)) return false;
-        if (source.Count == 1) return true;
-        SlotContents[] after =
-        [
-            .. held.Select(c => c.Slot == source.Slot ? c with { Count = c.Count - 1 } : c).Where(c => c.Count > 0),
-        ];
-        return PlanTake(after, [new ItemCount(previous, 1)]) is not null;
+        return CanFitLoadDelta(currentLoad, source.Item.CarryCost, previous.CarryCost);
     }
 
     /// <summary>Computes every pack/hotbar slot that can legally accept unequipping or swapping <paramref name="worn"/> from <paramref name="equipSlot"/> (#11804 R11804-1).</summary>

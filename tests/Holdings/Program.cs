@@ -170,28 +170,37 @@ try
         Check.That(game.Pack.Held().SequenceEqual(full), "and uses nothing up without one");
     });
 
-    // Goods from the sled go into the slots by Rusty Worlds' order, and new ones by PlanTake's. They are one rule.
-    Check.Section("goods from the sled and new ones fill the pack alike", () =>
+    Check.Section("new items join their kind, then take the first empty slot", () =>
     {
-        using TestGame game = new(Path.Combine(root, "alike"), saves: false);
-        Random random = new(12503);
-        for (int round = 0; round < 150; round++)
-        {
-            CatalogItem item = ItemCatalog.All[random.Next(ItemCatalog.All.Count)];
-            game.Play(() => game.Pack.Grant(item.Id, random.Next(1, 60)));
-            game.Play(() => game.Pack.Move(random.Next(InventorySlots.Count), random.Next(InventorySlots.Count), random.Next(20)));
-            game.Transfer("stow", item, random.Next(1, 60));
-            if (round % 10 == 9) game.Play(() => { game.Pack.Restart(); return true; });
-            IReadOnlyList<SlotContents> before = game.Pack.Held();
-            int there = game.OnSled(item);
-            if (there == 0) continue;
-            game.Transfer("take", item, random.Next(1, there + 1));
-            IReadOnlyList<SlotChange>? planned = InventorySlots.PlanTake(before, [new ItemCount(item, there - game.OnSled(item))]);
-            Check.That(planned is not null && before.Concat(planned.Select(change => new SlotContents(change.Slot, change.Item, change.Count)))
-                .GroupBy(contents => contents.Slot).OrderBy(slot => slot.Key)
-                .Select(slot => new SlotContents(slot.Key, slot.First().Item, slot.Sum(contents => contents.Count))).SequenceEqual(game.Pack.Held()),
-                $"round {round}: {there - game.OnSled(item)} {item.Id}");
-        }
+        using TestGame game = new(Path.Combine(root, "new"), saves: false);
+        void Give(CatalogItem item, int count) => game.Play(() => game.Pack.Grant(item.Id, count));
+        void Move(int from, int to, int count = 0) => game.Play(() => game.Pack.Move(from, to, count));
+        void Empty() => game.Play(() => { game.Pack.Restart(); return true; });
+
+        Empty();
+        Give(ItemCatalog.Meat, 99);
+        Move(0, 4, 2);
+        Give(ItemCatalog.Meat, 5);
+        Give(ItemCatalog.Hide, 1);
+        Check.That(game.Pack.Held().SequenceEqual([new(0, ItemCatalog.Meat, 99), new(1, ItemCatalog.Hide, 1), new(4, ItemCatalog.Meat, 5)]), "a pickup tops up its kind in slot order");
+        Empty();
+        Give(ItemCatalog.Coat, 1);
+        Give(ItemCatalog.Coat, 1);
+        Check.That(game.Pack.Held().SequenceEqual([new(0, ItemCatalog.Coat, 1), new(1, ItemCatalog.Coat, 1)]), "a second coat takes a slot of its own");
+        Empty();
+        Give(ItemCatalog.Spyglass, InventorySlots.Count);
+        IReadOnlyList<SlotContents> full = game.Pack.Held();
+        Give(ItemCatalog.Claw, 1);
+        Check.That(game.Pack.Held().SequenceEqual(full) && game.Last.EndsWith("left behind: no free slot", StringComparison.Ordinal), "what doesn't fit is left whole");
+
+        // Slots tied to an action are kept free while another is left (#11804).
+        int Bare(IReadOnlySet<int> tied) { int slot = -1; game.Play(() => game.Pack.Unequip(EquipmentSlot.MainHand, -1, out slot, tied)); return slot; }
+        Empty();
+        Check.Equal(3, Bare(new HashSet<int> { 0, 1, 2 }), "gear taken off passes over slots tied to an action");
+        Empty();
+        Give(ItemCatalog.Spyglass, InventorySlots.Count - 1);
+        Move(1, InventorySlots.Count - 1);
+        Check.Equal(1, Bare(new HashSet<int> { 0, 1, 2 }), "but takes one when no other is left");
     });
 
     Check.Section("moving goods does and says what it always did", () =>

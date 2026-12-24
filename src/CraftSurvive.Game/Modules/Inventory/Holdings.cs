@@ -110,7 +110,14 @@ internal sealed class Holdings
     internal void Take(ContainerEdit edit, SlotChange change) =>
         edit.Inventory.Consume(pack.Owner, InventorySlots.Stack(change.Slot), (ulong)change.Count);
 
-    /// <summary>Puts new items into one of the pack's slots as part of an edit.</summary>
+    /// <summary>
+    /// Puts new items into the pack as part of an edit, by its fill order. Empty slots in <paramref name="keepFree"/> are taken
+    /// only when no other is left. The edit is refused if they don't all fit, unless asked for what fits.
+    /// </summary>
+    internal ContainerAddition Add(ContainerEdit edit, CatalogItem item, int count, IReadOnlySet<int>? keepFree = null, WhenFull whenFull = WhenFull.RefuseAll) =>
+        edit.Add(keepFree is null ? pack : new PackContainer(keepFree), item.DefinitionId, (ulong)count, whenFull);
+
+    /// <summary>Puts items into one of the pack's slots as part of an edit.</summary>
     internal void Give(ContainerEdit edit, SlotChange change) =>
         edit.Inventory.Grant(pack.Owner, change.Item.Definition, InventorySlots.Stack(change.Slot), (ulong)change.Count);
 
@@ -124,7 +131,7 @@ internal sealed class Holdings
         {
             using ContainerEdit edit = containers.Edit();
             if (change(edit) is string stopped) return stopped;
-            return edit.Publish() ? null : edit.Refusal.ToString();
+            return edit.Publish() ? null : Why(edit.Refusal);
         }
         catch (MechanicsException refusal)
         {
@@ -161,6 +168,14 @@ internal sealed class Holdings
     internal string SledReadout => $"load={SledLoad}/{ItemCatalog.SledLimit} cargo=[{(SledGoods.Count == 0 ? "empty"
         : string.Join(", ", SledGoods.Select(goods => $"{goods.Count} {goods.Item.Name.ToLowerInvariant()}")))}]";
 
+    /// <summary>Says why an edit was refused, in the words the Engine's own refusals use for the same thing.</summary>
+    private static string Why(ContainerStop stop) => stop switch
+    {
+        ContainerStop.Limit => MechanicsRefusal.Capacity.ToString(),
+        ContainerStop.Slots => InventorySlots.NoFreeSlot,
+        _ => stop.ToString(),
+    };
+
     private int Move(Container from, Container to, CatalogItem item, int count)
     {
         if (count <= 0) return 0;
@@ -192,8 +207,21 @@ internal sealed class Holdings
     /// <summary>The hotbar and the pack's slots. They fill in order and are used up by <see cref="InventorySlots.SpendRank"/>.</summary>
     private sealed class PackContainer : Container
     {
-        internal PackContainer() : base(new EntityId(ProductIds.PlayerEntity)) =>
+        private readonly IReadOnlySet<int>? keepFree;
+
+        internal PackContainer(IReadOnlySet<int>? keepFree = null) : base(new EntityId(ProductIds.PlayerEntity))
+        {
+            this.keepFree = keepFree;
             Slots = [.. Enumerable.Range(0, InventorySlots.Count).Select(InventorySlots.Stack)];
+        }
+
+        public override IEnumerable<InventoryStackId> FillOrder(InventoryView contents, InventoryStack arriving)
+        {
+            IEnumerable<InventoryStackId> order = base.FillOrder(contents, arriving);
+            if (keepFree is null) return order;
+            HashSet<InventoryStackId> held = [.. contents.Stacks.Select(stack => stack.Id)];
+            return order.OrderBy(slot => !held.Contains(slot) && keepFree.Contains(InventorySlots.SlotOf(slot)));
+        }
 
         public override IEnumerable<InventoryStack> EmptyOrder(InventoryView contents) =>
             contents.Stacks.OrderBy(stack => InventorySlots.SpendRank(InventorySlots.SlotOf(stack.Id)));

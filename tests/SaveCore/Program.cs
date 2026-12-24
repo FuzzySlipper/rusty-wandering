@@ -492,9 +492,8 @@ Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [new Item
         "after a committed write, reopening yields the complete post-transfer state atomically");
 }
 
-IReadOnlyList<SlotChange>? twoCoats = InventorySlots.PlanTake([new SlotContents(0, ItemCatalog.Coat, 1)], [new ItemCount(ItemCatalog.Coat, 1)]);
-Check.That(twoCoats is not null && twoCoats.Count == 1 && twoCoats[0].Slot == 1,
-    "a second wearable gear piece takes a new slot instead of stacking onto the first");
+Check.That(ItemCatalog.All.Where(item => item.Gear is not null).All(item => item.MaxStack == ItemCatalog.EquipmentStackMaximum),
+    "gear is one to a slot, so what was worn can go where the new piece came from");
 
 // Capacity-checked equip & unequip target planning (#11804 R11804-1)
 SlotContents[] fullCarryPack = [new(0, ItemCatalog.Meat, 99), new(1, ItemCatalog.Cloth, 18), new(2, ItemCatalog.Lantern, 1), new(3, ItemCatalog.Hatchet, 1)]; // 99+18+1+2 = 120/120
@@ -502,20 +501,15 @@ IReadOnlyList<int> bladeUnequipAtCap = InventorySlots.PlanUnequipTargets(fullCar
 Check.That(bladeUnequipAtCap.SequenceEqual([3]),
     $"at 120/120 carry, Blade (cost 2) cannot unequip into empty slots but can swap with equal-cost Hatchet in slot 3; got [{string.Join(",", bladeUnequipAtCap)}]");
 Dictionary<EquipmentSlot, CatalogItem> wearingBuckler = new() { [EquipmentSlot.OffHand] = ItemCatalog.Buckler };
-Check.That(!InventorySlots.CanEquip(fullCarryPack, wearingBuckler, ItemCatalog.CarryLimit, fullCarryPack[2]),
+Check.That(!InventorySlots.CanEquip(wearingBuckler, ItemCatalog.CarryLimit, fullCarryPack[2]),
     "at 120/120 carry, swapping carried Lantern (cost 1) for worn Buckler (cost 2) exceeds capacity and must not be marked valid");
 IReadOnlyList<int> bucklerUnequipAtCap = InventorySlots.PlanUnequipTargets(fullCarryPack, ItemCatalog.CarryLimit, EquipmentSlot.OffHand, ItemCatalog.Buckler);
 Check.That(bucklerUnequipAtCap.Count == 0,
     "at 120/120 carry, worn Buckler (cost 2) cannot unequip into empty cells or swap onto cheaper Lantern (cost 1)");
 Dictionary<EquipmentSlot, CatalogItem> wearingLantern = new() { [EquipmentSlot.OffHand] = ItemCatalog.Lantern };
 SlotContents[] packWithBuckler = [new(0, ItemCatalog.Meat, 99), new(1, ItemCatalog.Cloth, 19), new(2, ItemCatalog.Buckler, 1)]; // 99+19+2 = 120/120
-Check.That(InventorySlots.CanEquip(packWithBuckler, wearingLantern, ItemCatalog.CarryLimit, packWithBuckler[2]),
+Check.That(InventorySlots.CanEquip(wearingLantern, ItemCatalog.CarryLimit, packWithBuckler[2]),
     "at 120/120 carry, swapping carried Buckler (cost 2) for worn Lantern (cost 1) reduces load and must be valid");
-
-// Automatic unequip prefers unbound slots over bound hotbar slots (#11804 R11804-4)
-IReadOnlyList<SlotChange>? avoidedPlan = InventorySlots.PlanTake([], [new ItemCount(ItemCatalog.Blade, 1)], new HashSet<int> { 0, 1, 2 });
-Check.That(avoidedPlan is not null && avoidedPlan[0].Slot == 3,
-    "automatic placement must skip bound hotbar slots 0..2 and choose unbound slot 3");
 
 EquipmentTotals fullKit = EquipmentTotals.From([ItemCatalog.Hat, ItemCatalog.Coat, ItemCatalog.Gloves, ItemCatalog.Boots, ItemCatalog.Spear, ItemCatalog.Buckler]);
 Check.That(fullKit.Armour == 18 && fullKit.GuardBonus == 6 && fullKit.MainHandWeaponId == "spear",
@@ -530,15 +524,15 @@ Check.That(armoured.Defence.Armour.Points == 18 && armoured.Defence.Evasion == u
 Check.That(ArmourRules.Reduce(20, DamageType.Cutting, armoured.Defence.Armour) < ArmourRules.Reduce(20, DamageType.Cutting, unarmoured.Defence.Armour),
     "equipped armour must reduce incoming cutting damage");
 
-// Slots: a pickup tops up its kind first, then the first empty slot, hotbar before pack, or leaves
-// everything when it cannot all fit; a move goes
+// Slots: a pickup is left whole when the slots have no space for all of it; a move goes
 // into an empty slot, merges onto its kind up to a full stack, or swaps a whole stack with another kind.
 SlotContents[] held = [new(0, ItemCatalog.Meat, 98), new(4, ItemCatalog.Meat, 2), new(10, ItemCatalog.Oil, 5)];
-IReadOnlyList<SlotChange>? pickup = InventorySlots.PlanTake(held, [new ItemCount(ItemCatalog.Meat, 4), new ItemCount(ItemCatalog.Hide, 1)]);
-Check.That(pickup is not null && pickup.SequenceEqual([new SlotChange(0, ItemCatalog.Meat, 1), new SlotChange(4, ItemCatalog.Meat, 3), new SlotChange(1, ItemCatalog.Hide, 1)]),
-    $"a pickup must top up its kind, then take the first empty slot, planned {string.Join(", ", pickup ?? [])}");
-SlotContents[] full = [.. Enumerable.Range(0, InventorySlots.Count).Select(slot => new SlotContents(slot, ItemCatalog.Claw, 99))];
-Check.That(InventorySlots.PlanTake(full, [new ItemCount(ItemCatalog.Claw, 1)]) is null, "a pickup that does not fit must be left whole");
+SlotContents[] nearlyFull = [.. Enumerable.Range(0, InventorySlots.Count - 1).Select(slot => new SlotContents(slot, ItemCatalog.Claw, 98))];
+Check.That(InventorySlots.HaveSpace(nearlyFull, new ItemCount(ItemCatalog.Claw, 35 + 99)) && !InventorySlots.HaveSpace(nearlyFull, new ItemCount(ItemCatalog.Claw, 35 + 100)),
+    "a kind has the space on its own stacks and in the empty slots");
+Check.That(InventorySlots.HaveSpace(nearlyFull, new ItemCount(ItemCatalog.Claw, 35), new ItemCount(ItemCatalog.Hide, 99))
+    && !InventorySlots.HaveSpace(nearlyFull, new ItemCount(ItemCatalog.Claw, 36), new ItemCount(ItemCatalog.Hide, 1)),
+    "and shares the empty slots with the others that come with it");
 SlotPlan intoEmpty = InventorySlots.PlanMove(held, 10, 20, 2);
 Check.That(intoEmpty.Refusal is null && intoEmpty.Given.SequenceEqual([new SlotChange(20, ItemCatalog.Oil, 2)]), "part of a stack can move into an empty slot");
 SlotPlan merge = InventorySlots.PlanMove(held, 4, 0, 0);

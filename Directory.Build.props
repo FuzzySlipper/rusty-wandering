@@ -4,8 +4,8 @@
          only `rusty update` changes it. -->
     <RustyEnginePackageVersion>0.1.0-dev.98beca990677</RustyEnginePackageVersion>
     <!-- The Rusty Worlds release, built for exactly that Engine: the three lines move together, copied from its release page. -->
-    <WorldsVersion>0.1.6-dev</WorldsVersion>
-    <WorldsSha256>024b08cfe6c1ae02223d058ca67bb9f9e7cf45dfb08e75da921f70858e0a1a23</WorldsSha256>
+    <WorldsVersion>0.1.7-dev</WorldsVersion>
+    <WorldsSha256>d440f9cb9ce7ac323c183fdc668650df1baa80bb3635e93356465ef7255a6c00</WorldsSha256>
     <!-- The product `rusty dev` and `rusty build` run when no project is named. -->
     <RustyEngineProject>src/CraftSurvive.Game/CraftSurvive.Game.csproj</RustyEngineProject>
     <!-- Every restore, plain dotnet included, takes exactly the pinned SDK from

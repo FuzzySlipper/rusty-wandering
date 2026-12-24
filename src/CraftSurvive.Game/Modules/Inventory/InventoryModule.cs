@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Containers;
 
 namespace CraftSurvive.Game.Modules.Inventory;
 
@@ -223,16 +224,12 @@ internal sealed class InventoryModule : IProductModule
                 holdings.Use(edit, input.Item, input.Count);
             }
 
-            if (InventorySlots.PlanTake(holdings.Held(edit), [recipe.Output]) is not IReadOnlyList<SlotChange> given)
+            if (!InventorySlots.HaveSpace(holdings.Held(edit), recipe.Output))
             {
                 return $"no slot for the {recipe.Output.Item.Id}";
             }
 
-            foreach (SlotChange change in given)
-            {
-                holdings.Give(edit, change);
-            }
-
+            holdings.Add(edit, recipe.Output.Item, recipe.Output.Count);
             return null;
         });
         if (failed is not null)
@@ -360,26 +357,9 @@ internal sealed class InventoryModule : IProductModule
             return Refuse($"equip refused: {candidate.Item.Name} fits {EquipmentSlots.Label(gear.Slot)}, not {EquipmentSlots.Label(expected)}");
         }
 
-        SlotChange[] taken = [new SlotChange(slot, candidate.Item, 1)];
-        IReadOnlyList<SlotChange> given = [];
+        // Gear is one to a slot, so what was worn goes where the new piece came from.
         holdings.Worn.TryGetValue(gear.Slot, out CatalogItem? previous);
-        if (previous is not null)
-        {
-            if (candidate.Count == 1)
-            {
-                given = [new SlotChange(slot, previous, 1)];
-            }
-            else if (InventorySlots.PlanTake(After(held, taken), [new ItemCount(previous, 1)]) is IReadOnlyList<SlotChange> planned)
-            {
-                given = planned;
-            }
-            else
-            {
-                return Refuse($"equip refused: no free pack slot to stow {previous.Name}");
-            }
-        }
-
-        if (Apply(taken, given) is string failed)
+        if (Apply([new SlotChange(slot, candidate.Item, 1)], previous is null ? [] : [new SlotChange(slot, previous, 1)]) is string failed)
         {
             return Refuse($"equip refused: {failed}");
         }
@@ -453,17 +433,18 @@ internal sealed class InventoryModule : IProductModule
         }
         else
         {
-            if (InventorySlots.PlanTake(held, [new ItemCount(worn, 1)], avoidSlots) is not IReadOnlyList<SlotChange> given)
+            if (!InventorySlots.HaveSpace(held, new ItemCount(worn, 1)))
             {
                 return Refuse($"unequip refused: no free pack slot for {worn.Name}");
             }
 
-            if (Apply([], given) is string failed)
+            ContainerAddition? added = null;
+            if (holdings.Change(edit => { added = holdings.Add(edit, worn, 1, avoidSlots); return null; }) is string failed)
             {
                 return Refuse($"unequip refused: {failed}");
             }
 
-            placedSlot = given[0].Slot;
+            placedSlot = InventorySlots.SlotOf(added!.Stacks[0].Id);
         }
 
         holdings.Wear(equipSlot, null);
@@ -479,16 +460,19 @@ internal sealed class InventoryModule : IProductModule
     /// </summary>
     internal int Receive(CatalogItem item, int count)
     {
-        ulong room = ItemCatalog.CarryLimit - Math.Min(ItemCatalog.CarryLimit, holdings.PackLoad);
-        ulong maxByCarry = item.CarryCost > 0UL ? room / item.CarryCost : (ulong)Math.Max(0, count);
-        for (int fits = (int)Math.Min((ulong)Math.Max(0, count), maxByCarry); fits > 0; fits--)
+        int fits = 0;
+        if (count <= 0 || holdings.Change(edit =>
+            {
+                fits = (int)holdings.Add(edit, item, count, whenFull: WhenFull.MoveWhatFits).Added;
+                return fits == 0 ? InventorySlots.NoFreeSlot : null;
+            }) is not null)
         {
-            if (InventorySlots.PlanTake(Held(), [new ItemCount(item, fits)]) is not IReadOnlyList<SlotChange> given || Apply([], given) is not null) continue;
-            last = $"took {fits} {item.Id}";
-            Publish();
-            return fits;
+            return 0;
         }
-        return 0;
+
+        last = $"took {fits} {item.Id}";
+        Publish();
+        return fits;
     }
 
     /// <summary>
@@ -540,7 +524,11 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Takes items in as one edit; when they do not all fit, they are left behind together and counted.</summary>
     private void Take(IReadOnlyList<ItemCount> items, string outcome)
     {
-        string? failed = InventorySlots.PlanTake(Held(), items) is IReadOnlyList<SlotChange> given ? Apply([], given) : "no free slot";
+        string? failed = !InventorySlots.HaveSpace(Held(), items) ? InventorySlots.NoFreeSlot : holdings.Change(edit =>
+        {
+            foreach (ItemCount taken in items) holdings.Add(edit, taken.Item, taken.Count);
+            return null;
+        });
         if (failed is null)
         {
             last = outcome;
@@ -570,11 +558,6 @@ internal sealed class InventoryModule : IProductModule
         foreach (SlotChange change in given) holdings.Give(edit, change);
         return null;
     });
-
-    /// <summary>What the slots would hold after some counts are taken out of them.</summary>
-    private static IReadOnlyList<SlotContents> After(IReadOnlyList<SlotContents> held, IReadOnlyList<SlotChange> taken) =>
-        [.. held.Select(contents => contents with { Count = contents.Count - taken.Where(change => change.Slot == contents.Slot).Sum(change => change.Count) })
-            .Where(contents => contents.Count > 0)];
 
     private string Refuse(string outcome)
     {
@@ -623,7 +606,7 @@ internal sealed class InventoryModule : IProductModule
             }
 
             string equipSlot = source.Item.Gear is GearProfile gear
-                && InventorySlots.CanEquip(held, holdings.Worn, currentLoad, source)
+                && InventorySlots.CanEquip(holdings.Worn, currentLoad, source)
                 ? EquipmentSlots.Id(gear.Slot)
                 : string.Empty;
             rules.Add(new SlotDropRule(source.Slot, move, split, equipSlot));
