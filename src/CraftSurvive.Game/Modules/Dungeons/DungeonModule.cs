@@ -2241,7 +2241,7 @@ internal sealed partial class DungeonModule : IProductModule
         RelicLights([]);
         Mist([]);
         player.SeparateWater = null;
-        engine.CameraView.SetIndirectLight(new IndirectLightRequest(Vector3.Zero, Vector3.Zero, ProbeSpacingMetres, ProbeBounces, IndirectAmbient.Floor));
+        engine.CameraView.SetIndirectLight(new IndirectLightRequest(Vector3.Zero, Vector3.Zero, ProbeSpacingMetres, ProbeBounces, IndirectAmbient.Floor, default));
         Retire();
         awaiting = null;
         plan = null;
@@ -2344,7 +2344,7 @@ internal sealed partial class DungeonModule : IProductModule
         }
 
         ProbeSpacing = spacing;
-        engine.CameraView.SetIndirectLight(new IndirectLightRequest(centre, extent, spacing, ProbeBounces, IndirectAmbient.Floor));
+        engine.CameraView.SetIndirectLight(new IndirectLightRequest(centre, extent, spacing, ProbeBounces, IndirectAmbient.Floor, default));
     }
 
     private void Publish()

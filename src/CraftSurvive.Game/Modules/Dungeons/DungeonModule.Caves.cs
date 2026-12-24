@@ -482,13 +482,13 @@ internal sealed partial class DungeonModule
             {
                 ProbeSpacing = ProbeSpacingMetres;
                 // The Engine lays the probe volume out again here (#10907): counted as its share.
-                EngineClock.Time(() => { engine.CameraView.SetIndirectLight(new IndirectLightRequest(here, CaveProbeExtent, ProbeSpacingMetres, ProbeBounces, IndirectAmbient.Floor)); return 0; });
+                EngineClock.Time(() => { engine.CameraView.SetIndirectLight(new IndirectLightRequest(here, CaveProbeExtent, ProbeSpacingMetres, ProbeBounces, IndirectAmbient.Floor, default)); return 0; });
                 caveProbeCentre = here;
             }
         }
         else if (caveProbeCentre is not null)
         {
-            EngineClock.Time(() => { engine.CameraView.SetIndirectLight(new IndirectLightRequest(Vector3.Zero, Vector3.Zero, ProbeSpacingMetres, ProbeBounces, IndirectAmbient.Floor)); return 0; });
+            EngineClock.Time(() => { engine.CameraView.SetIndirectLight(new IndirectLightRequest(Vector3.Zero, Vector3.Zero, ProbeSpacingMetres, ProbeBounces, IndirectAmbient.Floor, default)); return 0; });
             caveProbeCentre = null;
         }
     }

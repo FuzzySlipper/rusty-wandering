@@ -527,7 +527,7 @@ internal sealed class PeoplePresence : IDisposable
 
         byte[] recipe = PersonRecipeBuilder.BuildUtf8(person, archetypes, withGarments);
         CharacterBody body = engine.Characters.CreateBody(
-            new CharacterBodyRequest(b, recipe, CharacterLod.Medium, pack, PortraitSkinTextureSize, Nearest: true, Deferred: false, SoftSlots: ""));
+            new CharacterBodyRequest(b, recipe, CharacterLod.Medium, pack, PortraitSkinTextureSize, Nearest: true, Deferred: false, SoftSlots: "", SolvedSlots: ""));
         engine.Animation.AssociateAnimationClipPackByJointNames(new(body.Mesh, pack, ClipProducer, ClipLicense));
         return body;
     }
@@ -627,7 +627,7 @@ internal sealed class PeoplePresence : IDisposable
     {
         byte[] recipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments);
         CharacterBodyRequest request = new(
-            bundle!.Value, recipe, CharacterLod.Low, clipPack!, CrowdSkinTextureSize, Nearest: true, Deferred: deferredBodies, SoftSlots: "");
+            bundle!.Value, recipe, CharacterLod.Low, clipPack!, CrowdSkinTextureSize, Nearest: true, Deferred: deferredBodies, SoftSlots: "", SolvedSlots: "");
         CharacterBody body = engine.Characters.CreateBody(request);
         PersonHeldPropBinding? propBinding = PersonHeldProps.AssignFor(snap.Person);
         ulong? propObjectId = propBinding is not null
