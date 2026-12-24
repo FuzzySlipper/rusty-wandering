@@ -57,10 +57,11 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
   `<RustyEnginePackageVersion>` independently. When a coordinated move lands,
   pull with `--rebase` and run `rusty install` before building or starting
   `rusty dev`.
-- During joint Engine/product work, do not keep this product on an older
-  known-good pair after the intended Engine revision advances. Update the
-  declared revision; if its exact pair has not been staged yet, leave the
-  resulting build failure visible and report it instead of pinning backward.
+- During coordinated Engine/product moves across Rusty Dagger, Rusty Worlds and
+  Rusty Wandering, once the three projects move to a new Engine revision,
+  update the declared revision together; if its exact pair has not been staged
+  yet, leave the resulting build failure visible and report it instead of
+  pinning backward.
 - `rusty` supplies the installed pair's SDK feed to restores; the product has
   no feed of its own and does not discover or require an Engine source checkout.
 - An Engine contributor may override only deliberately: pass
