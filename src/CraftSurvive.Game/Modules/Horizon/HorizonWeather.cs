@@ -186,14 +186,16 @@ internal sealed class HorizonWeather : IDisposable
         List<(WeatherFront Front, double Strength, double Distance)> near = [.. listingNear];
         near.Sort((a, b) => a.Distance.CompareTo(b.Distance));
         List<CloudRegionRequest> clouds = [];
-        uint id = 1;
+        HashSet<uint> usedIds = [];
         foreach ((WeatherFront front, double strength, double distance) in near)
         {
             if (!Looks.TryGetValue(front.Kind.Id, out Look? look)) continue;
             if (distance >= front.RadiusMetres * OutsideShare) outside.Add((front, strength));
             if (look.Cloud is CloudKind kind && clouds.Count < MaximumRegions)
             {
-                clouds.Add(new CloudRegionRequest(id++, toLocal(front.Centre(now)), (float)front.RadiusMetres,
+                uint id = RegionId(front.Key);
+                while (!usedIds.Add(id)) id = id == uint.MaxValue ? 1u : id + 1u;
+                clouds.Add(new CloudRegionRequest(id, toLocal(front.Centre(now)), (float)front.RadiusMetres,
                     RegionCoverage + (RegionCoverageByStrength * (float)strength), look.Darkness * (float)strength, Vector2.Zero,
                     kind, look.Thickness * (float)field.Scale.Lengths));
             }
@@ -494,5 +496,22 @@ internal sealed class HorizonWeather : IDisposable
             white, new Vector3(colour.R, colour.G, colour.B), kind.Arcane ? ArcaneGlow : Glow, true) with { AlphaMode = MaterialAlphaMode.Blend });
         materials[kind.Id] = material;
         return material;
+    }
+
+    private const ulong RegionIdOffsetBasis = 14_695_981_039_346_656_037UL;
+    private const ulong RegionIdPrime = 1_099_511_628_211UL;
+
+    /// <summary>
+    /// A stable, non-zero region id for <paramref name="key"/> so a storm keeps its cloud shape as the nearest front changes.
+    /// </summary>
+    private static uint RegionId(FrontKey key)
+    {
+        ulong hash = RegionIdOffsetBasis;
+        hash = (hash ^ unchecked((ulong)key.Kind)) * RegionIdPrime;
+        hash = (hash ^ unchecked((ulong)key.CellX)) * RegionIdPrime;
+        hash = (hash ^ unchecked((ulong)key.CellZ)) * RegionIdPrime;
+        hash = (hash ^ unchecked((ulong)key.Slot)) * RegionIdPrime;
+        uint folded = unchecked((uint)(hash ^ (hash >> 32)));
+        return folded == 0u ? 1u : folded;
     }
 }

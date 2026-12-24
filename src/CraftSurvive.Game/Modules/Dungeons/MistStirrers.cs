@@ -74,7 +74,7 @@ internal sealed class MistStirrers(IEngineContext engine)
 
             movers[id] = (middle, slot);
             bool you = id == PlayerId;
-            engine.CameraView.SetFogStirrer(new FogStirrerRequest(firstId + slot, middle, velocity, you ? PlayerRadius : Radius, Push, you ? PlayerClear : ClearShare));
+            engine.CameraView.SetFogStirrer(new FogStirrerRequest(firstId + slot, middle, velocity, you ? PlayerRadius : Radius, Push, you ? PlayerClear : ClearShare, 0));
         }
 
         foreach (int gone in movers.Keys.Where(id => !seen.Contains(id)).ToArray())
