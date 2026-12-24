@@ -5,6 +5,8 @@
 **/Generated/
 **/generated/
 /node_modules/
+# Rusty Worlds' TypeScript, copied from the package by each UI build.
+/src/ui/worlds/
 /.runtime/
 /.idea/
 /.vscode/

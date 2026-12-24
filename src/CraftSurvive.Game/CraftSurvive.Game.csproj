@@ -73,6 +73,9 @@
            exclude only the package's compile/runtime assets. -->
       <ExcludeAssets Condition="'$(RustyEngineUseSourceDevelopment)' == 'true'">compile;runtime</ExcludeAssets>
     </PackageReference>
+    <!-- Systems shared with other games (#12503); the pins and the local-source switch are in ../../RustyWorlds.props. -->
+    <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
     <!-- Product metadata declares its ordinary gameplay controls. The C#
          product still receives the Engine-owned copied input facts. -->
     <RustyEngineProductInputIntent Include="craftsurvive.move.forward" Value="digital" />

@@ -3,6 +3,9 @@
     <!-- The one Engine SDK/runtime pair pin. `rusty install` installs it;
          only `rusty update` changes it. -->
     <RustyEnginePackageVersion>0.1.0-dev.98beca990677</RustyEnginePackageVersion>
+    <!-- The Rusty Worlds release, built for exactly that Engine: the three lines move together, copied from its release page. -->
+    <WorldsVersion>0.1.6-dev</WorldsVersion>
+    <WorldsSha256>024b08cfe6c1ae02223d058ca67bb9f9e7cf45dfb08e75da921f70858e0a1a23</WorldsSha256>
     <!-- The product `rusty dev` and `rusty build` run when no project is named. -->
     <RustyEngineProject>src/CraftSurvive.Game/CraftSurvive.Game.csproj</RustyEngineProject>
     <!-- Every restore, plain dotnet included, takes exactly the pinned SDK from
@@ -12,6 +15,8 @@
     <RustyEngineCache Condition="'$(RustyEngineCache)' == ''">$(HOME)/.cache/rusty-engine</RustyEngineCache>
     <RestoreAdditionalProjectSources>$(RestoreAdditionalProjectSources);$(RustyEngineCache)/pairs/$(RustyEnginePackageVersion)/sdk-feed</RestoreAdditionalProjectSources>
   </PropertyGroup>
+  <!-- Copied unchanged from rusty-worlds (crossroads/RustyWorlds.props). -->
+  <Import Project="$(MSBuildThisFileDirectory)RustyWorlds.props" />
   <Target Name="RequireChemistryKernel" BeforeTargets="Restore;_GenerateRestoreGraph" Condition="!Exists('$(MSBuildThisFileDirectory)external/rusty-chemistry/src/RustyChemistry/RustyChemistry.csproj')">
     <Error Text="The chemistry kernel submodule is missing: run `git submodule update --init` in this repository." />
   </Target>

@@ -36,7 +36,8 @@ authoring/                    making content: tools/ (tracked) and assets/ (igno
 tests/                        managed check lanes and their shared harness (not product projects)
 scripts/                      CI's check, UI checks, the texture audit, the live-lane client; see scripts/README.md
 docs/evidence/                live task evidence while a task runs (ignored by git)
-Directory.Build.props         the one Engine SDK/runtime pair pin
+Directory.Build.props         the Engine SDK/runtime pair pin and the Rusty Worlds pin
+RustyWorlds.props             how the build gets Rusty Worlds; copied unchanged from that repository
 ```
 
 The SDK creates its CoreCLR and NativeAOT composition below ignored `obj/`.
@@ -108,8 +109,18 @@ pin does not advance automatically. Work happens on the `worlds` branch, where
 the Engine pin moves only together with Rusty Dagger and Rusty Worlds. After
 pulling a coordinated pin move, run `rusty install` before building.
 
+Systems shared with other games come from [Rusty Worlds](https://github.com/FuzzySlipper/rusty-worlds),
+a package pinned beside the Engine: `WorldsVersion` and `WorldsSha256` in `Directory.Build.props`. A Worlds
+release works only with the one Engine it was built for, so the three lines move together. The first build
+downloads the release and checks its hash. To build one time against a local checkout instead, set
+`WorldsSource` to its full path:
+
+```bash
+WorldsSource=/absolute/path/to/rusty-worlds dotnet build src/CraftSurvive.Game/CraftSurvive.Game.csproj
+```
+
 Engine contributors can opt into a source build only with an explicit Engine
-source path. `rusty dev --engine-source` supplies the matching MSBuild override
+source path. Such a build needs `WorldsSource` as well. `rusty dev --engine-source` supplies the matching MSBuild override
 properties automatically:
 
 ```bash

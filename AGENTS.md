@@ -50,6 +50,11 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
   (`rusty dev`, the only normal loader), reports it (`rusty status`) and moves
   it (`rusty update`). Do not install or substitute a package or runtime pack
   by hand.
+- `<WorldsVersion>` and `<WorldsSha256>` beside it pin Rusty Worlds, the C#
+  shared with Rusty Dagger. A Worlds release works with the one Engine it was
+  built for, so all three lines move together, copied from its release page.
+  `RustyWorlds.props` is copied unchanged from rusty-worlds: don't edit it here.
+  A fault or a gap in Worlds is mended there, not worked around here.
 - **`main` is frozen at `before-worlds` until Patch lifts the freeze.** The
   `engine-pair` workflow (`.github/workflows/engine-pair.yml`) is disabled, so
   the Engine pin does not move by itself. On the `worlds` branch, the pin moves
