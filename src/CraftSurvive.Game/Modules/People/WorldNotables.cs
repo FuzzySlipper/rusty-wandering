@@ -3,6 +3,7 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -74,7 +75,7 @@ internal static class WorldNotables
         ulong worldSeed,
         IReadOnlyList<Settlement> settlements,
         PeopleCatalog catalog,
-        TrailNetwork? trails = null)
+        TrailPaths? trails = null)
     {
         ArgumentNullException.ThrowIfNull(settlements);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -466,6 +467,7 @@ internal static class WorldNotables
     /// <summary>Lightweight read-only index over <see cref="TrailNetwork"/> for deterministic settlement-to-settlement leg resolution.</summary>
     private sealed class TrailGraph
     {
+        private readonly TrailPaths paths;
         private readonly TrailNetwork trails;
         private readonly Dictionary<int, List<int>> adjacency;
         private readonly Dictionary<string, int> anchors;
@@ -473,23 +475,24 @@ internal static class WorldNotables
         private readonly Dictionary<(string From, string To), int[]> directRoutes;
 
         private TrailGraph(
-            TrailNetwork trails,
+            TrailPaths paths,
             Dictionary<int, List<int>> adjacency,
             Dictionary<string, int> anchors,
             Dictionary<string, HashSet<string>> directNeighbours,
             Dictionary<(string From, string To), int[]> directRoutes)
         {
-            this.trails = trails;
+            (this.paths, trails) = (paths, paths.Network);
             this.adjacency = adjacency;
             this.anchors = anchors;
             this.directNeighbours = directNeighbours;
             this.directRoutes = directRoutes;
         }
 
-        internal static TrailGraph Build(TrailNetwork trails, Dictionary<string, Settlement> walkable)
+        internal static TrailGraph Build(TrailPaths paths, Dictionary<string, Settlement> walkable)
         {
+            TrailNetwork trails = paths.Network;
             Dictionary<int, List<int>> adjacency = [];
-            foreach ((int a, int b, int _) in trails.Edges)
+            foreach ((int a, int b, int _) in trails.Steps)
             {
                 (adjacency.TryGetValue(a, out List<int>? la) ? la : adjacency[a] = []).Add(b);
                 (adjacency.TryGetValue(b, out List<int>? lb) ? lb : adjacency[b] = []).Add(a);
@@ -499,7 +502,7 @@ internal static class WorldNotables
                 list.Sort();
 
             Dictionary<string, int> anchors = new(StringComparer.Ordinal);
-            foreach ((string key, int node) in trails.Anchors)
+            foreach ((string key, int node) in trails.Places)
             {
                 if (walkable.ContainsKey(key))
                     anchors[key] = node;
@@ -519,7 +522,7 @@ internal static class WorldNotables
                 directRoutes.TryAdd((route.To, route.From), reversed);
             }
 
-            return new TrailGraph(trails, adjacency, anchors, directNeighbours, directRoutes);
+            return new TrailGraph(paths, adjacency, anchors, directNeighbours, directRoutes);
         }
 
         internal bool HasAnchor(string settlementKey) => anchors.ContainsKey(settlementKey);
@@ -531,7 +534,7 @@ internal static class WorldNotables
         {
             HashSet<string> result = new(StringComparer.Ordinal);
             if (!anchors.TryGetValue(fromKey, out int startNode)) return result;
-            HashSet<int> joined = trails.Joined(startNode);
+            HashSet<int> joined = trails.JoinedTo(startNode);
             foreach ((string key, int node) in anchors)
             {
                 if (joined.Contains(node))
@@ -596,7 +599,7 @@ internal static class WorldNotables
 
         private ((double X, double Z)[] Waypoints, double LengthMetres) ToWaypoints(int[] nodes)
         {
-            (double X, double Z)[] pts = trails.Walked.ResolvePolyline(nodes);
+            (double X, double Z)[] pts = paths.Along(nodes);
             double total = 0;
             for (int i = 1; i < pts.Length; i++)
             {

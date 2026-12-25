@@ -1,5 +1,6 @@
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
 
 /// <summary>
 /// Small rivers sit in the land (#10180), on the default continent. The walked network's water stands no
@@ -99,7 +100,7 @@ internal static class RiverSeatChecks
     }
 
     /// <summary>Whether two reaches meet at one confluence: one runs into the other, or both into the same reach.</summary>
-    private static bool AtConfluence(WaterNetwork network, int a, int b)
+    private static bool AtConfluence(Waterways network, int a, int b)
     {
         int downA = network.Reaches[a].Downstream, downB = network.Reaches[b].Downstream;
         return downA == b || downB == a || (downA >= 0 && downA == downB);

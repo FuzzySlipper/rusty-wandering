@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game;
 
@@ -28,7 +29,7 @@ public sealed partial class CraftSurviveProduct
     /// <summary>A moored boat lies this far off the bank beyond half its beam (metres); the beams are the models'.</summary>
     private const float MooringClearance = 1, RaftHalfBeam = 1.15f, CanoeHalfBeam = 0.39f;
 
-    private WaterNetwork Network => MapRegions.For(worlds.Current.Map).Drainage.Network;
+    private Waterways Network => MapRegions.For(worlds.Current.Map).Drainage.Network;
 
     private ReachStage? StageOf(int reach) => riverStage.At(reach);
 

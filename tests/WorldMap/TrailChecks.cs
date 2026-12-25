@@ -2,6 +2,8 @@ using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 /// <summary>
 /// The trails (#11454) on a generated continent, read against the land rather than the router's own arrays: every port, town
@@ -22,41 +24,6 @@ internal static class TrailChecks
     /// <summary>At least this share of the path points read on gentle, dry, unfrozen open ground draw as trodden earth.</summary>
     private const double LeastTroddenShare = 0.9;
 
-    /// <summary>
-    /// A route's crossing census on a small lattice (#11454 review): a diagonal step slipping between two stream nodes counts the
-    /// stream it crosses, as its cost charges it; a step into a stream node counts it; a river three nodes wide counts once; a ford
-    /// then a stream on one route count one each; a dry route counts none.
-    /// </summary>
-    internal static void Crossings()
-    {
-        const int side = 5;
-        TrailCrossing[] crossing = new TrailCrossing[side * side];
-        float[] metres = new float[side * side];
-        void River(TrailCrossing kind, float cost, params (int X, int Z)[] at)
-        {
-            foreach ((int x, int z) in at)
-            {
-                crossing[(z * side) + x] = kind;
-                metres[(z * side) + x] = cost;
-            }
-        }
-
-        int Node(int x, int z) => (z * side) + x;
-        (int Streams, int Fords, int Wades, int Bridges) Count(params (int X, int Z)[] steps) =>
-            TrailRouter.CountCrossings([.. steps.Select(s => Node(s.X, s.Z))], (a, b) => TrailRouter.EdgeCrossing(crossing, metres, side, a, b));
-
-        // A stream running diagonally through (1,2) and (2,1): the step from (1,1) to (2,2) slips between them.
-        River(TrailCrossing.Stream, 200, (0, 3), (1, 2), (2, 1), (3, 0));
-        Check.That(Count((0, 0), (1, 1), (2, 2), (3, 3)) == (1, 0, 0, 0), "a diagonal step slipping between two stream nodes counts the stream it crosses");
-        Check.That(Count((0, 2), (1, 2), (2, 2)) == (1, 0, 0, 0), "a step into a stream node counts the stream");
-        Check.That(Count((0, 0), (1, 0), (2, 0)) == (0, 0, 0, 0) && Count((4, 4), (3, 4), (2, 4)) == (0, 0, 0, 0), "a dry route counts no crossing");
-
-        // A ford three nodes wide down x = 4, crossed square on: one ford; and the stream before it as well.
-        River(TrailCrossing.Ford, 600, (4, 1), (4, 2), (4, 3));
-        Check.That(Count((3, 1), (4, 1), (4, 2), (4, 3), (4, 4)) == (0, 1, 0, 0), "a river a few nodes wide counts once");
-        Check.That(Count((0, 2), (1, 2), (2, 2), (3, 2), (4, 2)) == (1, 1, 0, 0), "a stream and then a ford count one each");
-    }
-
     internal static void Continent(WorldMap map)
     {
         ulong seed = map.Configuration.Seed;
@@ -64,18 +31,18 @@ internal static class TrailChecks
         DesignTrails rules = design.Settlements!.Trails!;
         MapDrainage drainage = MapRegions.For(map).Drainage;
         MapGrid grid = drainage.Grid;
-        WaterNetwork network = drainage.Network;
-        TrailNetwork trails = TrailNetwork.For(map)!;
+        Waterways network = drainage.Network;
+        TrailNetwork trails = SettledLand.Trails(map)!;
         Settlement[] places = [.. SettledLand.All(map)];
         // Hamlets off the trails at a path's end (#11482); a trading post off the water has one only where a trail can climb.
         Settlement[] joinedKinds = [.. places.Where(p => p.Kind is SettlementKind.Port or SettlementKind.Town or SettlementKind.Village or SettlementKind.Hamlet)];
         Settlement start = joinedKinds[0];
-        HashSet<int> joined = trails.Joined(trails.Anchors[start.Key]);
-        string[] apart = [.. joinedKinds.Where(p => !trails.Anchors.TryGetValue(p.Key, out int n) || !joined.Contains(n)).Select(p => p.Name)];
+        HashSet<int> joined = trails.JoinedTo(trails.Places[start.Key]);
+        string[] apart = [.. joinedKinds.Where(p => !trails.Places.TryGetValue(p.Key, out int n) || !joined.Contains(n)).Select(p => p.Name)];
         Console.WriteLine($"trails, seed {seed}: {trails.Routes.Count} routes, {trails.Nodes.Count} nodes, {joinedKinds.Length - apart.Length} of {joinedKinds.Length} joined");
         Check.That(apart.Length == 0, $"seed {seed}: every port, town, village and hamlet, and every trading post off the water, is joined to {start.Name} by trail ({(apart.Length == 0 ? "all" : string.Join(", ", apart))})");
-        double anchorSlack = (TrailRouter.AnchorCells * grid.Spacing * Math.Sqrt(2)) + 1;
-        Check.That(joinedKinds.All(p => Distance(grid.X(trails.Anchors[p.Key]), grid.Z(trails.Anchors[p.Key]), p.X, p.Z) <= anchorSlack),
+        double anchorSlack = (TrailRules.Of(rules).BesidePlace * grid.Spacing * Math.Sqrt(2)) + 1;
+        Check.That(joinedKinds.All(p => Distance(grid.X(trails.Places[p.Key]), grid.Z(trails.Places[p.Key]), p.X, p.Z) <= anchorSlack),
             $"seed {seed}: each settlement's trails start beside it");
 
         // The land each step crosses, from the water network and the map, not from the router.
@@ -146,17 +113,17 @@ internal static class TrailChecks
         Check.That(crossed > 0 && uncounted.Length == 0,
             $"seed {seed}: each route counts every river it crosses, diagonal slips included ({crossed} crossed; {uncounted.Length} routes miscounted{(uncounted.Length > 0 ? $", first {uncounted[0]}" : "")})");
 
-        double routes = trails.Routes.Sum(r => r.LengthMetres);
-        double ground = trails.Edges.Sum(e => Distance(grid.X(e.A), grid.Z(e.A), grid.X(e.B), grid.Z(e.B)));
-        int shared = trails.Edges.Count(e => e.Uses > 1);
+        double routes = trails.Routes.Sum(r => r.Length);
+        double ground = trails.Steps.Sum(e => Distance(grid.X(e.A), grid.Z(e.A), grid.X(e.B), grid.Z(e.B)));
+        int shared = trails.Steps.Count(e => e.Uses > 1);
         Console.WriteLine(FormattableString.Invariant($"trails, seed {seed}: {ground / 1000:F0} km on the ground for {routes / 1000:F0} km of routes, {shared} shared edges; {trails.Routes.Sum(r => r.Fords)} fords, {trails.Routes.Sum(r => r.Bridges)} bridges, {trails.Routes.Sum(r => r.Streams)} streams"));
         Check.That(ground <= routes * MostGroundShare && shared > 0,
             FormattableString.Invariant($"seed {seed}: the routes merge, so the trail on the ground ({ground / 1000:F0} km) is at most {MostGroundShare:P0} of the routes laid along it ({routes / 1000:F0} km)"));
-        Check.That(trails.Routes.All(r => Math.Abs(r.LengthMetres - Enumerable.Range(1, r.Nodes.Length - 1).Sum(i => Distance(grid.X(r.Nodes[i - 1]), grid.Z(r.Nodes[i - 1]), grid.X(r.Nodes[i]), grid.Z(r.Nodes[i])))) < 1),
+        Check.That(trails.Routes.All(r => Math.Abs(r.Length - Enumerable.Range(1, r.Nodes.Length - 1).Sum(i => Distance(grid.X(r.Nodes[i - 1]), grid.Z(r.Nodes[i - 1]), grid.X(r.Nodes[i]), grid.Z(r.Nodes[i])))) < 1),
             $"seed {seed}: each route's length is the length of its steps");
 
         // Crossroads villages stand where enough trail arms meet.
-        HashSet<int> crossroads = [.. trails.Crossroads(rules.CrossroadsArms).Select(c => c.Node)];
+        HashSet<int> crossroads = [.. trails.Crossroads(rules.CrossroadsArms)];
         Settlement[] atCrossroads = [.. places.Where(p => p.Reason == SettlementReason.Crossroads)];
         double crossroadsSlack = (SettledLand.CrossroadsStandCells * grid.Spacing * Math.Sqrt(2)) + 1;
         bool AtCrossroads(Settlement place) => crossroads.Any(n => Distance(grid.X(n), grid.Z(n), place.X, place.Z) <= crossroadsSlack);
@@ -180,7 +147,7 @@ internal static class TrailChecks
 
         int read = 0, trodden = 0, besideTrodden = 0, besideRead = 0;
         const int TargetWalkedSamples = 150;
-        foreach ((int _, (double X, double Z)[] points) in trails.Walked.Paths.OrderBy(p => p.Points.Length == 0 ? double.MaxValue : (p.Points[0].X * p.Points[0].X) + (p.Points[0].Z * p.Points[0].Z)))
+        foreach ((int _, (double X, double Z)[] points) in SettledLand.Country(map).Paths!.Paths.OrderBy(p => p.Points.Length == 0 ? double.MaxValue : (p.Points[0].X * p.Points[0].X) + (p.Points[0].Z * p.Points[0].Z)))
         {
             for (int i = PathSampleStep / 2; i + 1 < points.Length; i += PathSampleStep)
             {

@@ -7,6 +7,8 @@ using System.Text.Json.Nodes;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
+using Rock = CraftSurvive.Game.Modules.WorldGen.Rock;
 
 namespace GoldenSeed;
 

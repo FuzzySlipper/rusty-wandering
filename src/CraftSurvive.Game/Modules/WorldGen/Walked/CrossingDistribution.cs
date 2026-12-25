@@ -1,3 +1,5 @@
+using RustyWorlds.Land;
+
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>Architectural style of an overworld river bridge (#11186).</summary>

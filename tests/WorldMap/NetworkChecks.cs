@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
+using RustyWorlds.Land;
 
 /// <summary>
 /// The water network as data and the settlements chosen on it (#9875), on the default continent: reaches
@@ -30,7 +31,7 @@ internal static class NetworkChecks
     {
         SeatOnMeasuredShore();
         // A canoe river at the least depth the sizing allows still rises to its bank in a flood.
-        double canoe = WaterNetwork.CanoeFlow, width = 2 * RiverGeometry.HalfWidth(canoe);
+        double canoe = RiverShaping.Waterways.CanoeFlow, width = 2 * RiverGeometry.HalfWidth(canoe);
         double bank = RiverGeometry.Stage(3 * canoe, width, 0.001) - RiverGeometry.Stage(canoe, width, 0.001);
         Check.That(RiverGeometry.Depth(canoe) == RiverGeometry.MinimumDepth && bank > 0.3,
             $"a clamped-depth canoe river still has a bank to its bankfull stage ({bank:F2} m)");
@@ -41,11 +42,11 @@ internal static class NetworkChecks
 
         // A settlement moved off its river keeps every rule where it ends up: the nearest dry cell lies
         // inside another settlement's spacing, so it stands on the nearest cell outside it instead.
-        MapGrid grid = new(20, 250, 2500);
+        LandGrid grid = new(20, 250, 2500);
         int candidate = (10 * grid.Side) + 10;
         double crowdX = grid.X(candidate) - 300, crowdZ = grid.Z(candidate);
         bool Usable(int i) => i != candidate && Math.Sqrt(Math.Pow(grid.X(i) - crowdX, 2) + Math.Pow(grid.Z(i) - crowdZ, 2)) >= 500;
-        int? stood = Settlements.Stand(grid, candidate, Usable);
+        int? stood = grid.NearestWhere(candidate, Usable, Settlements.StandSearchCells);
         Check.That(stood is int site && Usable(site) && site == candidate + 1,
             $"a relocated settlement stands on the nearest cell where every rule holds ({stood})");
     }
@@ -53,8 +54,8 @@ internal static class NetworkChecks
     internal static void Run(WorldMap continent)
     {
         MapDrainage drainage = MapRegions.For(continent).Drainage;
-        WaterNetwork network = drainage.Network;
-        MapGrid grid = network.Grid;
+        Waterways network = drainage.Network;
+        MapGrid grid = MapSteps.Of(network.Grid);
         Check.That(network.Reaches.Count > 0 && network.Mouths.Any(), $"the network has reaches ({network.Reaches.Count}) and mouths");
 
         bool joined = true, growing = true, classes = true, routing = true;
@@ -68,10 +69,10 @@ internal static class NetworkChecks
             }
 
             joined &= !reach.Mouth || drainage.ElevationAt(reach.Outlet) < GenerationConstants.WaterLevel;
-            classes &= reach.Class == Navigability.None || reach.Flow >= WaterNetwork.CanoeFlow;
-            classes &= reach.Class < Navigability.Boat || reach.Flow >= WaterNetwork.BoatFlow;
-            classes &= reach.Class < Navigability.Great || reach.Flow >= WaterNetwork.GreatFlow;
-            routing &= reach.BankfullFlow >= reach.Flow && reach.BankHeight >= 0 && reach.StorageHours > 0 && reach.Velocity > 0 && reach.LengthMetres > 0;
+            classes &= reach.Class == Navigability.None || reach.Flow >= RiverShaping.Waterways.CanoeFlow;
+            classes &= reach.Class < Navigability.Boat || reach.Flow >= RiverShaping.Waterways.BoatFlow;
+            classes &= reach.Class < Navigability.Great || reach.Flow >= RiverShaping.Waterways.GreatFlow;
+            routing &= reach.FullFlow >= reach.Flow && reach.BankHeight >= 0 && reach.Velocity > 0 && reach.Length > 0;
         }
 
         Check.That(joined, "each reach flows into the reach starting at its outlet, and a mouth's outlet is the sea");
@@ -84,7 +85,7 @@ internal static class NetworkChecks
             && network.BoatHeads.All(h => !network.Reaches.Any(r => r.Downstream == h && network.BoatFromSea(r.Id)));
         Check.That(heads, "a boat reach is reached from the sea through boat reaches, and a head of navigation has none above it");
         bool plainIsLand = true;
-        for (int i = 0; i < grid.Count; i++) plainIsLand &= !network.OnFloodplain(i) || drainage.ElevationAt(i) >= GenerationConstants.WaterLevel;
+        for (int i = 0; i < grid.Count; i++) plainIsLand &= !network.OnFloodPlain(i) || drainage.ElevationAt(i) >= GenerationConstants.WaterLevel;
         Check.That(plainIsLand, "the floodplain is land");
 
         IReadOnlyList<Settlement> settlements = Settlements.For(continent);
@@ -98,7 +99,7 @@ internal static class NetworkChecks
         // Settlements are chosen on dry ground off the floodplain, spaced apart; each town then stands at a
         // seat beside the water it serves (#9895), so the choice rules hold at the chosen sites.
         IReadOnlyList<Settlement> chosen = Settlements.Choose(continent, design, drainage);
-        Check.That(chosen.All(s => !network.OnFloodplain(grid.Nearest(s.X, s.Z)) && drainage.ElevationAt(grid.Nearest(s.X, s.Z)) >= GenerationConstants.WaterLevel),
+        Check.That(chosen.All(s => !network.OnFloodPlain(grid.Nearest(s.X, s.Z)) && drainage.ElevationAt(grid.Nearest(s.X, s.Z)) >= GenerationConstants.WaterLevel),
             "every settlement is chosen on dry ground off the floodplain");
         bool spaced = true;
         for (int a = 0; a < chosen.Count; a++)

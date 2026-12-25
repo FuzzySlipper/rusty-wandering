@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace MapLab;
 
@@ -28,7 +29,7 @@ internal static class StageRun
         TerrainConfiguration configuration = new(seed, size);
         WorldMap map = new(configuration, MapSimulation.Run(configuration, MapRecipe.Default, design));
         MapDrainage drainage = new(map);
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         WeatherField weather = WeatherField.For(map);
         RiverStage stage = new(network, map, weather);
         Stopwatch clock = Stopwatch.StartNew();
@@ -43,7 +44,7 @@ internal static class StageRun
         if (port is not null) picks.Add(("port's great river", port.Reach));
         if (reaches.Where(r => r.Flow is >= 3 and <= 40 && r.Gradient > 0.004).MinBy(Temperature) is Reach mountain) picks.Add(("cold mountain stream", mountain.Id));
         if (reaches.Where(r => r.Flow is >= 0.2 and <= 1).MinBy(Moisture) is Reach dry) picks.Add(("dry-country stream", dry.Id));
-        if (network.Lakes.FirstOrDefault(l => l.Outflow >= 0) is LakeNode lake) picks.Add(($"{lake.Lake.Kind.ToString().ToLowerInvariant()} lake's outflow", lake.Outflow));
+        if (network.Lakes.FirstOrDefault(l => l.Outflow >= 0) is LakeOnTheWay lake) picks.Add(($"{lake.Lake.Kind.ToString().ToLowerInvariant()} lake's outflow", lake.Outflow));
 
         int hours = (int)(days * 24);
         double[,] ratio = new double[picks.Count, hours];
@@ -107,7 +108,7 @@ internal static class StageRun
             }
 
             int mid = r.Nodes[r.Nodes.Length / 2];
-            Line(Invariant($"  {picks[p].Name} (reach {r.Id} at {network.Grid.X(mid):F0},{network.Grid.Z(mid):F0}): mean {r.Flow:F1} m3/s (bankfull {r.BankfullFlow:F0}); flow {low:F2}-{high:F2} x mean, averaging {meanRatio[p]:F2}; flood {floodHours / 24.0:F1} d, ice {iceHours / 24.0:F1} d, dry {dryHours / 24.0:F1} d"));
+            Line(Invariant($"  {picks[p].Name} (reach {r.Id} at {network.Grid.X(mid):F0},{network.Grid.Z(mid):F0}): mean {r.Flow:F1} m3/s (bankfull {r.FullFlow:F0}); flow {low:F2}-{high:F2} x mean, averaging {meanRatio[p]:F2}; flood {floodHours / 24.0:F1} d, ice {iceHours / 24.0:F1} d, dry {dryHours / 24.0:F1} d"));
         }
 
         Line(Invariant($"network: most frozen {icedShare.Max():P0} of reaches (day {Array.IndexOf(icedShare, icedShare.Max())}), most dry {dryShare.Max():P0} (day {Array.IndexOf(dryShare, dryShare.Max())}), most in flood {floodShare.Max():P1} (day {Array.IndexOf(floodShare, floodShare.Max())})"));

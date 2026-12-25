@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace MapLab;
 
@@ -28,7 +29,7 @@ internal static class FloodRun
         TerrainConfiguration configuration = new(seed, size);
         WorldMap map = new(configuration, MapSimulation.Run(configuration, MapRecipe.Default, design));
         MapDrainage drainage = new(map);
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         Stopwatch clock = Stopwatch.StartNew();
         FloodPlains plains = new(network, drainage.ElevationAt);
         double plainsMs = clock.Elapsed.TotalMilliseconds;
@@ -50,7 +51,7 @@ internal static class FloodRun
             area[s] = levels.SquareKilometres;
         }
 
-        MapGrid grid = network.Grid;
+        MapGrid grid = MapSteps.Of(network.Grid);
         double cellKm2 = grid.Spacing * grid.Spacing / 1e6, plainKm2 = plains.Nodes.Length * cellKm2;
         int peak = Array.IndexOf(area, area.Max());
         StringBuilder text = new();
@@ -74,7 +75,7 @@ internal static class FloodRun
         (int Node, float Level)[] around = [.. flooded[peak].Where(f => plains.ReachOf(f.Node) == reach)];
         int ci = (int)around.Average(f => f.Node % grid.Side), cj = (int)around.Average(f => f.Node / grid.Side);
         Reach worst = network.Reaches[reach];
-        Line(Invariant($"worst flood: reach {reach} at {grid.X((cj * grid.Side) + ci):F0},{grid.Z((cj * grid.Side) + ci):F0}, mean {worst.Flow:F0} m3/s (bankfull {worst.BankfullFlow:F0}), {around.Length * cellKm2:F1} km2 under water at its peak"));
+        Line(Invariant($"worst flood: reach {reach} at {grid.X((cj * grid.Side) + ci):F0},{grid.Z((cj * grid.Side) + ci):F0}, mean {worst.Flow:F0} m3/s (bankfull {worst.FullFlow:F0}), {around.Length * cellKm2:F1} km2 under water at its peak"));
         foreach (int offset in FrameOffsets)
         {
             int at = Math.Clamp(peak + (offset / SampleHours), 0, samples - 1);
@@ -88,7 +89,7 @@ internal static class FloodRun
         return 0;
     }
 
-    private static Image Draw(MapGrid grid, FloodPlains plains, List<(int Node, float Level)>[] flooded, double[] area, int peak, int ci, int cj, WaterNetwork network)
+    private static Image Draw(MapGrid grid, FloodPlains plains, List<(int Node, float Level)>[] flooded, double[] area, int peak, int ci, int cj, Waterways network)
     {
         int frame = CropNodes * NodePixels, rows = (FrameOffsets.Length + Columns - 1) / Columns;
         Image image = new((Columns * (frame + Pad)) + Pad, (rows * (frame + Pad)) + Pad + ChartHeight + Pad);
@@ -105,7 +106,7 @@ internal static class FloodRun
 
         bool[] channel = new bool[grid.Count];
         foreach (Reach reach in network.Reaches)
-            if (reach.Flow >= WaterNetwork.CanoeFlow) foreach (int n in reach.Nodes) channel[n] = true;
+            if (reach.Flow >= RiverShaping.Waterways.CanoeFlow) foreach (int n in reach.Nodes) channel[n] = true;
         for (int k = 0; k < FrameOffsets.Length; k++)
         {
             int at = Math.Clamp(peak + (FrameOffsets[k] / SampleHours), 0, flooded.Length - 1);

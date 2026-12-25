@@ -1,4 +1,5 @@
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.Water;
 
@@ -23,10 +24,10 @@ internal sealed class FloodPlains
     private readonly float[] channelOf;
     private readonly float[] ground;
 
-    internal FloodPlains(WaterNetwork network, Func<int, float> elevation)
+    internal FloodPlains(Waterways network, Func<int, float> elevation)
     {
         Network = network ?? throw new ArgumentNullException(nameof(network));
-        MapGrid grid = network.Grid;
+        MapGrid grid = MapSteps.Of(network.Grid);
         reachOf = new int[grid.Count];
         channelOf = new float[grid.Count];
         ground = new float[grid.Count];
@@ -36,12 +37,12 @@ internal sealed class FloodPlains
         for (int i = 0; i < grid.Count; i++) ground[i] = elevation(i);
         foreach (Reach reach in network.Reaches)
         {
-            int cells = network.FloodplainCells(reach);
+            int cells = network.FloodPlainNodes(reach);
             if (cells == 0) continue;
             foreach (int node in reach.Nodes)
             {
                 if (ground[node] < GenerationConstants.WaterLevel) continue;
-                double reachable = ground[node] + reach.BankHeight + WaterNetwork.StormMargin;
+                double reachable = ground[node] + reach.BankHeight + RiverShaping.Waterways.StormMargin;
                 int cx = node % grid.Side, cz = node / grid.Side;
                 for (int dz = -cells; dz <= cells; dz++)
                 for (int dx = -cells; dx <= cells; dx++)
@@ -63,13 +64,13 @@ internal sealed class FloodPlains
         Bounds = new WaterBounds[network.Reaches.Count];
         foreach (Reach reach in network.Reaches)
         {
-            double margin = (network.FloodplainCells(reach) + 1) * grid.Spacing;
+            double margin = (network.FloodPlainNodes(reach) + 1) * grid.Spacing;
             double minX = reach.Nodes.Min(grid.X), maxX = reach.Nodes.Max(grid.X), minZ = reach.Nodes.Min(grid.Z), maxZ = reach.Nodes.Max(grid.Z);
             Bounds[reach.Id] = new(minX - margin, minZ - margin, maxX + margin, maxZ + margin);
         }
     }
 
-    internal WaterNetwork Network { get; }
+    internal Waterways Network { get; }
 
     /// <summary>The floodplain's nodes.</summary>
     internal int[] Nodes { get; }
@@ -84,8 +85,8 @@ internal sealed class FloodPlains
     internal float Ground(int node) => ground[node];
 
     /// <summary>How far a reach's flow over bankfull stands across its floodplain (metres): the overflow spread over the plain's width.</summary>
-    internal static double Rise(Reach reach, double flow) => flow <= reach.BankfullFlow ? 0
-        : RiverGeometry.Stage(flow - reach.BankfullFlow, 2 * WaterNetwork.FloodplainWidths * reach.Width, reach.Gradient);
+    internal static double Rise(Reach reach, double flow) => flow <= reach.FullFlow ? 0
+        : RiverGeometry.Stage(flow - reach.FullFlow, 2 * RiverShaping.Waterways.FloodPlainWidths * reach.Width, reach.Gradient);
 
     /// <summary>The water over a node with its reach's stage as given: NaN where it is not in flood (or frozen).</summary>
     internal double Level(int node, ReachStage stage)
@@ -156,7 +157,7 @@ internal sealed class FloodLevels(FloodPlains plains, float[] level, int flooded
     internal (double Level, int Reach)? At(double x, double z)
     {
         if (flooded == 0) return null;
-        MapGrid grid = plains.Network.Grid;
+        MapGrid grid = MapSteps.Of(plains.Network.Grid);
         double fx = (x + grid.Radius) / grid.Spacing, fz = (z + grid.Radius) / grid.Spacing;
         int i0 = (int)Math.Floor(fx), j0 = (int)Math.Floor(fz);
         double tx = fx - i0, tz = fz - j0, sum = 0, weight = 0, best = 0;
@@ -179,7 +180,7 @@ internal sealed class FloodLevels(FloodPlains plains, float[] level, int flooded
     /// <summary>Whether any node about a world point lies on a floodplain: where water may come and go with the stage.</summary>
     internal bool Floodable(double x, double z)
     {
-        MapGrid grid = plains.Network.Grid;
+        MapGrid grid = MapSteps.Of(plains.Network.Grid);
         int i0 = (int)Math.Floor((x + grid.Radius) / grid.Spacing), j0 = (int)Math.Floor((z + grid.Radius) / grid.Spacing);
         for (int k = 0; k < 4; k++)
         {

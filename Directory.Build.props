@@ -7,8 +7,8 @@
     <WorldsVersion>0.1.26-dev</WorldsVersion>
     <WorldsSha256>b0d9f488e26b2c964f58288153a03daa9adae5856208924a697668d95ffc2df2</WorldsSha256>
     <!-- The land is from a newer release than the rest: it needs no Engine. These two lines move together too, copied from its page. -->
-    <WorldsLandVersion>0.1.19-dev</WorldsLandVersion>
-    <WorldsLandSha256>53ffe2693b42cf1694f5a4074a47f2efa489b6a5b884b2e8fb3af40a70f1d9da</WorldsLandSha256>
+    <WorldsLandVersion>0.1.30-dev</WorldsLandVersion>
+    <WorldsLandSha256>b9d0d75769c9cc4f62631fbdf4fbf9f915d8f7d03a41442e3277e1f955b4308d</WorldsLandSha256>
     <!-- The product `rusty dev` and `rusty build` run when no project is named. -->
     <RustyEngineProject>src/CraftSurvive.Game/CraftSurvive.Game.csproj</RustyEngineProject>
     <!-- Every restore, plain dotnet included, takes exactly the pinned SDK from

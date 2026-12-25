@@ -76,8 +76,8 @@ internal sealed class MapDrainage
             foreach (int node in lake.Nodes) lakeOf[node] = lake.Id;
         int LakeAt(int i) => lakeOf.Count > 0 && lakeOf.TryGetValue(coarse.Nearest(grid.X(i), grid.Z(i)), out int lake) ? lake : -1;
         bool Sea(int i) => continent.Broad(grid.X(i), grid.Z(i)).Elevation < GenerationConstants.WaterLevel;
-        WaterNetwork AsData() => WaterNetwork.Build(grid, flow, rivers.Elevation, rivers.Discharge, rivers.Paths, (x, z) => continent.Sample(x, z).Moisture, Sea,
-            continent.Lakes, LakeAt);
+        // The arrival's country is damper than the map says.
+        Waterways AsData() => new(rivers, flow, RiverShaping.Waterways, moisture: (x, z) => continent.Sample(x, z).Moisture);
         Network = AsData();
 
         // Canyons (#11227, #11248): the natural rule and the buried cities are planned on this drainage, each river re-graded
@@ -262,7 +262,7 @@ internal sealed class MapDrainage
     internal MapCanyons Canyons { get; }
 
     /// <summary>The same drainage as data (#9875): reaches with their flow and navigability, mouths, confluences and the floodplain.</summary>
-    internal WaterNetwork Network { get; }
+    internal Waterways Network { get; }
 
     /// <summary>The mean flow through a lattice node (m3/s), from its rain-weighted catchment (#11330).</summary>
     internal double FlowAt(int node) => WaterBudget.Flow(WaterBudget.CatchmentSquareKilometres(Grid, rivers.Discharge[node]));

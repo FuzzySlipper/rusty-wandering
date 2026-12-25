@@ -2,8 +2,10 @@ using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
 using VegetationRecord = Rusty.Engine.VegetationRecord;
 using VegetationTileRequest = Rusty.Engine.VegetationTileRequest;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 /// <summary>
 /// The farmland (#11428) on a generated continent, read against the land rather than the farmland's own arrays: which settlements
@@ -88,7 +90,7 @@ internal static class FarmlandChecks
             fields++;
             fieldSlope += steepest;
             MapSample climate = map.Sample(x, z);
-            bool suitable = elevation >= GenerationConstants.WaterLevel + 0.5 && cell.Meadow == drainage.Network.OnFloodplain(node) && !channels.Contains(node)
+            bool suitable = elevation >= GenerationConstants.WaterLevel + 0.5 && cell.Meadow == drainage.Network.OnFloodPlain(node) && !channels.Contains(node)
                 && steepest < farmDesign.SteepGrade && climate.Moisture > farmDesign.DryMoisture && climate.Temperature > farmDesign.ColdTemperature
                 && !(map.LakeAt(x, z) is Lake lake && elevation < lake.Level)
                 && !design.BeyondFrontier(x / map.Radius, z / map.Radius) && !design.InNeck(x / map.Radius, z / map.Radius);

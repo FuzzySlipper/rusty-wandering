@@ -1,6 +1,7 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Terrain;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
@@ -58,7 +59,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         // Every walked town and village (#11452), indexed by where its pad reaches.
         towns = new(() => new TownIndex(Settlements.Walking(Map), townGround), LazyThreadSafetyMode.ExecutionAndPublication);
         // The trails (#11454) on a designed continent; laid with its settled land, on arrival (MapRegions.PrepareArrival).
-        trails = new(() => regions is null ? null : TrailNetwork.For(Map)?.Walked, LazyThreadSafetyMode.ExecutionAndPublication);
+        trails = new(() => regions is null ? null : SettledLand.Country(Map).Paths, LazyThreadSafetyMode.ExecutionAndPublication);
         // The farm fields (#11428) about the settlements; their farmland is laid with the settled land, on arrival.
         farmFields = new(() => regions is null || Farmland.For(Map) is not Farmland farmland ? null
             : new FarmFields(farmland, configuration.Seed, (x, z) => ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)), Geography, Map.Sample),
@@ -1178,13 +1179,13 @@ internal sealed class TerrainRecipe : ITerrainColumns
     private readonly ContinentDesign? design;
     private readonly Lazy<TownIndex> towns;
     private readonly Lazy<(double X, double Z)[]> settlementSeats;
-    private readonly Lazy<WalkedTrails?> trails;
+    private readonly Lazy<TrailPaths?> trails;
 
     /// <summary>
     /// Whether a column is on a trail's trodden earth (#11454): where its topsoil would be, a trail treads it to earth and nothing
     /// grows. The far field draws no trails: they are a few metres wide, under its eight-metre cells. Safe on workers.
     /// </summary>
-    internal bool OnTrail(long x, long z) => trails.Value?.Trodden(x + ColumnMiddle, z + ColumnMiddle) == true;
+    internal bool OnTrail(long x, long z) => trails.Value?.IsTrodden(x + ColumnMiddle, z + ColumnMiddle) == true;
 
     private readonly Lazy<FarmFields?> farmFields;
 

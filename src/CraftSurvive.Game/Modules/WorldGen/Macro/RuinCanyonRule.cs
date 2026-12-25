@@ -1,3 +1,5 @@
+using RustyWorlds.Land;
+
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
@@ -95,7 +97,7 @@ internal static class RuinCanyonRule
     /// </summary>
     internal static RuinPlan Plan(WorldMap continent, MapDrainage drainage, ContinentDesign? design, IReadOnlyList<(double X, double Z)> towns, double strength)
     {
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         MapGrid grid = drainage.Grid;
         IReadOnlyList<Reach> reaches = network.Reaches;
         double[] baseLevel = CanyonRule.BaseLevels(reaches, drainage);

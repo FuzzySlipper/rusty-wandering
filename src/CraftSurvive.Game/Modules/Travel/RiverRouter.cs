@@ -1,6 +1,7 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.Travel;
 
@@ -12,7 +13,7 @@ internal sealed record RiverPlan(TravelRoute? Route, double WalkingHours, double
 
 /// <summary>
 /// Plans a journey that mixes the water and the land (#9879). From the boat, a search runs over the
-/// walked water network (<see cref="WaterNetwork"/>, 250 m): down a reach at the craft's paddling plus
+/// walked water network (<see cref="Waterways"/>, 250 m): down a reach at the craft's paddling plus
 /// the current, up it at the paddling less the current or lining from the bank (a canoe only), round
 /// rapids carried (a canoe only), across a lake at the paddling. The current is the reach's mean
 /// velocity scaled by the stage (#9878); a reach in flood, frozen or dry is closed. Every place the
@@ -37,7 +38,7 @@ internal static class RiverRouter
     private readonly record struct Edge(int To, double Hours, LegMode Mode);
 
     /// <param name="walkLoad">What the party's load makes of every walked hour (a hauled sled), as the march pays it; the water carries the load.</param>
-    internal static RiverPlan Plan(TravelCostModel land, WaterNetwork network, BoatSpec boat, Vector2 boatAt, Func<int, ReachStage?>? stage,
+    internal static RiverPlan Plan(TravelCostModel land, Waterways network, BoatSpec boat, Vector2 boatAt, Func<int, ReachStage?>? stage,
         Vector2 from, Vector2 to, string destination, double walkLoad = 1)
     {
         MapGrid grid = land.Map.Grid;
@@ -174,7 +175,7 @@ internal static class RiverRouter
     /// a canoe) up, rapids carried round (a canoe only), each reach joined to the one it flows into, and a
     /// lake's inflows and outflow joined across it.
     /// </summary>
-    private static Dictionary<int, List<Edge>> Graph(TravelCostModel land, WaterNetwork network, BoatSpec boat, Func<int, ReachStage?>? stage)
+    private static Dictionary<int, List<Edge>> Graph(TravelCostModel land, Waterways network, BoatSpec boat, Func<int, ReachStage?>? stage)
     {
         Dictionary<int, List<Edge>> graph = [];
         void Link(int a, int b, double legHours, LegMode mode)
@@ -226,7 +227,7 @@ internal static class RiverRouter
         }
 
         // Across a lake, still water: paddled (a raft poles slowly), unless the lake is frozen.
-        foreach (LakeNode lake in network.Lakes)
+        foreach (LakeOnTheWay lake in network.Lakes)
         {
             if (lake.Outflow >= 0 && stage?.Invoke(lake.Outflow) is { Ice: true }) continue;
             List<int> ends = [.. lake.Inflows.Where(r => open[r]).Select(r => network.Reaches[r].Outlet)];
@@ -243,7 +244,7 @@ internal static class RiverRouter
     }
 
     /// <summary>The open water node nearest the boat, within a distance (<see cref="PutInMetres"/> by default), or -1.</summary>
-    private static int PutIn(WaterNetwork network, Dictionary<int, List<Edge>> graph, Vector2 boatAt, double within = PutInMetres)
+    private static int PutIn(Waterways network, Dictionary<int, List<Edge>> graph, Vector2 boatAt, double within = PutInMetres)
     {
         int nearest = -1;
         double distance = within;
@@ -257,7 +258,7 @@ internal static class RiverRouter
     }
 
     /// <summary>Where the open water nearest a point lies, within a distance (the put-in's by default); null where there is none.</summary>
-    internal static Vector2? NearestOpenWater(TravelCostModel land, WaterNetwork network, BoatSpec boat, Func<int, ReachStage?>? stage, Vector2 at,
+    internal static Vector2? NearestOpenWater(TravelCostModel land, Waterways network, BoatSpec boat, Func<int, ReachStage?>? stage, Vector2 at,
         double within = PutInMetres)
     {
         Dictionary<int, List<Edge>> graph = Graph(land, network, boat, stage);
@@ -271,5 +272,5 @@ internal static class RiverRouter
         return node < 0 ? BankMultiplier : land.BankMultiplier(node);
     }
 
-    private static Vector2 Position(WaterNetwork network, int node) => new((float)network.Grid.X(node), (float)network.Grid.Z(node));
+    private static Vector2 Position(Waterways network, int node) => new((float)network.Grid.X(node), (float)network.Grid.Z(node));
 }

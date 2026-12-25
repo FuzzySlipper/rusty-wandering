@@ -1,3 +1,5 @@
+using RustyWorlds.Land;
+
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>What a still water beside the great river is (#11426).</summary>
@@ -211,7 +213,7 @@ internal sealed class FloodplainWaters
         GreatRiverCourse course = trunk.Course;
         double radius = map.Radius;
         ulong seed = map.Configuration.GeographyNoiseSeed ^ Salt;
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         // A town is chosen off its river and seated on the bank nearest it, so both places are kept clear.
         IReadOnlyList<Settlement> chosen = Settlements.Choose(map, ContinentDesign.For(map.Configuration.Size), drainage);
         IReadOnlyList<(double X, double Z)> sites = [.. chosen.Select(site => (site.X, site.Z)),
@@ -340,7 +342,7 @@ internal sealed class FloodplainWaters
     /// Whether a drawn water keeps to the valley floor, off the map's lakes and the settlements' sites, and clear of every
     /// river's banks and the waters already laid (a backwater meets the trunk within its first <paramref name="clearFrom"/> metres).
     /// </summary>
-    private static bool Clear(WorldMap map, MapDrainage drainage, WaterNetwork network, GreatRiverCourse course, IReadOnlyList<(double X, double Z)> sites,
+    private static bool Clear(WorldMap map, MapDrainage drainage, Waterways network, GreatRiverCourse course, IReadOnlyList<(double X, double Z)> sites,
         HashSet<int> stem, List<FloodplainWater> waters, IReadOnlyList<FloodplainWater.Point> drawn, double clearFrom)
     {
         double radius = map.Radius;

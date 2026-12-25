@@ -2,6 +2,8 @@ using System.Globalization;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 namespace CraftSurvive.Game.Modules.Water;
 
@@ -44,7 +46,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
     private FloodLevels? floods;
     /// <summary>The level each flood was last drawn at, so one creeping up is drawn again once it has crept far enough.</summary>
     private FloodRedraws? redraws;
-    private WaterNetwork? network;
+    private Waterways? network;
     private Dictionary<int, int> lakeReach = [];
     /// <summary>For each node of the network's grid, the largest reach through it, or -1.</summary>
     private int[] nodeReach = [];
@@ -95,7 +97,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
     internal RiverState CrossingAt(double x, double z)
     {
         if (stage is null || network is null) return RiverState.Running;
-        MapGrid grid = network.Grid;
+        MapGrid grid = MapSteps.Of(network.Grid);
         int centre = grid.Nearest(x, z), ci = centre % grid.Side, cj = centre / grid.Side, best = -1;
         for (int dj = -CrossingCells; dj <= CrossingCells; dj++)
         for (int di = -CrossingCells; di <= CrossingCells; di++)
@@ -120,7 +122,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
         {
             MapRegions regions = MapRegions.For(continent);
             MapDrainage drainage = regions.Drainage;
-            WaterNetwork built = drainage.Network;
+            Waterways built = drainage.Network;
             // Laid here, off the update, for the oxbows' areas below.
             _ = regions.FloodplainWaters;
             FloodPlains floodPlains = new(built, drainage.ElevationAt);
@@ -164,7 +166,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
                 .Where(pair => pair.Reach >= 0)
                 .GroupBy(pair => pair.Id)
                 .ToDictionary(group => group.Key, group => group.First().Reach);
-            reachBounds = [.. network.Reaches.Select(reach => Bounds(network.Grid, reach.Nodes))];
+            reachBounds = [.. network.Reaches.Select(reach => Bounds(map.Grid, reach.Nodes))];
             reachLakes = network.Lakes
                 .Select(node => (Reach: node.Outflow >= 0 ? node.Outflow : node.Inflows.FirstOrDefault(-1), Area: Bounds(map.Grid, node.Lake.Basin)))
                 .Where(pair => pair.Reach >= 0)
@@ -294,7 +296,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
     internal string FloodReadout(double x, double z, int most)
     {
         if (Volatile.Read(ref floods) is not FloodLevels now || plains is null) return "floods=none (no stage yet)";
-        MapGrid grid = plains.Network.Grid;
+        MapGrid grid = MapSteps.Of(plains.Network.Grid);
         IEnumerable<string> nearest = plains.Nodes.Where(n => !double.IsNaN(now.LevelAt(n)))
             .OrderBy(n => Math.Pow(grid.X(n) - x, 2) + Math.Pow(grid.Z(n) - z, 2))
             .Take(most)
@@ -307,7 +309,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
     internal string NearbyReadout(double x, double z, double metres, double leastFlow, double mostFlow, int most)
     {
         if (stage is null || network is null) return Readout();
-        MapGrid grid = network.Grid;
+        MapGrid grid = MapSteps.Of(network.Grid);
         IEnumerable<string> lines = network.Reaches
             .Where(reach => reach.Flow >= leastFlow && reach.Flow <= mostFlow)
             .Select(reach => (reach, node: reach.Nodes.MinBy(n => Math.Pow(grid.X(n) - x, 2) + Math.Pow(grid.Z(n) - z, 2))))
@@ -318,7 +320,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
             {
                 ReachStage s = stage.At(pair.reach.Id);
                 return string.Create(CultureInfo.InvariantCulture,
-                    $"reach={pair.reach.Id} at={grid.X(pair.node):F0},{grid.Z(pair.node):F0} mean={pair.reach.Flow:F2} bankfull={pair.reach.BankfullFlow:F1} flow={s.Flow:F2} fullness={s.Fullness:F2} stage={s.Stage:+0.00;-0.00;0.00} state={RiverStates.Of(s)} air={stage.AirTemperature(pair.reach.Id):F2}");
+                    $"reach={pair.reach.Id} at={grid.X(pair.node):F0},{grid.Z(pair.node):F0} mean={pair.reach.Flow:F2} bankfull={pair.reach.FullFlow:F1} flow={s.Flow:F2} fullness={s.Fullness:F2} stage={s.Stage:+0.00;-0.00;0.00} state={RiverStates.Of(s)} air={stage.AirTemperature(pair.reach.Id):F2}");
             });
         return string.Join(" | ", [Readout(), .. lines]);
     }

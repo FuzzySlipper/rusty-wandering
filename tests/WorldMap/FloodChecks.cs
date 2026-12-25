@@ -2,6 +2,8 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 /// <summary>
 /// Floods (#9880): a reach over its banks puts water over its own floodplain - the floodplain #9875 maps,
@@ -14,25 +16,25 @@ internal static class FloodChecks
     internal static void Run(WorldMap continent, TerrainRecipe recipe)
     {
         MapDrainage drainage = MapRegions.For(continent).Drainage;
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         FloodPlains plains = new(network, drainage.ElevationAt);
         double buildMs = clock.Elapsed.TotalMilliseconds;
-        int mapped = Enumerable.Range(0, network.Grid.Count).Count(network.OnFloodplain);
-        Check.That(plains.Nodes.Length == mapped && plains.Nodes.All(network.OnFloodplain),
+        int mapped = Enumerable.Range(0, network.Grid.Count).Count(network.OnFloodPlain);
+        Check.That(plains.Nodes.Length == mapped && plains.Nodes.All(network.OnFloodPlain),
             $"the floodplains are the network's own, node for node ({plains.Nodes.Length} of {mapped})");
-        Check.That(plains.Nodes.All(n => network.Reaches[plains.ReachOf(n)].Flow >= WaterNetwork.CanoeFlow), "every floodplain node floods from a canoe river");
+        Check.That(plains.Nodes.All(n => network.Reaches[plains.ReachOf(n)].Flow >= RiverShaping.Waterways.CanoeFlow), "every floodplain node floods from a canoe river");
 
         Reach reach = plains.Nodes.GroupBy(plains.ReachOf).MaxBy(g => g.Count())!.Select(n => network.Reaches[plains.ReachOf(n)]).First();
-        Check.That(FloodPlains.Rise(reach, reach.BankfullFlow) == 0 && FloodPlains.Rise(reach, 2 * reach.BankfullFlow) > 0
-            && FloodPlains.Rise(reach, 4 * reach.BankfullFlow) > FloodPlains.Rise(reach, 2 * reach.BankfullFlow),
+        Check.That(FloodPlains.Rise(reach, reach.FullFlow) == 0 && FloodPlains.Rise(reach, 2 * reach.FullFlow) > 0
+            && FloodPlains.Rise(reach, 4 * reach.FullFlow) > FloodPlains.Rise(reach, 2 * reach.FullFlow),
             "the flood rises with the flow over bankfull, from nothing at the bank");
 
         ReachStage Stage(double flow, bool ice = false) => RiverStage.Read(reach, flow, ice ? double.MaxValue : 0);
         ReachStage Usual(int r) => RiverStage.Read(network.Reaches[r], network.Reaches[r].Flow, 0);
-        FloodLevels banked = plains.Levels(r => r == reach.Id ? Stage(reach.BankfullFlow * 0.9) : Usual(r));
-        FloodLevels flood = plains.Levels(r => r == reach.Id ? Stage(reach.BankfullFlow * 3) : Usual(r));
-        FloodLevels frozen = plains.Levels(r => r == reach.Id ? Stage(reach.BankfullFlow * 3, ice: true) : Usual(r));
+        FloodLevels banked = plains.Levels(r => r == reach.Id ? Stage(reach.FullFlow * 0.9) : Usual(r));
+        FloodLevels flood = plains.Levels(r => r == reach.Id ? Stage(reach.FullFlow * 3) : Usual(r));
+        FloodLevels frozen = plains.Levels(r => r == reach.Id ? Stage(reach.FullFlow * 3, ice: true) : Usual(r));
         int[] own = [.. plains.Nodes.Where(n => plains.ReachOf(n) == reach.Id)];
         int[] wet = [.. own.Where(n => !double.IsNaN(flood.LevelAt(n)))];
         Console.WriteLine($"floods: floodplains {plains.Nodes.Length} nodes built in {buildMs:F0} ms; reach {reach.Id} ({reach.Flow:F0} m3/s) at three times bankfull floods {wet.Length} of its {own.Length} nodes");
@@ -41,12 +43,12 @@ internal static class FloodChecks
         Check.That(wet.All(n => flood.LevelAt(n) > plains.Ground(n)), "a flood stands only over ground below it");
 
         // Once the river falls back within its banks the plain drains, no faster than its recession.
-        FloodLevels draining = plains.Levels(r => r == reach.Id ? Stage(reach.BankfullFlow * 0.9) : Usual(r), flood, 1);
-        FloodLevels drained = plains.Levels(r => r == reach.Id ? Stage(reach.BankfullFlow * 0.9) : Usual(r), flood, 1000);
+        FloodLevels draining = plains.Levels(r => r == reach.Id ? Stage(reach.FullFlow * 0.9) : Usual(r), flood, 1);
+        FloodLevels drained = plains.Levels(r => r == reach.Id ? Stage(reach.FullFlow * 0.9) : Usual(r), flood, 1000);
         Check.That(draining.Count > 0 && wet.All(n => double.IsNaN(draining.LevelAt(n))
                 ? flood.LevelAt(n) - FloodPlains.RecessionMetresPerHour <= plains.Ground(n)
                 : Math.Abs(draining.LevelAt(n) - (flood.LevelAt(n) - FloodPlains.RecessionMetresPerHour)) < 1e-3)
-            && drained.Count == 0 && plains.Levels(r => r == reach.Id ? Stage(reach.BankfullFlow * 3, ice: true) : Usual(r), flood, 1).Count == 0,
+            && drained.Count == 0 && plains.Levels(r => r == reach.Id ? Stage(reach.FullFlow * 3, ice: true) : Usual(r), flood, 1).Count == 0,
             "after the river falls back the plain drains a little an hour until the ground shows; a freeze ends the flood");
 
         int node = wet.MaxBy(n => flood.LevelAt(n) - plains.Ground(n));

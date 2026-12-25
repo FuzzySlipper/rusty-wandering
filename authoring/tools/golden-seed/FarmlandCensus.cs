@@ -1,5 +1,6 @@
 using System.Globalization;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace GoldenSeed;
 
@@ -72,7 +73,7 @@ internal static class FarmlandCensus
             if (band == FarmBand.None && cell.Quality < farmland.Design.LeastQuality)
             {
                 poor++;
-                if (MapRegions.For(map).Drainage.Network.OnFloodplain(node)) floodplain++;
+                if (MapRegions.For(map).Drainage.Network.OnFloodPlain(node)) floodplain++;
             }
         }
 
@@ -160,13 +161,13 @@ internal static class FarmlandCensus
         int riverSize = cell < grid.Spacing / 4 ? 2 : 1;
         foreach (Reach reach in drainage.Network.Reaches)
         {
-            if (reach.Flow < WaterNetwork.CanoeFlow) continue;
+            if (reach.Flow < RiverShaping.Waterways.CanoeFlow) continue;
             for (int i = 1; i < reach.Nodes.Length; i++)
                 Edge(grid.X(reach.Nodes[i - 1]), grid.Z(reach.Nodes[i - 1]), grid.X(reach.Nodes[i]), grid.Z(reach.Nodes[i]), (50, 90, 170), riverSize);
         }
 
-        if (TrailNetwork.For(map) is TrailNetwork trails)
-            foreach ((int a, int b, int _) in trails.Edges)
+        if (SettledLand.Trails(map) is TrailNetwork trails)
+            foreach ((int a, int b, int _) in trails.Steps)
                 Edge(grid.X(a), grid.Z(a), grid.X(b), grid.Z(b), (110, 60, 30), 1);
 
         int scale = cell < grid.Spacing / 4 ? 2 : 1;

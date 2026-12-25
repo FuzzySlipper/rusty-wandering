@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
@@ -46,14 +47,13 @@ internal static class Settlements
     /// A settlement stands on dry ground off the floodplain within this many lattice cells of its candidate, or a cell past its
     /// river's floodplain where that reaches farther: a great river's floodplain is kilometres wide (#11426).
     /// </summary>
-    private const int StandSearchCells = 8;
-    private const double DryMetres = 1;
+    internal const int StandSearchCells = 8;
 
     /// <summary>How many lattice cells a settlement on a reach is looked for about its candidate.</summary>
-    internal static int StandCells(WaterNetwork network, int reach) => Math.Max(StandSearchCells, network.FloodplainCells(network.Reaches[reach]) + 1);
+    internal static int StandCells(Waterways network, int reach) => Math.Max(StandSearchCells, network.FloodPlainNodes(network.Reaches[reach]) + 1);
 
     /// <summary>The farthest a settlement on a reach is chosen from its candidate on the water (m): the stand search's corner.</summary>
-    internal static double StandReachMetres(WaterNetwork network, int reach) => StandCells(network, reach) * MapDrainage.Spacing * Math.Sqrt(2);
+    internal static double StandReachMetres(Waterways network, int reach) => StandCells(network, reach) * MapDrainage.Spacing * Math.Sqrt(2);
 
     /// <summary>How far past the river's half width its bank is taken to begin (m).</summary>
     private const double BankMarginMetres = 2;
@@ -545,73 +545,29 @@ internal static class Settlements
         DesignSettlementKind? townTargets = field?.Design.Of(SettlementKind.Town);
         int townCount = TownCountFor(design);
         double spacing = SpacingFor(design);
-        WaterNetwork network = drainage.Network;
-        MapGrid grid = network.Grid;
+        Waterways network = drainage.Network;
+        MapGrid grid = MapSteps.Of(network.Grid);
         double radius = continent.Radius;
         bool Playable(double x, double z) => design is null
             || (design.LandAt(x / radius, z / radius) is not { Forbidden: true } && !design.BeyondFrontier(x / radius, z / radius) && !design.InNeck(x / radius, z / radius));
         double Temperature(int node) => continent.Sample(grid.X(node), grid.Z(node)).Temperature;
-        // A reach's last land node: its outlet is the sea at a mouth, the confluence otherwise.
-        int Shore(Reach reach) => reach.Nodes.Length > 1 && reach.Mouth ? reach.Nodes[^2] : reach.Outlet;
-
-        bool Dry(int i) => drainage.ElevationAt(i) >= GenerationConstants.WaterLevel + DryMetres && !network.OnFloodplain(i);
-        // Exposure: the mean fetch (open water before land, up to a cap) over every bearing, as a share of
-        // the cap. An open coast is about a half; a bay, an estuary or water behind islands much less.
-        double Exposure(int node)
-        {
-            double fetch = 0;
-            for (int b = 0; b < ShelterBearings; b++)
-            {
-                double angle = 2 * Math.PI * b / ShelterBearings, dx = Math.Cos(angle), dz = Math.Sin(angle), d = grid.Spacing;
-                for (; d <= OpenSeaMetres; d += grid.Spacing)
-                {
-                    double x = grid.X(node) + (dx * d), z = grid.Z(node) + (dz * d);
-                    if (Math.Abs(x) > grid.Radius || Math.Abs(z) > grid.Radius) { d = OpenSeaMetres; break; }
-                    // The continent's broad sea, without river channels: the drainage lattice's heights carry local
-                    // relief over the water, and a sample's carved channel would wall the mouth in.
-                    if (continent.Broad(x, z).Elevation >= GenerationConstants.WaterLevel) break;
-                }
-
-                fetch += Math.Min(d, OpenSeaMetres);
-            }
-
-            return fetch / ShelterBearings / OpenSeaMetres;
-        }
-
-        double Flatness(int node)
-        {
-            int cx = node % grid.Side, cz = node / grid.Side, land = 0, flat = 0;
-            int[] offsets = grid.Offsets();
-            for (int dz = -FlatCells; dz <= FlatCells; dz++)
-            for (int dx = -FlatCells; dx <= FlatCells; dx++)
-            {
-                int x = cx + dx, z = cz + dz;
-                if (x <= 0 || z <= 0 || x >= grid.Segments || z >= grid.Segments || (dx * dx) + (dz * dz) > FlatCells * FlatCells) continue;
-                int i = (z * grid.Side) + x;
-                if (drainage.ElevationAt(i) < GenerationConstants.WaterLevel) continue;
-                land++;
-                double steepest = offsets.Max(o => Math.Abs(drainage.ElevationAt(i + o) - drainage.ElevationAt(i)));
-                if (steepest / grid.Spacing <= FlatGradient) flat++;
-            }
-
-            return land == 0 ? 0 : flat / (double)land;
-        }
+        LivingLand land = field?.Land ?? SettlementField.LandOf(continent, design, drainage);
 
         // The port: a calm, playable river mouth, scored on its river's flow, its shelter from the open
         // sea and the flat land about it for a city (#9875 review); the great river's mouth first where it is one (#11426).
         int trunkMouth = GreatRiverCourse.For(design, continent.Configuration.GeographyNoiseSeed) is GreatRiverCourse river
             && GreatRiverTrunk.MouthOf(network, river, radius) is Reach trunk ? trunk.Id : -1;
         List<(Reach Reach, double Shelter, double Flat, double Score)> harbours = [.. network.Mouths
-            .Where(reach => reach.Class >= Navigability.Canoe && Playable(grid.X(Shore(reach)), grid.Z(Shore(reach)))
-                && Temperature(Shore(reach)) is >= CalmCoolest and <= CalmWarmest)
+            .Where(reach => reach.Class >= Navigability.Canoe && Playable(grid.X(reach.Shore), grid.Z(reach.Shore))
+                && Temperature(reach.Shore) is >= CalmCoolest and <= CalmWarmest)
             .Select(reach =>
             {
-                double shelter = 1 - Exposure(reach.SeaNode), flat = Flatness(Shore(reach));
+                double shelter = land.Shelter(reach.SeaNode, OpenSeaMetres, ShelterBearings), flat = land.FlatShare(reach.Shore, FlatGradient, FlatCells);
                 return (reach, shelter, flat, reach.Flow * (1 + (ShelterWeight * shelter)) * (FlatFloor + ((1 - FlatFloor) * flat)));
             })
             .OrderByDescending(h => h.reach.Id == trunkMouth).ThenByDescending(h => h.Item4).ThenBy(h => h.reach.Id)];
         if (harbours.Count == 0)
-            harbours = [.. network.Mouths.Where(reach => Playable(grid.X(Shore(reach)), grid.Z(Shore(reach))))
+            harbours = [.. network.Mouths.Where(reach => Playable(grid.X(reach.Shore), grid.Z(reach.Shore)))
                 .OrderByDescending(reach => reach.Flow).Select(reach => (reach, 0.0, 0.0, reach.Flow))];
         double largestFlow = harbours.Count == 0 ? 0 : harbours.Max(h => h.Reach.Flow);
 
@@ -626,7 +582,7 @@ internal static class Settlements
             chosen.Any(s => Math.Sqrt(((s.X - x) * (s.X - x)) + ((s.Z - z) * (s.Z - z))) < spacing)
             || holds.Any(h => Math.Sqrt(((h.X - x) * (h.X - x)) + ((h.Z - z) * (h.Z - z))) < spacing);
         // Every rule holds where a settlement finally stands, not only at the river it was drawn to (#9875 review).
-        bool Usable(int i) => Dry(i) && Playable(grid.X(i), grid.Z(i)) && !Crowded(grid.X(i), grid.Z(i));
+        bool Usable(int i) => land.IsDry(i) && Playable(grid.X(i), grid.Z(i)) && !Crowded(grid.X(i), grid.Z(i));
         // A town stands in settled country only (#11425): the field where it stands reaches the town's least.
         bool TownUsable(int i) => Usable(i) && (field is null || field.At(i, SettlementKind.Town) >= (townTargets?.LeastField ?? 0));
         // And where its town is seated, beside its water: not on a deep canyon's floor or walls (#11247).
@@ -635,7 +591,7 @@ internal static class Settlements
         Reach? port = null;
         foreach ((Reach reach, double shelter, double flat, double score) in harbours)
         {
-            if (Stand(grid, Shore(reach), Usable, StandCells(network, reach.Id)) is not int site) continue;
+            if (network.Grid.NearestWhere(reach.Shore, Usable, StandCells(network, reach.Id)) is not int site) continue;
             // The start port is the capital (#11482), the one port set above every other.
             double px = grid.X(site), pz = grid.Z(site);
             ResolvedValley portValley = WorldValley.Resolve(continent, drainage, keldMouth, reach.Id, px, pz);
@@ -661,18 +617,12 @@ internal static class Settlements
         foreach (int head in network.CanoeHeads.Except(network.BoatHeads))
             candidates.Add((network.Reaches[head].Source, head, SettlementReason.CanoeHead, Weigh(head, CanoeHeadWeight)));
         // Where a lake spills into its river (#9876): the outflow's first node below the lake.
-        foreach (LakeNode lake in network.Lakes)
-        {
-            if (lake.Outflow < 0) continue;
-            HashSet<int> under = [.. lake.Nodes];
-            int[] course = network.Reaches[lake.Outflow].Nodes;
-            int last = Array.FindLastIndex(course, under.Contains);
-            if (last >= 0 && last + 1 < course.Length)
-                candidates.Add((course[last + 1], lake.Outflow, SettlementReason.LakeOutlet, Weigh(lake.Outflow, LakeOutletWeight)));
-        }
+        foreach (LakeOnTheWay lake in network.Lakes)
+            if (network.Below(lake) is int below and >= 0)
+                candidates.Add((below, lake.Outflow, SettlementReason.LakeOutlet, Weigh(lake.Outflow, LakeOutletWeight)));
         foreach (Reach mouth in network.Mouths)
             if (mouth.Id != port.Id && mouth.Class >= Navigability.Boat)
-                candidates.Add((Shore(mouth), mouth.Id, SettlementReason.Harbour, Weigh(mouth.Id, HarbourWeight)));
+                candidates.Add((mouth.Shore, mouth.Id, SettlementReason.Harbour, Weigh(mouth.Id, HarbourWeight)));
 
         // A river town stands on fresh water (#11482): never at a mouth on the open sea, which is a port's.
         bool Fresh(int reach) => !SettledLand.OnSaltWater(continent, network, network.Reaches[reach]);
@@ -681,7 +631,7 @@ internal static class Settlements
             .OrderByDescending(c => network.MouthOf(c.Reach) == port.Id).ThenByDescending(c => c.Score).ThenBy(c => c.Node))
         {
             if (chosen.Count >= townCount + 1) break;
-            if (Temperature(node) < TownCoolest || Stand(grid, node, TownUsable, StandCells(network, reach)) is not int site) continue;
+            if (Temperature(node) < TownCoolest || network.Grid.NearestWhere(node, TownUsable, StandCells(network, reach)) is not int site) continue;
             double sx = grid.X(site), sz = grid.Z(site);
             ResolvedValley valley = WorldValley.Resolve(continent, drainage, keldMouth, reach, sx, sz);
             bool keldAnchored = keldTrunk.Contains(reach);
@@ -694,25 +644,6 @@ internal static class Settlements
         }
 
         return chosen;
-    }
-
-    /// <summary>The nearest lattice node to a candidate (within <paramref name="cells"/>) where a settlement may stand, or null if none is near.</summary>
-    internal static int? Stand(MapGrid grid, int node, Func<int, bool> usable, int cells = StandSearchCells)
-    {
-        int cx = node % grid.Side, cz = node / grid.Side, best = -1;
-        int bestDistance = int.MaxValue;
-        for (int dz = -cells; dz <= cells; dz++)
-        for (int dx = -cells; dx <= cells; dx++)
-        {
-            int x = cx + dx, z = cz + dz, distance = (dx * dx) + (dz * dz);
-            if (x < 0 || z < 0 || x > grid.Segments || z > grid.Segments || distance >= bestDistance) continue;
-            int i = (z * grid.Side) + x;
-            if (!usable(i)) continue;
-            best = i;
-            bestDistance = distance;
-        }
-
-        return best < 0 ? null : best;
     }
 
     /// <summary>The seed a continent's settlement names are drawn from.</summary>

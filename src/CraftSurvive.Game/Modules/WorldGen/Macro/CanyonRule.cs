@@ -1,3 +1,5 @@
+using RustyWorlds.Land;
+
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>Which of the canyon rule's conditions a place meets (#11227), for showing where the rule acts and why not.</summary>
@@ -105,7 +107,7 @@ internal static class CanyonRule
     /// </summary>
     internal static IReadOnlyList<CanyonPlan> Plan(WorldMap continent, MapDrainage drainage, ContinentDesign? design)
     {
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         MapGrid grid = drainage.Grid;
         IReadOnlyList<Reach> reaches = network.Reaches;
         double[] baseLevel = BaseLevels(reaches, drainage);

@@ -2,6 +2,8 @@ using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 /// <summary>
 /// The river stage (#9878), on the default continent: deterministic for a time, a year about each reach's
@@ -29,7 +31,7 @@ internal static class StageChecks
 
     internal static void Run(WorldMap continent, TerrainRecipe recipe)
     {
-        WaterNetwork network = MapRegions.For(continent).Drainage.Network;
+        Waterways network = MapRegions.For(continent).Drainage.Network;
         RiverStage stage = new(network, continent, WeatherField.For(continent));
         System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 
@@ -115,7 +117,7 @@ internal static class StageChecks
     /// The water owner says which body it sampled (#9877 review): a river's reach, a lake's id, the sea; two
     /// reaches or two lakes are told apart, and a batch query says what point queries do.
     /// </summary>
-    private static void BodiesAreTold(WaterNetwork network, TerrainRecipe recipe)
+    private static void BodiesAreTold(Waterways network, TerrainRecipe recipe)
     {
         WaterModel water = new(recipe);
         List<(long X, long Z)> columns = [];
@@ -133,7 +135,7 @@ internal static class StageChecks
             }
         }
 
-        foreach (Reach reach in network.Reaches.Where(r => r.Flow > WaterNetwork.CanoeFlow).OrderByDescending(r => r.Flow).Take(12))
+        foreach (Reach reach in network.Reaches.Where(r => r.Flow > RiverShaping.Waterways.CanoeFlow).OrderByDescending(r => r.Flow).Take(12))
         {
             if (found.Count(id => id.Kind == WaterBody.River) >= 2) break;
             int node = reach.Nodes[reach.Nodes.Length / 2];
@@ -209,12 +211,12 @@ internal static class StageChecks
     }
 
     /// <summary>The water owner puts a river at its reach's stage, bares it when dry and freezes it when iced.</summary>
-    private static void WaterOwnerFollowsTheStage(WaterNetwork network, TerrainRecipe recipe)
+    private static void WaterOwnerFollowsTheStage(Waterways network, TerrainRecipe recipe)
     {
         WaterModel water = new(recipe);
         (long X, long Z)? column = null;
         int reach = -1;
-        foreach (Reach candidate in network.Reaches.Where(r => r.Flow > WaterNetwork.CanoeFlow).OrderByDescending(r => r.Flow).Take(40))
+        foreach (Reach candidate in network.Reaches.Where(r => r.Flow > RiverShaping.Waterways.CanoeFlow).OrderByDescending(r => r.Flow).Take(40))
         {
             int node = candidate.Nodes[candidate.Nodes.Length / 2];
             long cx = (long)network.Grid.X(node), cz = (long)network.Grid.Z(node);

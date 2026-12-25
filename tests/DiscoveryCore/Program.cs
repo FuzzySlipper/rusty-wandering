@@ -4,6 +4,7 @@ using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
+using Navigability = RustyWorlds.Land.Navigability;
 
 // Point-of-interest placement, checked without a runtime: that a site is a pure
 // function of the contract and its anchor cell, that the ground gates the kind it can

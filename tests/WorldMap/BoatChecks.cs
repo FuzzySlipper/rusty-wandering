@@ -3,6 +3,7 @@ using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
 
 /// <summary>
 /// River travel (#9879): the craft's rules, the float a boat rides in first person, and journeys planned
@@ -52,7 +53,7 @@ internal static class BoatChecks
 
     internal static void Run(WorldMap continent, TerrainRecipe recipe)
     {
-        WaterNetwork network = MapRegions.For(continent).Drainage.Network;
+        Waterways network = MapRegions.For(continent).Drainage.Network;
         TravelCostModel land = new(continent);
         IReadOnlyList<Settlement> settlements = Settlements.For(continent);
         Settlement port = settlements.First(s => s.Kind == SettlementKind.Port);
@@ -96,7 +97,7 @@ internal static class BoatChecks
         // the estuary where the water is the sea's (#11227: the frontier's rainier crests split the port river's last reach there).
         WaterSample? fastest = null;
         Vector2 along = Vector2.Zero;
-        foreach (Reach great in network.Reaches.Where(r => r.Flow > WaterNetwork.CanoeFlow).OrderByDescending(r => r.Flow).Take(GreatReachesTried))
+        foreach (Reach great in network.Reaches.Where(r => r.Flow > RiverShaping.Waterways.CanoeFlow).OrderByDescending(r => r.Flow).Take(GreatReachesTried))
         {
             // Its way downstream across its middle, from a few nodes above to a few below; a reach too short to give one is passed over.
             int middle = great.Nodes.Length / 2, node = great.Nodes[middle];

@@ -4,6 +4,7 @@ using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -13,7 +14,7 @@ namespace CraftSurvive.Game.Modules.People;
 /// <item><c>people.actors</c> — resident state beacons, facing arrows, activity labels, live Engine nav polylines, and per-doorway indoor occupant counts.</item>
 /// <item><c>people.anchors</c> — semantic town anchors distinguishing covered vs uncovered spots.</item>
 /// <item><c>people.nav</c> — active town <see cref="TownPeopleNavigation"/> (<c>GridId = 2000</c>) walkable support &amp; blocked cells cached around observer focus.</item>
-/// <item><c>people.trails</c> — <see cref="WalkedTrails"/> smoothed overland paths and live <c>OnTrail</c> travellers near focus.</item>
+/// <item><c>people.trails</c> — <see cref="TrailPaths"/> smoothed overland paths and live <c>OnTrail</c> travellers near focus.</item>
 /// </list>
 /// Registered directly with <see cref="DebugOverlayHost"/> so disabled layers incur zero runtime cost.
 /// </summary>
@@ -61,7 +62,7 @@ internal static class PeopleDebugOverlays
     /// <summary>Creates the four People domain overlay layers ready to register with <see cref="DebugOverlayHost"/>.</summary>
     internal static IReadOnlyList<IDebugOverlayLayer> CreateLayers(
         Func<TownPeopleSim?> getSim,
-        Func<TrailNetwork?> getTrails,
+        Func<TrailPaths?> getTrails,
         Func<Vector3, float, IReadOnlyList<ActiveTownPersonSnapshot>> travellersNear,
         Func<double, double, double> groundAt)
     {
@@ -86,7 +87,7 @@ internal static class PeopleDebugOverlays
             new DelegateDebugOverlayLayer(
                 TrailsLayerName,
                 GroupName,
-                "WalkedTrails smoothed overland roads and live OnTrail travellers near observer focus",
+                "TrailPaths smoothed overland roads and live OnTrail travellers near observer focus",
                 (ctx, items) => CollectTrails(getTrails(), travellersNear, groundAt, ctx, items)),
         ];
     }
@@ -220,7 +221,7 @@ internal static class PeopleDebugOverlays
     }
 
     internal static void CollectTrails(
-        TrailNetwork? trails,
+        TrailPaths? trails,
         Func<Vector3, float, IReadOnlyList<ActiveTownPersonSnapshot>> travellersNear,
         Func<double, double, double> groundAt,
         DebugOverlayContext context,
@@ -232,7 +233,7 @@ internal static class PeopleDebugOverlays
 
         if (trails is not null)
         {
-            foreach ((int _, (double X, double Z)[] pts) in trails.Walked.Paths)
+            foreach ((int _, (double X, double Z)[] pts) in trails.Paths)
             {
                 for (int i = 0; i + 1 < pts.Length; i++)
                 {

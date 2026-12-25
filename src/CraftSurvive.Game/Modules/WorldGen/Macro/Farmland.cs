@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
@@ -181,7 +182,7 @@ internal sealed class Farmland
             if (candidate.Walked is not Dictionary<int, double> walked || !walked.TryGetValue(node, out double at)) continue;
             double scrub = candidate.Hinterland!.ScrubMetres;
             if (held is FarmCell before && !(at / scrub < before.Cost / heldScrub)) continue;
-            held = new FarmCell((short)candidate.Index, (float)at, walker.Quality(node), walker.OnFloodplain(node));
+            held = new FarmCell((short)candidate.Index, (float)at, walker.Quality(node), walker.OnFloodPlain(node));
             heldScrub = scrub;
         }
 
@@ -324,7 +325,7 @@ internal sealed class Farmland
         private readonly ContinentDesign design;
         private readonly DesignFarmland farmland;
         private readonly MapDrainage drainage;
-        private readonly WaterNetwork network;
+        private readonly Waterways network;
         private readonly double radius;
         private readonly int[] offsets;
         private readonly Lazy<Dictionary<int, double>> riverCost;
@@ -346,7 +347,7 @@ internal sealed class Farmland
 
         internal MapGrid Grid { get; }
 
-        internal bool OnFloodplain(int node) => network.OnFloodplain(node);
+        internal bool OnFloodPlain(int node) => network.OnFloodPlain(node);
 
         // The rivers a step out crosses: canoe rivers, and the boat rivers and great river dearer still; streams cost nothing.
         private Dictionary<int, double> RiverCosts()
@@ -402,7 +403,7 @@ internal sealed class Farmland
         {
             MapGrid grid = Grid;
             int seat = grid.Nearest(hinterland.Settlement.X, hinterland.Settlement.Z);
-            if (Settlements.Stand(grid, seat, Passable) is not int start) return null;
+            if (network.Grid.NearestWhere(seat, Passable, Settlements.StandSearchCells) is not int start) return null;
             Dictionary<int, double> cost = [];
             PriorityQueue<int, double> open = new();
             double first = Distance(hinterland.Settlement.X, hinterland.Settlement.Z, grid.X(start), grid.Z(start));

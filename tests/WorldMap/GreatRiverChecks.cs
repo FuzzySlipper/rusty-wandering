@@ -2,6 +2,8 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 /// <summary>
 /// The great central river (#11426): its course keeps clear of the ranges and varies with the seed, a design that draws it
@@ -69,7 +71,7 @@ internal static class GreatRiverChecks
         if (trunk is null) return;
         Console.WriteLine($"great river, seed {seed}: course {trunk.Course.Choice + 1}, {trunk.LengthMetres / 1000:F0} km, {trunk.CatchmentShare:P1} of {trunk.InteriorSquareKilometres:F0} km², {trunk.Mouth.Flow:F0} m³/s, floodplain median {trunk.FloodplainMetres.Median:F0} m widest {trunk.FloodplainMetres.Widest:F0} m, {trunk.Tributaries.Canoe} canoe tributaries");
         Check.That(trunk.CatchmentShare >= LeastShare, $"seed {seed}: the trunk drains a large share of the playable land ({trunk.CatchmentShare:P1}, at least {LeastShare:P0})");
-        Check.That(trunk.Mouth.Flow >= WaterNetwork.GreatFlow && trunk.Mouth.Class == Navigability.Great, $"seed {seed}: the trunk is a great river at its mouth ({trunk.Mouth.Flow:F0} m³/s)");
+        Check.That(trunk.Mouth.Flow >= RiverShaping.Waterways.GreatFlow && trunk.Mouth.Class == Navigability.Great, $"seed {seed}: the trunk is a great river at its mouth ({trunk.Mouth.Flow:F0} m³/s)");
         Check.That(trunk.LengthMetres >= LeastLengthMetres, $"seed {seed}: the trunk runs the interior ({trunk.LengthMetres / 1000:F0} km)");
         Check.That(trunk.Tributaries.Canoe >= LeastCanoeTributaries, $"seed {seed}: tributaries gather into the trunk ({trunk.Tributaries.Canoe} canoe rivers join it)");
         Check.That(trunk.Mouth.Channel == ChannelType.Estuary, $"seed {seed}: the trunk meets the sea in an estuary ({trunk.Mouth.Channel})");

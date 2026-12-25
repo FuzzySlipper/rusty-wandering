@@ -3,6 +3,9 @@ using System.Globalization;
 using System.Text;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
+using LakeKind = CraftSurvive.Game.Modules.WorldGen.LakeKind;
 
 namespace MapLab;
 
@@ -15,7 +18,7 @@ internal static class TownCensus
 {
     private const int Scale = 2;
 
-    private sealed record Row(ulong Seed, double Seconds, WaterNetwork Network, IReadOnlyList<Settlement> Settlements, double FloodplainKm2, IReadOnlyList<Lake> Lakes);
+    private sealed record Row(ulong Seed, double Seconds, Waterways Network, IReadOnlyList<Settlement> Settlements, double FloodplainKm2, IReadOnlyList<Lake> Lakes);
 
     internal static int Run(Dictionary<string, List<string>> options, int size, MapRecipe recipe, ContinentDesign? design, string output)
     {
@@ -33,12 +36,12 @@ internal static class TownCensus
             table.AppendLine(text);
         }
 
-        Line(Invariant($"network and settlement census: size={size}m design={design?.Name ?? "none"} budget={WaterBudget.RunoffMetresPerYear * 1000:F0} mm; canoe>={WaterNetwork.CanoeFlow} boat>={WaterNetwork.BoatFlow} great>={WaterNetwork.GreatFlow} m3/s; {Settlements.TownCountFor(design)} towns, {Settlements.SpacingFor(design) / 1000:F0} km apart"));
+        Line(Invariant($"network and settlement census: size={size}m design={design?.Name ?? "none"} budget={WaterBudget.RunoffMetresPerYear * 1000:F0} mm; canoe>={RiverShaping.Waterways.CanoeFlow} boat>={RiverShaping.Waterways.BoatFlow} great>={RiverShaping.Waterways.GreatFlow} m3/s; {Settlements.TownCountFor(design)} towns, {Settlements.SpacingFor(design) / 1000:F0} km apart"));
         Line("seed   | s     | reaches | canoe/boat/great km | mouths c/b/g | confluences | heads boat/canoe | floodplain km2 | port m3/s @ km, shelter, flat (* not the largest flow) | towns (reason, m3/s, up the port river?)");
         foreach (Row r in rows)
         {
-            WaterNetwork n = r.Network;
-            double Km(Navigability c) => n.Reaches.Where(reach => reach.Class >= c).Sum(reach => reach.LengthMetres) / 1000;
+            Waterways n = r.Network;
+            double Km(Navigability c) => n.Reaches.Where(reach => reach.Class >= c).Sum(reach => reach.Length) / 1000;
             int Mouths(Navigability c) => n.Mouths.Count(m => m.Class >= c);
             int confluences = n.Confluences.Count(c => c.Inflows.Count(i => n.Reaches[i].Class >= Navigability.Canoe) >= 2);
             Settlement? port = r.Settlements.FirstOrDefault(s => s.Kind == SettlementKind.Port);
@@ -52,7 +55,7 @@ internal static class TownCensus
         {
             Line("lakes (kind: area km2, depth m, closed, inflow m3/s, evaporation m/yr; outflow reach flow):");
             foreach (Row r in rows)
-                Line(Invariant($"  {r.Seed,-6} {string.Join("; ", r.Lakes.Select(l => Invariant($"{l.Kind} {l.AreaSquareKilometres:F0} km2 {l.MaximumDepth:F0} m{(l.Closed ? " closed" : "")} in {l.InflowFlow:F0} ev {l.EvaporationMetres:F1}{(r.Network.Lakes.FirstOrDefault(n => n.Id == l.Id) is { Outflow: >= 0 } node ? Invariant($" out {r.Network.Reaches[node.Outflow].Flow:F0}") : "")}")))}"));
+                Line(Invariant($"  {r.Seed,-6} {string.Join("; ", r.Lakes.Select(l => Invariant($"{l.Kind} {l.AreaSquareKilometres:F0} km2 {l.MaximumDepth:F0} m{(l.Closed ? " closed" : "")} in {l.InflowFlow:F0} ev {l.EvaporationMetres:F1}{(r.Network.Lakes.FirstOrDefault(n => n.Lake.Id == l.Id) is { Outflow: >= 0 } node ? Invariant($" out {r.Network.Reaches[node.Outflow].Flow:F0}") : "")}")))}"));
             foreach (LakeKind kind in Enum.GetValues<LakeKind>())
             {
                 Lake[] all = [.. rows.SelectMany(r => r.Lakes).Where(l => l.Kind == kind)];
@@ -83,10 +86,10 @@ internal static class TownCensus
         MapDrainage drainage = new(map);
         IReadOnlyList<Settlement> settlements = Settlements.Choose(map, design, drainage);
         double seconds = clock.Elapsed.TotalSeconds;
-        WaterNetwork network = drainage.Network;
-        MapGrid grid = network.Grid;
+        Waterways network = drainage.Network;
+        MapGrid grid = MapSteps.Of(network.Grid);
         int plain = 0;
-        for (int i = 0; i < grid.Count; i++) if (network.OnFloodplain(i)) plain++;
+        for (int i = 0; i < grid.Count; i++) if (network.OnFloodPlain(i)) plain++;
         Draw(map, drainage, settlements, design).Save(Path.Combine(output, $"towns-{seed}.png"));
         return new(seed, seconds, network, settlements, plain * grid.Spacing * grid.Spacing / 1e6, map.Lakes);
     }
@@ -94,8 +97,8 @@ internal static class TownCensus
     /// <summary>The map at half the drainage lattice: land by height, floodplain tinted, rivers by class, settlements ringed.</summary>
     private static Image Draw(WorldMap map, MapDrainage drainage, IReadOnlyList<Settlement> settlements, ContinentDesign? design)
     {
-        WaterNetwork network = drainage.Network;
-        MapGrid grid = network.Grid;
+        Waterways network = drainage.Network;
+        MapGrid grid = MapSteps.Of(network.Grid);
         int side = grid.Side / Scale;
         double top = map.Fields.Elevation.Max();
         Image image = new(side, side);
@@ -108,13 +111,13 @@ internal static class TownCensus
             double v = Math.Sqrt(Math.Clamp(h / top, 0, 1));
             double dim = design is not null && design.LandAt(grid.X(i) / map.Radius, grid.Z(i) / map.Radius) is { Forbidden: true } ? 0.5 : 1;
             (double R, double G, double B) colour = ((0.3 + (0.6 * v)) * dim, (0.42 + (0.5 * v)) * dim, (0.25 + (0.6 * v)) * dim);
-            if (network.OnFloodplain(i)) colour = (colour.R * 0.75, colour.G * 0.85, colour.B * 1.1 + 0.08);
+            if (network.OnFloodPlain(i)) colour = (colour.R * 0.75, colour.G * 0.85, colour.B * 1.1 + 0.08);
             image.Set(x, y, colour);
         }
 
-        foreach (LakeNode lake in network.Lakes)
+        foreach (LakeOnTheWay lake in network.Lakes)
         {
-            (double, double, double) water = lake.Lake.Kind switch
+            (double, double, double) water = map.Lakes[lake.Lake.Id].Kind switch
             {
                 LakeKind.Salt => (0.75, 0.85, 0.9),
                 LakeKind.Playa => (0.85, 0.8, 0.68),
@@ -125,7 +128,7 @@ internal static class TownCensus
 
         foreach (Reach reach in network.Reaches)
         {
-            if (reach.Class == Navigability.None && reach.Flow < WaterNetwork.CanoeFlow / 2) continue;
+            if (reach.Class == Navigability.None && reach.Flow < RiverShaping.Waterways.CanoeFlow / 2) continue;
             (double, double, double) colour = reach.Class switch
             {
                 Navigability.Great => (0.05, 0.3, 1),

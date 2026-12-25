@@ -1,5 +1,6 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.Travel;
 
@@ -35,7 +36,7 @@ internal static class Boats
     }
 
     /// <summary>A boat is built on, and boarded from, the bank of a river at least this large: a canoe river (#9875).</summary>
-    internal const double LeastFlow = WaterNetwork.CanoeFlow;
+    internal static readonly double LeastFlow = RiverShaping.Waterways.CanoeFlow;
 
     /// <summary>A boat is built within this distance of such a river's channel.</summary>
     internal const double BuildReachMetres = 400;

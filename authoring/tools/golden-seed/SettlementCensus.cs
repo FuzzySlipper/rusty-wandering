@@ -1,5 +1,6 @@
 using System.Globalization;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace GoldenSeed;
 
@@ -25,8 +26,8 @@ internal static class SettlementCensus
     /// </summary>
     private static void Types(WorldMap map, MapDrainage drainage, Settlement[] places, TrailNetwork? trails, Action<string> log, Func<double, string> km)
     {
-        WaterNetwork network = drainage.Network;
-        MapGrid grid = network.Grid;
+        Waterways network = drainage.Network;
+        MapGrid grid = MapSteps.Of(network.Grid);
         double Distance(Settlement a, Settlement b) => Math.Sqrt(((a.X - b.X) * (a.X - b.X)) + ((a.Z - b.Z) * (a.Z - b.Z)));
         log($"  types: capital {string.Join(", ", places.Where(p => p.Capital).Select(p => $"{p.Kind} {p.Name}").DefaultIfEmpty("none"))}; farmed "
             + string.Join(", ", SettledLand.Order.Select(kind => $"{places.Count(p => p.Kind == kind && p.Farmed)} of {places.Count(p => p.Kind == kind)} {kind}")));
@@ -34,7 +35,7 @@ internal static class SettlementCensus
         int[] water = [.. network.Reaches.Where(r => r.Class >= Navigability.Canoe).SelectMany(r => r.Nodes).Concat(network.Lakes.SelectMany(l => l.Nodes)).Distinct()];
         double[] back = [.. places.Where(p => p.Kind == SettlementKind.Hamlet)
             .Select(p => water.Min(n => Math.Sqrt(Math.Pow(grid.X(n) - p.X, 2) + Math.Pow(grid.Z(n) - p.Z, 2)))).Order()];
-        int pathed = trails is null ? 0 : places.Count(p => p.Kind == SettlementKind.Hamlet && trails.Anchors.ContainsKey(p.Key) && trails.Arms(trails.Anchors[p.Key]) > 0);
+        int pathed = trails is null ? 0 : places.Count(p => p.Kind == SettlementKind.Hamlet && trails.Places.ContainsKey(p.Key) && trails.Arms(trails.Places[p.Key]) > 0);
         if (back.Length > 0)
             log(FormattableString.Invariant($"    hamlets: from a canoe river or lake {km(back[0])}-{km(back[^1])} km, median {km(back[back.Length / 2])} km; {pathed} of {back.Length} reached by a path"));
         Settlement[] towns = [.. places.Where(p => p.Kind == SettlementKind.Town)];
@@ -44,7 +45,7 @@ internal static class SettlementCensus
             log($"    towns: {fresh} of {towns.Length} on fresh water, {towns.Count(t => t.Farmed)} farmed; farmsteads about each {farmsteads[0]}-{farmsteads[^1]}, median {farmsteads[farmsteads.Length / 2]}");
         Settlement[] posts = [.. places.Where(p => p.Kind == SettlementKind.TradingPost)];
         int onWater = posts.Count(p => p.Reason is SettlementReason.HeadPastTowns or SettlementReason.FarShore);
-        int trailEnd = trails is null ? 0 : posts.Count(p => trails.Anchors.ContainsKey(p.Key) && trails.Arms(trails.Anchors[p.Key]) > 0);
+        int trailEnd = trails is null ? 0 : posts.Count(p => trails.Places.ContainsKey(p.Key) && trails.Arms(trails.Places[p.Key]) > 0);
         int farmedNear = posts.Count(p => places.Any(q => q.Kind == SettlementKind.Farmstead && q.Parent == p.Name));
         log($"    trading posts: {posts.Count(p => p.Farmed)} of {posts.Length} farmed, {farmedNear} with farmsteads; {onWater} on a river or lake, {trailEnd} at a trail's end; nearest port or town {km(posts.Select(p => places.Where(q => Settlement.IsTown(q.Kind)).Min(q => Distance(p, q))).DefaultIfEmpty(0).Min())} km at the least");
     }
@@ -99,9 +100,9 @@ internal static class SettlementCensus
         foreach (Settlement place in places)
             log(FormattableString.Invariant($"    {place.Kind} {place.Name} at ({place.X / 1000:F1}, {place.Z / 1000:F1}) km, {place.Reason}{(place.Parent is null ? "" : $" about {place.Parent}")}, field {place.Field:F2}{(place.Farmed ? ", farmed" : "")}{(place.Capital ? ", the capital" : "")}"));
 
-        TrailNetwork? trails = TrailNetwork.For(map);
+        TrailNetwork? trails = SettledLand.Trails(map);
         Types(map, drainage, places, trails, log, Km);
-        if (trails is not null) Trails(trails, places, field.Design.Trails!, log, Km);
+        if (trails is not null) Trails(SettledLand.Country(map).Paths!, drainage, places, field.Design.Trails!, log, Km);
         // What the trails cost (#11454): the settled land laid again with them and without.
         clock.Restart();
         SettledLand.Lay(map, design, drainage, Settlements.For(map));
@@ -119,31 +120,32 @@ internal static class SettlementCensus
     /// The trails' census (#11454): whether every port, town and village is reached and all are joined, the routes' lengths and
     /// crossings, how far the routes merge, and the crossroads.
     /// </summary>
-    private static void Trails(TrailNetwork trails, Settlement[] places, DesignTrails design, Action<string> log, Func<double, string> km)
+    private static void Trails(TrailPaths paths, MapDrainage drainage, Settlement[] places, DesignTrails design, Action<string> log, Func<double, string> km)
     {
+        TrailNetwork trails = paths.Network;
         Settlement[] reached = [.. places.Where(p => p.Kind is SettlementKind.Port or SettlementKind.Town or SettlementKind.Village)];
         Settlement start = reached.First();
-        HashSet<int> joined = trails.Anchors.TryGetValue(start.Key, out int from) ? trails.Joined(from) : [];
-        int anchored = reached.Count(p => trails.Anchors.ContainsKey(p.Key));
-        Settlement[] apart = [.. reached.Where(p => !trails.Anchors.TryGetValue(p.Key, out int n) || !joined.Contains(n))];
+        HashSet<int> joined = trails.Places.TryGetValue(start.Key, out int from) ? trails.JoinedTo(from) : [];
+        int anchored = reached.Count(p => trails.Places.ContainsKey(p.Key));
+        Settlement[] apart = [.. reached.Where(p => !trails.Places.TryGetValue(p.Key, out int n) || !joined.Contains(n))];
         log($"  trails: {trails.Routes.Count} routes; {anchored} of {reached.Length} ports, towns and villages anchored, {reached.Length - apart.Length} joined to {start.Name}"
             + (apart.Length == 0 ? "" : $"; apart: {string.Join(", ", apart.Select(p => p.Name))}"));
-        double[] lengths = [.. trails.Routes.Select(r => r.LengthMetres).Order()];
+        double[] lengths = [.. trails.Routes.Select(r => r.Length).Order()];
         if (lengths.Length > 0)
             log(FormattableString.Invariant($"    route lengths {km(lengths[0])}-{km(lengths[^1])} km, median {km(lengths[lengths.Length / 2])} km, {km(lengths.Sum())} km in all"));
-        MapGrid grid = trails.Grid;
-        double laidLength = trails.Edges.Sum(e => Math.Sqrt(((grid.X(e.A) - grid.X(e.B)) * (grid.X(e.A) - grid.X(e.B))) + ((grid.Z(e.A) - grid.Z(e.B)) * (grid.Z(e.A) - grid.Z(e.B)))));
-        int shared = trails.Edges.Count(e => e.Uses > 1), busiest = trails.Edges.Select(e => e.Uses).DefaultIfEmpty().Max();
-        log(FormattableString.Invariant($"    merging: {km(laidLength)} km of trail on the ground for {km(lengths.Sum())} km of routes; {shared} of {trails.Edges.Count()} edges carry more than one route, the busiest {busiest}"));
-        log(FormattableString.Invariant($"    crossings: {trails.Routes.Sum(r => r.Streams)} streams, {trails.Routes.Sum(r => r.Fords)} fords, {trails.Routes.Sum(r => r.Wades)} wades, {trails.Routes.Sum(r => r.Bridges)} bridges; {trails.Routes.Sum(r => r.CanyonNodes)} canyon nodes"));
-        IReadOnlyList<TrailCrossroads> crossroads = trails.Crossroads(design.CrossroadsArms);
+        LandGrid grid = trails.Grid;
+        double laidLength = trails.Steps.Sum(e => Math.Sqrt(((grid.X(e.A) - grid.X(e.B)) * (grid.X(e.A) - grid.X(e.B))) + ((grid.Z(e.A) - grid.Z(e.B)) * (grid.Z(e.A) - grid.Z(e.B)))));
+        int shared = trails.Steps.Count(e => e.Uses > 1), busiest = trails.Steps.Select(e => e.Uses).DefaultIfEmpty().Max();
+        log(FormattableString.Invariant($"    merging: {km(laidLength)} km of trail on the ground for {km(lengths.Sum())} km of routes; {shared} of {trails.Steps.Count()} edges carry more than one route, the busiest {busiest}"));
+        log(FormattableString.Invariant($"    crossings: {trails.Routes.Sum(r => r.Streams)} streams, {trails.Routes.Sum(r => r.Fords)} fords, {trails.Routes.Sum(r => r.Wades)} wades, {trails.Routes.Sum(r => r.Bridges)} bridges; {trails.Routes.Sum(r => r.Nodes.Count(node => TrailRules.InCanyon(drainage, design, trails.Grid.X(node), trails.Grid.Z(node))))} canyon nodes"));
+        IReadOnlyList<int> crossroads = trails.Crossroads(design.CrossroadsArms);
         int villages = places.Count(p => p.Reason == SettlementReason.Crossroads);
-        log(FormattableString.Invariant($"    crossroads: {crossroads.Count} nodes where {design.CrossroadsArms}+ arms meet ({crossroads.Count(c => c.Arms >= 4)} of 4+); {villages} crossroads villages of {design.CrossroadsVillages} sought"));
+        log(FormattableString.Invariant($"    crossroads: {crossroads.Count} nodes where {design.CrossroadsArms}+ arms meet ({crossroads.Count(node => trails.Arms(node) >= 4)} of 4+); {villages} crossroads villages of {design.CrossroadsVillages} sought"));
         // Where to see them on foot: the middle of each of the paths nearest the start, for a teleport.
-        foreach ((int uses, (double X, double Z)[] points) in trails.Walked.Paths.OrderBy(p => Math.Abs(p.Points[p.Points.Length / 2].X - start.X) + Math.Abs(p.Points[p.Points.Length / 2].Z - start.Z)).Take(WalkedSamples))
+        foreach ((int uses, (double X, double Z)[] points) in paths.Paths.OrderBy(p => Math.Abs(p.Points[p.Points.Length / 2].X - start.X) + Math.Abs(p.Points[p.Points.Length / 2].Z - start.Z)).Take(WalkedSamples))
             log(FormattableString.Invariant($"    walked path of {uses} routes, {points.Length} points: its middle at {points[points.Length / 2].X:F0}, {points[points.Length / 2].Z:F0}"));
         foreach (TrailRoute route in trails.Routes)
-            log(FormattableString.Invariant($"    route {route.From} - {route.To}: {km(route.LengthMetres)} km, {route.Streams} streams, {route.Fords} fords, {route.Wades} wades, {route.Bridges} bridges"));
+            log(FormattableString.Invariant($"    route {route.From} - {route.To}: {km(route.Length)} km, {route.Streams} streams, {route.Fords} fords, {route.Wades} wades, {route.Bridges} bridges"));
     }
 
     /// <summary>The land by height (grey, sea dark), the town's settlement field (green, brighter where denser) and every place, as a binary PPM.</summary>
@@ -182,12 +184,12 @@ internal static class SettlementCensus
 
         foreach (Reach reach in drainage.Network.Reaches)
         {
-            if (reach.Flow < WaterNetwork.CanoeFlow) continue;
+            if (reach.Flow < RiverShaping.Waterways.CanoeFlow) continue;
             foreach (int node in reach.Nodes) Plot(grid.X(node), grid.Z(node), (50, 90, 170), 1);
         }
 
         if (trails is not null)
-            foreach ((int a, int b, int uses) in trails.Edges)
+            foreach ((int a, int b, int uses) in trails.Steps)
                 for (int t = 0; t <= 4; t++)
                     Plot(grid.X(a) + ((grid.X(b) - grid.X(a)) * t / 4), grid.Z(a) + ((grid.Z(b) - grid.Z(a)) * t / 4), uses > 2 ? ((byte)120, (byte)60, (byte)20) : ((byte)170, (byte)110, (byte)60), uses > 2 ? 2 : 1);
 

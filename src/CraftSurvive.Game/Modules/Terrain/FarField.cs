@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
 using Rusty.Engine.Heightfields;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.Terrain;
 

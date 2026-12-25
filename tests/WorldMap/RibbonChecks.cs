@@ -2,6 +2,8 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 /// <summary>
 /// Narrow streams as ribbons (#10191), on the default continent: a narrow reach's tile draws a ribbon over its water,
@@ -20,7 +22,7 @@ internal static class RibbonChecks
 
     internal static void Run(WorldMap continent, TerrainRecipe recipe)
     {
-        WaterNetwork network = MapRegions.For(continent).Drainage.Network;
+        Waterways network = MapRegions.For(continent).Drainage.Network;
         WaterModel water = new(recipe);
         StreamRibbons ribbons = new(water);
         (long X, long Z)? found = null;

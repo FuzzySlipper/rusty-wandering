@@ -32,6 +32,8 @@ internal static class RiverShaping
         // Banks go on through a lake and into the sea, as in every world so far. Letting them run out there makes other land, and so
         // takes a new generator version.
         BanksRunOut = 0,
+        // The same goes for the last metres of a river, which stand a little above the lake or sea it runs into.
+        LevelsOut = 0,
         QuietBanks = 2.5,
         Meander = 2.2,
         MeanderLength = 18,
@@ -45,6 +47,21 @@ internal static class RiverShaping
         DryingUp = 0.3,
         DryingUpInHeat = 1.7,
         PlayaShare = 0.25,
+    };
+
+    /// <summary>
+    /// What a canoe, a laden river boat and a great river's traffic need of a river (#9875), and how it floods (#9878): a wet climate's
+    /// rivers swell less against their mean than a dry one's. Towns, boats, trails and the stage all go by these.
+    /// </summary>
+    internal static WaterwaySettings Waterways { get; } = new()
+    {
+        CanoeFlow = 5, BoatFlow = 40, GreatFlow = 150,
+        CanoeGradient = 0.01, BoatGradient = 0.002, GreatGradient = 0.001,
+        FordGradient = 0.002,
+        DampSwelling = 3, DrySwelling = 7,
+        StormMargin = 1, FloodPlainWidths = 20,
+        IncisedGradient = 0.01, BraidGradient = 0.012, BraidExponent = -0.44,
+        Roughness = 0.035, Slowest = 0.2, Fastest = 3, LeastGradient = 1e-4,
     };
 
     /// <summary>At which wetness a river's water gives out, and from which it fills its channel.</summary>

@@ -1,5 +1,6 @@
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.Water;
 
@@ -55,7 +56,7 @@ internal sealed class RiverStage
     internal const double DryStreamFlow = 1;
     private const double DryShare = 0.15;
 
-    private readonly WaterNetwork network;
+    private readonly Waterways network;
     private readonly WeatherField weather;
     private readonly int[] order;
     private readonly int[] cellOf;
@@ -65,13 +66,13 @@ internal sealed class RiverStage
     private readonly double[] storage, flow, cold;
     private readonly List<int>[] upstream;
 
-    internal RiverStage(WaterNetwork network, WorldMap continent, WeatherField weather)
+    internal RiverStage(Waterways network, WorldMap continent, WeatherField weather)
     {
         this.network = network ?? throw new ArgumentNullException(nameof(network));
         this.weather = weather ?? throw new ArgumentNullException(nameof(weather));
         ArgumentNullException.ThrowIfNull(continent);
         int count = network.Reaches.Count;
-        MapGrid grid = network.Grid;
+        MapGrid grid = MapSteps.Of(network.Grid);
         upstream = new List<int>[count];
         foreach (Reach reach in network.Reaches)
             if (reach.Downstream >= 0) (upstream[reach.Downstream] ??= []).Add(reach.Id);
@@ -96,19 +97,20 @@ internal sealed class RiverStage
         storageHours = new double[count];
         foreach (Reach reach in network.Reaches)
         {
-            double above = upstream[reach.Id]?.Sum(u => network.Reaches[u].CatchmentSquareKilometres) ?? 0;
-            localMean[reach.Id] = WaterBudget.Flow(Math.Max(0, reach.CatchmentSquareKilometres - above));
-            storageHours[reach.Id] = Math.Max(reach.StorageHours, 1e-3);
+            double above = upstream[reach.Id]?.Sum(u => network.Reaches[u].Catchment) ?? 0;
+            localMean[reach.Id] = WaterBudget.Flow(Math.Max(0, reach.Catchment - above));
+            // How long the reach holds its water: its length over its mean velocity.
+            storageHours[reach.Id] = Math.Max(reach.Length / reach.Velocity / 3600, 1e-3);
         }
 
         // A lake holds a metre over its area per the mean flowing through it, on the reaches under it - between
         // its inflows and its outflow (#9876 review) - shared among them; a lake no reach runs under holds it on its outflow.
-        foreach (LakeNode lake in network.Lakes)
+        foreach (LakeOnTheWay lake in network.Lakes)
         {
-            int[] holders = lake.Interior.Length > 0 ? lake.Interior : lake.Outflow >= 0 ? [lake.Outflow] : [];
+            int[] holders = lake.Within.Length > 0 ? lake.Within : lake.Outflow >= 0 ? [lake.Outflow] : [];
             double through = lake.Outflow >= 0 ? mean[lake.Outflow] : holders.Select(r => mean[r]).DefaultIfEmpty(0).Max();
             if (holders.Length == 0 || through <= 0) continue;
-            double hours = Math.Clamp(lake.Lake.AreaSquareKilometres * 1e6 * LakeStorageMetres / through / 3600, LeastLakeHours, MostLakeHours);
+            double hours = Math.Clamp(lake.Lake.Area * 1e6 * LakeStorageMetres / through / 3600, LeastLakeHours, MostLakeHours);
             foreach (int r in holders) storageHours[r] += hours / holders.Length;
         }
 
@@ -219,7 +221,7 @@ internal sealed class RiverStage
         double stage = RiverGeometry.Stage(q, r.Width, r.Gradient) - RiverGeometry.Stage(r.Flow, r.Width, r.Gradient);
         bool ice = frost > IceDegreeHours * (1 + Math.Log10(1 + r.Flow));
         bool dry = r.Flow < DryStreamFlow && q < DryShare * r.Flow;
-        return new(q, r.Flow > 0 ? q / r.Flow : 1, r.BankfullFlow > 0 ? q / r.BankfullFlow : 0, stage, ice, dry);
+        return new(q, r.Flow > 0 ? q / r.Flow : 1, r.FullFlow > 0 ? q / r.FullFlow : 0, stage, ice, dry);
     }
 
     /// <summary>The air temperature over a reach now (product units).</summary>
@@ -328,7 +330,7 @@ internal sealed class RiverStage
 /// The river stage as it stood at one time (#9878): what play reads while the stage steps on off the
 /// update. Read-only, so any thread may read it.
 /// </summary>
-internal sealed class RiverStageView(WaterNetwork network, double hours, double[] flow, double[] frost, double[] air)
+internal sealed class RiverStageView(Waterways network, double hours, double[] flow, double[] frost, double[] air)
 {
     internal double Hours => hours;
 

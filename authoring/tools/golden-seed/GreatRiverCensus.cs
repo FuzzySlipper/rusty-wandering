@@ -1,5 +1,6 @@
 using System.Globalization;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace GoldenSeed;
 
@@ -124,9 +125,9 @@ internal static class GreatRiverCensus
 
         foreach (Reach reach in drainage.Network.Reaches)
         {
-            if (reach.Flow < WaterNetwork.CanoeFlow) continue;
+            if (reach.Flow < RiverShaping.Waterways.CanoeFlow) continue;
             byte light = (byte)Math.Clamp(120 + (40 * Math.Log10(reach.Flow)), 120, 255);
-            foreach (int node in reach.Nodes) Plot(grid.X(node), grid.Z(node), 40, (byte)(light - 40), light, reach.Flow >= WaterNetwork.BoatFlow ? 2 : 1);
+            foreach (int node in reach.Nodes) Plot(grid.X(node), grid.Z(node), 40, (byte)(light - 40), light, reach.Flow >= RiverShaping.Waterways.BoatFlow ? 2 : 1);
         }
 
         foreach ((double u, double v) in trunk.Course.Points) Plot(u * radius, v * radius, 240, 220, 40);
@@ -189,7 +190,7 @@ internal static class GreatRiverCensus
         }
 
         foreach (int r in drainage.ReachesWithin(x0, z0, x0 + InsetMetres, z0 + InsetMetres))
-            if (drainage.Network.Reaches[r].Flow >= WaterNetwork.CanoeFlow)
+            if (drainage.Network.Reaches[r].Flow >= RiverShaping.Waterways.CanoeFlow)
                 foreach (RiverPoint point in drainage.ShapedReach(r)) Plot(point.X, point.Z, 60, 110, 200, 2);
         foreach ((double u, double v) in course.Points) Plot(u * radius, v * radius, 240, 220, 40, 2);
         foreach ((double u, double v) in course.Channel) Plot(u * radius, v * radius, 250, 150, 30, 2);

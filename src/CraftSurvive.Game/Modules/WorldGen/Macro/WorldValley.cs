@@ -1,4 +1,5 @@
 using System.Globalization;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
@@ -30,7 +31,7 @@ internal static class WorldValley
         }
 
         Reach? largest = drainage.Network.Mouths
-            .OrderByDescending(r => r.CatchmentSquareKilometres)
+            .OrderByDescending(r => r.Catchment)
             .ThenBy(r => r.Id)
             .FirstOrDefault();
         return largest?.Id ?? -1;
@@ -46,7 +47,7 @@ internal static class WorldValley
         int mouth = KeldMouthReach(map, drainage);
         if (mouth < 0) return stem;
 
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         Dictionary<int, Confluence> into = [];
         foreach (Confluence confluence in network.Confluences)
             into[confluence.Outflow] = confluence;
@@ -56,7 +57,7 @@ internal static class WorldValley
         {
             Reach main = confluence.Inflows
                 .Select(r => network.Reaches[r])
-                .OrderByDescending(r => r.CatchmentSquareKilometres)
+                .OrderByDescending(r => r.Catchment)
                 .ThenBy(r => r.Id)
                 .First();
             current = main.Id;
@@ -78,7 +79,7 @@ internal static class WorldValley
         int valleyReach = ValleyRegion.ValleyReach(
             reach,
             i => reaches[i].Downstream,
-            i => reaches[i].CatchmentSquareKilometres,
+            i => reaches[i].Catchment,
             reaches.Count);
 
         string valleyKey;
@@ -103,7 +104,7 @@ internal static class WorldValley
         bool onKeld = valleyReach >= 0
             && keldMouthReachId >= 0
             && ValleyRegion.MouthReach(valleyReach, i => reaches[i].Downstream, reaches.Count) == keldMouthReachId;
-        double catchment = valleyReach >= 0 ? reaches[valleyReach].CatchmentSquareKilometres : 0;
+        double catchment = valleyReach >= 0 ? reaches[valleyReach].Catchment : 0;
         bool isMouth = valleyReach >= 0 && reaches[valleyReach].Mouth;
         bool nearSea = isMouth || ValleyRegion.IsNearSea(vx, vz, (sx, sz) => map.Sample(sx, sz).Elevation < GenerationConstants.WaterLevel);
         double radius = map.Radius;

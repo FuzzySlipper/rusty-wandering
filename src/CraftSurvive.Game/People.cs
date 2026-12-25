@@ -10,6 +10,7 @@ using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game;
 
@@ -101,7 +102,7 @@ public sealed partial class CraftSurviveProduct
         if (worldNotables is not null) return worldNotables;
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
         Modules.WorldGen.Settlement[] walked = [.. walkedPlaces.All.Select(place => place.Site)];
-        TrailNetwork? trails = worlds.Current.Map.Scale.Continental ? TrailNetwork.For(worlds.Current.Map) : null;
+        TrailPaths? trails = worlds.Current.Map.Scale.Continental ? SettledLand.Country(worlds.Current.Map).Paths : null;
         worldNotables = WorldNotables.ResolveAll(worldSeed, walked, peopleCatalog, trails);
         return worldNotables;
     }
@@ -222,7 +223,7 @@ public sealed partial class CraftSurviveProduct
     private IReadOnlyList<IDebugOverlayLayer> CreatePeopleDebugOverlays() =>
         PeopleDebugOverlays.CreateLayers(
             () => townPeople,
-            () => worldBuilt && worlds.Current.Map.Scale.Continental ? TrailNetwork.For(worlds.Current.Map) : null,
+            () => worldBuilt && worlds.Current.Map.Scale.Continental ? SettledLand.Country(worlds.Current.Map).Paths : null,
             TravellersNear,
             TownGroundAt);
 

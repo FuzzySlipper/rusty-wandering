@@ -41,7 +41,7 @@ internal readonly record struct CrossingSite(
 /// agrees without communicating and without query-order dependence.
 ///
 /// On continental worlds (320-450 km), crossings follow the mapped drainage network
-/// (<see cref="MapDrainage"/> / <see cref="WaterNetwork"/>) with a civilization gradient from
+/// (<see cref="MapDrainage"/> / <see cref="Waterways"/>) with a civilization gradient from
 /// settled river hinterlands out to rare wilderness footbridges, oriented perpendicularly across
 /// the river channel. On regional worlds and synthetic terrain doubles without drainage, it falls
 /// back to scanning a drawn row and column for narrow water gaps.

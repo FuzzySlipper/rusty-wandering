@@ -144,7 +144,6 @@ try
         Check.Section("the water network and its settlements", () => NetworkChecks.Run(continent.Map));
         Check.Section("the great river's trunk (#11426)", () => GreatRiverChecks.Continent(continent.Map));
         Check.Section("the settled land (#11425)", () => SettlementChecks.Continent(continent.Map));
-        Check.Section("a route's crossing census (#11454)", TrailChecks.Crossings);
         Check.Section("the trails (#11454)", () => TrailChecks.Continent(continent.Map));
         Check.Section("the farmland (#11428)", () => FarmlandChecks.Continent(continent.Map));
         Check.Section("the walked fields (#11428)", () => FarmlandChecks.Walked(continent.Map));

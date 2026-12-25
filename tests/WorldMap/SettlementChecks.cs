@@ -1,5 +1,6 @@
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
 
 /// <summary>
 /// The settled land (#11425) on a generated continent: every kind the design asks for stands somewhere, each keeps its spacing
@@ -55,7 +56,7 @@ internal static class SettlementChecks
 
         Check.That(crowded == 0, $"seed {seed}: every settlement keeps its spacing from its own kind and every bigger one ({crowded} pairs too close{(firstCrowded is null ? "" : $", first {firstCrowded}")})");
 
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         Settlement[] ports = [.. places.Where(p => p.Kind == SettlementKind.Port)];
         Check.That(ports.Length > 0 && ports.All(p => p.Reach >= 0 && SettledLand.OnSaltWater(map, network, network.Reaches[p.Reach])),
             $"seed {seed}: every port city stands at a mouth on the open sea, never a lake ({ports.Length} ports)");
@@ -68,14 +69,14 @@ internal static class SettlementChecks
         (double X, double Z)[] shores = [.. SettledLand.LakeShores(map)];
         HashSet<int> heads = [.. network.BoatHeads.Concat(network.CanoeHeads)];
         // Where enough trails meet (#11454), a crossroads village's site.
-        TrailNetwork? trails = TrailNetwork.For(map);
-        int[] crossroads = trails is null ? [] : [.. trails.Crossroads(settled.Trails!.CrossroadsArms).Select(c => c.Node)];
+        TrailNetwork? trails = SettledLand.Trails(map);
+        int[] crossroads = trails is null ? [] : [.. trails.Crossroads(settled.Trails!.CrossroadsArms)];
         // How far back from a canoe river or lake a hamlet off the trails stands (#11482), read from the water network.
         double setback = settled.Of(SettlementKind.Hamlet)?.RiverSetbackMetres ?? 0;
         int[] water = [.. network.Reaches.Where(r => r.Class >= Navigability.Canoe).SelectMany(r => r.Nodes).Concat(network.Lakes.SelectMany(l => l.Nodes)).Distinct()];
         double FromWater(double x, double z) => water.Min(n => Math.Sqrt(Math.Pow(grid.X(n) - x, 2) + Math.Pow(grid.Z(n) - z, 2)));
         // Whether a place's trails start where a trail runs.
-        bool OnTrail(Settlement place) => trails is not null && trails.Anchors.TryGetValue(place.Key, out int anchor) && trails.Arms(anchor) > 0;
+        bool OnTrail(Settlement place) => trails is not null && trails.Places.TryGetValue(place.Key, out int anchor) && trails.Arms(anchor) > 0;
         string? Wrong(Settlement place)
         {
             DesignSettlementKind targets = settled.Of(place.Kind)!;
@@ -86,7 +87,7 @@ internal static class SettlementChecks
             bool NearPoint((double X, double Z) point) => NearNode(grid.Nearest(point.X, point.Z));
             Reach? reach = place.Reach >= 0 && place.Reach < network.Reaches.Count ? network.Reaches[place.Reach] : null;
 
-            if (drainage.ElevationAt(node) < GenerationConstants.WaterLevel + 1 || network.OnFloodplain(node)) return "not on dry ground off the floodplain";
+            if (drainage.ElevationAt(node) < GenerationConstants.WaterLevel + 1 || network.OnFloodPlain(node)) return "not on dry ground off the floodplain";
             if (field.Fitness(node) <= 0) return "on land unfit to live on";
             double at = field.At(node, place.Kind);
             if (at < targets.LeastField || at > targets.MostField) return FormattableString.Invariant($"the field where it stands is {at:F2}, outside {targets.LeastField:F2}-{targets.MostField:F2}");
@@ -105,15 +106,15 @@ internal static class SettlementChecks
             {
                 SettlementKind.Port when place.Reason != SettlementReason.Mouth || reach is null => "a port not at a mouth",
                 SettlementKind.Port when !SettledLand.OnSaltWater(map, network, reach) => "a port whose mouth is not on the open sea",
-                SettlementKind.Port when !NearNode(SettledLand.Shore(reach)) => "a port away from its river's mouth",
+                SettlementKind.Port when !NearNode(reach.Shore) => "a port away from its river's mouth",
                 SettlementKind.Village when place.Reason == SettlementReason.Crossroads
                     => crossroads.Any(c => Math.Sqrt(Math.Pow(grid.X(c) - place.X, 2) + Math.Pow(grid.Z(c) - place.Z, 2)) <= (SettledLand.CrossroadsStandCells * grid.Spacing * Math.Sqrt(2)) + 1)
                         ? null : "a crossroads village where no trails meet",
                 SettlementKind.Village when reach is null || reach.Class < Navigability.Canoe => "a village on no canoe river",
                 SettlementKind.Village when place.Reason == SettlementReason.StreamMeeting
-                    && !network.Confluences.Any(c => c.Outflow == reach.Id && SettledLand.StreamMeeting(network, c) && NearNode(c.Node)) => "a village with no stream meeting its river beside it",
+                    && !network.Confluences.Any(c => c.Outflow == reach.Id && network.StreamJoins(c) && NearNode(c.Node)) => "a village with no stream meeting its river beside it",
                 SettlementKind.Village when place.Reason == SettlementReason.Ford
-                    && (reach.Class != Navigability.Canoe || !Enumerable.Range(0, reach.Nodes.Length).Any(k => NearNode(reach.Nodes[k]) && SettledLand.Fordable(drainage, reach, k))) => "a village with no ford beside it",
+                    && (reach.Class != Navigability.Canoe || !Enumerable.Range(0, reach.Nodes.Length).Any(k => NearNode(reach.Nodes[k]) && network.CanFord(reach, k))) => "a village with no ford beside it",
                 SettlementKind.Village when place.Reason is not (SettlementReason.StreamMeeting or SettlementReason.Ford) => "a village at neither a stream meeting, a ford nor a crossroads",
                 SettlementKind.Hamlet when trails is not null && place.Reason != SettlementReason.TrailSide => "a hamlet off no trail",
                 SettlementKind.Hamlet when trails is not null && FromWater(place.X, place.Z) < setback
@@ -202,8 +203,8 @@ internal static class SettlementChecks
     private static void Types(WorldMap map, ContinentDesign design, SettlementField field, Settlement[] places)
     {
         ulong seed = map.Configuration.Seed;
-        WaterNetwork network = MapRegions.For(map).Drainage.Network;
-        MapGrid grid = network.Grid;
+        Waterways network = MapRegions.For(map).Drainage.Network;
+        MapGrid grid = MapSteps.Of(network.Grid);
         Settlement start = Settlements.For(map)[0];
         Settlement[] capitals = [.. places.Where(p => p.Capital)];
         Check.That(capitals.Length == 1 && capitals[0] == start && start.Kind == SettlementKind.Port,
@@ -271,13 +272,13 @@ internal static class SettlementChecks
     private static void AssertKeldAnchors(WorldMap map, MapDrainage drainage, Settlement[] places)
     {
         ulong seed = map.Configuration.Seed;
-        WaterNetwork network = drainage.Network;
-        MapGrid grid = network.Grid;
+        Waterways network = drainage.Network;
+        MapGrid grid = MapSteps.Of(network.Grid);
         Settlement start = places.Single(p => p.Capital);
         int keldMouth = WorldValley.KeldMouthReach(map, drainage);
         HashSet<int> keldTrunk = WorldValley.KeldTrunkReaches(map, drainage);
-        double keldMouthX = keldMouth >= 0 && keldMouth < network.Reaches.Count ? grid.X(SettledLand.Shore(network.Reaches[keldMouth])) : start.X;
-        double keldMouthZ = keldMouth >= 0 && keldMouth < network.Reaches.Count ? grid.Z(SettledLand.Shore(network.Reaches[keldMouth])) : start.Z;
+        double keldMouthX = keldMouth >= 0 && keldMouth < network.Reaches.Count ? grid.X(network.Reaches[keldMouth].Shore) : start.X;
+        double keldMouthZ = keldMouth >= 0 && keldMouth < network.Reaches.Count ? grid.Z(network.Reaches[keldMouth].Shore) : start.Z;
 
         Settlement? keldmouth = places.FirstOrDefault(p => p.Name == "Keldmouth");
         Check.That(keldmouth is not null,

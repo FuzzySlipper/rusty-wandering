@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 namespace CraftSurvive.Game.Modules.World;
 
@@ -218,8 +220,8 @@ internal sealed partial class WorldExport
                 writer.WriteNumber("downstream", reach.Downstream);
                 writer.WriteBoolean("mouth", reach.Mouth);
                 writer.WriteNumber("flow", Math.Round(reach.Flow, 2));
-                writer.WriteNumber("catchmentKm2", Math.Round(reach.CatchmentSquareKilometres, 1));
-                writer.WriteNumber("lengthM", Math.Round(reach.LengthMetres));
+                writer.WriteNumber("catchmentKm2", Math.Round(reach.Catchment, 1));
+                writer.WriteNumber("lengthM", Math.Round(reach.Length));
                 writer.WriteNumber("width", Math.Round(reach.Width, 1));
                 writer.WriteNumber("depth", Math.Round(reach.Depth, 2));
                 writer.WriteNumber("navigability", (int)reach.Class);
@@ -320,11 +322,11 @@ internal sealed partial class WorldExport
             writer.WriteEndArray();
             // The trails (#11454): each path as the walked ground draws it (thinned to every few points), how many routes use it, the
             // routes with their lengths and crossings, and the crossroads.
-            if ((map.Scale.Continental ? TrailNetwork.For(map) : null) is TrailNetwork trails)
+            if ((map.Scale.Continental ? SettledLand.Trails(map) : null) is TrailNetwork trails)
             {
                 writer.WriteStartObject("trails");
                 writer.WriteStartArray("paths");
-                foreach ((int uses, (double X, double Z)[] points) in trails.Walked.Paths)
+                foreach ((int uses, (double X, double Z)[] points) in SettledLand.Country(map).Paths!.Paths)
                 {
                     writer.WriteStartObject();
                     writer.WriteNumber("uses", uses);
@@ -347,7 +349,7 @@ internal sealed partial class WorldExport
                     writer.WriteStartObject();
                     writer.WriteString("from", route.From);
                     writer.WriteString("to", route.To);
-                    writer.WriteNumber("length", Math.Round(route.LengthMetres));
+                    writer.WriteNumber("length", Math.Round(route.Length));
                     writer.WriteNumber("streams", route.Streams);
                     writer.WriteNumber("fords", route.Fords);
                     writer.WriteNumber("wades", route.Wades);
@@ -357,12 +359,12 @@ internal sealed partial class WorldExport
 
                 writer.WriteEndArray();
                 writer.WriteStartArray("crossroads");
-                foreach (TrailCrossroads crossroads in trails.Crossroads(ContinentDesign.For(map.Configuration.Size)?.Settlements?.Trails?.CrossroadsArms ?? 3))
+                foreach (int crossroads in trails.Crossroads(ContinentDesign.For(map.Configuration.Size)?.Settlements?.Trails?.CrossroadsArms ?? 3))
                 {
                     writer.WriteStartObject();
-                    writer.WriteNumber("x", Math.Round(trails.Grid.X(crossroads.Node)));
-                    writer.WriteNumber("z", Math.Round(trails.Grid.Z(crossroads.Node)));
-                    writer.WriteNumber("arms", crossroads.Arms);
+                    writer.WriteNumber("x", Math.Round(trails.Grid.X(crossroads)));
+                    writer.WriteNumber("z", Math.Round(trails.Grid.Z(crossroads)));
+                    writer.WriteNumber("arms", trails.Arms(crossroads));
                     writer.WriteEndObject();
                 }
 

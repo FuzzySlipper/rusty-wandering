@@ -2,6 +2,8 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 /// <summary>
 /// Lakes (#9876): on since generator 31; with the recipe off a world holds none. With them, a continent
@@ -82,23 +84,23 @@ internal static class LakeChecks
             "a map restored from its save finds every lake at the same level on the same inflow");
 
         MapDrainage drainage = MapRegions.For(map).Drainage;
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         Check.That(network.Lakes.Count == lakes.Count && network.Lakes.All(n => n.Nodes.Length > 0),
             "every lake is a storage node of the water network, on the drainage lattice");
         Check.That(network.Lakes.Where(n => n.Lake.Closed).All(n => n.Outflow < 0) && network.Lakes.Any(n => n.Inflows.Length > 0),
             "rivers flow into lakes, and a closed lake has no river flowing on");
         // The lake as storage between its rivers (#9876 review): what flows in, what lies under it and what flows on are separate reaches.
-        Check.That(network.Lakes.All(n => !n.Inflows.Contains(n.Outflow) && !n.Interior.Contains(n.Outflow) && !n.Inflows.Intersect(n.Interior).Any()),
+        Check.That(network.Lakes.All(n => !n.Inflows.Contains(n.Outflow) && !n.Within.Contains(n.Outflow) && !n.Inflows.Intersect(n.Within).Any()),
             "no reach is both a lake's inflow and its outflow, or under it and either");
         bool joined = true;
         int crossed = 0;
-        foreach (LakeNode lake in network.Lakes.Where(n => n.Outflow >= 0 && n.Interior.Length > 0))
+        foreach (LakeOnTheWay lake in network.Lakes.Where(n => n.Outflow >= 0 && n.Within.Length > 0))
             foreach (int inflow in lake.Inflows)
             {
                 // Down from where a river enters, the lake's own reaches come before the one that flows on.
                 List<int> chain = [];
                 for (int r = network.Reaches[inflow].Downstream; r >= 0 && chain.Count < network.Reaches.Count && r != lake.Outflow; r = network.Reaches[r].Downstream) chain.Add(r);
-                if (chain.Count == 0 || !chain.All(lake.Interior.Contains)) continue;
+                if (chain.Count == 0 || !chain.All(lake.Within.Contains)) continue;
                 crossed++;
                 joined &= network.Reaches[chain[^1]].Downstream == lake.Outflow;
             }

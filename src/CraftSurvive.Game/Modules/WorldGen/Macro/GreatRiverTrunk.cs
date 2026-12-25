@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
@@ -51,14 +52,14 @@ internal sealed record GreatRiverTrunk(
             : null;
 
     /// <summary>The trunk's mouth: the largest river reaching the sea from the great river's basin; none if no river does.</summary>
-    internal static Reach? MouthOf(WaterNetwork network, GreatRiverCourse course, double radius) => network.Mouths
+    internal static Reach? MouthOf(Waterways network, GreatRiverCourse course, double radius) => network.Mouths
         .Where(reach => course.BasinWeight(network.Grid.X(reach.Outlet) / radius, network.Grid.Z(reach.Outlet) / radius) >= BasinMouth)
-        .OrderByDescending(reach => reach.CatchmentSquareKilometres).ThenBy(reach => reach.Id).FirstOrDefault();
+        .OrderByDescending(reach => reach.Catchment).ThenBy(reach => reach.Id).FirstOrDefault();
 
     private static GreatRiverTrunk? Measure(WorldMap map, ContinentDesign design, GreatRiverCourse course)
     {
         MapDrainage drainage = MapRegions.For(map).Drainage;
-        WaterNetwork network = drainage.Network;
+        Waterways network = drainage.Network;
         MapGrid grid = drainage.Grid;
         double radius = map.Radius;
         if (MouthOf(network, course, radius) is not Reach mouth) return null;
@@ -70,12 +71,12 @@ internal sealed record GreatRiverTrunk(
         (int canoe, int boat) = (0, 0);
         while (into.TryGetValue(stem[^1].Id, out Confluence? confluence) && confluence.Inflows.Length > 0)
         {
-            Reach main = confluence.Inflows.Select(r => network.Reaches[r]).OrderByDescending(r => r.CatchmentSquareKilometres).ThenBy(r => r.Id).First();
+            Reach main = confluence.Inflows.Select(r => network.Reaches[r]).OrderByDescending(r => r.Catchment).ThenBy(r => r.Id).First();
             foreach (int r in confluence.Inflows)
             {
                 if (r == main.Id) continue;
-                if (network.Reaches[r].Flow >= WaterNetwork.CanoeFlow) canoe++;
-                if (network.Reaches[r].Flow >= WaterNetwork.BoatFlow) boat++;
+                if (network.Reaches[r].Flow >= RiverShaping.Waterways.CanoeFlow) canoe++;
+                if (network.Reaches[r].Flow >= RiverShaping.Waterways.BoatFlow) boat++;
             }
 
             joins.Add(confluence);
@@ -109,12 +110,12 @@ internal sealed record GreatRiverTrunk(
             if (length <= 0) continue;
             (double ax, double az) = (-dz / length, dx / length);
             double water = drainage.ElevationAt(node);
-            floodplain.Add(Across(grid, node, ax, az, i => network.OnFloodplain(i)));
+            floodplain.Add(Across(grid, node, ax, az, i => network.OnFloodPlain(i)));
             if (floodplain[^1] > widest) (widest, widestNode) = (floodplain[^1], node);
             low.Add(Across(grid, node, ax, az, i => drainage.ElevationAt(i) <= water + LowGroundRise));
         }
 
-        return new(course, mouth, stem, stem.Sum(reach => reach.LengthMetres), mouth.CatchmentSquareKilometres, interior,
+        return new(course, mouth, stem, stem.Sum(reach => reach.Length), mouth.Catchment, interior,
             Spread(floodplain), widestNode, Spread(low), (canoe, boat), joins, canyonNodes);
     }
 

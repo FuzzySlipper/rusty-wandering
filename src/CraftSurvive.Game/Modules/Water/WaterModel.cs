@@ -1,4 +1,6 @@
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 namespace CraftSurvive.Game.Modules.Water;
 

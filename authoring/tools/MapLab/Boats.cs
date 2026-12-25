@@ -5,6 +5,7 @@ using System.Text;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace MapLab;
 
@@ -67,7 +68,7 @@ internal static class BoatCensus
     }
 
     /// <summary>A journey with the boat at the start's nearest open water.</summary>
-    private static RiverPlan Journey(TravelCostModel land, WaterNetwork network, BoatSpec boat, Vector2 from, Vector2 to, string name)
+    private static RiverPlan Journey(TravelCostModel land, Waterways network, BoatSpec boat, Vector2 from, Vector2 to, string name)
     {
         Vector2 boatAt = RiverRouter.NearestOpenWater(land, network, boat, null, from, SettlementWaterMetres) ?? from;
         return RiverRouter.Plan(land, network, boat, boatAt, null, from, to, name);
@@ -86,7 +87,7 @@ internal static class BoatCensus
     }
 
     /// <summary>The land by height, the canoe rivers, and each journey: water legs blue, walked legs orange.</summary>
-    private static Image Draw(WorldMap map, WaterNetwork network, List<(Vector2 From, Vector2 To, TravelRoute? Route)> journeys)
+    private static Image Draw(WorldMap map, Waterways network, List<(Vector2 From, Vector2 To, TravelRoute? Route)> journeys)
     {
         Image image = new(Width, Width);
         double radius = map.Radius;
