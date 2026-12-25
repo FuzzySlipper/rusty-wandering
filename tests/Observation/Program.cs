@@ -311,30 +311,27 @@ Check.Section("Entering ObserverCamera clears published player input facts so sp
     host.Call(engine =>
     {
         using ObserverCamera observer = new(engine, w => w);
-        PlayerInputState playerInput = new();
+        using PlayerInputState playerInput = new(engine);
 
         static ProductInputEvent KeyEvent(KeyboardControl key, InputEdge edge) =>
             default(ProductInputEvent) with { Kind = InputEventKind.Key, Keyboard = key, Edge = edge };
 
-        // 1. Update player input with sprint + movement + one-shot Use / Attack / Cast / HotbarPick / BrushRadius bump.
+        // 1. Update player input with sprint + movement + one-shot Use / HotbarUse / Primary / Cast / HotbarPick.
         ProductInputEvent[] activeInputs =
         [
-            KeyEvent(KeyboardControl.KeyW, InputEdge.Held),
-            KeyEvent(KeyboardControl.ShiftLeft, InputEdge.Held),
+            KeyEvent(KeyboardControl.KeyW, InputEdge.Pressed),
+            KeyEvent(KeyboardControl.ShiftLeft, InputEdge.Pressed),
+            KeyEvent(KeyboardControl.KeyE, InputEdge.Pressed),
             KeyEvent(KeyboardControl.KeyR, InputEdge.Pressed),
             KeyEvent(KeyboardControl.KeyJ, InputEdge.Pressed),
             KeyEvent(KeyboardControl.KeyC, InputEdge.Pressed),
-            KeyEvent(KeyboardControl.KeyB, InputEdge.Pressed),
             KeyEvent(KeyboardControl.Digit2, InputEdge.Pressed),
         ];
         PlayerInputFrame beforeObserver = playerInput.Consume(activeInputs, 1f / 60f);
         Check.That(beforeObserver.IsSprinting && playerInput.LastFrame.IsSprinting, "non-neutral input produces active sprinting before observation");
-        Check.That(playerInput.LastFrame.UseRequested && playerInput.LastFrame.AttackRequested && playerInput.LastFrame.CastRequested,
-            "non-neutral input sets UseRequested, AttackRequested, and CastRequested");
+        Check.That(playerInput.LastFrame.UseRequested && playerInput.LastFrame.HotbarUseRequested && playerInput.LastFrame.PrimaryPressed && playerInput.LastFrame.CastRequested,
+            "non-neutral input sets UseRequested, HotbarUseRequested, PrimaryPressed, and CastRequested");
         Check.Equal(1, playerInput.LastFrame.HotbarPick, "Digit2 selects hotbar slot 1");
-        int bumpedBrush = playerInput.LastFrame.BrushRadius;
-        Check.That(bumpedBrush != PlayerConstants.DefaultBrushRadius || PlayerConstants.MaximumBrushRadius == PlayerConstants.MinimumBrushRadius,
-            "KeyB adjusts brush radius");
 
         // 2. Activate ObserverCamera and clear player input (exact CraftSurviveProduct.Update anchored-player sequence).
         observer.EnterOverheadTown(new Vector3(50f, 10f, 50f), 40f);
@@ -347,13 +344,10 @@ Check.Section("Entering ObserverCamera clears published player input facts so sp
             PlayerInputFrame anchored = playerInput.LastFrame;
             Check.That(!anchored.IsSprinting && !anchored.SprintRequested && anchored.PlanarIntent == Vector2.Zero,
                 $"anchored frame {frame}: sprint and movement intent stay neutral");
-            Check.That(!anchored.UseRequested && !anchored.AttackRequested && !anchored.CastRequested,
-                $"anchored frame {frame}: Use/Attack/Cast never repeat while anchored");
+            Check.That(!anchored.UseRequested && !anchored.HotbarUseRequested && !anchored.PrimaryPressed && !anchored.CastRequested,
+                $"anchored frame {frame}: Use/HotbarUse/Primary/Cast never repeat while anchored");
             Check.Equal(-1, anchored.HotbarPick, $"anchored frame {frame}: HotbarPick keeps -1 no-selection sentinel");
             Check.Equal(0, anchored.HotbarSteps, $"anchored frame {frame}: HotbarSteps is 0");
-            Check.That(anchored.Edit is null && !anchored.BuildModeToggle && anchored.PieceSteps == 0 && anchored.MaterialSteps == 0,
-                $"anchored frame {frame}: edit/build requests stay cleared");
-            Check.Equal(bumpedBrush, anchored.BrushRadius, $"anchored frame {frame}: brush radius is preserved");
 
             // Observer camera keeps moving on BOTH Pressed (frame 0) and subsequent Held frames (frames 1..4) (#11667 R11667-2).
             InputEdge edge = frame == 0 ? InputEdge.Pressed : InputEdge.Held;
@@ -1163,16 +1157,22 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
         $"swing completes Windup -> Active ({activeFrames} frames) -> Recovery -> Idle cleanly");
     Check.Equal(1, machine.SwingCount, "SwingCount increments once per completed swing");
 
-    // 3. PlayerInputState reports PrimaryClickRequested independently of terrain edits.
-    PlayerInputState input = new();
-    ProductInputEvent[] clickEvents =
-    [
-        default(ProductInputEvent) with { Kind = InputEventKind.PointerButton, Edge = InputEdge.Pressed, PointerButton = PointerButton.Primary },
-    ];
-    PlayerInputFrame clickFrame = input.Consume(clickEvents, 1f / 60f);
-    Check.That(clickFrame.PrimaryClickRequested, "Primary mouse click sets PrimaryClickRequested");
-    PlayerInputFrame nextFrame = input.Consume([], 1f / 60f);
-    Check.That(!nextFrame.PrimaryClickRequested, "PrimaryClickRequested is one-shot and clears on the next frame");
+    // 3. PlayerInputState reports PrimaryPressed via PlayerControls.
+    using (EngineTestHost clickHost = EngineTestHost.Create())
+    {
+        clickHost.Call(clickEngine =>
+        {
+            using PlayerInputState input = new(clickEngine);
+            ProductInputEvent[] clickEvents =
+            [
+                default(ProductInputEvent) with { Kind = InputEventKind.PointerButton, Edge = InputEdge.Pressed, PointerButton = PointerButton.Primary },
+            ];
+            PlayerInputFrame clickFrame = input.Consume(clickEvents, 1f / 60f);
+            Check.That(clickFrame.PrimaryPressed, "Primary mouse click sets PrimaryPressed");
+            PlayerInputFrame nextFrame = input.Consume([], 1f / 60f);
+            Check.That(!nextFrame.PrimaryPressed, "PrimaryPressed is one-shot and clears on the next frame");
+        });
+    }
 
     // 4. ProductUiProjection publishes the combat HUD field cleanly.
     UiValue projected = ProductUiProjection.Create(
@@ -1244,8 +1244,8 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal("Talk to", prompt.GetProperty("verb").GetString(), "prompt verb owned by C#");
     Check.Equal("Mara", prompt.GetProperty("target").GetString(), "prompt target owned by C#");
     Check.Equal("The Gull's Rest", prompt.GetProperty("detail").GetString(), "prompt detail owned by C#");
-    Check.Equal("R", prompt.GetProperty("keyboardKey").GetString(), "prompt keyboard cue owned by C#");
-    Check.Equal("D-Pad Up", prompt.GetProperty("controllerButton").GetString(), "prompt controller cue owned by C#");
+    Check.Equal("E", prompt.GetProperty("keyboardKey").GetString(), "prompt keyboard cue owned by C# (#11308)");
+    Check.Equal("X", prompt.GetProperty("controllerButton").GetString(), "prompt controller cue owned by C# (#11308)");
 
     UiValue entranceProjected = ProductUiProjection.Create(null, null, null, null, null, null, null,
         new DungeonUiFacts("outside", 0, "A dungeon entrance is here", true, false, ""));
@@ -1253,8 +1253,8 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     JsonElement entrancePrompt = entranceDoc.RootElement.GetProperty("prompt");
     Check.Equal("enter", entrancePrompt.GetProperty("action").GetString(), "cave entrance prompt action is enter");
     Check.Equal("Enter dungeon", entrancePrompt.GetProperty("label").GetString(), "live entrance sentence yields clean Enter dungeon label");
-    Check.Equal("X", entrancePrompt.GetProperty("keyboardKey").GetString(), "cave entrance prompt exposes keyboard cue");
-    Check.Equal("Y", entrancePrompt.GetProperty("controllerButton").GetString(), "cave entrance prompt exposes controller cue");
+    Check.Equal("E", entrancePrompt.GetProperty("keyboardKey").GetString(), "cave entrance prompt exposes keyboard cue (#11308)");
+    Check.Equal("X", entrancePrompt.GetProperty("controllerButton").GetString(), "cave entrance prompt exposes controller cue (#11308)");
 
     UiValue exitProjected = ProductUiProjection.Create(null, null, null, null, null, null, null,
         new DungeonUiFacts("inside", 1, "The way out is here", false, true, ""));
@@ -1338,13 +1338,12 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.That(markerKinds.Contains("sled") && markerKinds.Contains("camp") && markerKinds.Contains("waypoint") && foundCavePoi,
         "compassMarkers includes sled, camp, waypoint, and 4-field DiscoveryModule cave mouth POI");
 
-    // Radial context carries current place, rest refusal, build eligibility, and undo eligibility (#11783 R11783-5, R11783-11, R11783-15)
+    // Radial context carries current place, rest refusal, and undo eligibility (#11783 R11783-5, R11783-15, #12727)
     JsonElement radialCtx = root.GetProperty("radialContext");
     Check.Equal("The Gull's Rest", radialCtx.GetProperty("place").GetString(), "radialContext.place reflects active venue when facing a keeper");
     Check.Equal(false, radialCtx.GetProperty("restAllowed").GetBoolean(), "radialContext.restAllowed reflects hostile proximity");
     Check.Equal("Hostile creature 12 m away", radialCtx.GetProperty("restReason").GetString(), "radialContext.restReason comes from C#");
-    Check.Equal(true, radialCtx.GetProperty("buildAllowed").GetBoolean(), "radialContext.buildAllowed is true in overworld");
-    Check.Equal(string.Empty, radialCtx.GetProperty("buildReason").GetString(), "radialContext.buildReason is empty in overworld");
+    Check.That(!radialCtx.TryGetProperty("buildAllowed", out _), "prototype buildAllowed removed from radialContext (#12727)");
     Check.Equal(false, radialCtx.GetProperty("undoAllowed").GetBoolean(), "radialContext.undoAllowed is false when no stamp exists");
     Check.Equal("Nothing to undo.", radialCtx.GetProperty("undoReason").GetString(), "radialContext.undoReason explains empty undo history");
 
@@ -1374,10 +1373,10 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.That(!projMove.Contains(0) && projMove.Contains(1) && projMove.Contains(2), "slotDropRules.move excludes self, allows swap onto slot 1 and move to empty slot 2");
     Check.That(!projSplit.Contains(0) && !projSplit.Contains(1) && projSplit.Contains(2), "slotDropRules.split rejects different-item slot 1 and allows empty slot 2");
 
-    // Separate space (dungeon/cave) suppresses overworld compass targets and explains Build Mode refusal (#11783 R11783-11, R11783-12)
+    // Separate space (dungeon/cave) suppresses overworld compass targets (#11783 R11783-12)
     UiValue caveProjected = ProductUiProjection.Create(
         sceneFacts: null,
-        player: new PlayerUiFacts(0, 2, 0, 45, 0, true, false) { InSeparateSpace = true, BuildRefusal = "Building is unavailable here" },
+        player: new PlayerUiFacts(0, 2, 0, 45, 0, true, false) { InSeparateSpace = true },
         discovery: new DiscoveryUiFacts(1, 1, 0, 0, 10, 0, 0, 1, 2, 10, "Old Mill", "Old Mill|visited|100|-100"),
         actions: null,
         conditions: null,
@@ -1389,10 +1388,6 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     using JsonDocument caveDoc = JsonDocument.Parse(UiValueJson.Encode(caveProjected));
     Check.Equal(0, caveDoc.RootElement.GetProperty("compassMarkers").GetArrayLength(),
         "compassMarkers suppresses overworld targets in separate spaces");
-    JsonElement caveRadial = caveDoc.RootElement.GetProperty("radialContext");
-    Check.Equal(false, caveRadial.GetProperty("buildAllowed").GetBoolean(), "radialContext.buildAllowed is false underground");
-    Check.Equal("Building is unavailable here", caveRadial.GetProperty("buildReason").GetString(),
-        "radialContext.buildReason explains Build Mode refusal underground");
 
     // Sled Cargo transfer outcome projects into UI projection (#11784 R11784-14)
     Check.Equal("The pack is full.", root.GetProperty("sledNotice").GetString(), "sledNotice projects cargo refusal outcome");

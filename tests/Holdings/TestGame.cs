@@ -51,6 +51,14 @@ internal sealed class TestGame : IDisposable
 
     internal T Play<T>(Func<T> does) => host.Call(_ => does());
 
+    /// <summary>Empties the pack directly through <see cref="Holdings"/> without disturbing <see cref="Last"/> (for historical empty-pack traces).</summary>
+    internal void ClearPackQuietly() => Play(() => holdings.Change(edit =>
+    {
+        foreach (SlotContents slot in holdings.Held(edit))
+            holdings.Take(edit, new SlotChange(slot.Slot, slot.Item, slot.Count));
+        return null;
+    }));
+
     /// <summary>Stows or takes as the pack screen asks for it, and returns what the player is told.</summary>
     internal string Transfer(string op, CatalogItem item, int? count = null) => Play(() => Pack.SledTransfer(op, item.Id, count));
 

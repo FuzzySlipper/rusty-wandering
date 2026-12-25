@@ -4,7 +4,6 @@ import { isolateEvents } from './dom.js';
 import { projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
 
-const RING_KEY = 'KeyV';
 const EARLIER_HEAVEN = ['heaven', 'wind', 'water', 'mountain', 'earth', 'thunder', 'fire', 'lake'] as const;
 
 /** Normalized SVG coordinate space (scales cleanly with the rem-sized `.wy-casting-ring` box). */
@@ -45,9 +44,8 @@ export interface CastingRingSurface {
 }
 
 /**
- * Provisional Casting Ring (`V`), migrated onto a rem-scaled `<dialog>` and the shared
- * `navigation.ts` focus owner (mouse, keyboard, and controller). Phase 2 introduces the general
- * Command Radial as the primary quick-action ring and demotes this to a radial entry/submenu.
+ * Provisional Casting Ring, opened from the Command Radial's Field Tools submenu (migrated off `KeyV`
+ * so `KeyV` belongs cleanly to Ready / Put away weapon, #11308, #12727).
  */
 export function mountCastingRing(
   host: HTMLElement,
@@ -229,17 +227,6 @@ export function mountCastingRing(
     if (event.target === dialog || event.target === ring) back();
   });
 
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.repeat || layers.loading || layers.menu || layers.title || layers.town || layers.developer) return;
-    if (event.code === RING_KEY && !layers.screen) {
-      if (!dialog.open && layers.ring) return;
-      event.preventDefault();
-      if (dialog.open) close();
-      else show();
-    }
-  };
-  window.addEventListener('keydown', onKey, true);
-
   let published = '';
   const read = (values: Values | null): void => {
     if (values === null) return;
@@ -268,7 +255,6 @@ export function mountCastingRing(
     },
     dispose() {
       unsubscribe?.();
-      window.removeEventListener('keydown', onKey, true);
       openLayer('ring', false);
       if (dialog.open) dialog.close();
       dialog.remove();

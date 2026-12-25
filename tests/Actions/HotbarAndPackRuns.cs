@@ -68,16 +68,16 @@ internal static class HotbarAndPackRuns
         {
             Check.That(session.Inventory.Selected != expectedSlot,
                 $"Digit{expectedSlot + 1} changes selection from a different slot (was {session.Inventory.Selected})");
-            session.StepPlay(InputEvents.Key(digitKeys[expectedSlot], InputEdge.Pressed));
+            session.StepPlay(InputEvents.Key(digitKeys[expectedSlot], InputEdge.Pressed), InputEvents.Key(digitKeys[expectedSlot], InputEdge.Released));
             Log($"select-{expectedSlot + 1}");
             Check.Equal(expectedSlot, session.Inventory.Selected, $"Digit{expectedSlot + 1} selects slot {expectedSlot}");
         }
 
-        session.StepPlay(InputEvents.ControllerButton(ControllerButton.Button5, InputEdge.Pressed)); // RB wraps 8 -> 0
+        session.StepPlay(InputEvents.ControllerButton(ControllerButton.Button5, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button5, InputEdge.Released)); // RB wraps 8 -> 0
         Log("rb-wrap-to-0");
         Check.Equal(0, session.Inventory.Selected, "RB wraps from slot 8 to slot 0");
 
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit3, InputEdge.Released));
         Log("select-3-for-wheel");
         Check.Equal(2, session.Inventory.Selected, "Digit3 selects slot 2 before wheel test");
 
@@ -103,16 +103,16 @@ internal static class HotbarAndPackRuns
         Check.That(DescribeBindings().Contains("0:action/light:no(Carrying no torch)", StringComparison.Ordinal),
             "bound light action projects refusal when carrying no torches");
 
-        // Place torch and ration in pack slots (10, 11) so hotbar slots 0 and 1 stay empty for binding tests.
+        // Place torch and ration in free pack slots (14, 15; slots 9-10 hold starting Pickaxe & BlacksmithHammer, #12727) so hotbar slots 0 and 1 stay empty for binding tests.
         // Note: on today's code Grant() fills slot 0 first even behind a binding (known fault fixed in Step 5).
         stage.Call(_ =>
         {
             session.Inventory.Grant("torch", 1);
             int torchSlot = session.Inventory.Held().First(s => s.Item == ItemCatalog.Torch).Slot;
-            session.Inventory.Move(torchSlot, 10, 0);
+            session.Inventory.Move(torchSlot, 14, 0);
             session.Inventory.Grant("ration", 2);
             int rationSlotInit = session.Inventory.Held().First(s => s.Item == ItemCatalog.Ration).Slot;
-            session.Inventory.Move(rationSlotInit, 11, 0);
+            session.Inventory.Move(rationSlotInit, 15, 0);
         });
         session.StepPlay(InputEvents.UiAction("""{"action":"select","slot":0}"""));
         Log("bound-with-torch");
@@ -120,7 +120,7 @@ internal static class HotbarAndPackRuns
             "bound light action projects usable once carrying a torch");
 
         // 3. Move onto a bound hotbar slot clears its non-item binding (#11784 R11784-8).
-        session.StepPlay(InputEvents.UiAction("""{"action":"move","from":11,"to":1,"count":0}"""));
+        session.StepPlay(InputEvents.UiAction("""{"action":"move","from":15,"to":1,"count":0}"""));
         Log("move-clears-slot1-bind");
         Check.That(!DescribeBindings().Contains("1:technique/steady", StringComparison.Ordinal),
             "moving an item onto a bound hotbar slot clears the non-item binding (#11784)");
@@ -187,8 +187,8 @@ internal static class HotbarAndPackRuns
         rec.Line(step++, "seeded", null, Snapshot());
 
         // 2. Bandage refused & kept at full health (#8603).
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit1, InputEdge.Pressed));
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit1, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit1, InputEdge.Released));
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
         rec.Line(step++, "bandage-full-health-refused", null, Snapshot());
         Check.Equal(3, session.Inventory.Count(ItemCatalog.Bandage), "bandage at full health is refused and kept (#8603)");
         Check.That(session.Actions.Readout().Contains("already at full health", StringComparison.Ordinal),
@@ -215,37 +215,37 @@ internal static class HotbarAndPackRuns
 
         // 4. Food (meat +12, ration +40) restores satiety from hungry state.
         stage.Call(_ => session.Survival.Set(30d, SurvivalRules.MaximumBreathSeconds));
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed)); // slot 1 = meat
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released)); // slot 1 = meat
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
         rec.Line(step++, "eat-meat", null, Snapshot());
         Check.That(Math.Abs(session.Survival.State.Satiety - 42d) < 0.01d && session.Inventory.Count(ItemCatalog.Meat) == 1,
             "eating meat restores +12 satiety and consumes 1 meat");
 
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed)); // slot 2 = ration
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit3, InputEdge.Released)); // slot 2 = ration
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
         rec.Line(step++, "eat-ration", null, Snapshot());
         Check.That(Math.Abs(session.Survival.State.Satiety - 82d) < 0.01d && session.Inventory.Count(ItemCatalog.Ration) == 1,
             "eating ration restores +40 satiety and consumes 1 ration");
 
         // 5. Torch placement: refused & kept when aiming at sky (no surface), placed & spent when aiming at ground (#8603).
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed)); // slot 3 = torch
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit4, InputEdge.Released)); // slot 3 = torch
         stage.Call(_ => session.Player.LookTo(0d, 1.35d)); // Looking straight up at the sky
         session.StepPlay(); // Update AimForward
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
         rec.Line(step++, "torch-no-surface-refused", null, Snapshot());
         Check.Equal(2, session.Inventory.Count(ItemCatalog.Torch), "torch kept when no surface is aimed (#8603)");
         Check.Equal(0L, session.Build.EntitiesPlaced, "no light entity placed when aiming at sky");
 
         stage.Call(_ => session.Player.LookTo(0d, -0.75d)); // Looking down ~43° at ground ahead of feet
         session.StepPlay(); // Update AimForward
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
         rec.Line(step++, "torch-placed", null, Snapshot());
         Check.Equal(1, session.Inventory.Count(ItemCatalog.Torch), "torch spent once placed on aimed ground (#8603)");
         Check.Equal(1L, session.Build.EntitiesPlaced, "light entity placed on aimed ground");
 
         // 6. Crafting material (cloth) refused cleanly via both hotbar KeyR and direct InventoryModule.Use.
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit5, InputEdge.Pressed)); // slot 4 = cloth
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit5, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit5, InputEdge.Released)); // slot 4 = cloth
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
         rec.Line(step++, "material-hotbar-refused", null, Snapshot());
         Check.Equal(2, session.Inventory.Count(ItemCatalog.Cloth), "crafting material refused and kept via hotbar use");
         Check.That(session.Actions.Readout().Contains("is for crafting, not using", StringComparison.Ordinal),
@@ -256,12 +256,14 @@ internal static class HotbarAndPackRuns
         Check.Equal(2, session.Inventory.Count(ItemCatalog.Cloth), "crafting material refused and kept via direct Use");
 
         // 7. Empty hotbar slot refused cleanly.
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit9, InputEdge.Pressed)); // slot 8 = empty
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit9, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit9, InputEdge.Released)); // slot 8 = empty
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
         rec.Line(step++, "empty-slot-refused", null, Snapshot());
         Check.That(session.Actions.Readout().Contains("selected slot is empty", StringComparison.Ordinal),
             "empty hotbar slot refuses cleanly");
 
-        rec.End("98B1E7B24947E065");
+        // Step 2 (#12727): updated from 98B1E7B24947E065 -> E2B0A41EDFDDF5B3 because a new game's starting
+        // pack now carries Pickaxe (slot 9) and BlacksmithHammer (slot 10) in pack slots.
+        rec.End("E2B0A41EDFDDF5B3");
     }
 }

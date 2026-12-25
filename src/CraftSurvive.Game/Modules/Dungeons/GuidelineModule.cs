@@ -57,8 +57,8 @@ internal sealed class GuidelineModule : IProductModule
                 && player.ActiveDebugRoom?.Spec.Id == Debugging.DebugRoomCatalog.LineLabId)
             {
                 return playerInMist
-                    ? "step onto dry bank, then press L to anchor line"
-                    : "ready (press L to anchor & lay line)";
+                    ? "step onto dry bank to anchor line"
+                    : "ready (debug command craft.line.toggle lays line)";
             }
             return simulation.HudSummary(feet, playerInMist);
         }
@@ -76,14 +76,6 @@ internal sealed class GuidelineModule : IProductModule
 
         Vector3 feet = player.WorldFeetPosition;
         bool playerInMist = inMist(feet + Vector3.UnitY);
-
-        if (player.TakeLineToggleRequested())
-        {
-            GuidelineEvent ev = simulation.ToggleAt(feet, playerInMist, ClassifyBank);
-            if (simulation.Status != GuidelineStatus.Inactive)
-                boundSession = player.Session;
-            RaiseCues(ev, feet);
-        }
 
         GuidelineEvent stepEvents = simulation.Step(
             step.ElapsedSeconds,

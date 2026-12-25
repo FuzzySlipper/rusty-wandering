@@ -88,9 +88,8 @@
     <RustyEngineProductInputIntent Include="craftsurvive.jump" Value="digital" />
     <RustyEngineProductInputIntent Include="craftsurvive.crouch" Value="digital" />
     <RustyEngineProductInputIntent Include="craftsurvive.sprint" Value="digital" />
-    <RustyEngineProductInputIntent Include="craftsurvive.edit.primary" Value="digital" />
-    <RustyEngineProductInputIntent Include="craftsurvive.edit.secondary" Value="digital" />
     <RustyEngineProductInputIntent Include="craftsurvive.impulse" Value="digital" />
+    <RustyEngineProductInputIntent Include="craftsurvive.use" Value="digital" />
     <RustyEngineProductInputIntent Include="craftsurvive.climb" Value="digital" />
     <!-- The player-facing UI claims its requests as one payload intent; PlayerAction decodes them. -->
     <RustyEngineProductInputIntent Include="craftsurvive.town" Value="payload:craftsurvive.town.action.v1" />
@@ -107,18 +106,17 @@
     <RustyEngineProductInputMapping Include="craftsurvive.jump.space" Intent="craftsurvive.jump" Trigger="key:space:held" />
     <RustyEngineProductInputMapping Include="craftsurvive.crouch.control-left" Intent="craftsurvive.crouch" Trigger="key:control-left:held" />
     <RustyEngineProductInputMapping Include="craftsurvive.sprint.shift-left" Intent="craftsurvive.sprint" Trigger="key:shift-left:held" />
-    <RustyEngineProductInputMapping Include="craftsurvive.climb.key-e" Intent="craftsurvive.climb" Trigger="key:key-e:pressed" />
+    <RustyEngineProductInputMapping Include="craftsurvive.use.key-e" Intent="craftsurvive.use" Trigger="key:key-e:pressed" />
+    <RustyEngineProductInputMapping Include="craftsurvive.climb.key-f" Intent="craftsurvive.climb" Trigger="key:key-f:pressed" />
     <RustyEngineProductInputMapping Include="craftsurvive.move.analog-x.left-stick" Intent="craftsurvive.move.analog-x" Trigger="controller-axis:axis-0" />
     <RustyEngineProductInputMapping Include="craftsurvive.move.analog-y.left-stick" Intent="craftsurvive.move.analog-y" Trigger="controller-axis:axis-1" />
     <RustyEngineProductInputMapping Include="craftsurvive.look.analog-x.right-stick" Intent="craftsurvive.look.analog-x" Trigger="controller-axis:axis-2" />
     <RustyEngineProductInputMapping Include="craftsurvive.look.analog-y.right-stick" Intent="craftsurvive.look.analog-y" Trigger="controller-axis:axis-3" />
     <RustyEngineProductInputMapping Include="craftsurvive.jump.controller-a" Intent="craftsurvive.jump" Trigger="controller-button:button-0:held" />
     <RustyEngineProductInputMapping Include="craftsurvive.crouch.controller-b" Intent="craftsurvive.crouch" Trigger="controller-button:button-1:held" />
-    <RustyEngineProductInputMapping Include="craftsurvive.impulse.controller-x" Intent="craftsurvive.impulse" Trigger="controller-button:button-2:held" />
+    <RustyEngineProductInputMapping Include="craftsurvive.use.controller-x" Intent="craftsurvive.use" Trigger="controller-button:button-2:pressed" />
     <RustyEngineProductInputMapping Include="craftsurvive.sprint.controller-left-stick" Intent="craftsurvive.sprint" Trigger="controller-button:button-10:held" />
     <RustyEngineProductInputMapping Include="craftsurvive.climb.controller-dpad-left" Intent="craftsurvive.climb" Trigger="controller-button:button-14:pressed" />
-    <RustyEngineProductInputMapping Include="craftsurvive.edit.primary.controller-right-trigger" Intent="craftsurvive.edit.primary" Trigger="controller-button:button-7:pressed" />
-    <RustyEngineProductInputMapping Include="craftsurvive.edit.secondary.controller-left-trigger" Intent="craftsurvive.edit.secondary" Trigger="controller-button:button-6:pressed" />
   </ItemGroup>
 
   <Import Project="TerrainGeneratorSource.targets" />

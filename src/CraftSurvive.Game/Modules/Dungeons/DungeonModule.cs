@@ -2347,6 +2347,13 @@ internal sealed partial class DungeonModule : IProductModule
         engine.CameraView.SetIndirectLight(new IndirectLightRequest(centre, extent, spacing, ProbeBounces, IndirectAmbient.Floor, default));
     }
 
+    /// <summary>Whether the player stands at a dungeon entrance and can enter via Use (<c>E</c> / controller <c>X</c>).</summary>
+    internal bool CanEnter => state == DungeonState.Outside && nearbyEntrance is not null;
+
+    /// <summary>Whether the player stands at a dungeon exit and can leave via Use (<c>E</c> / controller <c>X</c>).</summary>
+    internal bool CanLeave => state == DungeonState.Inside && space is not null
+        && Vector3.Distance(player.WorldFeetPosition, DungeonSpace.InSession(space.Layout.Exit)) <= LeaveReachMetres;
+
     private void Publish()
     {
         double progress = space?.Progress ?? 0d;

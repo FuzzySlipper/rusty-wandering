@@ -95,15 +95,12 @@ internal sealed class TerrainWorld : IDisposable
         waterSurfaces = new Water.WaterSurfaces(engine, frame, Water, Ice);
         edits = new TerrainEditService(engine, overlayStore, policy, streamer, presentation, ui.Publish,
             committed => Edited?.Invoke(committed),
-            requested => GateDependents is { } gate ? [.. TreeFelling.Dependents(requested, recipe, MaterialAt), .. gate(requested)] : TreeFelling.Dependents(requested, recipe, MaterialAt),
+            requested => TreeFelling.Dependents(requested, recipe, MaterialAt),
             requested => Unyielding?.Invoke(requested),
             HardnessAt);
     }
 
-    /// <summary>Cells an edit takes with it beyond a felled tree's: an ancient tower's whole gate shell, opened from inside (#11260).</summary>
-    internal Func<IReadOnlyList<TerrainVoxelEdit>, IReadOnlyList<TerrainVoxelEdit>>? GateDependents { get; set; }
-
-    /// <summary>The first cell of an edit no edit may change from where it is asked (a gate's shell from outside, #11260), or null.</summary>
+    /// <summary>The first cell of an edit no edit may change (e.g. a tower gate shell, #11260, #12727), or null.</summary>
     internal Func<IReadOnlyList<TerrainVoxelEdit>, VoxelAddress?>? Unyielding { get; set; }
 
     /// <summary>Structural hardness override for Ancient masonry (towers, ruins, sealed gate shells, #11289), or null for base block hardness.</summary>
@@ -1328,6 +1325,19 @@ internal sealed class TerrainWorld : IDisposable
 
         TerrainEditRequest request = TerrainEditRequest.FromCells(cells, kind, material, strength);
         return edits.Apply(Session, request, request.Center, request.Center, SpatialFace.PosY, playerOverlaps, currentStep);
+    }
+
+    /// <summary>Opens a tower gate shell authorized by <see cref="Dungeons.TowerGates.TryUseGate"/> as one overlay edit (#11308, #12727).</summary>
+    internal TerrainWorldEditResult OpenGateShell(IReadOnlyList<TerrainVoxelEdit> gateEdits)
+    {
+        EnsureStarted();
+        ArgumentNullException.ThrowIfNull(gateEdits);
+        if (gateEdits.Count == 0)
+            return TerrainWorldEditResult.CastMiss;
+
+        VoxelAddress[] cells = [.. gateEdits.Select(e => e.Address)];
+        TerrainEditRequest request = TerrainEditRequest.FromCells(cells, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial, TerrainEditStrength.DefaultDig);
+        return edits.ApplyAuthorizedClear(Session, request, request.Center, currentStep);
     }
 
     /// <summary>Applies an aimed brush edit along the player's view.</summary>

@@ -424,13 +424,28 @@ internal sealed class Arena : IDisposable
         look = new Vector2(MathF.Atan2(way.X, -way.Z), MathF.Atan2(way.Y, new Vector2(way.X, way.Z).Length()));
     }
 
+    private readonly HashSet<KeyboardControl> heldLastStep = [];
+
     private void PlayerStep(IEngineContext engine)
     {
-        ProductInputEvent[] keys = [.. held.Select(key => Key(key, InputEdge.Held)), .. pressed.Select(key => Key(key, InputEdge.Pressed)),
-            .. WalkKeys.Where(key => !held.Contains(key)).Select(key => Key(key, InputEdge.Released))];
+        List<ProductInputEvent> keys = [];
+        foreach (KeyboardControl key in held)
+            keys.Add(Key(key, heldLastStep.Contains(key) ? InputEdge.Held : InputEdge.Pressed));
+        foreach (KeyboardControl key in heldLastStep)
+        {
+            if (!held.Contains(key))
+                keys.Add(Key(key, InputEdge.Released));
+        }
+        foreach (KeyboardControl key in pressed)
+        {
+            keys.Add(Key(key, InputEdge.Pressed));
+            keys.Add(Key(key, InputEdge.Released));
+        }
+        heldLastStep.Clear();
+        heldLastStep.UnionWith(held);
         pressed.Clear();
         Player.LookTo(look.X, look.Y);
-        Player.Update(new ProductUpdate(new ProductUpdateFacts(ProductLifecycleState.Running, 1, 1, 0, (ulong)Step, StepsPerSecond, 1, 0, 1d / StepsPerSecond), keys));
+        Player.Update(new ProductUpdate(new ProductUpdateFacts(ProductLifecycleState.Running, 1, 1, 0, (ulong)Step, StepsPerSecond, 1, 0, 1d / StepsPerSecond), keys.ToArray()));
     }
 
     private void Advance(Action<IEngineContext> playerStep, bool asleep)

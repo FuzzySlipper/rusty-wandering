@@ -313,9 +313,10 @@ internal sealed class ActionSession : IDisposable
             BlastModule blast = new(stage.Terrain, stage.Frame, entities, Cues);
             BuildModule build = new(stage.Terrain, entities, player.Occupies);
             DungeonModule dungeons = new(engine, stage.Terrain, player, conditions, daySky, stage.Ui);
-            PlayerActionModule actions = new(player, blast, build, inventory, survival, conditions, dungeons, stage.Ui, Cues, stage.Frame);
             CombatModule combat = new(engine, stage.Content, player, creatures,
                 new PlayerStrike(player, stage.Terrain.Recipe.Contract.Seed, gameActors, creatures), stage.Frame, Cues);
+            PlayerActionModule actions = new(player, blast, build, inventory, survival, conditions, dungeons, stage.Ui, Cues, stage.Frame, combat);
+            player.InteractButtonHandler = combat.TryPressFocusedButton;
 
             inventory.EquipmentChanged += totals =>
             {

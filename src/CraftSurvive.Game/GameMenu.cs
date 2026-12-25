@@ -259,14 +259,18 @@ public sealed partial class CraftSurviveProduct
         return false;
     }
 
-    /// <summary>Whether the controller's Command Radial button (Y or Select) was pressed this update (#11783).</summary>
+    /// <summary>Whether a Command Radial control (KeyX, Middle-Click, Y, or Select) was pressed this update (#11308, #11783, #12727).</summary>
     private static bool RadialButtonPressed(ProductUpdate update)
     {
         foreach (ProductInputEvent input in update.Input)
         {
+            if (input.Edge != InputEdge.Pressed) continue;
+            if (input.Kind == InputEventKind.Key && input.Keyboard == KeyboardControl.KeyX)
+                return true;
+            if (input.Kind == InputEventKind.PointerButton && input.PointerButton == PointerButton.Middle)
+                return true;
             if (input.Kind == InputEventKind.ControllerButton
-                && (input.ControllerButton == RadialButton || input.ControllerButton == RadialSelectButton)
-                && input.Edge == InputEdge.Pressed)
+                && (input.ControllerButton == RadialButton || input.ControllerButton == RadialSelectButton))
             {
                 return true;
             }

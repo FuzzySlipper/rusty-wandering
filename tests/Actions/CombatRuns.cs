@@ -18,8 +18,8 @@ namespace CraftSurvive.Game.Tests;
 /// </summary>
 internal static class CombatRuns
 {
-    /// <summary>Today's ready/put-away weapon key (KeyX). Step 2 moves this to KeyV (#12727).</summary>
-    private const KeyboardControl ReadyWeaponKeyToday = KeyboardControl.KeyX;
+    /// <summary>Ready/put-away weapon key (#11308, #12727: moved from KeyX to KeyV so KeyX belongs solely to Command Radial).</summary>
+    private const KeyboardControl ReadyWeaponKey = KeyboardControl.KeyV;
 
     internal static void StrikeAndStance(Stage stage)
     {
@@ -51,7 +51,8 @@ internal static class CombatRuns
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed));
         Record("j-repressed");
         Check.Equal(2, session.Combat.Swing.SwingCount, "fresh KeyJ press starts swing #2");
-        for (int i = 0; i < 45; i++) session.StepPlay();
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Released));
+        for (int i = 0; i < 44; i++) session.StepPlay();
         Record("after-swing-2");
 
         // 2. Primary click inside non-editable combat-lab triggers one swing and does not auto-repeat when held.
@@ -66,40 +67,40 @@ internal static class CombatRuns
         Record("lmb-held-released");
         Check.Equal(3, session.Combat.Swing.SwingCount, "holding Primary click does not auto-repeat");
 
-        // 3. Ready / put-away weapon toggle (KeyX today), and attacking while stowed readies + swings.
-        session.StepPlay(InputEvents.Key(ReadyWeaponKeyToday, InputEdge.Pressed));
+        // 3. Ready / put-away weapon toggle (KeyV), and attacking while stowed readies + swings.
+        session.StepPlay(InputEvents.Key(ReadyWeaponKey, InputEdge.Pressed), InputEvents.Key(ReadyWeaponKey, InputEdge.Released));
         Record("stowed");
         Check.That(!session.Combat.HeldView.WeaponReady, "ready toggle stows weapon");
 
-        session.StepPlay(InputEvents.Key(ReadyWeaponKeyToday, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(ReadyWeaponKey, InputEdge.Pressed), InputEvents.Key(ReadyWeaponKey, InputEdge.Released));
         Record("readied-again");
         Check.That(session.Combat.HeldView.WeaponReady, "second ready toggle draws weapon");
 
-        session.StepPlay(InputEvents.Key(ReadyWeaponKeyToday, InputEdge.Pressed));
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(ReadyWeaponKey, InputEdge.Pressed), InputEvents.Key(ReadyWeaponKey, InputEdge.Released));
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Released));
         Record("attack-while-stowed");
         Check.That(session.Combat.HeldView.WeaponReady && session.Combat.Swing.SwingCount == 4,
             "striking while stowed automatically readies the weapon and swings");
 
         // 4. combat-lab Digit1..Digit4 weapon switching: ignored mid-swing, switches cleanly once idle.
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released));
         Record("digit2-while-busy");
         Check.Equal(WeaponCatalog.All[0].Id, session.Combat.Swing.Equipped.Id, "cannot switch weapons mid-swing");
 
         for (int i = 0; i < 45; i++) session.StepPlay();
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released));
         Record("digit2-idle");
         Check.Equal(WeaponCatalog.All[1].Id, session.Combat.Swing.Equipped.Id, "Digit2 switches to weapon #2 in combat-lab");
 
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit3, InputEdge.Released));
         Record("digit3-idle");
         Check.Equal(WeaponCatalog.All[2].Id, session.Combat.Swing.Equipped.Id, "Digit3 switches to weapon #3 in combat-lab");
 
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit4, InputEdge.Released));
         Record("digit4-idle");
         Check.Equal(WeaponCatalog.All[3].Id, session.Combat.Swing.Equipped.Id, "Digit4 switches to weapon #4 in combat-lab");
 
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit1, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit1, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit1, InputEdge.Released));
         Record("digit1-idle");
         Check.Equal(WeaponCatalog.All[0].Id, session.Combat.Swing.Equipped.Id, "Digit1 returns to Frontier Blade in combat-lab");
 
@@ -171,7 +172,7 @@ internal static class CombatRuns
         Record("ads-override-on");
         Check.That(session.Combat.HeldView.IsAimingDownSights, "ADS override enters sights");
 
-        session.StepPlay(InputEvents.Key(ReadyWeaponKeyToday, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(ReadyWeaponKey, InputEdge.Pressed));
         Record("stowed-clears-ads");
         Check.That(!session.Combat.HeldView.WeaponReady && !session.Combat.HeldView.IsAimingDownSights,
             "putting the firearm away clears Aim Down Sights");

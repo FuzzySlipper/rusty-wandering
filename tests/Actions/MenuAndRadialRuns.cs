@@ -108,7 +108,9 @@ internal static class MenuAndRadialRuns
         Check.Equal(simStepBefore, session.Step, "paused menu actions do not advance simulation step");
         Check.Equal(feetBefore, session.Player.WorldFeetPosition, "paused menu actions do not move player body");
 
-        rec.End("C07A46BFBE17BE51");
+        // Step 2 (#12727): updated from C07A46BFBE17BE51 -> 46CAE6AF5539B6A1 because a new game's starting
+        // pack now carries Pickaxe (slot 9) and BlacksmithHammer (slot 10) in pack slots.
+        rec.End("46CAE6AF5539B6A1");
     }
 
     internal static void RadialAndPayloads(Stage stage)

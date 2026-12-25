@@ -208,6 +208,29 @@ internal sealed class DebugRoomSession : IDisposable
         return blueprint.HardnessAt(rx, ry, rz, MaterialAtLocal(rx, ry, rz));
     }
 
+    /// <summary>Picks the voxel aimed at inside this debug room within <paramref name="reach"/> metres.</summary>
+    internal TerrainPick PickFromView(Vector3 eye, Vector3 forward, double reach = TerrainConstants.EditReach)
+    {
+        SpatialHit cast = engine.Spatial.CastRay(new SpatialRaycastRequest(
+            Session,
+            eye,
+            forward,
+            reach,
+            new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
+            ReadOnlyMemory<SpatialEntityCollider>.Empty,
+            ReadOnlyMemory<ulong>.Empty,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+        if (!cast.Present || cast.Kind != SpatialHitKind.Voxel)
+            return TerrainPick.Missed(TerrainPickOutcome.CastMiss);
+
+        SpatialHit picked = engine.Spatial.PickVoxel(new SpatialPickRequest(Session, eye, forward, reach));
+        if (!picked.Present || picked.Kind != SpatialHitKind.Voxel)
+            return TerrainPick.Missed(TerrainPickOutcome.PickMiss);
+
+        TerrainVoxelAddress target = new(picked.VoxelX, picked.VoxelY, picked.VoxelZ);
+        return new TerrainPick(TerrainPickOutcome.Picked, target, picked.Face, Adjacent(target, picked.Face));
+    }
+
     /// <summary>
     /// Applies a player aimed dig/place inside an editable debug room using the exact same
     /// <see cref="TerrainEditAdmission"/> and hardness rules as the overworld (ephemeral; never saved).

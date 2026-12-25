@@ -32,12 +32,19 @@ internal sealed class Holdings
         containers = new ItemContainers(store, item => ItemCatalog.Of(item).Definition);
     }
 
-    /// <summary>Takes up what was saved. Without a save it can read, an expedition owns nothing but the Frontier Blade it is armed with.</summary>
+    /// <summary>Default starting tools placed in the pack (never in hand; Frontier Blade stays equipped in MainHand, #12727).</summary>
+    internal static readonly SlotContents[] StartingPackTools =
+    [
+        new(InventorySlots.HotbarSlots, ItemCatalog.Pickaxe, 1),
+        new(InventorySlots.HotbarSlots + 1, ItemCatalog.BlacksmithHammer, 1),
+    ];
+
+    /// <summary>Takes up what was saved. Without a save it can read, an expedition starts armed with the Frontier Blade and carrying a pickaxe and blacksmith hammer in its pack (#12727).</summary>
     internal void Start()
     {
         CarriedItems owned = slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: CarriedItems restored }
             ? restored
-            : new CarriedItems([], [new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade)], []);
+            : new CarriedItems(StartingPackTools, [new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade)], []);
         containers.Restore(pack, new ContainerContents(
             [.. owned.Slots.Select(held => new InventoryStack(InventorySlots.Stack(held.Slot), held.Item.DefinitionId, (ulong)held.Count))], []), PackLimits);
         containers.Restore(sled, new ContainerContents([.. SledStacks(owned.Sled)], []), SledLimits);
@@ -139,11 +146,15 @@ internal sealed class Holdings
         }
     }
 
-    /// <summary>Empties the pack and leaves the traveller armed with the Frontier Blade alone. The sled keeps its goods.</summary>
+    /// <summary>Resets the pack to the expedition's starting tools and leaves the traveller armed with the Frontier Blade. The sled keeps its goods.</summary>
     internal void StartOver()
     {
         using ContainerEdit edit = containers.Edit();
         edit.Empty(pack);
+        foreach (SlotContents tool in StartingPackTools)
+        {
+            Give(edit, new SlotChange(tool.Slot, tool.Item, tool.Count));
+        }
         edit.Publish();
         worn.Clear();
         Wear(EquipmentSlot.MainHand, ItemCatalog.Blade);

@@ -433,11 +433,6 @@ internal static class ProductUiProjection
             ? (canLeave ? string.Empty : "Return to the cavern exit to leave")
             : (canEnter ? string.Empty : "Stand at a cave entrance to descend");
 
-        string buildReason = !string.IsNullOrEmpty(player?.BuildRefusal)
-            ? player.Value.BuildRefusal
-            : (player is { InSeparateSpace: true } || inside ? "Building is unavailable here" : string.Empty);
-        bool buildAllowed = string.IsNullOrEmpty(buildReason);
-
         bool undoAllowed = actions?.UndoAllowed ?? false;
         string undoReason = undoAllowed
             ? string.Empty
@@ -450,8 +445,6 @@ internal static class ProductUiProjection
             ("enterAllowed", builder.Boolean(canEnter)),
             ("leaveAllowed", builder.Boolean(canLeave)),
             ("caveReason", builder.String(caveReason)),
-            ("buildAllowed", builder.Boolean(buildAllowed)),
-            ("buildReason", builder.String(buildReason)),
             ("undoAllowed", builder.Boolean(undoAllowed)),
             ("undoReason", builder.String(undoReason)));
     }
@@ -471,13 +464,13 @@ internal static class ProductUiProjection
                 ("verb", builder.String("Talk to")),
                 ("target", builder.String(speaker)),
                 ("detail", builder.String(visit.PromptPlace)),
-                ("keyboardKey", builder.String("R")),
-                ("controllerButton", builder.String("D-Pad Up")));
+                ("keyboardKey", builder.String("E")),
+                ("controllerButton", builder.String("X")));
         }
 
         if (dungeon is DungeonUiFacts below && !string.IsNullOrEmpty(below.Prompt))
         {
-            // Publish complete C#-owned actionable labels for live dungeon entrance/exit copy (#11785 R11785-3, R11785-11).
+            // Publish complete C#-owned actionable labels for live dungeon entrance/exit copy (#11308, #11785, #12727).
             string action = below.CanEnter ? "enter" : below.CanLeave ? "leave" : "info";
             string label = below.CanEnter ? "Enter dungeon"
                 : below.CanLeave ? "Leave dungeon"
@@ -485,10 +478,10 @@ internal static class ProductUiProjection
             string verb = below.CanEnter ? "Enter" : below.CanLeave ? "Leave" : string.Empty;
             string target = below.CanEnter ? "dungeon" : below.CanLeave ? "dungeon" : below.Prompt;
             string detail = below.CanEnter || below.CanLeave
-                ? $"{below.Prompt} · Command Radial"
+                ? below.Prompt
                 : string.Empty;
-            string kb = below.CanEnter || below.CanLeave ? "X" : string.Empty;
-            string pad = below.CanEnter || below.CanLeave ? "Y" : string.Empty;
+            string kb = below.CanEnter || below.CanLeave ? "E" : string.Empty;
+            string pad = below.CanEnter || below.CanLeave ? "X" : string.Empty;
             return builder.Object(
                 ("action", builder.String(action)),
                 ("label", builder.String(label)),

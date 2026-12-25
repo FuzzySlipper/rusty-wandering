@@ -24,13 +24,13 @@ internal static class InputRuns
 {
     private const float StepDt = 1f / 60f;
 
-    /// <summary>Today's climb key (KeyE). Step 2 moves climb to KeyF (#11308).</summary>
-    private const KeyboardControl ClimbKeyToday = KeyboardControl.KeyE;
+    /// <summary>Climb key (#11308, #12727: moved from KeyE to KeyF; KeyE is now Use).</summary>
+    private const KeyboardControl ClimbKey = KeyboardControl.KeyF;
 
-    internal static void MovementAndEdges()
+    internal static void MovementAndEdges(Stage stage)
     {
         Recording rec = new("input-movement-edges", seed: 12725);
-        PlayerInputState input = new();
+        using PlayerInputState input = stage.Call(engine => new PlayerInputState(engine));
         long step = 0;
 
         void Feed(string label, float dt, params ProductInputEvent[] events)
@@ -54,13 +54,14 @@ internal static class InputRuns
             InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed),
             InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Pressed),
             InputEvents.Key(KeyboardControl.Space, InputEdge.Pressed));
-        Feed("kb-climb-oneshot", StepDt, InputEvents.Key(ClimbKeyToday, InputEdge.Pressed));
+        Feed("kb-climb-oneshot", StepDt, InputEvents.Key(ClimbKey, InputEdge.Pressed));
         Feed("kb-climb-next-frame", StepDt);
         Feed("kb-all-release", StepDt,
             InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released),
             InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Released),
             InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Released),
-            InputEvents.Key(KeyboardControl.Space, InputEdge.Released));
+            InputEvents.Key(KeyboardControl.Space, InputEdge.Released),
+            InputEvents.Key(ClimbKey, InputEdge.Released));
 
         // 2. Mouse pointer look accumulation within one update and clearing on the next.
         Feed("mouse-look-accum", StepDt,
@@ -139,13 +140,13 @@ internal static class InputRuns
         rec.End("198D3A5F7D60D250");
     }
 
-    internal static void ClearAndHandoff()
+    internal static void ClearAndHandoff(Stage stage)
     {
         Recording rec = new("input-clear-and-handoff", seed: 12725);
         long step = 0;
 
         // Part A: InputEventKind.Clear drops every held state, queued one-shot, and wheel remainder.
-        PlayerInputState input = new();
+        using PlayerInputState input = stage.Call(engine => new PlayerInputState(engine));
         PlayerInputFrame active = input.Consume(
         [
             InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed),
@@ -153,20 +154,20 @@ internal static class InputRuns
             InputEvents.Key(KeyboardControl.Space, InputEdge.Pressed),
             InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed),
             InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed),
-            InputEvents.Key(ClimbKeyToday, InputEdge.Pressed),
+            InputEvents.Key(ClimbKey, InputEdge.Pressed),
             InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed),
             InputEvents.PointerButton(PointerButton.Secondary, InputEdge.Pressed),
             InputEvents.ControllerAxis(ControllerAxis.Axis0, 0.7f),
             InputEvents.Wheel(35f),
         ], StepDt);
         rec.Line(step++, "before-clear", null, FormatFrame(active));
-        Check.That(active.IsSprinting && active.JumpHeld && active.AttackRequested && active.UseRequested && active.SecondaryHeld,
+        Check.That(active.IsSprinting && active.JumpHeld && active.PrimaryPressed && active.HotbarUseRequested && active.SecondaryHeld,
             "active frame reflects all held and queued inputs before Clear");
 
         PlayerInputFrame cleared = input.Consume([InputEvents.Clear(InputClearReason.FocusLoss)], StepDt);
         rec.Line(step++, "after-focus-clear", null, FormatFrame(cleared));
         Check.That(cleared.PlanarIntent == Vector2.Zero && !cleared.IsSprinting && !cleared.JumpHeld
-            && !cleared.AttackRequested && !cleared.UseRequested && !cleared.SecondaryHeld
+            && !cleared.PrimaryPressed && !cleared.HotbarUseRequested && !cleared.SecondaryHeld
             && cleared.HotbarPick == -1 && cleared.HotbarSteps == 0,
             "InputEventKind.Clear drops all held and queued gameplay input");
 
@@ -248,7 +249,9 @@ internal static class InputRuns
         Check.That(!harness.Product.ProbeObserverCamera.Active && feetAfterExit.Z > feetAtHandoff.Z + 0.1f,
             "exiting ObserverCamera returns movement control to the player");
 
-        rec.End("EA6F08B8E1930D39");
+        // Step 2 (#12727): updated from EA6F08B8E1930D39 -> 319B25F5E61C0C3F because KeyJ and Primary
+        // unified into WanderingControls.Primary (so line 0 logs atk=1 lmb=1 instead of atk=1 lmb=0).
+        rec.End("319B25F5E61C0C3F");
     }
 
     internal static void ClimbGrace(Stage stage)
@@ -267,11 +270,14 @@ internal static class InputRuns
         rec.Line(session.Step, "settled", (startFeet.X, startFeet.Y, startFeet.Z), $"held={session.Player.ClimbState.Held} grounded={session.Player.Grounded}");
 
         // Case 1 (#9143): Press climb BEFORE reaching the wall, then walk forward within the 0.5 s grace window.
-        session.StepPlay(InputEvents.Key(ClimbKeyToday, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(ClimbKey, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
         bool caughtWithinGrace = false;
         for (int i = 0; i < 45; i++)
         {
-            session.StepPlay(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+            if (i == 0)
+                session.StepPlay(InputEvents.Key(ClimbKey, InputEdge.Released), InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+            else
+                session.StepPlay(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
             if (session.Player.ClimbState.Held && !caughtWithinGrace)
             {
                 caughtWithinGrace = true;
@@ -286,8 +292,9 @@ internal static class InputRuns
             "climb grace window (#9143) catches the wall and climbs upward when walking into it within 0.5 s");
 
         // Case 2: Pressing climb again while holding lets go.
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released), InputEvents.Key(ClimbKeyToday, InputEdge.Pressed));
-        for (int i = 0; i < 30; i++) session.StepPlay();
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released), InputEvents.Key(ClimbKey, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(ClimbKey, InputEdge.Released));
+        for (int i = 0; i < 29; i++) session.StepPlay();
         Vector3 afterDrop = session.Player.WorldFeetPosition;
         rec.Line(session.Step, "after-letgo", (afterDrop.X, afterDrop.Y, afterDrop.Z),
             $"held={session.Player.ClimbState.Held} grounded={session.Player.Grounded}");
@@ -301,7 +308,7 @@ internal static class InputRuns
             session.Player.LookTo(0d, 0d);
         });
         for (int i = 0; i < 10; i++) session.StepPlay();
-        session.StepPlay(InputEvents.Key(ClimbKeyToday, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(ClimbKey, InputEdge.Pressed));
         for (int i = 0; i < 36; i++) session.StepPlay(); // 36 / 60 = 0.60 s > TakeHoldWindowSeconds (0.5 s)
         bool caughtAfterExpiry = false;
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
@@ -323,8 +330,8 @@ internal static class InputRuns
         $"move=({UiValueJson.FormatNum(f.PlanarIntent.X)},{UiValueJson.FormatNum(f.PlanarIntent.Y)}) "
         + $"look=({UiValueJson.FormatNum(f.LookDelta.X)},{UiValueJson.FormatNum(f.LookDelta.Y)}) "
         + $"jump={B(f.JumpHeld)} crouch={B(f.CrouchRequested)} sprint={B(f.SprintRequested)} sprinting={B(f.IsSprinting)} "
-        + $"climb={B(f.ClimbRequested)} atk={B(f.AttackRequested)} lmb={B(f.PrimaryClickRequested)} rmb={B(f.SecondaryHeld)} "
-        + $"ready={B(f.ReadyWeaponToggleRequested)} use={B(f.UseRequested)} pick={f.HotbarPick} steps={f.HotbarSteps}");
+        + $"climb={B(f.ClimbRequested)} atk={B(f.PrimaryPressed)} lmb={B(f.PrimaryPressed)} rmb={B(f.SecondaryHeld)} "
+        + $"ready={B(f.ReadyWeaponToggleRequested)} use={B(f.HotbarUseRequested)} pick={f.HotbarPick} steps={f.HotbarSteps}");
 
     private static char B(bool v) => v ? '1' : '0';
 }

@@ -1,5 +1,7 @@
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
@@ -10,6 +12,7 @@ using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using Rusty.Engine.Input;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 namespace CraftSurvive.Game.Modules.Actions;
@@ -42,6 +45,8 @@ internal sealed class PlayerActionModule
     private readonly ProductUiPublisher ui;
     private readonly Cues cues;
     private readonly WorldFrame frame;
+    private readonly CombatModule? combat;
+    private WanderingActions? unified;
     private const int MaximumOutcomeLog = 6;
 
     private long applied;
@@ -54,7 +59,8 @@ internal sealed class PlayerActionModule
     private readonly Dictionary<int, HotbarSlotBinding> hotbarBindings = [];
 
     internal PlayerActionModule(PlayerController player, BlastModule blast, BuildModule build, InventoryModule inventory,
-        SurvivalModule survival, WorldConditionsModule conditions, DungeonModule dungeons, ProductUiPublisher ui, Cues cues, WorldFrame frame)
+        SurvivalModule survival, WorldConditionsModule conditions, DungeonModule dungeons, ProductUiPublisher ui, Cues cues, WorldFrame frame,
+        CombatModule? combat = null)
     {
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
@@ -66,6 +72,126 @@ internal sealed class PlayerActionModule
         this.blast = blast ?? throw new ArgumentNullException(nameof(blast));
         this.build = build ?? throw new ArgumentNullException(nameof(build));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
+        this.combat = combat;
+
+        this.player.OnInputCleared += () => unified?.Reset();
+        if (this.combat is not null)
+        {
+            this.combat.OnStepped = dt => Unified.Stepped(dt);
+        }
+    }
+
+    /// <summary>Unified <see cref="WanderingActions"/> router for keys, buffered presses, and words commands (#12727).</summary>
+    internal WanderingActions Unified => unified ??= CreateUnified();
+
+    private WanderingActions CreateUnified() => new(player.Spatial, player.Session, new WanderingActionBindings
+    {
+        HasPickaxeInHand = () => combat?.HasPickaxeInHand == true,
+        HasBuildToolInHand = () => combat?.HasBuildToolInHand == true,
+        IsSwingBusy = () => combat?.Swing.Busy == true,
+        HasDigTarget = dir => player.HasDigTarget(dir),
+        HasTorchInPack = () => inventory.Count(ItemCatalog.Torch) > 0,
+        HasTorchSurface = dir => player.Aim(TerrainConstants.EditReach, dir).Outcome == TerrainPickOutcome.Picked,
+        CanUndo = () => CanUndoBuild,
+        BeginStrike = () => combat?.BeginStrike(),
+        BeginPickaxeDig = dir => combat?.BeginPickaxeDig(dir),
+        SetHoldDig = held => combat?.SetHoldDig(held),
+        PlaceTorch = PlaceTorchFromWords,
+        Undo = () =>
+        {
+            ExecuteUndo();
+            return last;
+        },
+        UseFaced = () => player.UseFacedNow(),
+        Climb = () => player.RequestClimb(),
+        ReadyWeapon = () => combat?.ToggleWeaponReady(),
+        SetAiming = held => combat?.SetAimHeld(held),
+        Cast = () =>
+        {
+            if (Casting is not null)
+            {
+                string outcome = Casting.Cast();
+                if (outcome.StartsWith("refused", StringComparison.Ordinal)) Refuse($"cast: {outcome}");
+                else Accept($"cast: {outcome}");
+            }
+        },
+        UseHotbar = UseSelected,
+        SelectCombatWeapon = slot => combat?.SelectCombatLabWeapon(slot) == true,
+        Rest = () =>
+        {
+            long refusedBefore = survival.RestsRefused;
+            string outcome = survival.Rest();
+            Settle("rest", outcome, survival.RestsRefused > refusedBefore);
+            return outcome;
+        },
+        Talk = () =>
+        {
+            if (Talk?.Invoke() == true)
+            {
+                Accept("talk: opened conversation");
+                return "opened conversation";
+            }
+            Refuse("talk: nobody is within reach to talk to");
+            return "nobody is within reach to talk to";
+        },
+        EnterCave = () =>
+        {
+            long refusedBefore = dungeons.Refused;
+            string outcome = dungeons.Enter();
+            Settle("enter", outcome, dungeons.Refused > refusedBefore, Cue.Portal);
+            return outcome;
+        },
+        LeaveCave = () =>
+        {
+            long refusedBefore = dungeons.Refused;
+            string outcome = dungeons.Leave();
+            Settle("leave", outcome, dungeons.Refused > refusedBefore, Cue.Portal);
+            return outcome;
+        },
+        ResolveDirection = word => player.ResolveDirection(word),
+    });
+
+    /// <summary>Executes a typed spot-action line (<c>dig</c>, <c>place wall</c>, <c>place torch</c>, <c>undo</c>, etc.) through <see cref="Unified"/>.</summary>
+    internal string ExecuteWords(string line)
+    {
+        RustyWorlds.Playing.Refusal? refusal = Unified.ExecuteWords(line, out string summary);
+        if (refusal is not null)
+        {
+            Refuse(summary);
+            PublishActionsSnapshot();
+            return $"refused: {summary}";
+        }
+
+        Accept(summary);
+        PublishActionsSnapshot();
+        return summary;
+    }
+
+    private string PlaceTorchFromWords(Vector3? directionOverride)
+    {
+        TerrainPick aim = player.Aim(TerrainConstants.EditReach, directionOverride);
+        if (aim.Outcome != TerrainPickOutcome.Picked)
+            return WanderingActions.NothingForTorchRefusal;
+        long builtBefore = Built;
+        PlaceLight(aim.Adjacent);
+        if (Built > builtBefore)
+        {
+            cues.RaiseAt(Cue.Place, frame.ToLocal(aim.Adjacent.X + CellCentre, aim.Adjacent.Y + CellCentre, aim.Adjacent.Z + CellCentre));
+            return $"placed a torch at {aim.Adjacent.X},{aim.Adjacent.Y},{aim.Adjacent.Z}";
+        }
+        return build.Feedback.Message;
+    }
+
+    private void PublishActionsSnapshot()
+    {
+        bool canUndoNow = CanUndoBuild;
+        lastPublishedCanUndo = canUndoNow;
+        ui.PublishActions(new ActionUiFacts(
+            applied, refused, last, BuildPalette.Names,
+            SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries(),
+            UndoAllowed: canUndoNow,
+            UndoReason: canUndoNow ? string.Empty : BuildModule.NothingToUndoReason));
+        published = true;
     }
 
     internal string Readout() => $"actions applied={applied} refused={refused} last={last}";
@@ -104,20 +230,35 @@ internal sealed class PlayerActionModule
     };
 
     /// <summary>
-    /// Applies the player's hotbar keys - a slot picked or stepped to, and the use of what it holds, unless it talks to a keeper -
-    /// then every action the UI claimed in this update, in the order it claimed them. The game's
-    /// options are not among them: <see cref="UpdateOptions"/> takes those on every update.
+    /// Applies the player's hotbar selection, routes physical action edges through <see cref="WanderingActions"/>
+    /// (combat, pickaxe dig, aiming, ready/stow, cast, hotbar use, Combat Lab weapon switching), then claims UI
+    /// payloads in arrival order.
     /// </summary>
     internal void Update(ProductUpdate update)
     {
-        (int pick, int steps, bool use) = player.HotbarRequests;
+        (int pick, int steps, bool hotbarUse) = player.HotbarRequests;
         inventory.Select(pick, steps);
-        if (use && Talk?.Invoke() != true)
+
+        bool acted = false;
+        foreach (ActionEvent ev in player.InputState.Happened)
         {
-            UseSelected();
+            // Climb and Use are applied during PlayerController.Update before StepCharacter so movement/boarding happens same step;
+            // Radial is handled by CraftSurviveProduct/GameMenu before gameplay updates.
+            if (ev.Action == WanderingControls.Climb
+                || ev.Action == WanderingControls.Use
+                || ev.Action == WanderingControls.Radial
+                || ev.Action == WanderingControls.RadialSelect)
+            {
+                continue;
+            }
+
+            if (ev.Action == WanderingControls.HotbarUse && ev.Edge == ActionEdge.Pressed)
+                acted = true;
+
+            Unified.HandleEdge(ev);
         }
 
-        Claimed(update, ClaimFilter.Play, use);
+        Claimed(update, ClaimFilter.Play, acted || hotbarUse);
     }
 
     /// <summary>
@@ -202,6 +343,7 @@ internal sealed class PlayerActionModule
     /// <summary>A fresh session: nothing has been asked for yet.</summary>
     internal void Restart()
     {
+        unified?.Reset();
         applied = 0;
         refused = 0;
         outcomeSequence = 0;
@@ -351,14 +493,6 @@ internal sealed class PlayerActionModule
             return;
         }
 
-        if (action.Kind == PlayerActionKind.BuildMode)
-        {
-            string outcome = player.CycleBuildMode();
-            if (outcome.Contains("unavailable", StringComparison.OrdinalIgnoreCase)) Refuse($"build: {outcome}");
-            else Accept($"build: {outcome}");
-            return;
-        }
-
         if (action.Kind == PlayerActionKind.Talk)
         {
             if (Talk?.Invoke() == true) Accept("talk: opened conversation");
@@ -402,10 +536,10 @@ internal sealed class PlayerActionModule
             return;
         }
 
-        // Building is a mode (#9811): out of it the menu builds nothing, as G places nothing.
+        // Building by hand stays off until Step 5 equips the build tool; debug build mode may enable it explicitly.
         if (PlayerActions.Builds(action.Kind) && !Building.BuildModes.Places(player.Pieces?.Mode ?? Building.BuildMode.Off))
         {
-            Refuse($"{name}: not building (T builds)");
+            Refuse($"{name}: {WanderingActions.NeedBuildToolRefusal}");
             return;
         }
 

@@ -232,11 +232,20 @@ internal static class TowerChecks
                 && gates.HardnessOverride(towerWallCell, (ushort)BlockId.Gravel, caves) is null,
                 $"{tower.Id}: soft breach earth, cave mud, and gravel are never overridden to Ancient masonry");
         }
+        // Tower gate shell is ALWAYS unbreakable to dig (even from inside); it opens ONLY via Use (KeyE / controller X) from inside an underway tower (#11308, #12727).
+        bool outsideMatched = gates.TryUseGate(gateCell, out IReadOnlyList<TerrainVoxelEdit> outsideEdits, out string outsideMsg);
+        Check.That(outsideMatched && outsideEdits.Count == 0 && outsideMsg == TowerGates.OutsideGateRefusal,
+            $"{tower.Id}: Use on tower gate from outside refuses cleanly (matched={outsideMatched}, edits={outsideEdits.Count}, msg={outsideMsg})");
         actorFeet = World(doorway);
         bool hasUnderway = planned.Underway(placedTower).Way is not null;
         CellHardness? insideGate = gates.HardnessOverride(gateCell, preparedGateMat, caves);
-        Check.That(hasUnderway ? insideGate is { IsAncientMasonry: false } : insideGate is { IsAncientMasonry: true },
-            $"{tower.Id}: inside the doorway the gate opens only when the tower has an underway (underway={hasUnderway}, got {insideGate})");
+        Check.That(insideGate is { IsAncientMasonry: true } && double.IsPositiveInfinity(insideGate.Value.Hardness),
+            $"{tower.Id}: gate shell stays unbreakable to dig even from inside ({insideGate})");
+        Check.That(gates.Unyielding([new TerrainVoxelEdit(gateCell, TerrainConstants.EmptyMaterial)]) == gateCell,
+            $"{tower.Id}: digging at gate shell from inside is refused by Unyielding (#11308, #12727)");
+        bool insideMatched = gates.TryUseGate(gateCell, out IReadOnlyList<TerrainVoxelEdit> insideEdits, out string insideMsg);
+        Check.That(insideMatched && (hasUnderway ? insideEdits.Count > 0 && insideMsg == TowerGates.GateOpenedMessage : insideEdits.Count == 0 && insideMsg == TowerGates.OutsideGateRefusal),
+            $"{tower.Id}: Use from inside opens the whole gate shell only when the tower has an underway (underway={hasUnderway}, edits={insideEdits.Count}, msg={insideMsg})");
         (int cx, int cz) = Mid((4, 6));
         Check.That(At(built[^1], cx, size - 1, cz) == BlockId.Air && Authored(built[^1], cx, size - 1, cz), $"{tower.Id}'s crown is breached up through the summit");
         // The cache (#11254): one sealed Ancient container in the ground floor's vault, where the plan puts it, its seal with it.

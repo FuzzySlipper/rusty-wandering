@@ -1,54 +1,63 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actions;
 using Rusty.Engine;
-using CraftSurvive.Game.Modules.Terrain;
+using Rusty.Engine.Input;
 
 namespace CraftSurvive.Game.Modules.Player;
 
-/// <summary>Owns the product interpretation of physical input facts and one-shot actions.</summary>
-internal sealed class PlayerInputState
+/// <summary>
+/// Owns the product interpretation of physical input facts via the Engine's <see cref="PlayerControls"/>
+/// and Wandering's single <see cref="WanderingControls"/> action catalog (#12727).
+/// <para>
+/// Fixes all five Wandering key faults:
+/// <list type="bullet">
+/// <item><c>KeyX</c> belongs solely to the Command Radial; weapon ready/stow is on <c>KeyV</c>.</item>
+/// <item>Single-step/sub-step jumps are preserved via <see cref="PlayerControls.Happened"/> (<see cref="PlayerInputFrame.JumpPressed"/>).</item>
+/// <item>Dual Shift / Ctrl keys and keyboard/controller buttons are tracked independently by <see cref="PlayerControls"/>.</item>
+/// <item>All hardcoded prototype terrain-edit/build-mode controls are retired.</item>
+/// <item><c>Use</c> (<c>KeyE</c>/<c>Button2</c>), <c>Climb</c> (<c>KeyF</c>/<c>Button14</c>), and <c>HotbarUse</c> (<c>KeyR</c>/<c>Button12</c>) preserve full Pressed/Held/Released edges.</item>
+/// </list>
+/// </para>
+/// </summary>
+internal sealed class PlayerInputState : IDisposable
 {
-    private bool keyboardForward;
-    private bool keyboardBackward;
-    private bool keyboardRight;
-    private bool keyboardLeft;
-    private bool keyboardJump;
-    private bool keyboardCrouch;
-    private bool keyboardSprint;
-    private bool keyboardImpulse;
-    private bool controllerJump;
-    private bool controllerCrouch;
-    private bool controllerSprint;
-    private bool controllerImpulse;
+    private readonly PlayerControls controls;
     private float controllerMoveX;
     private float controllerMoveY;
     private float controllerLookX;
     private float controllerLookY;
-    private int brushRadius = PlayerConstants.DefaultBrushRadius;
     private Vector2 pendingLookDelta;
-    private TerrainEditKind? pendingEdit;
-    /// <summary>Build piece keys (#9729): Q steps the piece, Z its material, T switches pieces and the terrain brush.</summary>
-    private int pieceSteps, materialSteps;
-    private bool buildModeToggle;
 
-    private bool attackPending;
-    private bool primaryClickPending;
-    private bool secondaryHeld;
-    private bool readyWeaponTogglePending;
-    private bool castPending;
-    private bool lineTogglePending;
-
-    /// <summary>A press of the climb action, waiting for the next frame: take hold of a face, or let go of one.</summary>
-    private bool climbPending;
-
-    /// <summary>The hotbar slot a number key picked this frame, or -1; and the steps the wheel or bumpers took.</summary>
-    private int hotbarPick = -1;
-    private int hotbarSteps;
-
-    /// <summary>Wheel travel not yet a whole step, so a touchpad's many small scrolls make steps at a mouse's rate.</summary>
+    /// <summary>Wheel travel not yet a whole step, so a touchpad's many small scrolls make steps at a mouse's rate (#8605).</summary>
     private float wheelTravel;
 
-    /// <summary>A press of the use action, for whatever the selected hotbar slot holds.</summary>
-    private bool usePending;
+    internal PlayerInputState(IEngineContext engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        controls = new PlayerControls(engine, WanderingControls.All);
+        controls.Live(WanderingControls.Afoot);
+    }
+
+    /// <summary>Underlying Engine controls instance managing context sets, bindings, and ordered edges.</summary>
+    internal PlayerControls Controls => controls;
+
+    /// <summary>Currently active context set name.</summary>
+    internal string LiveSet => controls.LiveSet ?? WanderingControls.Afoot;
+
+    /// <summary>Whether the player most recently used a controller.</summary>
+    internal bool OnController => controls.OnController;
+
+    /// <summary>Every action edge from the latest <see cref="Consume"/> call, in arrival order.</summary>
+    internal ReadOnlySpan<ActionEvent> Happened => controls.Happened;
+
+    /// <summary>Switches the active context set, keeping shared held actions and dropping inactive ones.</summary>
+    internal void SetLiveSet(string set)
+    {
+        if (!string.Equals(controls.LiveSet, set, StringComparison.Ordinal))
+        {
+            controls.Live(set);
+        }
+    }
 
     /// <summary>
     /// The latest published player input frame. Atomically reset to <see cref="PlayerInputFrame.Neutral"/>
@@ -59,11 +68,12 @@ internal sealed class PlayerInputState
 
     internal PlayerInputFrame Consume(ReadOnlySpan<ProductInputEvent> events, float simulationDeltaSeconds)
     {
+        int hotbarSteps = 0;
         foreach (ProductInputEvent input in events)
         {
             if (input.Kind == InputEventKind.Clear)
             {
-                Reset();
+                ClearAnalogAndWheel();
                 continue;
             }
 
@@ -86,218 +96,110 @@ internal sealed class PlayerInputState
                 continue;
             }
 
-            if (input.Kind == InputEventKind.PointerButton)
-            {
-                if (input.PointerButton == PointerButton.Secondary && input.Edge != InputEdge.None)
-                    secondaryHeld = input.Edge is InputEdge.Pressed or InputEdge.Held;
-                if (input.Edge == InputEdge.Pressed)
-                {
-                    if (input.PointerButton == PointerButton.Primary)
-                        primaryClickPending = true;
-                    pendingEdit = input.PointerButton switch
-                    {
-                        PointerButton.Primary => TerrainEditKind.Clear,
-                        PointerButton.Secondary => TerrainEditKind.Set,
-                        _ => pendingEdit,
-                    };
-                }
-                continue;
-            }
-
-            if (input.Kind == InputEventKind.Key)
-            {
-                ApplyKey(input.Keyboard, input.Edge);
-                continue;
-            }
-
             if (input.Kind == InputEventKind.ControllerAxis)
             {
                 ApplyControllerAxis(input.ControllerAxis, input.X);
+            }
+        }
+
+        controls.Consume(events);
+
+        int hotbarPick = -1;
+        int combatWeaponPick = -1;
+        foreach (ActionEvent ev in controls.Happened)
+        {
+            if (ev.Edge != ActionEdge.Pressed)
+                continue;
+
+            if (ev.Action == WanderingControls.HotbarPrev)
+            {
+                hotbarSteps--;
                 continue;
             }
 
-            if (input.Kind == InputEventKind.ControllerButton)
+            if (ev.Action == WanderingControls.HotbarNext)
             {
-                ApplyControllerButton(input.ControllerButton, input.Edge);
+                hotbarSteps++;
+                continue;
+            }
+
+            for (int i = 0; i < WanderingControls.HotbarSlots.Length; i++)
+            {
+                if (ev.Action == WanderingControls.HotbarSlots[i])
+                {
+                    hotbarPick = i;
+                    break;
+                }
+            }
+
+            for (int i = 0; i < WanderingControls.CombatLabWeapons.Length; i++)
+            {
+                if (ev.Action == WanderingControls.CombatLabWeapons[i])
+                {
+                    combatWeaponPick = i;
+                    break;
+                }
             }
         }
 
         Vector2 controllerMove = ApplyRadialDeadzone(new Vector2(controllerMoveX, -controllerMoveY));
         Vector2 controllerLook = ApplyRadialDeadzone(new Vector2(controllerLookX, controllerLookY));
+        Vector2 keyboardMove = new(
+            Axis(controls.Held(WanderingControls.MoveRight), controls.Held(WanderingControls.MoveLeft)),
+            Axis(controls.Held(WanderingControls.MoveForward), controls.Held(WanderingControls.MoveBackward)));
+
         PlayerInputFrame frame = new(
-            Vector2.Clamp(new Vector2(
-                Axis(keyboardRight, keyboardLeft),
-                Axis(keyboardForward, keyboardBackward)) + controllerMove,
-                -Vector2.One,
-                Vector2.One),
-            keyboardJump || controllerJump,
-            keyboardCrouch || controllerCrouch,
-            keyboardSprint || controllerSprint,
-            keyboardImpulse || controllerImpulse,
-            pendingLookDelta + controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * simulationDeltaSeconds),
-            pendingEdit,
-            attackPending,
-            brushRadius,
-            climbPending,
-            hotbarPick,
-            hotbarSteps,
-            usePending,
-            pieceSteps,
-            materialSteps,
-            buildModeToggle,
-            castPending,
-            lineTogglePending,
-            primaryClickPending,
-            secondaryHeld,
-            readyWeaponTogglePending);
+            PlanarIntent: Vector2.Clamp(keyboardMove + controllerMove, -Vector2.One, Vector2.One),
+            JumpHeld: controls.Held(WanderingControls.Jump),
+            JumpPressed: controls.Pressed(WanderingControls.Jump),
+            CrouchRequested: controls.Held(WanderingControls.Crouch),
+            SprintRequested: controls.Held(WanderingControls.Sprint),
+            ImpulseHeld: controls.Held(WanderingControls.Impulse),
+            ImpulsePressed: controls.Pressed(WanderingControls.Impulse),
+            LookDelta: pendingLookDelta + controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * simulationDeltaSeconds),
+            ClimbRequested: controls.Pressed(WanderingControls.Climb),
+            ClimbHeld: controls.Held(WanderingControls.Climb),
+            ClimbReleased: controls.Released(WanderingControls.Climb),
+            HotbarPick: hotbarPick,
+            HotbarSteps: hotbarSteps,
+            HotbarUseRequested: controls.Pressed(WanderingControls.HotbarUse),
+            HotbarUseHeld: controls.Held(WanderingControls.HotbarUse),
+            HotbarUseReleased: controls.Released(WanderingControls.HotbarUse),
+            UseRequested: controls.Pressed(WanderingControls.Use),
+            UseHeld: controls.Held(WanderingControls.Use),
+            UseReleased: controls.Released(WanderingControls.Use),
+            PrimaryPressed: controls.Pressed(WanderingControls.Primary),
+            PrimaryHeld: controls.Held(WanderingControls.Primary),
+            PrimaryReleased: controls.Released(WanderingControls.Primary),
+            SecondaryHeld: controls.Held(WanderingControls.Aim),
+            ReadyWeaponToggleRequested: controls.Pressed(WanderingControls.ReadyWeapon),
+            CastRequested: controls.Pressed(WanderingControls.Cast),
+            RadialRequested: controls.Pressed(WanderingControls.Radial) || controls.Pressed(WanderingControls.RadialSelect),
+            CombatWeaponPick: combatWeaponPick);
+
         pendingLookDelta = Vector2.Zero;
-        pieceSteps = 0;
-        materialSteps = 0;
-        buildModeToggle = false;
-        pendingEdit = null;
-        attackPending = false;
-        primaryClickPending = false;
-        readyWeaponTogglePending = false;
-        castPending = false;
-        lineTogglePending = false;
-        climbPending = false;
-        hotbarPick = -1;
-        hotbarSteps = 0;
-        usePending = false;
         LastFrame = frame;
         return frame;
-    }
-
-    private void ApplyKey(KeyboardControl key, InputEdge edge)
-    {
-        if (edge == InputEdge.None)
-        {
-            return;
-        }
-
-        bool held = edge is InputEdge.Pressed or InputEdge.Held;
-        switch (key)
-        {
-            case KeyboardControl.KeyW:
-                keyboardForward = held;
-                break;
-            case KeyboardControl.KeyS:
-                keyboardBackward = held;
-                break;
-            case KeyboardControl.KeyD:
-                keyboardRight = held;
-                break;
-            case KeyboardControl.KeyA:
-                keyboardLeft = held;
-                break;
-            case KeyboardControl.Space:
-                keyboardJump = held;
-                break;
-            case KeyboardControl.ControlLeft:
-            case KeyboardControl.ControlRight:
-                keyboardCrouch = held;
-                break;
-            case KeyboardControl.ShiftLeft:
-            case KeyboardControl.ShiftRight:
-                keyboardSprint = held;
-                break;
-            case KeyboardControl.KeyH:
-                keyboardImpulse = held;
-                break;
-        }
-
-        if (edge != InputEdge.Pressed)
-        {
-            return;
-        }
-
-        switch (key)
-        {
-            case KeyboardControl.KeyJ:
-                attackPending = true;
-                break;
-            case KeyboardControl.KeyC:
-                castPending = true;
-                break;
-            case KeyboardControl.KeyE:
-                climbPending = true;
-                break;
-            case KeyboardControl.KeyF:
-                pendingEdit = TerrainEditKind.Clear;
-                break;
-            case KeyboardControl.KeyG:
-                pendingEdit = TerrainEditKind.Set;
-                break;
-            case KeyboardControl.KeyB:
-                brushRadius = brushRadius >= PlayerConstants.MaximumBrushRadius ? PlayerConstants.MinimumBrushRadius : brushRadius + 1;
-                break;
-            case KeyboardControl.KeyR:
-                usePending = true;
-                break;
-            case KeyboardControl.KeyQ:
-                pieceSteps++;
-                break;
-            case KeyboardControl.KeyZ:
-                materialSteps++;
-                break;
-            case KeyboardControl.KeyT:
-                buildModeToggle = !buildModeToggle;
-                break;
-            case KeyboardControl.KeyL:
-                lineTogglePending = true;
-                break;
-            case KeyboardControl.KeyX:
-                readyWeaponTogglePending = true;
-                break;
-            case >= KeyboardControl.Digit1 and <= KeyboardControl.Digit9:
-                hotbarPick = (int)(key - KeyboardControl.Digit1);
-                break;
-        }
     }
 
     /// <summary>Drops held, queued, and published player input facts when gameplay yields input (map, pause, observer camera).</summary>
     internal void Reset()
     {
-        ClearHeld();
-        pendingLookDelta = Vector2.Zero;
-        pendingEdit = null;
-        attackPending = false;
-        primaryClickPending = false;
-        secondaryHeld = false;
-        readyWeaponTogglePending = false;
-        castPending = false;
-        lineTogglePending = false;
-        climbPending = false;
-        hotbarPick = -1;
-        hotbarSteps = 0;
-        wheelTravel = 0f;
-        usePending = false;
-        pieceSteps = 0;
-        materialSteps = 0;
-        buildModeToggle = false;
-        LastFrame = PlayerInputFrame.Neutral(brushRadius);
+        controls.DropAll();
+        ClearAnalogAndWheel();
+        LastFrame = PlayerInputFrame.Neutral();
     }
 
-    private void ClearHeld()
+    public void Dispose() => controls.Dispose();
+
+    private void ClearAnalogAndWheel()
     {
-        attackPending = false;
-        secondaryHeld = false;
-        keyboardForward = false;
-        keyboardBackward = false;
-        keyboardRight = false;
-        keyboardLeft = false;
-        keyboardJump = false;
-        keyboardCrouch = false;
-        keyboardSprint = false;
-        keyboardImpulse = false;
-        controllerJump = false;
-        controllerCrouch = false;
-        controllerSprint = false;
-        controllerImpulse = false;
         controllerMoveX = 0f;
         controllerMoveY = 0f;
         controllerLookX = 0f;
         controllerLookY = 0f;
+        pendingLookDelta = Vector2.Zero;
+        wheelTravel = 0f;
     }
 
     private void ApplyControllerAxis(ControllerAxis axis, float value)
@@ -317,64 +219,6 @@ internal sealed class PlayerInputState
                 controllerLookY = value;
                 break;
         }
-    }
-
-    private void ApplyControllerButton(ControllerButton button, InputEdge edge)
-    {
-        if (edge == InputEdge.None)
-        {
-            return;
-        }
-
-        bool held = edge is InputEdge.Pressed or InputEdge.Held;
-        switch (button)
-        {
-            case ControllerButton.Button0:
-                controllerJump = held;
-                break;
-            case ControllerButton.Button1:
-                controllerCrouch = held;
-                break;
-            case ControllerButton.Button2:
-                controllerImpulse = held;
-                break;
-            case ControllerButton.Button10:
-                controllerSprint = held;
-                break;
-        }
-
-        if (edge != InputEdge.Pressed)
-        {
-            return;
-        }
-
-        switch (button)
-        {
-            case ControllerButton.Button14:
-                // D-pad left queues climb so Y (Button3) is dedicated to opening the Command Radial (#11783 R11783-1).
-                climbPending = true;
-                break;
-            case ControllerButton.Button4:
-                hotbarSteps--;
-                break;
-            case ControllerButton.Button5:
-                hotbarSteps++;
-                break;
-            case ControllerButton.Button12:
-                usePending = true;
-                break;
-            case ControllerButton.Button13:
-                // D-pad down steps building, as T does (#9811).
-                buildModeToggle = !buildModeToggle;
-                break;
-        }
-
-        pendingEdit = button switch
-        {
-            ControllerButton.Button7 => TerrainEditKind.Clear,
-            ControllerButton.Button6 => TerrainEditKind.Set,
-            _ => pendingEdit,
-        };
     }
 
     internal static Vector2 ApplyRadialDeadzone(Vector2 value)
@@ -397,25 +241,31 @@ internal sealed class PlayerInputState
 internal readonly record struct PlayerInputFrame(
     Vector2 PlanarIntent,
     bool JumpHeld,
+    bool JumpPressed,
     bool CrouchRequested,
     bool SprintRequested,
     bool ImpulseHeld,
+    bool ImpulsePressed,
     Vector2 LookDelta,
-    TerrainEditKind? Edit,
-    bool AttackRequested,
-    int BrushRadius,
     bool ClimbRequested,
+    bool ClimbHeld,
+    bool ClimbReleased,
     int HotbarPick,
     int HotbarSteps,
+    bool HotbarUseRequested,
+    bool HotbarUseHeld,
+    bool HotbarUseReleased,
     bool UseRequested,
-    int PieceSteps = 0,
-    int MaterialSteps = 0,
-    bool BuildModeToggle = false,
-    bool CastRequested = false,
-    bool LineToggleRequested = false,
-    bool PrimaryClickRequested = false,
+    bool UseHeld,
+    bool UseReleased,
+    bool PrimaryPressed = false,
+    bool PrimaryHeld = false,
+    bool PrimaryReleased = false,
     bool SecondaryHeld = false,
-    bool ReadyWeaponToggleRequested = false)
+    bool ReadyWeaponToggleRequested = false,
+    bool CastRequested = false,
+    bool RadialRequested = false,
+    int CombatWeaponPick = -1)
 {
     /// <summary>Whether this frame represents active sprinting (sprint held with non-zero movement intent).</summary>
     internal bool IsSprinting => SprintRequested && PlanarIntent != Vector2.Zero;
@@ -424,18 +274,24 @@ internal readonly record struct PlayerInputFrame(
     /// Neutral published input frame carrying zero intent, no one-shot actions, and the <c>-1</c> no-hotbar-pick
     /// sentinel (#11667 R11667-1).
     /// </summary>
-    internal static PlayerInputFrame Neutral(int brushRadius = PlayerConstants.DefaultBrushRadius) => new(
+    internal static PlayerInputFrame Neutral() => new(
         PlanarIntent: Vector2.Zero,
         JumpHeld: false,
+        JumpPressed: false,
         CrouchRequested: false,
         SprintRequested: false,
         ImpulseHeld: false,
+        ImpulsePressed: false,
         LookDelta: Vector2.Zero,
-        Edit: null,
-        AttackRequested: false,
-        BrushRadius: brushRadius,
         ClimbRequested: false,
+        ClimbHeld: false,
+        ClimbReleased: false,
         HotbarPick: -1,
         HotbarSteps: 0,
-        UseRequested: false);
+        HotbarUseRequested: false,
+        HotbarUseHeld: false,
+        HotbarUseReleased: false,
+        UseRequested: false,
+        UseHeld: false,
+        UseReleased: false);
 }

@@ -65,11 +65,12 @@ try
         }
 
         using TestGame again = new(folder);
-        Check.That(held.Count == 3 && again.Pack.Held().SequenceEqual(held), "every slot of the pack");
+        // 3 placed/swapped stacks (blade + 2 torch stacks) plus the 2 starting pack tools (pickaxe, blacksmith hammer) = 5 slots.
+        Check.That(held.Count == 5 && again.Pack.Held().SequenceEqual(held), "every slot of the pack");
         Check.That(again.Pack.Equipped().SequenceEqual([new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Spear)]), "the gear worn");
         Check.Equal((160, 2, 162), (again.OnSled(ItemCatalog.Meat), again.OnSled(ItemCatalog.Spear), again.SledLoad), "the goods on the sled");
-        // The blade the spear replaced weighs 2 and the torches 7, which leaves 111 of 120.
-        Check.Equal("Took 111 of 160 meat from the sled; the pack is full.", again.Transfer("take", ItemCatalog.Meat), "goods that came back are taken as before");
+        // The starting tools (pickaxe 3 + hammer 2 = 5), the blade the spear replaced (2), and the torches (7) weigh 14, leaving 106 of 120.
+        Check.Equal("Took 106 of 160 meat from the sled; the pack is full.", again.Transfer("take", ItemCatalog.Meat), "goods that came back are taken as before");
     });
 
     Check.Section("a sled holds 400 things, in however many stacks", () =>
@@ -80,19 +81,19 @@ try
             string said = "";
             for (int load = 0; load < 12; load++)
             {
-                game.Play(() => game.Pack.Grant(ItemCatalog.Spyglass.Id, InventorySlots.Count));
+                game.Play(() => game.Pack.Grant(ItemCatalog.Spyglass.Id, InventorySlots.Count - Holdings.StartingPackTools.Length));
                 said = game.Transfer("stow", ItemCatalog.Spyglass);
             }
 
-            Check.Equal("Stowed 4 of 36 brass spyglass on the sled; the sled is full.", said, "the last load fits in part");
+            Check.Equal("Stowed 26 of 34 brass spyglass on the sled; the sled is full.", said, "the last load fits in part");
             Check.Equal("The sled is full.", game.Transfer("stow", ItemCatalog.Spyglass), "a full sled takes no more");
         }
 
         using TestGame again = new(folder);
-        Check.Equal((400, 32), (again.OnSled(ItemCatalog.Spyglass), again.Pack.Count(ItemCatalog.Spyglass)), "a full sled comes back full");
+        Check.Equal((400, 8), (again.OnSled(ItemCatalog.Spyglass), again.Pack.Count(ItemCatalog.Spyglass)), "a full sled comes back full");
     });
 
-    Check.Section("an expedition without a save it can read starts armed and with nothing else", () =>
+    Check.Section("an expedition without a save it can read starts armed with Blade and carrying Pickaxe + Blacksmith Hammer in pack (#12727)", () =>
     {
         string folder = Path.Combine(root, "older");
         byte[] older = TestGame.OlderSave();
@@ -101,14 +102,19 @@ try
         {
             using TestGame game = new(where);
             Check.That(game.Restored.StartsWith(found, StringComparison.OrdinalIgnoreCase), $"the save is {found}, not {game.Restored}");
-            Check.That(game.Pack.Held().Count == 0 && game.SledLoad == 0, $"{found}: the pack and the sled are empty");
+            Check.That(game.Pack.Held().Count == Holdings.StartingPackTools.Length
+                && game.Pack.Count(ItemCatalog.Pickaxe) == 1
+                && game.Pack.Count(ItemCatalog.BlacksmithHammer) == 1
+                && game.Pack.Held().All(s => s.Slot >= InventorySlots.HotbarSlots)
+                && game.SledLoad == 0,
+                $"{found}: starting pack holds Pickaxe and BlacksmithHammer in pack slots (not hotbar), and sled is empty");
             Check.That(game.Pack.Equipped().SequenceEqual([new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade)]), $"{found}: the Frontier Blade is in hand");
         }
 
         Check.That(TestGame.Get(folder, SaveManifest.PlayerInventory.BackupKey).AsSpan().SequenceEqual(older), "a save set aside is kept as the backup");
     });
 
-    Check.Section("a fresh session empties the pack and leaves the sled's goods", () =>
+    Check.Section("a fresh session restores starting pack tools and leaves the sled's goods", () =>
     {
         string folder = Path.Combine(root, "restart");
         using (TestGame game = new(folder))
@@ -116,12 +122,16 @@ try
             game.Play(() => game.Pack.Grant(ItemCatalog.Oil.Id, 9));
             game.Transfer("stow", ItemCatalog.Oil, 5);
             game.Play(() => { game.Pack.Restart(); return true; });
-            Check.Equal((0, 5), (game.Pack.Held().Count, game.OnSled(ItemCatalog.Oil)), "after the restart");
+            Check.Equal((Holdings.StartingPackTools.Length, 5), (game.Pack.Held().Count, game.OnSled(ItemCatalog.Oil)), "after the restart");
         }
 
         using TestGame again = new(folder);
-        Check.Equal((0, 5), (again.Pack.Held().Count, again.OnSled(ItemCatalog.Oil)), "after the restart and a stop");
+        Check.Equal((Holdings.StartingPackTools.Length, 5), (again.Pack.Held().Count, again.OnSled(ItemCatalog.Oil)), "after the restart and a stop");
     });
+
+    // Helper for the historical container-algebra sections below: empties the pack after Start/Restart without
+    // changing Pack's Last readout so the pre-existing 600-op and 3000-op regression traces stay byte-for-byte comparable.
+    static void ClearStartingPack(TestGame game) => game.ClearPackQuietly();
 
     Check.Section("a ration eaten from the sled on the road stays eaten", () =>
     {
@@ -148,6 +158,7 @@ try
         void Scatter()
         {
             game.Play(() => { game.Pack.Restart(); return true; });
+            ClearStartingPack(game);
             game.Play(() => game.Pack.Grant(ItemCatalog.Meat.Id, 4));
             game.Play(() => game.Pack.Move(0, 12, 2));
             Check.That(game.Pack.Held().SequenceEqual(scattered), "two on the hotbar and two in the pack");
@@ -163,6 +174,7 @@ try
         Check.That(game.Pack.Held().SequenceEqual([new(0, ItemCatalog.Meat, 1), new(1, ItemCatalog.Ration, 1)]), "the pack's first, then the hotbar's");
 
         game.Play(() => { game.Pack.Restart(); return true; });
+        ClearStartingPack(game);
         game.Play(() => game.Pack.Grant(ItemCatalog.Meat.Id, 3));
         game.Play(() => game.Pack.Grant(ItemCatalog.Spyglass.Id, InventorySlots.Count - 1));
         IReadOnlyList<SlotContents> full = game.Pack.Held();
@@ -175,7 +187,7 @@ try
         using TestGame game = new(Path.Combine(root, "new"), saves: false);
         void Give(CatalogItem item, int count) => game.Play(() => game.Pack.Grant(item.Id, count));
         void Move(int from, int to, int count = 0) => game.Play(() => game.Pack.Move(from, to, count));
-        void Empty() => game.Play(() => { game.Pack.Restart(); return true; });
+        void Empty() { game.Play(() => { game.Pack.Restart(); return true; }); ClearStartingPack(game); }
 
         Empty();
         Give(ItemCatalog.Meat, 99);
@@ -211,6 +223,7 @@ try
         const string Always = "D20EEBD14475F0A6";
         StringBuilder trace = new();
         using TestGame game = new(Path.Combine(root, "trace"), saves: false);
+        ClearStartingPack(game);
         // A fixed run of requests, drawn the same way every time.
         uint state = 12503;
         int Draw(int below) { state = state * 1664525 + 1013904223; return (int)((state >> 8) % (uint)below); }
@@ -247,6 +260,7 @@ try
         const string Always = "5ABBF3C39BE923B3";
         StringBuilder trace = new();
         using TestGame game = new(Path.Combine(root, "trace-new"), saves: false);
+        ClearStartingPack(game);
         uint state = 12547;
         int Draw(int below) { state = state * 1664525 + 1013904223; return (int)((state >> 8) % (uint)below); }
         CatalogItem[] supplies = [.. ItemCatalog.All.Where(item => item.Gear is null)], gear = [.. ItemCatalog.All.Where(item => item.Gear is not null)];
@@ -271,7 +285,7 @@ try
             trace.Append(step).Append(": ").Append(did).Append(" -> ").Append(placed).Append(" | ").Append(game.Last).Append(" | ")
                 .AppendJoin(' ', game.Pack.Held().Select(held => $"{held.Slot}={held.Count}{held.Item.Id}")).Append(" | ")
                 .Append(Regex.Match(game.Pack.Readout(), @"equipped=\[[^\]]*\] carry=\S+ crafted=\S+ refused=\S+ leftBehind=\S+")).Append('\n');
-            if (step % 100 == 99) game.Play(() => { game.Pack.Restart(); return true; });
+            if (step % 100 == 99) { game.Play(() => { game.Pack.Restart(); return true; }); ClearStartingPack(game); }
         }
 
         if (Environment.GetEnvironmentVariable("HOLDINGS_TRACE_NEW") is string path) File.WriteAllText(path, trace.ToString());

@@ -407,8 +407,8 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
   // Unified contextual prompt with keyboard vs controller cue switching
   const prompt = readProjectedPrompt(snapshot);
   assert.ok(prompt !== null);
-  assert.deepEqual(formatPromptView(prompt, 'keyboard'), { key: 'R', label: 'Talk to Mara', detail: "The Gull's Rest" });
-  assert.deepEqual(formatPromptView(prompt, 'controller'), { key: 'D-Pad Up', label: 'Talk to Mara', detail: "The Gull's Rest" });
+  assert.deepEqual(formatPromptView(prompt, 'keyboard'), { key: 'E', label: 'Talk to Mara', detail: "The Gull's Rest" });
+  assert.deepEqual(formatPromptView(prompt, 'controller'), { key: 'X', label: 'Talk to Mara', detail: "The Gull's Rest" });
 
   // Structured Character Sheet, live attributes & Calendar (#11785 R11785-1, R11785-10)
   const character = readProjectedCharacter(snapshot);
@@ -607,10 +607,11 @@ test('Developer Tools rechecks blocking decisions after catalog fetch and keeps 
   assert.match(mainSrc, /const suspended = devOpen \|\| world\.hasEvent\(\) \|\| loading\.isOpen\(\)/, 'suspended dialogs stay behind active travel events when Developer Tools closes');
 });
 
-test('Command Radial wires C# buildAllowed/buildReason and compass suppresses overworld markers underground (#11783 R11783-11, R11783-12)', () => {
+test('Command Radial omits retired prototype Build Mode and compass suppresses overworld markers underground (#11783 R11783-12, #12727)', () => {
   const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
   const compassSrc = readFileSync(join(uiRoot, 'compass.ts'), 'utf8');
-  assert.match(radialSrc, /id: 'build-mode'[\s\S]*?available: intents !== undefined && buildAllowed[\s\S]*?reason: buildAllowed \? '' : buildReason/, 'Build Mode radial command reads buildAllowed and buildReason');
+  assert.doesNotMatch(radialSrc, /id: 'build-mode'/, 'retired prototype Build Mode command is absent from Command Radial (#12727)');
+  assert.doesNotMatch(radialSrc, /action: 'buildmode'/, 'retired buildmode UI payload claim is absent from Command Radial (#12727)');
   assert.match(compassSrc, /dungeonState.*=== 'inside'/, 'compass suppresses overworld markers inside separate spaces');
 });
 

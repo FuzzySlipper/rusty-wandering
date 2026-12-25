@@ -19,18 +19,24 @@ public sealed class CraftDebugModule : IDebugCommandModule
     private readonly Func<TerrainWorld> terrainSource;
     private TerrainWorld terrain => terrainSource();
     private readonly DebugExecutionContext execution;
+    private readonly Func<string, string>? executeWords;
 
     internal CraftDebugModule(
         Func<PlayerController> player,
         Func<string> strikeNearest,
         Func<TerrainWorld> terrain,
-        DebugExecutionContext execution)
+        DebugExecutionContext execution,
+        Func<string, string>? executeWords = null)
     {
         this.playerSource = player;
         this.strikeNearest = strikeNearest;
         this.terrainSource = terrain;
         this.execution = execution;
+        this.executeWords = executeWords;
     }
+
+    [DebugCommand("craft.act", Description = "Runs a player spot-action word command (dig, dig down, place wall, place floor, place torch, undo, use, climb) through Wandering's unified action list (#12727).")]
+    public string Act(string command) => executeWords?.Invoke(command) ?? "refused: actions are not ready";
 
     [DebugCommand("craft.player.landscape", Description = "Assisted: visits a landscape study (canyon, uplands or tundra) as the menu's Visit landscape does; the player readout reports its admission.")]
     public string VisitLandscape(string name) => player.VisitLandscape(name) ? $"visiting {name}" : $"refused: no study {name} here";
@@ -298,7 +304,7 @@ public sealed class CraftDebugModule : IDebugCommandModule
         : !Building.PieceCatalog.TryParse(material, out Building.PieceMaterial pieceMaterial) ? $"refused: no material {material}"
         : pieces.PlaceAt(pieceKind, pieceMaterial, x, y, z, (int)turn);
 
-    [DebugCommand("craft.build.mode", Description = "Assisted (#9811): sets building to off, pieces or terrain (the brush), as T steps it; out of building no ghost shows and nothing is placed.")]
+    [DebugCommand("craft.build.mode", Description = "Assisted (#9811, #12727 debug-only): sets building to off, pieces or terrain (the brush); out of building no ghost shows and nothing is placed.")]
     public string BuildMode(string mode)
     {
         if (player.Pieces is not Building.BuildPieceModule pieces) return "refused: no building here";

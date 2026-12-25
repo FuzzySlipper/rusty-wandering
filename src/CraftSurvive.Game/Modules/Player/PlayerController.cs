@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Feedback;
@@ -32,7 +33,8 @@ internal sealed partial class PlayerController : IDisposable
     private readonly ProductUiPublisher ui;
     private readonly Cues cues;
     private readonly PlayerFootfalls footfalls = new();
-    private readonly PlayerInputState input = new();
+    private readonly PlayerInputState input;
+    private readonly WanderingUseKey useKey = new();
     private readonly PlayerInputDiagnostics diagnostics = new();
     private readonly PlayerWaterProbe water;
     private readonly PlayerClimbProbe climb;
@@ -148,7 +150,6 @@ internal sealed partial class PlayerController : IDisposable
     private LandscapeSampleSpace? landscapeSpace;
     private bool landscapeEntered;
     private DebugRoomSession? debugRoom;
-    private bool lineToggleRequested;
 
     /// <summary>The active artificial debug room, if the player is currently inside one.</summary>
     internal DebugRoomSession? ActiveDebugRoom => debugRoom;
@@ -162,16 +163,20 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Optional HUD text provider for first-person melee combat and debug-room console prompts.</summary>
     internal Func<string>? CombatHud { get; set; }
 
-    /// <summary>Optional handler invoked on KeyE before boat boarding or wall climbing (used by debug-room console buttons).</summary>
+    /// <summary>Optional handler invoked on Use (<c>KeyE</c> / controller <c>X</c>) for debug-room console buttons (#11308).</summary>
     internal Func<bool>? InteractButtonHandler { get; set; }
 
-    /// <summary>Consumes a pending guideline toggle press (<c>KeyL</c>) from the latest player input update (#10173).</summary>
-    internal bool TakeLineToggleRequested()
-    {
-        bool requested = lineToggleRequested;
-        lineToggleRequested = false;
-        return requested;
-    }
+    /// <summary>Optional handler invoked on Use (<c>KeyE</c> / controller <c>X</c>) to talk to a faced town keeper (#11308).</summary>
+    internal Func<bool>? TalkHandler { get; set; }
+
+    /// <summary>Optional handler invoked on Use (<c>KeyE</c> / controller <c>X</c>) when aiming at a tower gate shell (#11308, #12727).</summary>
+    internal Func<TerrainVoxelAddress, (bool Handled, string? Notice)>? UseGateHandler { get; set; }
+
+    /// <summary>Optional handler invoked on Use (<c>KeyE</c> / controller <c>X</c>) to enter or leave a dungeon/cave when in reach (#11308).</summary>
+    internal Func<string?>? UseDungeonHandler { get; set; }
+
+    /// <summary>Optional hook notified whenever <see cref="ClearInput"/> drops held/buffered player inputs.</summary>
+    internal Action? OnInputCleared { get; set; }
 
     /// <summary>Current player dig tool strength for material hardness admission (#11289).</summary>
     internal float DigStrength { get; set; } = TerrainEditStrength.DefaultDig;
@@ -190,6 +195,9 @@ internal sealed partial class PlayerController : IDisposable
 
     /// <summary>Horizontal speed on the ground from the latest character step (m/s).</summary>
     internal Vector3 Velocity => motion.ControlledVelocity;
+
+    /// <summary>The Engine spatial service used by this controller (shared with unified action sight).</summary>
+    internal ISpatialService Spatial => engine.Spatial;
 
     /// <summary>The session the player stands in: a separate space's, or the open world's.</summary>
     internal SpatialSession Session => away?.Session ?? terrain.Session;
@@ -231,6 +239,7 @@ internal sealed partial class PlayerController : IDisposable
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.terrain = terrain ?? throw new ArgumentNullException(nameof(terrain));
         ArgumentNullException.ThrowIfNull(frame);
+        input = new PlayerInputState(engine);
         water = new PlayerWaterProbe(engine);
         climb = new PlayerClimbProbe(engine);
         camera = new PlayerCamera(engine);
@@ -249,26 +258,35 @@ internal sealed partial class PlayerController : IDisposable
         Angles.ToRadians(PlayerConstants.InitialYawDegrees),
         Angles.ToRadians(PlayerConstants.InitialPitchDegrees));
 
-    /// <summary>A press-only attack request for this update, for the systems that act on it.</summary>
-    internal bool AttackRequested => input.LastFrame.AttackRequested;
+    /// <summary>Underlying input state wrapping <see cref="Rusty.Engine.Input.PlayerControls"/> (#12727).</summary>
+    internal PlayerInputState InputState => input;
 
-    /// <summary>A press-only primary pointer click for this update (used for melee swings in non-editable rooms and sighted firearm fire).</summary>
-    internal bool PrimaryClickRequested => input.LastFrame.PrimaryClickRequested;
+    /// <summary>The latest consumed input frame.</summary>
+    internal PlayerInputFrame LastInputFrame => input.LastFrame;
 
-    /// <summary>True while the player holds the secondary pointer button (used for Aim Down Sights on readied 19th-century firearms).</summary>
+    /// <summary>A press-only primary strike/dig request for this update, for the systems that act on it.</summary>
+    internal bool AttackRequested => input.LastFrame.PrimaryPressed;
+
+    /// <summary>A press-only primary action request for this update.</summary>
+    internal bool PrimaryClickRequested => input.LastFrame.PrimaryPressed;
+
+    /// <summary>True while the player holds the secondary aim control (Aim Down Sights on readied firearms).</summary>
     internal bool SecondaryHeld => input.LastFrame.SecondaryHeld;
 
-    /// <summary>A press-only request (KeyX) to ready or put away the equipped weapon for unobstructed travel.</summary>
+    /// <summary>A press-only request (<c>KeyV</c>) to ready or put away the equipped weapon for unobstructed travel (#11308).</summary>
     internal bool ReadyWeaponToggleRequested => input.LastFrame.ReadyWeaponToggleRequested;
 
-    /// <summary>Optional hook letting CombatModule claim primary/secondary pointer edits when aiming or firing a readied firearm.</summary>
-    internal Func<TerrainEditKind, bool>? CombatConsumesPointerEdit { get; set; }
-
-    /// <summary>Whether the player pressed the cast key this update (#10529): the development magic compiler casts its composition.</summary>
+    /// <summary>Whether the player pressed the cast key this update (#10529).</summary>
     internal bool CastRequested => input.LastFrame.CastRequested;
 
-    /// <summary>This update's hotbar requests: a slot picked by number (-1 for none), steps along it, and a use of what it holds.</summary>
-    internal (int Pick, int Steps, bool Use) HotbarRequests => (input.LastFrame.HotbarPick, input.LastFrame.HotbarSteps, input.LastFrame.UseRequested);
+    /// <summary>Whether the player pressed a Command Radial control (<c>KeyX</c>, Middle-Click, Y, Select) this update.</summary>
+    internal bool RadialRequested => input.LastFrame.RadialRequested;
+
+    /// <summary>This update's hotbar requests: a slot picked by number (-1 for none), steps along it, and a use of what it holds (<c>KeyR</c> / D-pad Up).</summary>
+    internal (int Pick, int Steps, bool Use) HotbarRequests => (input.LastFrame.HotbarPick, input.LastFrame.HotbarSteps, input.LastFrame.HotbarUseRequested);
+
+    /// <summary>Press-and-hold interaction controller wired underneath <c>KeyE</c> / controller <c>X</c> (#11308, #12727).</summary>
+    internal WanderingUseKey UseKey => useKey;
 
     internal EntityStore EntityStore => entityWorld;
 
@@ -387,37 +405,40 @@ internal sealed partial class PlayerController : IDisposable
         cameraSampleTimeSeconds = step.Step * step.FixedDeltaSeconds;
         diagnostics.Capture(update.Input, updateCount);
         lastUpdatePositionBefore = playerLocal;
+        input.SetLiveSet(WanderingControls.LiveSetFor(
+            menuOpen: false,
+            inCombatLab: debugRoom?.Spec.Id == DebugRoomCatalog.CombatLabId,
+            aiming: AimingThroughSights,
+            climbing: climbHeld,
+            aboard: aboard,
+            swimming: InWater));
         PlayerInputFrame frame = input.Consume(update.Input, checked((float)step.ElapsedSeconds));
         LookReceipt lookReceipt = Look.IntegrateClamped(new LookRequest(look, frame.LookDelta * camera.AimScale, PlayerBody.Look));
         look = lookReceipt.After;
         aimForward = lookReceipt.Forward;
 
-        jumpPending |= frame.JumpHeld && !jumpHeld;
-        impulsePending |= frame.ImpulseHeld && !impulseHeld;
-        // Debug-room console buttons take E before boat boarding or wall climbing.
-        if (frame.ClimbRequested && !climbHeld && InteractButtonHandler?.Invoke() == true)
+        // Sub-step jump fix (#12727): JumpPressed captures a press+release within the same frame so quick taps are never lost.
+        jumpPending |= frame.JumpPressed || (frame.JumpHeld && !jumpHeld);
+        impulsePending |= frame.ImpulsePressed || (frame.ImpulseHeld && !impulseHeld);
+
+        // Use what you face (KeyE / controller X, #11308): console buttons, town keepers, tower gates, boats, dungeon enter/leave.
+        (bool useActed, string? useNotice) = useKey.Update(
+            frame.UseRequested,
+            frame.UseHeld,
+            frame.UseReleased,
+            checked((float)step.ElapsedSeconds),
+            GatherUseOffers);
+        if (useActed && !string.IsNullOrEmpty(useNotice))
         {
-            frame = frame with { ClimbRequested = false };
-        }
-        // The climb key boards a boat beside the player, or stands up from its seat (#9879), before it takes hold of a wall.
-        if (frame.ClimbRequested && away is null && !climbHeld && Carrier is IPlayerCarrier carrier && carrier.TryToggle(playerLocal, out Vector3? boardAt))
-        {
-            // With no room to stand aboard, the player stays where they are, and so does the seat.
-            if (boardAt is Vector3 at && Teleport(at.X, at.Y, at.Z) is null) carrier.TryToggle(playerLocal, out _);
-            frame = frame with { ClimbRequested = false };
+            PublishNotice(useNotice);
         }
 
+        // Climb (KeyF / D-pad Left, #11308): take hold of a climbable face or let go.
         if (frame.ClimbRequested)
         {
-            if (climbHeld)
-            {
-                letGoPending = true;
-            }
-            else
-            {
-                takeHoldSeconds = PlayerConstants.TakeHoldWindowSeconds;
-            }
+            RequestClimb();
         }
+
         jumpHeld = frame.JumpHeld;
         impulseHeld = frame.ImpulseHeld;
         long stepping = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -445,35 +466,8 @@ internal sealed partial class PlayerController : IDisposable
             terrain.SynchronizeAround(playerGlobal.FloorVoxel());
         }
 
-        Pieces?.Steer(EyePosition(), lookReceipt.Forward, frame.PieceSteps, frame.MaterialSteps, frame.BuildModeToggle, active: away is null);
-        if (frame.LineToggleRequested)
-            lineToggleRequested = true;
-        if (debugRoom is DebugRoomSession activeRoom && activeRoom.AllowEditing && frame.Edit is TerrainEditKind roomEdit)
-        {
-            lastTerrainEdit = activeRoom.TryEditFromView(
-                EyePosition(),
-                lookReceipt.Forward,
-                roomEdit,
-                PlayerConstants.PlaceMaterial,
-                frame.BrushRadius,
-                DigStrength,
-                OverlapsVoxel);
-            NoteTerrainEditOutcome(lastTerrainEdit);
-        }
-        else if (away is null && frame.Edit is TerrainEditKind edit
-            && CombatConsumesPointerEdit?.Invoke(edit) != true
-            && Pieces?.TryEdit(edit, EyePosition(), lookReceipt.Forward) != true)
-        {
-            lastTerrainEdit = terrain.TryEditFromView(
-                EyePosition(),
-                lookReceipt.Forward,
-                edit,
-                PlayerConstants.PlaceMaterial,
-                frame.BrushRadius,
-                OverlapsVoxel,
-                DigStrength);
-            NoteTerrainEditOutcome(lastTerrainEdit);
-        }
+        // Keep debug-activated build piece preview synced with view; prototype keyboard/mouse build toggles are retired (#12727).
+        Pieces?.Steer(EyePosition(), lookReceipt.Forward, 0, 0, toggleMode: false, active: away is null);
 
         long publishing = System.Diagnostics.Stopwatch.GetTimestamp();
         camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
@@ -556,13 +550,185 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>What the player is aiming at now, within edit reach. Nothing in a dungeon is aimed at: it is not built on.</summary>
     internal TerrainPick Aim() => Aim(TerrainConstants.EditReach);
 
-    /// <summary>What the player is aiming at now, within <paramref name="reach"/> metres, as a cast aims further than an edit.</summary>
-    internal TerrainPick Aim(double reach)
+    /// <summary>What the player is aiming at now, within <paramref name="reach"/> metres, optionally along a plain direction override.</summary>
+    internal TerrainPick Aim(double reach, Vector3? directionOverride = null)
     {
         EnsureStarted();
-        return aimForward == Vector3.Zero || away is not null
+        Vector3 dir = directionOverride ?? aimForward;
+        if (dir == Vector3.Zero)
+            return TerrainPick.Missed(TerrainPickOutcome.CastMiss);
+        if (debugRoom is DebugRoomSession room)
+            return room.AllowEditing ? room.PickFromView(EyePosition(), dir, reach) : TerrainPick.Missed(TerrainPickOutcome.CastMiss);
+        return away is not null
             ? TerrainPick.Missed(TerrainPickOutcome.CastMiss)
-            : terrain.PickFromView(EyePosition(), aimForward, reach);
+            : terrain.PickFromView(EyePosition(), dir, reach);
+    }
+
+    /// <summary>Resolves a plain direction word (<c>ahead</c>, <c>down</c>, <c>up</c>, <c>left</c>, <c>right</c>, <c>here</c>) to a unit aim vector.</summary>
+    internal Vector3 ResolveDirection(string word)
+    {
+        Vector3 forward = aimForward != Vector3.Zero
+            ? Vector3.Normalize(aimForward)
+            : new Vector3(-MathF.Sin(look.YawRadians), 0f, -MathF.Cos(look.YawRadians));
+        Vector3 flatForward = new(forward.X, 0f, forward.Z);
+        if (flatForward.LengthSquared() < 1e-4f)
+            flatForward = -Vector3.UnitZ;
+        else
+            flatForward = Vector3.Normalize(flatForward);
+        Vector3 right = Vector3.Normalize(Vector3.Cross(flatForward, Vector3.UnitY));
+
+        return word.ToLowerInvariant() switch
+        {
+            "down" or "here" => -Vector3.UnitY,
+            "up" => Vector3.UnitY,
+            "left" => -right,
+            "right" => right,
+            _ => forward,
+        };
+    }
+
+    /// <summary>Whether there is a diggable terrain surface within reach along the current view or <paramref name="directionOverride"/>.</summary>
+    internal bool HasDigTarget(Vector3? directionOverride = null)
+    {
+        EnsureStarted();
+        Vector3 dir = directionOverride ?? (aimForward != Vector3.Zero ? aimForward : ResolveDirection("ahead"));
+        if (debugRoom is DebugRoomSession room)
+            return room.AllowEditing && room.PickFromView(EyePosition(), dir, TerrainConstants.EditReach).Outcome == TerrainPickOutcome.Picked;
+        if (away is not null)
+            return false;
+        return terrain.PickFromView(EyePosition(), dir, TerrainConstants.EditReach).Outcome == TerrainPickOutcome.Picked;
+    }
+
+    /// <summary>Digs a single voxel along the player's view (or <paramref name="directionOverride"/>) at the pickaxe's strike window (#12727).</summary>
+    internal TerrainWorldEditResult DigAimed(Vector3? directionOverride = null)
+    {
+        EnsureStarted();
+        Vector3 dir = directionOverride ?? (aimForward != Vector3.Zero ? aimForward : ResolveDirection("ahead"));
+        if (dir == Vector3.Zero)
+            return TerrainWorldEditResult.CastMiss;
+
+        if (debugRoom is DebugRoomSession activeRoom && activeRoom.AllowEditing)
+        {
+            lastTerrainEdit = activeRoom.TryEditFromView(
+                EyePosition(),
+                dir,
+                TerrainEditKind.Clear,
+                PlayerConstants.PlaceMaterial,
+                PlayerConstants.MinimumBrushRadius,
+                DigStrength,
+                OverlapsVoxel);
+            NoteTerrainEditOutcome(lastTerrainEdit);
+            return lastTerrainEdit;
+        }
+
+        if (away is not null)
+            return TerrainWorldEditResult.CastMiss;
+
+        lastTerrainEdit = terrain.TryEditFromView(
+            EyePosition(),
+            dir,
+            TerrainEditKind.Clear,
+            PlayerConstants.PlaceMaterial,
+            PlayerConstants.MinimumBrushRadius,
+            OverlapsVoxel,
+            DigStrength);
+        NoteTerrainEditOutcome(lastTerrainEdit);
+        return lastTerrainEdit;
+    }
+
+    /// <summary>Starts or releases a wall climb (<c>KeyF</c> / D-pad Left, #9143, #11308).</summary>
+    internal void RequestClimb()
+    {
+        if (climbHeld)
+        {
+            letGoPending = true;
+        }
+        else
+        {
+            takeHoldSeconds = PlayerConstants.TakeHoldWindowSeconds;
+        }
+    }
+
+    /// <summary>Invokes world Use (<c>KeyE</c> / controller <c>X</c>) immediately as a single tap (for words commands and tests).</summary>
+    internal string? UseFacedNow()
+    {
+        IReadOnlyList<UseOffer> offers = GatherUseOffers();
+        if (offers.Count == 0)
+            return "Nothing in front of you to use.";
+        string? notice = offers[0].Run();
+        if (!string.IsNullOrEmpty(notice))
+            PublishNotice(notice);
+        return notice;
+    }
+
+    private IReadOnlyList<UseOffer> GatherUseOffers()
+    {
+        List<UseOffer> offers = [];
+        if (!climbHeld && InteractButtonHandler is { } buttonHandler)
+        {
+            // Focused debug-room console button takes first priority when aimed at.
+            if (debugRoom is DebugRoomSession room && room.Blueprint.Buttons.Count > 0
+                && room.FocusedButton(WorldFeetPosition, WorldEyePosition, aimForward) is not null)
+            {
+                offers.Add(new UseOffer("button", "Press console button", () =>
+                {
+                    buttonHandler();
+                    return null;
+                }));
+                return offers;
+            }
+        }
+
+        if (!climbHeld && away is null && TalkHandler is { } talkHandler)
+        {
+            offers.Add(new UseOffer("talk", "Talk", () =>
+            {
+                if (talkHandler()) return null;
+                return TryUseSecondaryTargets();
+            }));
+            return offers;
+        }
+
+        offers.Add(new UseOffer("world", "Use", TryUseSecondaryTargets));
+        return offers;
+    }
+
+    private string? TryUseSecondaryTargets()
+    {
+        // 1. Tower gate shell (opened from inside an underway tower; refused from outside; never opened by dig, #11308, #12727).
+        if (away is null && UseGateHandler is { } gateHandler)
+        {
+            TerrainPick pick = Aim();
+            if (pick.Outcome == TerrainPickOutcome.Picked)
+            {
+                (bool handled, string? notice) = gateHandler(pick.Target);
+                if (handled)
+                    return notice;
+            }
+        }
+
+        // 2. Boat boarding / dismount (#9879, moved from Climb to Use per #11308).
+        if (away is null && !climbHeld && Carrier is IPlayerCarrier carrier && carrier.TryToggle(playerLocal, out Vector3? boardAt))
+        {
+            if (boardAt is Vector3 at && Teleport(at.X, at.Y, at.Z) is null)
+                carrier.TryToggle(playerLocal, out _);
+            return null;
+        }
+
+        // 3. Dungeon / cave entrance or exit (#11308).
+        if (UseDungeonHandler is { } dungeonHandler && dungeonHandler() is string dungeonOutcome)
+        {
+            return dungeonOutcome;
+        }
+
+        return null;
+    }
+
+    internal void PublishNotice(string notice)
+    {
+        if (string.IsNullOrWhiteSpace(notice)) return;
+        LastEditNotice = notice;
+        EditNoticeSequence++;
     }
 
     /// <summary>Whether the player is in natural rock, climbed by reading the rock (#10126).</summary>
@@ -859,7 +1025,12 @@ internal sealed partial class PlayerController : IDisposable
         if (started && away is null) terrain.SynchronizeAround(playerGlobal.FloorVoxel());
     }
 
-    internal void ClearInput() => input.Reset();
+    internal void ClearInput()
+    {
+        input.Reset();
+        useKey.LetGo();
+        OnInputCleared?.Invoke();
+    }
 
     /// <summary>Stands the player at a place in the session they are now in, at rest.</summary>
     private void Place(PlayerWorldPosition place)
@@ -919,6 +1090,7 @@ internal sealed partial class PlayerController : IDisposable
         landscapeSpace?.Dispose();
         landscapeSpace = null;
         camera.Dispose();
+        input.Dispose();
         started = false;
         entityWorld.Dispose();
     }
@@ -1251,19 +1423,6 @@ internal sealed partial class PlayerController : IDisposable
             && (playerGlobal.WorldZ + radius) > voxel.Z;
     }
 
-    /// <summary>Explains why build mode is currently unavailable, or empty when allowed (#11783 R11783-11).</summary>
-    internal string BuildModeRefusal() => away is not null || Pieces is null ? "Building is unavailable here" : string.Empty;
-
-    /// <summary>Steps build / terrain brush mode via the same owner as T and D-pad Down (#11783 R11783-2).</summary>
-    internal string CycleBuildMode()
-    {
-        string refusal = BuildModeRefusal();
-        if (refusal.Length > 0) return refusal.ToLowerInvariant();
-        Pieces!.Steer(EyePosition(), AimForward, 0, 0, toggleMode: true, active: true);
-        ui.PublishPlayer(ToUiFacts());
-        return Pieces.HudLine.Length > 0 ? Pieces.HudLine : "building mode off";
-    }
-
     /// <summary>Stamina regained when bracing with the Steady Footing technique (#11785 R11785-9).</summary>
     internal const float SteadyFootingStamina = 12f;
 
@@ -1309,7 +1468,6 @@ internal sealed partial class PlayerController : IDisposable
         Submerged = headSubmerged,
         SporeMarkSeconds = Hazards.Spores.Left,
         InSeparateSpace = away is not null,
-        BuildRefusal = BuildModeRefusal(),
         SporeMarkShare = Hazards.Spores.Share,
         Seized = Hazards.SeizedBy is not null,
         SeizedStruggle = Hazards.Struggle,

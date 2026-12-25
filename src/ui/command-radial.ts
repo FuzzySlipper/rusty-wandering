@@ -152,11 +152,6 @@ export function mountCommandRadial(
     const canEnter = radialCtx !== null ? radialCtx.enterAllowed : (values !== null && number(values, 'dungeonCanEnter') === 1);
     const canLeave = radialCtx !== null ? radialCtx.leaveAllowed : (values !== null && number(values, 'dungeonCanLeave') === 1);
     const caveReason = radialCtx !== null ? radialCtx.caveReason : (canEnter || canLeave ? '' : 'No entrance or exit in reach.');
-    const insideCave = values !== null && text(values, 'dungeonState') === 'inside';
-    const buildAllowed = radialCtx !== null ? radialCtx.buildAllowed : !insideCave;
-    const buildReason = radialCtx !== null
-      ? radialCtx.buildReason
-      : (buildAllowed ? '' : 'Building is unavailable here');
     const undoAllowed = radialCtx !== null ? radialCtx.undoAllowed : false;
     const undoReason = radialCtx !== null
       ? radialCtx.undoReason
@@ -238,14 +233,6 @@ export function mountCommandRadial(
         available: true,
         submenuTitle: 'Field Tools',
         submenu: [
-          {
-            id: 'build-mode',
-            label: 'Build Mode',
-            glyph: 'BM',
-            available: intents !== undefined && buildAllowed,
-            reason: buildAllowed ? '' : buildReason,
-            run: () => { close(); claim({ action: 'buildmode' }); },
-          },
           {
             id: 'casting-ring',
             label: 'Casting Ring',

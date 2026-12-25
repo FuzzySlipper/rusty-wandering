@@ -83,8 +83,8 @@ internal sealed class PlayerInputDiagnostics
     internal void RecordMovement(ulong update, PlayerInputFrame frame, uint steps, CharacterStepReceipt? step,
         Vector3 before, Vector3 after)
     {
-        if (frame.PlanarIntent == Vector2.Zero && !frame.JumpHeld && !frame.CrouchRequested
-            && !frame.SprintRequested && !frame.ImpulseHeld)
+        if (frame.PlanarIntent == Vector2.Zero && !frame.JumpHeld && !frame.JumpPressed && !frame.CrouchRequested
+            && !frame.SprintRequested && !frame.ImpulseHeld && !frame.ImpulsePressed)
         {
             return;
         }

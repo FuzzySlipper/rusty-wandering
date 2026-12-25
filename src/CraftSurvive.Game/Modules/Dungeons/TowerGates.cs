@@ -7,9 +7,10 @@ namespace CraftSurvive.Game.Modules.Dungeons;
 
 /// <summary>
 /// An ancient tower's gate (#11260; Patch: worked from inside only, a one-way way out onto the underway) and Ancient
-/// masonry hardness classification (#11289): tower walls, ruin stone, megastructure walls, and sealed gate shells
+/// masonry hardness classification (#11289): tower walls, ruin stone, megastructure walls, and gate shells
 /// carry <see cref="MaterialHardness.Unbreakable"/> so no dig, brush, or blast nicks them. From inside a tower that
-/// has an underway, digging at the gate shell opens all of it at once, as one edit, recorded in the overlay so it stays open.
+/// has an underway, pressing Use (<c>E</c> / controller <c>X</c>, #11308, #12727) while aiming at the gate shell
+/// opens all of it at once, as one edit, recorded in the overlay so it stays open.
 /// </summary>
 internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vector3> playerFeet)
 {
@@ -35,7 +36,8 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
         BlockId block = (BlockId)material;
         if (block == BlockId.Air) return null;
 
-        // 1. Sealed or openable tower gate shell (#11260, #11289).
+        // 1. Tower gate shells are always unbreakable Ancient masonry (#11260, #11289, #12727):
+        // digging never opens a gate; the player uses KeyE / controller X from inside instead.
         if (IsGateMasonryBlock(block))
         {
             foreach (PlannedUnderground.PlacedTower tower in underground().Towers)
@@ -44,9 +46,7 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
                 if (!ground.InBox(cell.X, cell.Y, cell.Z, out _, out _, out _)) continue;
                 Shell shell = ShellOf(tower);
                 if (!shell.Holds(cell)) continue;
-                return Opens(shell)
-                    ? new CellHardness(MaterialHardness.Soft, "tower gate", IsAncientMasonry: false)
-                    : CellHardness.AncientMasonry("Ancient tower gate");
+                return CellHardness.AncientMasonry("Ancient tower gate");
             }
         }
 
@@ -75,25 +75,48 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
             && Cells.Contains(cell);
     }
 
-    /// <summary>The whole shell of every gate an edit digs at from inside a tower with an underway: the gate opens at once.</summary>
-    internal IReadOnlyList<TerrainVoxelEdit> Dependents(IReadOnlyList<TerrainVoxelEdit> edits)
+    /// <summary>Refusal notice shown when trying to open an Ancient tower gate from outside (#11308, #12727).</summary>
+    internal const string OutsideGateRefusal = "The Ancient tower gate only opens from inside.";
+
+    /// <summary>Notice shown when the player opens an Ancient tower gate from inside (#11308, #12727).</summary>
+    internal const string GateOpenedMessage = "The Ancient tower gate grinds open onto the underway.";
+
+    /// <summary>
+    /// Attempts to open the tower gate shell containing <paramref name="target"/> via Use (<c>KeyE</c> / controller <c>X</c>).
+    /// Returns true if <paramref name="target"/> belongs to a tower gate shell (whether opened or refused);
+    /// when <paramref name="edits"/> is non-empty the caller commits them as one overlay edit.
+    /// </summary>
+    internal bool TryUseGate(VoxelAddress target, out IReadOnlyList<TerrainVoxelEdit> edits, out string message)
     {
-        List<TerrainVoxelEdit> opened = [];
-        foreach (Shell shell in Touched(edits))
+        foreach (PlannedUnderground.PlacedTower tower in underground().Towers)
         {
-            if (!Opens(shell) || !edits.Any(e => e.Material == TerrainConstants.EmptyMaterial && shell.Holds(e.Address))) continue;
-            opened.AddRange(shell.Cells.Select(c => new TerrainVoxelEdit(c, TerrainConstants.EmptyMaterial)));
+            CavePlacement ground = tower.Tiers[0];
+            if (!ground.InBox(target.X, target.Y, target.Z, out _, out _, out _)) continue;
+            Shell shell = ShellOf(tower);
+            if (!shell.Holds(target)) continue;
+
+            if (Opens(shell))
+            {
+                edits = [.. shell.Cells.Select(c => new TerrainVoxelEdit(c, TerrainConstants.EmptyMaterial))];
+                message = GateOpenedMessage;
+                return true;
+            }
+
+            edits = [];
+            message = OutsideGateRefusal;
+            return true;
         }
 
-        return opened;
+        edits = [];
+        message = string.Empty;
+        return false;
     }
 
-    /// <summary>The first shell cell an edit would change that may not be changed from where the player stands, or null.</summary>
+    /// <summary>The first shell cell an edit would change — tower gates never yield to digging or brushes (#11308, #12727).</summary>
     internal VoxelAddress? Unyielding(IReadOnlyList<TerrainVoxelEdit> edits)
     {
         foreach (Shell shell in Touched(edits))
         {
-            if (Opens(shell)) continue;
             foreach (TerrainVoxelEdit edit in edits)
             {
                 if (shell.Holds(edit.Address)) return edit.Address;

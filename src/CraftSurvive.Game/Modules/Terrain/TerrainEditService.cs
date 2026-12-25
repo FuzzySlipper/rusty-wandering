@@ -128,6 +128,40 @@ internal sealed class TerrainEditService(
         }
     }
 
+    /// <summary>Applies a clear authorized by world interaction (such as opening a tower gate from inside with Use, #11308, #12727), bypassing dig hardness and unyielding checks.</summary>
+    internal TerrainWorldEditResult ApplyAuthorizedClear(SpatialSession session, TerrainEditRequest request, VoxelAddress center, long step)
+    {
+        TerrainOverlayState overlay = overlayStore.Overlay;
+        VoxelEditReceipt? receipt = null;
+        TerrainEditTransactionOutcome outcome = TerrainEditTransaction.Run(request, null, overlay, accepted =>
+        {
+            VoxelEditReceipt applyReceipt = engine.Voxel.ApplyEdits(new VoxelEditTransaction(
+                session,
+                accepted.Edits.Select(ToEngineEdit).ToArray()));
+            receipt = applyReceipt;
+            return applyReceipt.Status switch
+            {
+                VoxelEditStatus.Accepted => true,
+                VoxelEditStatus.NoChanges => false,
+                _ => throw new InvalidOperationException($"Engine returned unsupported voxel edit status '{applyReceipt.Status}'."),
+            };
+        }, committed, dependents: null, unyielding: null, cellHardness: null);
+
+        if (outcome is TerrainEditRecorded recorded)
+        {
+            overlayStore.MarkChanged(step);
+            residencyPolicy.RefreshAfterOverlayChange(overlay, recorded.Receipt);
+            streamer.Refresh(session, recorded.Receipt.AppliedEdits.Select(edit => edit.Address.Chunk));
+            VoxelScenePresentationReadout refreshed = presentation.Refresh();
+            publishUi();
+            return new TerrainWorldEditApplied(center, receipt!.Value, refreshed);
+        }
+
+        return outcome is TerrainEditRefused refused
+            ? new TerrainWorldEditRejected(center, refused.Rejection)
+            : TerrainWorldEditResult.CastMiss;
+    }
+
     /// <summary>Casts along the view, picks the voxel it meets, and edits there or on its open face.</summary>
     internal TerrainWorldEditResult ApplyFromView(SpatialSession session, Vector3 origin, Vector3 direction,
         TerrainEditKind kind, ushort material, int radius, Func<VoxelAddress, bool>? playerOverlaps, long step,

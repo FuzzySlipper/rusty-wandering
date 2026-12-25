@@ -86,9 +86,6 @@ internal readonly record struct PlayerUiFacts(
 
     /// <summary>True while the player stands inside a separate space (cave/dungeon or debug room) whose coordinates are not overworld coordinates (#11783 R11783-12).</summary>
     internal bool InSeparateSpace { get; init; }
-
-    /// <summary>Explains why building mode is currently unavailable, or empty when allowed (#11783 R11783-11).</summary>
-    internal string BuildRefusal { get; init; } = string.Empty;
 }
 
 /// <summary>One C#-owned non-item hotbar slot binding (formula, technique, or field action, #11785).</summary>

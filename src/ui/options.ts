@@ -59,17 +59,18 @@ const CONTROL_SECTIONS: readonly ControlSection[] = [
     heading: 'Movement & World',
     rows: [
       { action: 'Move / Look', keyboard: 'W A S D / Mouse', controller: 'Left / Right Stick' },
-      { action: 'Jump / Climb', keyboard: 'Space / E', controller: 'A / D-Pad Left' },
+      { action: 'Jump / Climb', keyboard: 'Space / F', controller: 'A / D-Pad Left' },
       { action: 'Sprint / Crouch & Dive', keyboard: 'Shift / Ctrl', controller: 'LS / B' },
-      { action: 'Interact / Use Held', keyboard: 'R', controller: 'D-Pad Up' },
+      { action: 'Use what you face', keyboard: 'E', controller: 'X' },
     ],
   },
   {
-    heading: 'Hotbar, Combat & Building',
+    heading: 'Hotbar & Combat',
     rows: [
       { action: 'Select Hotbar Slot', keyboard: '1–9 / Wheel', controller: 'LB / RB' },
-      { action: 'Attack / Dig', keyboard: 'J / F', controller: 'RT / LT' },
-      { action: 'Build & Terrain Mode', keyboard: 'T (G place, Q/Z/B cycle)', controller: 'Command Radial' },
+      { action: 'Use Chosen Hotbar Slot', keyboard: 'R', controller: 'D-Pad Up' },
+      { action: 'Strike / Dig (with Pickaxe)', keyboard: 'Left-Click / J', controller: 'RT' },
+      { action: 'Aim Down Sights / Ready Weapon', keyboard: 'Right-Click / V', controller: 'LT' },
     ],
   },
   {

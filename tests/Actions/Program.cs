@@ -8,8 +8,8 @@ using CraftSurvive.Game.Tests;
 Lazy<Stage> stage = new(() => new Stage());
 (string Name, Action Play)[] runs =
 [
-    ("input-movement-edges", InputRuns.MovementAndEdges),
-    ("input-clear-and-handoff", InputRuns.ClearAndHandoff),
+    ("input-movement-edges", () => InputRuns.MovementAndEdges(stage.Value)),
+    ("input-clear-and-handoff", () => InputRuns.ClearAndHandoff(stage.Value)),
     ("input-climb-grace", () => InputRuns.ClimbGrace(stage.Value)),
     ("combat-strike-and-stance", () => CombatRuns.StrikeAndStance(stage.Value)),
     ("combat-firearm-ads", () => CombatRuns.FirearmAds(stage.Value)),
@@ -17,6 +17,9 @@ Lazy<Stage> stage = new(() => new Stage());
     ("menu-radial-and-payloads", () => MenuAndRadialRuns.RadialAndPayloads(stage.Value)),
     ("hotbar-selection-and-bindings", () => HotbarAndPackRuns.SelectionAndBindings(stage.Value)),
     ("pack-spend-and-use", () => HotbarAndPackRuns.SpendOrderAndPackUse(stage.Value)),
+    ("step2-context-sets-and-key-fixes", () => Step2Runs.ContextSetsAndKeyFixes(stage.Value)),
+    ("step2-pickaxe-dig-and-words", () => Step2Runs.PickaxeDigAndWords(stage.Value)),
+    ("step2-use-key-and-interactions", () => Step2Runs.UseKeyAndInteractions(stage.Value)),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

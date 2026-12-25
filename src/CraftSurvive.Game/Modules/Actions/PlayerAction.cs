@@ -39,10 +39,7 @@ internal enum PlayerActionKind
     Equip,
     Unequip,
 
-    /// <summary>Step building / terrain brush mode via the same product owner as T / D-pad Down (#11783 R11783-2).</summary>
-    BuildMode,
-
-    /// <summary>Invoke the focused town-keeper conversation via the same product owner as R / D-pad Up (#11785 R11785-21).</summary>
+    /// <summary>Invoke the focused town-keeper conversation via the same product owner as Use (<c>E</c> / controller <c>X</c>, #11308).</summary>
     Talk,
 }
 
@@ -130,7 +127,6 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
             "unequip" => new(PlayerActionKind.Unequip,
                 root.TryGetProperty("slot", out _) ? Size(root, "slot", 0, InventorySlots.Count - 1) + 1 : 0,
                 Name: NamedToken(root, "equipSlot")),
-            "buildmode" => new(PlayerActionKind.BuildMode),
             "talk" => new(PlayerActionKind.Talk),
             "move" => new(PlayerActionKind.Move, Size(root, "from", 0, InventorySlots.Count - 1), Size(root, "to", 0, InventorySlots.Count - 1),
                 Count: root.TryGetProperty("count", out _) ? Size(root, "count", 0, MaximumMoveCount) : 0),

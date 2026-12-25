@@ -38,7 +38,12 @@ internal sealed class CombatModule : IProductModule
     private readonly HashSet<object> struckThisSwing = new(ReferenceEqualityComparer.Instance);
 
     private string equippedMainHandWeaponId = WeaponCatalog.BladeId;
+    private bool aimHeld;
     private bool adsCommandOverride;
+    private bool holdDigging;
+    private bool digPendingThisSwing;
+    private bool dugThisSwing;
+    private Vector3? digDirectionOverride;
     private string lastOutcome = "ready";
     private string notice = string.Empty;
     private float noticeLeft;
@@ -63,17 +68,78 @@ internal sealed class CombatModule : IProductModule
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         heldView = new FirstPersonHeldView(engine, content);
-        this.player.CombatConsumesPointerEdit = ShouldConsumePointerEdit;
     }
 
-    private bool ShouldConsumePointerEdit(TerrainEditKind edit)
+    /// <summary>Whether the player currently holds a pickaxe in hand (<see cref="WeaponCatalog.PickaxeId"/>).</summary>
+    internal bool HasPickaxeInHand => string.Equals(swing.Equipped.Id, WeaponCatalog.PickaxeId, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether the player currently holds a build tool (Step 5 adds BlacksmithHammer building).</summary>
+    internal bool HasBuildToolInHand => false;
+
+    /// <summary>Whether holding primary is actively continuing pickaxe dig swings (<see cref="RustyWorlds.Pressing.PlayerKey.While"/>).</summary>
+    internal bool IsHoldingDig => holdDigging;
+
+    /// <summary>Optional callback invoked after each combat step with elapsed seconds so <see cref="RustyWorlds.Pressing.Presses"/> advances buffered early strikes.</summary>
+    internal Action<double>? OnStepped { get; set; }
+
+    /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308).</summary>
+    internal void ToggleWeaponReady()
     {
-        if (!heldView.WeaponReady || !WeaponCatalog.IsFirearm(swing.Equipped.Id))
+        bool nextReady = !heldView.WeaponReady;
+        if (!nextReady)
+        {
+            adsCommandOverride = false;
+            holdDigging = false;
+        }
+        heldView.SetWeaponReady(nextReady);
+        SetNotice(nextReady ? $"Readied {swing.Equipped.Name}" : "Weapon put away");
+    }
+
+    /// <summary>Sets whether the secondary aim control is currently held (Aim Down Sights on firearms).</summary>
+    internal void SetAimHeld(bool held) => aimHeld = held;
+
+    /// <summary>Enables or disables continuous pickaxe digging while primary is held (<c>PlayerKey.While</c>).</summary>
+    internal void SetHoldDig(bool held) => holdDigging = held && HasPickaxeInHand;
+
+    /// <summary>Selects a Combat Lab weapon slot (<c>0..3</c>) when idle.</summary>
+    internal bool SelectCombatLabWeapon(int index)
+    {
+        if (player.ActiveDebugRoom?.Spec.Id != DebugRoomCatalog.CombatLabId)
             return false;
-        // Right-click hold aims down sights on a readied firearm; left-click while aiming fires instead of digging terrain.
-        if (edit == TerrainEditKind.Set)
-            return true;
-        return edit == TerrainEditKind.Clear && (player.SecondaryHeld || adsCommandOverride);
+        if (index < 0 || index >= WeaponCatalog.All.Count)
+            return false;
+        WeaponDefinition picked = WeaponCatalog.All[index];
+        if (!swing.Select(picked.Id))
+            return false;
+        heldView.SetWeapon(picked.Id);
+        SetNotice($"Equipped {picked.Name}");
+        return true;
+    }
+
+    /// <summary>Starts a melee strike or firearm shot through the unified <c>strike</c> action.</summary>
+    internal bool BeginStrike()
+    {
+        if (swing.Busy)
+            return false;
+        if (!heldView.WeaponReady)
+            heldView.SetWeaponReady(true);
+        digPendingThisSwing = HasPickaxeInHand;
+        digDirectionOverride = null;
+        dugThisSwing = false;
+        return TryBeginSwing();
+    }
+
+    /// <summary>Starts a pickaxe swing that digs at the strike window (button press, hold repeat, or <c>dig</c> in words).</summary>
+    internal bool BeginPickaxeDig(Vector3? directionOverride = null)
+    {
+        if (!HasPickaxeInHand || swing.Busy)
+            return false;
+        if (!heldView.WeaponReady)
+            heldView.SetWeaponReady(true);
+        digPendingThisSwing = true;
+        digDirectionOverride = directionOverride;
+        dugThisSwing = false;
+        return TryBeginSwing();
     }
 
     internal MeleeSwingMachine Swing => swing;
@@ -163,59 +229,62 @@ internal sealed class CombatModule : IProductModule
         DebugRoomSession? room = player.ActiveDebugRoom;
         room?.StepButtons(dt);
 
-        // In combat-lab, Digit1..Digit4 switch weapons cleanly.
-        if (room?.Spec.Id == DebugRoomCatalog.CombatLabId)
+        // When CombatModule runs standalone without PlayerActionModule (e.g. headless creature arenas),
+        // honor the player's latest input frame directly; in live play PlayerActionModule routes through WanderingActions.
+        if (OnStepped is null)
         {
-            int pick = player.HotbarRequests.Pick;
-            if (pick >= 0 && pick < WeaponCatalog.All.Count)
-            {
-                WeaponDefinition picked = WeaponCatalog.All[pick];
-                if (swing.Select(picked.Id))
-                {
-                    heldView.SetWeapon(picked.Id);
-                    SetNotice($"Equipped {picked.Name}");
-                }
-            }
+            aimHeld = player.SecondaryHeld;
+            if (player.ReadyWeaponToggleRequested)
+                ToggleWeaponReady();
+            if (player.AttackRequested)
+                BeginStrike();
         }
 
-        // KeyX toggles between travel-stowed (put away) and ready weapon stances.
-        if (player.ReadyWeaponToggleRequested)
-        {
-            bool nextReady = !heldView.WeaponReady;
-            if (!nextReady)
-                adsCommandOverride = false;
-            heldView.SetWeaponReady(nextReady);
-            SetNotice(nextReady ? $"Readied {swing.Equipped.Name}" : "Weapon put away");
-        }
-
-        // Right-click hold aims down sights on readied 19th-century firearms.
+        // Right-click hold aims down sights on 19th-century firearms (never places terrain, even if put away, #12727).
         bool isFirearm = WeaponCatalog.IsFirearm(swing.Equipped.Id);
-        bool wantsAds = isFirearm && (player.SecondaryHeld || adsCommandOverride);
+        bool wantsAds = isFirearm && (aimHeld || adsCommandOverride);
         if (wantsAds && !heldView.WeaponReady)
             heldView.SetWeaponReady(true);
         heldView.SetAimingDownSights(wantsAds && heldView.WeaponReady);
 
-        // Trigger attack/fire on KeyJ everywhere, Left Click inside non-editable rooms,
-        // or Left Click while aiming down sights on a readied firearm (deliberate RMB-aim -> LMB-fire flow).
-        bool wantsSwing = player.AttackRequested
-            || (player.PrimaryClickRequested && (room is { AllowEditing: false } || (isFirearm && heldView.IsAimingDownSights)));
-        if (wantsSwing)
-        {
-            if (!heldView.WeaponReady)
-                heldView.SetWeaponReady(true);
-            TryBeginSwing();
-        }
+        // Pickaxe digging repeats swing-by-swing while primary is held (PlayerKey.While, #12724/#12727).
+        if (holdDigging && !HasPickaxeInHand)
+            holdDigging = false;
+        if (holdDigging && !swing.Busy)
+            BeginPickaxeDig(null);
 
-        // Advance active melee cadence and resolve spatial hits across the active window.
+        // Advance active melee cadence and resolve spatial hits (and pickaxe dig at the strike window).
         bool activeWindow = swing.Step(dt);
         if (activeWindow)
         {
-            Struck(strike.Swing(swing.Equipped, struckThisSwing, IsWallBlocked));
+            StrikeResult hitResult = strike.Swing(swing.Equipped, struckThisSwing, IsWallBlocked);
+            Struck(hitResult);
+
+            if (HasPickaxeInHand && !dugThisSwing && hitResult.Hits == 0)
+            {
+                dugThisSwing = true;
+                TerrainWorldEditResult digResult = player.DigAimed(digDirectionOverride);
+                digDirectionOverride = null;
+                digPendingThisSwing = false;
+                if (digResult is TerrainWorldEditApplied)
+                {
+                    cues.Raise(Cue.Break);
+                }
+            }
         }
-        else if (!swing.Busy && struckThisSwing.Count > 0)
+        else if (!swing.Busy)
         {
-            struckThisSwing.Clear();
+            if (struckThisSwing.Count > 0)
+                struckThisSwing.Clear();
+            dugThisSwing = false;
+            digPendingThisSwing = false;
+            digDirectionOverride = null;
         }
+
+        // Advance buffered early presses (such as an early strike) after swing cadence updates.
+        OnStepped?.Invoke(dt);
+        if (holdDigging && !swing.Busy && HasPickaxeInHand)
+            BeginPickaxeDig(null);
 
         float horizSpeed = new Vector2(player.Velocity.X, player.Velocity.Z).Length();
         heldView.Step(dt, horizSpeed, player.Grounded, swing.Busy);
@@ -257,6 +326,12 @@ internal sealed class CombatModule : IProductModule
     {
         swing.Reset();
         struckThisSwing.Clear();
+        aimHeld = false;
+        adsCommandOverride = false;
+        holdDigging = false;
+        digPendingThisSwing = false;
+        dugThisSwing = false;
+        digDirectionOverride = null;
         lastOutcome = "ready";
         notice = string.Empty;
         noticeLeft = 0f;
@@ -266,7 +341,7 @@ internal sealed class CombatModule : IProductModule
 
     public void Dispose()
     {
-        player.CombatConsumesPointerEdit = null;
+        OnStepped = null;
         heldView.Dispose();
     }
 

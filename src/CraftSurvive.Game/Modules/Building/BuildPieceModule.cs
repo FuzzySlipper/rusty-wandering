@@ -144,11 +144,11 @@ internal sealed class BuildPieceModule : IProductModule
         return -1;
     }
 
-    /// <summary>The HUD's line: what placing does now, and the keys that change it; none out of building.</summary>
+    /// <summary>The HUD's line when debug build mode is active; none out of building.</summary>
     internal string HudLine => Mode switch
     {
-        BuildMode.Pieces => $"{PieceCatalog.Name(kind)} in {PieceCatalog.Name(Material)} (G places, F removes, Q piece, Z material, T terrain)",
-        BuildMode.Earthworks => "terrain brush (G places, F digs, B brush, T stops building)",
+        BuildMode.Pieces => $"{PieceCatalog.Name(kind)} in {PieceCatalog.Name(Material)} (debug build mode)",
+        BuildMode.Earthworks => "terrain brush (debug build mode)",
         _ => string.Empty,
     };
 

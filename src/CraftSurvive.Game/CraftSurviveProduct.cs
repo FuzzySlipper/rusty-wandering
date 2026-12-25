@@ -173,7 +173,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         entityDebug.RegisterProjection(PlayerController.RuntimeComponent,
             static (in PlayerRuntimeComponent state) => FormattableString.Invariant(
                 $"position={state.X:F3},{state.Y:F3},{state.Z:F3};yaw={state.YawDegrees:F2};pitch={state.PitchDegrees:F2};grounded={state.Grounded};crouched={state.Crouched}"));
-        productDebug = new CraftDebugModule(() => Owner(player), () => Owner(combat).StrikeNearest(), () => Owner(terrain), context.Debugging);
+        productDebug = new CraftDebugModule(() => Owner(player), () => Owner(combat).StrikeNearest(), () => Owner(terrain), context.Debugging, line => Owner(actions).ExecuteWords(line));
     }
 
     /// <summary>Something solid within this far over the player's head shelters them from the weather (#9741).</summary>
@@ -250,9 +250,23 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // An ancient tower's gate (#11260) and Ancient masonry hardness (#11289): tower walls, ruin stone, and sealed
         // gate shells carry unbreakable hardness; from inside a tower with an underway, its gate opens cleanly.
         TowerGates gates = new(() => terrain.Recipe.Underground, () => player.WorldFeetPosition);
-        terrain.GateDependents = gates.Dependents;
         terrain.Unyielding = gates.Unyielding;
         terrain.MaterialHardnessOverride = (cell, slot) => gates.HardnessOverride(cell, slot, terrain.Recipe.Caves);
+        player.UseGateHandler = target =>
+        {
+            if (!gates.TryUseGate(target, out IReadOnlyList<TerrainVoxelEdit> gateEdits, out string gateMessage))
+                return (false, null);
+            if (gateEdits.Count > 0)
+            {
+                terrain.OpenGateShell(gateEdits);
+                cues.Raise(Cue.Portal);
+            }
+            else
+            {
+                cues.Raise(Cue.Refused);
+            }
+            return (true, gateMessage);
+        };
         player.ExternalFooting = (feet, inSeparateSpace) => PlayerFooting.FromWalkingExternal(
             dungeons.FootingAt(feet, inSeparateSpace),
             inSeparateSpace,
@@ -299,6 +313,24 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             combat.SyncOffHandItem(inventory.Equipped().Where(e => e.Slot == EquipmentSlot.OffHand).Select(e => e.Item.Id).FirstOrDefault());
         };
         player.InteractButtonHandler = combat.TryPressFocusedButton;
+        player.TalkHandler = TalkInTown;
+        player.UseDungeonHandler = () =>
+        {
+            long refusedBefore = dungeons.Refused;
+            if (dungeons.CanEnter)
+            {
+                string outcome = dungeons.Enter();
+                if (dungeons.Refused == refusedBefore) cues.Raise(Cue.Portal);
+                return outcome;
+            }
+            if (dungeons.CanLeave)
+            {
+                string outcome = dungeons.Leave();
+                if (dungeons.Refused == refusedBefore) cues.Raise(Cue.Portal);
+                return outcome;
+            }
+            return null;
+        };
         player.CombatHud = () => combat.HudSummary;
         player.DebugRoomChanged += OnDebugRoomChanged;
         // An implement-carrier's crescent drinks the player's lantern (#10966): the creature rules set the dungeon module's drained state.
@@ -308,7 +340,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             + System.Diagnostics.Stopwatch.GetElapsedTime(0, EngineClock.Ticks - savesAtBegin).TotalMilliseconds;
         walkingUpdates.Detail = () => string.Join(" ", new[] { terrain.SyncTiming, horizon?.LastTiming ?? "", chemistry is null ? "" : $"chemistry({chemistry.LastTiming})", dungeons?.CaveTiming ?? "", player?.LastTiming ?? "",
             snapshotParts.Count > 0 ? $"snapshotParts({string.Join(" ", snapshotParts)})" : "" }.Where(part => part.Length > 0));
-        actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame);
+        actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame, combat);
         feedback = new FeedbackModule(cues, new SoundPlayer(context.Engine), new BurstEmitter(context.Engine, () => terrain.AtlasSprite),
             () => new Surroundings(player.InSeparateSpace, player.HeadSubmerged, WorldClock.Daylight(conditions.Time.DayFraction)),
             player.LocalAhead);
@@ -319,7 +351,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         chemistry = new ChemistryModule(context.Engine, context.Content, store, terrain, weather, frame, () => player.WorldPosition,
             () => player.WorldFeetPosition, () => player.InSeparateSpace, () => SnowModule.CoverOf(snow.Depth), sky.OutdoorFogVolumes);
-        casting = new ChemistryCasting(context.Content, chemistry, reach => player.Aim(reach), () => player.CastRequested, ui);
+        casting = new ChemistryCasting(context.Content, chemistry, reach => player.Aim(reach), () => false, ui);
 
         tracks = new SnowTracks(context.Engine, frame, snow.Cover, () => weather.Hours,
             () => (player.WorldFeetPosition, player.Grounded, !player.InSeparateSpace && !player.HeadSubmerged),
