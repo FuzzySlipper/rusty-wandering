@@ -147,8 +147,10 @@
       <_GeoProductSource Include="$(ProductModules)WorldGen/Macro/*.cs" />
       <_GeoProductSource Include="../../../content/game/settlements/names.json" />
 
-      <!-- Geography export stamp: pure Layers 1-2 + continent/farmland/river exporters (independent of Walked/Towns/Dungeons/EnginePair). -->
+      <!-- Geography export stamp: pure Layers 1-2 + continent/farmland/river exporters + AncientTowers crowns for places.json
+           (independent of walked placement/Towns/Dungeons/EnginePair). -->
       <_GeoSource Include="@(_GeoProductSource)" />
+      <_GeoSource Include="$(ProductModules)WorldGen/Walked/AncientTowers.cs" />
       <_GeoSource Include="$(ProductModules)World/MapColours.cs" />
       <_GeoSource Include="$(ProductModules)World/WorldExport.cs" />
       <_GeoSource Include="FarmlandExport.cs" />
@@ -215,9 +217,13 @@
       <_UndergroundSource Include="@(_WalkedGroundSource)" />
       <_UndergroundSource Include="UndergroundExport.cs" />
 
-      <!-- Cave-interior generation and CMS cave/system view cache inputs (owns CaveInterior.cs and Dungeons/*.cs). -->
+      <!-- Cave-interior generation and CMS cave/system view cache inputs (owns CaveInterior.cs, tower underway/interior/crown
+           planning feeding PlannedUnderground.WithUnderways -> PlannedCaveSettings, and Dungeons/*.cs; #12640 R12640-5). -->
       <_CaveSource Include="@(_TileWalkedSource)" />
       <_CaveSource Include="$(ProductModules)WorldGen/Walked/CaveInterior.cs" />
+      <_CaveSource Include="$(ProductModules)WorldGen/Walked/AncientTowers.cs" />
+      <_CaveSource Include="$(ProductModules)WorldGen/Walked/TowerInteriors.cs" />
+      <_CaveSource Include="$(ProductModules)WorldGen/Walked/TowerUnderways.cs" />
       <_CaveSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Replace('\','/').Contains('/src/CraftSurvive.Game/Modules/Dungeons/'))" />
       <_CaveSource Include="$(ProductModules)Content/SurfaceMoss.cs" />
       <_CaveSource Include="$(ProductModules)Terrain/ChunkNeighbours.cs" />

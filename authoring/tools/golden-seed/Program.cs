@@ -1429,15 +1429,16 @@ static bool CheckLayerStamps(Action<string> log)
     HashSet<string> cave = new(GoldenSeedSource.CaveInputs, StringComparer.Ordinal);
     HashSet<string> relief = new(GoldenSeedSource.ReliefInputs, StringComparer.Ordinal);
 
-    // GeographyStamp: Layers 1-2 + geography exporters (FarmlandExport, WorldExport, MapColours).
+    // GeographyStamp: Layers 1-2 + geography exporters (FarmlandExport, WorldExport, MapColours, AncientTowers crowns for places.json).
     Require(geo.Contains("src/CraftSurvive.Game/Modules/Terrain/TerrainConfiguration.cs"), "GeographyInputs missing TerrainConfiguration.cs");
     Require(geo.Contains("content/game/settlements/names.json"), "GeographyInputs missing settlements/names.json");
     Require(geo.Contains("authoring/tools/golden-seed/FarmlandExport.cs"), "GeographyInputs missing FarmlandExport.cs");
     Require(geo.Contains("src/CraftSurvive.Game/Modules/World/WorldExport.cs"), "GeographyInputs missing WorldExport.cs");
     Require(geo.Contains("src/CraftSurvive.Game/Modules/World/MapColours.cs"), "GeographyInputs missing MapColours.cs");
+    Require(geo.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/AncientTowers.cs"), "GeographyInputs missing AncientTowers.cs");
     Require(geo.Any(p => p.StartsWith("src/CraftSurvive.Game/Modules/WorldGen/Land/", StringComparison.Ordinal)), "GeographyInputs missing WorldGen/Land/");
     Require(geo.Any(p => p.StartsWith("src/CraftSurvive.Game/Modules/WorldGen/Macro/", StringComparison.Ordinal)), "GeographyInputs missing WorldGen/Macro/");
-    Require(!geo.Any(p => p.Contains("/WorldGen/Walked/", StringComparison.Ordinal)), "GeographyInputs must not include WorldGen/Walked/");
+    Require(!geo.Any(p => p.Contains("/WorldGen/Walked/", StringComparison.Ordinal) && !p.EndsWith("/AncientTowers.cs", StringComparison.Ordinal)), "GeographyInputs must not include walked terrain files beyond AncientTowers.cs");
     Require(!geo.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "GeographyInputs must not include Modules/Towns/");
     Require(!geo.Any(p => p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)), "GeographyInputs must not include Modules/Dungeons/");
     Require(!geo.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "GeographyInputs must not include content/game/towns/");
@@ -1455,6 +1456,9 @@ static bool CheckLayerStamps(Action<string> log)
     Require(tile.Contains("content/game/flora/catalog.json"), "TileInputs missing flora/catalog.json");
     Require(!tile.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/CaveInterior.cs"), "TileInputs must not include CaveInterior.cs");
     Require(!tile.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/PoiStructures.cs"), "TileInputs must not include PoiStructures.cs");
+    Require(!tile.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/TowerUnderways.cs"), "TileInputs must not include TowerUnderways.cs");
+    Require(!tile.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/TowerInteriors.cs"), "TileInputs must not include TowerInteriors.cs");
+    Require(!tile.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/AncientTowers.cs"), "TileInputs must not include AncientTowers.cs");
     Require(!tile.Contains("src/CraftSurvive.Game/Modules/World/WorldExport.cs"), "TileInputs must not include non-tile WorldExport.cs");
     Require(!tile.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "TileInputs must not include content/game/towns/");
     Require(!tile.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "TileInputs must not include Modules/Towns/");
@@ -1473,8 +1477,11 @@ static bool CheckLayerStamps(Action<string> log)
     Require(!towns.Any(p => p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)), "TownsInputs must not include Modules/Dungeons/");
     Require(!towns.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/CaveInterior.cs"), "TownsInputs must not include CaveInterior.cs");
 
-    // CaveStamp: CaveInterior + Dungeons + CaveView/SystemView, isolated from Towns.
+    // CaveStamp (R12640-5): CaveInterior + tower underway/interior/crown planning + Dungeons + CaveView/SystemView, isolated from Towns.
     Require(cave.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/CaveInterior.cs"), "CaveInputs missing CaveInterior.cs");
+    Require(cave.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/TowerUnderways.cs"), "CaveInputs missing TowerUnderways.cs");
+    Require(cave.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/TowerInteriors.cs"), "CaveInputs missing TowerInteriors.cs");
+    Require(cave.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/AncientTowers.cs"), "CaveInputs missing AncientTowers.cs");
     Require(cave.Any(p => p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)), "CaveInputs missing Modules/Dungeons/");
     Require(cave.Contains("authoring/tools/golden-seed/CaveView.cs"), "CaveInputs missing CaveView.cs");
     Require(cave.Contains("authoring/tools/golden-seed/SystemView.cs"), "CaveInputs missing SystemView.cs");
@@ -1512,8 +1519,7 @@ static bool CheckLayerStamps(Action<string> log)
         "src/CraftSurvive.Game/Modules/Terrain/TerrainSurfaces.cs",
         "src/CraftSurvive.Game/Modules/World/ProductIds.cs",
         "src/CraftSurvive.Game/Modules/Player/PlayerBody.cs",
-        // Non-tile Walked geometry/study/structure files used only by specialised census/export subcommands (towers, canyon-structures, influences, controller walk).
-        "src/CraftSurvive.Game/Modules/WorldGen/Walked/AncientTowers.cs",
+        // Non-tile Walked geometry/study/structure files used only by specialised census/export subcommands (canyon-structures, influences, controller walk).
         "src/CraftSurvive.Game/Modules/WorldGen/Walked/CanyonBridgeKit.cs",
         "src/CraftSurvive.Game/Modules/WorldGen/Walked/CanyonBridgePlan.cs",
         "src/CraftSurvive.Game/Modules/WorldGen/Walked/CanyonStructures.cs",
@@ -1528,8 +1534,6 @@ static bool CheckLayerStamps(Action<string> log)
         "src/CraftSurvive.Game/Modules/WorldGen/Walked/TerrainDensity.cs",
         "src/CraftSurvive.Game/Modules/WorldGen/Walked/TerrainInfluences.cs",
         "src/CraftSurvive.Game/Modules/WorldGen/Walked/TerrainTree.cs",
-        "src/CraftSurvive.Game/Modules/WorldGen/Walked/TowerInteriors.cs",
-        "src/CraftSurvive.Game/Modules/WorldGen/Walked/TowerUnderways.cs",
     };
     List<string> unaccounted = [.. GoldenSeedSource.AllCompiledProductInputs.Where(p => !covered.Contains(p) && !nonLayerHelpers.Contains(p))];
     Require(unaccounted.Count == 0, $"Unaccounted compiled product files not assigned to any layer stamp: {string.Join(", ", unaccounted)}");
