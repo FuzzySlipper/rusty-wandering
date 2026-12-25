@@ -92,6 +92,9 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Optional callback invoked after each combat step with elapsed seconds so <see cref="RustyWorlds.Pressing.Presses"/> advances buffered early strikes.</summary>
     internal Action<double>? OnStepped { get; set; }
 
+    /// <summary>Optional predicate returning true while the player's hands are held up by a pack use (<see cref="Actions.WanderingPackUses.IsBusy"/>, #12730).</summary>
+    internal Func<bool>? IsHandBusy { get; set; }
+
     /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308).</summary>
     internal void ToggleWeaponReady()
     {
@@ -129,7 +132,7 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Starts a melee strike or firearm shot through the unified <c>strike</c> action.</summary>
     internal bool BeginStrike()
     {
-        if (swing.Busy)
+        if (swing.Busy || IsHandBusy?.Invoke() == true)
             return false;
         if (!heldView.WeaponReady)
             heldView.SetWeaponReady(true);
@@ -142,7 +145,7 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Starts a pickaxe swing that digs at the strike window (button press, hold repeat, or <c>dig</c> in words).</summary>
     internal bool BeginPickaxeDig(Vector3? directionOverride = null)
     {
-        if (!HasPickaxeInHand || swing.Busy)
+        if (!HasPickaxeInHand || swing.Busy || IsHandBusy?.Invoke() == true)
             return false;
         if (!heldView.WeaponReady)
             heldView.SetWeaponReady(true);
@@ -270,7 +273,7 @@ internal sealed class CombatModule : IProductModule
         // Pickaxe digging repeats swing-by-swing while primary is held (PlayerKey.While, #12724/#12727).
         if (holdDigging && !HasPickaxeInHand)
             holdDigging = false;
-        if (holdDigging && !swing.Busy)
+        if (holdDigging && !swing.Busy && IsHandBusy?.Invoke() != true)
             BeginPickaxeDig(null);
 
         // Advance active melee cadence and resolve spatial hits (and pickaxe dig at the strike window).
@@ -308,7 +311,7 @@ internal sealed class CombatModule : IProductModule
 
         // Advance buffered early presses (such as an early strike) after swing cadence updates.
         OnStepped?.Invoke(dt);
-        if (holdDigging && !swing.Busy && HasPickaxeInHand)
+        if (holdDigging && !swing.Busy && HasPickaxeInHand && IsHandBusy?.Invoke() != true)
             BeginPickaxeDig(null);
 
         float horizSpeed = new Vector2(player.Velocity.X, player.Velocity.Z).Length();

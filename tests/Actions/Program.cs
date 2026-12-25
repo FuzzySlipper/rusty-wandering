@@ -29,6 +29,10 @@ Lazy<Stage> stage = new(() => new Stage());
     ("step5-shared-hotbar-save-and-modes", () => Step5Runs.SharedHotbarSaveAndModes()),
     ("step5-pickups-and-live-usability", () => Step5Runs.PickupsAndLiveUsability()),
     ("step5-build-tool-and-words-parity", () => Step5Runs.BuildToolAndWordsParity()),
+    ("step6-pack-use-timings-and-busy", () => Step6Runs.PackUseTimingsAndBusy(stage.Value)),
+    ("step6-full-satiety-and-one-at-a-time", () => Step6Runs.FullSatietyOneAtATimeAndLastItemNotice(stage.Value)),
+    ("step6-paused-owed-time-and-save-persistence", () => Step6Runs.PausedOwedTimeAndSavePersistence()),
+    ("step6-actions-md-fault-audit", () => Step6Runs.ActionsMdFaultAudit()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

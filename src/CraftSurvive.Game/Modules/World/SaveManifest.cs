@@ -62,6 +62,10 @@ internal static class SaveManifest
     internal static SaveKey PlayerHotbar { get; } =
         new("player/hotbar", "player/hotbar.backup", "PlayerActionModule", 0x5242_5448, 1);
 
+    /// <summary>Remaining seconds of owed pack-use hold-up time (<see cref="RustyWorlds.Handling.Uses.Owed"/>, #12730).</summary>
+    internal static SaveKey PlayerPackUseHold { get; } =
+        new("player/pack-use-hold", "player/pack-use-hold.backup", "PlayerActionModule", 0x4855_5057, 1);
+
     /// <summary>Where the expedition calls home on the map.</summary>
     internal static SaveKey TravelHome { get; } =
         new("travel/home", "travel/home.backup", "HomeMarkerStore", 0x454D_4F48, 1);
@@ -99,6 +103,6 @@ internal static class SaveManifest
         new("towns/development", "towns/development.backup", "TownDevelopmentStore", 0x5645_4454, 1);
 
     internal static IReadOnlyList<SaveKey> All { get; } =
-        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, PlayerHotbar, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
+        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
             ChemistryScars, ActorLedger, TownDevelopment];
 }

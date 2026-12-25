@@ -29,10 +29,17 @@ internal sealed class WanderingActionBindings
     internal Func<bool>? HasPickaxeInHand { get; init; }
     internal Func<bool>? HasBuildToolInHand { get; init; }
     internal Func<bool>? IsSwingBusy { get; init; }
+    internal Func<bool>? IsPackUseBusy { get; init; }
+    internal Func<string>? PackUseBusyReason { get; init; }
     internal Func<bool>? CanStrikeNow { get; init; }
     internal Func<Vector3?, bool>? HasDigTarget { get; init; }
     internal Func<bool>? HasTorchInPack { get; init; }
     internal Func<Vector3?, bool>? HasTorchSurface { get; init; }
+    internal Func<Vector3?, string?>? WouldRefusePlaceTorch { get; init; }
+    internal Func<string, string?>? Eat { get; init; }
+    internal Func<string, string?>? WouldRefuseEat { get; init; }
+    internal Func<string?>? Bandage { get; init; }
+    internal Func<string?>? WouldRefuseBandage { get; init; }
     internal Func<bool>? CanUndo { get; init; }
 
     internal Action? BeginStrike { get; init; }
@@ -99,6 +106,7 @@ internal sealed class WanderingActions : IDisposable
     internal const string NothingForTorchRefusal = "Nothing within reach to place the torch on.";
     internal const string NothingToUndoRefusal = "Nothing to undo.";
     internal const string StillSwingingRefusal = "Still swinging.";
+    internal const string PackUseBusyRefusal = "Hands busy.";
     internal const string SizedHotbarBindRefusal = "Sized placement requests cannot be bound to the hotbar.";
     internal const string NonBindableHotbarActionRefusal = "Hotbar controls cannot be bound to a hotbar slot.";
 
@@ -165,9 +173,11 @@ internal sealed class WanderingActions : IDisposable
 
         presses = new Presses(catalog.Ask, catalog.WouldRefuse)
         {
-            // Keep early strike/dig presses for 0.30 s when mid-swing; never buffer weapon switches or other actions.
+            // Keep early strike/dig presses for 0.30 s when mid-swing; never buffer pack-use hold-ups or weapon switches.
             KeepsFor = static (asked, why) =>
-                why.Kind == RefusalKind.NotReady && asked.Do is "strike" or "dig" or "dig-swing"
+                why.Kind == RefusalKind.NotReady
+                && asked.Do is "strike" or "dig" or "dig-swing"
+                && string.Equals(why.Why, StillSwingingRefusal, StringComparison.Ordinal)
                     ? EarlyStrikeBufferSeconds
                     : 0d,
         };
@@ -202,6 +212,8 @@ internal sealed class WanderingActions : IDisposable
         {
             Refuses = _ =>
             {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
                 if (bindings.IsSwingBusy?.Invoke() == true)
                     return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
                 if (bindings.CanStrikeNow is { } canStrike && !canStrike())
@@ -220,6 +232,8 @@ internal sealed class WanderingActions : IDisposable
             Choices = () => Directions,
             Refuses = asked =>
             {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
                 if (bindings.HasPickaxeInHand?.Invoke() != true)
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
                 if (bindings.IsSwingBusy?.Invoke() == true)
@@ -239,6 +253,8 @@ internal sealed class WanderingActions : IDisposable
         {
             Refuses = _ =>
             {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
                 if (bindings.HasPickaxeInHand?.Invoke() != true)
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
                 if (bindings.IsSwingBusy?.Invoke() == true)
@@ -253,9 +269,14 @@ internal sealed class WanderingActions : IDisposable
             bindings.SetHoldDig?.Invoke(true);
         })
         {
-            Refuses = _ => bindings.HasPickaxeInHand?.Invoke() == true
-                ? null
-                : new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal),
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.HasPickaxeInHand?.Invoke() == true
+                    ? null
+                    : new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
+            },
         });
 
         catalog.Add(new WorldPlayerAction("dig-hold-end", "Stop continuous digging", _ =>
@@ -273,9 +294,14 @@ internal sealed class WanderingActions : IDisposable
             lastWordOutcome = bindings.BuildPlace?.Invoke(null) ?? string.Empty;
         })
         {
-            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
-                ? null
-                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.HasBuildToolInHand?.Invoke() == true
+                    ? null
+                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+            },
         });
 
         catalog.Add(new WorldPlayerAction("build-remove", "Remove the aimed building piece with your build tool", _ =>
@@ -283,9 +309,14 @@ internal sealed class WanderingActions : IDisposable
             lastWordOutcome = bindings.BuildRemove?.Invoke() ?? string.Empty;
         })
         {
-            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
-                ? null
-                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.HasBuildToolInHand?.Invoke() == true
+                    ? null
+                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+            },
         });
 
         catalog.Add(new WorldPlayerAction("build-cycle-piece", "Cycle selected building piece", _ =>
@@ -317,9 +348,14 @@ internal sealed class WanderingActions : IDisposable
         {
             On = ActsOn.AChoice,
             Choices = () => ["wall", "floor", "doorway", "window", "post", "beam", "roof", "stairs", "torch", .. Directions],
-            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
-                ? null
-                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.HasBuildToolInHand?.Invoke() == true
+                    ? null
+                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+            },
         });
 
         catalog.Add(new WorldPlayerAction("place-wall", "Place a wall where you look", asked =>
@@ -332,9 +368,14 @@ internal sealed class WanderingActions : IDisposable
             On = ActsOn.AChoice,
             Choices = () => [.. Materials, .. Directions],
             Much = new Amount("metres", MinDimension, MaxDimension),
-            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
-                ? null
-                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.HasBuildToolInHand?.Invoke() == true
+                    ? null
+                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+            },
         });
 
         catalog.Add(new WorldPlayerAction("place-floor", "Place a floor where you look", asked =>
@@ -347,9 +388,14 @@ internal sealed class WanderingActions : IDisposable
             On = ActsOn.AChoice,
             Choices = () => [.. Materials, .. Directions],
             Much = new Amount("metres", MinDimension, MaxDimension),
-            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
-                ? null
-                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.HasBuildToolInHand?.Invoke() == true
+                    ? null
+                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+            },
         });
 
         catalog.Add(new WorldPlayerAction("place-torch", "Place a torch where you look", asked =>
@@ -362,13 +408,41 @@ internal sealed class WanderingActions : IDisposable
             Choices = () => Directions,
             Refuses = asked =>
             {
+                Vector3? dir = ResolveOptionalDirection(asked.To);
+                if (bindings.WouldRefusePlaceTorch is { } checkTorch)
+                {
+                    return checkTorch(dir) is string why
+                        ? new Refusal(bindings.IsPackUseBusy?.Invoke() == true ? RefusalKind.NotReady : RefusalKind.AgainstTheRules, why)
+                        : null;
+                }
                 if (bindings.HasTorchInPack?.Invoke() != true)
                     return new Refusal(RefusalKind.AgainstTheRules, NoTorchRefusal);
-                Vector3? dir = ResolveOptionalDirection(asked.To);
                 if (bindings.HasTorchSurface is { } hasSurface && !hasSurface(dir))
                     return new Refusal(RefusalKind.TooFar, NothingForTorchRefusal);
                 return null;
             },
+        });
+
+        catalog.Add(new WorldPlayerAction("eat", "Eat food from your pack (one at a time)", asked =>
+        {
+            lastWordOutcome = bindings.Eat?.Invoke(asked.To ?? string.Empty) ?? string.Empty;
+        })
+        {
+            On = ActsOn.AChoice,
+            Choices = static () => [Inventory.ItemCatalog.Meat.Id, Inventory.ItemCatalog.Ration.Id],
+            Refuses = asked => bindings.WouldRefuseEat?.Invoke(asked.To ?? string.Empty) is string why
+                ? new Refusal(bindings.IsPackUseBusy?.Invoke() == true ? RefusalKind.NotReady : RefusalKind.AgainstTheRules, why)
+                : null,
+        });
+
+        catalog.Add(new WorldPlayerAction("bandage", "Apply a bandage from your pack", _ =>
+        {
+            lastWordOutcome = bindings.Bandage?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ => bindings.WouldRefuseBandage?.Invoke() is string why
+                ? new Refusal(bindings.IsPackUseBusy?.Invoke() == true ? RefusalKind.NotReady : RefusalKind.AgainstTheRules, why)
+                : null,
         });
 
         catalog.Add(new WorldPlayerAction("undo", "Undo the last build placement", _ =>
@@ -424,9 +498,14 @@ internal sealed class WanderingActions : IDisposable
             bindings.Cast?.Invoke();
         })
         {
-            Refuses = _ => bindings.WouldRefuseCast?.Invoke() is string why
-                ? new Refusal(RefusalKind.AgainstTheRules, why)
-                : null,
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.WouldRefuseCast?.Invoke() is string why
+                    ? new Refusal(RefusalKind.AgainstTheRules, why)
+                    : null;
+            },
         });
 
         catalog.Add(new WorldPlayerAction("radial", "Open the Command Radial", _ =>
@@ -489,9 +568,14 @@ internal sealed class WanderingActions : IDisposable
         {
             On = ActsOn.AChoice,
             Choices = () => bindings.FormulaChoices?.Invoke() ?? ["composed"],
-            Refuses = asked => bindings.WouldRefuseFormula?.Invoke(asked.To ?? "composed") is string why
-                ? new Refusal(RefusalKind.AgainstTheRules, why)
-                : null,
+            Refuses = asked =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.WouldRefuseFormula?.Invoke(asked.To ?? "composed") is string why
+                    ? new Refusal(RefusalKind.AgainstTheRules, why)
+                    : null;
+            },
         });
 
         catalog.Add(new WorldPlayerAction("technique", "Use a bound technique", asked =>
@@ -950,6 +1034,11 @@ internal sealed class WanderingActions : IDisposable
             : string.Create(CultureInfo.InvariantCulture, $"{parsed.Do}{(parsed.To is { Length: > 0 } to ? $" {to}" : "")}");
         return null;
     }
+
+    private Refusal? PackUseBusy() =>
+        bindings.IsPackUseBusy?.Invoke() == true
+            ? new Refusal(RefusalKind.NotReady, bindings.PackUseBusyReason?.Invoke() ?? PackUseBusyRefusal)
+            : null;
 
     private Vector3? ResolveOptionalDirection(string? word)
     {

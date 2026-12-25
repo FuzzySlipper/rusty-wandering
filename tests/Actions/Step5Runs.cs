@@ -187,6 +187,8 @@ internal static class Step5Runs
         Check.Equal(meatBeforeScroll, harness.Product.ProbeInventory.Count(ItemCatalog.Meat), "scrolling with wheel chooses first without eating (#12729)");
 
         // 6. ChooseFirst mode via PlayerOptions: Digit3 only selects meat (does not eat) until KeyR / D-pad Up is pressed!
+        // Step 6 (#12730): advance past the 1.5 s PackUses eat hold-up from ByKind Digit3 above before eating again.
+        for (int i = 0; i < 95; i++) harness.Update();
         harness.Call(p =>
         {
             Check.That(p.ProbeOptions.TryChange("hotbarMode", "ChooseFirst", out string msg), $"HotbarMode switches to ChooseFirst ({msg})");
@@ -201,7 +203,8 @@ internal static class Step5Runs
         harness.Update(InputEvents.ControllerButton(ControllerButton.Button12, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button12, InputEdge.Released));
         Check.Equal(meatBeforeChoose - 1, harness.Product.ProbeInventory.Count(ItemCatalog.Meat), "D-pad Up uses chosen slot in ChooseFirst mode (#12729)");
 
-        // 7. ActAtOnce mode via PlayerOptions: Digit3 eats meat immediately again!
+        // 7. ActAtOnce mode via PlayerOptions: Digit3 eats meat immediately again (after the 1.5 s eat hold-up elapses, #12730)!
+        for (int i = 0; i < 95; i++) harness.Update();
         harness.Call(p => Check.That(p.ProbeOptions.TryChange("hotbarMode", "ActAtOnce", out string msg), $"HotbarMode switches to ActAtOnce ({msg})"));
         harness.Update();
         int meatBeforeAct = harness.Product.ProbeInventory.Count(ItemCatalog.Meat);

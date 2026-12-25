@@ -51,10 +51,13 @@ internal sealed class PlayerActionModule : IDisposable
     private readonly WorldFrame frame;
     private readonly CombatModule? combat;
     private readonly ProductSaveSlot<HotbarState>? hotbarSaveSlot;
+    private readonly ProductSaveSlot<float>? packUseHoldSaveSlot;
     private WanderingActions? unified;
+    private WanderingPackUses? packUses;
     private Hotbar? hotbar;
     private HotbarUseMode hotbarMode = HotbarUseMode.ByKind;
     private bool hotbarVisible = true;
+    private bool pausedMenuActive;
     private long hotbarLookEvaluations;
     private bool hotbarDirty;
     private bool executingHotbar;
@@ -90,10 +93,12 @@ internal sealed class PlayerActionModule : IDisposable
         if (engine is not null && store is not null && saveIdentity is SaveIdentity id)
         {
             hotbarSaveSlot = new ProductSaveSlot<HotbarState>(engine, store, SaveManifest.PlayerHotbar, new HotbarCodec(id));
+            packUseHoldSaveSlot = new ProductSaveSlot<float>(engine, store, SaveManifest.PlayerPackUseHold, new PackUseHoldCodec(id));
         }
 
         this.inventory.ReservedHotbarSlots = () => explicitBoundSlots.Count > 0 ? new HashSet<int>(explicitBoundSlots) : null;
         this.inventory.SlotsChanged += OnInventorySlotsChanged;
+        this.inventory.PackUseHandler = HandleInventoryUseViaPackUses;
 
         this.player.OnInputCleared += () => unified?.Reset();
         this.player.OnPreStepActionEdge = ev => Unified.HandleEdge(ev);
@@ -109,6 +114,7 @@ internal sealed class PlayerActionModule : IDisposable
         if (this.combat is not null)
         {
             this.combat.OnStepped = dt => Unified.Stepped(dt);
+            this.combat.IsHandBusy = () => PackUses.IsBusy;
         }
     }
 
@@ -117,6 +123,12 @@ internal sealed class PlayerActionModule : IDisposable
 
     /// <summary>Callback wired by <see cref="CraftSurviveProduct"/> to open a player screen (pack/character/fieldcraft/journal) from shared <see cref="WanderingActions"/> (#12646 R12646-7).</summary>
     internal Action<string>? OpenScreen { get; set; }
+
+    /// <summary>Predicate wired by <see cref="CraftSurviveProduct"/> returning true while play time is held (paused, title, town, map, or frozen simulation, #12730).</summary>
+    internal Func<bool>? IsWorldHeld { get; set; }
+
+    /// <summary>Wandering's <see cref="RustyWorlds.Handling.PackUses"/> owner for timed eating, bandaging, torch placement, and paused owed hold-up (#12730).</summary>
+    internal WanderingPackUses PackUses => packUses ??= CreatePackUses();
 
     /// <summary>Live hotbar activation mode (<c>ByKind</c> default, <c>ActAtOnce</c>, or <c>ChooseFirst</c>, #12729).</summary>
     internal HotbarUseMode HotbarMode
@@ -144,10 +156,98 @@ internal sealed class PlayerActionModule : IDisposable
     public void Dispose()
     {
         SaveHotbarNow();
+        SavePackUseHoldNow();
         inventory.SlotsChanged -= OnInventorySlotsChanged;
         inventory.ReservedHotbarSlots = null;
+        inventory.PackUseHandler = null;
+        if (combat is not null) combat.IsHandBusy = null;
+        packUses?.Dispose();
+        packUses = null;
         unified?.Dispose();
         unified = null;
+    }
+
+    private WanderingPackUses CreatePackUses()
+    {
+        WanderingPackUses created = new(
+            player.Spatial,
+            () => player.Session,
+            player,
+            inventory,
+            survival,
+            () => pausedMenuActive || (IsWorldHeld?.Invoke() ?? false),
+            dir => player.Aim(TerrainConstants.EditReach, dir).Outcome == TerrainPickOutcome.Picked,
+            PlaceTorchEntityAtAim);
+
+        if (packUseHoldSaveSlot?.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: float savedOwed } && savedOwed > 0f)
+        {
+            created.RestoreOwed(savedOwed);
+        }
+
+        created.OnUsed += OnPackItemUsed;
+        created.OnOwedCleared += () => SavePackUseHoldNow();
+        return created;
+    }
+
+    private void OnPackItemUsed(PackUseNotice notice)
+    {
+        player.PublishNotice(notice.Message);
+        SavePackUseHoldNow();
+    }
+
+    /// <summary>Saves the remaining owed pack-use hold-up time under <see cref="SaveManifest.PlayerPackUseHold"/> (#12730).</summary>
+    internal bool SavePackUseHoldNow()
+    {
+        if (packUseHoldSaveSlot is null || packUses is null) return false;
+        return packUseHoldSaveSlot.Save(packUses.OwedSeconds);
+    }
+
+    /// <summary>Reloads persisted owed hold-up time from <see cref="SaveManifest.PlayerPackUseHold"/> (for save/load verification, #12730).</summary>
+    internal void RestorePackUseHoldNow()
+    {
+        float owed = packUseHoldSaveSlot?.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: float restored }
+            ? restored
+            : 0f;
+        PackUses.RestoreOwed(owed);
+        PublishActionsSnapshot();
+    }
+
+    private (bool Handled, bool Refused, string Outcome) HandleInventoryUseViaPackUses(string itemId, int fromSlot)
+    {
+        if (!ItemCatalog.TryFind(itemId, out CatalogItem item))
+        {
+            return (true, true, $"use refused: \"{itemId}\" is not an item");
+        }
+
+        if (item.Use is not (ItemUse.Food or ItemUse.Healing))
+        {
+            return (true, true, $"use refused: {item.Id} is not eaten or applied");
+        }
+
+        PackUseResult result = PackUses.Use(item, fromSlot);
+        if (!result.Succeeded)
+        {
+            return (true, true, $"use refused: {result.Outcome}");
+        }
+
+        return (true, false, result.Outcome);
+    }
+
+    private (bool Placed, string Outcome) PlaceTorchEntityAtAim(Vector3? directionOverride)
+    {
+        TerrainPick aim = player.Aim(TerrainConstants.EditReach, directionOverride);
+        if (aim.Outcome != TerrainPickOutcome.Picked)
+            return (false, WanderingActions.NothingForTorchRefusal);
+
+        long placedBefore = build.EntitiesPlaced;
+        build.Light(aim.Adjacent.X, aim.Adjacent.Y, aim.Adjacent.Z, LightLit);
+        if (build.EntitiesPlaced > placedBefore)
+        {
+            cues.RaiseAt(Cue.Place, frame.ToLocal(aim.Adjacent.X + CellCentre, aim.Adjacent.Y + CellCentre, aim.Adjacent.Z + CellCentre));
+            return (true, $"placed a torch at {aim.Adjacent.X},{aim.Adjacent.Y},{aim.Adjacent.Z}");
+        }
+
+        return (false, build.Feedback.Message);
     }
 
     private WanderingActions CreateUnified() => new(player.Spatial, () => player.Session, new WanderingActionBindings
@@ -155,9 +255,16 @@ internal sealed class PlayerActionModule : IDisposable
         HasPickaxeInHand = () => combat?.HasPickaxeInHand == true,
         HasBuildToolInHand = () => combat?.HasBuildToolInHand == true,
         IsSwingBusy = () => combat?.Swing.Busy == true,
+        IsPackUseBusy = () => PackUses.IsBusy,
+        PackUseBusyReason = () => PackUses.BusyReason,
         HasDigTarget = dir => player.HasDigTarget(dir),
         HasTorchInPack = () => inventory.Count(ItemCatalog.Torch) > 0,
         HasTorchSurface = dir => player.Aim(TerrainConstants.EditReach, dir).Outcome == TerrainPickOutcome.Picked,
+        WouldRefusePlaceTorch = dir => PackUses.WouldRefuse(ItemCatalog.Torch, torchDirection: dir)?.Why,
+        Eat = ExecuteEatFromWords,
+        WouldRefuseEat = WouldRefuseEatFromWords,
+        Bandage = ExecuteBandageFromWords,
+        WouldRefuseBandage = () => PackUses.WouldRefuse(ItemCatalog.Bandage)?.Why,
         CanUndo = () => CanUndoBuild,
         BeginStrike = () => combat?.BeginStrike(),
         BeginPickaxeDig = dir => combat?.BeginPickaxeDig(dir),
@@ -257,17 +364,41 @@ internal sealed class PlayerActionModule : IDisposable
 
     private string PlaceTorchFromWords(Vector3? directionOverride)
     {
-        TerrainPick aim = player.Aim(TerrainConstants.EditReach, directionOverride);
-        if (aim.Outcome != TerrainPickOutcome.Picked)
-            return WanderingActions.NothingForTorchRefusal;
-        long builtBefore = Built;
-        PlaceLight(aim.Adjacent);
-        if (Built > builtBefore)
+        PackUseResult result = PackUses.Use(ItemCatalog.Torch, fromSlot: -1, torchDirection: directionOverride);
+        return result.Succeeded ? result.Outcome : $"refused: {result.Outcome}";
+    }
+
+    private CatalogItem? ResolveFoodForWords(string foodId)
+    {
+        if (!string.IsNullOrWhiteSpace(foodId))
         {
-            cues.RaiseAt(Cue.Place, frame.ToLocal(aim.Adjacent.X + CellCentre, aim.Adjacent.Y + CellCentre, aim.Adjacent.Z + CellCentre));
-            return $"placed a torch at {aim.Adjacent.X},{aim.Adjacent.Y},{aim.Adjacent.Z}";
+            return ItemCatalog.TryFind(foodId, out CatalogItem named) && named.Use == ItemUse.Food ? named : null;
         }
-        return build.Feedback.Message;
+        if (inventory.Count(ItemCatalog.Ration) > 0) return ItemCatalog.Ration;
+        if (inventory.Count(ItemCatalog.Meat) > 0) return ItemCatalog.Meat;
+        return ItemCatalog.Ration;
+    }
+
+    private string? WouldRefuseEatFromWords(string foodId)
+    {
+        CatalogItem? food = ResolveFoodForWords(foodId);
+        if (food is null) return $"\"{foodId}\" is not food";
+        return PackUses.WouldRefuse(food)?.Why;
+    }
+
+    private string ExecuteEatFromWords(string foodId)
+    {
+        CatalogItem? food = ResolveFoodForWords(foodId);
+        if (food is null) return $"refused: \"{foodId}\" is not food";
+        // Verb.OneAtATime: "eat ration" / "eat meat" always consumes 1 item from the stack (#12730).
+        PackUseResult result = PackUses.Use(food, fromSlot: -1, count: 1UL);
+        return result.Succeeded ? result.Outcome : $"refused: {result.Outcome}";
+    }
+
+    private string ExecuteBandageFromWords()
+    {
+        PackUseResult result = PackUses.Use(ItemCatalog.Bandage, fromSlot: -1, count: 1UL);
+        return result.Succeeded ? result.Outcome : $"refused: {result.Outcome}";
     }
 
     private void PublishActionsSnapshot()
@@ -327,7 +458,10 @@ internal sealed class PlayerActionModule : IDisposable
     /// </summary>
     internal void Update(ProductUpdate update)
     {
+        pausedMenuActive = false;
         EnsureHotbarReady();
+        float elapsedSeconds = (float)(update.Facts.AdmittedStepCount * update.Facts.FixedDeltaSeconds);
+        PackUses.Step(elapsedSeconds);
         (int pick, int steps, bool hotbarUse) = player.HotbarRequests;
         bool acted = false;
         if (pick >= 0)
@@ -378,7 +512,18 @@ internal sealed class PlayerActionModule : IDisposable
     /// Applies Pack &amp; Gear and Fieldcraft actions claimed while paused under the unified Player Menu
     /// (#11784 R11784-22), publishing updated inventory/action projections without advancing world simulation.
     /// </summary>
-    internal void UpdatePausedMenu(ProductUpdate update) => Claimed(update, ClaimFilter.PausedMenu, false);
+    internal void UpdatePausedMenu(ProductUpdate update)
+    {
+        pausedMenuActive = true;
+        try
+        {
+            Claimed(update, ClaimFilter.PausedMenu, false);
+        }
+        finally
+        {
+            pausedMenuActive = false;
+        }
+    }
 
     /// <summary>Applies the claimed actions matching <paramref name="filter"/> and publishes the outcome.</summary>
     private void Claimed(ProductUpdate update, ClaimFilter filter, bool claimed)
@@ -456,7 +601,10 @@ internal sealed class PlayerActionModule : IDisposable
     /// <summary>A fresh session: nothing has been asked for yet.</summary>
     internal void Restart()
     {
+        pausedMenuActive = false;
         unified?.Reset();
+        packUses?.Reset();
+        SavePackUseHoldNow();
         applied = 0;
         refused = 0;
         outcomeSequence = 0;
@@ -676,9 +824,11 @@ internal sealed class PlayerActionModule : IDisposable
             return;
         }
 
-        if (action.Kind == PlayerActionKind.Light && inventory.Count(ItemCatalog.Torch) <= 0)
+        if (action.Kind == PlayerActionKind.Light)
         {
-            Refuse("light: carrying no torch");
+            PackUseResult torchResult = PackUses.Use(ItemCatalog.Torch);
+            if (torchResult.Succeeded) Accept(torchResult.Outcome);
+            else Refuse($"light: {torchResult.Outcome}");
             return;
         }
 
@@ -714,9 +864,6 @@ internal sealed class PlayerActionModule : IDisposable
             case PlayerActionKind.Door:
                 build.Door(at.X, at.Y, at.Z, DoorClosed);
                 break;
-            case PlayerActionKind.Light:
-                PlaceLight(at);
-                break;
             case PlayerActionKind.Container:
                 build.Container(at.X, at.Y, at.Z, ContainerEmpty);
                 break;
@@ -731,17 +878,6 @@ internal sealed class PlayerActionModule : IDisposable
         }
 
         Refuse(build.Feedback.Message);
-    }
-
-    /// <summary>A light burns a torch - from the slot asked for, when it holds one - but only once one is actually placed.</summary>
-    private void PlaceLight(VoxelAddress at, int fromSlot = -1)
-    {
-        long placedBefore = build.EntitiesPlaced;
-        build.Light(at.X, at.Y, at.Z, LightLit);
-        if (build.EntitiesPlaced > placedBefore)
-        {
-            inventory.Spend(ItemCatalog.Torch, fromSlot);
-        }
     }
 
     /// <summary>
@@ -1248,6 +1384,14 @@ internal sealed class PlayerActionModule : IDisposable
                     ? why.Why
                     : $"{asked.Do}: {why.Why}");
             }
+            else if (refusal is null && applied + refused == before)
+            {
+                string outcome = Unified.LastWordOutcome;
+                if (outcome.StartsWith("refused:", StringComparison.OrdinalIgnoreCase))
+                    Refuse(outcome["refused:".Length..].Trim());
+                else
+                    Accept(string.IsNullOrEmpty(outcome) ? asked.Do : $"{asked.Do}: {outcome}");
+            }
         }
         finally
         {
@@ -1469,7 +1613,7 @@ internal sealed class PlayerActionModule : IDisposable
     {
         if (inventory.Held().FirstOrDefault(c => c.Slot == slot) is not { Count: > 0 } held)
             return "Selected slot is empty";
-        return WouldRefuseCarriedItem(held.Item, carryingItem: true);
+        return WouldRefuseCarriedItem(held.Item, carryingItem: true, fromSlot: slot);
     }
 
     private string ExecuteNamedItem(string itemId)
@@ -1524,53 +1668,33 @@ internal sealed class PlayerActionModule : IDisposable
             return outcome;
         }
 
-        switch (item.Use)
+        if (WanderingPackUses.VerbFor(item) is not null)
         {
-            case ItemUse.Food or ItemUse.Healing:
-                long refusedBefore = inventory.Refused;
-                string outcome = inventory.Use(item.Id, fromSlot);
-                Settle("use", outcome, inventory.Refused > refusedBefore);
-                return outcome;
-            case ItemUse.Light:
-                TerrainPick aim = player.Aim();
-                if (aim.Outcome != TerrainPickOutcome.Picked)
-                {
-                    Refuse("use: nothing within reach to place the torch on");
-                    return "nothing within reach to place the torch on";
-                }
+            PackUseResult result = PackUses.Use(item, fromSlot);
+            if (result.Succeeded)
+            {
+                Accept($"use: {result.Outcome}");
+                return result.Outcome;
+            }
 
-                long builtBefore = Built;
-                PlaceLight(aim.Adjacent, fromSlot);
-                if (Built > builtBefore)
-                {
-                    string placed = $"use: placed a torch at {aim.Adjacent.X},{aim.Adjacent.Y},{aim.Adjacent.Z}";
-                    Accept(placed);
-                    cues.RaiseAt(Cue.Place, frame.ToLocal(aim.Adjacent.X + CellCentre, aim.Adjacent.Y + CellCentre, aim.Adjacent.Z + CellCentre));
-                    return placed;
-                }
-
-                Refuse(build.Feedback.Message);
-                return build.Feedback.Message;
-            default:
-                string why = $"use: {item.Name.ToLowerInvariant()} is for crafting, not using";
-                Refuse(why);
-                return why;
+            Refuse($"use: {result.Outcome}");
+            return result.Outcome;
         }
+
+        string why = $"use: {item.Name.ToLowerInvariant()} is for crafting, not using";
+        Refuse(why);
+        return why;
     }
 
-    private string? WouldRefuseCarriedItem(CatalogItem item, bool carryingItem)
+    private string? WouldRefuseCarriedItem(CatalogItem item, bool carryingItem, int fromSlot = -1)
     {
         if (!carryingItem)
             return $"Carrying no {item.Name.ToLowerInvariant()}";
         if (item.Gear is not null)
             return null;
-        return item.Use switch
-        {
-            ItemUse.Healing when player.Vitals.State.Health >= player.Vitals.MaximumHealth => "already at full health",
-            ItemUse.Light when player.Aim().Outcome != TerrainPickOutcome.Picked => WanderingActions.NothingForTorchRefusal,
-            ItemUse.Food or ItemUse.Healing or ItemUse.Light => null,
-            _ => $"{item.Name} is for crafting, not using",
-        };
+        if (WanderingPackUses.VerbFor(item) is not null)
+            return PackUses.WouldRefuse(item, fromSlot)?.Why;
+        return $"{item.Name} is for crafting, not using";
     }
 
     private string ExecuteBoundFormula(string id)

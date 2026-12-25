@@ -1,0 +1,385 @@
+using System.Text.Json;
+using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Survival;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+
+namespace CraftSurvive.Game.Tests;
+
+/// <summary>
+/// Step 6 (#12730) verification of <see cref="RustyWorlds.Handling.PackUses"/>:
+/// <list type="bullet">
+/// <item><c>Meat</c>/<c>Ration</c> (<c>1.5 s</c>), <c>Bandage</c> (<c>2.0 s</c>), and <c>Torch</c> (<c>0.5 s</c>) instant effects + <c>Keeps</c> hold-up blocking subsequent uses and hand-busy actions until recovery expires.</item>
+/// <item>Full-satiety refusal (execution + hotbar dimming + idle recovery) and <c>"eat ration"</c>/<c>"eat meat"</c> one-at-a-time (<see cref="RustyWorlds.Handling.Verb.OneAtATime"/>).</item>
+/// <item>Post-use notifications firing via <see cref="RustyWorlds.Handling.IUseRules.Told"/> including when spending the final item of a stack (<c>1 → 0</c>).</item>
+/// <item>Paused pack use (<c>#11784</c>) owing play time upon resume and persisting owed hold-up time across real saves (<c>msg 55868</c>).</item>
+/// <item>Complete audit of every Wandering fault from <c>docs/actions.md</c>.</item>
+/// </list>
+/// </summary>
+internal static class Step6Runs
+{
+    private static Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> ReadProjectedHotbar(string json)
+    {
+        Dictionary<int, (bool, string, string, string, int)> result = [];
+        using JsonDocument doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("hotbarEntries", out JsonElement entries)) return result;
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            int slot = entry.GetProperty("slot").GetInt32();
+            result[slot] = (
+                entry.GetProperty("usable").GetBoolean(),
+                entry.GetProperty("refusal").GetString() ?? "",
+                entry.GetProperty("kind").GetString() ?? "",
+                entry.GetProperty("id").GetString() ?? "",
+                entry.GetProperty("count").GetInt32());
+        }
+        return result;
+    }
+
+    internal static void PackUseTimingsAndBusy(Stage stage)
+    {
+        using ActionSession session = new(stage);
+        session.WaitForSpawnGround();
+
+        stage.Call(_ =>
+        {
+            session.Inventory.Grant("ration", 2);  // slot 0
+            session.Inventory.Grant("meat", 2);    // slot 1
+            session.Inventory.Grant("bandage", 2); // slot 2
+            session.Inventory.Grant("torch", 2);   // slot 3
+            session.Survival.Set(20d, SurvivalRules.MaximumBreathSeconds);
+            session.Player.Vitals.TakeHit(20, "step6");
+            session.Player.LookTo(0d, -0.75d);
+        });
+        session.StepPlay();
+
+        // 1. Ration: instant +40 satiety AND 1.5 s Keeps hold-up.
+        Check.That(!session.Actions.PackUses.IsBusy, "player starts not busy");
+        double satBeforeRation = session.Survival.State.Satiety;
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit1, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit1, InputEdge.Released));
+        Check.That(Math.Abs(session.Survival.State.Satiety - (satBeforeRation + 40d)) < 0.05d,
+            "ration restores +40 satiety immediately (#12730)");
+        Check.Equal(1, session.Inventory.Count(ItemCatalog.Ration), "ration consumes 1 immediately");
+        Check.That(session.Actions.PackUses.IsBusy, "ration sets PackUses.IsBusy immediately");
+        Check.That(MathF.Abs(session.Actions.PackUses.OwedSeconds - WanderingPackUses.EatKeepSeconds) < 0.05f,
+            $"ration owes {WanderingPackUses.EatKeepSeconds:F1} s (got {session.Actions.PackUses.OwedSeconds:F3} s)");
+
+        // While held up by ration (1.5 s): another pack use, melee strike, and hotbar preview are all blocked/dimmed!
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released));
+        Check.Equal(2, session.Inventory.Count(ItemCatalog.Meat), "cannot eat meat while held up by ration (#12730)");
+
+        session.StepPlay(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.That(!session.Combat.Swing.Busy, "cannot start a melee strike while hands are held up by pack use (#12730)");
+
+        Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> busyHotbar = ReadProjectedHotbar(session.LatestProjectionJson());
+        Check.That(!busyHotbar[1].Usable && !busyHotbar[2].Usable && !busyHotbar[3].Usable,
+            "visible hotbar consumables dim while PackUses.IsBusy (#12730)");
+
+        // Still busy at ~1.2 s (72 frames total), then automatically recovers by 1.55 s (95 frames) via PLAIN IDLE updates!
+        for (int i = 0; i < 70; i++) session.StepPlay();
+        Check.That(session.Actions.PackUses.IsBusy && session.Actions.PackUses.OwedSeconds > 0.2f,
+            $"still held up ~1.2 s into 1.5 s ration recovery (left={session.Actions.PackUses.OwedSeconds:F3} s)");
+        for (int i = 0; i < 25; i++) session.StepPlay();
+        Check.That(!session.Actions.PackUses.IsBusy && session.Actions.PackUses.OwedSeconds <= 0f,
+            "ration 1.5 s hold-up drains to 0 cleanly on idle play updates (#12730)");
+        Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> recoveredHotbar = ReadProjectedHotbar(session.LatestProjectionJson());
+        Check.That(recoveredHotbar[1].Usable && recoveredHotbar[2].Usable && recoveredHotbar[3].Usable,
+            "visible hotbar consumables recover usable=true automatically on idle update once hold-up expires (#12730)");
+
+        // 2. Meat: instant +12 satiety AND 1.5 s Keeps hold-up.
+        double satBeforeMeat = session.Survival.State.Satiety;
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released));
+        Check.That(Math.Abs(session.Survival.State.Satiety - (satBeforeMeat + 12d)) < 0.05d,
+            "meat restores +12 satiety immediately (#12730)");
+        Check.That(MathF.Abs(session.Actions.PackUses.OwedSeconds - WanderingPackUses.EatKeepSeconds) < 0.05f,
+            $"meat owes {WanderingPackUses.EatKeepSeconds:F1} s (got {session.Actions.PackUses.OwedSeconds:F3} s)");
+        for (int i = 0; i < 95; i++) session.StepPlay();
+        Check.That(!session.Actions.PackUses.IsBusy, "meat 1.5 s hold-up clears cleanly");
+
+        // 3. Bandage: instant heal AND 2.0 s Keeps hold-up.
+        int hpBeforeBandage = session.Player.Vitals.State.Health;
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit3, InputEdge.Released));
+        Check.That(session.Player.Vitals.State.Health > hpBeforeBandage, "bandage heals immediately (#12730)");
+        Check.That(MathF.Abs(session.Actions.PackUses.OwedSeconds - WanderingPackUses.BandageKeepSeconds) < 0.05f,
+            $"bandage owes {WanderingPackUses.BandageKeepSeconds:F1} s (got {session.Actions.PackUses.OwedSeconds:F3} s)");
+
+        // At 1.5 s (90 frames), bandage MUST still be busy (unlike 1.5 s food!).
+        for (int i = 0; i < 90; i++) session.StepPlay();
+        Check.That(session.Actions.PackUses.IsBusy && session.Actions.PackUses.OwedSeconds > 0.4f,
+            $"bandage still busy at 1.5 s (2.0 s hold-up, left={session.Actions.PackUses.OwedSeconds:F3} s)");
+        for (int i = 0; i < 35; i++) session.StepPlay();
+        Check.That(!session.Actions.PackUses.IsBusy, "bandage 2.0 s hold-up clears cleanly after 2.0 s");
+
+        // 4. Torch: instant light placement AND 0.5 s Keeps hold-up.
+        long lightsBefore = session.Build.EntitiesPlaced;
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit4, InputEdge.Released));
+        Check.Equal(lightsBefore + 1, session.Build.EntitiesPlaced, "torch places light immediately (#12730)");
+        Check.Equal(1, session.Inventory.Count(ItemCatalog.Torch), "torch consumes 1 immediately");
+        Check.That(MathF.Abs(session.Actions.PackUses.OwedSeconds - WanderingPackUses.TorchKeepSeconds) < 0.05f,
+            $"torch owes {WanderingPackUses.TorchKeepSeconds:F1} s (got {session.Actions.PackUses.OwedSeconds:F3} s)");
+
+        // Still busy at 0.25 s (15 frames), clear by 0.55 s (35 frames total), then melee strike works again!
+        for (int i = 0; i < 15; i++) session.StepPlay();
+        Check.That(session.Actions.PackUses.IsBusy, "torch still busy at 0.25 s");
+        for (int i = 0; i < 20; i++) session.StepPlay();
+        Check.That(!session.Actions.PackUses.IsBusy, "torch 0.5 s hold-up clears cleanly");
+
+        session.StepPlay(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.That(session.Combat.Swing.Busy, "melee strike succeeds again once PackUses hold-up expires (#12730)");
+    }
+
+    internal static void FullSatietyOneAtATimeAndLastItemNotice(Stage stage)
+    {
+        using ActionSession session = new(stage);
+        session.WaitForSpawnGround();
+
+        List<PackUseNotice> notices = [];
+        session.Actions.PackUses.OnUsed += notices.Add;
+
+        stage.Call(_ =>
+        {
+            session.Inventory.Grant("ration", 5); // slot 0
+            session.Inventory.Grant("meat", 5);   // slot 1
+            session.Inventory.Grant("bandage", 1);// slot 2 (single item for 1 -> 0 test)
+            session.Inventory.Grant("torch", 1);  // slot 3 (single item for 1 -> 0 test)
+            session.Survival.Set(SurvivalRules.MaximumSatiety, SurvivalRules.MaximumBreathSeconds);
+            session.Player.LookTo(0d, -0.75d);
+        });
+        session.StepPlay();
+
+        // 1. Full satiety refuses Ration and Meat in BOTH preview (Hotbar.Look) AND execution (hotbar + words)!
+        Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> fullHotbar = ReadProjectedHotbar(session.LatestProjectionJson());
+        Check.That(!fullHotbar[0].Usable && fullHotbar[0].Refusal.Contains(WanderingPackUses.AlreadyFullRefusal, StringComparison.OrdinalIgnoreCase),
+            $"ration dims in hotbar at full satiety (got usable={fullHotbar[0].Usable}, refusal='{fullHotbar[0].Refusal}', #12730)");
+        Check.That(!fullHotbar[1].Usable && fullHotbar[1].Refusal.Contains(WanderingPackUses.AlreadyFullRefusal, StringComparison.OrdinalIgnoreCase),
+            $"meat dims in hotbar at full satiety (got usable={fullHotbar[1].Usable}, refusal='{fullHotbar[1].Refusal}', #12730)");
+
+        string eatFullRation = stage.Call(_ => session.Actions.ExecuteWords("eat ration"));
+        string eatFullMeat = stage.Call(_ => session.Actions.ExecuteWords("eat meat"));
+        Check.That(eatFullRation.Contains("refused", StringComparison.OrdinalIgnoreCase) && eatFullRation.Contains(WanderingPackUses.AlreadyFullRefusal, StringComparison.OrdinalIgnoreCase),
+            $"'eat ration' refuses at full satiety (got '{eatFullRation}', #12730)");
+        Check.That(eatFullMeat.Contains("refused", StringComparison.OrdinalIgnoreCase) && eatFullMeat.Contains(WanderingPackUses.AlreadyFullRefusal, StringComparison.OrdinalIgnoreCase),
+            $"'eat meat' refuses at full satiety (got '{eatFullMeat}', #12730)");
+        Check.Equal(5, session.Inventory.Count(ItemCatalog.Ration), "refused ration is kept at full satiety");
+        Check.Equal(5, session.Inventory.Count(ItemCatalog.Meat), "refused meat is kept at full satiety");
+        Check.That(!session.Actions.PackUses.IsBusy, "refused full-satiety eating incurs zero hold-up");
+
+        // Drop satiety -> idle update automatically recovers both food slots to usable=true!
+        stage.Call(_ => session.Survival.Set(30d, SurvivalRules.MaximumBreathSeconds));
+        session.StepPlay();
+        Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> hungryHotbar = ReadProjectedHotbar(session.LatestProjectionJson());
+        Check.That(hungryHotbar[0].Usable && hungryHotbar[1].Usable,
+            "ration and meat hotbar slots flip to usable=true automatically on idle update once hungry (#12730)");
+
+        // 2. "eat ration" and "eat meat" consume EXACTLY 1 at a time (Verb.OneAtATime), never the whole 5-stack!
+        string ateRation = stage.Call(_ => session.Actions.ExecuteWords("eat ration"));
+        Check.That(!ateRation.StartsWith("refused", StringComparison.OrdinalIgnoreCase), $"'eat ration' succeeds when hungry (got '{ateRation}')");
+        Check.Equal(4, session.Inventory.Count(ItemCatalog.Ration), "'eat ration' consumes exactly 1 from a 5-stack (Verb.OneAtATime, #12730)");
+        for (int i = 0; i < 95; i++) session.StepPlay();
+
+        string ateMeat = stage.Call(_ => session.Actions.ExecuteWords("eat meat"));
+        Check.That(!ateMeat.StartsWith("refused", StringComparison.OrdinalIgnoreCase), $"'eat meat' succeeds when hungry (got '{ateMeat}')");
+        Check.Equal(4, session.Inventory.Count(ItemCatalog.Meat), "'eat meat' consumes exactly 1 from a 5-stack (Verb.OneAtATime, #12730)");
+        for (int i = 0; i < 95; i++) session.StepPlay();
+
+        // 3. Post-use notifications fire via IUseRules.Told INCLUDING on the last item of a stack (1 -> 0)!
+        int noticesBeforeLastBandage = notices.Count;
+        stage.Call(_ => session.Player.Vitals.TakeHit(15, "step6-last"));
+        string appliedLast = stage.Call(_ => session.Actions.ExecuteWords("bandage"));
+        Check.That(!appliedLast.StartsWith("refused", StringComparison.OrdinalIgnoreCase), $"'bandage' succeeds on last bandage (got '{appliedLast}')");
+        Check.Equal(0, session.Inventory.Count(ItemCatalog.Bandage), "last bandage stack emptied (1 -> 0)");
+        Check.Equal(noticesBeforeLastBandage + 1, notices.Count, "post-use notification fires when last bandage is spent (#12730)");
+        PackUseNotice lastBandageNotice = notices[^1];
+        Check.Equal("bandage", lastBandageNotice.ItemId, "last-item bandage notice preserves item id after stack empties");
+        Check.Equal(0, lastBandageNotice.RemainingCount, "last-item bandage notice reports remaining count 0");
+        for (int i = 0; i < 125; i++) session.StepPlay();
+
+        int noticesBeforeLastTorch = notices.Count;
+        string placedLastTorch = stage.Call(_ => session.Actions.ExecuteWords("place torch"));
+        Check.That(!placedLastTorch.StartsWith("refused", StringComparison.OrdinalIgnoreCase), $"'place torch' succeeds on last torch (got '{placedLastTorch}')");
+        Check.Equal(0, session.Inventory.Count(ItemCatalog.Torch), "last torch stack emptied (1 -> 0)");
+        Check.Equal(noticesBeforeLastTorch + 1, notices.Count, "post-use notification fires when last torch is spent (#12730)");
+        PackUseNotice lastTorchNotice = notices[^1];
+        Check.Equal("torch", lastTorchNotice.ItemId, "last-item torch notice preserves item id after stack empties");
+        Check.Equal(0, lastTorchNotice.RemainingCount, "last-item torch notice reports remaining count 0");
+        for (int i = 0; i < 35; i++) session.StepPlay();
+
+        // Also test last food item (drop 3 of remaining 4 meat so 1 remains, then eat the last meat 1 -> 0).
+        stage.Call(_ =>
+        {
+            int meatSlot = session.Inventory.Held().First(s => s.Item == ItemCatalog.Meat).Slot;
+            session.Inventory.Drop(meatSlot, 3);
+            session.Survival.Set(40d, SurvivalRules.MaximumBreathSeconds);
+        });
+        Check.Equal(1, session.Inventory.Count(ItemCatalog.Meat), "1 meat left for last-item eat check");
+        int noticesBeforeLastMeat = notices.Count;
+        string ateLastMeat = stage.Call(_ => session.Actions.ExecuteWords("eat meat"));
+        Check.That(!ateLastMeat.StartsWith("refused", StringComparison.OrdinalIgnoreCase), $"'eat meat' succeeds on last meat (got '{ateLastMeat}')");
+        Check.Equal(0, session.Inventory.Count(ItemCatalog.Meat), "last meat stack emptied (1 -> 0)");
+        Check.Equal(noticesBeforeLastMeat + 1, notices.Count, "post-use notification fires when last meat is spent (#12730)");
+        Check.Equal("meat", notices[^1].ItemId, "last-item meat notice preserves item id after stack empties");
+        Check.Equal(0, notices[^1].RemainingCount, "last-item meat notice reports remaining count 0");
+    }
+
+    internal static void PausedOwedTimeAndSavePersistence()
+    {
+        string saveFolder = Directory.CreateTempSubdirectory("step6-packuse-save-").FullName;
+        try
+        {
+            // Session 1: use Bandage (2.0 s) + Ration (1.5 s) from the paused Pack & Gear menu (#11784),
+            // verify 3.5 s total owed time blocks combat pause-chaining on resume, play 1.0 s (~2.5 s left),
+            // and save cleanly to disk (#12730, msg 55868).
+            using (ProductHarness session1 = new(saveFolder))
+            {
+                // Verify fresh/legacy save without player/pack-use-hold starts with 0 owed time.
+                Check.That(!session1.Product.ProbeActions.PackUses.IsBusy && session1.Product.ProbeActions.PackUses.OwedSeconds == 0f,
+                    "fresh/legacy save starts with 0 owed hold-up time (#12730)");
+
+                session1.Call(p =>
+                {
+                    p.ProbeInventory.Grant("bandage", 3);
+                    p.ProbeInventory.Grant("ration", 2);
+                    p.ProbePlayer.Vitals.TakeHit(12, "step6-pause");
+                    p.ProbeSurvival.Set(35d, SurvivalRules.MaximumBreathSeconds);
+                });
+                session1.Update();
+
+                // Pause via Start (Button9) -> world stands still!
+                session1.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+                Check.That(session1.Product.ProbePaused && session1.Product.ProbeActions.PackUses.StandsStill,
+                    "pausing sets PackUses.StandsStill=true via PlayTime (#12730)");
+
+                int hpBefore = session1.Product.ProbePlayer.Vitals.State.Health;
+                double satBefore = session1.Product.ProbeSurvival.State.Satiety;
+                long noticesBefore = session1.Product.ProbeActions.PackUses.PostUseCount;
+
+                // Use Bandage (2.0 s) then Ration (1.5 s) while paused -> both apply at once and owe 3.5 s total!
+                session1.Update(InputEvents.UiAction("""{"action":"use","item":"bandage"}"""));
+                Check.That(session1.Product.ProbePlayer.Vitals.State.Health > hpBefore, "paused bandage heals at once (#11784)");
+                Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - WanderingPackUses.BandageKeepSeconds) < 0.01f,
+                    $"paused bandage owes 2.0 s (got {session1.Product.ProbeActions.PackUses.OwedSeconds:F3} s)");
+
+                session1.Update(InputEvents.UiAction("""{"action":"use","item":"ration"}"""));
+                Check.That(session1.Product.ProbeSurvival.State.Satiety > satBefore + 35d, "paused ration restores satiety at once (#11784)");
+                Check.Equal(noticesBefore + 2, session1.Product.ProbeActions.PackUses.PostUseCount,
+                    "both paused pack uses fire post-use notifications");
+                Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - (WanderingPackUses.BandageKeepSeconds + WanderingPackUses.EatKeepSeconds)) < 0.01f,
+                    $"paused bandage + ration stack to 3.5 s owed time (got {session1.Product.ProbeActions.PackUses.OwedSeconds:F3} s, #12730)");
+
+                // Idle paused frames must NOT drain owed time!
+                for (int i = 0; i < 60; i++) session1.Update();
+                Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - 3.5f) < 0.01f,
+                    "owed hold-up time never drains while game remains paused (#12730)");
+
+                // Unpause via Start -> live play resumes and IMMEDIATELY enforces the 3.5 s owed hold-up!
+                session1.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+                Check.That(!session1.Product.ProbePaused && !session1.Product.ProbeActions.PackUses.StandsStill, "unpaused into live play");
+                Check.That(session1.Product.ProbeActions.PackUses.IsBusy, "owed hold-up is immediately busy upon closing paused pack (#12730)");
+
+                // Anti-pause-chaining in combat: immediate strike AND immediate bandage are both refused!
+                int bandagesAfterResume = session1.Product.ProbeInventory.Count(ItemCatalog.Bandage);
+                session1.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+                Check.That(!session1.Product.ProbeCombat.Swing.Busy, "cannot strike immediately after paused pack use (prevents pause-chaining, #12730)");
+                session1.Update(InputEvents.UiAction("""{"action":"use","item":"bandage"}"""));
+                Check.Equal(bandagesAfterResume, session1.Product.ProbeInventory.Count(ItemCatalog.Bandage),
+                    "cannot chain another bandage immediately in live play while owed time remains (#12730)");
+
+                // Play 60 live frames (1.0 s) so ~2.5 s of owed hold-up remains, then Dispose saves it to disk!
+                for (int i = 0; i < 60; i++) session1.Update();
+                float owedBeforeSave = session1.Product.ProbeActions.PackUses.OwedSeconds;
+                Check.That(owedBeforeSave is > 2.3f and < 2.65f,
+                    $"~2.5 s owed remains after 1.0 s live play before save (got {owedBeforeSave:F3} s)");
+            }
+
+            // Session 2: brand-new CraftSurviveProduct loaded from the exact same persistence folder!
+            using (ProductHarness session2 = new(saveFolder))
+            {
+                float restoredOwed = session2.Product.ProbeActions.PackUses.OwedSeconds;
+                Check.That(session2.Product.ProbeActions.PackUses.IsBusy && restoredOwed is > 2.3f and < 2.65f,
+                    $"reloaded save restores remaining owed hold-up time (~2.5 s, got {restoredOwed:F3} s, #12730 msg 55868)");
+
+                // Attempting to strike or eat/bandage immediately after reload is STILL blocked!
+                session2.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+                Check.That(!session2.Product.ProbeCombat.Swing.Busy,
+                    "reloaded owed hold-up still blocks combat strikes until remaining time elapses (#12730)");
+
+                int bandagesOnReload = session2.Product.ProbeInventory.Count(ItemCatalog.Bandage);
+                session2.Call(p => p.ProbePlayer.Vitals.TakeHit(10, "step6-reload"));
+                session2.Update(InputEvents.UiAction("""{"action":"use","item":"bandage"}"""));
+                Check.Equal(bandagesOnReload, session2.Product.ProbeInventory.Count(ItemCatalog.Bandage),
+                    "reloaded owed hold-up still blocks pack use until remaining time elapses (#12730)");
+
+                // Step remaining ~2.6 s (160 frames) -> owed time finishes draining and clears cleanly!
+                for (int i = 0; i < 160; i++) session2.Update();
+                Check.That(!session2.Product.ProbeActions.PackUses.IsBusy && session2.Product.ProbeActions.PackUses.OwedSeconds <= 0f,
+                    "reloaded owed hold-up finishes draining in live play (#12730)");
+
+                session2.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+                Check.That(session2.Product.ProbeCombat.Swing.Busy,
+                    "combat strike works again once reloaded owed hold-up finishes (#12730)");
+            }
+
+            // Session 3: reloading AFTER owed time drained to 0 starts clean with 0 owed time!
+            using (ProductHarness session3 = new(saveFolder))
+            {
+                Check.That(!session3.Product.ProbeActions.PackUses.IsBusy && session3.Product.ProbeActions.PackUses.OwedSeconds == 0f,
+                    "cleared owed hold-up persists as 0 on subsequent reload (#12730)");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(saveFolder))
+                Directory.Delete(saveFolder, recursive: true);
+        }
+    }
+
+    internal static void ActionsMdFaultAudit()
+    {
+        // Programmatic audit verifying every Wandering fault documented in docs/actions.md / builder-notes.md is fixed (#12724/#12730).
+        // 1. KeyX belongs solely to Command Radial (no crouch/dive clash).
+        Check.That(WanderingControls.Radial.Key.Equals((ActionControl)KeyboardControl.KeyX)
+            && !WanderingControls.Crouch.Key.Equals((ActionControl)KeyboardControl.KeyX)
+            && !WanderingControls.Crouch.SecondKey.Equals((ActionControl)KeyboardControl.KeyX),
+            "docs/actions.md fault #1: KeyX clash eliminated (Radial only)");
+
+        // 2. #11308 key moves & prototype removal: E=Use, F=Climb, V=ReadyWeapon, R=HotbarUse, RT=Primary, LT=Aim.
+        Check.That(WanderingControls.Use.Key.Equals((ActionControl)KeyboardControl.KeyE)
+            && WanderingControls.Use.Button == ControllerButton.Button2,
+            "docs/actions.md / #11308: Use on KeyE / Button2");
+        Check.That(WanderingControls.Climb.Key.Equals((ActionControl)KeyboardControl.KeyF)
+            && WanderingControls.Climb.Button == ControllerButton.Button14,
+            "docs/actions.md / #11308: Climb on KeyF / Button14");
+        Check.That(WanderingControls.ReadyWeapon.Key.Equals((ActionControl)KeyboardControl.KeyV),
+            "docs/actions.md / #11308: ReadyWeapon on KeyV");
+        Check.That(WanderingControls.HotbarUse.Key.Equals((ActionControl)KeyboardControl.KeyR)
+            && WanderingControls.HotbarUse.Button == ControllerButton.Button12,
+            "docs/actions.md / #11308: HotbarUse on KeyR / Button12");
+        Check.That(WanderingControls.Primary.Button == ControllerButton.Button7
+            && WanderingControls.Aim.Button == ControllerButton.Button6,
+            "docs/actions.md fault #6: controller RT=Primary (strike/tool), LT=Aim");
+
+        // 3. No prototype dig/place/brush/build-mode/line actions remain in WanderingControls.All.
+        HashSet<string> controlNames = WanderingControls.All.Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string retired in new[] { "dig-key", "place-key", "brush-radius", "build-mode", "guideline-toggle" })
+        {
+            Check.That(!controlNames.Contains(retired), $"retired prototype control '{retired}' absent from WanderingControls.All");
+        }
+
+        // 4. Persisted saves include both PlayerHotbar (#12729) and PlayerPackUseHold (#12730).
+        Check.That(SaveManifest.All.Contains(SaveManifest.PlayerHotbar),
+            "docs/actions.md fault #9: PlayerHotbar persisted in SaveManifest.All (#12729)");
+        Check.That(SaveManifest.All.Contains(SaveManifest.PlayerPackUseHold),
+            "docs/actions.md / msg 55868: PlayerPackUseHold persisted in SaveManifest.All (#12730)");
+
+        // 5. PackUses durations match Patch's settled timings and Verb.OneAtATime is enabled on all pack verbs.
+        Check.Equal(1.5f, WanderingPackUses.EatKeepSeconds, "PackUses eat hold-up is 1.5 s");
+        Check.Equal(2.0f, WanderingPackUses.BandageKeepSeconds, "PackUses bandage hold-up is 2.0 s");
+        Check.Equal(0.5f, WanderingPackUses.TorchKeepSeconds, "PackUses torch hold-up is 0.5 s");
+        Check.That(WanderingPackUses.EatVerb.OneAtATime
+            && WanderingPackUses.BandageVerb.OneAtATime
+            && WanderingPackUses.PlaceTorchVerb.OneAtATime,
+            "all PackUses verbs enforce Verb.OneAtATime (#12730)");
+    }
+}

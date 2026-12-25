@@ -143,13 +143,16 @@ internal sealed class ProductHarness : IDisposable
     private const int StepsPerSecond = 60;
     private const double FixedDeltaSeconds = 1d / StepsPerSecond;
 
-    private readonly string folder = Directory.CreateTempSubdirectory("actions-product-").FullName;
+    private readonly string folder;
+    private readonly bool ownsFolder;
     private readonly EngineTestHost host;
     private readonly UiSpy uiSpy;
     private readonly IEngineContext proxyEngine;
 
-    internal ProductHarness()
+    internal ProductHarness(string? persistenceFolder = null)
     {
+        ownsFolder = persistenceFolder is null;
+        folder = persistenceFolder ?? Directory.CreateTempSubdirectory("actions-product-").FullName;
         Dictionary<string, ReadOnlyMemory<byte>> files = Stage.LoadContentFiles();
         host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder, Content = files });
         ProductContent content = new(
@@ -158,13 +161,16 @@ internal sealed class ProductHarness : IDisposable
         uiSpy = new UiSpy(host.Engine);
         proxyEngine = ProductEngineProxy.Create(host.Engine, uiSpy);
 
-        // Pre-seed a tiny 256 m non-continental world so CraftSurviveProduct starts synchronously and fast.
+        // Pre-seed a tiny 256 m non-continental world if absent so CraftSurviveProduct starts synchronously and fast.
         host.Call(engine =>
         {
             using ProductStore seedStore = new(engine);
             ProductSaveSlot<WorldMapSave> worldSlot = new(engine, seedStore, SaveManifest.WorldMap, new WorldMapCodec());
-            WorldMap map = WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, WorldMetres));
-            worldSlot.Save(new WorldMapSave(1, map));
+            if (worldSlot.Restore().Outcome != SaveRestoreOutcome.Restored)
+            {
+                WorldMap map = WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, WorldMetres));
+                worldSlot.Save(new WorldMapSave(1, map));
+            }
         });
 
         Product = host.Call(_ =>
@@ -243,7 +249,8 @@ internal sealed class ProductHarness : IDisposable
     {
         host.Call(_ => Product.Dispose());
         host.Dispose();
-        Directory.Delete(folder, recursive: true);
+        if (ownsFolder)
+            Directory.Delete(folder, recursive: true);
     }
 }
 

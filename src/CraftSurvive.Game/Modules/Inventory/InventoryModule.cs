@@ -66,6 +66,20 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Raised whenever pack/hotbar slot contents change so the shared hotbar stays in lockstep (#12729).</summary>
     internal event Action? SlotsChanged;
 
+    /// <summary>Underlying holdings store shared with <see cref="Actions.WanderingPackUses"/> (#12730).</summary>
+    internal Holdings Holdings => holdings;
+
+    /// <summary>Optional pack-use handler routing <see cref="Use"/> through <see cref="RustyWorlds.Handling.PackUses"/> (#12730).</summary>
+    internal Func<string, int, (bool Handled, bool Refused, string Outcome)>? PackUseHandler { get; set; }
+
+    /// <summary>Refreshes published inventory facts and raises <see cref="SlotsChanged"/> after an external container edit (e.g. <see cref="RustyWorlds.Handling.PackUses"/>, #12730).</summary>
+    internal void NotifyExternalChange(string? outcome = null)
+    {
+        if (!string.IsNullOrWhiteSpace(outcome))
+            last = outcome;
+        Publish();
+    }
+
     internal InventoryModule(Holdings holdings, ulong seed, PlayerController player,
         DiscoveryModule discovery, SurvivalModule survival, ProductUiPublisher ui, Cues cues)
     {
@@ -259,10 +273,22 @@ internal sealed class InventoryModule : IProductModule
 
     /// <summary>
     /// Uses one of an item: eats food or applies a bandage, from <paramref name="fromSlot"/> when it
-    /// holds that kind. Materials and torches are not used this way.
+    /// holds that kind. Routes through <see cref="RustyWorlds.Handling.PackUses"/> when wired (#12730).
     /// </summary>
     internal string Use(string itemId, int fromSlot = -1)
     {
+        if (PackUseHandler is { } handler)
+        {
+            (bool handled, bool wasRefused, string outcome) = handler(itemId, fromSlot);
+            if (handled)
+            {
+                if (wasRefused) return Refuse(outcome);
+                last = outcome;
+                Publish();
+                return outcome;
+            }
+        }
+
         if (!ItemCatalog.TryFind(itemId, out CatalogItem item))
         {
             return Refuse($"use refused: \"{itemId}\" is not an item");
@@ -271,6 +297,11 @@ internal sealed class InventoryModule : IProductModule
         if (item.Use is not (ItemUse.Food or ItemUse.Healing))
         {
             return Refuse($"use refused: {item.Id} is not eaten or applied");
+        }
+
+        if (item.Use == ItemUse.Food && survival.State.Satiety >= SurvivalRules.MaximumSatiety)
+        {
+            return Refuse("use refused: already full");
         }
 
         if (item.Use == ItemUse.Healing && player.Vitals.State.Health >= player.Vitals.MaximumHealth)

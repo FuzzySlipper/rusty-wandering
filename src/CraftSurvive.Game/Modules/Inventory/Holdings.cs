@@ -53,6 +53,12 @@ internal sealed class Holdings
         saved = (store.Revision, WornRevision);
     }
 
+    /// <summary>Underlying Rusty Worlds item containers shared with <see cref="RustyWorlds.Handling.PackUses"/> (#12730).</summary>
+    internal ItemContainers Containers => containers;
+
+    /// <summary>Underlying pack container shared with <see cref="RustyWorlds.Handling.HoldsThings"/> and <see cref="RustyWorlds.Handling.PackUses"/> (#12730).</summary>
+    internal Container Pack => pack;
+
     /// <summary>What the pack holds, in slot order.</summary>
     internal IReadOnlyList<SlotContents> Held() => Slots(store.View(pack.Owner));
 

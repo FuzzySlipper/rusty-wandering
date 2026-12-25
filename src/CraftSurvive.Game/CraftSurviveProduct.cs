@@ -403,6 +403,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.Casting = casting;
         actions.OpenRadial = RequestRadialOpen;
         actions.OpenScreen = RequestScreenOpen;
+        actions.IsWorldHeld = () => paused || OnTitle || town.Open || mapOpen || simulationTime.Paused;
         player.WeaponReadyReader = () => combat.WeaponReady;
         player.BuildingToolHeldReader = () => combat.HasBuildToolInHand;
         player.GatherAimCandidates = GatherAimCandidates;

@@ -143,6 +143,9 @@ SavedForm[] forms =
         HotbarCodec.RecordBytes,
         (left, right) => left.Chosen == right.Chosen && left.Places.SequenceEqual(right.Places),
         seed => new HotbarCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.PlayerPackUseHold, new PackUseHoldCodec(identity), 3.5f, PackUseHoldCodec.RecordBytes,
+        (left, right) => MathF.Abs(left - right) < 1e-6f,
+        seed => new PackUseHoldCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelHome, new HomeMarkerCodec(identity), homeMarker, HomeMarkerCodec.RecordBytes,
         (left, right) => left == right, seed => new HomeMarkerCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelSled, new SledCodec(identity), sledSave, SledCodec.RecordBytes,
@@ -300,6 +303,10 @@ Check.That(Refuses(entityCodec, badEntityKind), "a block entity of an unknown ki
 PlayerContinuationCodec playerCodec = new(identity, MaximumHealth);
 Check.That(Throws(() => playerCodec.Encode(player with { Health = MaximumHealth + 1 })), "a continuation past maximum health cannot be saved");
 Check.That(Throws(() => playerCodec.Encode(player with { FeetX = double.NaN })), "a continuation that is not a position cannot be saved");
+PackUseHoldCodec packHoldCodec = new(identity);
+Check.That(Throws(() => packHoldCodec.Encode(-0.1f)), "negative pack-use hold time cannot be saved (#12730)");
+Check.That(Throws(() => packHoldCodec.Encode(float.NaN)), "NaN pack-use hold time cannot be saved (#12730)");
+Check.That(Throws(() => packHoldCodec.Encode(PackUseHoldCodec.MaximumOwedSeconds + 1f)), "excessive pack-use hold time cannot be saved (#12730)");
 byte[] twoRecords = [.. playerCodec.Encode(player)];
 BinaryPrimitives.WriteInt32LittleEndian(twoRecords.AsSpan(20), 2);
 Check.That(Refuses(playerCodec, [.. twoRecords, .. new byte[PlayerContinuationCodec.RecordBytes]]), "a continuation holds exactly one record");

@@ -122,12 +122,13 @@ internal static class HotbarAndPackRuns
             "bound light action switches from missing-torch to surface refusal once carrying a torch with no aimed surface (R12729-1)");
 
         // 3. Move onto a bound hotbar slot clears its non-item binding (#11784 R11784-8).
+        // Step 6 (#12730): player is at full satiety (100), so Hotbar.Look accurately dims ration with "already full".
         session.StepPlay(InputEvents.UiAction("""{"action":"move","from":15,"to":1,"count":0}"""));
         Log("move-clears-slot1-bind");
         Check.That(!DescribeBindings().Contains("1:technique/steady", StringComparison.Ordinal),
             "moving an item onto a bound hotbar slot clears the non-item binding (#11784)");
-        Check.That(DescribeBindings().Contains("1:item/ration:ok", StringComparison.Ordinal),
-            "moved item becomes visible in slot 1 after clearing binding");
+        Check.That(DescribeBindings().Contains("1:item/ration:no(already full)", StringComparison.Ordinal),
+            "moved ration becomes visible in slot 1 and accurately dims at full satiety (#12730)");
 
         // 4. Unequip auto-placement avoids bound hotbar slot 0; explicit unequip onto slot 0 clears the binding (#11804 R11804-4).
         session.StepPlay(InputEvents.UiAction("""{"action":"unequip","equipSlot":"main-hand"}"""));
@@ -160,7 +161,9 @@ internal static class HotbarAndPackRuns
 
         // Step 5 (#12729 R12729-1): E105979257EAD9F8 -> AF76392F92A2E15B (unified preview/execution eligibility:
         // Steady Footing dims at full stamina and Place Light keeps its catalog no-reachable-surface refusal).
-        rec.End("AF76392F92A2E15B");
+        // Step 6 (#12730): AF76392F92A2E15B -> 78F982074D18CA1D (PackUses refuses food at full satiety 100,
+        // so moved ration in slot 1 projects 1:item/ration:no(already full) instead of usable=true).
+        rec.End("78F982074D18CA1D");
     }
 
     internal static void SpendOrderAndPackUse(Stage stage)
@@ -199,36 +202,46 @@ internal static class HotbarAndPackRuns
             "full-health bandage refusal explains why");
 
         // 3. Injure player -> unnamed InventoryModule.Use spends pack slot 25 first, then pack slot 12, leaving hotbar slot 0 last!
+        // Step 6 (#12730): each bandage holds the player up for 2.0 s (120 steps at 60 Hz) via RustyWorlds.Handling.PackUses.
+        void WaitPackHoldUp(int frames)
+        {
+            for (int f = 0; f < frames; f++) session.StepPlay();
+        }
         stage.Call(_ => session.Player.Vitals.TakeHit(20, "baseline"));
         string spend1 = stage.Call(_ => session.Inventory.Use("bandage"));
         rec.Line(step++, "bandage-spend-pack25", null, $"{spend1} | {Snapshot()}");
         Check.That(!session.Inventory.Held().Any(s => s.Slot == 25), "highest pack slot 25 is spent first (#8605, #12503)");
         Check.That(session.Inventory.Held().Any(s => s.Slot == 12) && session.Inventory.Held().Any(s => s.Slot == 0),
             "slot 12 and hotbar slot 0 remain after first unnamed spend");
+        WaitPackHoldUp(125);
 
         // Explicit named slot 0 spends hotbar slot 0 directly even though pack slot 12 still holds a bandage.
         string spendNamed = stage.Call(_ => session.Inventory.Use("bandage", fromSlot: 0));
         rec.Line(step++, "bandage-spend-named0", null, $"{spendNamed} | {Snapshot()}");
         Check.That(!session.Inventory.Held().Any(s => s.Slot == 0) && session.Inventory.Held().Any(s => s.Slot == 12),
             "explicit fromSlot spends that exact slot");
+        WaitPackHoldUp(125);
 
         // Final unnamed spend takes remaining pack slot 12 and heals again.
         string spendLast = stage.Call(_ => session.Inventory.Use("bandage"));
         rec.Line(step++, "bandage-spend-pack12", null, $"{spendLast} | {Snapshot()}");
         Check.Equal(0, session.Inventory.Count(ItemCatalog.Bandage), "all 3 bandages accounted for");
+        WaitPackHoldUp(125);
 
-        // 4. Food (meat +12, ration +40) restores satiety from hungry state.
+        // 4. Food (meat +12, ration +40) restores satiety from hungry state (1.5 s PackUses hold-up each, #12730).
         // Step 5 (#12729): Under Patch's settled ByKind default, pressing a hotbar digit on a consumable acts at once!
         stage.Call(_ => session.Survival.Set(30d, SurvivalRules.MaximumBreathSeconds));
         session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released)); // slot 1 = meat (acts at once)
         rec.Line(step++, "eat-meat", null, Snapshot());
         Check.That(Math.Abs(session.Survival.State.Satiety - 42d) < 0.01d && session.Inventory.Count(ItemCatalog.Meat) == 1,
             "eating meat restores +12 satiety and consumes 1 meat");
+        WaitPackHoldUp(95);
 
         session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit3, InputEdge.Released)); // slot 2 = ration (acts at once)
         rec.Line(step++, "eat-ration", null, Snapshot());
         Check.That(Math.Abs(session.Survival.State.Satiety - 82d) < 0.01d && session.Inventory.Count(ItemCatalog.Ration) == 1,
             "eating ration restores +40 satiety and consumes 1 ration");
+        WaitPackHoldUp(95);
 
         // 5. Torch placement: refused & kept when aiming at sky (no surface), placed & spent when aiming at ground (#8603).
         stage.Call(_ => session.Player.LookTo(0d, 1.35d)); // Looking straight up at the sky

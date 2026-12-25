@@ -502,6 +502,8 @@ internal static class Step4Runs
             ["enter"] = WanderingControls.Use,
             ["leave"] = WanderingControls.Use,
             ["place-torch"] = WanderingControls.HotbarUse, // Torch is an ordinary usable item in hotbar/pack (KeyR / D-pad Up)
+            ["eat"] = WanderingControls.HotbarUse,         // Food (meat/ration) is an ordinary usable pack/hotbar item (#12730)
+            ["bandage"] = WanderingControls.HotbarUse,     // Bandage is an ordinary usable pack/hotbar item (#12730)
         };
 
         foreach (string catalogName in catalogByName.Keys)
