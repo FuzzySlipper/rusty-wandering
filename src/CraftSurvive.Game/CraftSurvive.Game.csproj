@@ -76,6 +76,9 @@
     <!-- Systems shared with other games (#12503); the pins and the local-source switch are in ../../RustyWorlds.props. -->
     <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
     <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
+    <!-- The steps that make land; the pin of its own is in ../../Directory.Build.props. -->
+    <PackageReference Include="RustyWorlds.Land" Version="[$(WorldsLandVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Land/RustyWorlds.Land.csproj" Condition="'$(WorldsSource)' != ''" />
     <!-- Product metadata declares its ordinary gameplay controls. The C#
          product still receives the Engine-owned copied input facts. -->
     <RustyEngineProductInputIntent Include="craftsurvive.move.forward" Value="digital" />

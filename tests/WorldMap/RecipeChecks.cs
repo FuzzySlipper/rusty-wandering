@@ -42,14 +42,14 @@ internal static class RecipeChecks
         ContinentDesign design = ContinentDesign.Builtin("frontier-peninsula");
         Check.That(design.Land.Count(l => l.Forbidden) == 1 && design.Belts.Count > 0 && design.Neck.Count >= 3,
             "the frontier peninsula has a forbidden mainland, belts and a neck");
-        Check.That(MapRelief.DesignedLand(design, Seed, 0.4, -0.74, design.CoastBand / 2), "the neck's core is land whatever the noise");
-        Check.That(!MapRelief.DesignedLand(design, Seed, -0.5, -0.9, design.CoastBand / 2), "the western gulf is sea whatever the noise");
-        Check.That(MapRelief.DesignedLand(design, Seed, 0, 0, design.CoastBand / 2), "deep inside the outline is land");
-        Check.That(!MapRelief.DesignedLand(design, Seed, -0.99, 0.99, design.CoastBand / 2), "far outside it is sea");
+        Check.That(DrawnRelief.IsLand(design, Seed, 0.4, -0.74, design.CoastBand / 2), "the neck's core is land whatever the noise");
+        Check.That(!DrawnRelief.IsLand(design, Seed, -0.5, -0.9, design.CoastBand / 2), "the western gulf is sea whatever the noise");
+        Check.That(DrawnRelief.IsLand(design, Seed, 0, 0, design.CoastBand / 2), "deep inside the outline is land");
+        Check.That(!DrawnRelief.IsLand(design, Seed, -0.99, 0.99, design.CoastBand / 2), "far outside it is sea");
 
         // Along the west coast's band, the noise decides: some land, some sea, the same each time for a seed.
-        bool[] coast = [.. Enumerable.Range(0, 200).Select(k => MapRelief.DesignedLand(design, Seed, -0.84, -0.4 + (k * 0.004), design.CoastBand / 2))];
-        bool[] again = [.. Enumerable.Range(0, 200).Select(k => MapRelief.DesignedLand(design, Seed, -0.84, -0.4 + (k * 0.004), design.CoastBand / 2))];
+        bool[] coast = [.. Enumerable.Range(0, 200).Select(k => DrawnRelief.IsLand(design, Seed, -0.84, -0.4 + (k * 0.004), design.CoastBand / 2))];
+        bool[] again = [.. Enumerable.Range(0, 200).Select(k => DrawnRelief.IsLand(design, Seed, -0.84, -0.4 + (k * 0.004), design.CoastBand / 2))];
         Check.That(coast.Contains(true) && coast.Contains(false), "on the drawn outline the coast is undecided: noise makes both bays and headlands");
         Check.That(coast.SequenceEqual(again), "and decides it the same way every time");
 
@@ -89,7 +89,7 @@ internal static class RecipeChecks
         ContinentDesign frontier = ContinentDesign.Builtin(ContinentDesign.FrontierName);
         MapGrid grid = MapGrid.For(MapScale.DefaultContinentalSize).Coarsened();
         bool[] Sea(ContinentDesign design) => [.. Enumerable.Range(0, grid.Count)
-            .Select(i => !MapRelief.DesignedLand(design, Seed, grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius, design.CoastBand / 2))];
+            .Select(i => !DrawnRelief.IsLand(design, Seed, grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius, design.CoastBand / 2))];
 
         DesignTopologyReport plain = DesignTopology.Enforce(grid, Sea(frontier), frontier);
         Check.That(plain.Connected && !plain.BridgeOutsideNeck, $"the frontier peninsula holds its rules as drawn: {plain}");

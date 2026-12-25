@@ -140,7 +140,7 @@ internal static class TerrainInfluences
             if (area.Dryness != 0)
             {
                 all.Add(new($"area:{a}:dryness", ClimateGroup, $"{area.Name}: {(area.Dryness > 0 ? "drier" : "wetter")}", "The area is drier (or wetter) than its rain shadow alone makes it: the rain the wind brings is scaled across its weight, and its rivers, erosion and moisture follow.",
-                    [S("Dryness", N(area.Dryness)), S("Rain at full dryness", Pct(1 - MapClimate.DrynessRain))],
+                    [S("Dryness", N(area.Dryness)), S("Rain at full dryness", Pct(1 - DrawnContinent.DrynessRain))],
                     p => area.Weight(p.U, p.V),
                     s => s with { Design = s.Design! with { Areas = [.. s.Design.Areas.Select((other, j) => j == index ? other with { Dryness = 0 } : other)] } }));
             }
@@ -199,7 +199,7 @@ internal static class TerrainInfluences
         List<KeyValuePair<string, string>> settings = design?.Climate is DesignClimate climate
             ? [S("Cold toward", Bearing(climate.ColdToward)), S("Wind toward", Bearing(climate.WindToward)), S("Model", "absolute (fixed metres and rain)")]
             : [S("Cold side and wind", "drawn by the seed"), S("Model", "relative (ranked rain)")];
-        settings.Add(S("Heat aridity", N(MapClimate.HeatAridity)));
+        settings.Add(S("Heat aridity", N(MapSteps.Weather.DryHeat)));
         all.Add(new("climate", ClimateGroup, "Wind, rain shadow and latitude", "The prevailing wind carries moisture off the sea and drops it as the air rises, leaving rain shadows behind ranges; latitude and height set temperature; heat dries. Deserts are where this leaves the land driest.",
             settings, p => p.Sample.Elevation >= GenerationConstants.WaterLevel ? Math.Clamp(1 - p.Sample.Moisture, 0, 1) : 0));
     }

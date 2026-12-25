@@ -38,6 +38,7 @@ scripts/                      CI's check, UI checks, the texture audit, the live
 docs/evidence/                live task evidence while a task runs (ignored by git)
 Directory.Build.props         the Engine SDK/runtime pair pin and the Rusty Worlds pin
 RustyWorlds.props             how the build gets Rusty Worlds; copied unchanged from that repository
+RustyWorlds.Land.props        how it gets the steps that make land, a package of their own; copied unchanged too
 ```
 
 The SDK creates its CoreCLR and NativeAOT composition below ignored `obj/`.
@@ -118,6 +119,11 @@ downloads the release and checks its hash. To build one time against a local che
 ```bash
 WorldsSource=/absolute/path/to/rusty-worlds dotnet build src/CraftSurvive.Game/CraftSurvive.Game.csproj
 ```
+
+The steps that make the land (uplift, rivers that wear it down, weather, lakes) are a second package from there,
+RustyWorlds.Land. It needs no Engine, so it has a pin of its own, `WorldsLandVersion` and `WorldsLandSha256`. The
+drawn continent, its canyons and its cities, and every number stay here: `Modules/WorldGen/Land/MapSteps.cs` holds
+the numbers that the steps get.
 
 Engine contributors can opt into a source build only with an explicit Engine
 source path. Such a build needs `WorldsSource` as well. `rusty dev --engine-source` supplies the matching MSBuild override

@@ -81,14 +81,6 @@ internal sealed class WorldMap
     private readonly MapFields fields;
     private const int ParallelThreshold = 65_536;
 
-    /// <summary>
-    /// Optional hooks registered by drawn-continent support (<c>Land/Designed/</c>) so general
-    /// <see cref="WorldMap"/> classifies designed lakes and excludes sites past the frontier
-    /// without referencing drawn-continent types directly.
-    /// </summary>
-    internal static Func<int, NamedLakeArea[]?>? DefaultNamedLakes { get; set; }
-    internal static Func<int, Func<double, double, bool>?>? DefaultSiteExclusion { get; set; }
-
     /// <summary>How the world's size sets its simulation: regional, or continental (#9549).</summary>
     internal MapScale Scale { get; }
 
@@ -160,8 +152,7 @@ internal sealed class WorldMap
             // Lakes are found again from the saved fields (#9876), each closed one's inflow summed over the
             // sinks generation routed its discharge into, which drain nowhere here either.
             HashSet<int> sinks = fields.SinkNodes();
-            NamedLakeArea[]? lakesToName = namedLakes ?? DefaultNamedLakes?.Invoke(configuration.Size);
-            Lakes = MapLakes.FindNamed(Grid, fields.Elevation, fields.Discharge, fields.Temperature, lakesToName, sinks);
+            Lakes = MapLakes.FindNamed(Grid, fields.Elevation, fields.Discharge, fields.Temperature, namedLakes ?? MapLakes.NamedFrom(ContinentDesign.For(configuration.Size)), sinks);
             double[] filled = new double[count];
             for (int i = 0; i < count; i++) filled[i] = fields.Elevation[i];
             bool[] outlet = MapLakes.Outlets(Grid, filled, sinks);
@@ -184,7 +175,7 @@ internal sealed class WorldMap
                 basinLake[node] = lake;
             }
         Fingerprint = ComputeFingerprint();
-        Sites = region is null ? FindSites(excludeSite ?? DefaultSiteExclusion?.Invoke(Configuration.Size)) : [];
+        Sites = region is null ? FindSites(excludeSite ?? (ContinentDesign.For(Configuration.Size) is ContinentDesign design ? design.BeyondFrontier : null)) : [];
     }
 
     /// <summary>Where a region tile stands in its continent; null for a whole world's map.</summary>

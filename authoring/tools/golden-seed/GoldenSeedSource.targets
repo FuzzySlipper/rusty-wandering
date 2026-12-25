@@ -2,7 +2,8 @@
   <!--
     Layer-scoped build-time source stamps (#12640): each exported layer hashes only the product sources,
     content files, and layer exporter sources that actually feed its output, sorted by repo-relative path
-    with LF-normalised line endings, into GoldenSeedSource.g.cs below obj/.
+    with LF-normalised line endings, into GoldenSeedSource.g.cs below obj/. Every layer stands on the land,
+    whose steps come from the package RustyWorlds.Land, so its pinned hash is part of each stamp.
     This keeps the 2-hour tile cache warm across unrelated edits (CaveInterior.cs, non-tile WorldExport.cs
     methods, town JSON, cave-interior dressing, unrelated gameplay/UI code, or Engine bumps whose live
     terrainFingerprint is unchanged) while still busting any layer whose real inputs moved.
@@ -11,6 +12,7 @@
     <ParameterGroup>
       <RepoRoot ParameterType="System.String" Required="true" />
       <OutputFile ParameterType="System.String" Required="true" />
+      <LandPackage ParameterType="System.String" />
       <GeographyFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
       <MacroDrainageFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
       <TileFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
@@ -53,7 +55,8 @@
                 sha.TransformBlock(entry, 0, entry.Length, null, 0);
             }
 
-            sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+            byte[] package = Encoding.UTF8.GetBytes(LandPackage ?? "");
+            sha.TransformFinalBlock(package, 0, package.Length);
             string stamp = string.Concat(sha.Hash.Take(8).Select(b => b.ToString("x2")));
             return (stamp, unique.Keys.ToArray());
         }
@@ -133,6 +136,7 @@
     <PropertyGroup>
       <_GoldenSeedRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))</_GoldenSeedRepoRoot>
       <GoldenSeedSourceFile>$(IntermediateOutputPath)GoldenSeedSource.g.cs</GoldenSeedSourceFile>
+      <_LandPackage Condition="'$(WorldsSource)' == ''">$(WorldsLandSha256)</_LandPackage>
     </PropertyGroup>
 
     <ItemGroup>
@@ -146,6 +150,7 @@
       <_GeoProductSource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" />
       <_GeoProductSource Include="$(ProductModules)WorldGen/Macro/*.cs" />
       <_GeoProductSource Include="../../../content/game/settlements/names.json" />
+      <_GeoProductSource Include="$(WorldsSource)/src/RustyWorlds.Land/*.cs" Condition="'$(WorldsSource)' != ''" />
 
       <!-- Geography export stamp: pure Layers 1-2 + continent/farmland/river exporters + AncientTowers crowns for places.json
            (independent of walked placement/Towns/Dungeons/EnginePair). -->
@@ -238,6 +243,7 @@
     <WriteGoldenSeedStamps
       RepoRoot="$(_GoldenSeedRepoRoot)"
       OutputFile="$(GoldenSeedSourceFile)"
+      LandPackage="$(_LandPackage)"
       GeographyFiles="@(_GeoSource)"
       MacroDrainageFiles="@(_MacroDrainageSource)"
       TileFiles="@(_TileSource)"

@@ -27,22 +27,19 @@ internal sealed record Lake(
     double EvaporationMetres,
     (double Level, double AreaSquareKilometres)[] LevelArea);
 
-/// <summary>Plain description of a caller-asked lake basin to carve before natural lake carving.</summary>
-internal readonly record struct AskedLake(double X, double Z, double RadiusMetres, double Depth);
-
 /// <summary>Plain description of a named caller-asked lake area in map units (-1..1) for classifying found lakes.</summary>
 internal readonly record struct NamedLakeArea(string Name, double U, double V, double Radius);
 
 /// <summary>
 /// Lakes (#9876). Erosion fills every depression as it works, so the land it leaves holds no lake; lakes
-/// are carved after it - valleys drowned behind a sill of hard rock, closed basins in dry country and
-/// any caller-asked basins - and the carving is kept in the saved elevation. Everything else about a
+/// are dug after it (<see cref="MapSimulation"/>) - valleys drowned behind a sill of hard rock, closed basins in dry country and
+/// those a design asks for - and the digging is kept in the saved elevation. Everything else about a
 /// lake is found again from the saved fields whenever a map is built: its basin is the hollow the fill
 /// fills, and a closed basin finds its own level where its inflow balances evaporation from its
 /// surface (a salt lake; a playa if that leaves little of the basin wet); otherwise it fills and spills
 /// and its river runs on. Nothing about a lake is saved but the hollow.
 /// </summary>
-internal static partial class MapLakes
+internal static class MapLakes
 {
     /// <summary>A hollow is a lake's basin where the fill stands this deep over it at its deepest; erosion's own pits are shallower (at most about 4 m).</summary>
     internal const double LeastDepth = 8;
@@ -61,86 +58,6 @@ internal static partial class MapLakes
     private const int BalanceSteps = 40;
 
     /// <summary>
-    /// Carves the recipe's lakes into a simulated height field (metres, before the final fill), on the
-    /// rain the climate gives it: valleys behind sills of hard rock on rivers, closed basins where it is
-    /// dry and far from the sea (outside <paramref name="excludeClosedBasins"/>), and any <paramref name="askedLakes"/>.
-    /// </summary>
-    internal static void Carve(MapGrid grid, double[] height, bool[] sea, double[] rain, double[] hardness, LakesRecipe recipe, ulong seed,
-        IReadOnlyList<AskedLake>? askedLakes = null, bool[]? excludeClosedBasins = null)
-    {
-        if (!recipe.Enabled) return;
-        double[] filled = (double[])height.Clone();
-        MapFlow flow = MapFlow.Route(grid, filled, MapFlow.Outlets(grid, height), rain, MapFlow.FillGradient);
-        double cellKm2 = grid.Spacing * grid.Spacing / 1e6;
-        int[] fromSea = SeaDistance(grid, sea);
-        List<int> carved = [];
-        bool Spaced(int node) => carved.All(c => Distance(grid, c, node) >= recipe.Spacing);
-
-        // Caller-asked lakes first: they are requested explicitly.
-        foreach (AskedLake lake in askedLakes ?? [])
-        {
-            int centre = grid.Nearest(lake.X, lake.Z);
-            Bowl(grid, height, sea, centre, lake.RadiusMetres, lake.Depth, seed);
-            carved.Add(centre);
-        }
-
-        // Valleys drowned behind a sill: a river node on hard rock, inland and above the coast, with its
-        // main valley upstream lowered below the sill's height for a stretch, deepest in its middle.
-        List<int>[] donors = new List<int>[grid.Count];
-        for (int i = 0; i < grid.Count; i++)
-            if (flow.Receiver[i] >= 0) (donors[flow.Receiver[i]] ??= []).Add(i);
-        IEnumerable<int> sills = Enumerable.Range(0, grid.Count)
-            .Where(i => !sea[i] && flow.Discharge[i] * cellKm2 >= recipe.ValleyCatchment && height[i] >= recipe.ValleyLowest
-                && hardness[i] >= recipe.ValleyHardness && fromSea[i] * grid.Spacing >= recipe.SeaDistance / 2)
-            .OrderByDescending(i => hardness[i] * Math.Log10(flow.Discharge[i] * cellKm2)).ThenBy(i => i);
-        int valleys = 0;
-        foreach (int sill in sills)
-        {
-            if (valleys >= recipe.ValleyLakes) break;
-            if (!Spaced(sill)) continue;
-            List<int> path = [];
-            for (int n = sill, guard = 0; guard < grid.Count && path.Count * grid.Spacing < recipe.ValleyLength; guard++)
-            {
-                if (donors[n] is not { Count: > 0 } up) break;
-                n = up.MaxBy(d => flow.Discharge[d]);
-                path.Add(n);
-            }
-
-            if (path.Count < 2) continue;
-            DrownValley(grid, height, sea, height[sill], path, recipe);
-            carved.Add(sill);
-            valleys++;
-        }
-
-        // Closed basins: dry country far from the sea, between rivers rather than on one, and outside any caller-excluded mask (#11426).
-        IEnumerable<int> dry = Enumerable.Range(0, grid.Count)
-            .Where(i => !sea[i] && rain[i] <= recipe.ClosedRain && fromSea[i] * grid.Spacing >= recipe.SeaDistance
-                && flow.Discharge[i] * cellKm2 <= recipe.ClosedCatchment
-                && (excludeClosedBasins is null || !excludeClosedBasins[i]))
-            .OrderBy(i => rain[i]).ThenByDescending(i => fromSea[i]).ThenBy(i => i);
-        int basins = 0;
-        foreach (int centre in dry)
-        {
-            if (basins >= recipe.ClosedBasins) break;
-            if (!Spaced(centre)) continue;
-            Bowl(grid, height, sea, centre, recipe.ClosedRadius, recipe.ClosedDepth, seed);
-            carved.Add(centre);
-            basins++;
-        }
-    }
-
-    /// <summary>
-    /// Keeps the lakes' hollows in a filled height field: where the fill of the carved field stands at
-    /// least <see cref="LeastDepth"/> deep, the basin keeps its carved heights; erosion's own shallow pits
-    /// stay filled, as they always were.
-    /// </summary>
-    internal static void KeepHollows(MapGrid grid, double[] carved, double[] filled)
-    {
-        foreach (int[] basin in Basins(grid, carved, filled))
-            foreach (int node in basin) filled[node] = carved[node];
-    }
-
-    /// <summary>
     /// The lakes a map holds, from its saved fields: each hollow deep enough to be a basin, filled to its
     /// spill unless its inflow (the saved discharge into it) is less than evaporation from its surface,
     /// when it stands at the level where they balance.
@@ -151,8 +68,12 @@ internal static partial class MapLakes
     /// </para>
     /// </summary>
     internal static IReadOnlyList<Lake> Find(MapGrid grid, IReadOnlyList<float> elevation, IReadOnlyList<float> discharge,
-        IReadOnlyList<float> temperature) =>
-        FindNamed(grid, elevation, discharge, temperature, null, null);
+        IReadOnlyList<float> temperature, ContinentDesign? design = null, IReadOnlySet<int>? sinks = null) =>
+        FindNamed(grid, elevation, discharge, temperature, NamedFrom(design), sinks);
+
+    /// <summary>The lakes a design asks for, which keep its names for them.</summary>
+    internal static NamedLakeArea[] NamedFrom(ContinentDesign? design) =>
+        design is null ? [] : [.. design.Lakes.Select(lake => new NamedLakeArea(lake.Name, lake.At[0], lake.At[1], lake.Radius))];
 
     internal static IReadOnlyList<Lake> FindNamed(MapGrid grid, IReadOnlyList<float> elevation, IReadOnlyList<float> discharge,
         IReadOnlyList<float> temperature, IReadOnlyList<NamedLakeArea>? namedLakes, IReadOnlySet<int>? sinks = null)
@@ -297,102 +218,4 @@ internal static partial class MapLakes
 
         return null;
     }
-
-    /// <summary>The ring a basin's rim is read on, as shares of its (shaped) radius.</summary>
-    private const double RimInner = 0.9, RimOuter = 1.15;
-
-    /// <summary>
-    /// A basin's shape, so none is a crater: stretched up to this much along a seeded bearing, and its
-    /// shore waved by two seeded lobes of these shares of its radius.
-    /// </summary>
-    private const double MostStretch = 1.8, FirstLobe = 0.22, SecondLobe = 0.12;
-    private const ulong ShapeSalt = 0x9E3779B97F4A7C15UL;
-
-    /// <summary>
-    /// A basin that holds water: everything within its shaped outline is cut below the lowest point of its
-    /// rim, deepest at the centre, so it fills to the rim (or, closed, to its own level) whatever slope it
-    /// was cut into. Its outline is an ellipse turned to a seeded bearing, with a waved shore.
-    /// </summary>
-    private static void Bowl(MapGrid grid, double[] height, bool[] sea, int centre, double radius, double depth, ulong seed)
-    {
-        ulong shape = seed ^ ShapeSalt;
-        double stretch = 1 + ((MostStretch - 1) * MapNoise.Unit(shape, centre, 0));
-        double turn = Math.PI * MapNoise.Unit(shape, centre, 1);
-        double phase1 = 2 * Math.PI * MapNoise.Unit(shape, centre, 2), phase2 = 2 * Math.PI * MapNoise.Unit(shape, centre, 3);
-        // The relative radius of an offset: the ellipse's, against a shore waved by two lobes.
-        double Reach(double ox, double oz)
-        {
-            double u = (ox * Math.Cos(turn)) + (oz * Math.Sin(turn)), v = (-ox * Math.Sin(turn)) + (oz * Math.Cos(turn));
-            double r = Math.Sqrt((u * u / (stretch * stretch)) + (v * v)) / radius;
-            double angle = Math.Atan2(v, u);
-            return r / (1 + (FirstLobe * Math.Sin((3 * angle) + phase1)) + (SecondLobe * Math.Sin((5 * angle) + phase2)));
-        }
-
-        int cells = Math.Max(1, (int)Math.Ceiling(radius * stretch * RimOuter * (1 + FirstLobe + SecondLobe) / grid.Spacing));
-        int cx = centre % grid.Side, cz = centre / grid.Side;
-        double rim = double.MaxValue;
-        List<(int Node, double R)> inside = [];
-        for (int dz = -cells; dz <= cells; dz++)
-        for (int dx = -cells; dx <= cells; dx++)
-        {
-            int x = cx + dx, z = cz + dz;
-            if (x <= 0 || z <= 0 || x >= grid.Segments || z >= grid.Segments) continue;
-            int i = (z * grid.Side) + x;
-            double r = Reach(dx * grid.Spacing, dz * grid.Spacing);
-            if (r is >= RimInner and <= RimOuter && !sea[i]) rim = Math.Min(rim, height[i]);
-            if (r < 1 && !sea[i]) inside.Add((i, r));
-        }
-
-        if (rim == double.MaxValue) return;
-        foreach ((int node, double r) in inside)
-            height[node] = Math.Max(GenerationConstants.MinimumTerrainHeight, Math.Min(height[node], rim - 1 - (depth * (1 - (r * r)))));
-    }
-
-    /// <summary>
-    /// Drowns a valley behind its sill: the valley floor about the upstream path, up to some height above
-    /// the sill, is lowered below the sill's level - deepest in the middle of the stretch and of the valley.
-    /// </summary>
-    private static void DrownValley(MapGrid grid, double[] height, bool[] sea, double level, List<int> path, LakesRecipe recipe)
-    {
-        int cells = Math.Max(1, (int)Math.Ceiling(recipe.ValleyHalfWidth / grid.Spacing));
-        for (int k = 0; k < path.Count; k++)
-        {
-            double along = Math.Sqrt(Math.Sin(Math.PI * (k + 1) / (path.Count + 1)));
-            int cx = path[k] % grid.Side, cz = path[k] / grid.Side;
-            for (int dz = -cells; dz <= cells; dz++)
-            for (int dx = -cells; dx <= cells; dx++)
-            {
-                int x = cx + dx, z = cz + dz;
-                if (x <= 0 || z <= 0 || x >= grid.Segments || z >= grid.Segments) continue;
-                int i = (z * grid.Side) + x;
-                double across = Math.Sqrt((dx * dx) + (dz * dz)) * grid.Spacing / recipe.ValleyHalfWidth;
-                if (sea[i] || across >= 1 || height[i] > level + recipe.ValleyRise) continue;
-                height[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, Math.Min(height[i], level - 1 - (recipe.ValleyDepth * along * (1 - (across * across)))));
-            }
-        }
-    }
-
-    /// <summary>Lattice steps from the sea (4-connected), for keeping basins inland.</summary>
-    private static int[] SeaDistance(MapGrid grid, bool[] sea)
-    {
-        int[] distance = Enumerable.Repeat(int.MaxValue, grid.Count).ToArray();
-        Queue<int> open = new();
-        for (int i = 0; i < grid.Count; i++)
-            if (sea[i]) { distance[i] = 0; open.Enqueue(i); }
-        while (open.Count > 0)
-        {
-            int c = open.Dequeue();
-            for (int k = 0; k < 4; k++)
-            {
-                int n = grid.Neighbour(c, k);
-                if (n < 0 || distance[n] != int.MaxValue) continue;
-                distance[n] = distance[c] + 1;
-                open.Enqueue(n);
-            }
-        }
-
-        return distance;
-    }
-
-    private static double Distance(MapGrid grid, int a, int b) => Math.Sqrt(Math.Pow(grid.X(a) - grid.X(b), 2) + Math.Pow(grid.Z(a) - grid.Z(b), 2));
 }

@@ -76,8 +76,8 @@ internal sealed class WeatherField
         ArgumentNullException.ThrowIfNull(map);
         ulong seed = map.Configuration.GeographyNoiseSeed;
         // A designed continent's wind is its design's (#9815), as the map's own climate has it.
-        MapClimate climate = new(seed, map.Scale, ContinentDesign.For(map.Configuration.Size)?.Climate);
-        return new(seed, climate.WindAngle, map.Radius * 2, map.Scale.PeakElevation, map.Broad);
+        double wind = MapSteps.Climate(seed, map.Scale, ContinentDesign.For(map.Configuration.Size)?.Climate).WindToward;
+        return new(seed, wind, map.Radius * 2, map.Scale.PeakElevation, map.Broad);
     }
 
     internal WeatherScale Scale { get; }

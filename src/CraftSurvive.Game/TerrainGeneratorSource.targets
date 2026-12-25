@@ -4,7 +4,8 @@
     generator's output (TerrainGenerationFingerprint) catches changes near the probe and in the
     Engine's keyed draws; this stamp catches every change to the code that produces or encodes a
     chunk, wherever in the world it shows. It hashes the listed sources at build time, sorted by
-    path and with line endings normalised, into TerrainGeneratorSource.Stamp below obj/.
+    path and with line endings normalised, into TerrainGeneratorSource.Stamp below obj/. The steps
+    that make land come from a package, which its pinned hash stands for.
   -->
   <ItemGroup>
     <TerrainGeneratorSource Include="Modules/WorldGen/**/*.cs" />
@@ -20,11 +21,13 @@
     <TerrainGeneratorSource Include="Modules/Towns/TownBlocks.cs" />
     <TerrainGeneratorSource Include="../../content/game/towns/blocks/*.json" />
     <TerrainGeneratorSource Include="../../content/game/towns/plans/*.json" />
+    <TerrainGeneratorSource Include="$(WorldsSource)/src/RustyWorlds.Land/*.cs" Condition="'$(WorldsSource)' != ''" />
   </ItemGroup>
 
   <UsingTask TaskName="StampTerrainGeneratorSource" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Package ParameterType="System.String" />
       <Stamp ParameterType="System.String" Output="true" />
     </ParameterGroup>
     <Task>
@@ -40,14 +43,18 @@
             sha.TransformBlock(entry, 0, entry.Length, null, 0);
         }
 
-        sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+        byte[] package = Encoding.UTF8.GetBytes(Package ?? "");
+        sha.TransformFinalBlock(package, 0, package.Length);
         Stamp = string.Concat(sha.Hash.Take(8).Select(b => b.ToString("x2")));
       ]]></Code>
     </Task>
   </UsingTask>
 
   <Target Name="StampTerrainGeneratorSource" BeforeTargets="CoreCompile">
-    <StampTerrainGeneratorSource Files="@(TerrainGeneratorSource)">
+    <PropertyGroup>
+      <_LandPackage Condition="'$(WorldsSource)' == ''">$(WorldsLandSha256)</_LandPackage>
+    </PropertyGroup>
+    <StampTerrainGeneratorSource Files="@(TerrainGeneratorSource)" Package="$(_LandPackage)">
       <Output TaskParameter="Stamp" PropertyName="TerrainGeneratorSourceStamp" />
     </StampTerrainGeneratorSource>
     <PropertyGroup>

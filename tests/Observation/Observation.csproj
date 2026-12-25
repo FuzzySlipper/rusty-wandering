@@ -9,6 +9,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="RustyWorlds.Land" Version="[$(WorldsLandVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Land/RustyWorlds.Land.csproj" Condition="'$(WorldsSource)' != ''" />
     <Compile Include="$(ProductModules)Debugging/DebugOverlayHost.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/DebugOverlayDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/DebugRoomSpec.cs" LinkBase="Product/Debugging" />

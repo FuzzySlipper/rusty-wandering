@@ -1,13 +1,20 @@
 using CraftSurvive.Game.Modules.Terrain;
+using RustyWorlds.Land;
+using Relief = RustyWorlds.Land.Relief;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
-/// Drawn-continent simulation and uplift calibration (#9815): lives in <c>Land/Designed/</c> and
-/// drives the general Layer 1 steps strictly through plain numbers and arrays across the five openings.
+/// A continent made to a design (#9815): what is drawn decides where land, ranges, passes, dry country and lakes are, and the steps
+/// of Rusty Worlds make the land from it. It is run several times over, until the ranges stand as high as they were drawn.
 /// </summary>
-internal static partial class MapSimulation
+internal static class DrawnContinent
 {
+    /// <summary>
+    /// A design area's full dryness (1) leaves this share less of the rain the wind brings it; full wetness (-1) brings this
+    /// share more (#11227).
+    /// </summary>
+    internal const double DrynessRain = 0.7;
     /// <summary>A designed map's lowland hills (outside every belt) are scaled so this quantile reaches the design's lowland peak.</summary>
     private const double LowlandQuantile = 0.99;
     /// <summary>A belt's crest line is the nodes within this share of its half-width of its drawn line.</summary>
@@ -20,43 +27,36 @@ internal static partial class MapSimulation
     private const int CalibrationRounds = 4;
     private const double CalibrationStep = 2.5;
 
-    /// <summary>
-    /// A map made with a recipe's tuning (#9814), and drawn to a continent design if one is given
-    /// (#9815); <see cref="MapRecipe.Default"/> and no design make the world its seed always has.
-    /// </summary>
-    internal static MapFields Run(TerrainConfiguration configuration, MapRecipe recipe, ContinentDesign? design)
+    internal static MapFields Make(TerrainConfiguration configuration, MapRecipe recipe, ContinentDesign design)
     {
-        if (design is null) return Run(configuration, recipe);
-
         configuration.Validate();
         ulong seed = configuration.GeographyNoiseSeed;
-        MapGrid grid = MapGrid.For(configuration.Size);
-        MapGrid coarse = grid.Coarsened();
-        MapScale mapScale = MapScale.For(configuration.Size);
-        // A design stands as tall as it asks, up to the ceiling (#9816): its summits are only compressed near the ceiling itself.
-        double peakElevation = mapScale.MaximumElevation - CeilingHeadroom - MinimumSummitRoom;
-        double? latitudeAngle = design.Climate is { } c ? DesignClimate.Angle(c.ColdToward) : null;
-        double? windAngle = design.Climate is { } c2 ? DesignClimate.Angle(c2.WindToward) : null;
-        MapClimate climate = new(seed, mapScale, latitudeAngle, windAngle, absolute: design.Climate is not null);
-        double[]? coarseRainMultiplier = RainMultiplier(coarse, design);
-        double[]? fineRainMultiplier = RainMultiplier(grid, design);
-        double shore = GenerationConstants.WaterLevel + CoastLift;
+        MapScale scale = MapScale.For(configuration.Size);
+        LandGrid grid = MapSteps.Of(MapGrid.For(configuration.Size));
+        // A design stands as tall as it asks, up to the ceiling (#9816): its summits are only pressed together near the ceiling itself.
+        HeightSettings heights = MapSteps.Heights(recipe, scale, peak: scale.MaximumElevation);
+        Climate climate = MapSteps.Climate(seed, scale, design.Climate);
+        double[]? share = RainShare(grid, design);
+        (Relief relief, double metresPerUnit) = Calibrated(recipe, scale, seed, grid, climate, design, share, heights);
 
-        (MapRelief relief, double scale) = Calibrated(recipe, seed, grid, coarse, climate, design, coarseRainMultiplier, fineRainMultiplier, shore, peakElevation);
-        AskedLake[] askedLakes = MapLakes.AskedFrom(grid, design);
-        bool[]? excludeClosedBasins = MapLakes.ClosedBasinExclusion(grid, design, seed);
-        NamedLakeArea[] namedLakes = MapLakes.NamedFrom(design);
-        return Finalize(grid, mapScale, recipe, climate, relief, scale, shore, peakElevation, seed,
-            askedLakes, excludeClosedBasins, namedLakes, fineRainMultiplier);
+        // No closed basin lies in the great river's own (#11426).
+        GreatRiverCourse? river = GreatRiverCourse.For(design, seed);
+        Func<int, bool>? basinAt = river is null ? null
+            : middle => river.BasinWeight(grid.X(middle) / grid.Radius, grid.Z(middle) / grid.Radius) < GreatRiverCourse.ClosedBasinWeight;
+        return MapSimulation.Finish(recipe, seed, relief, Heights.InMetres(relief, heights, metresPerUnit), heights, climate, share, lakesFirst: beds =>
+        {
+            foreach (DesignLake lake in design.Lakes) beds.SinkAt(lake.At[0] * grid.Radius, lake.At[1] * grid.Radius, lake.Radius * grid.Radius, lake.Depth);
+        }, basinAt);
     }
 
-    private static double[]? RainMultiplier(MapGrid grid, ContinentDesign design)
+    /// <summary>Each node's share of the rain, where the design has dry or wet country (#11227).</summary>
+    private static double[]? RainShare(LandGrid grid, ContinentDesign design)
     {
         if (!design.Areas.Any(area => area.Dryness != 0)) return null;
-        double[] multiplier = new double[grid.Count];
+        double[] share = new double[grid.Count];
         for (int i = 0; i < grid.Count; i++)
-            multiplier[i] = 1 - (MapClimate.DrynessRain * design.DrynessAt(grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius));
-        return multiplier;
+            share[i] = 1 - (DrynessRain * design.DrynessAt(grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius));
+        return share;
     }
 
     /// <summary>
@@ -66,10 +66,13 @@ internal static partial class MapSimulation
     /// designed uplift rather than being imposed on it. Where the map's peak cannot hold the design's
     /// highest crest, the design is scaled down together (<c>fit</c>), keeping its proportions.
     /// </summary>
-    private static (MapRelief Relief, double Scale) Calibrated(MapRecipe recipe, ulong seed,
-        MapGrid grid, MapGrid coarse, MapClimate climate, ContinentDesign design,
-        double[]? coarseRainMultiplier, double[]? fineRainMultiplier, double shore, double peak)
+    /// <returns>The worn relief, and how many metres one unit of its heights stands for.</returns>
+    private static (Relief Relief, double Scale) Calibrated(MapRecipe recipe, MapScale mapScale, ulong seed, LandGrid grid, Climate climate,
+        ContinentDesign design, double[]? share, HeightSettings heights)
     {
+        LandGrid coarse = grid.Coarser();
+        double[]? coarseShare = RainShare(coarse, design);
+        double shore = heights.WaterLevel + heights.Shore, peak = heights.RealPeak;
         double fit = Math.Min(1, (peak - shore) / Math.Max(design.HighestAsked, design.LowlandPeak));
         // Which belt's crest line each node lies on (within a share of its half-width), and the crest asked there.
         int[] line = new int[grid.Count];
@@ -110,19 +113,19 @@ internal static partial class MapSimulation
             .Where(i => Math.Sqrt(Math.Pow((grid.X(i) / grid.Radius) - peak.At[0], 2) + Math.Pow((grid.Z(i) / grid.Radius) - peak.At[1], 2)) <= peak.Radius * PeakCoreShare)
             .DefaultIfEmpty(grid.Nearest(peak.At[0] * grid.Radius, peak.At[1] * grid.Radius)).ToList())];
         int[] passNode = [.. design.Passes.Select(pass => grid.Nearest(pass.At[0] * grid.Radius, pass.At[1] * grid.Radius))];
-        MapRelief relief = null!;
+        Relief relief = null!;
         double scale = 1;
         for (int round = 0; round < CalibrationRounds; round++)
         {
-            MapRelief start = MapRelief.Designed(coarse, seed, recipe.Relief, design, gains, areaGains, passGains, peakGains);
-            relief = Evolve(recipe, seed, grid, coarse, climate, start,
-                refine: (r, fine) => MapRelief.RefineDesigned(r, fine, seed, recipe.Relief, design),
-                coarseRainMultiplier: coarseRainMultiplier,
-                fineRainMultiplier: fineRainMultiplier,
-                melt: round > 0 ? (scale, shore, peak) : null);
+            Relief start = DrawnRelief.Start(coarse, seed, recipe.Relief, mapScale.Lengths, design, gains, areaGains, passGains, peakGains);
+            // The first round doesn't know yet how high its land will be, and so not where it snows.
+            double? metres = round > 0 ? scale : null;
+            relief = MapSimulation.Erode(recipe, mapScale, start, grid,
+                rain: (at, h, sea) => Melted(at, h, climate.Rainfall(at, h, sea, at == grid ? share : coarseShare), metres),
+                refine: worn => DrawnRelief.Refine(worn, grid, seed, recipe.Relief, mapScale.Lengths, design));
             double[] h = relief.Height;
             double[] low = [.. Enumerable.Range(0, grid.Count).Where(i => lowland[i] && !relief.Sea[i]).Select(i => Math.Max(0, h[i]))];
-            double cap = low.Length > 0 ? Math.Max(MapRelief.Quantile(low, LowlandQuantile), 1e-6) : 1;
+            double cap = low.Length > 0 ? Math.Max(SeededLand.Quantile(low, LowlandQuantile), 1e-6) : 1;
             scale = ((design.LowlandPeak * fit) - shore) / cap;
             if (round == CalibrationRounds - 1) break;
             // A belt's crest is judged by its higher ground, as a peak's height is read; its passes are left to their own calibration.
@@ -131,8 +134,8 @@ internal static partial class MapSimulation
                 double[] want = [.. Enumerable.Range(0, grid.Count).Where(i => line[i] == b && !relief.Sea[i]).Select(i => asked[i])];
                 double[] made = [.. Enumerable.Range(0, grid.Count).Where(i => line[i] == b && !relief.Sea[i]).Select(i => shore + (Math.Max(0, h[i]) * scale))];
                 if (made.Length == 0) continue;
-                double top = MapRelief.Quantile(made, AreaQuantile);
-                if (top > 0) gains[b] *= Math.Clamp(MapRelief.Quantile(want, AreaQuantile) / top, 1 / CalibrationStep, CalibrationStep);
+                double top = SeededLand.Quantile(made, AreaQuantile);
+                if (top > 0) gains[b] *= Math.Clamp(SeededLand.Quantile(want, AreaQuantile) / top, 1 / CalibrationStep, CalibrationStep);
             }
 
             // A pass is judged by its saddle: deeper while it stands above the saddle asked, shallower while below.
@@ -150,16 +153,25 @@ internal static partial class MapSimulation
 
             for (int a = 0; a < design.Areas.Count; a++)
             {
-                double[] heights = [.. core[a].Where(i => !relief.Sea[i]).Select(i => shore + (Math.Max(0, h[i]) * scale))];
-                if (design.Areas[a].Height is not double height || heights.Length == 0) continue;
-                double made = MapRelief.Quantile(heights, AreaQuantile);
-                if (made > 0) areaGains[a] *= Math.Clamp(height * fit / made, 1 / CalibrationStep, CalibrationStep);
+                double[] made = [.. core[a].Where(i => !relief.Sea[i]).Select(i => shore + (Math.Max(0, h[i]) * scale))];
+                if (design.Areas[a].Height is not double height || made.Length == 0) continue;
+                double top = SeededLand.Quantile(made, AreaQuantile);
+                if (top > 0) areaGains[a] *= Math.Clamp(height * fit / top, 1 / CalibrationStep, CalibrationStep);
             }
         }
 
         // What is published must hold the design's rules (R9815-1): erosion moves no coast, so this only confirms the refined lattice's.
-        DesignTopologyReport topology = DesignTopology.Check(grid, i => !relief.Sea[i], design);
+        DesignTopologyReport topology = DesignTopology.Check(MapSteps.Of(grid), i => !relief.Sea[i], design);
         if (!topology.Holds(design)) throw new InvalidOperationException($"Continent design '{design.Name}' generated land that breaks its rules: {topology}.");
         return (relief, scale);
+
+        // Rain that falls as snow wears harder (#11271), but only here: the saved discharge is routed from the plain rain.
+        double[] Melted(LandGrid at, double[] h, double[] rain, double? metres)
+        {
+            if (metres is not double unit || recipe.Valleys.Snowmelt <= 0) return rain;
+            for (int i = 0; i < at.Count; i++)
+                rain[i] *= ValleyRules.MeltWeight(climate.Temperature(at.X(i), at.Z(i), at.Radius, shore + (Math.Max(0, h[i]) * unit), peak), recipe.Valleys.Snowmelt);
+            return rain;
+        }
     }
 }

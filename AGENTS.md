@@ -55,6 +55,10 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
   built for, so all three lines move together, copied from its release page.
   `RustyWorlds.props` is copied unchanged from rusty-worlds: don't edit it here.
   A fault or a gap in Worlds is mended there, not worked around here.
+- `<WorldsLandVersion>` and `<WorldsLandSha256>` pin the steps that make land
+  (the package RustyWorlds.Land, read with its `docs/land.md`). They need no
+  Engine, so they may move alone. A newer release can make another map from the
+  same seed: move the pin only with the map and terrain fingerprints checked.
 - **`main` is frozen at `before-worlds` until Patch lifts the freeze.** The
   `engine-pair` workflow (`.github/workflows/engine-pair.yml`) is disabled, so
   the Engine pin does not move by itself. On the `worlds` branch, the pin moves

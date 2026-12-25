@@ -170,7 +170,7 @@ internal sealed class HorizonGround : IHeightfieldSampler
         return sample with
         {
             Elevation = height,
-            Temperature = Math.Clamp(sample.Temperature - MapClimate.Cooling(height - sample.Elevation), 0, 1),
+            Temperature = Math.Clamp(sample.Temperature - MapSteps.Cooling(height - sample.Elevation), 0, 1),
         };
     }
 

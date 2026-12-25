@@ -45,9 +45,9 @@ internal static class ValleyRules
     internal const double SoftFromKm2 = MapErosion.DefaultValleyRockFromKm2, SoftFullKm2 = MapErosion.DefaultValleyRockFullKm2;
 
     /// <summary>A catchment all of snow erodes this much more per unit of rain-weighted area (at <see cref="ValleyRecipe.Snowmelt"/> 1).</summary>
-    internal const double MeltBoost = MapClimate.MeltBoost;
+    internal const double MeltBoost = 0.6;
     /// <summary>Precipitation falls all as snow at or below the first mean temperature (0 polar .. 1 tropical), none at the second.</summary>
-    internal const double AllSnowTemperature = MapClimate.AllSnowTemperature, NoSnowTemperature = MapClimate.NoSnowTemperature;
+    internal const double AllSnowTemperature = 0.18, NoSnowTemperature = 0.42;
 
     /// <summary>How far below the continent's surface a river of this catchment may stand amid this much relief (metres).</summary>
     internal static double AllowedDepth(double reliefMetres, double catchmentKm2, double strength)
@@ -62,10 +62,11 @@ internal static class ValleyRules
     internal static double ValleyShare(double catchmentKm2) => MapErosion.ValleyRockShare(catchmentKm2, SoftFromKm2, SoftFullKm2);
 
     /// <summary>The share of the year's precipitation that falls as snow at a mean temperature.</summary>
-    internal static double SnowShare(double temperature) => MapClimate.SnowShare(temperature);
+    internal static double SnowShare(double temperature) =>
+        MapNoise.Smooth(Math.Clamp((NoSnowTemperature - temperature) / (NoSnowTemperature - AllSnowTemperature), 0, 1));
 
     /// <summary>The weight erosion gives a node's rain at a mean temperature: 1, more where it falls as snow.</summary>
-    internal static double MeltWeight(double temperature, double strength) => MapClimate.MeltWeight(temperature, strength);
+    internal static double MeltWeight(double temperature, double strength) => 1 + (strength * MeltBoost * SnowShare(temperature));
 
     /// <summary>A valley side's slope where the region's ruggedness (its incision depth, metres) is this.</summary>
     internal static double SideSlope(double ruggedMetres) => Math.Clamp(GentlestSide + (ruggedMetres * SidePerRuggedMetre), GentlestSide, SteepestSide);

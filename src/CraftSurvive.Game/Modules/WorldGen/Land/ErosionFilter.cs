@@ -118,9 +118,8 @@ internal sealed record ErosionFilterSettings(double LongestMetres, int Octaves, 
 /// the smooth map, the filter faded out near rivers (it must not move their channels), near sea level
 /// (it must not move the coast) and across a design's passes (it must not move the way through, R9822-2).
 /// </summary>
-internal sealed partial class ErodedHeights(WorldMap map, ErosionFilter filter, Func<double, double, double>? passReachAt)
+internal sealed class ErodedHeights(WorldMap map, ErosionFilter filter, ContinentDesign? design = null)
 {
-    internal ErodedHeights(WorldMap map, ErosionFilter filter) : this(map, filter, (Func<double, double, double>?)null) { }
     /// <summary>A pass's notch shelters the ground from the filter from this share of its depth, wholly from the second.</summary>
     private const double PassShelterFrom = 0.1, PassShelterFull = 0.5;
 
@@ -154,8 +153,8 @@ internal sealed partial class ErodedHeights(WorldMap map, ErosionFilter filter, 
         double above = sample.Elevation - GenerationConstants.WaterLevel;
         if (above <= 0 || sample.InRiver) return sample.Elevation;
         double fade = WorldMap.Smooth(Math.Clamp(above / ShoreFadeMetres, 0, 1));
-        if (passReachAt is not null)
-            fade *= 1 - WorldMap.Smooth(Math.Clamp((passReachAt(x / map.Radius, z / map.Radius) - PassShelterFrom) / (PassShelterFull - PassShelterFrom), 0, 1));
+        if (design is { Passes.Count: > 0 })
+            fade *= 1 - WorldMap.Smooth(Math.Clamp((design.PassReach(x / map.Radius, z / map.Radius) - PassShelterFrom) / (PassShelterFull - PassShelterFrom), 0, 1));
         if (nearest is RiverInfluence river)
             fade *= WorldMap.Smooth(Math.Clamp((river.Distance - river.HalfWidth) / (river.HalfWidth * RiverFadeWidths + SlopeReachMetres), 0, 1));
         return fade <= 0 ? sample.Elevation : sample.Elevation + (fade * (filter.Offset(x, z, slopeX, slopeZ) + filter.Crest(x, z, sample.Elevation)));

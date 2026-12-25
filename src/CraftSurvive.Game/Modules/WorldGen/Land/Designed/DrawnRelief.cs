@@ -1,3 +1,6 @@
+using RustyWorlds.Land;
+using Relief = RustyWorlds.Land.Relief;
+
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
@@ -13,8 +16,13 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// so the drawn outline leaves no profile of its own.</item>
 /// </list>
 /// </summary>
-internal sealed partial class MapRelief
+internal static class DrawnRelief
 {
+    // Each field of noise has a number of its own. The first two bend the rock's field in Rusty Worlds as well, so the ridges keep to the hard rock.
+    private const ulong WarpXSalt = 0xBB67AE8584CAA73BUL, WarpZSalt = 0x3C6EF372FE94F82BUL;
+    private const ulong BeltSalt = 0xA54FF53A5F1D36F1UL;
+    private const ulong TextureSalt = 0x1F83D9ABFB41BD6BUL;
+    private const ulong UplandSalt = 0x9159015A3070DD17UL;
     /// <summary>Within the coast band, how strongly the noise outweighs the distance to the drawn outline.</summary>
     private const double CoastNoiseGain = 2.5;
     /// <summary>A designed coast's noise: its octaves (down to bays a few kilometres across), warp and salt.</summary>
@@ -25,36 +33,36 @@ internal sealed partial class MapRelief
     private const double ShoreRampLeast = 0.25, ShoreRampMost = 1.75;
     private const ulong ShoreSalt = 0x45D3_A11B_09C7_6E25UL;
 
-    /// <param name="gains">Each belt's calibration gain (1 at first); see <see cref="MapSimulation"/>.</param>
+    /// <param name="gains">Each belt's calibration gain (1 at first); see <see cref="DrawnContinent"/>.</param>
     /// <param name="areaGains">Each area's calibration gain (1 at first; unused for an area without a height).</param>
     /// <param name="passGains">Each pass's calibration gain on its depth (1 at first).</param>
     /// <param name="peakGains">Each peak's calibration gain (1 at first).</param>
-    internal static MapRelief Designed(MapGrid grid, ulong seed, ReliefRecipe r, ContinentDesign design, IReadOnlyList<double> gains,
+    internal static Relief Start(LandGrid grid, ulong seed, ReliefRecipe r, double lengths, ContinentDesign design, IReadOnlyList<double> gains,
         IReadOnlyList<double> areaGains, IReadOnlyList<double> passGains, IReadOnlyList<double> peakGains)
     {
-        double l = MapScale.For(grid).Lengths;
-        double warpWavelength = r.WarpWavelength * l, warpDistance = r.WarpDistance * l;
-        double textureWavelength = r.TextureWavelength * l, uplandWavelength = r.UplandWavelength * l;
+        double warpWavelength = r.WarpWavelength * lengths, warpDistance = r.WarpDistance * lengths;
+        double textureWavelength = r.TextureWavelength * lengths, uplandWavelength = r.UplandWavelength * lengths;
+        RockSettings rock = MapSteps.Rock(r, lengths);
         // Shares are of the design's own highest crest, so a gain above 1 lifts a belt beyond it.
         double highest = Math.Max(1, design.HighestAsked);
         double band = design.CoastBand / 2;
         GreatRiverCourse? river = GreatRiverCourse.For(design, seed);
-        MapRelief relief = new(grid);
+        Relief relief = new(grid);
         for (int i = 0; i < grid.Count; i++)
         {
             double x = grid.X(i), z = grid.Z(i), u = x / grid.Radius, v = z / grid.Radius;
-            double wx = x + warpDistance * MapNoise.Fbm(seed ^ WarpXSalt, x / warpWavelength, z / warpWavelength, 3, r.FractalPersistence);
-            double wz = z + warpDistance * MapNoise.Fbm(seed ^ WarpZSalt, x / warpWavelength, z / warpWavelength, 3, r.FractalPersistence);
-            relief.Sea[i] = !DesignedLand(design, seed, u, v, band);
-            relief.Hardness[i] = Lithology.DirectedHardness(Lithology.NoiseHardness(seed, r, l, x, z), design, u, v);
-            relief.Height[i] = MapNoise.Fbm(seed ^ TextureSalt, x / textureWavelength, z / textureWavelength, r.TextureOctaves, r.FractalPersistence) * r.InitialTexture;
+            double wx = x + warpDistance * LandNoise.Fbm(seed ^ WarpXSalt, x / warpWavelength, z / warpWavelength, 3, r.FractalPersistence);
+            double wz = z + warpDistance * LandNoise.Fbm(seed ^ WarpZSalt, x / warpWavelength, z / warpWavelength, 3, r.FractalPersistence);
+            relief.Sea[i] = !IsLand(design, seed, u, v, band);
+            relief.Hardness[i] = Lithology.DirectedHardness(RustyWorlds.Land.Rock.Hardness(seed, x, z, rock), design, u, v);
+            relief.Height[i] = LandNoise.Fbm(seed ^ TextureSalt, x / textureWavelength, z / textureWavelength, r.TextureOctaves, r.FractalPersistence) * r.InitialTexture;
             if (relief.Sea[i]) continue;
 
-            double ridges = MapNoise.Ridged(seed ^ BeltSalt, u / design.RidgeWavelength, v / design.RidgeWavelength, r.BeltOctaves, r.BeltPersistence);
+            double ridges = LandNoise.Ridged(seed ^ BeltSalt, u / design.RidgeWavelength, v / design.RidgeWavelength, r.BeltOctaves, r.BeltPersistence);
             // Each belt is broken by the ridged noise as far as it is rugged; its smooth crest still sets the harder rock.
             double belts = design.Crest(u, v, gains, passGains, ridges, peakGains) / highest;
             double share = design.Crest(u, v, gains, passGains, peakGains: peakGains) / highest;
-            double upland = r.UplandUplift * (0.5 + 0.5 * MapNoise.Fbm(seed ^ UplandSalt, wx / uplandWavelength, wz / uplandWavelength, 3, r.FractalPersistence));
+            double upland = r.UplandUplift * (0.5 + 0.5 * LandNoise.Fbm(seed ^ UplandSalt, wx / uplandWavelength, wz / uplandWavelength, 3, r.FractalPersistence));
             double areas = design.AreaUplift(u, v, areaGains, highest, ridges);
             // The great river's basin and floor (#11426) take the plain's uplift, never more than all of it.
             double plain = Math.Max(0, 1 + design.AreaLift(u, v) + (river?.Lift(u, v) ?? 0));
@@ -64,10 +72,10 @@ internal sealed partial class MapRelief
         }
 
         // The land must meet the mainland only through the neck (R9815-1): a stray bridge is drowned, a world that cannot be repaired refused.
-        DesignTopology.Enforce(grid, relief.Sea, design);
+        DesignTopology.Enforce(MapSteps.Of(grid), relief.Sea, design);
 
         // Land rises from the shore it actually has.
-        double[] shore = DistanceFromOutlets(grid, relief.Sea);
+        double[] shore = grid.DistanceFrom(relief.Sea);
         for (int i = 0; i < grid.Count; i++)
         {
             if (relief.Sea[i])
@@ -78,17 +86,17 @@ internal sealed partial class MapRelief
                 continue;
             }
 
-            double vary = 0.5 + 0.5 * MapNoise.Fbm(seed ^ ShoreSalt, grid.X(i) / warpWavelength, grid.Z(i) / warpWavelength, 3, r.FractalPersistence);
-            double ramp = WorldMap.Smooth(Math.Clamp(shore[i] / (design.ShoreRampMetres * (ShoreRampLeast + ((ShoreRampMost - ShoreRampLeast) * vary))), 0, 1));
+            double vary = 0.5 + 0.5 * LandNoise.Fbm(seed ^ ShoreSalt, grid.X(i) / warpWavelength, grid.Z(i) / warpWavelength, 3, r.FractalPersistence);
+            double ramp = LandNoise.Smooth(Math.Clamp(shore[i] / (design.ShoreRampMetres * (ShoreRampLeast + ((ShoreRampMost - ShoreRampLeast) * vary))), 0, 1));
             relief.Uplift[i] *= ramp;
             relief.Height[i] += relief.Uplift[i] * r.InitialRelief + 1;
-            relief.Height[i] += r.InlandRise * shore[i] / (1000 * l);
+            relief.Height[i] += r.InlandRise * shore[i] / (1000 * lengths);
 
             // The great river's floor (#11426) is laid low and falling all the way to its mouth, so its head drains along it, and
             // its basin is drawn down toward the floor's level, so the country about it tilts to the trunk from the start.
             if (river is null) continue;
             (double floor, double basin, double fromMouth) = river.Laid(grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius);
-            double laid = 1 + (river.River.FloorRise * r.InlandRise * fromMouth * grid.Radius / (1000 * l));
+            double laid = 1 + (river.River.FloorRise * r.InlandRise * fromMouth * grid.Radius / (1000 * lengths));
             double toward = Math.Max(floor, river.River.BasinDraw * basin);
             if (toward > 0) relief.Height[i] += (Math.Min(relief.Height[i], laid) - relief.Height[i]) * toward;
         }
@@ -101,17 +109,17 @@ internal sealed partial class MapRelief
     /// for any map, but the coast decided again at the finer spacing, so its bays and headlands are drawn
     /// at that resolution rather than smoothed from the coarser one.
     /// </summary>
-    internal static MapRelief RefineDesigned(MapRelief coarse, MapGrid fine, ulong seed, ReliefRecipe r, ContinentDesign design)
+    internal static Relief Refine(Relief coarse, LandGrid fine, ulong seed, ReliefRecipe r, double lengths, ContinentDesign design)
     {
         double band = design.CoastBand / 2;
         bool[] fineSea = new bool[fine.Count];
         for (int i = 0; i < fine.Count; i++)
-            fineSea[i] = !DesignedLand(design, seed, fine.X(i) / fine.Radius, fine.Z(i) / fine.Radius, band);
-        MapRelief relief = Refine(coarse, fine, seed, r, fineSea);
+            fineSea[i] = !IsLand(design, seed, fine.X(i) / fine.Radius, fine.Z(i) / fine.Radius, band);
+        Relief relief = Relief.Refine(coarse, fine, seed, MapSteps.Relief(r, lengths), fineSea);
 
         // The finer coast is held to the same rules; land a repair drowns becomes sea floor.
         bool[] wasSea = (bool[])relief.Sea.Clone();
-        DesignTopology.Enforce(fine, relief.Sea, design);
+        DesignTopology.Enforce(MapSteps.Of(fine), relief.Sea, design);
         for (int i = 0; i < fine.Count; i++)
         {
             if (!relief.Sea[i] || wasSea[i]) continue;
@@ -127,7 +135,7 @@ internal sealed partial class MapRelief
     /// Whether a point is land: forced by a fixed zone; else land deep inside the outline, sea far outside,
     /// and within the coast band whichever the warped noise favours there.
     /// </summary>
-    internal static bool DesignedLand(ContinentDesign design, ulong seed, double u, double v, double band)
+    internal static bool IsLand(ContinentDesign design, ulong seed, double u, double v, double band)
     {
         if (design.FixedAt(u, v) is bool forced) return forced;
         double distance = design.LandDistance(u, v);
@@ -136,8 +144,8 @@ internal sealed partial class MapRelief
         if (distance >= band) return true;
         if (distance <= -band) return false;
         double fx = u / design.CoastWavelength, fz = v / design.CoastWavelength;
-        double warp = CoastWarp * MapNoise.Fbm(seed ^ WarpXSalt, fx * 0.5, fz * 0.5, 3, 0.5);
-        double noise = MapNoise.Fbm(seed ^ CoastSalt, fx + warp, fz - warp, CoastOctaves, 0.5);
+        double warp = CoastWarp * LandNoise.Fbm(seed ^ WarpXSalt, fx * 0.5, fz * 0.5, 3, 0.5);
+        double noise = LandNoise.Fbm(seed ^ CoastSalt, fx + warp, fz - warp, CoastOctaves, 0.5);
         return (distance / band) + (CoastNoiseGain * noise) > 0;
     }
 }
