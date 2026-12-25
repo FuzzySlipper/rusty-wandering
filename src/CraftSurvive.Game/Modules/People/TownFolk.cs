@@ -1,6 +1,8 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actors;
+using CraftSurvive.Game.Modules.Sky;
 using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
 using RustyWorlds.Actors;
 using RustyWorlds.Walking;
 
@@ -10,15 +12,37 @@ namespace CraftSurvive.Game.Modules.People;
 /// The people of the town the player is in, among the actors (#12611). Whoever lives there has the number of their home slot,
 /// and a named visitor the number of their name, so each is the same person every time they are met. Their name, looks and day
 /// come from the town's roster by their <see cref="PersonId"/>, as they do for people nobody has met.
+///
+/// They can be hurt and never killed (#12612): with no health left they go down, lie there a while, get up with a part of it
+/// and keep to the house until they are better. Whoever goes down and is left behind has been taken indoors.
 /// </summary>
 /// <param name="ledger">Who everyone is.</param>
 /// <param name="roster">Who is here, once the actors have started.</param>
 /// <param name="place">The ground the towns stand on.</param>
 internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
 {
+    /// <summary>A person's health when nothing ails them: as much as the player begins with.</summary>
+    internal const int MostHealth = 30;
+
+    /// <summary>Someone down lies there for three hours of the day.</summary>
+    internal const double LiesSeconds = WorldClock.DaySeconds * 3 / 24;
+
+    /// <summary>What part of their health they get up with.</summary>
+    internal const double UpAgainShare = 0.25;
+
+    /// <summary>With less than this part of their health they keep to the house.</summary>
+    internal const double OutAgainShare = 0.5;
+
     private const string Indoors = "indoors";
 
     private readonly Dictionary<ActorOrigin, Townsperson> called = [];
+    private readonly HashSet<PersonId> down = [];
+
+    /// <summary>Gives someone who has come what others know about them.</summary>
+    internal Action<Townsperson, Actor>? Came { get; set; }
+
+    /// <summary>How often somebody has gone down or got up.</summary>
+    internal int FateChanges { get; private set; }
 
     internal static ActorOrigin OriginOf(PersonRecord person) => person.Origin == PersonOriginKind.Notable
         ? ActorOrigin.Named(person.SlotKey)
@@ -29,11 +53,14 @@ internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
     {
         if (those.Count == 0) return;
         foreach (Townsperson one in those) called.Add(OriginOf(one.Person), one);
-        roster().Call(ledger, place, [.. called.Select(one => new Placing(one.Key, new Spot(place, one.Value.WorldPos, Facing(one.Value))))]);
-        foreach ((ActorOrigin origin, Townsperson one) in called)
+        Townsperson[] coming = [.. those];
+        Actor[] came = roster().Call(ledger, place, [.. called.Select(one => new Placing(one.Key, new Spot(place, one.Value.WorldPos, Facing(one.Value))))]);
+        for (int i = 0; i < coming.Length; i++)
         {
-            one.Who = ledger.Know(origin);
-            one.Stood = one.WorldPos;
+            coming[i].Who = ledger.Know(OriginOf(coming[i].Person));
+            coming[i].Stood = coming[i].WorldPos;
+            SayDown(coming[i], ledger.FateOf(coming[i].Who) == Fate.Down);
+            Came?.Invoke(coming[i], came[i]);
         }
 
         called.Clear();
@@ -61,14 +88,32 @@ internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
         roster().Walk(one.Who, one.WorldPos, Facing(one));
     }
 
+    /// <summary>Whether someone who was here when the player last was is down, and can't do their work.</summary>
+    internal bool IsDown(PersonRecord person) => down.Contains(person.Id);
+
+    /// <summary>Someone has gone down or got up.</summary>
+    internal void FateChanged(Townsperson one, Fate fate)
+    {
+        SayDown(one, fate == Fate.Down);
+        if (fate == Fate.Down) one.GoDown();
+        else one.GetUp();
+    }
+
+    private void SayDown(Townsperson one, bool isDown)
+    {
+        if (isDown ? down.Add(one.Person.Id) : down.Remove(one.Person.Id)) FateChanges++;
+    }
+
     /// <summary>Gives someone who was called what makes them that person: what they are about, and their body.</summary>
-    internal void Make(Actor actor, ActorOrigin origin)
+    /// <param name="health">What is left of their health, among their parts.</param>
+    internal void Make(Actor actor, ActorOrigin origin, Track health)
     {
         if (!called.TryGetValue(origin, out Townsperson? one)) throw new InvalidOperationException($"nobody called {origin.Name}");
+        one.Health = health;
         actor.Add(one);
         actor.Add(new Body(new BodySize(TownPeopleNavigation.HumanCapsuleRadius, (float)one.Person.Look.HeightMetres)));
     }
 
     /// <summary>A person's facing counts from +Z, and the actors' from -Z.</summary>
-    private static float Facing(Townsperson one) => MathF.PI - one.YawRadians;
+    internal static float Facing(Townsperson one) => MathF.PI - one.YawRadians;
 }

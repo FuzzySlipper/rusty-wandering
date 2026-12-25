@@ -286,16 +286,16 @@ internal static class WorldNotables
     /// <c>"provisioner"</c>, etc.) so <see cref="TownModule"/> and <see cref="TownServices"/> bridge cleanly onto
     /// <c>Modules/People/</c> residents rather than legacy placeholder names (#11642).
     /// </summary>
-    internal static PersonRecord? ResolveServiceKeeper(TownRoster roster, string service)
+    /// <param name="isDown">Whether someone can't serve just now (#12612). Another of the same house does, or nobody.</param>
+    internal static PersonRecord? ResolveServiceKeeper(TownRoster roster, string service, Func<PersonRecord, bool>? isDown = null)
     {
         ArgumentNullException.ThrowIfNull(roster);
         if (string.IsNullOrWhiteSpace(service) || roster.People.Count == 0) return null;
 
-        // 1. Exact match on a resident whose Work container matches service.<service> (e.g. service.inn, service.provisioner).
-        string expectedContainer = "service." + service;
-        PersonRecord? byWork = roster.People.FirstOrDefault(p =>
-            p.Work is not null && string.Equals(p.Work.ContainerKey, expectedContainer, StringComparison.OrdinalIgnoreCase));
-        if (byWork is not null) return byWork;
+        // 1. Whoever works in the house that has the service, the one at its counter before the others.
+        PersonRecord[] house = [.. roster.People.Where(p => string.Equals(p.Work?.Service, service, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => TownAnchorSet.WorkPostSlotIndex(p.Work!.PostId, p.Work.ContainerKey))];
+        if (house.Length > 0) return OnTheirFeet(house);
 
         // 2. Role affinity match for standard services.
         string[] preferredRoles = service switch
@@ -306,12 +306,13 @@ internal static class WorldNotables
         };
         foreach (string role in preferredRoles)
         {
-            PersonRecord? byRole = roster.People.FirstOrDefault(p => string.Equals(p.RoleId, role, StringComparison.OrdinalIgnoreCase));
-            if (byRole is not null) return byRole;
+            PersonRecord[] ofRole = [.. roster.People.Where(p => string.Equals(p.RoleId, role, StringComparison.OrdinalIgnoreCase))];
+            if (ofRole.Length > 0) return OnTheirFeet(ofRole);
         }
 
-        // 3. Deterministic fallback to the first resident in the settlement.
-        return roster.People[0];
+        return null;
+
+        PersonRecord? OnTheirFeet(PersonRecord[] those) => isDown is null ? those[0] : Array.Find(those, one => !isDown(one));
     }
 
     /// <summary>Interpolates world (X, Z) and travel heading along <paramref name="leg"/> at normalized progress <c>[0, 1]</c>.</summary>

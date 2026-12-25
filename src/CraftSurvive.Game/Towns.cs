@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
@@ -54,6 +55,7 @@ public sealed partial class CraftSurviveProduct
     private (double X, double Z)? townsLookedFrom;
     private readonly TownCollision townCollision;
     private ulong townCollided;
+    private (TownSite Site, int FateChanges)? countersSeen;
 
     /// <summary>
     /// This world's walked places (#11452, #11453), each stood as a town when the traveller first comes near it (#11514), and the
@@ -157,6 +159,7 @@ public sealed partial class CraftSurviveProduct
         if (townPresence is not null) town.Stand(townPresence, frame);
         terrain.TownCollision = null;
         townCollided = 0;
+        countersSeen = null;
     }
 
     private void DisposeTowns()
@@ -192,6 +195,14 @@ public sealed partial class CraftSurviveProduct
         townPresence.Follow(townSites, feet.X, feet.Z);
         townPresence.Advance(hostSeconds);
         town.Stand(townPresence, frame);
+        // Who keeps a counter changes when somebody goes down or gets up again (#12612).
+        (TownSite Site, int FateChanges)? counters = townPresence.Site is TownSite here && actors.Folk is TownFolk folk ? (here, folk.FateChanges) : null;
+        if (counters != countersSeen)
+        {
+            countersSeen = counters;
+            if (counters is not null) townPresence.LeaveCounters(service => ResolveServiceKeeper(counters.Value.Site, service) is null);
+        }
+
         if (townPresence.Revision != townCollided)
         {
             townCollided = townPresence.Revision;

@@ -224,7 +224,7 @@ internal sealed record PeopleAnimationsConfig(
         return new PeopleAnimationsConfig(
             "people/parahuman/townsfolk.clips.glb",
             new PeopleAnimationDefaults(0.22f, 75f, 9.0, 18.0, 1.35f),
-            ["idle", "relaxed_idle", "work", "walk", "stroll"],
+            ["idle", "relaxed_idle", "work", "walk", "stroll", "fall"],
             new ReadOnlyDictionary<string, PeopleAnimationStateSpec>(states),
             new ReadOnlyDictionary<string, PeopleAnimationLayerSpec>(new Dictionary<string, PeopleAnimationLayerSpec>(StringComparer.Ordinal)),
             new PeoplePoseControlsSpec(14f, 10f, 38f, 18f, 0.35f, 0.65f, 1.58f));

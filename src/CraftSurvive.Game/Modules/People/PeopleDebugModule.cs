@@ -9,7 +9,8 @@ public sealed class PeopleDebugModule(
     Func<string, string, string, string> schedule,
     Func<string, string> live,
     Func<string> presence,
-    Func<string> notables) : IDebugCommandModule
+    Func<string> notables,
+    Func<string, int, string> hurt) : IDebugCommandModule
 {
     [DebugCommand("craft.people.census", Description = "Deterministic human resident census for a settlement (#11637): households, roles, shadings, traditions and workposts; \"near\" or empty for the nearest/standing town.")]
     public string Census(string town = "near") => census(town);
@@ -28,4 +29,7 @@ public sealed class PeopleDebugModule(
 
     [DebugCommand("craft.people.notables", Description = "World-scope notable figures and wandering fellow explorers (#11642): current day whereabouts, roles, shadings, and circuits.")]
     public string Notables() => notables();
+
+    [DebugCommand("craft.people.hurt", Description = "Test aid (#12612): someone of the active town, by hex id, slot key or name, loses so many points of health as if the player had struck them: craft.people.hurt <who> <points>.")]
+    public string Hurt(string who, int points) => hurt(who, points);
 }

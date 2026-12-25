@@ -27,6 +27,7 @@ public sealed partial class CraftSurviveProduct
     private readonly TownCulture townCulture;
     private readonly PeopleCatalog peopleCatalog;
     private TownPeopleSim? townPeople;
+    private Modules.Combat.TownBlows? townBlows;
     private PeoplePresence? peoplePresence;
     private PeoplePortraitView? peoplePortrait;
     private IReadOnlyList<ResolvedNotable>? worldNotables;
@@ -73,7 +74,10 @@ public sealed partial class CraftSurviveProduct
             });
         TownFolk folk = new(actors.Ledger, () => actors.Roster, GameActors.Land);
         actors.Folk = folk;
-        townPeople = new TownPeopleSim(townContent, peopleCatalog, nav, TownGroundAt, folk);
+        TownPeopleSim people = new(townContent, peopleCatalog, nav, TownGroundAt, folk);
+        townPeople = people;
+        townBlows = new Modules.Combat.TownBlows(actors, frame, cues, people.Struck);
+        folk.Came = (one, actor) => actor.Add(townBlows.On(one));
         peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world), peopleCatalog.Archetypes, peopleCatalog.Animations);
         peoplePortrait = new PeoplePortraitView(engine);
         worldNotables = null;
@@ -100,7 +104,7 @@ public sealed partial class CraftSurviveProduct
             cachedKeeperRoster = ResolvePeople(site);
         }
 
-        return WorldNotables.ResolveServiceKeeper(cachedKeeperRoster, service);
+        return WorldNotables.ResolveServiceKeeper(cachedKeeperRoster, service, actors.Folk is TownFolk folk ? folk.IsDown : null);
     }
 
     /// <summary>Synchronizes the 3D <see cref="CharacterLod.Medium"/> parahuman portrait with the open town conversation (#11642).</summary>
@@ -201,6 +205,10 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Live readout for <c>craft.people.live</c> (#11640): active-town walkers, anchored/indoors counts, and nav stats.</summary>
     private string PeopleLiveReadout(string filter) =>
         !worldBuilt || townPeople is null ? "no world" : townPeople.LiveReadout(filter);
+
+    /// <summary>Test aid: someone of the active town loses so much health as if the player had struck them (#12612).</summary>
+    private string HurtPerson(string who, int points) =>
+        townPeople?.Find(who) is Townsperson one ? townBlows!.Hurt(one, Math.Max(0, points)) : $"nobody here is called '{who}'";
 
     /// <summary>Creates the People domain debug overlay layers to register with <see cref="DebugOverlayHost"/> (#11668).</summary>
     private IReadOnlyList<IDebugOverlayLayer> CreatePeopleDebugOverlays() =>

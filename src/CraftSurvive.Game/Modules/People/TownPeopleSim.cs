@@ -14,6 +14,12 @@ internal enum TownPersonState
     IndoorsOffStage,
     Anchored,
     Walking,
+
+    /// <summary>Struck down, falling or lying where they fell (#12612).</summary>
+    Down,
+
+    /// <summary>Getting up from there.</summary>
+    Rising,
 }
 
 /// <summary>Read-only pose and activity snapshot of one live town resident, ready for Phase 5 parahuman presentation (#11640, #11641).</summary>
@@ -26,7 +32,14 @@ internal readonly record struct ActiveTownPersonSnapshot(
     string Activity,
     string Reason,
     TownAnchor TargetAnchor,
-    TownAnchor DoorAnchor);
+    TownAnchor DoorAnchor)
+{
+    /// <summary>How far down they are: 0 on their feet, 1 lying (#12612).</summary>
+    internal float Fallen { get; init; }
+
+    /// <summary>How much is still to come of a start at a blow: 1 as it lands, 0 when it is over.</summary>
+    internal float Flinch { get; init; }
+}
 
 /// <summary>Read-only live walking route snapshot for one resident in transit (#11668).</summary>
 internal readonly record struct ActiveWalkRouteSnapshot(
@@ -62,6 +75,19 @@ internal sealed class TownPeopleSim
 
     private const float WalkSpeedMetresPerSecond = 1.45f;
     private const float ShelterWalkSpeedMetresPerSecond = 1.95f;
+
+    /// <summary>Someone afraid runs: as fast as the running clip can be slowed to.</summary>
+    private const float RunSpeedMetresPerSecond = 3.9f;
+
+    /// <summary>Whoever is out of doors this near someone who is struck is afraid (#12612).</summary>
+    internal const float AfraidWithinMetres = 20f;
+
+    /// <summary>They stay indoors for an hour of the day.</summary>
+    internal const double AfraidForSeconds = WorldClock.DaySeconds / 24;
+
+    /// <summary>How long the clips of falling, of getting up by the same way, and of starting at a blow last.</summary>
+    internal const float FallSeconds = 2.4f, FlinchSeconds = 0.33f;
+
     private const float TurnRadiansPerSecond = 4.5f;
     private const float EaseSeconds = 0.35f;
     private const float WaypointArrivalMetres = 0.50f;
@@ -95,6 +121,8 @@ internal sealed class TownPeopleSim
     private bool lastRainFlag;
     private bool lastSevereFlag;
     private bool reconciled;
+    private bool stirred;
+    private double nowSeconds;
 
     internal TownPeopleSim(
         TownContent townContent,
@@ -115,7 +143,7 @@ internal sealed class TownPeopleSim
     internal TownAnchorSet? ActiveAnchors => activeAnchors;
     internal TownPeopleNavigation Navigation => navigation;
     internal int TotalCount => people.Count;
-    internal int OutdoorsCount => people.Count(p => p.State is TownPersonState.Anchored or TownPersonState.Walking);
+    internal int OutdoorsCount => people.Count(p => p.State != TownPersonState.IndoorsOffStage);
     internal int WalkingCount => people.Count(p => p.State == TownPersonState.Walking);
     internal int AnchoredCount => people.Count(p => p.State == TownPersonState.Anchored);
     internal int IndoorsCount => people.Count(p => p.State == TownPersonState.IndoorsOffStage);
@@ -131,7 +159,7 @@ internal sealed class TownPeopleSim
         List<ActiveTownPersonSnapshot> visible = new(people.Count);
         foreach (Townsperson p in people)
         {
-            if (p.State is TownPersonState.Anchored or TownPersonState.Walking)
+            if (p.State != TownPersonState.IndoorsOffStage)
                 visible.Add(ToSnapshot(p));
         }
 
@@ -163,6 +191,9 @@ internal sealed class TownPeopleSim
         return false;
     }
 
+    /// <summary>Someone of the active town by their number, slot or name.</summary>
+    internal Townsperson? Find(string who) => activeRoster?.FindByQuery(who) is PersonRecord person ? people.Find(one => one.Person.Id == person.Id) : null;
+
     /// <summary>Active walking routes with remaining Engine nav waypoints for debug observation (#11668).</summary>
     internal IReadOnlyList<ActiveWalkRouteSnapshot> ActiveWalkRoutes()
     {
@@ -186,6 +217,22 @@ internal sealed class TownPeopleSim
         double dx = site.Frame.X - playerWorldPos.X;
         double dz = site.Frame.Z - playerWorldPos.Z;
         return (dx * dx) + (dz * dz) <= reach * reach;
+    }
+
+    /// <summary>
+    /// The player has struck at one of them, and landed or not (#12612): whoever is near and out of doors runs in, by the way
+    /// they shelter from rain, and so does the one struck if they still can.
+    /// </summary>
+    internal void Struck(Townsperson struck, bool landed)
+    {
+        if (landed && struck.State is TownPersonState.Anchored or TownPersonState.Walking) struck.Flinch = 1f;
+        foreach (Townsperson one in people)
+        {
+            if (one.State is TownPersonState.Anchored or TownPersonState.Walking && HorizontalDistance(one.WorldPos, struck.WorldPos) <= AfraidWithinMetres)
+                one.AfraidUntil = nowSeconds + AfraidForSeconds;
+        }
+
+        stirred = true;
     }
 
     /// <summary>Everyone goes home, and the Engine's town navigation grid is cleared.</summary>
@@ -245,6 +292,7 @@ internal sealed class TownPeopleSim
             residencyRevision: residencyRevision,
             pendingResidencyAdmissions: pendingResidencyAdmissions);
 
+        nowSeconds = time.Seconds;
         long nowMinute = PeopleWeatherShelterClock.TotalMinutes(time);
         bool timeJumped = !reconciled
             || lastObservedMinute == long.MinValue
@@ -266,8 +314,9 @@ internal sealed class TownPeopleSim
         PeopleShelterElapsed elapsed = shelterClock.Observe(weather, time);
         bool rainNow = PeopleWeatherShelterClock.IsRaining(weather);
         bool severeNow = PeopleWeatherShelterClock.IsSevere(weather);
-        if (nowMinute != lastObservedMinute || rainNow != lastRainFlag || severeNow != lastSevereFlag)
+        if (nowMinute != lastObservedMinute || rainNow != lastRainFlag || severeNow != lastSevereFlag || stirred)
         {
+            stirred = false;
             ApplyLiveScheduleTransitions(time, weather, elapsed);
             lastObservedMinute = nowMinute;
             lastRainFlag = rainNow;
@@ -301,7 +350,7 @@ internal sealed class TownPeopleSim
                 "anchored" => p.State == TownPersonState.Anchored,
                 "indoors" => p.State == TownPersonState.IndoorsOffStage,
                 "all" => true,
-                _ => p.State is TownPersonState.Walking or TownPersonState.Anchored,
+                _ => p.State != TownPersonState.IndoorsOffStage,
             };
             if (!show) continue;
 
@@ -372,11 +421,27 @@ internal sealed class TownPeopleSim
 
         for (int i = 0; i < people.Count; i++)
         {
-            Place(people[i], activities[i], candidate => HasNearbySpot(claimedSpots, candidate));
+            // Whoever is still down after a leap in time lies where they fell.
+            if (people[i].State == TownPersonState.Down) continue;
+            Place(people[i], Now(people[i], activities[i], time), candidate => HasNearbySpot(claimedSpots, candidate));
             if (people[i].State == TownPersonState.Anchored) claimedSpots.Add(people[i].WorldPos);
         }
 
         Reconciliations++;
+    }
+
+    /// <summary>What someone does now: what their day has for them, unless they are badly hurt or afraid (#12612).</summary>
+    private ScheduledActivity Now(Townsperson live, ScheduledActivity usual, WorldTime time)
+    {
+        if (live.KeepsToTheHouse)
+        {
+            TownAnchor home = activeAnchors!.HomeDoorFor(live.Person.Home);
+            return usual with { Presence = PersonPresenceMode.IndoorsOffStage, Activity = "recover", Reason = "hurt", Anchor = home, DoorAnchor = home };
+        }
+
+        return nowSeconds < live.AfraidUntil
+            ? PeopleSchedulePolicy.Sheltered(activeRoster!.WorldSeed, live.Person, activeAnchors!, peopleCatalog, time, "afraid")
+            : usual;
     }
 
     /// <summary>Puts someone where their day has them, at once: after a leap in time, or as they come.</summary>
@@ -391,6 +456,8 @@ internal sealed class TownPeopleSim
         live.Waypoints = [];
         live.WaypointIndex = 0;
         live.Stride = 0f;
+        live.Fallen = 0f;
+        live.Flinch = 0f;
         live.ConsecutiveFailures = 0;
         live.ProgressTimer = 0;
 
@@ -420,7 +487,10 @@ internal sealed class TownPeopleSim
         for (int i = 0; i < people.Count; i++)
         {
             Townsperson live = people[i];
-            ScheduledActivity next = activities[i];
+            if (live.State is TownPersonState.Down or TownPersonState.Rising) continue;
+            // Whoever has run in from fear stays there until it is over, even if their day has them somewhere else by now.
+            if (live.State == TownPersonState.IndoorsOffStage && nowSeconds < live.AfraidUntil) continue;
+            ScheduledActivity next = Now(live, activities[i], time);
 
             if (live.Arrives)
             {
@@ -538,11 +608,33 @@ internal sealed class TownPeopleSim
         for (int i = 0; i < people.Count; i++)
         {
             Townsperson live = people[i];
-            if (live.State == TownPersonState.Walking)
-                StepWalking(live, i, playerWorldPos, dt);
-            else if (live.State == TownPersonState.Anchored)
-                StepAnchored(live, playerWorldPos, dt);
+            if (live.Flinch > 0f) live.Flinch = MathF.Max(0f, live.Flinch - (dt / FlinchSeconds));
+            switch (live.State)
+            {
+                case TownPersonState.Walking:
+                    StepWalking(live, i, playerWorldPos, dt);
+                    break;
+                case TownPersonState.Anchored:
+                    StepAnchored(live, playerWorldPos, dt);
+                    break;
+                case TownPersonState.Down:
+                    live.Fallen = MathF.Min(1f, live.Fallen + (dt / FallSeconds));
+                    break;
+                case TownPersonState.Rising:
+                    StepRising(live, dt);
+                    break;
+            }
         }
+    }
+
+    /// <summary>Someone gets up. On their feet again, their day says at once where they go.</summary>
+    private void StepRising(Townsperson live, float dt)
+    {
+        live.Fallen = MathF.Max(0f, live.Fallen - (dt / FallSeconds));
+        if (live.Fallen > 0f) return;
+        live.State = TownPersonState.Anchored;
+        live.GoalWorldPos = live.WorldPos;
+        stirred = true;
     }
 
     private void StepWalking(Townsperson live, int selfIndex, Vector3 playerWorldPos, float dt)
@@ -593,7 +685,7 @@ internal sealed class TownPeopleSim
         }
 
         float courseYaw = YawOf(toWaypoint);
-        float speed = live.Activity == "shelter" ? ShelterWalkSpeedMetresPerSecond : WalkSpeedMetresPerSecond;
+        float speed = Speed(live);
         float turnedYaw = TurnToward(live.YawRadians, courseYaw, TurnRadiansPerSecond * dt);
         float facing = MathF.Cos(AngleBetween(turnedYaw, courseYaw));
         float stride = ComputeStride(live.Stride, facing, MathF.Max(0f, distToGoal - GoalArrivalMetres), speed, EaseSeconds, dt);
@@ -730,7 +822,7 @@ internal sealed class TownPeopleSim
         {
             if (i == selfIndex) continue;
             Townsperson other = people[i];
-            if (other.State is not (TownPersonState.Walking or TownPersonState.Anchored)) continue;
+            if (other.State == TownPersonState.IndoorsOffStage) continue;
             Vector2 delta = new(selfPos.X - other.WorldPos.X, selfPos.Z - other.WorldPos.Z);
             float dist = delta.Length();
             if (dist > 0.001f && dist < SeparationRadiusMetres)
@@ -791,7 +883,7 @@ internal sealed class TownPeopleSim
         {
             if (j == selfIndex) continue;
             Townsperson other = people[j];
-            if (other.State == TownPersonState.Anchored)
+            if (other.State is TownPersonState.Anchored or TownPersonState.Down or TownPersonState.Rising)
             {
                 if (HorizontalDistance(other.WorldPos, candidate) < MinPersonalAnchorSpacingMetres)
                     return true;
@@ -819,8 +911,18 @@ internal sealed class TownPeopleSim
 
     private Vector3 Grounded(float x, float z) => new(x, (float)groundAt(x, z), z);
 
-    private static ActiveTownPersonSnapshot ToSnapshot(Townsperson p) => new(
-        p.Person, p.State, p.WorldPos, p.YawRadians, p.Stride, p.Activity, p.Reason, p.TargetAnchor, p.OccupiedDoorAnchor ?? p.DoorAnchor);
+    private float Speed(Townsperson live) => nowSeconds < live.AfraidUntil ? RunSpeedMetresPerSecond
+        : live.Activity == "shelter" ? ShelterWalkSpeedMetresPerSecond
+        : WalkSpeedMetresPerSecond;
+
+    /// <summary>Someone as they are shown. A stride of 1 is a walk, and a run is as much more as it is faster.</summary>
+    private ActiveTownPersonSnapshot ToSnapshot(Townsperson p) => new(
+        p.Person, p.State, p.WorldPos, p.YawRadians, nowSeconds < p.AfraidUntil ? p.Stride * (RunSpeedMetresPerSecond / WalkSpeedMetresPerSecond) : p.Stride,
+        p.Activity, p.Reason, p.TargetAnchor, p.OccupiedDoorAnchor ?? p.DoorAnchor)
+    {
+        Fallen = p.Fallen,
+        Flinch = p.Flinch,
+    };
 
     private static double NextIdlePauseSeconds(PersonId id, int phase) =>
         4.0 + (TownPopulation.Unit($"idle-pause|{id.Value}|{phase}") * 5.0);

@@ -57,15 +57,23 @@ internal sealed class PeoplePresence : IDisposable
     internal const string ClipWalk = "walk";
     internal const string ClipStroll = "stroll";
 
+    /// <summary>Struck down (#12612). Whoever gets up does so by the same way back.</summary>
+    internal const string ClipFall = "fall";
+
     private const string HipsJoint = "mixamorig:Hips";
     private const string NeckJointName = "mixamorig:Neck";
     private const string HeadJointName = "mixamorig:Head";
     private const string AmbientBreatheLayerId = "additive-idle-breathe";
+    private const string FlinchLayerId = "additive-flinch";
     private const string ClipProducer = "Studio Motion Builder Mixamo";
     private const string ClipLicense = "Local / Mixamo";
     private const uint CrowdSkinTextureSize = 256U;
     private const uint PortraitSkinTextureSize = 256U;
     private const float WalkStrideThreshold = 0.08f;
+    private const float FallFadeSeconds = 0.12f;
+
+    /// <summary>The stride at which the running clip's feet keep to the ground: 4.5 m/s, against a walk's 1.45.</summary>
+    private const float RunningClipStride = 3.1f;
     private const float SpeedQuantizeStep = 0.10f;
     private const float LookAtEngageFovDegrees = 75f;
     private const float LookAtSmoothRate = 5.5f;
@@ -101,6 +109,10 @@ internal sealed class PeoplePresence : IDisposable
         internal string? PlayingClip { get; set; }
         internal float PlayingSpeed { get; set; }
         internal bool Playing { get; set; }
+
+        /// <summary>How far down they are held, or that the fall plays by itself to its end.</summary>
+        internal float ShownFallen { get; set; }
+        internal bool FallsByItself { get; set; }
         internal int IdleVariantEpoch { get; set; }
         internal double NextIdleVariationAt { get; set; }
         internal string? LastActivity { get; set; }
@@ -455,6 +467,14 @@ internal sealed class PeoplePresence : IDisposable
                 continue;
             }
 
+            // Whoever is down lies there however far away they are seen from.
+            if (entry.LastSnapshot.State is TownPersonState.Down or TownPersonState.Rising)
+            {
+                entry.Instance ??= engine.Animation.CreateInstance(new AnimationInstanceRequest(appearance, entry.ObjectId));
+                ShowFallen(entry);
+                continue;
+            }
+
             float distSq = Vector3.DistanceSquared(entry.LastSnapshot.WorldPos, lastPlayerWorldPos);
             if (distSq > animDistSq)
             {
@@ -722,6 +742,12 @@ internal sealed class PeoplePresence : IDisposable
         string? desiredId = entry.RequestedLayerId;
         float weightScale = entry.RequestedLayerWeight;
         float timeSeconds = entry.RequestedLayerTime;
+        if (entry.LastSnapshot.Flinch > 0f && entry.Layers.ContainsKey(FlinchLayerId))
+        {
+            desiredId = FlinchLayerId;
+            weightScale = MathF.Min(1f, entry.LastSnapshot.Flinch * 2f);
+            timeSeconds = (1f - entry.LastSnapshot.Flinch) * TownPeopleSim.FlinchSeconds;
+        }
 
         // When no explicit gameplay layer is requested, apply a subtle additive breathing/posture layer on nearby anchored idles.
         if (desiredId is null && nearby && !walking && entry.PlayingClip is ClipIdle or ClipRelaxedIdle
@@ -848,17 +874,51 @@ internal sealed class PeoplePresence : IDisposable
             entry.PlayingClip = null;
         }
 
+        ClearLayersAndLook(entry);
+    }
+
+    /// <summary>
+    /// Shows someone as far down as they are (#12612): they fall out of what they were doing, by the clip itself, and are
+    /// held at every other moment, lying or on the way up.
+    /// </summary>
+    private void ShowFallen(ResidentBody entry)
+    {
+        ClearLayersAndLook(entry);
+        ActiveTownPersonSnapshot now = entry.LastSnapshot;
+        bool shown = entry.Playing && entry.PlayingClip == ClipFall;
+        if (shown && (entry.FallsByItself ? now.State == TownPersonState.Down : entry.ShownFallen == now.Fallen)) return;
+        if (now.State == TownPersonState.Down && entry.Playing && !shown)
+        {
+            engine.Animation.SetPlayback(new AnimationPlaybackRequest(
+                entry.Instance!, AnimationPlaybackKind.Play, ClipFall, AnimationLoopMode.Once, 1f, 1f, true, FallFadeSeconds, false, now.Fallen));
+            entry.FallsByItself = true;
+        }
+        else
+        {
+            engine.Animation.SetPlayback(new AnimationPlaybackRequest(
+                entry.Instance!, AnimationPlaybackKind.Sample, ClipFall, AnimationLoopMode.Once, 0f, 1f, false, 0f, false, now.Fallen));
+            entry.FallsByItself = false;
+        }
+
+        entry.ShownFallen = now.Fallen;
+        entry.Playing = true;
+        entry.PlayingClip = ClipFall;
+        entry.PlayingSpeed = 1f;
+    }
+
+    private void ClearLayersAndLook(ResidentBody entry)
+    {
         if (entry.ActiveLayerId is not null)
         {
             engine.Animation.SetLayers(new AnimationLayersRequest(
-                entry.Instance, ReadOnlyMemory<AnimationClipLayer>.Empty, ReadOnlyMemory<AnimationJointWeight>.Empty));
+                entry.Instance!, ReadOnlyMemory<AnimationClipLayer>.Empty, ReadOnlyMemory<AnimationJointWeight>.Empty));
             entry.ActiveLayerId = null;
         }
 
         if (entry.LookAtApplied)
         {
             engine.Animation.SetPose(new AnimationPoseRequest(
-                entry.Instance, ReadOnlyMemory<TwoBoneIk>.Empty, ReadOnlyMemory<JointOverride>.Empty));
+                entry.Instance!, ReadOnlyMemory<TwoBoneIk>.Empty, ReadOnlyMemory<JointOverride>.Empty));
             entry.LookAtWeight = 0f;
             entry.LookAtApplied = false;
         }
@@ -925,7 +985,7 @@ internal sealed class PeoplePresence : IDisposable
                     : "locomotion.walk";
             PeopleAnimationStateSpec state = config.States[locoKey];
             string clip = PickWeightedClip(state.Choices, TownPopulation.Unit($"loco-clip|{snap.Person.Id.Value}|{locoKey}"), excludeClip: null);
-            float speed = Math.Clamp(0.65f + (snap.Stride * 0.55f), state.MinRate, state.MaxRate);
+            float speed = Math.Clamp(locoKey == "locomotion.hurry" ? snap.Stride / RunningClipStride : 0.65f + (snap.Stride * 0.55f), state.MinRate, state.MaxRate);
             return (clip, speed, state.FadeSeconds);
         }
 

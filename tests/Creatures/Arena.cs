@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
@@ -41,6 +42,8 @@ internal sealed class Arena : IDisposable
     private readonly Recording recording;
     private readonly HallSpace space;
     private readonly GameActors actors;
+    private readonly TownFolk folk;
+    private readonly TownBlows blows;
     private readonly HashSet<KeyboardControl> held = [];
     private readonly List<KeyboardControl> pressed = [];
     private readonly Dictionary<int, string> names = [];
@@ -57,9 +60,9 @@ internal sealed class Arena : IDisposable
         this.day = day;
         this.grounds = grounds;
         recording = new Recording(run, seed: 12606);
+        Cues cues = new();
         (Player, actors, Creatures, Wildlife, Combat) = grounds.Call(engine =>
         {
-            Cues cues = new();
             PlayerController player = new(engine, grounds.Terrain, grounds.Frame, grounds.Store, grounds.Ui, cues);
             player.Start();
             WalkingCreatureSpace walking = new(grounds.Terrain, grounds.Frame, () => !player.InSeparateSpace);
@@ -84,12 +87,20 @@ internal sealed class Arena : IDisposable
         grounds.Call(_ => Player.EnterDebugRoom(Grounds.Hall));
         space = new HallSpace(Player.ActiveDebugRoom!);
         actors.SeparateSpace = () => space;
+        actors.Folk = folk = new TownFolk(actors.Ledger, () => actors.Roster, space.Name);
+        blows = new TownBlows(actors, grounds.Frame, cues, (_, landed) => TownHeard.Add(landed));
+        folk.Came = (one, actor) => actor.Add(blows.On(one));
         Creatures.InMist = _ => Mist;
         Creatures.Lantern = Lantern;
         Weapon(WeaponCatalog.BladeId);
     }
 
     internal PlayerController Player { get; }
+
+    internal GameActors Actors => actors;
+
+    /// <summary>What a town heard of the player's blows at its people: whether each landed.</summary>
+    internal List<bool> TownHeard { get; } = [];
 
     internal CreatureModule Creatures { get; }
 
@@ -123,6 +134,21 @@ internal sealed class Arena : IDisposable
         Check.Equal(count, made, $"{kind}: all set down in the hall");
         Observe();
     }
+
+    /// <summary>One of a town's people comes and stands in the hall. Nobody has them do anything but the run.</summary>
+    internal Townsperson Stands(PersonRecord person, float x, float z)
+    {
+        Vector3 at = space.At(x, z);
+        TownAnchor spot = new("hall", TownAnchorKind.StreetStroll, (at.X, at.Y, at.Z), 0, 0, 0, "hall", Service: null, Covered: false);
+        Townsperson one = new(person, spot) { State = TownPersonState.Anchored, WorldPos = at };
+        grounds.Call(_ => folk.Call([one]));
+        return one;
+    }
+
+    /// <summary>One of them goes home, as when the player leaves the town.</summary>
+    internal void GoesHome(Townsperson one) => grounds.Call(_ => folk.SendHome([one]));
+
+    internal bool IsDown(Townsperson one) => folk.IsDown(one.Person);
 
     internal void Weapon(string id)
     {
@@ -247,6 +273,15 @@ internal sealed class Arena : IDisposable
         }
     }
 
+    /// <summary>One blow or shot at a point, so far over the hall's floor, from where the player stands, watched to its end.</summary>
+    internal void StrikeAt(float x, float up, float z)
+    {
+        LookAt(space.At(x, z) + (up * Vector3.UnitY));
+        Advance();
+        pressed.Add(KeyboardControl.KeyJ);
+        for (int i = 0; i < StepsPerSecond && (i == 0 || Combat.Swing.Busy); i++) Advance();
+    }
+
     internal CreatureModule.SeenCreature? Nearest(string? kind = null) => Creatures.Seen().Where(one => kind is null || one.Kind == kind)
         .OrderBy(one => Vector2.Distance(new Vector2(one.At.X, one.At.Z), PlayerAt)).Cast<CreatureModule.SeenCreature?>().FirstOrDefault();
 
@@ -361,9 +396,11 @@ internal sealed class Arena : IDisposable
         Player.Dispose();
     });
 
-    private void LookAt(CreatureModule.SeenCreature one)
+    private void LookAt(CreatureModule.SeenCreature one) => LookAt(one.Chest);
+
+    private void LookAt(Vector3 point)
     {
-        Vector3 way = one.Chest - Player.WorldEyePosition;
+        Vector3 way = point - Player.WorldEyePosition;
         look = new Vector2(MathF.Atan2(way.X, -way.Z), MathF.Atan2(way.Y, new Vector2(way.X, way.Z).Length()));
     }
 

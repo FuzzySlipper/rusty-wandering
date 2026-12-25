@@ -452,34 +452,7 @@ internal static class PeopleSchedulePolicy
                     anchor.Covered);
                 if (elapsed >= shelterDelay)
                 {
-                    // Residents with a strong evening-social affinity may shelter at an inn if one stands in town; else home.
-                    double innShelterChance = Math.Clamp(profile.EveningSocialShare + person.EveningSocialNudge, 0, 1);
-                    IReadOnlyList<TownAnchor> inns = anchors.ByKind(TownAnchorKind.InnDoor);
-                    if (inns.Count > 0 && socialRoll < innShelterChance)
-                    {
-                        TownAnchor innDoor = inns[(int)(TownPopulation.Hash($"shelter-inn|{worldSeed}|{person.Id.Value}") % (ulong)inns.Count)];
-                        return new ScheduledActivity(
-                            person.Id,
-                            PersonPresenceMode.IndoorsOffStage,
-                            "shelter",
-                            innDoor,
-                            innDoor,
-                            profile.Id,
-                            severeExceeded ? "severe-shelter-inn" : "rain-shelter-inn",
-                            jitter,
-                            shelterDelay);
-                    }
-
-                    return new ScheduledActivity(
-                        person.Id,
-                        PersonPresenceMode.IndoorsOffStage,
-                        "shelter",
-                        homeDoor,
-                        homeDoor,
-                        profile.Id,
-                        severeExceeded ? "severe-shelter-home" : "rain-shelter-home",
-                        jitter,
-                        shelterDelay);
+                    return Sheltered(worldSeed, person, anchors, profile, severeExceeded ? "severe" : "rain", jitter, shelterDelay, socialRoll);
                 }
 
                 reason += "-weather-linger";
@@ -498,6 +471,25 @@ internal static class PeopleSchedulePolicy
             reason,
             jitter,
             shelterDelay);
+    }
+
+    /// <summary>Has a resident go indoors now, where they would shelter from rain, whatever their day has for them.</summary>
+    /// <param name="why">What drives them in.</param>
+    internal static ScheduledActivity Sheltered(ulong worldSeed, PersonRecord person, TownAnchorSet anchors, PeopleCatalog catalog, WorldTime time, string why)
+    {
+        PeopleScheduleProfile profile = catalog.Schedules.Profiles[person.ScheduleId];
+        (int jitter, int shelterDelay, double socialRoll, _) = SlotRolls(worldSeed, person, profile, time.Day);
+        return Sheltered(worldSeed, person, anchors, profile, why, jitter, shelterDelay, socialRoll);
+    }
+
+    /// <summary>Residents with a strong evening-social affinity may shelter at an inn if one stands in town, and the others at home.</summary>
+    private static ScheduledActivity Sheltered(ulong worldSeed, PersonRecord person, TownAnchorSet anchors, PeopleScheduleProfile profile, string why,
+        int jitter, int shelterDelay, double socialRoll)
+    {
+        IReadOnlyList<TownAnchor> inns = anchors.ByKind(TownAnchorKind.InnDoor);
+        bool atInn = inns.Count > 0 && socialRoll < Math.Clamp(profile.EveningSocialShare + person.EveningSocialNudge, 0, 1);
+        TownAnchor door = atInn ? inns[(int)(TownPopulation.Hash($"shelter-inn|{worldSeed}|{person.Id.Value}") % (ulong)inns.Count)] : anchors.HomeDoorFor(person.Home);
+        return new ScheduledActivity(person.Id, PersonPresenceMode.IndoorsOffStage, "shelter", door, door, profile.Id, $"{why}-shelter-{(atInn ? "inn" : "home")}", jitter, shelterDelay);
     }
 
     private static TownAnchor ResolveTargetAnchor(

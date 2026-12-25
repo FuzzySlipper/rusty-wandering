@@ -31,7 +31,9 @@
     "kneel_work",
     "sit_idle",
     "hold_lantern",
-    "walk_formal"
+    "walk_formal",
+    "flinch",
+    "fall"
   ],
   "states": {
     "locomotion.walk": {
@@ -262,6 +264,25 @@
         "mixamorig:Spine2": 0.85,
         "mixamorig:Neck": 0.60,
         "mixamorig:Head": 0.60
+      }
+    },
+    "additive-flinch": {
+      "mode": "additive",
+      "clip": "flinch",
+      "referenceTime": 0.0,
+      "weight": 1.0,
+      "jointWeights": {
+        "mixamorig:Spine": 1.0,
+        "mixamorig:Spine1": 1.0,
+        "mixamorig:Spine2": 1.0,
+        "mixamorig:Neck": 1.0,
+        "mixamorig:Head": 1.0,
+        "mixamorig:LeftShoulder": 1.0,
+        "mixamorig:LeftArm": 1.0,
+        "mixamorig:LeftForeArm": 1.0,
+        "mixamorig:RightShoulder": 1.0,
+        "mixamorig:RightArm": 1.0,
+        "mixamorig:RightForeArm": 1.0
       }
     }
   },

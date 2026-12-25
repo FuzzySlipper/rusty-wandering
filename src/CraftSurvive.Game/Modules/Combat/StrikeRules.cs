@@ -42,6 +42,9 @@ internal sealed record StrikeTarget(object What, Vector3 Point, float Feet, Func
     /// <summary>Whether a blow can miss it. A seal or a wall only stands there.</summary>
     internal bool CanMiss { get; init; } = true;
 
+    /// <summary>Whether a blow that falls on anyone else spares it (#12612): someone who happens to stand by, whom nobody means to hit.</summary>
+    internal bool Bystander { get; init; }
+
     /// <summary>The space it fills, when it stops a blow at anyone behind it.</summary>
     internal StrikeBox? Bars { get; init; }
 }

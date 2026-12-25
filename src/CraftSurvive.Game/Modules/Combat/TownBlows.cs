@@ -1,0 +1,58 @@
+using System.Globalization;
+using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
+using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.People;
+using CraftSurvive.Game.Modules.Rpg;
+using CraftSurvive.Game.Modules.World;
+using RustyWorlds.Actors;
+
+namespace CraftSurvive.Game.Modules.Combat;
+
+/// <summary>
+/// The player's blow at one of the people of a town (#12612). It finds them only when the player aims right at them and strikes
+/// nobody else before them, with a blade as with a gun, so nobody in a street is hit by a blow meant for another. It can bring
+/// them down and never kills them.
+/// </summary>
+/// <param name="struck">The town hears of it: at whom, and whether the blow landed.</param>
+internal sealed class TownBlows(GameActors actors, WorldFrame frame, Cues cues, Action<Townsperson, bool> struck)
+{
+    /// <summary>They wear no armour and don't expect a blow.</summary>
+    private static readonly DefenceProfile Defence = new(CharacterRules.EvasionBase, new ArmourProfile(0));
+
+    /// <summary>The part of someone by which a blow finds them.</summary>
+    internal Strikable On(Townsperson one) => new(reach => Found(one, reach));
+
+    /// <summary>Test aid: takes so much of someone's health as if the player had struck them.</summary>
+    internal string Hurt(Townsperson one, int points) => Land(one, points, "test", Middle(one));
+
+    private StrikeTarget? Found(Townsperson one, StrikeReach reach)
+    {
+        if (one.State is not (TownPersonState.Anchored or TownPersonState.Walking)) return null;
+        // As wide as the block that stands for a keeper at a counter, or that would stop the blow.
+        const float Width = 2 * TownPeopleNavigation.HumanCapsuleRadius;
+        StrikeBox body = new(one.WorldPos, TownFolk.Facing(one), new Vector3(Width, (float)one.Person.Look.HeightMetres, Width));
+        return body.Crossed(reach.Eye, reach.Aim, float.PositiveInfinity) is Vector3 met
+            ? new StrikeTarget(one, met, one.WorldPos.Y, blow => Take(one, blow, met)) { Bystander = true }
+            : null;
+    }
+
+    private StrikeTaken Take(Townsperson one, PlayerBlow blow, Vector3 met)
+    {
+        AttackOutcome outcome = CombatRules.Resolve(blow.Roll, blow.Attack, Defence);
+        if (outcome.Hit) return new StrikeTaken(true, false, Land(one, outcome.Damage, blow.Weapon.Id, met));
+        struck(one, false);
+        return new StrikeTaken(false, false, $"missed {one.Person.FullName}");
+    }
+
+    private string Land(Townsperson one, int damage, string weapon, Vector3 met)
+    {
+        bool wentDown = actors.Harm.Hurt(one.Who, new Blow(damage, weapon, actors.Player)).WentDown;
+        cues.RaiseAt(wentDown ? Cue.Defeat : Cue.Strike, frame.ToLocal(met));
+        struck(one, true);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{(wentDown ? "brought down" : "hit")} {one.Person.FullName} for {damage} ({one.Health!.Current:F0}/{one.Health.MaximumValue:F0})");
+    }
+
+    private static Vector3 Middle(Townsperson one) => one.WorldPos + new Vector3(0, (float)one.Person.Look.HeightMetres / 2, 0);
+}

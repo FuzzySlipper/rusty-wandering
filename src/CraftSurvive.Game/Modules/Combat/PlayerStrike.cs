@@ -47,6 +47,7 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
         foreach (StrikeTarget target in StrikeRules.Choose(targets, reach, weapon, wallBetween, aimed))
         {
             if (struck.Count >= weapon.MaxTargetsPerSwing) break;
+            if (target.Bystander && struck.Count > 0) continue;
             if (!struck.Add(target.What)) continue;
             // Each blow has its own scope, so two in one step do not share an outcome.
             int roll = target.CanMiss ? KeyedDraws.AttackRoll(seed, string.Create(CultureInfo.InvariantCulture, $"player:swing:{++rolls}")) : CombatRules.MaximumRoll;

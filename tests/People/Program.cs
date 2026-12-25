@@ -15,6 +15,7 @@ using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
+using RustyWorlds.Actors;
 
 const ulong TestWorldSeed = 19UL;
 const double PadHeight = 10;
@@ -1180,6 +1181,193 @@ Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & ra
     });
 });
 
+// A village, or Port Lee with its inn, in the middle of the day, and what follows when the player strikes somebody there (#12612).
+// `play` is given the town, its people and actors, and what makes the game go on by so many seconds, or by a leap.
+void Struck(SettlementKind kind, double hour, Action<TownPeopleSim, TownActors, Action<double>, Action<double>> play)
+{
+    const double StepSeconds = 0.25;
+    Settlement place = kind == SettlementKind.Village ? Seated("Cedar Run", kind, -90_000, 75_000, farmed: true) : Seated("Port Lee", kind, -183_800, 133_400, capital: true, farmed: false);
+    TownSite site = TownSite.For(place, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, $"valley:{place.Name}", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+        TownActors actors = new();
+        TownPeopleSim sim = new(towns, people, new TownPeopleNavigation(engine, session, w => w - origin, l => l + origin, Flat), Flat, actors.Folk);
+        WorldTime time = new(1, hour / 24d);
+        void Step(double seconds) => sim.Update(site, _ => roster, time, EnvironmentChannels.Clear, arrival, collisionRevision: 1, seconds, enforceRange: false);
+        void Live(double seconds)
+        {
+            for (double left = seconds; left > 0; left -= StepSeconds)
+            {
+                time = WorldClock.Advance(time, StepSeconds);
+                Step(StepSeconds);
+            }
+        }
+
+        void Leap(double seconds)
+        {
+            time = WorldClock.Advance(time, seconds);
+            Step(StepSeconds);
+        }
+
+        Step(StepSeconds);
+        play(sim, actors, Live, Leap);
+    });
+}
+
+static bool IsOut(Townsperson one) => one.State != TownPersonState.IndoorsOffStage;
+static bool IsAfraid(Townsperson one) => one.Reason.StartsWith("afraid", StringComparison.Ordinal);
+static float Apart(Vector3 one, Vector3 other) => Vector2.Distance(new(one.X, one.Z), new(other.X, other.Z));
+
+Check.Section("those near someone who is struck run indoors and stay there for an hour (#12612)", () => { foreach (SettlementKind kind in new[] { SettlementKind.Village, SettlementKind.Port }) Struck(kind, 11.25, (sim, actors, live, _) =>
+{
+    Townsperson[] everyone = [.. actors.Townspeople()];
+    Dictionary<Townsperson, Vector3> stood = everyone.ToDictionary(one => one, one => one.WorldPos);
+    Townsperson[] Near(Townsperson of) => [.. everyone.Where(one => IsOut(one) && Apart(stood[one], stood[of]) <= TownPeopleSim.AfraidWithinMetres)];
+    int Beyond(Townsperson of) => everyone.Count(IsOut) - Near(of).Length;
+    Townsperson struck = everyone.Where(IsOut).OrderByDescending(one => Math.Min(Near(one).Length - 1, Beyond(one))).First();
+    Townsperson[] near = Near(struck), indoors = [.. everyone.Where(one => !IsOut(one))];
+    Townsperson[] far = [.. everyone.Where(one => IsOut(one) && !near.Contains(one))];
+    Check.That(near.Length > 2 && far.Length > 1, $"some are near and some are not: {near.Length} and {far.Length}, {indoors.Length} indoors");
+
+    sim.Struck(struck, landed: true);
+    Check.Equal(1f, struck.Flinch, "whoever is hit starts");
+    live(0.5);
+    Check.That(near.All(IsAfraid), $"all those near are afraid at once, also the one struck: {string.Join(", ", near.Select(one => one.Reason))}");
+    Check.That(!far.Any(IsAfraid) && !indoors.Any(IsAfraid), "nobody further off is, nor anybody indoors");
+    Check.Equal(0f, struck.Flinch, "a start is short");
+
+    double tookSeconds = 0;
+    float fastest = 0;
+    for (; near.Any(IsOut) && tookSeconds < 60; tookSeconds += 1)
+    {
+        Dictionary<Townsperson, Vector3> before = near.ToDictionary(one => one, one => one.WorldPos);
+        live(1);
+        fastest = Math.Max(fastest, near.Max(one => Apart(one.WorldPos, before[one])));
+    }
+
+    Check.That(!near.Any(IsOut), $"they are all indoors within the minute: {sim.LiveReadout()}");
+    Check.That(fastest > 3, $"they run: {fastest:F1} m in the fastest second");
+    Check.Equal(0, sim.StuckRecoveries, "and nobody gets stuck");
+    for (double left = TownPeopleSim.AfraidForSeconds - tookSeconds - 3; left > 0; left -= 1)
+    {
+        live(1);
+        if (near.Any(IsOut)) break;
+    }
+
+    Check.That(near.All(one => !IsOut(one)), "nobody comes out before the hour is over");
+    live(TownPeopleSim.AfraidForSeconds);
+    Check.That(near.Any(IsOut) && near.All(one => one.Activity != "shelter"), $"after it they are about their day again, {near.Count(IsOut)} of {near.Length} of them out of doors");
+    Check.That(!everyone.Any(IsAfraid), "and nobody is afraid any more");
+
+    // A blow that misses frightens as much, and hurts nobody.
+    Townsperson missed = everyone.First(one => one.State == TownPersonState.Anchored);
+    sim.Struck(missed, landed: false);
+    Check.Equal(0f, missed.Flinch, "nobody starts at a blow that misses");
+    live(0.5);
+    Check.That(IsAfraid(missed), "but they run from it");
+    Check.Equal(0, actors.Saved, "fear is nothing that a save keeps");
+}); });
+
+Check.Section("someone struck down lies there, gets up, goes home and stays there until they are better (#12612)", () => Struck(SettlementKind.Village, 10, (sim, actors, live, leap) =>
+{
+    Townsperson struck = actors.Townspeople().First(one => one.State == TownPersonState.Anchored);
+    void Hurt(Townsperson one, double points) => actors.Harm.Hurt(one.Who, new Blow(points, "test"));
+    void Heal(Townsperson one, double points) => actors.Harm.Heal(one.Who, points, "time");
+
+    Vector3 fell = struck.WorldPos;
+    Hurt(struck, 1000);
+    sim.Struck(struck, landed: true);
+    Check.Equal((TownPersonState.Down, 0f, true), (struck.State, struck.Flinch, actors.Folk.IsDown(struck.Person)), "no blow does more than bring them down");
+    live(1);
+    float falling = sim.VisiblePeople().Single(one => one.Person == struck.Person).Fallen;
+    live(3);
+    float fallen = sim.VisiblePeople().Single(one => one.Person == struck.Person).Fallen;
+    Check.That(falling is > 0.2f and < 0.6f && fallen == 1f, $"they fall and then lie: {falling:F2}, {fallen:F2}");
+    live(60);
+    Check.Equal((TownPersonState.Down, fell), (struck.State, struck.WorldPos), "they lie where they fell, whatever their day has for them");
+    leap(3600d / 24d);
+    Check.Equal((TownPersonState.Down, fell), (struck.State, struck.WorldPos), "also after a leap in time");
+
+    Heal(struck, 8);
+    Check.Equal((TownPersonState.Rising, false), (struck.State, actors.Folk.IsDown(struck.Person)), "with some health they begin to get up");
+    live(1);
+    Check.That(struck.State == TownPersonState.Rising && struck.Fallen is > 0.4f and < 0.8f, $"which takes a while: {struck.Fallen:F2}");
+    live(2);
+    Check.Equal((0f, "recover", "hurt"), (struck.Fallen, struck.Activity, struck.Reason), "and once on their feet they are off home");
+    live(90);
+    TownAnchor home = sim.ActiveAnchors!.HomeDoorFor(struck.Person.Home);
+    Check.Equal((TownPersonState.IndoorsOffStage, home.Id), (struck.State, struck.DoorAnchor.Id), $"where they stay: {struck.Reason}");
+    leap(WorldClock.DaySeconds - 200);
+    Check.Equal((TownPersonState.IndoorsOffStage, "recover"), (struck.State, struck.Activity), "also the next day");
+    Heal(struck, 7);
+    live(2);
+    Check.That(struck.Activity != "recover", $"until they have half their health again: {struck.Activity}");
+}));
+
+Check.Section("someone left lying in the street has been taken in when the player comes back (#12612)", () => Struck(SettlementKind.Village, 10, (sim, actors, live, leap) =>
+{
+    Townsperson struck = actors.Townspeople().First(one => one.State == TownPersonState.Anchored);
+    PersonRecord person = struck.Person;
+    actors.Harm.Hurt(struck.Who, new Blow(TownFolk.MostHealth, "test"));
+    Check.Equal(1, actors.Folk.FateChanges, "the town hears that someone went down");
+    sim.Release();
+    Check.Equal((1, true), (actors.Saved, actors.Folk.IsDown(person)), "they are down also while the player is away, and it is saved");
+    live(0.25);
+    Townsperson again = sim.Find(person.FullName)!;
+    Check.That(again != struck && again.Person == person, "the player meets the same person");
+    Check.Equal((Fate.Down, TownPersonState.IndoorsOffStage, "recover"), (actors.Ledger.FateOf(again.Who), again.State, again.Activity), "who is down, but indoors");
+    Check.Equal(1, actors.Folk.FateChanges, "which is no news");
+    actors.Harm.Heal(again.Who, 8, "time");
+    live(5);
+    Check.Equal((TownPersonState.IndoorsOffStage, 0f, false), (again.State, again.Fallen, actors.Folk.IsDown(person)), "they get up in there, and stay in until they are better");
+    actors.Harm.Heal(again.Who, TownFolk.MostHealth, "time");
+    sim.Release();
+    Check.Equal(0, actors.Saved, "healed, they are as if nothing had been");
+}));
+
+Check.Section("another of the house keeps a counter while its keeper is down, or nobody (#12612)", () =>
+{
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite site = TownSite.For(port, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Port Lee", culture, people);
+    TownAnchorSet anchors = TownAnchors.Build(site, towns, 0);
+    // One house has a second hand, who is found before the one at the counter.
+    PersonRecord atInn = WorldNotables.ResolveServiceKeeper(roster, "inn")!, hand = roster.People.First(one => one.Work is null);
+    roster = roster with { People = [hand with { Work = atInn.Work! with { PostId = "assistant" } }, .. roster.People.Where(one => one != hand)] };
+    int relieved = 0, staffed = 0;
+    foreach (string service in site.ServiceNames.Keys)
+    {
+        List<PersonRecord> down = [];
+        while (down.Count < roster.People.Count && WorldNotables.ResolveServiceKeeper(roster, service, down.Contains) is PersonRecord keeper)
+        {
+            Check.That(!down.Contains(keeper), $"{service}: whoever serves is on their feet");
+            Check.That(keeper.Work?.Service == service || (keeper.RoleId == down.FirstOrDefault(keeper).RoleId && !roster.People.Any(one => one.Work?.Service == service)),
+                $"{service}: {keeper.FullName} the {keeper.RoleId} belongs there");
+            down.Add(keeper);
+        }
+
+        Check.That(down.Count < roster.People.Count, $"{service}: with those of the house down nobody serves");
+        Check.Equal(down.FirstOrDefault(), WorldNotables.ResolveServiceKeeper(roster, service), $"{service}: with nobody down the first of them does");
+        if (down is [{ Work: { } counter }, ..] && counter.Service == service)
+        {
+            staffed++;
+            Check.Equal(anchors.All.Single(spot => spot.Id == $"work:{counter.Column},{counter.Row}/{counter.Slot}").WorldPos, anchors.WorkAnchorFor(counter, down[0].Id.Value)!.WorldPos,
+                $"{service}: the player talks to whoever stands at the counter");
+        }
+
+        if (down.Count > 1) relieved++;
+    }
+
+    Check.Equal((site.ServiceNames.Count, 1), (staffed, relieved), "every house that serves has somebody of its own, and the inn another to take over");
+});
+
 Check.Section("TownPeopleSim handles Port Lee scale and TownDevelopment block swaps cleanly (#11640)", () =>
 {
     Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
@@ -1556,7 +1744,7 @@ Check.Section("Townsfolk 3-tier animation catalog, validation & periodic idle va
 {
     PeopleAnimationsConfig anim = people.Animations;
     Check.Equal("people/parahuman/townsfolk.clips.glb", anim.ClipPackPath, "animations.json targets townsfolk.clips.glb");
-    Check.Equal(19, anim.Clips.Length, "animations.json declares all 19 audited Mixamo + retargeted UAL clips");
+    Check.Equal(21, anim.Clips.Length, "animations.json declares all 21 audited Mixamo + retargeted UAL clips");
     Check.That(anim.States.Count >= 13, $"expected at least 13 declarative states (got {anim.States.Count})");
     foreach (string requiredState in new[]
     {
@@ -1662,8 +1850,8 @@ Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, 
         Check.That(presence.OverlayLoaded, "PeoplePresence should layer Wandering Years 1840s overlay via ExtendBundle");
         Check.Equal(sample.Count, presence.ReadyBodyCount, "all sampled CharacterLod.Low bodies must build cleanly");
         Check.Equal(0, presence.FailedBodyCount, "no resident body build should fail");
-        Check.That(presence.Readout().Contains("clips=19", StringComparison.Ordinal),
-            $"PeoplePresence readout should report 19 clips (got: {presence.Readout()})");
+        Check.That(presence.Readout().Contains("clips=21", StringComparison.Ordinal),
+            $"PeoplePresence readout should report 21 clips (got: {presence.Readout()})");
 
         AppearanceFact[] facts = presence.Facts(visible: true);
         Check.Equal(sample.Count, facts.Length, "Facts emits one AppearanceFact per ready visible resident");

@@ -30,6 +30,7 @@ internal static class PeopleDebugOverlays
     private static readonly Color AnchoredColor = new(0.28f, 0.92f, 0.45f, 1f);
     private static readonly Color WalkingColor = new(0.25f, 0.85f, 1.00f, 1f);
     private static readonly Color ShelterColor = new(1.00f, 0.65f, 0.20f, 1f);
+    private static readonly Color DownColor = new(0.85f, 0.15f, 0.15f, 1f);
     private static readonly Color HomeIndoorsColor = new(0.45f, 0.72f, 1.00f, 1f);
     private static readonly Color InnIndoorsColor = new(1.00f, 0.82f, 0.28f, 1f);
     private static readonly Color RouteColor = new(0.20f, 0.95f, 1.00f, 1f);
@@ -139,11 +140,10 @@ internal static class PeopleDebugOverlays
                 continue;
             }
 
-            Color color = snap.Activity == "shelter"
-                ? ShelterColor
-                : snap.State == TownPersonState.Walking
-                    ? WalkingColor
-                    : AnchoredColor;
+            Color color = snap.State is TownPersonState.Down or TownPersonState.Rising ? DownColor
+                : snap.Activity == "shelter" ? ShelterColor
+                : snap.State == TownPersonState.Walking ? WalkingColor
+                : AnchoredColor;
 
             Vector3 feet = context.WorldToLocal(snap.WorldPos);
             Vector3 top = feet + new Vector3(0f, ActorBeaconHeightMetres, 0f);

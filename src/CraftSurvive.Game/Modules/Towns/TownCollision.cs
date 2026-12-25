@@ -9,7 +9,8 @@ namespace CraftSurvive.Game.Modules.Towns;
 /// A kit piece standing in a town, as walking collision: its mesh, and where and how it stands in world metres; or, with a
 /// size, a box of that size (<see cref="TownCollision.Box"/>) centred at its origin.
 /// </summary>
-internal readonly record struct TownSolid(string Mesh, (double X, double Y, double Z) Origin, Quaternion Turn, Vector3? Size = null);
+/// <param name="Keeper">The service whose keeper this is, if it is one.</param>
+internal readonly record struct TownSolid(string Mesh, (double X, double Y, double Z) Origin, Quaternion Turn, Vector3? Size = null, string? Keeper = null);
 
 /// <summary>
 /// A walked town's kit pieces as the walking session's static collision (#11405): each kit mesh collides as its own drawn

@@ -41,6 +41,7 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
         using Grounds saved = new(saves: true);
         FoeRuns.Paid(saved);
     }),
+    .. TownRuns.All.Select(run => (run.Name, (Action)(() => run.Play(hall.Value)))),
     .. SpecialRuns.All.Select(run => (run.Name, (Action)(() => SpecialRuns.Run(hall.Value, run.Name)))),
 ];
 if (args is ["cost"])

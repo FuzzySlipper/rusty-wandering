@@ -78,6 +78,9 @@ UAL_RETARGET_CLIPS = [
     ("sit_idle", "Sitting_Idle_Loop", False),
     ("hold_lantern", "Idle_Torch_Loop", False),
     ("walk_formal", "Walk_Formal_Loop", True),
+    # Struck and still standing, and down (#12612). They rise by the fall played back, for want of a clip of anyone getting up.
+    ("flinch", "Hit_Chest", False),
+    ("fall", "Death01", False),
 ]
 
 

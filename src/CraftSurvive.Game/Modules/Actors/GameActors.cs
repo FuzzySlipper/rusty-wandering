@@ -235,12 +235,17 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         }
 
         if (origin.Kind == OriginKind.Born) (Wildlife ?? throw new InvalidOperationException("the wildlife has not started")).Make(actor, origin, kept);
-        else (Folk ?? throw new InvalidOperationException("the towns have not started")).Make(actor, origin);
+        else
+        {
+            StatsComponent numbers = Numbers(TownFolk.MostHealth, kept?.Health);
+            actor.Add(numbers);
+            (Folk ?? throw new InvalidOperationException("the towns have not started")).Make(actor, origin, HealthOf(numbers));
+        }
     }
 
     ActorChanges? IActorMaker<ActorChanges, string>.Read(ActorId who, Actor actor, ActorOrigin origin)
     {
-        if (!Heals(who, actor)) return null;
+        if (who == Player) return null;
         Track health = HealthOf(actor);
         int? left = health.Current < health.MaximumValue ? (int)health.Current : null;
         UsedUp? used = actor.TryGet(out Reserve? reserve) ? reserve.Missing(Roster.Now) : null;
@@ -253,7 +258,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>Whoever calls someone here has found their place already.</summary>
     Spot? IRosterRules.Room(ActorId who, in Spot near, BodySize body) => near;
 
-    void IRosterRules.CatchUp(ActorId who, Actor actor, in Lapse lapse) => Heal(who, actor, lapse.Now - lapse.Elapsed, lapse.Now);
+    void IRosterRules.CatchUp(ActorId who, Actor actor, in Lapse lapse) => Heal(who, actor, lapse.Now - lapse.Elapsed, lapse.Now, isPast: true);
 
     void IRosterRules.Came(ActorId who, Actor actor) => Remember(who, actor);
 
@@ -264,8 +269,8 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
     TrackId IHarmRules.Health => HealthTrack;
 
-    /// <summary>The player goes down and comes round. Any animal can be killed.</summary>
-    bool IHarmRules.Protects(ActorId who, ActorOrigin origin) => who == Player;
+    /// <summary>The player goes down and comes round, and so do the people of the towns (#12612). Any animal can be killed.</summary>
+    bool IHarmRules.Protects(ActorId who, ActorOrigin origin) => origin.Kind != OriginKind.Born;
 
     bool IHarmRules.MayHurt(ActorId who, Actor actor, in Blow blow) => who != Player || player.Vitals.MayBeHurt;
 
@@ -293,6 +298,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         }
 
         changed = true;
+        if (actor.TryGet(out Townsperson? one)) Folk!.FateChanged(one, change.Is);
         if (change.Is != Fate.Dead) return;
         Died?.Invoke(change.Who, actor);
         LastPay = "";
@@ -325,12 +331,10 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         else Roster.Send(Player, Whereabouts.At(new Spot(place, feet, player.YawRadians)));
     }
 
-    /// <summary>Whether time heals someone: the player has rules of their own for it, and nothing can hurt a townsperson yet.</summary>
-    private bool Heals(ActorId who, Actor actor) => who != Player && !actor.Has<Townsperson>();
-
+    /// <summary>Has time heal someone who is here and hurt. The player has rules of their own for it.</summary>
     private void Remember(ActorId who, Actor actor)
     {
-        if (!Heals(who, actor)) return;
+        if (who == Player) return;
         Track health = HealthOf(actor);
         if (health.Current < health.MaximumValue && !hurt.Contains(who)) hurt.Add(who);
     }
@@ -354,10 +358,23 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         }
     }
 
-    /// <summary>Gives an animal the whole points of health that a stretch of time brings, so many whether it comes in one piece or in many.</summary>
-    private void Heal(ActorId who, Actor actor, double from, double to)
+    /// <summary>
+    /// Gives someone the whole points of health that a stretch of time brings, so many whether it comes in one piece or in
+    /// many. Someone down gets none until they have lain there long enough, and gets up with their first.
+    /// </summary>
+    /// <param name="isPast">Whether they are being caught up with time that is over.</param>
+    private void Heal(ActorId who, Actor actor, double from, double to, bool isPast = false)
     {
-        if (!Heals(who, actor) || Ledger.FateOf(who) == Fate.Dead) return;
+        if (who == Player || Ledger.FateOf(who) == Fate.Dead) return;
+        if (Ledger.FateOf(who) == Fate.Down)
+        {
+            double up = Math.Max(from, Ledger.FateSince(who) + TownFolk.LiesSeconds);
+            if (up > to) return;
+            if (isPast) Roster.Reach(who, up);
+            Harm.Heal(who, Math.Ceiling(HealthOf(actor).MaximumValue * TownFolk.UpAgainShare), "time");
+            from = up;
+        }
+
         double each = HealthOf(actor).MaximumValue / (HealingDays * WorldClock.DaySeconds);
         double points = Math.Floor(to * each) - Math.Floor(from * each);
         if (points > 0 && Harm.Heal(who, points, "time").Amount > 0) changed = true;

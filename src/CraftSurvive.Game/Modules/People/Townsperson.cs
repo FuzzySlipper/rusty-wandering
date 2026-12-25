@@ -1,5 +1,6 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Towns;
+using Rusty.Engine.Mechanics;
 using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.People;
@@ -11,6 +12,21 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
 
     /// <summary>Their number among the actors, once they have been called.</summary>
     internal ActorId Who { get; set; }
+
+    /// <summary>Their health, among the actors.</summary>
+    internal Track? Health { get; set; }
+
+    /// <summary>Whether they are so badly hurt that they stay at home (#12612).</summary>
+    internal bool KeepsToTheHouse => Health is Track health && health.Current < health.MaximumValue * TownFolk.OutAgainShare;
+
+    /// <summary>By the world's clock, until when they are afraid of whoever struck one of them, and stay indoors.</summary>
+    internal double AfraidUntil { get; set; } = double.NegativeInfinity;
+
+    /// <summary>How far down they are: 0 on their feet, 1 lying.</summary>
+    internal float Fallen { get; set; }
+
+    /// <summary>How much is still to come of a start at a blow: 1 as it lands, 0 when it is over.</summary>
+    internal float Flinch { get; set; }
 
     /// <summary>Whether they have just come, so that their day has yet to say where they are.</summary>
     internal bool Arrives { get; set; } = true;
@@ -40,4 +56,24 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
     internal double IdleLookTimer { get; set; }
     internal float IdleLookOffset { get; set; }
     internal int IdlePhase { get; set; }
+
+    /// <summary>They go down where they are. Someone indoors does so out of sight.</summary>
+    internal void GoDown()
+    {
+        if (State == TownPersonState.IndoorsOffStage) return;
+        State = TownPersonState.Down;
+        Activity = "down";
+        Reason = "hurt";
+        Stride = 0f;
+        Flinch = 0f;
+        Waypoints = [];
+        WaypointIndex = 0;
+        EnteringIndoors = false;
+    }
+
+    /// <summary>They can stand again: whoever lies in the street begins to get up.</summary>
+    internal void GetUp()
+    {
+        if (State == TownPersonState.Down) State = TownPersonState.Rising;
+    }
 }

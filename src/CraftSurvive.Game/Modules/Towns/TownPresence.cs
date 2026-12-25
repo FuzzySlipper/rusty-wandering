@@ -62,6 +62,7 @@ internal sealed class TownPresence : IDisposable
         internal List<(double X, double Y, double Z)> Chimneys { get; } = [];
         internal List<PlacedService> Services { get; } = [];
         internal List<TownSolid> Solids { get; } = [];
+        internal string[] Unkept { get; set; } = [];
         internal List<((double X, double Y, double Z) Min, (double X, double Y, double Z) Max)> Blockers { get; } = [];
         internal List<Light> Lights { get; } = [];
         internal List<PresentationEmitter> Smoke { get; } = [];
@@ -93,9 +94,10 @@ internal sealed class TownPresence : IDisposable
     internal double Pad { get; private set; }
 
     /// <summary>The placed town's kit pieces as walking collision, in world metres; none while no town stands.</summary>
-    internal IReadOnlyList<TownSolid> Solids => placed?.Solids ?? [];
+    internal IReadOnlyList<TownSolid> Solids => placed is null ? [] : placed.Unkept.Length == 0 ? placed.Solids
+        : [.. placed.Solids.Where(solid => solid.Keeper is null || !placed.Unkept.Contains(solid.Keeper))];
 
-    /// <summary>How many times a town has stood or been withdrawn: the walking collision follows it.</summary>
+    /// <summary>How many times a town has stood or been withdrawn, or a keeper has left their counter or come back: the walking collision follows it.</summary>
     internal ulong Revision { get; private set; }
 
     /// <summary>The placed town's service buildings, for talking to their keepers.</summary>
@@ -128,6 +130,16 @@ internal sealed class TownPresence : IDisposable
         if (ReferenceEquals(nearest, placed?.Site)) return;
         Release();
         if (nearest is not null) Place(nearest);
+    }
+
+    /// <summary>Says which counters nobody is at (#12612): nothing solid stands there.</summary>
+    internal void LeaveCounters(Func<string, bool> isUnkept)
+    {
+        if (placed is null) return;
+        string[] unkept = [.. placed.Services.Select(place => place.Service).Where(isUnkept)];
+        if (unkept.SequenceEqual(placed.Unkept)) return;
+        placed.Unkept = unkept;
+        Revision++;
     }
 
     /// <summary>Moves the hanging signs and turns the mill wheels on host time, which keeps passing while a town is visited.</summary>
@@ -216,7 +228,7 @@ internal sealed class TownPresence : IDisposable
                 town.Services.Add(new(ProductIds.TownServiceBase + (ulong)town.Services.Count, service, site.ServiceNames[service],
                     stood.At(entrance), box.Min, box.Max, piece.Keeper is Vector3 standing ? stood.At(standing) : null));
                 if (piece.Keeper is Vector3 body)
-                    town.Solids.Add(new(TownCollision.Box, stood.At(body + new Vector3(0, KeeperBody.Y / 2, 0)), turn, KeeperBody));
+                    town.Solids.Add(new(TownCollision.Box, stood.At(body + new Vector3(0, KeeperBody.Y / 2, 0)), turn, KeeperBody, service));
             }
         }
     }

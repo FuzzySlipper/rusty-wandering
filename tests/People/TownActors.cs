@@ -1,15 +1,19 @@
+using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.People;
 using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
 using RustyWorlds.Actors;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Tests;
 
 /// <summary>The actors of a town by itself: Rusty Worlds' ledger and roster, and the game's own <see cref="TownFolk"/> over them (#12611).</summary>
-internal sealed class TownActors : IActorMaker<string, string>, IRosterRules
+internal sealed class TownActors : IActorMaker<string, string>, IRosterRules, IHarmRules
 {
+    private static readonly TrackId Health = TrackId.Parse("health");
+
     private readonly EntityStore store = new();
 
     internal TownActors()
@@ -17,6 +21,7 @@ internal sealed class TownActors : IActorMaker<string, string>, IRosterRules
         store.Register(EngineComponentTypes.Transform);
         Ledger = new Ledger<string, string>(this);
         Roster = new Roster(store, Ledger, this);
+        Harm = new Harm(Ledger, Roster, this);
         Folk = new TownFolk(Ledger, () => Roster, "land");
     }
 
@@ -26,11 +31,17 @@ internal sealed class TownActors : IActorMaker<string, string>, IRosterRules
 
     internal TownFolk Folk { get; }
 
+    /// <summary>What hurts and heals them. When they do is the game's to say, which has its own tests.</summary>
+    internal Harm Harm { get; }
+
     /// <summary>How many people came and went.</summary>
     internal (int Came, int Went) Moves { get; private set; }
 
     /// <summary>How many people a save would have to say something about.</summary>
     internal int Saved => Ledger.Read().Entries.Count;
+
+    /// <summary>Everyone of the town who is here, as the actors have them.</summary>
+    internal IEnumerable<Townsperson> Townspeople() => Roster.Here.Select(who => Roster.TryGet(who, out Actor? actor) ? actor.Get<Townsperson>() : throw new InvalidOperationException($"{who} is here and has no parts"));
 
     /// <summary>Whether someone stands among the actors where they are, and is out of sight only behind a door.</summary>
     internal bool HasThem(ActiveTownPersonSnapshot person)
@@ -40,9 +51,34 @@ internal sealed class TownActors : IActorMaker<string, string>, IRosterRules
             && Roster.TryGet(who, out Actor? actor) && actor.Has<OutOfSight>() == (person.State == TownPersonState.IndoorsOffStage);
     }
 
-    void IActorMaker<string, string>.Make(ActorId who, Actor actor, ActorOrigin origin, string? kept, string? notes) => Folk.Make(actor, origin);
+    void IActorMaker<string, string>.Make(ActorId who, Actor actor, ActorOrigin origin, string? kept, string? notes)
+    {
+        StatsComponent numbers = new();
+        Stat most = new(TownFolk.MostHealth);
+        numbers.AddStat(StatId.Parse("most-health"), most);
+        Track health = new(most);
+        numbers.AddTrack(Health, health);
+        if (kept is not null) health.SetCurrent(double.Parse(kept, CultureInfo.InvariantCulture));
+        actor.Add(numbers);
+        Folk.Make(actor, origin, health);
+    }
 
-    string? IActorMaker<string, string>.Read(ActorId who, Actor actor, ActorOrigin origin) => null;
+    string? IActorMaker<string, string>.Read(ActorId who, Actor actor, ActorOrigin origin) =>
+        actor.Get<StatsComponent>().GetTrack(Health) is { } health && health.Current < health.MaximumValue ? health.Current.ToString(CultureInfo.InvariantCulture) : null;
+
+    TrackId IHarmRules.Health => Health;
+
+    bool IHarmRules.Protects(ActorId who, ActorOrigin origin) => true;
+
+    bool IHarmRules.MayHurt(ActorId who, Actor actor, in Blow blow) => true;
+
+    Fate IHarmRules.WithoutHealth(ActorId who, Actor actor, Fate was, in Blow blow) => Fate.Down;
+
+    void IHarmRules.Hurt(ActorId who, Actor actor, in Blow blow, double lost)
+    {
+    }
+
+    void IHarmRules.FateChanged(in FateChange change, Actor actor) => Folk.FateChanged(actor.Get<Townsperson>(), change.Is);
 
     Ground IRosterRules.GroundAt(in Spot spot) => Ground.Ready;
 
