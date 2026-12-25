@@ -30,9 +30,8 @@ internal static class SettledLand
     internal static readonly SettlementKind[] Order =
         [SettlementKind.Port, SettlementKind.Town, SettlementKind.Village, SettlementKind.Hamlet, SettlementKind.Farmstead, SettlementKind.TradingPost];
 
-    /// <summary>A village's candidates: a ford is looked for every this many nodes along a canoe river, where it runs gentler than this.</summary>
+    /// <summary>A village's candidates: a ford is looked for every this many nodes along a canoe river.</summary>
     private const int FordStepNodes = 16;
-    internal const double FordGradient = 0.002;
 
     /// <summary>A hamlet's candidates: every this many nodes along a river or stream carrying at least this (m³/s).</summary>
     private const int HamletStepNodes = 8;
@@ -262,6 +261,8 @@ internal static class SettledLand
                 Apart = s => Spacing(settled, kind, s.Kind),
                 Near = GathersAbout(kind).Length > 0 ? s => Gathers(kind, s) : null, NearLeast = nearest, NearMost = farthest,
                 Chance = Sway, Draw = (long)kind,
+                // As it always was here. Letting the strongest count moves places, and so takes a new generator version.
+                FirstCounts = true,
             };
             // A candidate must itself lie where the design's areas have people.
             return finder.Choose(rules, candidates.Where(c => c.Node >= 0 && field.Density(grid.X(c.Node), grid.Z(c.Node), kind) >= targets.LeastField), found =>

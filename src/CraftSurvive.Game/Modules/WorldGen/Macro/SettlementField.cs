@@ -38,10 +38,17 @@ internal sealed class SettlementField
     /// </summary>
     internal static LivingLand LandOf(WorldMap continent, ContinentDesign? design, MapDrainage drainage) => new(drainage.Network, new()
     {
+        // Settlements were never kept out of lakes, and some stand on one's nodes. Keeping them out moves places, and so takes a new
+        // generator version.
+        InLakes = true,
         AboveSea = 1, Highest = design?.Settlements?.HighestGroundMetres ?? new DesignSettlements().HighestGroundMetres, HighEases = 0.25,
         Flat = 0.02, Steep = 0.12, Dry = 0.12, Moist = 0.4, Frozen = 0.12, Mild = 0.3,
         NearRiver = 3_000, FarFromRiver = 25_000, FarShare = 0.25, RiverSquare = 2_000,
-    }, (x, z) => continent.Sample(x, z) is { } here ? (here.Temperature, here.Moisture) : default);
+    }, (x, z) =>
+    {
+        MapSample here = continent.Sample(x, z);
+        return (here.Temperature, here.Moisture);
+    });
 
     /// <summary>How good the land is, before the design has its say.</summary>
     internal LivingLand Land { get; }
