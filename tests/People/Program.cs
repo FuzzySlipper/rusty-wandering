@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Text;
 using CraftSurvive.Game.Modules.Debugging;
@@ -45,6 +47,220 @@ static Settlement Seated(string name, SettlementKind kind, double x, double z, b
 }
 
 static double Flat(double x, double z) => PadHeight;
+
+// What the people of a village and of Port Lee do for a day, and where the explorers are for a month, as the game had it before
+// they became Rusty Worlds' actors (#12616). `-- record` plays these alone, and `-- compare <old> <new> [metres] [degrees]` says where
+// two of their texts differ.
+if (args is ["compare", string oldRecord, string newRecord, .. string[] tolerance])
+{
+    double Allowed(int place, double otherwise) => tolerance.Length > place ? double.Parse(tolerance[place], CultureInfo.InvariantCulture) : otherwise;
+    (int apart, string report) = PeopleRecord.Compare(File.ReadAllText(oldRecord), File.ReadAllText(newRecord), metres: Allowed(0, 0.01), degrees: Allowed(1, 1));
+    Console.WriteLine(report);
+    return apart == 0 ? 0 : 1;
+}
+
+Check.Section("two written runs differ only by more than their tolerance (#12616)", () =>
+{
+    const string Old = "0 | ann | 1.00 0.00 5.00 | walking @359 - door:0 work\n0 | bob | - | town\n1 | ann | 1.36 0.00 5.00 | walking @359 - door:0 work\n3 | bob | - | gone\n";
+    int Apart(string from, string to) => PeopleRecord.Compare(Old, Old.Replace(from, to, StringComparison.Ordinal), metres: 0.01, degrees: 1).Steps;
+    Check.Equal(0, Apart("1.36", "1.37"), "a place that rounds the other way");
+    Check.Equal(0, Apart("@359", "@0"), "a facing that rounds past north");
+    Check.Equal(3, Apart("1.36", "1.38"), "a place two centimetres off, for as long as they stand there");
+    Check.Equal(4, Apart("@359", "@1"), "a facing two degrees off");
+    Check.Equal(4, Apart("door:0", "door:1"), "another spot");
+    Check.Equal(4, Apart("walking", "there"), "another state");
+    Check.Equal(1, Apart("3 | bob | - | gone\n", ""), "someone who stays");
+    Check.Equal(4, Apart("0 | bob", "0 | cat | - | town\n0 | bob"), "someone who should not be there");
+});
+
+static (Settlement[] Places, TrailNetwork Trails) RecordedWorld()
+{
+    Settlement[] places =
+    [
+        Seated("Port Lee", SettlementKind.Port, -1000, -1000, capital: true, farmed: false),
+        Seated("Stonebridge", SettlementKind.Town, 0, 0, farmed: true),
+        Seated("Cedar Run", SettlementKind.Village, 1000, 1000, farmed: true),
+    ];
+    MapGrid grid = new(Segments: 20, Spacing: 250.0, Radius: 2500.0);
+    TrailNetwork trails = new(grid, TestWorldSeed);
+    static int Node(int column, int row) => (row * 21) + column;
+    int port = Node(6, 6), stone = Node(10, 10), cedar = Node(14, 14);
+    trails.Anchor(places[0].Key, port);
+    trails.Anchor(places[1].Key, stone);
+    trails.Anchor(places[2].Key, cedar);
+    trails.Add(new TrailRoute(places[0].Key, places[1].Key, [port, Node(10, 6), stone], 2000.0, 0, 0, 0, 0, 0));
+    trails.Add(new TrailRoute(places[1].Key, places[2].Key, [stone, Node(14, 10), cedar], 2000.0, 0, 0, 0, 0, 0));
+    return (places, trails);
+}
+
+// A day in one of the recorded towns from 05:00, with rain from 8:30 to 11:00: a midnight lived through, a rest until evening
+// and a night slept through, until 08:00 two days later. An explorer comes to either town in the first night, and one leaves the
+// village in the second. `each` makes every step's update, and is told the time and where you are.
+void LiveTownDay(int place, double stepSeconds, Action<Action, TownPeopleSim, WorldTime, Vector3, IEngineContext> each)
+{
+    const long FirstDay = 6;
+    const double WalkMetresPerSecond = 3, LeaveMetresPerSecond = 40;
+    (Settlement[] places, TrailNetwork trails) = RecordedWorld();
+    IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, places, people, trails);
+    TownSite site = TownSite.For(places[place], towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, $"valley:{places[place].Name}", culture, people);
+    TownAnchorSet spots = TownAnchors.Build(site, towns);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+    Vector3 away = new((float)(site.Frame.X + site.Settlement.Ground.ReachMetres + TownPeopleSim.ActiveRangeMarginMetres + 50), (float)PadHeight, (float)site.Frame.Z);
+    Vector3 Spot(TownAnchorKind kind) => spots.ByKind(kind) is [TownAnchor first, ..]
+        ? new((float)first.WorldPos.X, (float)PadHeight, (float)first.WorldPos.Z) : arrival;
+    // You walk among them, so they give way and look at you. You leave at noon and come back, quickly: while you are just outside
+    // the town its walking grid is made anew every step.
+    (double Hour, Vector3 To, double Speed)[] walk =
+    [
+        (7, Spot(TownAnchorKind.MarketSpot), WalkMetresPerSecond), (9, Spot(TownAnchorKind.InnDoor), WalkMetresPerSecond),
+        (11, Spot(TownAnchorKind.StreetStroll), WalkMetresPerSecond), (12, away, LeaveMetresPerSecond), (14, arrival, LeaveMetresPerSecond),
+        (16, Spot(TownAnchorKind.WorkPost), WalkMetresPerSecond), (19, Spot(TownAnchorKind.InnDoor), WalkMetresPerSecond), (21, arrival, WalkMetresPerSecond),
+    ];
+    EnvironmentChannels storm = new(Precipitation: 0.80, Cloud: 0.95, Wind: 0.55, Cold: 0.40, Murk: 0.25, Arcane: 0);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+        TownPeopleSim sim = new(towns, people, new TownPeopleNavigation(engine, session, w => w - origin, l => l + origin, Flat), Flat);
+        PeopleLedger ledger = new();
+        WorldTime time = new(FirstDay, 5d / 24d);
+        Vector3 you = arrival;
+
+        void Live(double hours)
+        {
+            for (int steps = (int)Math.Round(hours * WorldClock.DaySeconds / 24d / stepSeconds); steps > 0; steps--)
+            {
+                double hour = time.DayFraction * 24d;
+                (double _, Vector3 to, double speed) = walk.LastOrDefault(leg => leg.Hour <= hour, (0, arrival, WalkMetresPerSecond));
+                float far = Vector3.Distance(you, to), pace = (float)(speed * stepSeconds);
+                you = far <= pace ? to : you + ((to - you) * (pace / far));
+                EnvironmentChannels weather = time.Day == FirstDay && hour is >= 8.5 and < 11 ? storm : EnvironmentChannels.Clear;
+                each(() => sim.Update(site, _ => roster, ledger, time, weather, you, collisionRevision: 1, stepSeconds, notables: notables), sim, time, you, engine);
+                time = WorldClock.Advance(time, stepSeconds);
+            }
+        }
+
+        void Pass(double until) => time = WorldClock.Advance(time, WorldClock.SecondsUntil(time.DayFraction, until));
+
+        Live(19.5);
+        Pass(WorldClock.WakingFraction);
+        Live(1);
+        Pass(21.75 / 24d);
+        Live(0.5);
+        Pass(WorldClock.WakingFraction);
+        Live(1.5);
+        Check.Equal(FirstDay + 2, time.Day, "a midnight is lived through and another slept through");
+        Check.Equal(0, ledger.Count, "a day in town changes nobody for good");
+    });
+}
+
+if (args is ["cost"])
+{
+    // What the people of both towns cost an update, on the same day at the game's own 60 updates a second, and what their
+    // bodies cost for an hour of the afternoon, drawing left out. The game makes bodies in the background; the test host makes them at once.
+    const double UpdateSeconds = 1d / 60d;
+    foreach ((string name, int place) in new[] { ("village", 2), ("port", 0) })
+    {
+        Dictionary<string, List<double>> costs = [];
+        long minute = -1;
+        int outdoors = 0, bodies = 0;
+        PeoplePresence? presence = null;
+        void Add(string kind, double took) => (costs.TryGetValue(kind, out List<double>? of) ? of : costs[kind] = []).Add(took);
+        static double Milliseconds(Action action)
+        {
+            long started = Stopwatch.GetTimestamp();
+            action();
+            return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+
+        LiveTownDay(place, UpdateSeconds, (update, sim, time, you, engine) =>
+        {
+            (long grids, int placed) = (sim.Navigation.PublishRevision, sim.Reconciliations);
+            double took = Milliseconds(update);
+            long now = PeopleWeatherShelterClock.TotalMinutes(time);
+            string kind = sim.Reconciliations != placed ? "everyone placed anew: arriving, midnight, waking"
+                : sim.ActiveSite is null ? "you are away"
+                : sim.Navigation.PublishRevision != grids ? "the walking grid made anew"
+                : now != minute ? "the minute turns"
+                : "any other update";
+            minute = now;
+            outdoors = Math.Max(outdoors, sim.OutdoorsCount);
+            Add(kind, took);
+
+            if (sim.ActiveSite is TownSite site && presence is null && bodies == 0 && time.DayFraction * 24d is >= 15 and < 16)
+            {
+                Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+                presence = new PeoplePresence(engine, world => world - origin, people.Archetypes, people.Animations, deferredBodies: false);
+            }
+
+            if (presence is null) return;
+            if (time.DayFraction * 24d is >= 15 and < 16)
+            {
+                int made = presence.ReadyBodyCount;
+                double shown = Milliseconds(() =>
+                {
+                    presence.Sync(sim.ActiveSite!.Key, sim.VisiblePeople(), you);
+                    presence.BeforeAppearanceSnapshot(drawn: true);
+                    engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+                    presence.AfterAppearanceSnapshot(drawn: true, UpdateSeconds);
+                });
+                Add(presence.ReadyBodyCount > made ? "showing the bodies, some of them new" : "showing the bodies", shown);
+                bodies = Math.Max(bodies, presence.ReadyBodyCount);
+                return;
+            }
+
+            engine.Graphics.PublishSnapshot([]);
+            presence.Dispose();
+            presence = null;
+        });
+        Console.WriteLine($"{name}: at most {outdoors} people outdoors and {bodies} bodies");
+        Console.WriteLine($"  {"milliseconds an update",-50} {"updates",8} {"mean",9} {"median",9} {"95%",9} {"most",9}");
+        foreach ((string kind, List<double> took) in costs.OrderByDescending(one => one.Value.Count))
+        {
+            took.Sort();
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  {kind,-50} {took.Count,8} {took.Average(),9:F4} {took[took.Count / 2],9:F4} {took[took.Count * 95 / 100],9:F4} {took[^1],9:F3}"));
+        }
+    }
+
+    return 0;
+}
+
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "903283B921B559A8"), ("H-port-lee", 0, "3B7878CCA1BA507D") })
+{
+    Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
+    {
+        PeopleRecord record = new(name);
+        LiveTownDay(place, stepSeconds: 0.25, (update, sim, time, _, _) =>
+        {
+            update();
+            record.Step(time, sim.AllPeople().Select(PeopleRecord.Townsperson));
+        });
+        record.End(always);
+    });
+}
+
+Check.Section("I: the explorers are where they always were, each hour for a month (#12616)", () =>
+{
+    const int Days = 30;
+    (Settlement[] places, TrailNetwork trails) = RecordedWorld();
+    ResolvedNotable[] explorers = [.. WorldNotables.ResolveAll(TestWorldSeed, places, people, trails).Where(one => one.Spec.Itinerant)];
+    Check.Equal(3, explorers.Length, "explorers on the trails");
+    PeopleRecord record = new("I-explorers");
+    for (int hour = 0; hour < Days * 24; hour++)
+    {
+        WorldTime time = new(hour / 24, hour % 24 / 24d);
+        record.Step(time, explorers.Select(one => PeopleRecord.Explorer(one, WorldNotables.Locate(one, TestWorldSeed, time, null))));
+    }
+
+    record.End("A502462CAF83AE21");
+});
+
+if (args is ["record"]) return Check.Finish("People");
 
 Check.Section("people catalogs load and cross-validate cleanly against TownCulture", () =>
 {
