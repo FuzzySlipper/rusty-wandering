@@ -1,0 +1,368 @@
+using System.Numerics;
+using CraftSurvive.Game.Modules.Combat;
+using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Dungeons;
+using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Wildlife;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+
+namespace CraftSurvive.Game.Tests;
+
+/// <summary>
+/// One run in the hall: the game's own player, combat, creatures and wildlife, stepped in the game's order by the keys and
+/// the look a player would give. It writes down what can be seen of them, a line for everyone ten times a second and one for
+/// every change on the step it happens.
+/// </summary>
+internal sealed class Arena : IDisposable
+{
+    internal const int StepsPerSecond = 60;
+
+    /// <summary>Everyone's place is written this often, in steps; what changes is written when it does.</summary>
+    private const int PlaceEverySteps = 6;
+
+    /// <summary>A player walking to a point is there within this far.</summary>
+    private const float ThereMetres = 0.3f;
+
+    /// <summary>What the player wears in a run about a creature: enough that no one blow of any kind ends it.</summary>
+    private const int Armour = 60;
+
+    /// <summary>A player striking comes this near first, and strikes from there.</summary>
+    private const float StrikeFromMetres = 1.9f;
+
+    private static readonly KeyboardControl[] WalkKeys = [KeyboardControl.KeyW, KeyboardControl.ShiftLeft];
+
+    private readonly Grounds grounds;
+    private readonly Recording recording;
+    private readonly HallSpace space;
+    private readonly HashSet<KeyboardControl> held = [];
+    private readonly List<KeyboardControl> pressed = [];
+    private readonly Dictionary<int, string> names = [];
+    private readonly Dictionary<string, int> named = [];
+    private readonly Dictionary<string, string> shown = [];
+    private Vector2 look;
+
+    internal Arena(Grounds grounds, string run)
+    {
+        this.grounds = grounds;
+        recording = new Recording(run, seed: 12606);
+        (Player, Creatures, Wildlife, Combat) = grounds.Call(engine =>
+        {
+            Cues cues = new();
+            PlayerController player = new(engine, grounds.Terrain, grounds.Frame, grounds.Store, grounds.Ui, cues);
+            player.Start();
+            WalkingCreatureSpace walking = new(grounds.Terrain, grounds.Frame, () => !player.InSeparateSpace);
+            CreatureModule creatures = new(engine, grounds.Terrain, player, grounds.Frame, walking, () => false, cues);
+            WildlifeModule wildlife = new(engine, grounds.Content, grounds.Store, grounds.Terrain.SaveIdentity, grounds.Terrain, player, grounds.Frame, walking,
+                () => new WorldTime(1, 0.5), cues);
+            creatures.SwingElsewhere = wildlife.PlayerSwing;
+            player.Barriers = creatures.Barriers;
+            wildlife.Seals = creatures.SealFacts;
+            creatures.Wildlife = wildlife;
+            wildlife.HunterNear = creatures.AdmitHunter;
+            wildlife.Hunters = creatures.HunterFacts;
+            CombatModule combat = new(engine, grounds.Content, player, creatures, grounds.Frame, cues);
+            combat.Start();
+            creatures.Start();
+            wildlife.Start();
+            return (player, creatures, wildlife, combat);
+        });
+        grounds.Call(_ => Player.EnterDebugRoom(Grounds.Hall));
+        space = new HallSpace(Player.ActiveDebugRoom!);
+        Creatures.SeparateSpace = () => space;
+        Creatures.InMist = _ => Mist;
+        Creatures.Lantern = Lantern;
+        Weapon(WeaponCatalog.BladeId);
+    }
+
+    internal PlayerController Player { get; }
+
+    internal CreatureModule Creatures { get; }
+
+    internal WildlifeModule Wildlife { get; }
+
+    internal CombatModule Combat { get; }
+
+    /// <summary>The player's lantern, which the dungeon keeps in the game: carried lit when the run says so.</summary>
+    internal LanternDrain Lantern { get; } = new();
+
+    /// <summary>Whether the hall is full of mist, which fog foes live in.</summary>
+    internal bool Mist { get; set; }
+
+    /// <summary>Whether the player wears armour and is whole again on the step after each blow, so that no run but the one about it ends in a defeat.</summary>
+    internal bool Tough { get; set; } = true;
+
+    internal long Step { get; private set; }
+
+    internal Vector2 PlayerAt => new(Player.WorldFeetPosition.X, Player.WorldFeetPosition.Z);
+
+    internal IReadOnlyList<CreatureModule.SeenCreature> Seen => Creatures.Seen();
+
+    /// <summary>Sets creatures of a kind down at a place of the hall, as its home would.</summary>
+    internal void Place(string kind, float x, float z, int count = 1, string start = "default")
+    {
+        int made = grounds.Call(_ => Creatures.SpawnInSpace(space, kind, space.At(x, z), count, start));
+        Check.Equal(count, made, $"{kind}: all set down in the hall");
+        Observe();
+    }
+
+    internal void Weapon(string id)
+    {
+        grounds.Call(_ => Combat.SelectWeaponFromCommand(id));
+        Check.Equal(id, Combat.Swing.Equipped.Id, "the weapon is in hand");
+    }
+
+    /// <summary>The player is somewhere else in the hall at once.</summary>
+    internal void Jump(float x, float z) => grounds.Call(_ => Player.MoveWithinSeparateSpace(space.At(x, z)));
+
+    /// <summary>One step of the game, in the game's order.</summary>
+    internal void Advance(int steps = 1)
+    {
+        for (int i = 0; i < steps; i++) Advance(PlayerStep, asleep: false);
+    }
+
+    /// <summary>Everyone in the hall sleeps for a while, as when the player leaves it, and wakes on the step after.</summary>
+    internal void Sleep(double seconds)
+    {
+        space.Asleep = true;
+        Advance(PlayerStep, asleep: true);
+        Step += (long)(seconds * StepsPerSecond);
+        recording.Line(Step, "hall", null, $"slept {seconds:F0} s");
+        space.Asleep = false;
+    }
+
+    /// <summary>Walks or runs to a place, for at most a while; whether the player got there.</summary>
+    internal bool Walk(float x, float z, bool run = false, double seconds = 30, Func<bool>? until = null)
+    {
+        Vector2 to = new(x, z);
+        held.Clear();
+        held.Add(WalkKeys[0]);
+        if (run) held.Add(WalkKeys[1]);
+        bool there = false;
+        for (int i = 0; i < seconds * StepsPerSecond && !there && until?.Invoke() != true; i++)
+        {
+            Vector2 way = to - PlayerAt;
+            look = new Vector2(MathF.Atan2(way.X, -way.Y), 0);
+            Advance();
+            there = Vector2.Distance(PlayerAt, to) <= ThereMetres;
+        }
+
+        held.Clear();
+        return there;
+    }
+
+    /// <summary>Stands, looking at the nearest creature, for a while or until something is so.</summary>
+    internal bool Stand(double seconds, Func<bool>? until = null)
+    {
+        for (int i = 0; i < seconds * StepsPerSecond; i++)
+        {
+            if (until?.Invoke() == true) return true;
+            if (Nearest() is CreatureModule.SeenCreature near) LookAt(near);
+            Advance();
+        }
+
+        return until?.Invoke() == true;
+    }
+
+    /// <summary>The player pushes on in the way they look, whatever comes of it.</summary>
+    internal void Push(double seconds, Func<bool> until)
+    {
+        held.Add(WalkKeys[0]);
+        for (int i = 0; i < seconds * StepsPerSecond && !until(); i++) Advance();
+        held.Clear();
+    }
+
+    /// <summary>Goes up to the nearest creature of a kind and strikes it with what is in hand, for a while or until something is so.</summary>
+    /// <param name="from">How near the player comes first; far off for a gun.</param>
+    internal bool Fight(double seconds, Func<bool> until, string? kind = null, float from = StrikeFromMetres)
+    {
+        for (int i = 0; i < seconds * StepsPerSecond; i++)
+        {
+            if (until()) return true;
+            if (Nearest(kind) is CreatureModule.SeenCreature near)
+            {
+                LookAt(near);
+                bool there = Vector2.Distance(new Vector2(near.At.X, near.At.Z), PlayerAt) <= from;
+                held.Clear();
+                if (!there) held.Add(WalkKeys[0]);
+                else if (!Combat.Swing.Busy) pressed.Add(KeyboardControl.KeyJ);
+            }
+
+            Advance();
+        }
+
+        held.Clear();
+        return until();
+    }
+
+    /// <summary>The player turns to a place of the hall.</summary>
+    internal void Look(float x, float z)
+    {
+        Vector2 way = new Vector2(x, z) - PlayerAt;
+        look = new Vector2(MathF.Atan2(way.X, -way.Y), 0);
+        Advance();
+    }
+
+    /// <summary>One blow or shot at the nearest creature of a kind from where the player stands.</summary>
+    internal void Strike(string? kind = null)
+    {
+        if (Nearest(kind) is CreatureModule.SeenCreature near) LookAt(near);
+        Advance();
+        pressed.Add(KeyboardControl.KeyJ);
+        for (int i = 0; i < StepsPerSecond && (i == 0 || Combat.Swing.Busy); i++)
+        {
+            if (Nearest(kind) is CreatureModule.SeenCreature still) LookAt(still);
+            Advance();
+        }
+    }
+
+    internal CreatureModule.SeenCreature? Nearest(string? kind = null) => Creatures.Seen().Where(one => kind is null || one.Kind == kind)
+        .OrderBy(one => Vector2.Distance(new Vector2(one.At.X, one.At.Z), PlayerAt)).Cast<CreatureModule.SeenCreature?>().FirstOrDefault();
+
+    /// <summary>Something other than a creature hurts the player, at the step it says.</summary>
+    internal void Hurt(int damage, long step, string what)
+    {
+        Player.Vitals.TakeHit(damage, step);
+        Note(what);
+        Observe();
+        Advance();
+    }
+
+    /// <summary>A line of the run's own: what the player did, or what the run counted.</summary>
+    internal void Note(string what) => recording.Line(Step, "run", null, what);
+
+    internal int Draw(int below) => recording.Draw(below);
+
+    internal void End(string always)
+    {
+        recording.End(always);
+        Dispose();
+    }
+
+    public void Dispose() => grounds.Call(_ =>
+    {
+        Creatures.Dispose();
+        Wildlife.Dispose();
+        Combat.Dispose();
+        Player.ReturnFromSeparateSpace();
+        Player.Dispose();
+    });
+
+    private void LookAt(CreatureModule.SeenCreature one)
+    {
+        Vector3 way = one.At + new Vector3(0, one.Height * 0.5f, 0) - Player.WorldEyePosition;
+        look = new Vector2(MathF.Atan2(way.X, -way.Z), MathF.Atan2(way.Y, new Vector2(way.X, way.Z).Length()));
+    }
+
+    private void PlayerStep(IEngineContext engine)
+    {
+        ProductInputEvent[] keys = [.. held.Select(key => Key(key, InputEdge.Held)), .. pressed.Select(key => Key(key, InputEdge.Pressed)),
+            .. WalkKeys.Where(key => !held.Contains(key)).Select(key => Key(key, InputEdge.Released))];
+        pressed.Clear();
+        Player.LookTo(look.X, look.Y);
+        Player.Update(new ProductUpdate(new ProductUpdateFacts(ProductLifecycleState.Running, 1, 1, 0, (ulong)Step, StepsPerSecond, 1, 0, 1d / StepsPerSecond), keys));
+    }
+
+    private void Advance(Action<IEngineContext> playerStep, bool asleep)
+    {
+        grounds.Call(engine =>
+        {
+            Player.EquippedArmour = Tough ? Armour : 0;
+            if (Tough) Player.Vitals.Heal(Player.Vitals.MaximumHealth);
+            playerStep(engine);
+            Step++;
+            ProductStep step = new(Step, 1, 1d / StepsPerSecond);
+            Lantern.Step(step.ElapsedSeconds);
+            Combat.Update(step);
+            Creatures.Update(step);
+            Wildlife.Update(step);
+        });
+        if (!asleep) Observe();
+    }
+
+    private static ProductInputEvent Key(KeyboardControl key, InputEdge edge) => new(InputEventKind.Key, edge, InputDevice.Keyboard, InputChannel.Key, default, key,
+        default, default, default, default, default, default, default, default, default, default, 0f, 0f, default, default, default, default, default);
+
+    /// <summary>Writes down everyone's place at its time, and whatever changed.</summary>
+    private void Observe()
+    {
+        bool places = Step % PlaceEverySteps == 0;
+        PlayerSeen(places);
+        HashSet<string> here = [];
+        foreach (CreatureModule.SeenCreature one in Creatures.Seen())
+        {
+            if (!names.TryGetValue(one.Number, out string? who)) names[one.Number] = who = $"{one.Kind} {named[one.Kind] = named.GetValueOrDefault(one.Kind) + 1}";
+            here.Add(who);
+            string does = $"{one.Does} {one.Shows} {one.Health}{(one.Look.Length > 0 ? $" {one.Look}" : "")}";
+            Say(who, (one.At.X, one.At.Y - space.Floor + one.Lift, one.At.Z), does, places);
+        }
+
+        foreach (string gone in shown.Keys.Where(who => names.ContainsValue(who) && !here.Contains(who)).ToArray())
+        {
+            recording.Line(Step, gone, null, "gone");
+            shown.Remove(gone);
+        }
+
+        foreach ((string what, string now) in Creatures.SeenAround()) Say(what, null, now, false);
+    }
+
+    private void PlayerSeen(bool places)
+    {
+        Vector3 at = Player.WorldFeetPosition;
+        PlayerHazards hazards = Player.Hazards;
+        string does = $"health {Player.Vitals.State.Health}/{Player.Vitals.MaximumHealth}{(Player.Vitals.IsInvulnerable(Step) ? " spared" : "")} defeats {Player.Vitals.State.Defeats} experience {Player.Progress.Experience}"
+            + $"{(hazards.SeizedBy is null ? "" : " held")}{(hazards.Numb ? " numb" : "")}{(hazards.Spores.Marked ? " marked" : "")}"
+            + $"{(Lantern.Carried ? $" lantern {Lantern.Phase}" : "")}";
+        Say("player", (at.X, at.Y - space.Floor, at.Z), does, places);
+    }
+
+    private void Say(string who, (double X, double Y, double Z)? at, string does, bool place)
+    {
+        if (!place && shown.GetValueOrDefault(who) == does) return;
+        shown[who] = does;
+        recording.Line(Step, who, at, does);
+    }
+
+    /// <summary>The hall as a space creatures live in: the debug room's own, with a ruin's doorway in it, that can fall asleep.</summary>
+    private sealed class HallSpace(DebugRoomSession room) : CreatureSpace
+    {
+        private readonly DebugRoomCreatureSpace under = room.CreatureSpace;
+        private readonly RuinDoorway[] doorways = [Grounds.Doorway with { Floor = room.ToSession(Grounds.Doorway.Floor) }];
+
+        internal bool Asleep { get; set; }
+
+        /// <summary>The height of the hall's floor in its session: places are written over it.</summary>
+        internal float Floor => room.SpawnFeet.Y;
+
+        internal Vector3 At(float x, float z) => new(x, Floor, z);
+
+        internal override string Name => "hall";
+
+        internal override SpatialSession Session => under.Session;
+
+        public override bool Live => !Asleep && under.Live;
+
+        internal override bool Gone => under.Gone;
+
+        internal override Vector3 ToLocal(Vector3 world) => under.ToLocal(world);
+
+        internal override Vector3 ToWorld(Vector3 local) => under.ToWorld(local);
+
+        public override bool IsResident(Vector3 world) => under.IsResident(world);
+
+        internal override float GroundAt(double x, double z) => under.GroundAt(x, z);
+
+        public override float? FloorBelow(double x, double z, double feet, double climb) => under.FloorBelow(x, z, feet, climb);
+
+        public override bool UnderRock(Vector3 feet) => under.UnderRock(feet);
+
+        internal override IReadOnlyList<RuinDoorway> Doorways => doorways;
+
+        internal override object CollisionRevision => under.CollisionRevision;
+
+        internal override double MaximumHeightDifference => under.MaximumHeightDifference;
+    }
+}

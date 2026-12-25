@@ -1,0 +1,35 @@
+using System.Numerics;
+using CraftSurvive.Game.Modules.Wildlife;
+
+namespace CraftSurvive.Game.Modules.Creatures;
+
+/// <summary>
+/// What a run can see of the creatures. It is the one place in this lane that knows how the module keeps them, so a change
+/// of that changes this file and no run.
+/// </summary>
+internal sealed partial class CreatureModule
+{
+    /// <summary>One creature as it is seen: in the order it came, where it stands, what it does, what its body shows.</summary>
+    internal readonly record struct SeenCreature(int Number, string Kind, Vector3 At, float Lift, float Height, string Does, string Shows, int Health, string Look);
+
+    internal IReadOnlyList<SeenCreature> Seen() => [.. roster.All.Select(creature =>
+    {
+        Hunter hunter = hunters[creature.Id];
+        WildlifeMember member = hunter.Member;
+        string look = string.Join(' ', new[]
+        {
+            member.WornLook, member.Lost.Count > 0 ? $"without {string.Join('+', member.Lost)}" : null,
+            podsSplit.ContainsKey(hunter.Record.Key) ? "pods split" : null,
+        }.Where(part => part is not null));
+        return new SeenCreature(creature.Id, hunter.Kind.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y), member.Lift, (float)hunter.Kind.Body.HeightMetres,
+            creature.Behavior.State.ToString(), member.NamedClip ?? member.Clip.ToString(), creature.Combat.Health, look);
+    })];
+
+    /// <summary>What stands or hangs about that isn't a creature: seals and how far grown, shut bowers, clouds of spores.</summary>
+    internal IReadOnlyList<(string What, string Now)> SeenAround() =>
+    [
+        ("seals", string.Join(", ", seals.Select(seal => seal.Whole ? "whole" : $"grown {Math.Floor(seal.Grown * 10) / 10:F1}"))),
+        ("walls", shutBowers.Count.ToString()),
+        ("clouds", clouds.Count.ToString()),
+    ];
+}
