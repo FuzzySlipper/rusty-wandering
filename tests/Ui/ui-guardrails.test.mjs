@@ -834,6 +834,7 @@ test('Command Radial supports hold-steer-release on gamepad Y and keyboard X+arr
   assert.match(radialSrc, /dialog\.addEventListener\(DIRECTION_EVENT,[\s\S]*?steered = true/, 'keyboard arrow / D-pad / stick navigation marks radial as steered for hold-release');
   assert.doesNotMatch(radialSrc, /POINTER_SETTLE_MS/, 'fast mouse steering during X hold must not be dropped by a settling timer (#11783 R11783-17)');
   assert.match(radialSrc, /id: 'undo-build'[\s\S]*?available: intents !== undefined && undoAllowed[\s\S]*?reason: undoAllowed \? '' : undoReason/, 'Undo Build reflects C# undoAllowed and refusal reason');
+  assert.match(radialSrc, /id: 'ready-weapon'[\s\S]*?claim\(\{ action: 'ready-weapon' \}\)/, 'Command Radial exposes Ready / Put Away Weapon for controller players (#12728)');
   assert.match(piecesSrc, /TryUndoLast\(out string message\)/, 'BuildPieceModule supports undoing player-placed Build Mode pieces (#11783 R11783-16)');
   assert.match(actionSrc, /player\.Pieces is \{ CanUndo: true \} pieces && pieces\.TryUndoLast/, 'Undo Build prefers BuildPieceModule Build Mode pieces over debug stamps');
 });

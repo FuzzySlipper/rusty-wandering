@@ -7,6 +7,7 @@ using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using Rusty.Engine.Interaction;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
@@ -69,6 +70,13 @@ internal sealed class CombatModule : IProductModule
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         heldView = new FirstPersonHeldView(engine, content);
     }
+
+    /// <summary>Whether the equipped weapon is currently drawn/ready (<see cref="FirstPersonHeldView.WeaponReady"/>, #12728).</summary>
+    internal bool WeaponReady => heldView.WeaponReady;
+
+    /// <summary>Collects awake combat foes as fresh <see cref="InteractionCandidate"/>s for controller aim assist (#12728).</summary>
+    internal void CollectFoeAimCandidates(Vector3 eye, Vector3 forward, List<InteractionCandidate> into) =>
+        strike.CollectFoeAimCandidates(eye, forward, IsWallBlocked, into);
 
     /// <summary>Whether the player currently holds a pickaxe in hand (<see cref="WeaponCatalog.PickaxeId"/>).</summary>
     internal bool HasPickaxeInHand => string.Equals(swing.Equipped.Id, WeaponCatalog.PickaxeId, StringComparison.OrdinalIgnoreCase);

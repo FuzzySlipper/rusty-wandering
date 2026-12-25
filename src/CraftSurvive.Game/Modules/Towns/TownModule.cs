@@ -119,6 +119,30 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     /// <summary>Talks to the keeper the traveller faces (the use key); false when they face none.</summary>
     internal bool Talk() => !Open && hover != 0 && Interactions.UseFocused().Performed;
 
+    /// <summary>Collects in-reach town keepers/doors in world coordinates as world targets for controller aim assist (#12728).</summary>
+    internal void CollectAimCandidates(Vector3 playerWorldEye, List<InteractionCandidate> into)
+    {
+        const float KeeperPriority = 1.5f;
+        const float KeeperAimReach = 8f;
+        if (Open || site is null || presence is null) return;
+        foreach (PlacedService place in presence.Services)
+        {
+            Vector3 worldPoint = place.Keeper is (double kx, double ky, double kz)
+                ? new Vector3((float)kx, (float)ky + KeeperHeight, (float)kz)
+                : new Vector3((float)place.Entrance.X, (float)place.Entrance.Y, (float)place.Entrance.Z);
+            if (Vector3.Distance(playerWorldEye, worldPoint) > KeeperAimReach) continue;
+            into.Add(new InteractionCandidate(
+                new InteractionTarget(0x544F_574E_0000_0000UL | place.Id, standing),
+                Talker(place),
+                worldPoint,
+                KeeperAimReach,
+                InteractionVisibility.Visible,
+                InteractionAvailability.Available,
+                Priority: KeeperPriority,
+                Route: InteractionRoute.Unknown));
+        }
+    }
+
     /// <summary>The town's sounds, on host time, which keeps passing while a conversation holds the game: up while the traveller is in it.</summary>
     internal void Present(double seconds, bool inTown)
     {

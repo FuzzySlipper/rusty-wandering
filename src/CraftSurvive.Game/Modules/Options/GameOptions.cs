@@ -65,14 +65,30 @@ internal sealed class WanderingOptions : IDisposable
         Description = "How much rain, snow, dust and glass falls on screen, and how strongly the glass storm ripples the view. Weather still acts on the game.",
     };
 
+    /// <summary>Controller aim help strength for foes and world targets (0% = off, #12728).</summary>
+    internal static readonly RangeOption AimHelp = new(
+        "aimHelp",
+        "Aim help",
+        minimum: 0f,
+        maximum: 100f,
+        step: 5f,
+        start: PlayerConstants.AimHelpDefaultPercent)
+    {
+        Unit = "%",
+        Tab = "controls",
+        Group = "Controller",
+        Description = "How strongly the controller slows and steadies your aim near foes and things you can use. Set to 0% to turn it off completely.",
+    };
+
     /// <summary>All product-owned options declared on <see cref="PlayerOptions"/>.</summary>
-    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects];
+    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects, AimHelp];
 
     private static readonly Dictionary<string, string> OptionAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["viewdistance"] = "viewDistance",
         ["groundcover"] = "groundCover",
         ["weathereffects"] = "weatherEffects",
+        ["aimhelp"] = "aimHelp",
         ["fieldofview"] = "fieldOfView",
         ["fov"] = "fieldOfView",
         ["uiscale"] = "interfaceSize",
@@ -112,6 +128,10 @@ internal sealed class WanderingOptions : IDisposable
     internal int GroundCoverMetres => (int)MathF.Round(options.Get(GroundCover));
 
     internal int WeatherEffectsPercent => (int)MathF.Round(options.Get(WeatherEffects));
+
+    internal int AimHelpPercent => (int)MathF.Round(options.Get(AimHelp));
+
+    internal float AimHelpStrength => Math.Clamp(options.Get(AimHelp) / 100f, 0f, 1f);
 
     internal double FieldOfViewDegrees =>
         options.Look.FieldOfViewDegrees > 0f ? options.Look.FieldOfViewDegrees : DefaultFieldOfViewDegrees;

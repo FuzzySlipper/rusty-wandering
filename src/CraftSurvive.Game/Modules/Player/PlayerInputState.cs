@@ -98,7 +98,62 @@ internal sealed class PlayerInputState : IDisposable
     /// </summary>
     internal PlayerInputFrame LastFrame { get; private set; } = PlayerInputFrame.Neutral();
 
-    internal PlayerInputFrame Consume(ReadOnlySpan<ProductInputEvent> events, float simulationDeltaSeconds)
+    /// <summary>
+    /// Consumes look-only mouse pointer and controller right-stick input using real host-frame seconds
+    /// while world simulation time is paused, keeping movement and gameplay actions cleared (#12728).
+    /// </summary>
+    internal (Vector2 MouseLookDelta, Vector2 ControllerLookDelta) ConsumeLookOnly(
+        ReadOnlySpan<ProductInputEvent> events,
+        float lookDeltaSeconds)
+    {
+        bool cleared = false;
+        foreach (ProductInputEvent input in events)
+        {
+            if (input.Kind == InputEventKind.Clear)
+            {
+                ClearAnalogAndWheel();
+                cleared = true;
+                continue;
+            }
+
+            if (input.Kind == InputEventKind.PointerDelta)
+            {
+                pendingLookDelta += new Vector2(input.X, input.Y);
+                continue;
+            }
+
+            if (input.Kind == InputEventKind.ControllerAxis)
+            {
+                ApplyControllerAxis(input.ControllerAxis, input.X);
+            }
+        }
+
+        if (cleared)
+        {
+            controls.DropAll();
+            LastFrame = PlayerInputFrame.Neutral();
+            return (Vector2.Zero, Vector2.Zero);
+        }
+
+        Vector2 rawLookStick = sticksSwapped
+            ? new Vector2(controllerMoveX, controllerMoveY)
+            : new Vector2(controllerLookX, controllerLookY);
+        Vector2 controllerLook = ApplyLookStickCurve(rawLookStick, stickDeadzone);
+        if (stickInverted)
+            controllerLook.Y = -controllerLook.Y;
+        controllerLook *= stickSpeed;
+
+        Vector2 mouseLook = new(pendingLookDelta.X * mouseSpeed, pendingLookDelta.Y * mouseSpeed * (mouseInverted ? -1f : 1f));
+        Vector2 controllerLookDelta = controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * MathF.Max(0f, lookDeltaSeconds));
+        pendingLookDelta = Vector2.Zero;
+        if (controllerLookDelta != Vector2.Zero)
+            lastGameplayOnController = true;
+        else if (mouseLook != Vector2.Zero)
+            lastGameplayOnController = false;
+        return (mouseLook, controllerLookDelta);
+    }
+
+    internal PlayerInputFrame Consume(ReadOnlySpan<ProductInputEvent> events, float lookDeltaSeconds)
     {
         int hotbarSteps = 0;
         foreach (ProductInputEvent input in events)
@@ -212,12 +267,13 @@ internal sealed class PlayerInputState : IDisposable
             ? new Vector2(controllerMoveX, controllerMoveY)
             : new Vector2(controllerLookX, controllerLookY);
         Vector2 controllerMove = ApplyRadialDeadzone(rawMoveStick, stickDeadzone);
-        Vector2 controllerLook = ApplyRadialDeadzone(rawLookStick, stickDeadzone);
+        Vector2 controllerLook = ApplyLookStickCurve(rawLookStick, stickDeadzone);
         if (stickInverted)
             controllerLook.Y = -controllerLook.Y;
         controllerLook *= stickSpeed;
 
         Vector2 mouseLook = new(pendingLookDelta.X * mouseSpeed, pendingLookDelta.Y * mouseSpeed * (mouseInverted ? -1f : 1f));
+        Vector2 controllerLookDelta = controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * MathF.Max(0f, lookDeltaSeconds));
         Vector2 keyboardMove = new(
             Axis(controls.Held(WanderingControls.MoveRight), controls.Held(WanderingControls.MoveLeft)),
             Axis(controls.Held(WanderingControls.MoveForward), controls.Held(WanderingControls.MoveBackward)));
@@ -244,7 +300,7 @@ internal sealed class PlayerInputState : IDisposable
             SprintRequested: sprintRequested,
             ImpulseHeld: controls.Held(WanderingControls.Impulse),
             ImpulsePressed: controls.Pressed(WanderingControls.Impulse),
-            LookDelta: mouseLook + controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * simulationDeltaSeconds),
+            LookDelta: mouseLook + controllerLookDelta,
             ClimbRequested: controls.Pressed(WanderingControls.Climb),
             ClimbHeld: controls.Held(WanderingControls.Climb),
             ClimbReleased: controls.Released(WanderingControls.Climb),
@@ -263,7 +319,9 @@ internal sealed class PlayerInputState : IDisposable
             ReadyWeaponToggleRequested: controls.Pressed(WanderingControls.ReadyWeapon),
             CastRequested: controls.Pressed(WanderingControls.Cast),
             RadialRequested: controls.Pressed(WanderingControls.Radial) || controls.Pressed(WanderingControls.RadialSelect),
-            CombatWeaponPick: combatWeaponPick);
+            CombatWeaponPick: combatWeaponPick,
+            MouseLookDelta: mouseLook,
+            ControllerLookDelta: controllerLookDelta);
 
         pendingLookDelta = Vector2.Zero;
         LastFrame = frame;
@@ -317,16 +375,15 @@ internal sealed class PlayerInputState : IDisposable
 
     internal static Vector2 ApplyRadialDeadzone(Vector2 value, float deadzone)
     {
-        float magnitude = value.Length();
-        if (magnitude <= deadzone)
-        {
-            return Vector2.Zero;
-        }
+        float inner = Math.Clamp(deadzone, 0f, PlayerConstants.ControllerStickOuterRadius - 1e-4f);
+        return AnalogInput.ApplyRadialDeadzone(value, new RadialDeadzone(inner, PlayerConstants.ControllerStickOuterRadius, PlayerConstants.ControllerMoveCurveExponent));
+    }
 
-        float clampedMagnitude = MathF.Min(magnitude, 1f);
-        float remappedMagnitude = (clampedMagnitude - deadzone)
-            / MathF.Max(1e-4f, 1f - deadzone);
-        return value / magnitude * remappedMagnitude;
+    /// <summary>Applies Engine <see cref="RadialDeadzone"/> with Wandering's smooth quadratic look response curve (#12728).</summary>
+    internal static Vector2 ApplyLookStickCurve(Vector2 value, float deadzone)
+    {
+        float inner = Math.Clamp(deadzone, 0f, PlayerConstants.ControllerStickOuterRadius - 1e-4f);
+        return AnalogInput.ApplyRadialDeadzone(value, new RadialDeadzone(inner, PlayerConstants.ControllerStickOuterRadius, PlayerConstants.ControllerLookCurveExponent));
     }
 
     private static float Axis(bool positive, bool negative) => positive == negative ? 0f : positive ? 1f : -1f;
@@ -359,7 +416,9 @@ internal readonly record struct PlayerInputFrame(
     bool ReadyWeaponToggleRequested = false,
     bool CastRequested = false,
     bool RadialRequested = false,
-    int CombatWeaponPick = -1)
+    int CombatWeaponPick = -1,
+    Vector2 MouseLookDelta = default,
+    Vector2 ControllerLookDelta = default)
 {
     /// <summary>Whether this frame represents active sprinting (sprint held with non-zero movement intent).</summary>
     internal bool IsSprinting => SprintRequested && PlanarIntent != Vector2.Zero;

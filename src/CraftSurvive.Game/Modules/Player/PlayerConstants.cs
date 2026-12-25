@@ -102,6 +102,14 @@ internal static class PlayerConstants
     internal const float LookDegreesPerPointerUnit = 0.12f;
     internal const float LookRadiansPerInputUnit = LookDegreesPerPointerUnit * MathF.PI / 180f;
     internal const float ControllerStickDeadzone = 0.15f;
+    internal const float ControllerStickOuterRadius = 1.0f;
+    internal const float ControllerMoveCurveExponent = 1.0f;
+    /// <summary>Smooth quadratic right-stick response curve for fine aiming at low deflection and full turn at the rim (#12728).</summary>
+    internal const float ControllerLookCurveExponent = 2.0f;
+    /// <summary>Maximum real host-frame look delta seconds so a long frame hitch cannot whip the camera (#12728).</summary>
+    internal const float MaximumLookStepSeconds = 0.1f;
+    /// <summary>Default controller aim-help strength in percent (tunable down to 0% = off, #12728).</summary>
+    internal const float AimHelpDefaultPercent = 50f;
     internal const float ControllerLookDegreesPerSecond = 108f;
     internal const float ControllerLookInputUnitsPerSecond = ControllerLookDegreesPerSecond / LookDegreesPerPointerUnit;
     internal const float LookMaximumDeltaRadians = MathF.PI;

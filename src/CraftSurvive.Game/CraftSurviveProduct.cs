@@ -1,6 +1,7 @@
 using Rusty.Engine;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine.Debugging;
+using Rusty.Engine.Interaction;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Chemistry;
 using CraftSurvive.Game.Modules.Actions;
@@ -32,6 +33,8 @@ namespace CraftSurvive.Game;
 /// </summary>
 public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandModuleSource
 {
+    private readonly List<InteractionCandidate> aimCandidates = [];
+
     private readonly IEngineContext engine;
     private readonly ProductCreateContext context;
     private readonly WorldCatalog worlds;
@@ -400,6 +403,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.Casting = casting;
         actions.OpenRadial = RequestRadialOpen;
         actions.OpenScreen = RequestScreenOpen;
+        player.WeaponReadyReader = () => combat.WeaponReady;
+        player.GatherAimCandidates = GatherAimCandidates;
         player.OnPauseRequested = () => SetPaused(true);
         worldBuilt = true;
         ApplyOptions();
@@ -503,6 +508,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         int viewDistance = options.ViewDistanceChunks;
         player.FieldOfViewDegrees = options.FieldOfViewDegrees;
         player.ApplyLookOptions(look);
+        player.AimAssist.Strength = options.AimHelpStrength;
         combat.SetCameraMotion(options.CameraMotion);
         terrain.ViewDistanceChunks = viewDistance;
         terrain.GroundCoverMetres = options.GroundCoverMetres;
@@ -510,6 +516,68 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         sky.Options(options.WeatherEffectsPercent / 100f, (float)viewDistance / FarField.DefaultRadiusChunks);
         if (lifecycle == ProductLifecycleState.Running)
             player.RefreshPublishedState();
+    }
+
+    /// <summary>
+    /// Collects fresh foe and world-target <see cref="InteractionCandidate"/>s for Engine <see cref="AimAssist"/> (#12728):
+    /// awake combat foes, debug-room console buttons, nearby town keepers, and the aimed diggable block when holding a pickaxe.
+    /// </summary>
+    private List<InteractionCandidate> GatherAimCandidates(System.Numerics.Vector3 eyeWorld, System.Numerics.Vector3 forward)
+    {
+        const float ButtonAimReach = 4.5f;
+        const float ButtonPriority = 1.5f;
+        const float DigBlockPriority = 0.75f;
+        aimCandidates.Clear();
+        if (!worldBuilt) return aimCandidates;
+
+        // 1. Combat foes (creatures / strikable actors)
+        combat.CollectFoeAimCandidates(eyeWorld, forward, aimCandidates);
+
+        // 2. World targets: debug room console buttons
+        if (player.ActiveDebugRoom is DebugRoomSession room && room.Blueprint.Buttons.Count > 0)
+        {
+            for (int i = 0; i < room.Blueprint.Buttons.Count; i++)
+            {
+                DebugRoomButton btn = room.Blueprint.Buttons[i];
+                System.Numerics.Vector3 worldPoint = room.ToSession(btn.Position + (System.Numerics.Vector3.UnitY * 0.9f));
+                if (System.Numerics.Vector3.Distance(eyeWorld, worldPoint) > ButtonAimReach) continue;
+                aimCandidates.Add(new InteractionCandidate(
+                    new InteractionTarget(0x4254_4E00_0000_0000UL | (uint)i, 1UL),
+                    btn.Id,
+                    worldPoint,
+                    ButtonAimReach,
+                    InteractionVisibility.Visible,
+                    InteractionAvailability.Available,
+                    Priority: ButtonPriority,
+                    Route: InteractionRoute.Unknown));
+            }
+        }
+
+        // 3. World targets: nearby town keepers/doors (open world only)
+        if (!player.InSeparateSpace)
+            town.CollectAimCandidates(eyeWorld, aimCandidates);
+
+        // 4. World targets: aimed diggable block when holding a pickaxe
+        if (combat.HasPickaxeInHand)
+        {
+            TerrainPick pick = player.Aim(TerrainConstants.EditReach, forward);
+            if (pick.Outcome == TerrainPickOutcome.Picked)
+            {
+                System.Numerics.Vector3 blockCentre = new(pick.Target.X + 0.5f, pick.Target.Y + 0.5f, pick.Target.Z + 0.5f);
+                ulong blockId = (ulong)HashCode.Combine(pick.Target.X, pick.Target.Y, pick.Target.Z);
+                aimCandidates.Add(new InteractionCandidate(
+                    new InteractionTarget(0x4449_4700_0000_0000UL | (blockId & 0xFFFF_FFFFUL), 1UL),
+                    "dig-block",
+                    blockCentre,
+                    (float)TerrainConstants.EditReach,
+                    InteractionVisibility.Visible,
+                    InteractionAvailability.Available,
+                    Priority: DigBlockPriority,
+                    Route: InteractionRoute.Unknown));
+            }
+        }
+
+        return aimCandidates;
     }
 
     /// <summary>Start the world's owners and present it; disposes them all if any start fails.</summary>
@@ -893,8 +961,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
         else if (simulationTime.Paused)
         {
-            player.ClearInput();
-            player.HoldResidency();
+            player.LookWhileWorldPaused(update);
         }
         else
         {

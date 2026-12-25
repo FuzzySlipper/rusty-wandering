@@ -52,6 +52,7 @@ internal static class ProductUiProjection
         if (player is PlayerUiFacts activePlayer)
         {
             AddText("promptDevice", activePlayer.OnController ? "controller" : "keyboard");
+            AddNumber("weaponReady", activePlayer.WeaponReady ? 1 : 0);
         }
 
         if (menu is GameMenuUiFacts paused)

@@ -137,7 +137,9 @@ internal static class InputRuns
         Feed("hotbar-wheel-neg-cross", StepDt, InputEvents.Wheel(-55f)); // 5-55=-50 -> -1 step, 0 remainder
         Check.Equal(-1, input.LastFrame.HotbarSteps, "negative wheel accumulation steps backward (#8605)");
 
-        rec.End("198D3A5F7D60D250");
+        // Step 4 (#12728) intentional hash update from 198D3A5F7D60D250 -> 2234A57E46CB6A47:
+        // pad-analog-move-look now passes right-stick look through Engine RadialDeadzone with the smooth quadratic curve (exponent 2.0).
+        rec.End("2234A57E46CB6A47");
     }
 
     internal static void ClearAndHandoff(Stage stage)

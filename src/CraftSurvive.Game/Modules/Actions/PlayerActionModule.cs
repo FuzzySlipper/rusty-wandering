@@ -531,6 +531,12 @@ internal sealed class PlayerActionModule : IDisposable
             return;
         }
 
+        if (action.Kind == PlayerActionKind.ReadyWeapon)
+        {
+            AskShared("ready-weapon");
+            return;
+        }
+
         if (action.Kind == PlayerActionKind.Move)
         {
             long refusedBefore = inventory.Refused;

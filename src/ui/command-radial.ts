@@ -154,6 +154,7 @@ export function mountCommandRadial(
       : (undoAllowed ? '' : 'Nothing to undo.');
     const composed = values !== null ? (text(values, 'castComposed') ?? '') : '';
     const hasFormula = composed !== '' && composed !== 'none';
+    const weaponReady = values === null || (number(values, 'weaponReady') ?? 1) === 1;
 
     const passageLabel = canLeave ? 'Leave Cave' : 'Enter Cave';
     const passageAvailable = canEnter || canLeave;
@@ -229,6 +230,13 @@ export function mountCommandRadial(
         available: true,
         submenuTitle: 'Field Tools',
         submenu: [
+          {
+            id: 'ready-weapon',
+            label: weaponReady ? 'Put Away Weapon' : 'Ready Weapon',
+            glyph: 'WP',
+            available: intents !== undefined,
+            run: () => { close(); claim({ action: 'ready-weapon' }); },
+          },
           {
             id: 'casting-ring',
             label: 'Casting Ring',

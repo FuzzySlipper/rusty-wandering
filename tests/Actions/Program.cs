@@ -22,6 +22,10 @@ Lazy<Stage> stage = new(() => new Stage());
     ("step2-use-key-and-interactions", () => Step2Runs.UseKeyAndInteractions(stage.Value)),
     ("step3-options-and-live-apply", () => Step3Runs.OptionsAndLiveApply()),
     ("step3-rebinding-and-prompts", () => Step3Runs.RebindingAndDynamicPrompts()),
+    ("step4-stick-curve-and-paused-turning", () => Step4Runs.StickCurveAndPausedTurning()),
+    ("step4-aim-assist-foes-and-world", () => Step4Runs.AimAssistFoesAndWorldTargets()),
+    ("step4-action-completeness", () => Step4Runs.ActionCompletenessAudit()),
+    ("step4-controller-combat-run", () => Step4Runs.ControllerCombatEncounterRun()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

@@ -4,6 +4,7 @@ using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using Rusty.Engine.Entities;
+using Rusty.Engine.Interaction;
 using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Combat;
@@ -23,6 +24,45 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
     private readonly List<StrikeTarget> targets = [];
     private long rolls;
 
+    /// <summary>
+    /// Collects awake non-bystander foes in the player's space as fresh Engine <see cref="InteractionCandidate"/>s
+    /// for controller <see cref="PlayerAimAssist"/> (#12728).
+    /// </summary>
+    internal void CollectFoeAimCandidates(
+        Vector3 eye,
+        Vector3 forward,
+        Func<Vector3, Vector3, bool> wallBetween,
+        List<InteractionCandidate> into)
+    {
+        const float FoePriority = 2f;
+        const float TouchingMetres = 0.4f;
+        Vector3 dir = forward.LengthSquared() > 1e-6f ? Vector3.Normalize(forward) : -Vector3.UnitZ;
+        StrikeReach reach = new(eye, dir, player.WorldFeetPosition);
+        foreach (ActorId who in actors.Roster.Awake)
+        {
+            if (!actors.Roster.TryGet(who, out Actor? actor)
+                || !actor.TryGet(out Strikable? one)
+                || one.Find(reach) is not StrikeTarget target
+                || target.Bystander)
+            {
+                continue;
+            }
+
+            float dist = Vector3.Distance(eye, target.Point);
+            if (dist > PlayerAimAssist.FoeReleaseDistanceMetres) continue;
+            bool occluded = dist > TouchingMetres && wallBetween(eye, target.Point);
+            into.Add(new InteractionCandidate(
+                new InteractionTarget(unchecked((ulong)who.GetHashCode()), 1UL),
+                who.ToString(),
+                target.Point,
+                PlayerAimAssist.FoeMaxDistanceMetres,
+                occluded ? InteractionVisibility.Occluded : InteractionVisibility.Visible,
+                InteractionAvailability.Available,
+                Priority: FoePriority,
+                Route: InteractionRoute.Unknown));
+        }
+    }
+
     /// <summary>Strikes whoever the weapon finds now, but for those this swing has struck already.</summary>
     /// <param name="struck">Those struck by this swing, to which it adds.</param>
     /// <param name="wallBetween">Whether a wall stands between two points.</param>
@@ -32,7 +72,7 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
         ArgumentNullException.ThrowIfNull(weapon);
         ArgumentNullException.ThrowIfNull(struck);
         if (player.Vitals.IsDown) return StrikeResult.Nobody with { Summary = "the player is down" };
-        Vector3 aim = player.AimForward;
+        Vector3 aim = aimed ? player.ResolveShotAim(player.AimForward) : player.AimForward;
         StrikeReach reach = new(player.WorldEyePosition, aim.LengthSquared() > 1e-6f ? Vector3.Normalize(aim) : -Vector3.UnitZ, player.WorldFeetPosition);
         targets.Clear();
         foreach (ActorId who in actors.Roster.Awake)

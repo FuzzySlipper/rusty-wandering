@@ -41,6 +41,9 @@ internal enum PlayerActionKind
 
     /// <summary>Invoke the focused town-keeper conversation via the same product owner as Use (<c>E</c> / controller <c>X</c>, #11308).</summary>
     Talk,
+
+    /// <summary>Draw or put away the equipped weapon from the Command Radial (controller path for <c>KeyV</c>, #12728).</summary>
+    ReadyWeapon,
 }
 
 /// <summary>Which actions build (#9811 review): they are taken only while the player is building.</summary>
@@ -128,6 +131,7 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
                 root.TryGetProperty("slot", out _) ? Size(root, "slot", 0, InventorySlots.Count - 1) + 1 : 0,
                 Name: NamedToken(root, "equipSlot")),
             "talk" => new(PlayerActionKind.Talk),
+            "ready-weapon" => new(PlayerActionKind.ReadyWeapon),
             "move" => new(PlayerActionKind.Move, Size(root, "from", 0, InventorySlots.Count - 1), Size(root, "to", 0, InventorySlots.Count - 1),
                 Count: root.TryGetProperty("count", out _) ? Size(root, "count", 0, MaximumMoveCount) : 0),
             "rest" => new(PlayerActionKind.Rest),

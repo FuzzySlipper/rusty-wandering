@@ -53,4 +53,6 @@ public sealed partial class CraftSurviveProduct
         observerCamera.EnterOverheadTown(focusWorld, altitudeMetres);
 
     internal void ProbeExitObserver() => observerCamera.Reset(() => player.ActivateCamera());
+
+    internal void ProbeSetWorldTimePaused(bool pausedState) => simulationTime.TrySetScale(pausedState ? 0d : 1d);
 }

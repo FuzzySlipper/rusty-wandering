@@ -211,6 +211,29 @@ internal sealed class ProductHarness : IDisposable
         });
     }
 
+    internal void UpdateWithHostTime(double hostElapsedSeconds, uint admittedSteps, params ProductInputEvent[] events)
+    {
+        host.Call(_ =>
+        {
+            ProductUpdate update = new(new ProductUpdateFacts(
+                ProductLifecycleState.Running,
+                1,
+                1,
+                0,
+                (ulong)Step,
+                StepsPerSecond,
+                admittedSteps,
+                0,
+                FixedDeltaSeconds,
+                false,
+                1d,
+                0,
+                hostElapsedSeconds), events);
+            Product.Update(update);
+            Step += admittedSteps;
+        });
+    }
+
     internal string LatestProjectionJson() =>
         uiSpy.Latest is UiValue value ? UiValueJson.Encode(value) : "{}";
 

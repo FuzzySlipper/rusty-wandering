@@ -84,6 +84,9 @@ internal readonly record struct PlayerUiFacts(
     /// <summary>A gun's own sights are up, so the crosshair is not drawn.</summary>
     internal bool AimingThroughSights { get; init; }
 
+    /// <summary>True when the equipped weapon is drawn/readied, false when put away (#12728).</summary>
+    internal bool WeaponReady { get; init; } = true;
+
     /// <summary>True while the player stands inside a separate space (cave/dungeon or debug room) whose coordinates are not overworld coordinates (#11783 R11783-12).</summary>
     internal bool InSeparateSpace { get; init; }
 

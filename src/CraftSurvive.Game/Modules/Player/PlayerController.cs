@@ -9,6 +9,7 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Entities;
+using Rusty.Engine.Interaction;
 using BoundSide = CraftSurvive.Game.Modules.WorldGen.BoundSide;
 using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
@@ -101,6 +102,15 @@ internal sealed partial class PlayerController : IDisposable
 
     /// <summary>What the ruin's fixtures do to the player's body (#10963): a seizure's hold, a sting's numbing.</summary>
     internal PlayerHazards Hazards { get; } = new();
+
+    /// <summary>Controller aim-assist adapter over Engine <see cref="AimAssist"/> for foes and world targets (#12728).</summary>
+    internal PlayerAimAssist AimAssist { get; } = new();
+
+    /// <summary>Supplies fresh foe and world-target candidates for controller <see cref="AimAssist"/> (#12728).</summary>
+    internal Func<Vector3, Vector3, List<InteractionCandidate>>? GatherAimCandidates { get; set; }
+
+    /// <summary>Reads whether the player's equipped weapon is currently readied for HUD/Command Radial display (#12728).</summary>
+    internal Func<bool>? WeaponReadyReader { get; set; }
 
     /// <summary>Colliders standing in the player's session that every step meets (#10961: menders' seals across doorways); none by default.</summary>
     internal Func<SpatialSession, IReadOnlyList<CharacterObstacle>>? Barriers { get; set; }
@@ -461,8 +471,20 @@ internal sealed partial class PlayerController : IDisposable
             climbing: climbHeld,
             aboard: aboard,
             swimming: InWater));
-        PlayerInputFrame frame = input.Consume(update.Input, checked((float)step.ElapsedSeconds));
-        LookReceipt lookReceipt = Look.IntegrateClamped(new LookRequest(look, frame.LookDelta * camera.AimScale, PlayerBody.Look));
+        // Real host-frame delta drives right-stick look so controller turning never freezes during zero-step
+        // waiting frames (falls back to simulation step elapsed seconds in deterministic manual-step tests, #12728).
+        double hostSeconds = update.Facts.HostElapsedSeconds;
+        float lookDeltaSeconds = hostSeconds > 0d
+            ? (float)Math.Min(hostSeconds, PlayerConstants.MaximumLookStepSeconds)
+            : (float)step.ElapsedSeconds;
+        PlayerInputFrame frame = input.Consume(update.Input, lookDeltaSeconds);
+        if (frame.MouseLookDelta != Vector2.Zero)
+            AimAssist.Clear();
+        Vector2 assistedControllerLook = frame.ControllerLookDelta != Vector2.Zero && frame.MouseLookDelta == Vector2.Zero
+            ? AssistControllerLook(frame.ControllerLookDelta, lookDeltaSeconds)
+            : frame.ControllerLookDelta * camera.AimScale;
+        Vector2 totalLookDelta = (frame.MouseLookDelta * camera.AimScale) + assistedControllerLook;
+        LookReceipt lookReceipt = Look.IntegrateClamped(new LookRequest(look, totalLookDelta, PlayerBody.Look));
         look = lookReceipt.After;
         aimForward = lookReceipt.Forward;
 
@@ -606,6 +628,74 @@ internal sealed partial class PlayerController : IDisposable
         diagnostics.TotalKeys,
         updateCount);
 
+    /// <summary>
+    /// Updates camera look from mouse and controller right-stick using real host-frame seconds while world
+    /// simulation time is paused, keeping movement and gameplay actions cleared and residency held (#12728).
+    /// </summary>
+    internal void LookWhileWorldPaused(ProductUpdate update)
+    {
+        EnsureStarted();
+        double hostSeconds = update.Facts.HostElapsedSeconds;
+        float lookDeltaSeconds = hostSeconds > 0d
+            ? (float)Math.Min(hostSeconds, PlayerConstants.MaximumLookStepSeconds)
+            : 0f;
+        (Vector2 mouseLook, Vector2 controllerLook) = input.ConsumeLookOnly(update.Input, lookDeltaSeconds);
+        if (mouseLook != Vector2.Zero || controllerLook != Vector2.Zero)
+        {
+            if (mouseLook != Vector2.Zero)
+                AimAssist.Clear();
+            Vector2 assistedControllerLook = controllerLook != Vector2.Zero && mouseLook == Vector2.Zero
+                ? AssistControllerLook(controllerLook, lookDeltaSeconds)
+                : controllerLook * camera.AimScale;
+            Vector2 totalLookDelta = (mouseLook * camera.AimScale) + assistedControllerLook;
+            LookReceipt receipt = Look.IntegrateClamped(new LookRequest(look, totalLookDelta, PlayerBody.Look));
+            look = receipt.After;
+            aimForward = receipt.Forward;
+            camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
+            PublishRuntimeComponent();
+        }
+        HoldResidency();
+    }
+
+    /// <summary>
+    /// Returns the shot/strike aim direction, applying Engine <see cref="AimAssist.CorrectShot"/> when the
+    /// controller is active and aim help is above 0% (#12728).
+    /// </summary>
+    internal Vector3 ResolveShotAim(Vector3 rawDirection)
+    {
+        if (!LastGameplayOnController || AimAssist.Strength <= 0f || GatherAimCandidates is null)
+        {
+            return rawDirection.LengthSquared() > 1e-6f ? Vector3.Normalize(rawDirection) : -Vector3.UnitZ;
+        }
+
+        List<InteractionCandidate> candidates = GatherAimCandidates(WorldEyePosition, rawDirection);
+        return AimAssist.CorrectShot(
+            WorldEyePosition,
+            rawDirection,
+            AimingThroughSights,
+            onController: true,
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(candidates));
+    }
+
+    private Vector2 AssistControllerLook(Vector2 controllerLookUnits, float lookDeltaSeconds)
+    {
+        if (AimAssist.Strength <= 0f || GatherAimCandidates is null || lookDeltaSeconds <= 0f)
+        {
+            return controllerLookUnits * camera.AimScale;
+        }
+
+        List<InteractionCandidate> candidates = GatherAimCandidates(WorldEyePosition, aimForward);
+        return AimAssist.AssistLook(
+            WorldEyePosition,
+            aimForward,
+            controllerLookUnits,
+            camera.AimScale,
+            lookDeltaSeconds,
+            AimingThroughSights,
+            active: true,
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(candidates));
+    }
+
     /// <summary>Turns the view by degrees through the product's own look rules, without stepping anything.</summary>
     internal void LookBy(double yawDegrees, double pitchDegrees)
     {
@@ -613,7 +703,9 @@ internal sealed partial class PlayerController : IDisposable
         Vector2 units = new(
             (float)(yawDegrees / PlayerConstants.LookDegreesPerPointerUnit),
             (float)(-pitchDegrees / PlayerConstants.LookDegreesPerPointerUnit));
-        look = Look.IntegrateClamped(new LookRequest(look, units, PlayerBody.Look)).After;
+        LookReceipt receipt = Look.IntegrateClamped(new LookRequest(look, units, PlayerBody.Look));
+        look = receipt.After;
+        aimForward = receipt.Forward;
         camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
         PublishRuntimeComponent();
     }
@@ -623,6 +715,7 @@ internal sealed partial class PlayerController : IDisposable
     {
         EnsureStarted();
         look = new LookState((float)yawRadians, (float)pitchRadians);
+        aimForward = Look.IntegrateClamped(new LookRequest(look, Vector2.Zero, PlayerBody.Look)).Forward;
         camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
         PublishRuntimeComponent();
     }
@@ -1589,6 +1682,7 @@ internal sealed partial class PlayerController : IDisposable
         Guideline = GuidelineHud?.Invoke() ?? string.Empty,
         Combat = CombatHud?.Invoke() ?? string.Empty,
         AimingThroughSights = AimingThroughSights,
+        WeaponReady = WeaponReadyReader?.Invoke() ?? true,
         OnController = input.LastGameplayOnController,
         UseKeyLabel = input.Controls.Label(WanderingControls.Use, false),
         UseControllerLabel = input.Controls.Label(WanderingControls.Use, true),
