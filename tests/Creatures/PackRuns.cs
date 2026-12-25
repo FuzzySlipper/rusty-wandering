@@ -11,10 +11,10 @@ internal static class PackRuns
     /// <summary>The kinds that hunt in packs, with what their run always came to.</summary>
     internal static readonly (string Kind, int Count, string Always)[] All =
     [
-        ("drift-runner", 4, "B0D0A18DA6C6DC26"),
-        ("draft-hound", 3, "10834DCA4D19A147"),
-        ("seep-rat", 5, "30350407880BF82F"),
-        ("stilt-pack", 4, "A2D397C73662D8F2"),
+        ("drift-runner", 4, "669DC3C4149A201F"),
+        ("draft-hound", 3, "EA8FB4DF8313ECBD"),
+        ("seep-rat", 5, "8C14C2A271E774F6"),
+        ("stilt-pack", 4, "02F41100E543E13C"),
     ];
 
     internal static void Run(Grounds grounds, string kind, int count, string always)

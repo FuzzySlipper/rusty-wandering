@@ -18,22 +18,22 @@ internal static class HerdRuns
     /// <summary>Every grazing kind: how far it notices, and what its run always came to.</summary>
     internal static readonly (string Kind, double Notices, string Always)[] All =
     [
-        ("ground-sloth", 25, "038C0FF312E9C0BC"),
-        ("hipparion", 60, "24A7FCBA84E7AB83"),
-        ("giant-deer", 50, "0B5A89BE20D5772F"),
-        ("entelodont", 30, "AE659C3C28343093"),
-        ("giant-beaver", 20, "FF2126AF700EC17A"),
-        ("cave-goat", 30, "013345B610A9A29A"),
-        ("glyptodon", 15, "B72C0862FDD2D5F7"),
-        ("mammoth", 60, "B813351BA0866114"),
-        ("ancylotherium", 40, "2165C1CCB49C2108"),
-        ("paraceratherium", 50, "4ACD4FE3FF7A227A"),
-        ("diprotodon", 30, "4686AE1DF8C7EF39"),
-        ("megacerops", 35, "C2201AB10AF8FEB7"),
-        ("sivatherium", 45, "9B51C6691C456519"),
+        ("ground-sloth", 25, "E41FE53768F43D75"),
+        ("hipparion", 60, "5563303E1812AF1F"),
+        ("giant-deer", 50, "6CFDAD67BD0B6D93"),
+        ("entelodont", 30, "53563D8E90F7712A"),
+        ("giant-beaver", 20, "487A0EAE8452F344"),
+        ("cave-goat", 30, "C4CF8461959498F3"),
+        ("glyptodon", 15, "26073E9F94EC18A0"),
+        ("mammoth", 60, "75A7986458076DC9"),
+        ("ancylotherium", 40, "75298CE5E3B4A55B"),
+        ("paraceratherium", 50, "18DB844D9B21DA7D"),
+        ("diprotodon", 30, "BF0DF152DB362979"),
+        ("megacerops", 35, "BB7140F98FF80D2A"),
+        ("sivatherium", 45, "DE3E4429CB4AF2F1"),
     ];
 
-    private const string AlwaysLost = "0F733145C2FDD1C4";
+    private const string AlwaysLost = "C1C1C62D4162765C";
 
     /// <summary>Run B for one kind.</summary>
     internal static void Run(Grounds grounds, string kind, double notices, string always)
@@ -132,11 +132,11 @@ internal static class HerdRuns
         field.Put(at);
         field.Caves = [cave];
         field.Stand(2);
-        IReadOnlyList<(string Home, string Kind, int Left)> homes = [];
+        IReadOnlyList<(string Home, string Kind, int Left, double? Since)> homes = [];
         void Homes(string when)
         {
             field.Tell(wildlife => homes = wildlife.SeenCaveHomes());
-            field.Note($"{when}: {(homes.Count == 0 ? "no homes" : string.Join(", ", homes.Select(home => $"{home.Home} {home.Kind} {home.Left}")))}");
+            field.Note($"{when}: {(homes.Count == 0 ? "no homes" : string.Join(", ", homes.Select(home => $"{home.Home} {home.Kind} {home.Left}{(home.Since is double since ? $" since {Pasture.Day(since)}" : "")}")))}");
         }
 
         Homes("a cave is near");

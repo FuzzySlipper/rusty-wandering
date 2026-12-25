@@ -10,7 +10,7 @@ namespace CraftSurvive.Game.Tests;
 
 /// <summary>
 /// One run in the open: the game's own wildlife, and a player who is put where the run says, a tenth of a second at a time.
-/// It writes down what can be seen of the herds: every change when it happens, and everyone's place now and then.
+/// It writes down what can be seen of the herds: at every update a line for everyone who moved by a centimetre or changed.
 /// </summary>
 internal sealed class Pasture : IDisposable
 {
@@ -25,9 +25,6 @@ internal sealed class Pasture : IDisposable
 
     /// <summary>An update admits this many steps while the player is about, and while only a day goes by.</summary>
     private const uint StepsPerUpdate = 6, StepsPerUpdateAlone = 12;
-
-    /// <summary>Everyone's place is written this often while the player is about, and while only a day goes by.</summary>
-    private const double PlaceEverySeconds = 1, PlaceEverySecondsAlone = 30;
 
     /// <summary>Where the runs play: far enough from home that none of the ground loaded round it is in reach.</summary>
     internal static readonly Vector2 Field = new(-450, 0);
@@ -76,7 +73,7 @@ internal sealed class Pasture : IDisposable
     {
         grounds.Call(_ => Wildlife.Spawn(kind, east, 0));
         Check.That(Seen.Count > 0, $"{kind}: a herd is set down");
-        Observe(places: true);
+        Observe();
     }
 
     /// <summary>The player is somewhere else at once, on the ground there.</summary>
@@ -91,7 +88,7 @@ internal sealed class Pasture : IDisposable
             Vector2 way = to() - PlayerAt;
             float metres = (float)(metresPerSecond * each);
             if (way.Length() > metres) Put(PlayerAt + (Vector2.Normalize(way) * metres));
-            Update(StepsPerUpdate, PlaceEverySeconds);
+            Update(StepsPerUpdate);
         }
     }
 
@@ -100,7 +97,7 @@ internal sealed class Pasture : IDisposable
     /// <summary>Time goes by with the player far from everyone.</summary>
     internal void Pass(double seconds)
     {
-        for (double gone = 0; gone < seconds; gone += (double)StepsPerUpdateAlone / StepsPerSecond) Update(StepsPerUpdateAlone, PlaceEverySecondsAlone);
+        for (double gone = 0; gone < seconds; gone += (double)StepsPerUpdateAlone / StepsPerSecond) Update(StepsPerUpdateAlone);
     }
 
     /// <summary>The world's clock goes on by days at once, as when the player sleeps or travels, and the herds are looked at again.</summary>
@@ -120,7 +117,7 @@ internal sealed class Pasture : IDisposable
         Put(Flat(one.At) + new Vector2(1, 0));
         Note($"the player kills {names[one.Number]}");
         grounds.Call(_ => Wildlife.Slay(one.Number));
-        Observe(places: false);
+        Observe();
     }
 
     /// <summary>Something is done to the wildlife from outside the run.</summary>
@@ -136,12 +133,15 @@ internal sealed class Pasture : IDisposable
 
     internal void Note(string what) => recording.Line(Step, "run", null, what);
 
-    /// <summary>Writes down every herd that is short of animals now.</summary>
+    /// <summary>Writes down every herd that is short of animals now, and the very moment it counts from to get one back.</summary>
     internal void Losses()
     {
-        IReadOnlyList<(string Herd, int Left, int Founding)> losses = grounds.Call(_ => Wildlife.SeenLosses());
-        Note(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"day {day:F2}: ") + (losses.Count == 0 ? "no herd is short" : string.Join(", ", losses.Select(herd => $"{herd.Herd} {herd.Left} of {herd.Founding}"))));
+        IReadOnlyList<(string Herd, int Left, int Founding, double Since)> losses = grounds.Call(_ => Wildlife.SeenLosses());
+        Note(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"day {day:F2}: ") + (losses.Count == 0 ? "no herd is short" : string.Join(", ", losses.Select(herd => $"{herd.Herd} {herd.Left} of {herd.Founding} since {Day(herd.Since)}"))));
     }
+
+    /// <summary>A moment as a day, to the tenth of a second.</summary>
+    internal static string Day(double day) => day.ToString("F6", System.Globalization.CultureInfo.InvariantCulture);
 
     internal void Finish(string always) => recording.End(always);
 
@@ -168,9 +168,8 @@ internal sealed class Pasture : IDisposable
         Player.Dispose();
     });
 
-    private void Update(uint steps, double placeEverySeconds)
+    private void Update(uint steps)
     {
-        long before = Step;
         Step += steps;
         day += (double)steps / StepsPerSecond / DaySeconds;
         void Herds() => Wildlife.Update(new ProductStep(Step, steps, 1d / StepsPerSecond));
@@ -179,18 +178,17 @@ internal sealed class Pasture : IDisposable
             if (Cost is null) Herds();
             else Cost.Of(Herds);
         });
-        long every = (long)(placeEverySeconds * StepsPerSecond);
-        Observe(places: Step / every != before / every);
+        Observe();
     }
 
-    private void Observe(bool places)
+    private void Observe()
     {
-        Say("player", (Player.WorldFeetPosition.X, Player.WorldFeetPosition.Y, Player.WorldFeetPosition.Z), $"experience {Player.Progress.Experience}", place: false);
+        Say("player", (Player.WorldFeetPosition.X, Player.WorldFeetPosition.Y, Player.WorldFeetPosition.Z), $"experience {Player.Progress.Experience}");
         HashSet<string> here = [];
         foreach (WildlifeModule.SeenHerd herd in Wildlife.SeenHerds())
         {
             here.Add(herd.Herd);
-            Say(herd.Herd, null, $"{herd.Does} {herd.Count}", place: false);
+            Say(herd.Herd, null, $"{herd.Does} {herd.Count}");
         }
 
         foreach (WildlifeModule.SeenAnimal one in Seen)
@@ -198,7 +196,7 @@ internal sealed class Pasture : IDisposable
             string kind = one.Herd[..one.Herd.IndexOf('@')];
             if (!names.TryGetValue(one.Number, out string? who) || !who.StartsWith($"{kind} ", StringComparison.Ordinal)) names[one.Number] = who = $"{kind} {named[kind] = named.GetValueOrDefault(kind) + 1}";
             here.Add(who);
-            Say(who, (one.At.X, one.At.Y, one.At.Z), $"{one.Does} {one.Health}{(one.Leads ? " leads" : "")}{(one.Young ? " young" : "")}", places);
+            Say(who, (one.At.X, one.At.Y, one.At.Z), $"{one.Does} {one.Health}{(one.Leads ? " leads" : "")}{(one.Young ? " young" : "")}", one.Pace);
         }
 
         foreach (string gone in shown.Keys.Where(who => who != "player" && who != "fallen" && !here.Contains(who)).ToArray())
@@ -208,13 +206,14 @@ internal sealed class Pasture : IDisposable
             foreach (int number in names.Where(pair => pair.Value == gone).Select(pair => pair.Key).ToArray()) names.Remove(number);
         }
 
-        Say("fallen", null, Wildlife.SeenFallen().Count.ToString(), place: false);
+        Say("fallen", null, Wildlife.SeenFallen().Count.ToString());
     }
 
-    private void Say(string who, (double X, double Y, double Z)? at, string does, bool place)
+    private void Say(string who, (double X, double Y, double Z)? at, string does, double? pace = null)
     {
-        if (!place && shown.GetValueOrDefault(who) == does) return;
-        shown[who] = does;
-        recording.Line(Step, who, at, does);
+        string seen = Recording.Seen(at, does, pace);
+        if (shown.GetValueOrDefault(who) == seen) return;
+        shown[who] = seen;
+        recording.Line(Step, who, seen);
     }
 }

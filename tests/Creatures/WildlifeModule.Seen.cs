@@ -10,14 +10,14 @@ namespace CraftSurvive.Game.Modules.Wildlife;
 /// </summary>
 internal sealed partial class WildlifeModule
 {
-    /// <summary>One animal as it is seen: the herd it is of, where it stands, whether it leads, what it does, what its body shows.</summary>
-    internal readonly record struct SeenAnimal(int Number, string Herd, Vector3 At, bool Leads, bool Young, string Does, string Shows, int Health);
+    /// <summary>One animal as it is seen: the herd it is of, where it stands, at what pace it goes, whether it leads, what it does, what its body shows.</summary>
+    internal readonly record struct SeenAnimal(int Number, string Herd, Vector3 At, float Pace, bool Leads, bool Young, string Does, string Shows, int Health);
 
     /// <summary>One herd as it is seen: what it is at, and how alarmed.</summary>
     internal readonly record struct SeenHerd(string Herd, string Does, int Count);
 
     internal IReadOnlyList<SeenAnimal> SeenAnimals() => [.. awake.SelectMany(herd => herd.Members.Select(member => new SeenAnimal(member.Id, herd.Key,
-        new Vector3(member.Position.X, FeetOf(member), member.Position.Y), member == herd.Leader, member.Young,
+        new Vector3(member.Position.X, FeetOf(member), member.Position.Y), member.Velocity.Length(), member == herd.Leader, member.Young,
         member.Under ? "Under" : member.Stage.ToString(), member.Clip.ToString(), member.Combat.Health)))];
 
     internal IReadOnlyList<SeenHerd> SeenHerds() => [.. awake.Select(herd => new SeenHerd(herd.Key, $"{herd.Activity} {herd.Alarm}", herd.Members.Count))];
@@ -25,13 +25,20 @@ internal sealed partial class WildlifeModule
     /// <summary>Where the dead lie.</summary>
     internal IReadOnlyList<(int Number, string Kind)> SeenFallen() => [.. fallen.Select(body => (body.Member.Id, body.Kind.Id))];
 
-    /// <summary>How many are left of every herd that has lost any, by its name, on the day it is now.</summary>
-    internal IReadOnlyList<(string Herd, int Left, int Founding)> SeenLosses()
+    /// <summary>How many are left of every herd that has lost any, by its name, now, and the day it counts from to get one back.</summary>
+    internal IReadOnlyList<(string Herd, int Left, int Founding, double Since)> SeenLosses() =>
+        [.. Ledger.Regions.SelectMany(region => region.Herds).Concat(Ledger.Placed).Concat(Ledger.CaveHomes)
+            .Select(home => (home.Key, Left: LeftOf(home), home.Founding, Since: SinceOf(home)))
+            .Where(home => home.Since is not null).Select(home => (home.Key, home.Left, home.Founding, home.Since!.Value))
+            .OrderBy(home => home.Key, StringComparer.Ordinal)];
+
+    private int LeftOf(HerdRecord home) => home.Alive(Day(clock()), Catalog.Kind(home.KindId).Population.RecoveryDays);
+
+    /// <summary>The day a herd counts from to get its next animal back, those it has got back by now counted; null when it is whole.</summary>
+    private double? SinceOf(HerdRecord home)
     {
-        double day = Day(clock());
-        return [.. Ledger.Regions.SelectMany(region => region.Herds).Concat(Ledger.Placed).Concat(Ledger.CaveHomes)
-            .Select(home => (home.Key, home.Alive(day, Catalog.Kind(home.KindId).Population.RecoveryDays), home.Founding))
-            .Where(home => home.Item2 < home.Founding).OrderBy(home => home.Key, StringComparer.Ordinal)];
+        int left = LeftOf(home);
+        return left == home.Founding ? null : home.RecoveringSince + ((left - (home.Founding - home.Lost)) * Catalog.Kind(home.KindId).Population.RecoveryDays);
     }
 
     /// <summary>A blow that leaves an animal some health: it answers as it does to any.</summary>
@@ -50,12 +57,8 @@ internal sealed partial class WildlifeModule
         while (awake.Any(herd => herd.Members.Contains(member))) PlayerSwing();
     }
 
-    /// <summary>The homes of the caves near, and how many each has left.</summary>
-    internal IReadOnlyList<(string Home, string Kind, int Left)> SeenCaveHomes()
-    {
-        double day = Day(clock());
-        return [.. CaveHomes.Select(home => (home.Key, home.KindId, home.Alive(day, Catalog.Kind(home.KindId).Population.RecoveryDays)))];
-    }
+    /// <summary>The homes of the caves near, how many each has left, and since when it counts to get one back.</summary>
+    internal IReadOnlyList<(string Home, string Kind, int Left, double? Since)> SeenCaveHomes() => [.. CaveHomes.Select(home => (home.Key, home.KindId, LeftOf(home), SinceOf(home)))];
 
     /// <summary>One of a cave home's animals is dead, as when the creatures tell of it.</summary>
     internal void LoseOne(string home)

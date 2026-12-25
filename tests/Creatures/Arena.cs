@@ -6,6 +6,7 @@ using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
@@ -14,15 +15,12 @@ namespace CraftSurvive.Game.Tests;
 
 /// <summary>
 /// One run in the hall: the game's own player, combat, creatures and wildlife, stepped in the game's order by the keys and
-/// the look a player would give. It writes down what can be seen of them, a line for everyone ten times a second and one for
-/// every change on the step it happens.
+/// the look a player would give. It writes down what can be seen of them: at every step a line for everyone who moved by a
+/// centimetre or changed.
 /// </summary>
 internal sealed class Arena : IDisposable
 {
     internal const int StepsPerSecond = 60;
-
-    /// <summary>Everyone's place is written this often, in steps; what changes is written when it does.</summary>
-    private const int PlaceEverySteps = 6;
 
     /// <summary>A player walking to a point is there within this far.</summary>
     private const float ThereMetres = 0.3f;
@@ -44,6 +42,7 @@ internal sealed class Arena : IDisposable
     private readonly Dictionary<string, int> named = [];
     private readonly Dictionary<string, string> shown = [];
     private Vector2 look;
+    private SurvivalModule? survival;
 
     internal Arena(Grounds grounds, string run)
     {
@@ -225,11 +224,39 @@ internal sealed class Arena : IDisposable
     internal CreatureModule.SeenCreature? Nearest(string? kind = null) => Creatures.Seen().Where(one => kind is null || one.Kind == kind)
         .OrderBy(one => Vector2.Distance(new Vector2(one.At.X, one.At.Z), PlayerAt)).Cast<CreatureModule.SeenCreature?>().FirstOrDefault();
 
-    /// <summary>Something other than a creature hurts the player, at the step it says.</summary>
-    internal void Hurt(int damage, long step, string what)
+    /// <summary>From now on the player hungers and tires as in the game, and the weather can hurt them.</summary>
+    internal void Endure() => survival = grounds.Call(engine =>
     {
-        Player.Vitals.TakeHit(damage, step);
-        Note(what);
+        WorldConditionsModule conditions = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, sky: null, () => false, grounds.Ui);
+        conditions.Start();
+        SurvivalModule made = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, Player, conditions, grounds.Ui,
+            () => Creatures.NearestAwakeHostileMetres(Player.WorldFeetPosition), () => Weather, () => "storm");
+        made.Start();
+        return made;
+    });
+
+    /// <summary>The weather the player stands in, in a run in which they <see cref="Endure"/>.</summary>
+    internal WeatherExposure Weather { get; set; } = WeatherExposure.None;
+
+    /// <summary>The player's hunger, with nothing left in their stomach.</summary>
+    internal SurvivalModule Starving()
+    {
+        Fed(0);
+        return survival!;
+    }
+
+    internal void Fed(double satiety = SurvivalRules.MaximumSatiety) => survival!.Set(satiety, SurvivalRules.MaximumBreathSeconds);
+
+    /// <summary>The live command that strikes the player.</summary>
+    internal void StruckByCommand(int damage) => new CraftDebugModule(() => Player, () => Creatures, () => grounds.Terrain, null!).StrikePlayer(damage);
+
+    /// <summary>Something other than a creature hurts the player, by its own way into the game, at once or for a while, and the health before and after is written.</summary>
+    internal void Hurts(string what, Action how, double seconds = 0)
+    {
+        int before = Player.Vitals.State.Health;
+        grounds.Call(_ => how());
+        Stand(seconds);
+        Note($"{what}: health {before} to {Player.Vitals.State.Health}");
         Observe();
         Advance();
     }
@@ -246,6 +273,7 @@ internal sealed class Arena : IDisposable
         Creatures.Dispose();
         Wildlife.Dispose();
         Combat.Dispose();
+        survival?.Dispose();
         Player.ReturnFromSeparateSpace();
         Player.Dispose();
     });
@@ -278,6 +306,7 @@ internal sealed class Arena : IDisposable
             void Creature()
             {
                 Combat.Update(step);
+                survival?.Update(step);
                 Creatures.Update(step);
                 Wildlife.Update(step);
             }
@@ -291,18 +320,17 @@ internal sealed class Arena : IDisposable
     private static ProductInputEvent Key(KeyboardControl key, InputEdge edge) => new(InputEventKind.Key, edge, InputDevice.Keyboard, InputChannel.Key, default, key,
         default, default, default, default, default, default, default, default, default, default, 0f, 0f, default, default, default, default, default);
 
-    /// <summary>Writes down everyone's place at its time, and whatever changed.</summary>
+    /// <summary>Writes down everyone who is not as they were.</summary>
     private void Observe()
     {
-        bool places = Step % PlaceEverySteps == 0;
-        PlayerSeen(places);
+        PlayerSeen();
         HashSet<string> here = [];
         foreach (CreatureModule.SeenCreature one in Creatures.Seen())
         {
             if (!names.TryGetValue(one.Number, out string? who)) names[one.Number] = who = $"{one.Kind} {named[one.Kind] = named.GetValueOrDefault(one.Kind) + 1}";
             here.Add(who);
             string does = $"{one.Does} {one.Shows} {one.Health}{(one.Look.Length > 0 ? $" {one.Look}" : "")}";
-            Say(who, (one.At.X, one.At.Y - space.Floor + one.Lift, one.At.Z), does, places);
+            Say(who, (one.At.X, one.At.Y - space.Floor + one.Lift, one.At.Z), does);
         }
 
         foreach (string gone in shown.Keys.Where(who => names.ContainsValue(who) && !here.Contains(who)).ToArray())
@@ -311,24 +339,25 @@ internal sealed class Arena : IDisposable
             shown.Remove(gone);
         }
 
-        foreach ((string what, string now) in Creatures.SeenAround()) Say(what, null, now, false);
+        foreach ((string what, string now) in Creatures.SeenAround()) Say(what, null, now);
     }
 
-    private void PlayerSeen(bool places)
+    private void PlayerSeen()
     {
         Vector3 at = Player.WorldFeetPosition;
         PlayerHazards hazards = Player.Hazards;
         string does = $"health {Player.Vitals.State.Health}/{Player.Vitals.MaximumHealth}{(Player.Vitals.IsInvulnerable(Step) ? " spared" : "")} defeats {Player.Vitals.State.Defeats} experience {Player.Progress.Experience}"
             + $"{(hazards.SeizedBy is null ? "" : " held")}{(hazards.Numb ? " numb" : "")}{(hazards.Spores.Marked ? " marked" : "")}"
             + $"{(Lantern.Carried ? $" lantern {Lantern.Phase}" : "")}";
-        Say("player", (at.X, at.Y - space.Floor, at.Z), does, places);
+        Say("player", (at.X, at.Y - space.Floor, at.Z), does);
     }
 
-    private void Say(string who, (double X, double Y, double Z)? at, string does, bool place)
+    private void Say(string who, (double X, double Y, double Z)? at, string does)
     {
-        if (!place && shown.GetValueOrDefault(who) == does) return;
-        shown[who] = does;
-        recording.Line(Step, who, at, does);
+        string seen = Recording.Seen(at, does);
+        if (shown.GetValueOrDefault(who) == seen) return;
+        shown[who] = seen;
+        recording.Line(Step, who, seen);
     }
 
     /// <summary>The hall as a space creatures live in: the debug room's own, with a ruin's doorway in it, that can fall asleep.</summary>

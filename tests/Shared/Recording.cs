@@ -24,9 +24,14 @@ internal sealed class Recording(string run, uint seed)
     }
 
     /// <summary>One line: the step, who it is about, where they stand if anywhere, and what they do.</summary>
-    internal void Line(long step, string who, (double X, double Y, double Z)? at, string what) =>
-        text.Append(step).Append(" | ").Append(who).Append(" | ")
-            .Append(at is (double x, double y, double z) ? $"{Metres(x)} {Metres(y)} {Metres(z)}" : "-").Append(" | ").Append(what).Append('\n');
+    internal void Line(long step, string who, (double X, double Y, double Z)? at, string what) => Line(step, who, Seen(at, what));
+
+    /// <summary>One line: the step, who it is about, and how they are <see cref="Seen"/>.</summary>
+    internal void Line(long step, string who, string seen) => text.Append(step).Append(" | ").Append(who).Append(" | ").Append(seen).Append('\n');
+
+    /// <summary>How someone is seen: where they stand if anywhere, at what pace if the run says it, and what they do.</summary>
+    internal static string Seen((double X, double Y, double Z)? at, string what, double? pace = null) =>
+        (at is (double x, double y, double z) ? $"{Metres(x)} {Metres(y)} {Metres(z)}{(pace is double metres ? $" @{Metres(metres)}" : "")}" : "-") + " | " + what;
 
     /// <summary>Metres to the centimetre, without a minus before nothing.</summary>
     internal static string Metres(double metres) => (Math.Round(metres, 2) + 0d).ToString("F2", CultureInfo.InvariantCulture);
