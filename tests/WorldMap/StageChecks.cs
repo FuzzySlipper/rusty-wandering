@@ -169,9 +169,11 @@ internal static class StageChecks
         const double GapHours = 48, CrossingLagHours = 3;
         double clockHours = StartHours + 500;
         MemoryArchive archive = new();
-        RiverStageModule module = new(continent, () => clockHours, _ => { }, archive);
+        List<WaterBounds> announced = [];
+        RiverStageModule module = new(continent, () => clockHours, announced.AddRange, archive);
         module.Start();
         Ready(module);
+        WaterIsRedrawnWhereItIs(MapRegions.For(continent).Drainage.Network, module, announced);
         clockHours += GapHours;
         module.CatchUp(CrossingLagHours);
         Check.That(clockHours - module.PublishedHours <= CrossingLagHours, $"a crossing's catch-up brings the stage near the clock after a long gap ({clockHours - module.PublishedHours:F1} h behind)");
@@ -186,6 +188,25 @@ internal static class StageChecks
         Check.That(reopened.Readout().Contains("restore=restored@", StringComparison.Ordinal) && reopened.PublishedHours == before!.Hours,
             $"opening the world again carries the saved stage on ({reopened.Readout()})");
         reopened.Dispose();
+    }
+
+    /// <summary>
+    /// What the module says to redraw at its first stage has an area close around each river that is frozen or dry then. An area that
+    /// is only large enough to have it in it somewhere is a wrong one.
+    /// </summary>
+    private static void WaterIsRedrawnWhereItIs(Waterways network, RiverStageModule module, List<WaterBounds> announced)
+    {
+        LandGrid grid = network.Grid;
+        double most = 2 * grid.Spacing;
+        bool Close(double outside, double inside) => outside >= inside && outside <= inside + most;
+        Reach[] changed = [.. network.Reaches.Where(reach => module.At(reach.Id) is { } now && (now.Ice || now.Dry)).Take(200)];
+        int missed = changed.Count(reach =>
+        {
+            (double minX, double maxX) = (reach.Nodes.Min(grid.X), reach.Nodes.Max(grid.X));
+            (double minZ, double maxZ) = (reach.Nodes.Min(grid.Z), reach.Nodes.Max(grid.Z));
+            return !announced.Any(area => Close(-area.MinX, -minX) && Close(area.MaxX, maxX) && Close(-area.MinZ, -minZ) && Close(area.MaxZ, maxZ));
+        });
+        Check.That(changed.Length > 0 && missed == 0, $"frozen and dry rivers are redrawn where they are ({missed} of {changed.Length} missed)");
     }
 
     /// <summary>Processor time the stage's first pass may take.</summary>

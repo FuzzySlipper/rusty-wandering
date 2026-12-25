@@ -166,7 +166,7 @@ internal sealed class RiverStageModule : IProductModule, IWaterStage
                 .Where(pair => pair.Reach >= 0)
                 .GroupBy(pair => pair.Id)
                 .ToDictionary(group => group.Key, group => group.First().Reach);
-            reachBounds = [.. network.Reaches.Select(reach => Bounds(map.Grid, reach.Nodes))];
+            reachBounds = [.. network.Reaches.Select(reach => Bounds(MapSteps.Of(network.Grid), reach.Nodes))];
             reachLakes = network.Lakes
                 .Select(node => (Reach: node.Outflow >= 0 ? node.Outflow : node.Inflows.FirstOrDefault(-1), Area: Bounds(map.Grid, node.Lake.Basin)))
                 .Where(pair => pair.Reach >= 0)
