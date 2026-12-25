@@ -79,7 +79,9 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
     private WildlifeActors? animals;
     private ulong bodySequence;
     private long step;
-    private long lastWakeStep;
+
+    /// <summary>The step the herds near were last looked for; none when the player has just come to the land, or every herd was put to sleep.</summary>
+    private long? lastWakeStep;
     private bool started;
     private string lastEvent = "none";
 
@@ -228,6 +230,7 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
             // The herds live in the walking session (#10876, Do 2) and sleep with it while the player is in another space;
             // hostile animals living in that space are drawn there, with their dead.
             if (awake.Count > 0 || Ambience.Creatures.Count > 0 || fallen.Any(body => body.Space is null)) SleepAll(overworldOnly: true);
+            lastWakeStep = null;
             Vector3 elsewhere = player.WorldPosition;
             Vector2 standing = new(elsewhere.X, elsewhere.Z);
             Decay(standing, time.ElapsedSeconds);
@@ -244,7 +247,8 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
         WorldTime now = clock();
         Vector3 at = player.WorldPosition;
         // An update can admit several steps, so the pass is due on passing a multiple, not only on landing on one.
-        if (step / WakeEverySteps != lastWakeStep / WakeEverySteps || awake.Count == 0)
+        // Where nobody is found it is no oftener: the search is dear, and most of the land has no herd in reach.
+        if (lastWakeStep is not long last || step / WakeEverySteps != last / WakeEverySteps)
         {
             lastWakeStep = step;
             long waking = Stopwatch.GetTimestamp();
@@ -794,6 +798,7 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
     internal string SleepAll(bool overworldOnly = false)
     {
         foreach (WildlifeHerd herd in awake.ToArray()) Release(herd);
+        lastWakeStep = null;
         ForgetFallen(body => !overworldOnly || body.Space is null);
         // The caves' small creatures go too, and come again from their homes when the caves are taken up afresh.
         Ambience.Remove(_ => true);

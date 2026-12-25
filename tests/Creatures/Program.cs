@@ -8,6 +8,7 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
 (string Name, Action Play)[] runs =
 [
     .. HerdRuns.All.Select(run => ($"B-{run.Kind}", (Action)(() => HerdRuns.Run(pasture.Value, run.Kind, run.Notices, run.Always)))),
+    ("the search for herds", () => HerdRuns.Search(pasture.Value)),
     ("C-losses", () =>
     {
         // Its own world, since it saves.

@@ -61,6 +61,9 @@ internal sealed class Pasture : IDisposable
     /// <summary>The caves near the player, as the dungeon would tell of them.</summary>
     internal IReadOnlyList<CaveSites> Caves { get; set; } = [];
 
+    /// <summary>How often the wildlife has looked for the herds and caves near.</summary>
+    internal int Looks { get; private set; }
+
     internal long Step { get; private set; }
 
     /// <summary>Times what the herds take, while there is one.</summary>
@@ -209,7 +212,7 @@ internal sealed class Pasture : IDisposable
         WorldTime Now() => new((long)Math.Floor(day), day - Math.Floor(day));
         GameActors actors = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, player, walking, Now);
         if (!healing) actors.HealingDays = double.PositiveInfinity;
-        WildlifeModule wildlife = new(engine, grounds.Content, actors, grounds.Terrain, player, grounds.Frame, walking, Now, cues) { CavesNear = () => Caves };
+        WildlifeModule wildlife = new(engine, grounds.Content, actors, grounds.Terrain, player, grounds.Frame, walking, Now, cues) { CavesNear = Look };
         wildlife.FollowDrawnGround();
         actors.Start();
         wildlife.Start();
@@ -217,6 +220,12 @@ internal sealed class Pasture : IDisposable
         wildlife.KnowWaters(WorldMetres);
         return (player, actors, wildlife);
     });
+
+    private IReadOnlyList<CaveSites> Look()
+    {
+        Looks++;
+        return Caves;
+    }
 
     private void End() => grounds.Call(_ =>
     {

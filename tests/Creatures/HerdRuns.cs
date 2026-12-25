@@ -33,7 +33,7 @@ internal static class HerdRuns
         ("sivatherium", 45, "DE3E4429CB4AF2F1"),
     ];
 
-    private const string AlwaysLost = "B423C5E7EAF2FC4A";
+    private const string AlwaysLost = "9EF1D6DF2F5EF81E";
 
     /// <summary>Run B for one kind.</summary>
     internal static void Run(Grounds grounds, string kind, double notices, string always)
@@ -111,6 +111,30 @@ internal static class HerdRuns
         Visit(kills: 0);
         Cave(field);
         field.Finish(AlwaysLost);
+    }
+
+    /// <summary>The herds near are looked for twice a second and no oftener, also where there are none; and at once when the player comes to the land (#12607).</summary>
+    internal static void Search(Grounds grounds)
+    {
+        const int Seconds = 5, LooksASecond = 2;
+        // Where a run begins, no herd of the world is in reach.
+        using Pasture field = new(grounds, "search");
+        void Looks(int expected, double seconds, string what)
+        {
+            int before = field.Looks;
+            field.Stand(seconds);
+            Check.Equal(0, field.Seen.Count, $"no herd is near: {what}");
+            Check.Equal(expected, field.Looks - before, what);
+        }
+
+        Looks(1, 0.1, "they are looked for at once when the game begins");
+        Looks(Seconds * LooksASecond, Seconds, "then twice a second");
+        field.Room(true);
+        Looks(0, Seconds, "not from a debug room");
+        int before = field.Looks;
+        field.Room(false);
+        Check.Equal(1 + LooksASecond, field.Looks - before, "at once when the player is back, and on from there");
+        Looks(Seconds * LooksASecond, Seconds, "then twice a second again");
     }
 
     /// <summary>The player looks for a herd of the world round its home, since its range is wider than an awake herd is seen from.</summary>
