@@ -183,6 +183,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void CreateWorld()
     {
+        // Living world-space particles move with the frame when the origin rebases; backdrop particles stay put (#12604).
+        frame.Rebased += ShiftParticles;
         terrain = new TerrainWorld(context.Engine, context.Content, worlds.Current.Map.Configuration, frame, store, ui, worlds.Current.Map,
             TownPlanner.Laid(townContent));
         terrain.Edited += entities.ApplyTerrainEdits;
@@ -503,10 +505,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
     }
 
+    private void ShiftParticles(System.Numerics.Vector3 offset) => engine.Presentation.ShiftParticles(offset);
+
     private void DisposeWorld()
     {
         if (!worldBuilt) return;
         worldBuilt = false;
+        frame.Rebased -= ShiftParticles;
         // Keep DiagnosticSavesSuppressed active while tearing down the old world so a diagnostic fast-forward/step
         // session never flushes its accelerated state through module Dispose() or vehicle Save() calls (#11666).
         store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
@@ -1003,6 +1008,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         mapView?.Dispose();
         if (worldBuilt)
         {
+            frame.Rebased -= ShiftParticles;
             store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
             creatureStyle.Dispose();
             placeStudy.Dispose();

@@ -81,7 +81,7 @@ internal sealed class GrassFireLook : IDisposable
     private readonly Stack<int> freeBurning = new(Enumerable.Range(0, MostBurningDecals).Reverse());
     private readonly (Cell Cell, double At, bool Cold)?[] burnt = new (Cell, double, bool)?[MostBurntDecals];
     private readonly Queue<int> cooling = [];
-    private readonly (Cell Cell, PresentationEmitter Emitter)?[] flames = new (Cell, PresentationEmitter)?[MostFlames];
+    private readonly (Cell Cell, float Heat, PresentationEmitter Emitter)?[] flames = new (Cell, float, PresentationEmitter)?[MostFlames];
     private readonly Stack<int> freeBurnt = new(Enumerable.Range(0, MostBurntDecals).Reverse());
     private int volumesPlaced;
     private RenderResource? flameSprite;
@@ -220,6 +220,7 @@ internal sealed class GrassFireLook : IDisposable
 
         if (shown)
         {
+            Rebase();
             Lights();
         }
     }
@@ -343,6 +344,7 @@ internal sealed class GrassFireLook : IDisposable
                 if (hot.TryGetValue(flame.Cell, out float h))
                 {
                     standing.Add(Centre(flame.Cell));
+                    flames[slot] = (flame.Cell, h, flame.Emitter);
                     engine.Presentation.UpdateEmitter(flame.Emitter, Flame(slot, flame.Cell, h));
                 }
                 else
@@ -374,7 +376,7 @@ internal sealed class GrassFireLook : IDisposable
                 }
 
                 flameSprite ??= engine.Graphics.OpenResource(new RenderResourceRequest(Fires.FrontFlameContentPath, TextureFilter.NearestMipmapped, TextureWrap.Clamp)).Handle;
-                flames[slot] = (cell, engine.Presentation.CreateEmitter(Flame(slot, cell, h)));
+                flames[slot] = (cell, h, engine.Presentation.CreateEmitter(Flame(slot, cell, h)));
                 standing.Add(at);
                 break;
             }
@@ -477,6 +479,14 @@ internal sealed class GrassFireLook : IDisposable
             if (burnt[slot] is { } entry)
             {
                 Place(BurntId(slot), entry.Cell, entry.Cold ? CharRegion(entry.Cell) : CoolingRegion(entry.Cell), entry.Cold ? Vector3.Zero : Cooling(entry.At));
+            }
+        }
+
+        for (int slot = 0; slot < flames.Length; slot++)
+        {
+            if (flames[slot] is { } flame)
+            {
+                engine.Presentation.UpdateEmitter(flame.Emitter, Flame(slot, flame.Cell, flame.Heat));
             }
         }
     }

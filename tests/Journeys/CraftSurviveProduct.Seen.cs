@@ -1,5 +1,9 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Weather;
+using CraftSurvive.Game.Modules.World;
 
 namespace CraftSurvive.Game;
 
@@ -22,6 +26,8 @@ public sealed partial class CraftSurviveProduct
 
     internal Vector3 SeenFeet => player.WorldFeetPosition;
 
+    internal WorldFrame SeenFrame => frame;
+
     internal bool SeenGrounded => player.Grounded;
 
     internal int SeenHealth => player.Vitals.State.Health;
@@ -36,6 +42,27 @@ public sealed partial class CraftSurviveProduct
 
     /// <summary>A route to a column of the world, as a waypoint set there asks for one.</summary>
     internal string Plan(double x, double z) => PlanReadout(x, z);
+
+    /// <summary>Leaves the startup title screen so walking updates run.</summary>
+    internal void BeginPlay() => EnterPlay();
+
+    /// <summary>Teleports the player to a world column, standing over its ground.</summary>
+    internal bool TeleportTo(double x, double z) => player.Teleport(x, terrain.GroundAt(x, z) + 2, z) is not null;
+
+    /// <summary>Places a lit lamp block entity at a world cell so LampLights burns its fire there.</summary>
+    internal void PlaceLitLamp(long x, long y, long z) => entities.Place(BlockEntityKind.Light, new VoxelAddress(x, y, z), 1);
+
+    internal double GroundAt(double x, double z) => terrain.GroundAt(x, z);
+
+    /// <summary>Sets the world clock to an hour of the day (0 = midnight) and moves home to a world point.</summary>
+    internal void SetNightAndHome(double hour, Vector2 homeAt)
+    {
+        conditions.SetHour(hour);
+        home.Set(homeAt);
+    }
+
+    /// <summary>Summons a rain front at a world point so HorizonWeather draws its backdrop cloud body.</summary>
+    internal void SummonHorizonRain(double x, double z) => weather.Field.Summon(WeatherKinds.RainFront, x, z, weather.Hours);
 
     /// <summary>The player kills whoever is about.</summary>
     internal void KillAll()

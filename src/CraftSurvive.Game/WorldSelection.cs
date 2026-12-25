@@ -363,6 +363,7 @@ public sealed partial class CraftSurviveProduct
         simulationDriver = null;
         simulationTime.Reset();
         store.DiagnosticSavesSuppressed = false;
+        frame.Rebased -= ShiftParticles;
         frame = new(); cues = new Cues(); entities = new BlockEntityIndex();
         CreateWorld();
         entityDebug.RegisterStore("craft", player.EntityStore);

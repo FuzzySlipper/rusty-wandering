@@ -84,8 +84,10 @@ internal sealed class TownPresence : IDisposable
         this.towns = towns;
         this.frame = frame;
         this.groundAt = groundAt;
-        frame.Rebased += _ => Relight();
+        frame.Rebased += OnRebased;
     }
+
+    private void OnRebased(Vector3 _) => Relight();
 
     /// <summary>The town standing in the world, if any.</summary>
     internal TownSite? Site => placed?.Site;
@@ -270,21 +272,30 @@ internal sealed class TownPresence : IDisposable
         return look;
     }
 
-    /// <summary>The lamps and chimney smoke, placed afresh in the current drawing frame.</summary>
+    /// <summary>The lamps and chimney smoke, placed or re-anchored in the current drawing frame without discarding living smoke (#12604).</summary>
     private void Relight()
     {
         if (placed is null) return;
-        Unlight(placed);
         for (int i = 0; i < placed.Lamps.Count; i++)
         {
             LightDescriptor lamp = new(LightKind.Point, LampColour, LampIntensity, true, Local(placed.Lamps[i]), -Vector3.UnitY,
                 true, LampRange, LampDecay, 0, 0, LightShadowIntent.Disabled, 0, 1, true);
-            placed.Lights.Add(engine.Graphics.CreateLight(new(ProductIds.TownLightBase + (ulong)i, false, 0, lamp)));
+            LightRequest request = new(ProductIds.TownLightBase + (ulong)i, false, 0, lamp);
+            if (i < placed.Lights.Count)
+                engine.Graphics.UpdateLight(new LightUpdateRequest(placed.Lights[i], request));
+            else
+                placed.Lights.Add(engine.Graphics.CreateLight(request));
         }
 
         smokeSprite ??= engine.Graphics.OpenResource(new(SmokeSprite, TextureFilter.Linear, TextureWrap.Clamp)).Handle;
         for (int i = 0; i < placed.Chimneys.Count; i++)
-            placed.Smoke.Add(engine.Presentation.CreateEmitter(Smoke(ProductIds.TownEmitterBase + (ulong)i, Local(placed.Chimneys[i]))));
+        {
+            PresentationParticleDescriptor smoke = Smoke(ProductIds.TownEmitterBase + (ulong)i, Local(placed.Chimneys[i]));
+            if (i < placed.Smoke.Count)
+                engine.Presentation.UpdateEmitter(placed.Smoke[i], smoke);
+            else
+                placed.Smoke.Add(engine.Presentation.CreateEmitter(smoke));
+        }
     }
 
     private PresentationParticleDescriptor Smoke(ulong id, Vector3 at) => new()
@@ -334,6 +345,7 @@ internal sealed class TownPresence : IDisposable
     /// <summary>Releases everything; the caller has already published a snapshot without the town.</summary>
     public void Dispose()
     {
+        frame.Rebased -= OnRebased;
         Release();
         foreach (Appearance look in looks.Values) look.Dispose();
         looks.Clear();

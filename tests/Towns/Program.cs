@@ -1270,6 +1270,10 @@ host.Call(engine =>
             engine.Graphics.PublishSnapshot(facts);
             presence.Advance(.5);
             Check.That(!presence.Facts.SequenceEqual(facts), "the hanging signs swing");
+            // Rebasing moves chimney emitters in place without discarding living smoke (#12604).
+            frame.Commit(frame.Origin.X + 1024, frame.Origin.Y, frame.Origin.Z);
+            Check.Equal(lamps, presence.Lights, "every lamp stays lit across a rebase");
+            Check.Equal(emitters + (uint)chimneys, engine.Presentation.Read().ActiveEmitters, "every chimney stays smoking across a rebase");
             presence.Follow(sites, port.Frame.X + 5_000, port.Frame.Z);
             engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
             presence.AfterAppearanceSnapshot();
@@ -1278,6 +1282,8 @@ host.Call(engine =>
         }
 
         presence.Dispose();
+        // A disposed TownPresence has unsubscribed from WorldFrame.Rebased.
+        frame.Commit(0, 0, 0);
         Check.Equal(baseline, engine.Graphics.ReadPresentation(), "standing a town twice and disposing leaves nothing behind");
     });
 
