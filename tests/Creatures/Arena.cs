@@ -97,6 +97,9 @@ internal sealed class Arena : IDisposable
 
     internal long Step { get; private set; }
 
+    /// <summary>Times what the creatures, the herds and the player's blows take, while there is one.</summary>
+    internal Cost? Cost { get; set; }
+
     internal Vector2 PlayerAt => new(Player.WorldFeetPosition.X, Player.WorldFeetPosition.Z);
 
     internal IReadOnlyList<CreatureModule.SeenCreature> Seen => Creatures.Seen();
@@ -272,9 +275,15 @@ internal sealed class Arena : IDisposable
             Step++;
             ProductStep step = new(Step, 1, 1d / StepsPerSecond);
             Lantern.Step(step.ElapsedSeconds);
-            Combat.Update(step);
-            Creatures.Update(step);
-            Wildlife.Update(step);
+            void Creature()
+            {
+                Combat.Update(step);
+                Creatures.Update(step);
+                Wildlife.Update(step);
+            }
+
+            if (Cost is null) Creature();
+            else Cost.Of(Creature);
         });
         if (!asleep) Observe();
     }

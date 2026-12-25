@@ -58,6 +58,9 @@ internal sealed class Pasture : IDisposable
 
     internal long Step { get; private set; }
 
+    /// <summary>Times what the herds take, while there is one.</summary>
+    internal Cost? Cost { get; set; }
+
     internal Vector2 PlayerAt => new(Player.WorldFeetPosition.X, Player.WorldFeetPosition.Z);
 
     internal IReadOnlyList<WildlifeModule.SeenAnimal> Seen => Wildlife.SeenAnimals();
@@ -170,7 +173,12 @@ internal sealed class Pasture : IDisposable
         long before = Step;
         Step += steps;
         day += (double)steps / StepsPerSecond / DaySeconds;
-        grounds.Call(_ => Wildlife.Update(new ProductStep(Step, steps, 1d / StepsPerSecond)));
+        void Herds() => Wildlife.Update(new ProductStep(Step, steps, 1d / StepsPerSecond));
+        grounds.Call(_ =>
+        {
+            if (Cost is null) Herds();
+            else Cost.Of(Herds);
+        });
         long every = (long)(placeEverySeconds * StepsPerSecond);
         Observe(places: Step / every != before / every);
     }

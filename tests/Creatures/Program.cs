@@ -3,6 +3,7 @@ using CraftSurvive.Game.Tests;
 
 // Long fixed runs of the game's own creatures, in a hall without a window (#12606). Each run is written down as it is seen
 // and compared with what it always came to. With names given, only those runs are played; RECORD_RUNS=<folder> writes them out.
+// `-- cost` plays none of them and shows what an update takes.
 Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(Pasture.Seed, Pasture.WorldMetres));
 (string Name, Action Play)[] runs =
 [
@@ -18,6 +19,12 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
     ("G-defeat", () => DefeatRun.Run(hall.Value)),
     .. SpecialRuns.All.Select(run => (run.Name, (Action)(() => SpecialRuns.Run(hall.Value, run.Name)))),
 ];
+if (args is ["cost"])
+{
+    Cost.Show(hall.Value, pasture.Value);
+    return 0;
+}
+
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))
 {
     Stopwatch clock = Stopwatch.StartNew();
