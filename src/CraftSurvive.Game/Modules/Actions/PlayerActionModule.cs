@@ -188,6 +188,7 @@ internal sealed class PlayerActionModule : IDisposable
             if (outcome.StartsWith("refused", StringComparison.Ordinal)) Refuse($"cast: {outcome}");
             else Accept($"cast: {outcome}");
         },
+        WouldRefuseCast = () => Casting is null ? "Casting is not ready" : Casting.WouldRefuseCast("composed"),
         OpenRadial = () => OpenRadial?.Invoke(),
         OpenScreen = tab => OpenScreen?.Invoke(tab),
         UseHotbar = UseSelected,
@@ -208,6 +209,7 @@ internal sealed class PlayerActionModule : IDisposable
             Settle("rest", outcome, survival.RestsRefused > refusedBefore);
             return outcome;
         },
+        WouldRefuseRest = () => survival.WouldRefuseRest(),
         Talk = () =>
         {
             if (Talk?.Invoke() == true)
@@ -225,6 +227,7 @@ internal sealed class PlayerActionModule : IDisposable
             Settle("enter", outcome, dungeons.Refused > refusedBefore, Cue.Portal);
             return outcome;
         },
+        WouldRefuseEnterCave = () => dungeons.WouldRefuseEnter(),
         LeaveCave = () =>
         {
             long refusedBefore = dungeons.Refused;
@@ -232,6 +235,7 @@ internal sealed class PlayerActionModule : IDisposable
             Settle("leave", outcome, dungeons.Refused > refusedBefore, Cue.Portal);
             return outcome;
         },
+        WouldRefuseLeaveCave = () => dungeons.WouldRefuseLeave(),
         ResolveDirection = word => player.ResolveDirection(word),
     });
 
@@ -1238,7 +1242,11 @@ internal sealed class PlayerActionModule : IDisposable
             Refusal? refusal = Unified.Catalog.Ask(asked);
             if (refusal is Refusal why && applied + refused == before)
             {
-                Refuse(why.Why);
+                bool isInternalUse = string.Equals(asked.Do, "use-slot", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(asked.Do, "use-item", StringComparison.OrdinalIgnoreCase);
+                Refuse(isInternalUse || why.Why.StartsWith($"{asked.Do}:", StringComparison.OrdinalIgnoreCase)
+                    ? why.Why
+                    : $"{asked.Do}: {why.Why}");
             }
         }
         finally
@@ -1582,9 +1590,7 @@ internal sealed class PlayerActionModule : IDisposable
     private string? WouldRefuseBoundFormula(string id)
     {
         if (Casting is null) return "Casting is not ready";
-        if (id != "composed" && !Casting.Formulas.Any(f => string.Equals(f.Id, id, StringComparison.Ordinal)))
-            return $"Unknown formula \"{id}\"";
-        return null;
+        return Casting.WouldRefuseCast(id);
     }
 
     private string ExecuteBoundTechnique(string id)
@@ -1707,7 +1713,9 @@ internal sealed class PlayerActionModule : IDisposable
     {
         if (Unified.Catalog.Ask(new RustyWorlds.Playing.Asked(actionName)) is RustyWorlds.Playing.Refusal refusal)
         {
-            Refuse(refusal.Why);
+            Refuse(refusal.Why.StartsWith($"{actionName}:", StringComparison.OrdinalIgnoreCase)
+                ? refusal.Why
+                : $"{actionName}: {refusal.Why}");
         }
     }
 

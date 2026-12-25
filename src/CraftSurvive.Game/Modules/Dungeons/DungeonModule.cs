@@ -337,17 +337,24 @@ internal sealed partial class DungeonModule : IProductModule
     }
 
     /// <summary>Starts loading the dungeon behind the entrance the player stands at.</summary>
-    internal string Enter()
+    /// <summary>Non-mutating eligibility check shared by <see cref="Enter"/> and hotbar/action previews (#12729 R12729-6).</summary>
+    internal string? WouldRefuseEnter()
     {
         if (state != DungeonState.Outside || player.InSeparateSpace)
+            return "enter refused: already in a dungeon";
+        if (NearestEntrance() is null)
+            return string.Create(CultureInfo.InvariantCulture, $"enter refused: no dungeon entrance within {EnterReachMetres:F0} m");
+        return null;
+    }
+
+    internal string Enter()
+    {
+        if (WouldRefuseEnter() is string why)
         {
-            return Refuse("enter refused: already in a dungeon");
+            return Refuse(why);
         }
 
-        if (NearestEntrance() is not PoiSite entrance)
-        {
-            return Refuse(string.Create(CultureInfo.InvariantCulture, $"enter refused: no dungeon entrance within {EnterReachMetres:F0} m"));
-        }
+        PoiSite entrance = NearestEntrance()!.Value;
 
         // Every entrance has its own dungeon: the world's seed and the entrance's place decide it.
         entranceSeed = seedOverride ?? DungeonSeed(terrain.SaveIdentity.Seed, entrance);
@@ -2088,18 +2095,23 @@ internal sealed partial class DungeonModule : IProductModule
         Close(reason);
     }
 
+    /// <summary>Non-mutating eligibility check shared by <see cref="Leave"/> and hotbar/action previews (#12729 R12729-6).</summary>
+    internal string? WouldRefuseLeave()
+    {
+        if (state != DungeonState.Inside || space is null)
+            return "leave refused: not in a dungeon";
+        double distance = Vector3.Distance(player.WorldFeetPosition, DungeonSpace.InSession(space.Layout.Exit));
+        if (distance > LeaveReachMetres)
+            return string.Create(CultureInfo.InvariantCulture, $"leave refused: the way out is {distance:F0} m away");
+        return null;
+    }
+
     /// <summary>Leaves the dungeon from its way out, back to the entrance.</summary>
     internal string Leave()
     {
-        if (state != DungeonState.Inside || space is null)
+        if (WouldRefuseLeave() is string why)
         {
-            return Refuse("leave refused: not in a dungeon");
-        }
-
-        double distance = Vector3.Distance(player.WorldFeetPosition, DungeonSpace.InSession(space.Layout.Exit));
-        if (distance > LeaveReachMetres)
-        {
-            return Refuse(string.Create(CultureInfo.InvariantCulture, $"leave refused: the way out is {distance:F0} m away"));
+            return Refuse(why);
         }
 
         player.ReturnFromSeparateSpace();

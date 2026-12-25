@@ -115,6 +115,26 @@ internal sealed class ChemistryCasting : IProductModule
         return outcome;
     }
 
+    /// <summary>Non-mutating eligibility check shared by <see cref="Cast"/>, <see cref="CastFormula"/>, and hotbar/action previews (#12729 R12729-6).</summary>
+    internal string? WouldRefuseCast(string? formulaId = null)
+    {
+        if (!string.IsNullOrEmpty(formulaId)
+            && !string.Equals(formulaId, "composed", StringComparison.Ordinal)
+            && !chemistry.Formulas.Any(known => known.Id == formulaId))
+        {
+            return $"no formula '{formulaId}'; formulas: {string.Join(", ", chemistry.Formulas.Select(known => known.Id))}";
+        }
+
+        float reach = chemistry.Settings.Casting.Reach;
+        TerrainPick pick = aim(reach);
+        if (pick.Outcome != TerrainPickOutcome.Picked)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"aim at the ground within {reach:0} m to cast");
+        }
+
+        return null;
+    }
+
     private string CastAtAim(Formula formula)
     {
         float reach = chemistry.Settings.Casting.Reach;

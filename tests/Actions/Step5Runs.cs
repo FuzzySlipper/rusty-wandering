@@ -561,19 +561,53 @@ internal static class Step5Runs
         Check.Equal($"refused: {WanderingActions.NeedBuildToolRefusal}", harness.Call(p => p.ProbeActions.ExecuteWords("place wall")),
             "stowed BlacksmithHammer refuses 'place wall' cleanly (#12729)");
 
-        // 6. R12729-5: Bind the shipped Formula "torch" (from content/game/chemistry/formulas.json) to an empty slot,
-        //    save & reload, aim at reachable overworld ground, and activate it from the hotbar -> actually casts!
+        // 6. R12729-5 & R12729-6: Bind Rest, Enter Cave, Leave Cave, and shipped Formula "torch" outdoors in daylight;
+        //    verify EVERY slot dims with its exact execution refusal on idle projection and flips usable=true when conditions recover!
+        harness.Call(p => p.ProbeConditions.SetHour(12d)); // Daylight outdoors
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":4,"kind":"action","id":"rest"}"""));
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":5,"kind":"action","id":"enter"}"""));
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":6,"kind":"action","id":"leave"}"""));
         harness.Update(InputEvents.UiAction("""{"action":"bind","slot":7,"kind":"formula","id":"torch"}"""));
         Check.Equal("formula", harness.Product.ProbeActions.SharedHotbar[8]?.Do, "slot 7 binds formula Asked (R12729-5)");
         Check.Equal("torch", harness.Product.ProbeActions.SharedHotbar[8]?.To, "slot 7 targets shipped 'torch' formula (R12729-5)");
+
+        // Aim into the sky in daylight outdoors -> ALL FOUR slots MUST dim with exact execution refusals!
         harness.Call(p =>
         {
             Check.That(p.ProbeActions.SaveHotbarNow(), "save hotbar with shipped torch formula (R12729-5)");
             p.ProbeActions.RestoreHotbarNow();
+            p.ProbePlayer.LookTo(0d, 1.35d); // Aim into sky
+        });
+        harness.Update(); // Pure idle update
+        Check.Equal("torch", harness.Product.ProbeActions.SharedHotbar[8]?.To, "shipped 'torch' formula survives save/reload (R12729-5)");
+        Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> outdoorProjection = ReadProjectedHotbar(harness.LatestProjectionJson());
+        Check.That(!outdoorProjection[4].Usable
+            && outdoorProjection[4].Refusal.Contains("it is not night", StringComparison.OrdinalIgnoreCase),
+            $"Rest dims in daylight with execution reason on idle projection (usable={outdoorProjection[4].Usable}, refusal='{outdoorProjection[4].Refusal}', R12729-6)");
+        Check.That(!outdoorProjection[5].Usable
+            && outdoorProjection[5].Refusal.Contains("no dungeon entrance within", StringComparison.OrdinalIgnoreCase),
+            $"Enter Cave dims away from entrance with execution reason on idle projection (usable={outdoorProjection[5].Usable}, refusal='{outdoorProjection[5].Refusal}', R12729-6)");
+        Check.That(!outdoorProjection[6].Usable
+            && outdoorProjection[6].Refusal.Contains("not in a dungeon", StringComparison.OrdinalIgnoreCase),
+            $"Leave Cave dims outdoors with execution reason on idle projection (usable={outdoorProjection[6].Usable}, refusal='{outdoorProjection[6].Refusal}', R12729-6)");
+        Check.That(!outdoorProjection[7].Usable
+            && outdoorProjection[7].Refusal.Contains("aim at the ground within", StringComparison.OrdinalIgnoreCase),
+            $"Formula 'torch' dims when aimed into sky with CastAtAim reason on idle projection (usable={outdoorProjection[7].Usable}, refusal='{outdoorProjection[7].Refusal}', R12729-6)");
+
+        // Flip to night AND aim down at reachable ground -> pure idle update flips BOTH Rest and Formula 'torch' to usable=true!
+        harness.Call(p =>
+        {
+            p.ProbeConditions.SetHour(23d); // Nighttime
             p.ProbePlayer.LookTo(0d, -0.68d); // Aim at reachable overworld ground
         });
-        harness.Update();
-        Check.Equal("torch", harness.Product.ProbeActions.SharedHotbar[8]?.To, "shipped 'torch' formula survives save/reload (R12729-5)");
+        harness.Update(); // ZERO claims, ZERO selects -> idle projection refreshes automatically!
+        outdoorProjection = ReadProjectedHotbar(harness.LatestProjectionJson());
+        Check.That(outdoorProjection[4].Usable && outdoorProjection[4].Refusal.Length == 0,
+            $"Rest flips to usable=true on idle projection at night (refusal='{outdoorProjection[4].Refusal}', R12729-6)");
+        Check.That(outdoorProjection[7].Usable && outdoorProjection[7].Refusal.Length == 0,
+            $"Formula 'torch' flips to usable=true on idle projection when aimed at ground (refusal='{outdoorProjection[7].Refusal}', R12729-6)");
+
+        // Activate saved Formula 'torch' from hotbar -> casts cleanly!
         harness.Update(InputEvents.Key(KeyboardControl.Digit8, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit8, InputEdge.Released));
         Check.That(harness.Product.ProbeActions.Readout().Contains("last=formula: Torch on ", StringComparison.Ordinal),
             $"activating saved Formula 'torch' aimed at reachable ground casts cleanly (got '{harness.Product.ProbeActions.Readout()}', R12729-5)");

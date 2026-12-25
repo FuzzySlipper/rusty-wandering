@@ -50,6 +50,7 @@ internal sealed class WanderingActionBindings
     internal Action<bool>? SetAiming { get; init; }
     internal Func<bool>? IsAimSwitched { get; init; }
     internal Action? Cast { get; init; }
+    internal Func<string?>? WouldRefuseCast { get; init; }
     internal Action? OpenRadial { get; init; }
     internal Action<string>? OpenScreen { get; init; }
     internal Action? UseHotbar { get; init; }
@@ -64,9 +65,12 @@ internal sealed class WanderingActionBindings
     internal Func<string, string?>? WouldRefuseTechnique { get; init; }
     internal Func<int, bool>? SelectCombatWeapon { get; init; }
     internal Func<string?>? Rest { get; init; }
+    internal Func<string?>? WouldRefuseRest { get; init; }
     internal Func<string?>? Talk { get; init; }
     internal Func<string?>? EnterCave { get; init; }
+    internal Func<string?>? WouldRefuseEnterCave { get; init; }
     internal Func<string?>? LeaveCave { get; init; }
+    internal Func<string?>? WouldRefuseLeaveCave { get; init; }
     internal Func<string, Vector3?>? ResolveDirection { get; init; }
 }
 
@@ -418,7 +422,12 @@ internal sealed class WanderingActions : IDisposable
         catalog.Add(new WorldPlayerAction("cast", "Cast composed formula", _ =>
         {
             bindings.Cast?.Invoke();
-        }));
+        })
+        {
+            Refuses = _ => bindings.WouldRefuseCast?.Invoke() is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+        });
 
         catalog.Add(new WorldPlayerAction("radial", "Open the Command Radial", _ =>
         {
@@ -513,7 +522,12 @@ internal sealed class WanderingActions : IDisposable
         catalog.Add(new WorldPlayerAction("rest", "Rest until dawn", _ =>
         {
             lastWordOutcome = bindings.Rest?.Invoke() ?? string.Empty;
-        }));
+        })
+        {
+            Refuses = _ => bindings.WouldRefuseRest?.Invoke() is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+        });
 
         catalog.Add(new WorldPlayerAction("talk", "Talk to who you face", _ =>
         {
@@ -523,12 +537,22 @@ internal sealed class WanderingActions : IDisposable
         catalog.Add(new WorldPlayerAction("enter", "Enter cave or dungeon", _ =>
         {
             lastWordOutcome = bindings.EnterCave?.Invoke() ?? string.Empty;
-        }));
+        })
+        {
+            Refuses = _ => bindings.WouldRefuseEnterCave?.Invoke() is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+        });
 
         catalog.Add(new WorldPlayerAction("leave", "Leave cave or dungeon", _ =>
         {
             lastWordOutcome = bindings.LeaveCave?.Invoke() ?? string.Empty;
-        }));
+        })
+        {
+            Refuses = _ => bindings.WouldRefuseLeaveCave?.Invoke() is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+        });
     }
 
     /// <summary>Routes one physical <see cref="ActionEvent"/> from <see cref="PlayerControls.Happened"/> into <see cref="Presses"/>.</summary>

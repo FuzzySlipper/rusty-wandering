@@ -33,6 +33,8 @@ public sealed partial class CraftSurviveProduct
 
     internal SurvivalModule ProbeSurvival => survival;
 
+    internal WorldConditionsModule ProbeConditions => conditions;
+
     internal WanderingOptions ProbeOptions => options;
 
     internal TerrainWorld ProbeTerrain => terrain;

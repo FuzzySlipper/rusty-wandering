@@ -157,22 +157,24 @@ internal sealed class SurvivalModule : IProductModule
     /// while defeated. The night passes at once; health comes back while there is food to pay for it.
     /// </summary>
     /// <param name="meal">Food eaten from what is carried as hunger comes during the night, if any.</param>
-    internal string Rest(Func<SurvivalState, SurvivalState>? meal = null)
+    /// <summary>Non-mutating eligibility check shared by <see cref="Rest"/> and hotbar/action previews (#12729 R12729-6).</summary>
+    internal string? WouldRefuseRest()
     {
         if (player.Vitals.IsDown)
-        {
-            return RefuseRest("rest refused: the player is down");
-        }
-
+            return "rest refused: the player is down";
         if (!conditions.IsNight)
-        {
-            return RefuseRest("rest refused: it is not night");
-        }
-
+            return "rest refused: it is not night";
         double nearest = nearestHostileMetres();
         if (nearest < SurvivalRules.RestSafetyMetres)
+            return string.Create(CultureInfo.InvariantCulture, $"rest refused: a hostile creature is {nearest:F0} m away");
+        return null;
+    }
+
+    internal string Rest(Func<SurvivalState, SurvivalState>? meal = null)
+    {
+        if (WouldRefuseRest() is string why)
         {
-            return RefuseRest(string.Create(CultureInfo.InvariantCulture, $"rest refused: a hostile creature is {nearest:F0} m away"));
+            return RefuseRest(why);
         }
 
         double seconds = Sky.WorldClock.SecondsUntil(conditions.Time.DayFraction, Sky.WorldClock.WakingFraction);
