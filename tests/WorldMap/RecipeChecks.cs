@@ -119,6 +119,22 @@ internal static class RecipeChecks
         Check.That(Refuses(() => MapSimulation.Run(configuration, MapRecipe.Default, cut)), "generation refuses a design whose rules cannot hold");
     }
 
+    /// <summary>
+    /// The valley rules are a continent's (<see cref="ValleyRecipe"/>): a regional map never reads them, also when a tool draws it to a design.
+    /// </summary>
+    internal static void RegionalMapsReadNoValleyRules()
+    {
+        TerrainConfiguration configuration = new(Seed, Size);
+        ContinentDesign small = ContinentDesign.Builtin(ContinentDesign.FrontierName) with { NeckWidthMetres = [0, Size] };
+        MapRecipe without = MapRecipe.Default with { Valleys = new() { Incision = 0, RefineSteps = 3, ValleyRock = 0, Snowmelt = 0 } };
+        foreach (ContinentDesign? design in new[] { null, small })
+        {
+            ulong with = new WorldMap(configuration, MapSimulation.Run(configuration, MapRecipe.Default, design)).Fingerprint;
+            Check.That(with == new WorldMap(configuration, MapSimulation.Run(configuration, without, design)).Fingerprint,
+                $"a regional map {(design is null ? "from its seed" : "drawn to a design")} is the same whatever the valley rules say");
+        }
+    }
+
     private static bool Refuses(Action action)
     {
         try

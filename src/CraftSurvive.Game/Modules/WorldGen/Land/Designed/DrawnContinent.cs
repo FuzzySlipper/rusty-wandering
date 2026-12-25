@@ -165,10 +165,10 @@ internal static class DrawnContinent
         if (!topology.Holds(design)) throw new InvalidOperationException($"Continent design '{design.Name}' generated land that breaks its rules: {topology}.");
         return (relief, scale);
 
-        // Rain that falls as snow wears harder (#11271), but only here: the saved discharge is routed from the plain rain.
+        // Rain that falls as snow wears harder (#11271), but only on a continent and only here: the saved discharge is routed from the plain rain.
         double[] Melted(LandGrid at, double[] h, double[] rain, double? metres)
         {
-            if (metres is not double unit || recipe.Valleys.Snowmelt <= 0) return rain;
+            if (metres is not double unit || !mapScale.Continental || recipe.Valleys.Snowmelt <= 0) return rain;
             for (int i = 0; i < at.Count; i++)
                 rain[i] *= ValleyRules.MeltWeight(climate.Temperature(at.X(i), at.Z(i), at.Radius, shore + (Math.Max(0, h[i]) * unit), peak), recipe.Valleys.Snowmelt);
             return rain;

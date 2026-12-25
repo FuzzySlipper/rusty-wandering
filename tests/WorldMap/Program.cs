@@ -192,6 +192,7 @@ finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
 Check.Section("generation recipe", RecipeChecks.DefaultsAreTheGeneratorsOwn);
 Check.Section("continent design", RecipeChecks.DesignsDrawTheContinent);
 Check.Section("continent design topology", RecipeChecks.DesignTopologyIsEnforced);
+Check.Section("regional maps and the valley rules", RecipeChecks.RegionalMapsReadNoValleyRules);
 Check.Section("continent design frontier", FrontierChecks.DesignsKeepTheirWayOpen);
 Check.Section("rock model and influence rules", InfluenceChecks.Rules);
 Check.Section("the great river's course (#11426)", GreatRiverChecks.Rules);
