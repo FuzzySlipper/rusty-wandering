@@ -62,19 +62,13 @@ internal static class PeopleDebugOverlays
     internal static IReadOnlyList<IDebugOverlayLayer> CreateLayers(
         Func<TownPeopleSim?> getSim,
         Func<TrailNetwork?> getTrails,
-        Func<IReadOnlyList<ResolvedNotable>> getNotables,
-        Func<ulong> getWorldSeed,
-        Func<WorldTime> getTime,
-        Func<double, double, double> groundAt,
-        PeopleCatalog catalog)
+        Func<Vector3, float, IReadOnlyList<ActiveTownPersonSnapshot>> travellersNear,
+        Func<double, double, double> groundAt)
     {
         ArgumentNullException.ThrowIfNull(getSim);
         ArgumentNullException.ThrowIfNull(getTrails);
-        ArgumentNullException.ThrowIfNull(getNotables);
-        ArgumentNullException.ThrowIfNull(getWorldSeed);
-        ArgumentNullException.ThrowIfNull(getTime);
+        ArgumentNullException.ThrowIfNull(travellersNear);
         ArgumentNullException.ThrowIfNull(groundAt);
-        ArgumentNullException.ThrowIfNull(catalog);
 
         return
         [
@@ -93,7 +87,7 @@ internal static class PeopleDebugOverlays
                 TrailsLayerName,
                 GroupName,
                 "WalkedTrails smoothed overland roads and live OnTrail travellers near observer focus",
-                (ctx, items) => CollectTrails(getTrails(), getNotables(), getWorldSeed(), getTime(), groundAt, catalog, ctx, items)),
+                (ctx, items) => CollectTrails(getTrails(), travellersNear, groundAt, ctx, items)),
         ];
     }
 
@@ -227,11 +221,8 @@ internal static class PeopleDebugOverlays
 
     internal static void CollectTrails(
         TrailNetwork? trails,
-        IReadOnlyList<ResolvedNotable> notables,
-        ulong worldSeed,
-        WorldTime time,
+        Func<Vector3, float, IReadOnlyList<ActiveTownPersonSnapshot>> travellersNear,
         Func<double, double, double> groundAt,
-        PeopleCatalog catalog,
         DebugOverlayContext context,
         List<OverlayItem> items)
     {
@@ -264,9 +255,7 @@ internal static class PeopleDebugOverlays
             }
         }
 
-        IReadOnlyList<ActiveTownPersonSnapshot> travellers = WorldNotables.TrailTravellersNear(
-            notables, worldSeed, time, context.FocusWorldPos, (float)TrailOverlayRadiusMetres, groundAt, catalog);
-        foreach (ActiveTownPersonSnapshot traveller in travellers)
+        foreach (ActiveTownPersonSnapshot traveller in travellersNear(context.FocusWorldPos, (float)TrailOverlayRadiusMetres))
         {
             Vector3 feet = context.WorldToLocal(traveller.WorldPos);
             Vector3 top = feet + new Vector3(0f, ActorBeaconHeightMetres + 0.6f, 0f);

@@ -21,12 +21,12 @@ namespace CraftSurvive.Game;
 public sealed partial class CraftSurviveProduct
 {
     private const string CultureCatalogPath = "culture/catalog.json";
-    private const float TrailTravellerReachMetres = 160f;
     private const string TrailPresenceKey = "overworld:trails";
 
     private readonly TownCulture townCulture;
     private readonly PeopleCatalog peopleCatalog;
     private TownPeopleSim? townPeople;
+    private TrailFolk? trailFolk;
     private Modules.Combat.TownBlows? townBlows;
     private PeoplePresence? peoplePresence;
     private PeoplePortraitView? peoplePortrait;
@@ -76,7 +76,13 @@ public sealed partial class CraftSurviveProduct
         actors.Folk = folk;
         TownPeopleSim people = new(townContent, peopleCatalog, nav, TownGroundAt, folk);
         townPeople = people;
-        townBlows = new Modules.Combat.TownBlows(actors, frame, cues, people.Struck);
+        TrailFolk trail = new(folk, peopleCatalog, TownGroundAt);
+        trailFolk = trail;
+        townBlows = new Modules.Combat.TownBlows(actors, frame, cues, (one, landed) =>
+        {
+            people.Struck(one, landed);
+            trail.Struck(one);
+        });
         folk.Came = (one, actor) => actor.Add(townBlows.On(one));
         peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world), peopleCatalog.Archetypes, peopleCatalog.Animations);
         peoplePortrait = new PeoplePortraitView(engine);
@@ -131,10 +137,13 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Advances <see cref="TownPeopleSim"/> by one bounded step without re-syncing parahuman presentation (#11666).</summary>
     private void StepTownPeopleSim(double deltaSeconds)
     {
-        if (townPeople is null) return;
+        if (townPeople is null || trailFolk is null) return;
         TownSite? active = player.InSeparateSpace ? null : townPresence?.Site;
         object collisionRevision = (terrain.EditRevision, terrain.StaticCollisionRevision, frame.Origin, terrain.WaterRevision);
         IReadOnlyList<ResolvedNotable> notables = ResolveWorldNotables();
+        ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
+        // An explorer who has just arrived is the town's now, and one who sets out is the trail's.
+        trailFolk.HandOver(active?.Key, worldSeed, conditions.Time);
         townPeople.Update(
             active,
             ResolvePeople,
@@ -146,24 +155,16 @@ public sealed partial class CraftSurviveProduct
             notables: notables,
             residencyRevision: terrain.ResidencyRevision,
             pendingResidencyAdmissions: terrain.PendingResidencyAdmissions);
+        if (player.InSeparateSpace) trailFolk.Release();
+        else trailFolk.Update(notables, worldSeed, conditions.Time, player.WorldFeetPosition, deltaSeconds);
     }
 
     /// <summary>Synchronizes <see cref="PeoplePresence"/> and 3D portraits once per rendered frame (#11641, #11666).</summary>
     private void SyncTownPeoplePresence()
     {
-        if (townPeople is null) return;
-        IReadOnlyList<ResolvedNotable> notables = ResolveWorldNotables();
+        if (townPeople is null || trailFolk is null) return;
         IReadOnlyList<ActiveTownPersonSnapshot> townVisible = townPeople.VisiblePeople();
-        IReadOnlyList<ActiveTownPersonSnapshot> trailVisible = player.InSeparateSpace
-            ? []
-            : WorldNotables.TrailTravellersNear(
-                notables,
-                unchecked((ulong)worlds.Current.Map.Configuration.Seed),
-                conditions.Time,
-                player.WorldFeetPosition,
-                TrailTravellerReachMetres,
-                TownGroundAt,
-                peopleCatalog);
+        IReadOnlyList<ActiveTownPersonSnapshot> trailVisible = trailFolk.People();
         IReadOnlyList<ActiveTownPersonSnapshot> combined = trailVisible.Count == 0
             ? townVisible
             : townVisible.Count == 0 ? trailVisible : [.. townVisible, .. trailVisible];
@@ -184,6 +185,7 @@ public sealed partial class CraftSurviveProduct
     {
         peoplePortrait?.Hide(player.ViewCamera);
         townPeople?.Release();
+        trailFolk?.Release();
         peoplePresence?.ReleaseTown();
         cachedKeeperSite = null;
         cachedKeeperRoster = null;
@@ -195,6 +197,8 @@ public sealed partial class CraftSurviveProduct
         peoplePortrait = null;
         townPeople?.Release();
         townPeople = null;
+        trailFolk?.Release();
+        trailFolk = null;
         peoplePresence?.Dispose();
         peoplePresence = null;
         worldNotables = null;
@@ -206,20 +210,22 @@ public sealed partial class CraftSurviveProduct
     private string PeopleLiveReadout(string filter) =>
         !worldBuilt || townPeople is null ? "no world" : townPeople.LiveReadout(filter);
 
-    /// <summary>Test aid: someone of the active town loses so much health as if the player had struck them (#12612).</summary>
+    /// <summary>Test aid: someone of the active town, or on the trail near the player, loses so much health as if the player had struck them (#12612).</summary>
     private string HurtPerson(string who, int points) =>
-        townPeople?.Find(who) is Townsperson one ? townBlows!.Hurt(one, Math.Max(0, points)) : $"nobody here is called '{who}'";
+        (townPeople?.Find(who) ?? trailFolk?.Find(who)) is Townsperson one ? townBlows!.Hurt(one, Math.Max(0, points)) : $"nobody here is called '{who}'";
 
     /// <summary>Creates the People domain debug overlay layers to register with <see cref="DebugOverlayHost"/> (#11668).</summary>
     private IReadOnlyList<IDebugOverlayLayer> CreatePeopleDebugOverlays() =>
         PeopleDebugOverlays.CreateLayers(
             () => townPeople,
             () => worldBuilt && worlds.Current.Map.Scale.Continental ? TrailNetwork.For(worlds.Current.Map) : null,
-            () => worldBuilt ? ResolveWorldNotables() : [],
-            () => worldBuilt ? unchecked((ulong)worlds.Current.Map.Configuration.Seed) : 0UL,
-            () => worldBuilt ? conditions.Time : WorldClock.Start,
-            TownGroundAt,
-            peopleCatalog);
+            TravellersNear,
+            TownGroundAt);
+
+    /// <summary>Everyone on the trail within reach of a place.</summary>
+    private IReadOnlyList<ActiveTownPersonSnapshot> TravellersNear(Vector3 place, float metres) => worldBuilt && trailFolk is not null
+        ? trailFolk.PeopleNear(ResolveWorldNotables(), unchecked((ulong)worlds.Current.Map.Configuration.Seed), conditions.Time, place, metres)
+        : [];
 
     /// <summary>Resolves a resident or nearby overland traveller for <see cref="ObserverCamera"/> follow mode (#11667).</summary>
     private ObserverFollowTarget? ResolveObserverFollowTarget(string idOrName)
@@ -250,11 +256,7 @@ public sealed partial class CraftSurviveProduct
             }
         }
 
-        ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
-        IReadOnlyList<ActiveTownPersonSnapshot> trails = WorldNotables.TrailTravellersNear(
-            ResolveWorldNotables(), worldSeed, conditions.Time,
-            player.WorldFeetPosition, TrailTravellerReachMetres, TownGroundAt, peopleCatalog);
-        ActiveTownPersonSnapshot? traveller = trails
+        ActiveTownPersonSnapshot? traveller = TravellersNear(player.WorldFeetPosition, TrailFolk.ReachMetres)
             .Where(t => t.Person.Id.ShortHex.StartsWith(needle, StringComparison.OrdinalIgnoreCase)
                 || t.Person.FullName.Contains(needle, StringComparison.OrdinalIgnoreCase))
             .Cast<ActiveTownPersonSnapshot?>()
@@ -296,6 +298,7 @@ public sealed partial class CraftSurviveProduct
                 _ => "nowhere",
             };
             WorldNotable n = entry.Notable;
+            if (trailFolk?.Readout(n.Id) is string near) loc += $" {near}";
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
                 $"  {n.Id.ShortHex[..8]} {n.FullName} ({n.NotableId}) role={n.RoleId} shading={n.Shading} trad={n.TraditionId} " +
                 $"look={n.Look.ProfileId} {(entry.Spec.Itinerant ? "itinerant" : "anchored")} {loc}"));

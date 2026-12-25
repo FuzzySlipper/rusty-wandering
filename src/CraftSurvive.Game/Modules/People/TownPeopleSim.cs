@@ -73,11 +73,11 @@ internal sealed class TownPeopleSim
     /// <summary>In-game minute jump larger than this triggers instant analytical reconciliation (sleep, rest, fast travel).</summary>
     internal const long TimeJumpThresholdMinutes = 5;
 
-    private const float WalkSpeedMetresPerSecond = 1.45f;
+    internal const float WalkSpeedMetresPerSecond = 1.45f;
     private const float ShelterWalkSpeedMetresPerSecond = 1.95f;
 
     /// <summary>Someone afraid runs: as fast as the running clip can be slowed to.</summary>
-    private const float RunSpeedMetresPerSecond = 3.9f;
+    internal const float RunSpeedMetresPerSecond = 3.9f;
 
     /// <summary>Whoever is out of doors this near someone who is struck is afraid (#12612).</summary>
     internal const float AfraidWithinMetres = 20f;
@@ -160,7 +160,7 @@ internal sealed class TownPeopleSim
         foreach (Townsperson p in people)
         {
             if (p.State != TownPersonState.IndoorsOffStage)
-                visible.Add(ToSnapshot(p));
+                visible.Add(ToSnapshot(p, nowSeconds));
         }
 
         return visible;
@@ -168,7 +168,7 @@ internal sealed class TownPeopleSim
 
     /// <summary>Snapshot of every resident in the active town (including those indoors).</summary>
     internal IReadOnlyList<ActiveTownPersonSnapshot> AllPeople() =>
-        people.Count == 0 ? [] : [.. people.Select(ToSnapshot)];
+        people.Count == 0 ? [] : [.. people.Select(one => ToSnapshot(one, nowSeconds))];
 
     /// <summary>Looks up one resident's live simulation, doorway, and route state in the active town (#11668).</summary>
     internal bool TryGetDebugSnapshot(PersonId personId, out ActivePersonDebugSnapshot debug)
@@ -178,7 +178,7 @@ internal sealed class TownPeopleSim
             if (p.Person.Id == personId)
             {
                 debug = new ActivePersonDebugSnapshot(
-                    ToSnapshot(p),
+                    ToSnapshot(p, nowSeconds),
                     p.OccupiedDoorAnchor,
                     p.EnteringIndoors,
                     p.WaypointIndex,
@@ -608,7 +608,7 @@ internal sealed class TownPeopleSim
         for (int i = 0; i < people.Count; i++)
         {
             Townsperson live = people[i];
-            if (live.Flinch > 0f) live.Flinch = MathF.Max(0f, live.Flinch - (dt / FlinchSeconds));
+            if (live.StepBody(dt)) continue;
             switch (live.State)
             {
                 case TownPersonState.Walking:
@@ -617,24 +617,14 @@ internal sealed class TownPeopleSim
                 case TownPersonState.Anchored:
                     StepAnchored(live, playerWorldPos, dt);
                     break;
-                case TownPersonState.Down:
-                    live.Fallen = MathF.Min(1f, live.Fallen + (dt / FallSeconds));
-                    break;
                 case TownPersonState.Rising:
-                    StepRising(live, dt);
+                    // On their feet again, and their day says at once where they go.
+                    live.State = TownPersonState.Anchored;
+                    live.GoalWorldPos = live.WorldPos;
+                    stirred = true;
                     break;
             }
         }
-    }
-
-    /// <summary>Someone gets up. On their feet again, their day says at once where they go.</summary>
-    private void StepRising(Townsperson live, float dt)
-    {
-        live.Fallen = MathF.Max(0f, live.Fallen - (dt / FallSeconds));
-        if (live.Fallen > 0f) return;
-        live.State = TownPersonState.Anchored;
-        live.GoalWorldPos = live.WorldPos;
-        stirred = true;
     }
 
     private void StepWalking(Townsperson live, int selfIndex, Vector3 playerWorldPos, float dt)
@@ -916,7 +906,7 @@ internal sealed class TownPeopleSim
         : WalkSpeedMetresPerSecond;
 
     /// <summary>Someone as they are shown. A stride of 1 is a walk, and a run is as much more as it is faster.</summary>
-    private ActiveTownPersonSnapshot ToSnapshot(Townsperson p) => new(
+    internal static ActiveTownPersonSnapshot ToSnapshot(Townsperson p, double nowSeconds) => new(
         p.Person, p.State, p.WorldPos, p.YawRadians, nowSeconds < p.AfraidUntil ? p.Stride * (RunSpeedMetresPerSecond / WalkSpeedMetresPerSecond) : p.Stride,
         p.Activity, p.Reason, p.TargetAnchor, p.OccupiedDoorAnchor ?? p.DoorAnchor)
     {

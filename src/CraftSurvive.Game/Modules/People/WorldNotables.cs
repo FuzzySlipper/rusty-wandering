@@ -34,6 +34,13 @@ internal readonly record struct TrailPosition(
     float YawRadians,
     double Progress);
 
+/// <summary>One way of an explorer from town to town, by their timetable, in seconds of the world's clock (#12613).</summary>
+internal readonly record struct TrailJourney(TrailLeg Leg, double BeginsSeconds, double EndsSeconds)
+{
+    /// <summary>Where they are at a moment: at one of its ends before they set out and once they have arrived.</summary>
+    internal TrailPosition At(double seconds) => WorldNotables.SampleLeg(Leg, (seconds - BeginsSeconds) / (EndsSeconds - BeginsSeconds));
+}
+
 /// <summary>Where a <see cref="WorldNotable"/> stands at one <see cref="WorldTime"/> (#11642).</summary>
 internal readonly record struct NotableWhereabouts(
     NotableLocationKind Kind,
@@ -60,7 +67,6 @@ internal static class WorldNotables
 {
     private const int MaxExplorerCircuitStops = 4;
     private const double MiddayFraction = 0.5;
-    private const float TrailWalkStride = 1.0f;
     private const double MinimumSegmentLengthMetres = 1e-4;
 
     /// <summary>Resolves all world-scope notables deterministically from world seed, walked settlements, and overland <see cref="TrailNetwork"/>.</summary>
@@ -196,90 +202,30 @@ internal static class WorldNotables
         return visiting;
     }
 
-    /// <summary>
-    /// Projects any <c>OnTrail</c> travellers whose interpolated overland position along their active <see cref="TrailLeg"/>
-    /// lies within <paramref name="reachMetres"/> of <paramref name="playerWorldPos"/> into live walking
-    /// <see cref="ActiveTownPersonSnapshot"/>s for <see cref="PeoplePresence"/> (#11642).
-    /// </summary>
-    internal static IReadOnlyList<ActiveTownPersonSnapshot> TrailTravellersNear(
-        IReadOnlyList<ResolvedNotable> notables,
-        ulong worldSeed,
-        WorldTime time,
-        Vector3 playerWorldPos,
-        float reachMetres,
-        Func<double, double, double> groundAt,
-        PeopleCatalog catalog)
-    {
-        ArgumentNullException.ThrowIfNull(notables);
-        ArgumentNullException.ThrowIfNull(groundAt);
-        ArgumentNullException.ThrowIfNull(catalog);
-
-        float reachSq = reachMetres * reachMetres;
-        List<ActiveTownPersonSnapshot> near = [];
-        foreach (ResolvedNotable entry in notables)
-        {
-            NotableWhereabouts where = Locate(entry, worldSeed, time);
-            if (where.Kind != NotableLocationKind.OnTrail || where.ActiveLeg is null || where.TrailAt is not TrailPosition pos)
-                continue;
-
-            float dx = (float)pos.X - playerWorldPos.X;
-            float dz = (float)pos.Z - playerWorldPos.Z;
-            if ((dx * dx) + (dz * dz) > reachSq)
-                continue;
-
-            double y = groundAt(pos.X, pos.Z);
-            WorldNotable n = entry.Notable;
-            PersonRoleSpec role = catalog.Roles[n.RoleId];
-            PersonAnchorRef trailRef = new(0, 0, "trail", where.ActiveLeg.RouteId, "trail", null, null);
-            PersonRecord record = new(
-                n.Id,
-                PersonOriginKind.Notable,
-                where.ActiveLeg.FromKey,
-                $"notable:{n.NotableId}",
-                n.GivenName,
-                n.Surname,
-                $"notable:{n.NotableId}",
-                HouseholdKind.Boarding,
-                n.Gender,
-                n.AgeBand,
-                n.RoleId,
-                n.ScheduleId,
-                n.Shading,
-                n.TraditionId,
-                Wealth.Comfortable,
-                trailRef,
-                null,
-                role.TraitTags,
-                0,
-                0,
-                n.Look,
-                n.RecipeSeed);
-
-            TownAnchor trailAnchor = new(
-                where.ActiveLeg.RouteId,
-                TownAnchorKind.StreetStroll,
-                (pos.X, y, pos.Z),
-                pos.YawRadians,
-                0,
-                0,
-                "trail",
-                null,
-                Covered: false);
-
-            near.Add(new ActiveTownPersonSnapshot(
-                record,
-                TownPersonState.Walking,
-                new Vector3((float)pos.X, (float)y, (float)pos.Z),
-                pos.YawRadians,
-                TrailWalkStride,
-                "stroll",
-                where.ActiveLeg.RouteId,
-                trailAnchor,
-                trailAnchor));
-        }
-
-        return near;
-    }
+    /// <summary>Who an explorer is on their way: the person the towns know, with the trail for a home (#11642).</summary>
+    internal static PersonRecord OnTrail(WorldNotable n, TrailLeg leg, PeopleCatalog catalog) => new(
+        n.Id,
+        PersonOriginKind.Notable,
+        leg.FromKey,
+        $"notable:{n.NotableId}",
+        n.GivenName,
+        n.Surname,
+        $"notable:{n.NotableId}",
+        HouseholdKind.Boarding,
+        n.Gender,
+        n.AgeBand,
+        n.RoleId,
+        n.ScheduleId,
+        n.Shading,
+        n.TraditionId,
+        Wealth.Comfortable,
+        new PersonAnchorRef(0, 0, "trail", leg.RouteId, "trail", null, null),
+        null,
+        catalog.Roles[n.RoleId].TraitTags,
+        0,
+        0,
+        n.Look,
+        n.RecipeSeed);
 
     /// <summary>
     /// Resolves the deterministic <see cref="PersonRecord"/> keeping a named town service (<c>"inn"</c>,
@@ -379,23 +325,31 @@ internal static class WorldNotables
         if (!entry.Spec.Itinerant || entry.CircuitSettlementKeys.Length == 1 || entry.CircuitLegs.Length == 0)
             return new(NotableLocationKind.AtSettlement, entry.CircuitSettlementKeys[0], null);
 
-        int stay = Math.Max(1, entry.Spec.StayDays);
-        int transit = Math.Max(1, entry.Spec.TransitDays);
-        int legDays = stay + transit;
+        if (JourneyOf(entry, worldSeed, time) is TrailJourney journey)
+            return new(NotableLocationKind.OnTrail, null, journey.Leg.RouteId, journey.Leg, journey.At(time.Seconds));
+
+        return new(NotableLocationKind.AtSettlement, entry.CircuitSettlementKeys[StageOf(entry, worldSeed, time).Leg], null);
+    }
+
+    /// <summary>The way an explorer is on by their timetable, or null while they stay somewhere.</summary>
+    internal static TrailJourney? JourneyOf(ResolvedNotable entry, ulong worldSeed, WorldTime time)
+    {
+        if (!entry.Spec.Itinerant || entry.CircuitSettlementKeys.Length < 2 || entry.CircuitLegs.Length == 0) return null;
+        (int leg, int day) = StageOf(entry, worldSeed, time);
+        int onTheWay = day - Math.Max(1, entry.Spec.StayDays);
+        if (onTheWay < 0) return null;
+        double begins = (time.Day - onTheWay) * WorldClock.DaySeconds;
+        return new TrailJourney(entry.CircuitLegs[leg % entry.CircuitLegs.Length], begins, begins + (Math.Max(1, entry.Spec.TransitDays) * WorldClock.DaySeconds));
+    }
+
+    /// <summary>Which part of their round an explorer is on, and how many days into it: first they stay, then they travel.</summary>
+    private static (int Leg, int Day) StageOf(ResolvedNotable entry, ulong worldSeed, WorldTime time)
+    {
+        int legDays = Math.Max(1, entry.Spec.StayDays) + Math.Max(1, entry.Spec.TransitDays);
         int totalCycleDays = legDays * entry.CircuitSettlementKeys.Length;
         int phaseOffset = (int)(TownPopulation.Hash($"notable-phase|{worldSeed}|{entry.Spec.Id}") % (ulong)totalCycleDays);
         int cycleDay = (int)(((time.Day + phaseOffset) % totalCycleDays + totalCycleDays) % totalCycleDays);
-        int legIndex = cycleDay / legDays;
-        int dayInLeg = cycleDay % legDays;
-        string fromKey = entry.CircuitSettlementKeys[legIndex];
-
-        if (dayInLeg < stay)
-            return new(NotableLocationKind.AtSettlement, fromKey, null);
-
-        TrailLeg leg = entry.CircuitLegs[legIndex % entry.CircuitLegs.Length];
-        double progress = Math.Clamp((dayInLeg - stay + time.DayFraction) / transit, 0.0, 1.0);
-        TrailPosition pos = SampleLeg(leg, progress);
-        return new(NotableLocationKind.OnTrail, null, leg.RouteId, leg, pos);
+        return (cycleDay / legDays, cycleDay % legDays);
     }
 
     private static string? ResolveHomeKey(

@@ -312,11 +312,8 @@ internal sealed class PeoplePresence : IDisposable
             return;
         }
 
-        if (!string.Equals(activeTownKey, townKey, StringComparison.Ordinal))
-        {
-            RetireAll();
-            activeTownKey = townKey;
-        }
+        // Whoever comes into town along with the player keeps their body (#12613); those left behind lose theirs below.
+        activeTownKey = townKey;
 
         if (!EnsureResourcesLoaded())
             return;

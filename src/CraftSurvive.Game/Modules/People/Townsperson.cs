@@ -5,7 +5,7 @@ using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>What a person of a town is about (#11640): a part of them among the actors from when they come until they go (#12611).</summary>
+/// <summary>What a person of a town, or an explorer on the trail, is about (#11640): a part of them among the actors from when they come until they go (#12611).</summary>
 internal sealed class Townsperson(PersonRecord person, TownAnchor door)
 {
     internal PersonRecord Person { get; } = person;
@@ -69,6 +69,24 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
         Waypoints = [];
         WaypointIndex = 0;
         EnteringIndoors = false;
+    }
+
+    /// <summary>Their body goes on for a moment: starting at a blow, falling, or getting up.</summary>
+    /// <returns>Whether that is all they do, because they are not on their feet yet.</returns>
+    internal bool StepBody(float seconds)
+    {
+        if (Flinch > 0f) Flinch = MathF.Max(0f, Flinch - (seconds / TownPeopleSim.FlinchSeconds));
+        switch (State)
+        {
+            case TownPersonState.Down:
+                Fallen = MathF.Min(1f, Fallen + (seconds / TownPeopleSim.FallSeconds));
+                return true;
+            case TownPersonState.Rising:
+                Fallen = MathF.Max(0f, Fallen - (seconds / TownPeopleSim.FallSeconds));
+                return Fallen > 0f;
+            default:
+                return false;
+        }
     }
 
     /// <summary>They can stand again: whoever lies in the street begins to get up.</summary>

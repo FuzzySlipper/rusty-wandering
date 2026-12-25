@@ -9,7 +9,7 @@ using RustyWorlds.Walking;
 namespace CraftSurvive.Game.Modules.People;
 
 /// <summary>
-/// The people of the town the player is in, among the actors (#12611). Whoever lives there has the number of their home slot,
+/// The people of the town the player is in, and the explorers on the trail near them, among the actors (#12611). Whoever lives there has the number of their home slot,
 /// and a named visitor the number of their name, so each is the same person every time they are met. Their name, looks and day
 /// come from the town's roster by their <see cref="PersonId"/>, as they do for people nobody has met.
 ///
@@ -90,6 +90,13 @@ internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
 
     /// <summary>Whether someone who was here when the player last was is down, and can't do their work.</summary>
     internal bool IsDown(PersonRecord person) => down.Contains(person.Id);
+
+    /// <summary>Whether somebody who isn't here went down so lately that they can't have got up.</summary>
+    internal bool StillLies(PersonRecord person)
+    {
+        ActorId who = ledger.Know(OriginOf(person));
+        return ledger.FateOf(who) == Fate.Down && roster().Now < ledger.FateSince(who) + LiesSeconds;
+    }
 
     /// <summary>Someone has gone down or got up.</summary>
     internal void FateChanged(Townsperson one, Fate fate)
