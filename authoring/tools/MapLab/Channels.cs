@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 
 namespace MapLab;
 
@@ -41,6 +43,7 @@ internal static class ChannelRun
         WorldMap map = new(configuration, MapSimulation.Run(configuration, MapRecipe.Default, design));
         MapRegions regions = MapRegions.For(map);
         MapDrainage drainage = regions.Drainage;
+        FineLandSettings walked = RegionLand.Numbers(drainage.Valleys);
         Directory.CreateDirectory(output);
         StringBuilder text = new();
         void Line(string line)
@@ -59,7 +62,7 @@ internal static class ChannelRun
         {
             string[] parts = at.Split(',');
             double ax = double.Parse(parts[0], CultureInfo.InvariantCulture), az = double.Parse(parts[1], CultureInfo.InvariantCulture);
-            if (regions.RiverNear(ax, az) is not RiverInfluence near || near.Reach < 0)
+            if (regions.RiverNear(ax, az) is not NearRiver near || near.Reach < 0)
             {
                 Line(Invariant($"no walked river near {ax:F0},{az:F0}"));
                 continue;
@@ -74,7 +77,7 @@ internal static class ChannelRun
             {
                 // The network's surface at its own nodes, against the relief it was eroded from and the tile's ground.
                 double x = drainage.Grid.X(node), z = drainage.Grid.Z(node);
-                double relief = RegionRelief.At(map, x, z, RegionRelief.ResolvedOctaves(MapDrainage.Spacing)).Height;
+                double relief = FineLand.At(map.Land, x, z, FineLand.OctavesFor(MapDrainage.Spacing, walked), walked).Height;
                 Line(Invariant($"  node {node} at {x:F0},{z:F0}: network {drainage.ElevationAt(node):F1} continent {map.Broad(x, z).Elevation:F1} relief {relief:F1} filled {drainage.AggradationAt(node):F1} tile {regions.Blended(x, z).Elevation:F1} lake {map.LakeLevelAt(x, z):F1}"));
             }
             int step = Math.Max(1, (int)Math.Round(SectionSpacing / ShapedSpacing));
@@ -158,7 +161,7 @@ internal static class ChannelRun
                         int node = drainage.Grid.Nearest(p.X, p.Z);
                         double raised = drainage.AggradationAt(node);
                         if (raised > PerchedMetres) perchedFilled++;
-                        overRefined.Add(centre.RiverSurface - RegionRelief.At(map, p.X, p.Z, RegionRelief.Octaves).Height);
+                        overRefined.Add(centre.RiverSurface - FineLand.At(map.Land, p.X, p.Z, walked.Octaves, walked).Height);
                         overTile.Add(centre.RiverSurface - bankBroad);
                         raises.Add(raised);
                     }

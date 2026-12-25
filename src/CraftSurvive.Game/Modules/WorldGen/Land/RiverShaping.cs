@@ -1,124 +1,62 @@
+global using NearRiver = RustyWorlds.Land.NearRiver;
+global using RiverPoint = RustyWorlds.Land.RiverPoint;
 using System.Text;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
-/// One vertex of a river centreline; the water surface never rises downstream. Wet is how much of its water runs on the surface
-/// there (#11330): 1 for a river, 0 along a stretch whose stream has sunk into limestone (<see cref="KarstStreams"/>), and
-/// between the two where it dwindles toward a sink or gathers below a rising.
-/// </summary>
-internal readonly record struct RiverPoint(double X, double Z, double Surface, double HalfWidth, double Depth, double Wet = 1);
-
-/// <summary>
-/// Pure river-reach shaping and drainage-shape serialization shared between <see cref="MapRivers"/>, <see cref="MapDrainage"/>
-/// and the golden-seed wildlife chart (#10616): turns a reach's lattice points into the smoothed, resampled, meandering
-/// <see cref="RiverPoint"/> sequence that gameplay uses.
+/// This game's numbers for rivers and lakes, and how a reach becomes a winding line. Rusty Worlds draws the line and knows what a
+/// river is (<see cref="RiverPoint"/>, <see cref="NearRiver"/>); its <c>Wet</c> is 1 for a river and 0 along a stretch whose stream has
+/// sunk into limestone (#11330, <see cref="KarstStreams"/>).
 /// </summary>
 internal static class RiverShaping
 {
-    internal const double WetStart = 0.5, WetFull = 0.9;
+    /// <summary>
+    /// The water's numbers. <c>Runoff</c> is the world's water budget (#9874): a temperate maritime climate's metres a year for each unit of
+    /// relative rain. It changes nothing the simulation does; it makes a river a creek or a great river. A channel's size follows from its
+    /// flow by hydraulic geometry: a canoe river of 5 m³/s is about 10 m wide, and a great one of 250 m³/s about 70 m.
+    /// </summary>
+    internal static WaterSettings Water { get; } = new()
+    {
+        Runoff = 0.6,
+        RiverFrom = 1,
+        WidthPerRootFlow = 4.5,
+        LeastHalfWidth = 1.6,
+        DepthPerFlow = 0.35,
+        DepthExponent = 0.4,
+        LeastDepth = 1.2,
+        BankPerHalfWidth = 2,
+        LeastBank = 5,
+        BankHeight = 0.6,
+        // Banks go on through a lake and into the sea, as in every world so far. Letting them run out there makes other land, and so
+        // takes a new generator version.
+        BanksRunOut = 0,
+        QuietBanks = 2.5,
+        Meander = 2.2,
+        MeanderLength = 18,
+        LeastMeanderLength = 60,
+        MeanderSlope = 0.004,
+        StraightSlope = 0.04,
+        StraightMeander = 0.4,
+        // Erosion's own pits are at most about 4 m deep; a lake's basin is deeper.
+        LeastLakeDepth = 8,
+        LakeShore = 0.5,
+        DryingUp = 0.3,
+        DryingUpInHeat = 1.7,
+        PlayaShare = 0.25,
+    };
 
-    /// <summary>The share of a channel's depth its water fills at a wetness: none below the start, all from the full.</summary>
-    internal static double WaterShare(double wet) =>
-        wet >= WetFull ? 1 : wet <= WetStart ? 0 : MapNoise.Smooth((wet - WetStart) / (WetFull - WetStart));
+    /// <summary>At which wetness a river's water gives out, and from which it fills its channel.</summary>
+    internal const double WetStart = Rivers.RunsOut, WetFull = Rivers.StillFull;
+
+    /// <summary>The squares <see cref="DrainageShape"/> finds reaches by, and how far a reach may stray from its nodes (m).</summary>
     internal const double IndexCell = 2048;
     internal const double ShapeMargin = 256;
-    internal const ulong ReachSalt = 0x2545F4914F6CDD1DUL;
 
-    private const int SmoothingPasses = 3;
-    private const double ResampleSpacing = 6;
-    private const double MeanderPerHalfWidth = 2.2;
-    private const double MeanderSpacingFraction = 0.33;
-    private const double MeanderWavelengthPerHalfWidth = 18;
-    private const double MinimumMeanderWavelength = 60;
-    private const double MeanderFlatSlope = 0.004;
-    private const double MeanderSteepSlope = 0.04;
-    private const double SteepMeander = 0.4;
-    private const double WanderWavelength = 300;
-    private const double WanderSpacingFraction = 0.45;
-    private const double JoinTaper = 90;
-    private const double SteepWander = 0.6;
-    private const double NoiseSwing = 2.2;
-    private const ulong MeanderSalt = 0x8CB92BA72F3D8DD7UL;
-
-    /// <summary>
-    /// Shapes one reach's lattice points into its continuous meandering centreline.
-    /// </summary>
-    internal static RiverPoint[] Shape(double spacing, IReadOnlyList<RiverPoint> latticePoints, ulong seed, int index)
-    {
-        if (latticePoints.Count == 0) return [];
-        List<RiverPoint> points = [.. latticePoints];
-        for (int pass = 0; pass < SmoothingPasses; pass++) points = Chaikin(points);
-        List<RiverPoint> even = Resample(points);
-        double length = 0;
-        double[] along = new double[even.Count];
-        for (int k = 1; k < even.Count; k++) along[k] = length += Math.Sqrt(Square(even[k].X - even[k - 1].X) + Square(even[k].Z - even[k - 1].Z));
-        double drop = even[0].Surface - even[^1].Surface;
-        double slope = length > 0 ? drop / length : 0;
-        double calm = 1 - ((1 - SteepMeander) * MapNoise.Smooth(Math.Clamp((slope - MeanderFlatSlope) / (MeanderSteepSlope - MeanderFlatSlope), 0, 1)));
-        RiverPoint[] shaped = new RiverPoint[even.Count];
-        ulong reachSeed = seed ^ MeanderSalt ^ ((ulong)index * GenerationConstants.CoordinateXMultiplier);
-        for (int k = 0; k < even.Count; k++)
-        {
-            RiverPoint p = even[k];
-            int a = Math.Max(0, k - 1), b = Math.Min(even.Count - 1, k + 1);
-            double tx = even[b].X - even[a].X, tz = even[b].Z - even[a].Z, tl = Math.Sqrt((tx * tx) + (tz * tz));
-            if (tl == 0) { shaped[k] = p; continue; }
-            double wavelength = Math.Max(MinimumMeanderWavelength, MeanderWavelengthPerHalfWidth * p.HalfWidth);
-            double amplitude = Math.Min(MeanderPerHalfWidth * p.HalfWidth, MeanderSpacingFraction * spacing) * calm;
-            double taper = MapNoise.Smooth(Math.Clamp(Math.Min(along[k], length - along[k]) / Math.Min(JoinTaper, length / 4), 0, 1));
-            double wander = WanderSpacingFraction * spacing * Math.Max(calm, SteepWander);
-            double offset = taper * ((amplitude * Swing(MapNoise.Gradient(reachSeed, along[k] / wavelength, 0.5)))
-                + (wander * Swing(MapNoise.Gradient(reachSeed, along[k] / WanderWavelength, 3.5))));
-            shaped[k] = p with { X = p.X - (tz / tl * offset), Z = p.Z + (tx / tl * offset) };
-        }
-
-        return shaped;
-    }
-
-    private static double Swing(double noise) => Math.Clamp(noise * NoiseSwing, -1, 1);
-
-    private static List<RiverPoint> Chaikin(List<RiverPoint> points)
-    {
-        if (points.Count < 3) return points;
-        List<RiverPoint> result = [points[0]];
-        for (int k = 0; k + 1 < points.Count; k++)
-        {
-            result.Add(Mix(points[k], points[k + 1], 0.25));
-            result.Add(Mix(points[k], points[k + 1], 0.75));
-        }
-
-        result.Add(points[^1]);
-        return result;
-    }
-
-    private static List<RiverPoint> Resample(List<RiverPoint> points)
-    {
-        List<RiverPoint> result = [points[0]];
-        double carried = 0;
-        for (int k = 0; k + 1 < points.Count; k++)
-        {
-            RiverPoint a = points[k], b = points[k + 1];
-            double length = Math.Sqrt(Square(b.X - a.X) + Square(b.Z - a.Z));
-            double position = ResampleSpacing - carried;
-            while (position < length)
-            {
-                result.Add(Mix(a, b, position / length));
-                position += ResampleSpacing;
-            }
-
-            carried = length - (position - ResampleSpacing);
-        }
-
-        if (result[^1] != points[^1]) result.Add(points[^1]);
-        return result;
-    }
-
-    private static RiverPoint Mix(RiverPoint a, RiverPoint b, double t) => new(
-        a.X + ((b.X - a.X) * t), a.Z + ((b.Z - a.Z) * t), a.Surface + ((b.Surface - a.Surface) * t),
-        a.HalfWidth + ((b.HalfWidth - a.HalfWidth) * t), a.Depth + ((b.Depth - a.Depth) * t), a.Wet + ((b.Wet - a.Wet) * t));
-
-    private static double Square(double v) => v * v;
+    /// <summary>A reach's points as the winding line that is walked beside.</summary>
+    internal static RiverPoint[] Shape(double spacing, IReadOnlyList<RiverPoint> latticePoints, ulong seed, int index) =>
+        RiverLine.Wind(spacing, latticePoints, Water, seed, index);
 }
 
 /// <summary>

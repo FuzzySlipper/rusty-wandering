@@ -78,7 +78,7 @@ const int RasterRows = 256;
 // and each row reaches into its neighbours above and below (plus underground network neighbours one row further),
 // so ~4.5 rows (160) stay warm without evicting active rows.
 const int RegionTilesKept = 160;
-// RegionRelief adds zero amplitude at or below WaterLevel (2 m), so 1 m below water level skips pure ocean tiles
+// The regions' hills (RegionLand) add zero amplitude at or below WaterLevel (2 m), so 1 m below water level skips pure ocean tiles
 // (~30% of the map) without ever skipping coastal land or shoals.
 const double SeaMarginMetres = 1.0;
 const double SeaProbeMetres = 250;

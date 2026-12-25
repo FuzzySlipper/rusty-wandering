@@ -9,6 +9,8 @@
   <ItemGroup>
     <!-- Wildlife's rules (#10567) are Engine-free: kinds read from the product's own content, herd
          behaviour, region seeding and the population ledger, checked without a host. -->
+    <PackageReference Include="RustyWorlds.Land" Version="[$(WorldsLandVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Land/RustyWorlds.Land.csproj" Condition="'$(WorldsSource)' != ''" />
     <Compile Include="$(ProductModules)Wildlife/WildlifeKinds.cs" LinkBase="Product/Wildlife" />
     <Compile Include="$(ProductModules)Wildlife/SwimChain.cs" LinkBase="Product/Wildlife" />
     <Compile Include="$(ProductModules)Wildlife/WildlifeBreath.cs" LinkBase="Product/Wildlife" />

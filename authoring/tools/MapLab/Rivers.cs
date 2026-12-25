@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 namespace MapLab;
 
@@ -23,7 +24,7 @@ internal static class RiverCensus
     private const double SecondsPerYear = 365.25 * 24 * 3600;
 
     /// <summary>Runoff per unit of relative rain (mm a year): the game's own water budget unless asked otherwise.</summary>
-    private const double DefaultRunoffMillimetres = WaterBudget.RunoffMetresPerYear * 1000;
+    private static readonly double DefaultRunoffMillimetres = WaterBudget.RunoffMetresPerYear * 1000;
 
     /// <summary>Least flows (m³/s): a canoe most of the year, a laden river boat, and the start port's great river.</summary>
     private const double DefaultCanoeFlow = 5, DefaultBoatFlow = 40, DefaultGreatFlow = 150;
@@ -109,9 +110,10 @@ internal static class RiverCensus
         MapGrid grid = fields.Grid;
         int count = grid.Count, side = grid.Side;
         double[] height = [.. fields.Elevation.Select(v => (double)v)];
-        bool[] outlet = MapFlow.Outlets(grid, height);
+        LandGrid lattice = MapSteps.Of(grid);
+        bool[] outlet = RustyWorlds.Land.Flow.Outlets(lattice, height, GenerationConstants.WaterLevel);
         bool[] sea = [.. height.Select(h => h < GenerationConstants.WaterLevel)];
-        MapFlow flow = MapFlow.Route(grid, (double[])height.Clone(), outlet, [.. Enumerable.Repeat(1.0, count)], MapFlow.FillGradient);
+        Flow flow = RustyWorlds.Land.Flow.Route(lattice, (double[])height.Clone(), outlet, [.. Enumerable.Repeat(1.0, count)]);
         double cellKm2 = grid.Spacing * grid.Spacing / 1e6;
         double Catchment(int i) => fields.Discharge[i] * cellKm2;
         double Flow(int i) => Catchment(i) * 1e6 * runoff / 1000 / SecondsPerYear;
@@ -170,7 +172,7 @@ internal static class RiverCensus
     }
 
     /// <summary>The network draining to one mouth, measured along its rivers.</summary>
-    private static Basin PortBasin(MapGrid grid, MapFlow flow, Func<int, double> flowAt, int mouth, double canoe, double boat)
+    private static Basin PortBasin(MapGrid grid, Flow flow, Func<int, double> flowAt, int mouth, double canoe, double boat)
     {
         int count = grid.Count;
         bool[] inside = new bool[count];

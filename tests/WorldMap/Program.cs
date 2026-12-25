@@ -225,7 +225,6 @@ Check.Section("scene wind", WindSwayChecks.Run);
 Check.Section("seasons", StageChecks.TheYearTurns);
 Check.Section("snow cover", SnowChecks.Run);
 Check.Section("boats", BoatChecks.Rules);
-Check.Section("lake rules", LakeChecks.Rules);
 Check.Section("horizon landmarks", HorizonChecks.LandmarksStandInTheirBand);
 Check.Section("horizon landmarks on visible ground", HorizonChecks.LandmarksStandOnVisibleGround);
 Check.Section("cave cache provenance across release and eviction", CaveCacheChecks.Run);
@@ -281,12 +280,12 @@ partial class Program
             if (!Canyon(seamX, z) && !Canyon(seamX + 1, z))
                 seam = Math.Max(seam, Math.Abs(regions.Sample(seamX + 1, z).Elevation - regions.Sample(seamX, z).Elevation));
             inside = Math.Max(inside, Math.Abs(regions.Sample(1, z).Elevation - regions.Sample(0, z).Elevation));
-            RiverInfluence? a = origin.Rivers.Nearest(seamX, z), b = east.Rivers.Nearest(seamX, z);
+            NearRiver? a = origin.Rivers.Nearest(seamX, z), b = east.Rivers.Nearest(seamX, z);
             if (a is null && b is null) continue;
             if (a == b) agreed++; else disagreed++;
         }
         // Across the blend; a river's channel and banks are steep by design (realistic widths since generator 30), not a seam.
-        bool Bank(double x, double z) => regions.RiverNear(x, z) is RiverInfluence river && river.Distance <= river.HalfWidth + river.Bank;
+        bool Bank(double x, double z) => regions.RiverNear(x, z) is NearRiver river && river.Distance <= river.HalfWidth + river.Bank;
         for (double x = seamX - MapRegions.BlendHalfWidth; x <= seamX + MapRegions.BlendHalfWidth; x += 1)
             if (!Bank(x, 0) && !Bank(x + 1, 0) && !Canyon(x, 0) && !Canyon(x + 1, 0))
                 seam = Math.Max(seam, Math.Abs(regions.Sample(x + 1, 0).Elevation - regions.Sample(x, 0).Elevation));

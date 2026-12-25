@@ -10,25 +10,6 @@ internal static class ErosionChecks
 {
     internal static void Run()
     {
-        // Priority-flood: a closed depression fills to its spill height and then drains.
-        {
-            MapGrid grid = MapGrid.For(16 * (int)MapGrid.TargetSpacing);
-            double[] height = new double[grid.Count];
-            bool[] outlet = new bool[grid.Count];
-            for (int i = 0; i < grid.Count; i++)
-            {
-                double x = grid.X(i), z = grid.Z(i);
-                height[i] = 10 + Math.Abs(x) / 100 - 5 * Math.Exp(-(x * x + z * z) / 20000);
-                outlet[i] = grid.IsEdge(i) && i % grid.Side == 0;
-            }
-            double[] rain = Enumerable.Repeat(1d, grid.Count).ToArray();
-            MapFlow flow = MapFlow.Route(grid, height, outlet, rain, MapFlow.FillGradient);
-            Check.That(Enumerable.Range(0, grid.Count).All(i => outlet[i] || height[flow.Receiver[i]] < height[i]),
-                "every filled node drains through a strictly lower receiver");
-            Check.That(Math.Abs(Enumerable.Range(0, grid.Count).Where(i => outlet[i]).Sum(i => flow.Discharge[i]) - grid.Count) < 1e-6,
-                "all rain leaves through an outlet; no closed basin swallows it");
-        }
-
         foreach (ulong seed in new ulong[] { TerrainConstants.DefaultSeed, 12345 })
         {
             TerrainConfiguration configuration = new(seed, TerrainConstants.DefaultSize);

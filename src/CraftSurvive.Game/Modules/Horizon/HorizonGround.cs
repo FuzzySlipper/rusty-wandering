@@ -134,7 +134,7 @@ internal sealed class HorizonGround : IHeightfieldSampler
                 sample = sample with { Rock = Math.Max(sample.Rock, Math.Clamp((steep - RockSlopeFrom) / (RockSlopeFull - RockSlopeFrom), 0, 1)) };
             }
 
-            RiverInfluence? river = regional ? regions!.RiverNear(x, z) : map.Rivers.Nearest(x, z);
+            NearRiver? river = regional ? regions!.RiverNear(x, z) : map.Rivers.Nearest(x, z);
             double reach = tile.Ring == RegionRing || !continental ? RiverReach : ContinentRiverReach;
             samples.SetColor(i, j, Paint(sample, river, cell * reach).Linear());
         }
@@ -193,11 +193,11 @@ internal sealed class HorizonGround : IHeightfieldSampler
     }
 
     /// <summary>A sample's colour (sRGB, as the palette is written): its environment greyed smoothly toward stone, or water.</summary>
-    internal static Color Paint(MapSample sample, RiverInfluence? river, double riverReach)
+    internal static Color Paint(MapSample sample, NearRiver? river, double riverReach)
     {
         if (sample.Elevation < GenerationConstants.WaterLevel) return MapPalette.For(MapBiome.Sea);
         if (sample.InLake && sample.Elevation < sample.LakeSurface) return MapPalette.Lake;
-        if (river is RiverInfluence { Runs: true } near && near.Distance < near.HalfWidth + riverReach) return MapPalette.River;
+        if (river is NearRiver { Full: > 0 } near && near.Distance < near.HalfWidth + riverReach) return MapPalette.River;
         double share = WorldMap.Smooth(Math.Clamp((sample.Rock - RockShowsFrom) / (RockWhole - RockShowsFrom), 0, 1));
         // The environment under the rock, not the biome the rock itself makes: rocky ground classifies as
         // alpine part way up, which would step the colour mid-blend; stone at the top stands for it.

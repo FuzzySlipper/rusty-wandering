@@ -23,7 +23,7 @@ internal static class ContinentDump
             MapSample sample = map.Node(i);
             writer.Write((float)sample.Elevation);
             writer.Write((byte)WorldMap.Biome(sample));
-            writer.Write((byte)(MapRivers.CatchmentSquareKilometres(grid, map.Fields.Discharge[i]) >= map.Scale.SourceCatchment ? 1 : 0));
+            writer.Write((byte)(WaterBudget.CatchmentSquareKilometres(grid, map.Fields.Discharge[i]) >= map.Scale.SourceCatchment ? 1 : 0));
         }
         var land = Enumerable.Range(0, grid.Count).Where(i => map.Fields.Elevation[i] >= GenerationConstants.WaterLevel).ToArray();
         var biomes = land.GroupBy(i => WorldMap.Biome(map.Node(i))).OrderByDescending(g => g.Count()).Select(g => $"{g.Key} {100.0 * g.Count() / land.Length:F0}%");

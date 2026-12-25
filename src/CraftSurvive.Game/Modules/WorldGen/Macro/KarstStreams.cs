@@ -29,9 +29,6 @@ internal static class KarstStreams
     /// </summary>
     internal const double WetStart = RiverShaping.WetStart, WetFull = RiverShaping.WetFull;
 
-    /// <summary>The share of a channel's depth its water fills at a wetness: none below the start, all from the full.</summary>
-    internal static double WaterShare(double wet) => RiverShaping.WaterShare(wet);
-
     /// <summary>Whether a shaped river's point carries water on the surface: all but a dry stretch.</summary>
     internal static bool Runs(RiverPoint point) => point.Wet > WetStart;
 

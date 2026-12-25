@@ -242,7 +242,7 @@ internal sealed class WorldMapVoxelView : IDisposable
             lastRegionChunk = (long)Math.Floor((map.Radius - 1) / RegionChunkMetres);
             regions = map.Scale.Continental ? MapRegions.For(map) : null;
             Func<double, double, MapSample> fine = fineGround = regions is null ? map.Sample : RegionGround;
-            Func<double, double, RiverInfluence?> fineRivers = regions is null ? map.Rivers.Nearest : regions.RiverNear;
+            Func<double, double, NearRiver?> fineRivers = regions is null ? map.Rivers.Nearest : regions.RiverNear;
             // The coarser tiers leave rivers to the ribbons; lakes and the sea they still paint.
             if (regions is not null)
                 continent = Layer(ContinentVoxel, ContinentCellMetres, map.Sample, NoRiver, 0, ContinentSink,
@@ -1115,7 +1115,7 @@ internal sealed class WorldMapVoxelView : IDisposable
         {
             if (regionCovered.Count == 0 && regionReaches.Count == 0) return;
             MapDrainage drainage = regions.Drainage;
-            SortedSet<int> ids = drainage.ReachesWithin(regionMinimum.X, regionMinimum.Y, regionMaximum.X, regionMaximum.Y);
+            IReadOnlyCollection<int> ids = drainage.ReachesWithin(regionMinimum.X, regionMinimum.Y, regionMaximum.X, regionMaximum.Y);
             foreach (int gone in regionReaches.Keys.Where(id => !ids.Contains(id)).ToArray()) regionReaches.Remove(gone);
             foreach (int id in ids)
                 if (!regionReaches.ContainsKey(id)) regionReaches[id] = drainage.Shaped(id);
@@ -1167,7 +1167,7 @@ internal sealed class WorldMapVoxelView : IDisposable
         return near + ((far - near) * tz);
     }
 
-    private static RiverInfluence? NoRiver(double worldX, double worldZ) => null;
+    private static NearRiver? NoRiver(double worldX, double worldZ) => null;
 
     /// <summary>
     /// A 4 by 4 ordered (Bayer) threshold for a column, 0 to 1: any few columns together take every step of
@@ -1269,7 +1269,7 @@ internal sealed class WorldMapVoxelView : IDisposable
     /// environments over a box of its own cells; a column choosing from a point jittered over a box as wide
     /// reproduces that blend, so environment edges do not change sharpness, in a straight line, at the edge.
     /// </param>
-    private MapVoxelLayer Layer(double voxelSize, double cellMetres, Func<double, double, MapSample> geography, Func<double, double, RiverInfluence?> rivers, double riverReach,
+    private MapVoxelLayer Layer(double voxelSize, double cellMetres, Func<double, double, MapSample> geography, Func<double, double, NearRiver?> rivers, double riverReach,
         Func<double, double, double> sink, bool localRelief, TerrainGroundMaterials? ground, double coarseBeyond,
         (Func<double, double, double> Fade, double CellMetres, int Transition, Func<double, double, MapSample> Ground, Dictionary<(long, long), uint> Slots)? dither = null,
         Func<long, long, PatchColumns?>? keep = null, Func<Dictionary<(long, long), double>?>? tops = null)
@@ -1294,7 +1294,7 @@ internal sealed class WorldMapVoxelView : IDisposable
                 // Ground under the sea or a lake is drawn as its shore, its own surface covering it (#9952); a river's channel as the river.
                 uint water = reuse ? kept!.Water[i]
                     : UnderStandingWater(sample) ? Slot(ShoreBiome, ground is null ? Tone(worldX, worldZ) : Tones / 2)
-                    : rivers(worldX, worldZ) is RiverInfluence river && river.Distance < river.HalfWidth + cellMetres * riverReach ? RiverSlot
+                    : rivers(worldX, worldZ) is NearRiver river && river.Distance < river.HalfWidth + cellMetres * riverReach ? RiverSlot
                     : PatchColumns.Dry;
                 if (kept is not null) (kept.Own[i], kept.Water[i]) = (ownSlot, water);
                 // Toward a finer tier's edge each column takes its own environment with the share of its fade,

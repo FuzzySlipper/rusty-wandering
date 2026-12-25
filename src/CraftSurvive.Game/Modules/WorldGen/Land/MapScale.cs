@@ -44,7 +44,7 @@ internal sealed record MapScale(double Lengths, double TargetSpacing, double Pea
     /// </summary>
     private const double CatchmentExponent = 1.5;
 
-    internal static MapScale Regional { get; } = new(1, MapGrid.TargetSpacing, MapSimulation.RegionalPeakElevation, WorldMap.MaximumElevation, MapRivers.SourceCatchment);
+    internal static MapScale Regional { get; } = new(1, MapGrid.TargetSpacing, MapSimulation.RegionalPeakElevation, WorldMap.MaximumElevation, RiverShaping.Water.RiverFrom);
 
     internal bool Continental => Lengths > 1;
 
@@ -54,7 +54,7 @@ internal sealed record MapScale(double Lengths, double TargetSpacing, double Pea
     {
         if (!IsContinental(size)) return Regional;
         double lengths = FeatureSize / (double)ReferenceSize;
-        return new(lengths, ContinentalSpacing, ContinentalPeak, ContinentalCeiling, MapRivers.SourceCatchment * Math.Pow(lengths, CatchmentExponent));
+        return new(lengths, ContinentalSpacing, ContinentalPeak, ContinentalCeiling, RiverShaping.Water.RiverFrom * Math.Pow(lengths, CatchmentExponent));
     }
 
     /// <summary>The scale of a lattice's world, from its extent.</summary>

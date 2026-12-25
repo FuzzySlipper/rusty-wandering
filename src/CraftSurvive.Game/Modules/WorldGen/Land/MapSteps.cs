@@ -22,6 +22,10 @@ internal static class MapSteps
 
     internal static MapGrid Of(LandGrid grid) => new(grid.Segments, grid.Spacing, grid.Radius);
 
+    internal static LandFields Of(MapFields f) => new(Of(f.Grid), f.Elevation, f.Temperature, f.Moisture, f.Hardness, f.Discharge, f.Sinks);
+
+    internal static MapFields Of(LandFields f) => new(Of(f.Grid), f.Elevation, f.Temperature, f.Moisture, f.Hardness, f.Discharge, f.Sinks);
+
     /// <summary>
     /// A world's weather. A continent's lengths stretch it (#9549). A designed continent has the wind and the cold side of its design,
     /// and weather that goes by real metres and not by how the land compares with itself (#9815).
@@ -138,5 +142,25 @@ internal static class MapSteps
         BasinDepth = k.ClosedDepth,
         FromSea = k.SeaDistance,
         Apart = k.Spacing,
+    };
+
+    /// <summary>Its rivers and lakes. A continent draws only its greater rivers on its own map.</summary>
+    internal static WaterSettings Water(MapScale scale) => RiverShaping.Water with { RiverFrom = scale.SourceCatchment };
+
+    /// <summary>
+    /// The ground between the map's nodes. Steep slopes shed their soil, and resistant rock shows sooner. Rugged country carries local
+    /// relief, and flood plains do not.
+    /// </summary>
+    internal static GroundSettings Ground { get; } = new()
+    {
+        BareFrom = 0.45,
+        Bare = 0.95,
+        HardRock = 0.45,
+        HardRockSlope = 0.2,
+        LeastUneven = 0.2,
+        UnevenFrom = 0.02,
+        Uneven = 0.35,
+        FloodPlainFrom = 0.5,
+        FloodPlain = 6,
     };
 }

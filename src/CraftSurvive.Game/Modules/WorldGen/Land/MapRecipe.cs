@@ -85,7 +85,7 @@ internal sealed record LakesRecipe
 }
 
 /// <summary>
-/// The tectonic starting state's tuning (<see cref="MapRelief"/>). Lengths are metres on a regional
+/// The tectonic starting state's tuning (<see cref="MapSteps.Shape"/>). Lengths are metres on a regional
 /// world; a continent scales them all by its <see cref="MapScale.Lengths"/>.
 /// </summary>
 internal sealed record ReliefRecipe

@@ -16,6 +16,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="RustyWorlds.Land" Version="[$(WorldsLandVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Land/RustyWorlds.Land.csproj" Condition="'$(WorldsSource)' != ''" />
     <Compile Include="$(ProductModules)Audio/MusicCatalog.cs" LinkBase="Product/Audio" />
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
     <Compile Include="$(ProductModules)People/*.cs" Exclude="$(ProductModules)People/PeopleDebugModule.cs;$(ProductModules)People/PeopleDebugOverlays.cs;$(ProductModules)People/PeopleSchedulePolicy.cs;$(ProductModules)People/TownPeopleNavigation.cs;$(ProductModules)People/TownPeopleSim.cs;$(ProductModules)People/TownFolk.cs;$(ProductModules)People/Townsperson.cs;$(ProductModules)People/PeoplePresence.cs;$(ProductModules)People/PeoplePortraitView.cs;$(ProductModules)People/WorldNotables.cs" LinkBase="Product/People" />

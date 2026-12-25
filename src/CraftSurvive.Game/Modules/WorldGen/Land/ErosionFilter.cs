@@ -148,14 +148,14 @@ internal sealed class ErodedHeights(WorldMap map, ErosionFilter filter, Continen
         Height(x, z, sample, slopeX, slopeZ, map.Rivers.Nearest(x, z));
 
     /// <summary>As the overload above, given the river query's answer at the point (for a caller that needs it too).</summary>
-    internal double Height(double x, double z, MapSample sample, double slopeX, double slopeZ, RiverInfluence? nearest)
+    internal double Height(double x, double z, MapSample sample, double slopeX, double slopeZ, NearRiver? nearest)
     {
         double above = sample.Elevation - GenerationConstants.WaterLevel;
         if (above <= 0 || sample.InRiver) return sample.Elevation;
         double fade = WorldMap.Smooth(Math.Clamp(above / ShoreFadeMetres, 0, 1));
         if (design is { Passes.Count: > 0 })
             fade *= 1 - WorldMap.Smooth(Math.Clamp((design.PassReach(x / map.Radius, z / map.Radius) - PassShelterFrom) / (PassShelterFull - PassShelterFrom), 0, 1));
-        if (nearest is RiverInfluence river)
+        if (nearest is NearRiver river)
             fade *= WorldMap.Smooth(Math.Clamp((river.Distance - river.HalfWidth) / (river.HalfWidth * RiverFadeWidths + SlopeReachMetres), 0, 1));
         return fade <= 0 ? sample.Elevation : sample.Elevation + (fade * (filter.Offset(x, z, slopeX, slopeZ) + filter.Crest(x, z, sample.Elevation)));
     }

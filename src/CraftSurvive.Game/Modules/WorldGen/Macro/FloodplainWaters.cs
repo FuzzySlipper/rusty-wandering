@@ -251,7 +251,7 @@ internal sealed class FloodplainWaters
                 IReadOnlyList<FloodplainWater.Point> drawn = oxbow
                     ? Oxbow(seed, candidate, at, tx, tz, side)
                     : Backwater(seed, candidate, at, tx, tz, side);
-                double clearFrom = oxbow ? 0 : at.HalfWidth + MapRivers.Bank(at.HalfWidth) + Margin + drawn[0].HalfWidth;
+                double clearFrom = oxbow ? 0 : at.HalfWidth + RiverShaping.Water.Bank(at.HalfWidth) + Margin + drawn[0].HalfWidth;
                 if (!Clear(map, drainage, network, course, sites, stem, waters, drawn, clearFrom)) continue;
                 waters.Add(new(waters.Count, oxbow ? FloodplainWaterKind.Oxbow : FloodplainWaterKind.Backwater, drawn,
                     Between(seed, candidate, 3, LeastDepth, MostDepth), line[k].Reach, at.Surface));
@@ -291,7 +291,7 @@ internal sealed class FloodplainWaters
     {
         double ring = Math.Max(LeastOxbowRadius, at.HalfWidth * Between(seed, candidate, 4, LeastOxbowRadiusWidths, MostOxbowRadiusWidths));
         double water = at.HalfWidth * Between(seed, candidate, 5, LeastWaterWidths, MostWaterWidths);
-        double gap = at.HalfWidth + MapRivers.Bank(at.HalfWidth) + Margin + (at.HalfWidth * Between(seed, candidate, 6, LeastGapWidths, MostGapWidths));
+        double gap = at.HalfWidth + RiverShaping.Water.Bank(at.HalfWidth) + Margin + (at.HalfWidth * Between(seed, candidate, 6, LeastGapWidths, MostGapWidths));
         (double nx, double nz) = (-tz * side, tx * side);
         (double cx, double cz) = (at.X + (nx * (gap + ring + water)), at.Z + (nz * (gap + ring + water)));
         double toward = Math.Atan2(-nz, -nx), opening = Between(seed, candidate, 7, LeastOpening, MostOpening) * Math.PI / 180;
@@ -363,7 +363,7 @@ internal sealed class FloodplainWaters
             bool trunk = stem.Contains(r);
             foreach (RiverPoint q in drainage.Shaped(r))
             {
-                double keep = q.HalfWidth + MapRivers.Bank(q.HalfWidth) + Margin;
+                double keep = q.HalfWidth + RiverShaping.Water.Bank(q.HalfWidth) + Margin;
                 foreach (FloodplainWater.Point p in drawn)
                 {
                     if (trunk && p.Along < clearFrom) continue;

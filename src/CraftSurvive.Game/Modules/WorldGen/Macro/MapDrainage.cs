@@ -1,3 +1,5 @@
+using RustyWorlds.Land;
+
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
@@ -13,29 +15,17 @@ internal readonly record struct RiverNode(int Reach, int Node, double X, double 
 internal readonly record struct RiverChannelPoint(double X, double Z, double Surface, double HalfWidth, double DownX, double DownZ, int Reach = -1, int Sink = -1);
 
 /// <summary>
-/// A continent's drainage network (#9550): the one source of every river a walker meets. Region tiles
-/// are built independently, so they cannot agree where water from beyond them runs; this network
-/// routes the whole continent once, at a lattice fine enough for streams of a square kilometre, over
-/// the continent's geography plus the region relief it resolves. It keeps only node paths; a reach is
-/// shaped on demand and deterministically, so every tile shapes a shared reach identically, and tiles
-/// erode their valleys down to it.
+/// A continent's drainage network (#9550): the one source of every river a walker meets. Rusty Worlds traces it over the whole continent
+/// at once (<see cref="RiverNetwork"/>), and region tiles erode their valleys down to it. Here is what this game does to that network:
+/// snowmelt cuts harder, the great river keeps to its floor and winds across it, canyons and buried cities lower rivers, and streams sink
+/// into limestone. It is also what the game reads of the network: towns, boats, caves and the map.
 /// </summary>
 internal sealed class MapDrainage
 {
     internal const double Spacing = 250;
-    private const int ErosionSteps = 8;
-    /// <summary>Spatial index cell for finding the reaches near a tile.</summary>
-    private const double IndexCell = RiverShaping.IndexCell;
-    /// <summary>How far a shaped reach may stray from its node path: meander, wander and quiet banks.</summary>
-    private const double ShapeMargin = RiverShaping.ShapeMargin;
-    private const ulong ReachSalt = RiverShaping.ReachSalt;
-    /// <summary>A region tile begins to take up the network's filled floor at this much fill, and takes it fully at the second (m).</summary>
-    private const double AggradationStart = 0.5, AggradationFull = 3;
 
-    private readonly float[] elevation, discharge, aggradation;
-    private readonly List<int[]> paths;
-    private readonly Dictionary<long, List<int>> index = [];
-    private readonly ulong seed;
+    /// <summary>The rivers as they stand. While the drainage is made, they are first as erosion left them, then lowered, then with their dry stretches.</summary>
+    private readonly RiverNetwork rivers;
 
     /// <summary>
     /// Optional delegate seam providing town coordinates that ruin canyons keep clear of, chosen on the
@@ -63,116 +53,38 @@ internal sealed class MapDrainage
         Func<WorldMap, FrontierBound?, double, double, bool>? sinkSeatable = null)
     {
         Valleys = valleys ??= MapRecipe.Default.Valleys;
-        int segments = (int)Math.Round(continent.Radius * 2 / Spacing);
-        Grid = new MapGrid(segments, continent.Radius * 2 / segments, continent.Radius);
-        seed = continent.Configuration.GeographyNoiseSeed ^ ReachSalt;
-        int count = Grid.Count, octaves = RegionRelief.ResolvedOctaves(Grid.Spacing);
-        double[] height = new double[count], surface = new double[count], incision = new double[count], hardness = new double[count], rain = new double[count];
-        double[] eroding = new double[count];
-        double snowmelt = valleys.Snowmelt;
-        bool[] sea = new bool[count], outlet = new bool[count];
+        double radius = continent.Radius, snowmelt = valleys.Snowmelt;
+        ContinentDesign? placedUnder = design ?? ContinentDesign.For(continent.Configuration.Size);
+        GreatRiverCourse? river = continent.RegionFrame is null && continent.Scale.Continental
+            ? GreatRiverCourse.For(placedUnder, continent.Configuration.GeographyNoiseSeed)
+            : null;
+        (rivers, Flow flow) = RiverNetwork.Make(continent.Land, RegionLand.Numbers(valleys),
+            // Snowmelt (#11271): a cold catchment's melt floods cut harder; erosion only, the routed flow is the rain's.
+            cutting: land => ValleyRules.MeltWeight(land.Temperature, snowmelt),
+            // The great river's floor (#11426) is its floodplain: the trunk runs across it, no deeper than a bank below.
+            depth: river is null ? null : (x, z, allowed) => river.FloorWeight(x / radius, z / radius) is double floor and > 0
+                ? allowed + ((Math.Min(allowed, river.River.FloodplainDepth) - allowed) * floor)
+                : allowed,
+            // The great river's meanders (#11435): its winding channel laid into the floor, the floor raised above it, so the trunk
+            // is routed along it and winds across its floodplain.
+            before: river is { Meanders: true } ? (grid, height, outlet) => CutChannel(river, MapSteps.Of(grid), height, outlet) : null);
+        Grid = MapSteps.Of(rivers.Grid);
+
         MapGrid grid = Grid, coarse = continent.Grid;
-        // A closed lake is a sink here as on the continent (#9876): its water goes no farther.
-        HashSet<int> closed = MapLakes.ClosedNodes(continent.Lakes);
         Dictionary<int, int> lakeOf = [];
         foreach (Lake lake in continent.Lakes)
             foreach (int node in lake.Nodes) lakeOf[node] = lake.Id;
-        Parallel.For(0, count, i =>
-        {
-            double x = grid.X(i), z = grid.Z(i);
-            (double refined, double cut, MapSample broad) = RegionRelief.At(continent, x, z, octaves);
-            height[i] = refined;
-            surface[i] = broad.Elevation;
-            incision[i] = cut;
-            sea[i] = broad.Elevation < GenerationConstants.WaterLevel;
-            outlet[i] = sea[i] || grid.IsEdge(i) || (closed.Count > 0 && closed.Contains(coarse.Nearest(x, z)));
-            hardness[i] = Math.Clamp(continent.HardnessAt(x, z), 0, 1);
-            rain[i] = RegionRelief.Rain(broad);
-            // Snowmelt (#11271): a cold catchment's melt floods cut harder; erosion only, the routed flow is the rain's.
-            eroding[i] = rain[i] * ValleyRules.MeltWeight(broad.Temperature, snowmelt);
-        });
-        // The relief before erosion: where the network's ground ends up above it, its routing filled a closed hollow.
-        double[] relief0 = (double[])height.Clone();
-        MapRelief relief = MapRelief.FromHeights(Grid, height, hardness, sea, outlet);
-        double cellKm2 = Grid.Spacing * Grid.Spacing / 1e6;
-        MapFlow eroded = MapErosion.Evolve(relief, _ => eroding, ErosionSteps, ErosionSteps, valleyRock: valleys.ValleyRock, cellKm2: cellKm2);
-        double[] h = relief.Height;
-        // Valley incision (#11271): a river may stand as far below the continent as its catchment and the land's relief
-        // about it allow, beyond the region relief's own ruggedness; the region tiles open its valley sides.
-        double[]? sideSlope = null;
-        GreatRiverCourse? river = continent.RegionFrame is null && continent.Scale.Continental
-            ? GreatRiverCourse.For(design ?? ContinentDesign.For(continent.Configuration.Size), continent.Configuration.GeographyNoiseSeed)
-            : null;
-        if (valleys.Incision > 0)
-        {
-            double[] landRelief = ValleyRules.Relief(Grid, surface, (int)Math.Round(ValleyRules.ReliefReachMetres / Grid.Spacing));
-            // The great river's floor (#11426) is its floodplain: the trunk runs across it, no deeper than a bank below.
-            sideSlope = new double[count];
-            for (int i = 0; i < count; i++)
-            {
-                sideSlope[i] = ValleyRules.SideSlope(incision[i]) * ValleyRules.DrainageSideShare;
-                double allowed = ValleyRules.AllowedDepth(landRelief[i], eroded.Discharge[i] * cellKm2, valleys.Incision);
-                if (river?.FloorWeight(grid.X(i) / grid.Radius, grid.Z(i) / grid.Radius) is double floor and > 0)
-                    allowed += (Math.Min(allowed, river.River.FloodplainDepth) - allowed) * floor;
-                incision[i] = Math.Max(incision[i], allowed);
-            }
-        }
-
-        for (int i = 0; i < count; i++)
-            if (!outlet[i]) h[i] = Math.Clamp(RegionRelief.LimitIncision(h[i], surface[i], incision[i]), GenerationConstants.MinimumTerrainHeight, continent.Scale.MaximumElevation - 1);
-        // A river cut deep opens a valley (#11271), and whatever runs within it runs down its side: every node stands no higher
-        // than the valley a river node's ground and the side slope make, a little gentler than the region tiles' sides, so a
-        // tributary beside a deep trunk comes down into its valley rather than standing on the land the tiles open.
-        if (sideSlope is not null)
-        {
-            double[] seeds = new double[count];
-            for (int i = 0; i < count; i++)
-                seeds[i] = !outlet[i] && eroded.Discharge[i] * cellKm2 >= ValleyRules.SeedKm2 ? h[i] : double.NaN;
-            double[] envelope = ValleyRules.Envelope(Grid, seeds, sideSlope);
-            for (int i = 0; i < count; i++)
-                if (!outlet[i] && envelope[i] < h[i]) h[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, envelope[i]);
-        }
-        // The great river's meanders (#11435): its winding channel laid into the floor, the floor raised above it, so the trunk
-        // is routed along it and winds across its floodplain.
-        if (river is { Meanders: true }) CutChannel(river, continent.Radius, h, outlet);
-        MapFlow.Fill(Grid, h, outlet, MapFlow.FillGradient);
-        // Routed over the heights as stored, so the paths are the stored surface's.
-        double[] routed = h.Select(v => (double)(float)v).ToArray();
-        MapFlow flow = MapFlow.Route(Grid, routed, outlet, rain, MapFlow.FillGradient);
-        discharge = flow.Discharge.Select(v => (float)v).ToArray();
-        LowerToLakes(continent, flow, h, relief0);
-        elevation = h.Select(v => (float)v).ToArray();
-        aggradation = new float[count];
-        for (int i = 0; i < count; i++) aggradation[i] = (float)Math.Max(0, h[i] - relief0[i]);
         int LakeAt(int i) => lakeOf.Count > 0 && lakeOf.TryGetValue(coarse.Nearest(grid.X(i), grid.Z(i)), out int lake) ? lake : -1;
-        paths = SplitAtLakes(MapRivers.Trace(Grid, flow, elevation, discharge, MapRivers.SourceCatchment), LakeAt);
-        Network = WaterNetwork.Build(Grid, flow, elevation, discharge, paths, (x, z) => continent.Sample(x, z).Moisture, i => sea[i],
+        bool Sea(int i) => continent.Broad(grid.X(i), grid.Z(i)).Elevation < GenerationConstants.WaterLevel;
+        WaterNetwork AsData() => WaterNetwork.Build(grid, flow, rivers.Elevation, rivers.Discharge, rivers.Paths, (x, z) => continent.Sample(x, z).Moisture, Sea,
             continent.Lakes, LakeAt);
-
-        // The reach index first: the canyon rules find reaches by place.
-        for (int r = 0; r < paths.Count; r++)
-        {
-            HashSet<long> cells = [];
-            foreach (int node in paths[r])
-            {
-                double x = Grid.X(node), z = Grid.Z(node);
-                for (long cz = Cell(z - ShapeMargin); cz <= Cell(z + ShapeMargin); cz++)
-                for (long cx = Cell(x - ShapeMargin); cx <= Cell(x + ShapeMargin); cx++)
-                    cells.Add(Key(cx, cz));
-            }
-            foreach (long cell in cells)
-            {
-                if (!index.TryGetValue(cell, out List<int>? list)) index[cell] = list = [];
-                list.Add(r);
-            }
-        }
+        Network = AsData();
 
         // Canyons (#11227, #11248): the natural rule and the buried cities are planned on this drainage, each river re-graded
         // down by its source's strength and kept from rising downstream, the network built again on them, and only then the
         // canyons resolved from the final rivers, so a canyon's floor and centreline are the river's own. All before any
         // region tile is built, so the tiles grade to the lowered rivers.
         CanyonSourceSetting natural = CanyonSources.Of(CanyonSource.Natural), ruin = CanyonSources.Of(CanyonSource.Ruin);
-        ContinentDesign? placedUnder = design ?? ContinentDesign.For(continent.Configuration.Size);
         IReadOnlyList<CanyonPlan> plans = natural.Built && natural.Strength > 0 && continent.Scale.Continental
             ? CanyonRule.Plan(continent, this, placedUnder)
             : [];
@@ -197,11 +109,8 @@ internal sealed class MapDrainage
             lowered[node] = Math.Max(lowered.GetValueOrDefault(node), metres);
         if (lowered.Count > 0)
         {
-            foreach ((int node, double metres) in lowered)
-                elevation[node] = (float)Math.Max(GenerationConstants.MinimumTerrainHeight, elevation[node] - metres);
-            KeepFalling(Network.Reaches, [.. lowered.Keys]);
-            Network = WaterNetwork.Build(Grid, flow, elevation, discharge, paths, (x, z) => continent.Sample(x, z).Moisture, i => sea[i],
-                continent.Lakes, LakeAt);
+            rivers = rivers.Lowered(lowered);
+            Network = AsData();
         }
 
         CanyonPlans = plans;
@@ -214,13 +123,15 @@ internal sealed class MapDrainage
         // Streams that sink into strong limestone (#11330): decided last, on the final rivers, from each node's rock and flow.
         // A lake's node and one at the sea's level hold their water.
         ulong rockSeed = continent.Configuration.GeographyNoiseSeed;
-        double radius = continent.Radius;
         FrontierBound? bound = FrontierBound.For(continent);
         Func<WorldMap, FrontierBound?, double, double, bool>? canSeatSink = sinkSeatable ?? DefaultSinkSeatable;
-        (dry, Sinks, Risings) = KarstStreams.Find(Grid, paths, FlowAt, node => elevation[node],
+        float[] surface = rivers.Elevation;
+        (bool[] dry, Sinks, Risings) = KarstStreams.Find(Grid, rivers.Paths, FlowAt, node => surface[node],
             node => Lithology.Solubility(rockSeed, placedUnder, radius, grid.X(node), grid.Z(node)) >= Lithology.StrongKarstThreshold,
-            node => sea[node] || elevation[node] <= GenerationConstants.WaterLevel || LakeAt(node) >= 0,
+            node => surface[node] <= GenerationConstants.WaterLevel || LakeAt(node) >= 0 || Sea(node),
             canSeatSink is not null ? (x, z) => canSeatSink(continent, bound, x, z) : static (_, _) => true);
+        rivers = rivers.Dried(dry);
+        this.dry = dry;
     }
 
     /// <summary>The lattice nodes whose stream has sunk into limestone (#11330); null until the drainage is whole.</summary>
@@ -240,32 +151,6 @@ internal sealed class MapDrainage
     internal HashSet<int> CanyonReaches { get; }
 
     /// <summary>
-    /// The network's water stands at a lake's own level over its bed (#10180). The network fills an open
-    /// lake's hollow to the spill its finer relief gives, which may stand well above the level the continent
-    /// found; its rivers would then cross the lake as a ribbon of water above it. Where a region tile lays the
-    /// lake's bed (the continent's ground below the level) the surface comes down to the level. On the basin's
-    /// dry margin it comes down no lower than the relief, so a stream follows the land down to the water rather
-    /// than dropping into a slot. Below the lake the outflow cuts its sill to the level, as an outlet does: each
-    /// node's water stands no higher than the water above it. Routing is already done, so the paths stay.
-    /// </summary>
-    private void LowerToLakes(WorldMap continent, MapFlow flow, double[] h, double[] relief)
-    {
-        if (continent.Lakes.All(lake => lake.Closed)) return;
-        for (int i = 0; i < h.Length; i++)
-        {
-            double x = Grid.X(i), z = Grid.Z(i);
-            if (continent.LakeAt(x, z) is not { Closed: false } lake || h[i] <= lake.Level) continue;
-            h[i] = continent.Broad(x, z).Elevation < lake.Level ? lake.Level : Math.Max(lake.Level, Math.Min(h[i], relief[i]));
-        }
-        // Upstream first, so a lowered node lowers the whole way down from it.
-        for (int n = h.Length - 1; n >= 0; n--)
-        {
-            int i = flow.Order[n], r = flow.Receiver[i];
-            if (r != MapFlow.Base && h[r] > h[i]) h[r] = h[i];
-        }
-    }
-
-    /// <summary>
     /// Lays the great river's meandering channel (#11435) into the drainage's heights, from where its meanders come in to its
     /// mouth. The lower course runs across a floor near the sea's level with no depth to cut into, where the routing takes the
     /// shortest way down a flat; so the channel keeps the floor's own lowest, never rising toward the mouth, and the floor about
@@ -275,11 +160,10 @@ internal sealed class MapDrainage
     /// <summary>How far along the channel the floor's lift above it eases in at its head and out toward its mouth (m).</summary>
     private const double ChannelEaseMetres = 10_000;
 
-    private void CutChannel(GreatRiverCourse river, double radius, double[] h, bool[] outlet)
+    private static void CutChannel(GreatRiverCourse river, MapGrid grid, double[] h, bool[] outlet)
     {
-        double half = river.River.ChannelHalfWidthMetres, depth = river.River.ChannelDepth;
+        double radius = grid.Radius, half = river.River.ChannelHalfWidthMetres, depth = river.River.ChannelDepth;
         IReadOnlyList<(double X, double Z)> channel = river.Channel;
-        MapGrid grid = Grid;
         int n = channel.Count;
         double[] at = new double[n];
         for (int k = 1; k < n; k++) at[k] = at[k - 1] + Math.Sqrt(Square(channel[k].X - channel[k - 1].X) + Square(channel[k].Z - channel[k - 1].Z));
@@ -353,62 +237,6 @@ internal sealed class MapDrainage
 
     private static double Square(double value) => value * value;
 
-    /// <summary>
-    /// Reaches split where they enter and leave a lake (#9876 review), so a lake sits between the reaches
-    /// that flow into it and the one that flows on: a river entering ends at the lake's first node, one
-    /// inside runs between its first and last, one leaving starts at its last. Each split node is shared by
-    /// the reaches either side of it, so they stay joined downstream.
-    /// </summary>
-    internal static List<int[]> SplitAtLakes(List<int[]> paths, Func<int, int> lakeAt)
-    {
-        List<int[]> split = [];
-        foreach (int[] path in paths)
-        {
-            int start = 0;
-            for (int k = 1; k < path.Length; k++)
-            {
-                int before = lakeAt(path[k - 1]), after = lakeAt(path[k]);
-                if (before == after) continue;
-                // Leaving: the last node inside closes the reach; entering: the first node inside does.
-                if (before >= 0 && k - 1 > start) { split.Add(path[start..k]); start = k - 1; }
-                if (after >= 0 && k > start) { split.Add(path[start..(k + 1)]); start = k; }
-            }
-
-            if (path.Length - start >= 2) split.Add(path[start..]);
-        }
-
-        return split;
-    }
-
-    /// <summary>
-    /// Keeps every river's water from rising downstream after canyons re-grade it (#11227): a node below the one after it
-    /// lowers that one too, reach by reach from the sources down, so a canyon's head or a confluence below a lowered
-    /// tributary never leaves a step up. Only reaches a canyon lowered, and those below them, are touched.
-    /// </summary>
-    private void KeepFalling(IReadOnlyList<Reach> reaches, HashSet<int> loweredNodes)
-    {
-        int[] waiting = new int[reaches.Count];
-        bool[] touched = new bool[reaches.Count];
-        for (int r = 0; r < reaches.Count; r++)
-        {
-            if (reaches[r].Downstream >= 0) waiting[reaches[r].Downstream]++;
-            touched[r] = reaches[r].Nodes.Any(loweredNodes.Contains);
-        }
-
-        Queue<int> ready = new(Enumerable.Range(0, reaches.Count).Where(r => waiting[r] == 0));
-        while (ready.TryDequeue(out int r))
-        {
-            int[] nodes = reaches[r].Nodes;
-            if (touched[r])
-                for (int k = 1; k < nodes.Length; k++)
-                    elevation[nodes[k]] = Math.Min(elevation[nodes[k]], elevation[nodes[k - 1]]);
-            int downstream = reaches[r].Downstream;
-            if (downstream < 0) continue;
-            touched[downstream] |= touched[r];
-            if (--waiting[downstream] == 0) ready.Enqueue(downstream);
-        }
-    }
-
     internal MapGrid Grid { get; }
 
     /// <summary>The valley rules this drainage and the region tiles graded to it follow (#11271).</summary>
@@ -437,57 +265,20 @@ internal sealed class MapDrainage
     internal WaterNetwork Network { get; }
 
     /// <summary>The mean flow through a lattice node (m3/s), from its rain-weighted catchment (#11330).</summary>
-    internal double FlowAt(int node) => WaterBudget.Flow(MapRivers.CatchmentSquareKilometres(Grid, discharge[node]));
+    internal double FlowAt(int node) => WaterBudget.Flow(WaterBudget.CatchmentSquareKilometres(Grid, rivers.Discharge[node]));
 
     /// <summary>The drainage's filled ground height at a lattice node (metres).</summary>
-    internal float ElevationAt(int node) => elevation[node];
+    internal float ElevationAt(int node) => rivers.Elevation[node];
 
     /// <summary>The lattice's ground at a world point (#11290), between its nodes: the drainage's own walked-ground estimate.</summary>
-    internal double GroundAt(double x, double z) => Grid.Bilinear(elevation, x, z);
-    internal int ReachCount => paths.Count;
+    internal double GroundAt(double x, double z) => Grid.Bilinear(rivers.Elevation, x, z);
+    internal int ReachCount => rivers.Paths.Count;
 
     /// <summary>How far the network's ground stands above the relief it was eroded from at a lattice node (metres).</summary>
-    internal float AggradationAt(int node) => aggradation[node];
-
-    /// <summary>
-    /// The network's aggraded valley floors at a world point (#10180): its ground there, and how fully a region
-    /// tile takes it up. The network routes water across the closed hollows of its relief by filling them to
-    /// their spill, and its rivers run at that level. A tile that kept the hollows would leave those rivers on
-    /// an embankment above them; it raises its ground to the filled floor instead, as sediment fills a basin a
-    /// river runs through. The share eases in over the first metres of fill, so a floor feathers into the land
-    /// about it.
-    /// </summary>
-    internal (double Level, double Share) Aggraded(double x, double z)
-    {
-        double gx = Math.Clamp((x + Grid.Radius) / Grid.Spacing, 0, Grid.Segments), gz = Math.Clamp((z + Grid.Radius) / Grid.Spacing, 0, Grid.Segments);
-        int ix = Math.Min((int)gx, Grid.Segments - 1), iz = Math.Min((int)gz, Grid.Segments - 1), i = (iz * Grid.Side) + ix;
-        double tx = gx - ix, tz = gz - iz;
-        double raised = Bilinear(aggradation, i, tx, tz);
-        if (raised <= AggradationStart) return (double.NegativeInfinity, 0);
-        return (Bilinear(elevation, i, tx, tz), WorldMap.Smooth(Math.Clamp((raised - AggradationStart) / (AggradationFull - AggradationStart), 0, 1)));
-    }
-
-    private double Bilinear(float[] field, int i, double tx, double tz)
-    {
-        int side = Grid.Side;
-        double near = field[i] + ((field[i + 1] - field[i]) * tx);
-        double far = field[i + side] + ((field[i + side + 1] - field[i + side]) * tx);
-        return near + ((far - near) * tz);
-    }
-
-    /// <summary>The network's reaches near a rectangle of the world, shaped, in world metres.</summary>
-    internal MapRivers Within(double minX, double minZ, double maxX, double maxZ) =>
-        MapRivers.FromReaches([.. ReachesWithin(minX, minZ, maxX, maxZ).Select(r => (r, Shaped(r)))]);
+    internal float AggradationAt(int node) => rivers.Raised[node];
 
     /// <summary>The ids of the network's reaches near a rectangle of the world, in order.</summary>
-    internal SortedSet<int> ReachesWithin(double minX, double minZ, double maxX, double maxZ)
-    {
-        SortedSet<int> found = [];
-        for (long cz = Cell(minZ); cz <= Cell(maxZ); cz++)
-        for (long cx = Cell(minX); cx <= Cell(maxX); cx++)
-            if (index.TryGetValue(Key(cx, cz), out List<int>? list)) found.UnionWith(list);
-        return found;
-    }
+    internal IReadOnlyCollection<int> ReachesWithin(double minX, double minZ, double maxX, double maxZ) => rivers.Near(minX, minZ, maxX, maxZ);
 
     /// <summary>
     /// The network's river nodes within a radius of a world point (#11330): each with its reach, its place on the lattice, the
@@ -499,11 +290,11 @@ internal sealed class MapDrainage
         double radiusSquared = radius * radius;
         foreach (int reach in ReachesWithin(x - radius, z - radius, x + radius, z + radius))
         {
-            foreach (int node in paths[reach])
+            foreach (int node in rivers.Paths[reach])
             {
                 double nx = Grid.X(node), nz = Grid.Z(node);
                 double squared = ((nx - x) * (nx - x)) + ((nz - z) * (nz - z));
-                if (squared <= radiusSquared) yield return new RiverNode(reach, node, nx, nz, elevation[node], Math.Sqrt(squared), Dry(node));
+                if (squared <= radiusSquared) yield return new RiverNode(reach, node, nx, nz, rivers.Elevation[node], Math.Sqrt(squared), Dry(node));
             }
         }
     }
@@ -587,22 +378,14 @@ internal sealed class MapDrainage
         return new RiverChannelPoint(points[at].X, points[at].Z, points[at].Surface, points[at].HalfWidth, dx / length, dz / length, reach);
     }
 
-    internal ulong ShapeSeed => seed;
-
-    /// <summary>One reach's unshaped lattice points, with exact per-node surface, half-width and wetness.</summary>
-    internal RiverPoint[] LatticePoints(int reach) => MapRivers.LatticePoints(Grid, paths[reach], elevation, discharge, dry);
+    /// <summary>The network itself, for the region tiles.</summary>
+    internal RiverNetwork Rivers => rivers;
 
     /// <summary>One reach's centreline, shaped as region sampling draws it, in world metres.</summary>
-    internal RiverPoint[] Shaped(int reach) => RiverShaping.Shape(Grid.Spacing, LatticePoints(reach), seed, reach);
+    internal RiverPoint[] Shaped(int reach) => rivers.Line(reach);
 
     /// <summary>Writes every reach's exact lattice inputs to <c>drainage-shape.bin</c> so tools shape reaches identically to gameplay.</summary>
-    internal void WriteShape(string path)
-    {
-        (int Id, RiverPoint[] Lattice)[] reaches = new (int, RiverPoint[])[paths.Count];
-        for (int r = 0; r < paths.Count; r++) reaches[r] = (r, LatticePoints(r));
-        DrainageShape.Write(path, Grid.Spacing, seed, reaches);
-    }
-
-    private static long Cell(double v) => (long)Math.Floor(v / IndexCell);
-    private static long Key(long x, long z) => unchecked((x << 32) ^ (z & 0xFFFF_FFFFL));
+    internal void WriteShape(string path) =>
+        DrainageShape.Write(path, Grid.Spacing, RiverNetwork.BendSeed(rivers.Map.Seed), [.. rivers.Paths.Select((nodes, reach) => (reach,
+            RustyWorlds.Land.Rivers.Points(rivers.Grid, nodes, rivers.Elevation, rivers.Discharge, GenerationConstants.WaterLevel, RiverShaping.Water, dry)))]);
 }

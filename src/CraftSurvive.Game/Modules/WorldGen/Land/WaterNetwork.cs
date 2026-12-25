@@ -1,4 +1,5 @@
 using System.Collections;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
@@ -47,7 +48,7 @@ internal sealed record Reach(
 /// <summary>
 /// A lake in the network (#9876), as storage: its lattice nodes, the reaches that flow into it, the one
 /// that flows on from it (none for a closed lake), and the reaches wholly inside it - where the river runs
-/// under the lake, split from those either side (<see cref="MapDrainage.SplitAtLakes"/>), so the lake's
+/// under the lake, split from those either side, so the lake's
 /// storage sits between its inflows and its outflow (#9876 review) - with the map's lake for its level,
 /// spill and level-area.
 /// </summary>
@@ -144,11 +145,11 @@ internal sealed class WaterNetwork
         return -1;
     }
 
-    /// <param name="paths">The drainage's reaches as node paths (<see cref="MapRivers.Trace"/>).</param>
+    /// <param name="paths">The drainage's reaches as node paths (<see cref="RiverNetwork.Paths"/>).</param>
     /// <param name="moistureAt">The climate's moisture at a world point, for how much a river swells.</param>
     /// <param name="sea">Whether a lattice node is the continent's sea (not a flooded lowland inland).</param>
     /// <param name="lakes">The continent's lakes, and which of them (by id) covers a lattice node, or -1.</param>
-    internal static WaterNetwork Build(MapGrid grid, MapFlow flow, float[] elevation, float[] discharge, IReadOnlyList<int[]> paths,
+    internal static WaterNetwork Build(MapGrid grid, Flow flow, float[] elevation, float[] discharge, IReadOnlyList<int[]> paths,
         Func<double, double, double> moistureAt, Func<int, bool> sea, IReadOnlyList<Lake>? lakes = null, Func<int, int>? lakeAt = null)
     {
         Dictionary<int, int> startingAt = [];
@@ -163,7 +164,7 @@ internal sealed class WaterNetwork
             // it is a mouth only if that water reaches the continent's sea, and it meets it there.
             int seaNode = outlet;
             for (int guard = 0; guard < grid.Count && elevation[seaNode] < GenerationConstants.WaterLevel && !sea(seaNode)
-                && flow.Receiver[seaNode] != MapFlow.Base; guard++)
+                && flow.Receiver[seaNode] != Flow.Leaves; guard++)
                 seaNode = flow.Receiver[seaNode];
             bool mouth = elevation[outlet] < GenerationConstants.WaterLevel && sea(seaNode);
             int downstream = !mouth && startingAt.TryGetValue(outlet, out int next) && next != r ? next : -1;
@@ -171,7 +172,7 @@ internal sealed class WaterNetwork
             for (int k = 0; k < nodes.Length - 1; k++)
             {
                 length += flow.Distance[nodes[k]] * grid.Spacing;
-                catchment = Math.Max(catchment, MapRivers.CatchmentSquareKilometres(grid, discharge[nodes[k]]));
+                catchment = Math.Max(catchment, WaterBudget.CatchmentSquareKilometres(grid, discharge[nodes[k]]));
             }
 
             double q = WaterBudget.Flow(catchment);

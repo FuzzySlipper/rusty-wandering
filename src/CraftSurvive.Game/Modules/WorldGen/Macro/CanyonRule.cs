@@ -426,7 +426,7 @@ internal static class CanyonRule
     /// <summary>A canyon point on a river point: its floor at the river's banks, wide enough for its channel and banks.</summary>
     internal static CanyonPoint Point(WorldMap continent, ContinentDesign? design, RiverPoint river, double depth) =>
         new(river.X, river.Z, river.Surface + WorldMap.BankFreeboard, depth,
-            Math.Max(LeastFloorHalfWidth, river.HalfWidth + MapRivers.Bank(river.HalfWidth) + FloorMargin), Lithology.At(continent, river.X, river.Z, design).Kind);
+            Math.Max(LeastFloorHalfWidth, river.HalfWidth + RiverShaping.Water.Bank(river.HalfWidth) + FloorMargin), Lithology.At(continent, river.X, river.Z, design).Kind);
 
     /// <summary>The land about a point: the highest smooth ground a probe's distance either way.</summary>
     internal static double Plateau(WorldMap continent, double x, double z)

@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using CraftSurvive.Game.Modules.Birds;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Land;
 
 /// <summary>
 /// The wildlife preview (#10616): runs the product's own <see cref="WildlifeSeeding"/> over the golden seed's continent
@@ -72,9 +73,9 @@ internal static class WildlifePreview
         }
     }
 
-    /// <summary>Matches <c>TerrainGeneratorContract.GeographyNoiseSeed ^ RiverShaping.ReachSalt</c> for drainage.json fallback.</summary>
+    /// <summary>Matches the drainage's own seed for a world (<c>TerrainGeneratorContract.GeographyNoiseSeed</c>) for drainage.json fallback.</summary>
     private static ulong FallbackShapeSeed(ulong worldSeed) =>
-        (worldSeed ^ unchecked(17UL * 0x9e3779b97f4a7c15UL)) ^ RiverShaping.ReachSalt;
+        RiverNetwork.BendSeed(worldSeed ^ unchecked(17UL * 0x9e3779b97f4a7c15UL));
 
     private static GoldenWorldData LoadGolden(string golden, bool needRivers)
     {

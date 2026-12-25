@@ -1,18 +1,13 @@
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
-/// A river channel's size and speed from its flow Q (m³/s; <see cref="WaterBudget"/>), by hydraulic
-/// geometry (#9874): width 4.5·Q^0.5 and depth 0.35·Q^0.4 metres, so a canoe river of 5 m³/s is about
-/// 10 m wide and a great river of 250 m³/s about 70 m; every channel is at least a stream's size.
-/// Speed follows Manning's rule for a natural channel (#9875).
+/// A river channel's size and speed from its flow Q (m³/s; <see cref="WaterBudget"/>). The size comes from
+/// <see cref="RiverShaping.Water"/> (#9874). Speed follows Manning's rule for a natural channel (#9875).
 /// </summary>
 internal static class RiverGeometry
 {
-    private const double WidthPerRootFlow = 4.5;
-    private const double DepthPerFlow = 0.35;
-    private const double DepthFlowExponent = 0.4;
-    internal const double MinimumHalfWidth = 1.6;
-    internal const double MinimumDepth = 1.2;
+    internal static double MinimumHalfWidth => RiverShaping.Water.LeastHalfWidth;
+    internal static double MinimumDepth => RiverShaping.Water.LeastDepth;
 
     /// <summary>Manning's roughness for a winding natural channel with some weeds and stones.</summary>
     private const double Roughness = 0.035;
@@ -20,9 +15,9 @@ internal static class RiverGeometry
     /// <summary>Mean speeds are kept between a slack lowland river's and a mountain torrent's (m/s).</summary>
     private const double SlowestVelocity = 0.2, FastestVelocity = 3;
 
-    internal static double HalfWidth(double flow) => Math.Max(MinimumHalfWidth, WidthPerRootFlow * Math.Sqrt(Math.Max(0, flow)) / 2);
+    internal static double HalfWidth(double flow) => RiverShaping.Water.HalfWidth(flow);
 
-    internal static double Depth(double flow) => Math.Max(MinimumDepth, DepthPerFlow * Math.Pow(Math.Max(0, flow), DepthFlowExponent));
+    internal static double Depth(double flow) => RiverShaping.Water.Depth(flow);
 
     /// <summary>The gentlest gradient a stage is worked at: a filled flat still drains, if slowly.</summary>
     private const double GentlestGradient = 1e-4;

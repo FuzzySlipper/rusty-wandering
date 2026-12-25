@@ -2,17 +2,17 @@ using System.Collections.Concurrent;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using CraftSurvive.Game.Modules.Terrain;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
 /// <summary>
 /// A continent's region tiles (#9550, Den design/continental-scale). A continent is simulated at a
 /// kilometre; walking needs tens of metres. A region tile refines one square of the continent on
-/// demand: the continent's smooth geography, seamless relief in world coordinates, and a short
-/// local erosion graded to the sea, the tile's border and the continent's drainage network. Tiles
-/// overlap and blend across a band, so neighbours meet without a step. Every river comes from the
-/// one drainage network (<see cref="MapDrainage"/>), so no river breaks at a tile edge. Tiles are
-/// deterministic, so an evicted tile is simply rebuilt.
+/// demand (<see cref="LandPieces"/>, which makes, blends and keeps them): hills, and valleys that lead down to the rivers of the
+/// one drainage network (<see cref="MapDrainage"/>). A tile made again is the same. Here is what this game lays over
+/// them: canyons, the rivers in them, still waters beside the great river and the quiet arrival. It also asks for the tiles about
+/// a party before they are needed, and counts what is made.
 /// </summary>
 internal sealed class MapRegions
 {
@@ -20,11 +20,10 @@ internal sealed class MapRegions
     internal const double TileSpacing = 16_384;
     /// <summary>Half the width of the band across a tile edge where neighbouring tiles blend.</summary>
     internal const double BlendHalfWidth = 512;
-    /// <summary>
-    /// A tile's simulated extent: its owned square, the blend band and erosion context beyond it, so
-    /// drainage near the band is not shaped by the tile's own border.
-    /// </summary>
-    internal const int TileExtent = 19_456;
+    /// <summary>How far past the blend a tile is worked out, so that its own border shapes no drainage near the band.</summary>
+    internal const double TileMargin = 1024;
+    /// <summary>A tile's simulated extent: its owned square, the blend band and the margin beyond it.</summary>
+    internal const int TileExtent = (int)(TileSpacing + (2 * (BlendHalfWidth + TileMargin)));
     /// <summary>A tile's lattice: the map spacing over its whole extent.</summary>
     internal static MapGrid TileGrid { get; } = new(TileSegments, TileExtent / (double)TileSegments, TileExtent / 2d);
     private const int TileSegments = (int)(TileExtent / MapGrid.TargetSpacing);
@@ -41,7 +40,17 @@ internal sealed class MapRegions
     /// How many tiles are kept built: <see cref="CacheLimit"/> unless a tool raises it (#11126: the golden-seed exporter walks the
     /// continent a tile at a time, each reaching into its neighbours, so a game's few tiles were built again and again).
     /// </summary>
-    internal int Capacity { get; set; } = CacheLimit;
+    internal int Capacity
+    {
+        get => capacity;
+        set
+        {
+            capacity = value;
+            if (pieces.IsValueCreated) pieces.Value.Keep = value;
+        }
+    }
+
+    private int capacity = CacheLimit;
     /// <summary>Around a party or walker, the tiles within this reach are built ahead of need.</summary>
     internal const double PrefetchRadius = 2048;
     /// <summary>Along a route, tiles are built this far ahead of the party: under the cache, so prefetching never evicts the tiles in use.</summary>
@@ -54,7 +63,10 @@ internal sealed class MapRegions
     private readonly Lazy<FloodplainWaters> floodplainWaters;
     private readonly TerrainConfiguration tileConfiguration;
     private readonly MapScale tileScale;
-    private readonly ConcurrentDictionary<(int X, int Z), Lazy<RegionTile>> tiles = new();
+    /// <summary>The tiles, on the drainage once it is built.</summary>
+    private readonly Lazy<LandPieces> pieces;
+    private readonly ConditionalWeakTable<LandPiece, RegionTile> tiles = [];
+    /// <summary>The tiles asked for ahead that nobody has built yet.</summary>
     private readonly ConcurrentDictionary<(int X, int Z), byte> requested = new();
     private int built, synchronousBuilds;
     /// <summary>How often each tile has been built (#11489): a tile built again was evicted while still wanted.</summary>
@@ -76,14 +88,21 @@ internal sealed class MapRegions
     }
     private double lastBuildMilliseconds, slowestBuildMilliseconds;
     private readonly Lock statsLock = new();
-    private readonly LinkedList<(int X, int Z)> recent = [];
-    private readonly Lock recentLock = new();
 
     internal MapRegions(WorldMap continent)
     {
         if (!continent.Scale.Continental) throw new ArgumentException("Only a continent is refined into regions.", nameof(continent));
         this.continent = continent;
         drainage = new(() => new MapDrainage(continent), LazyThreadSafetyMode.ExecutionAndPublication);
+        pieces = new(() =>
+        {
+            MapDrainage network = Drainage;
+            // A canyon's walls are the canyon layer's (#11271): its river opens no valley, and no valley side lowers the land that holds its rims.
+            return new(network.Rivers, capacity,
+                gorge: (x, z, river) => river is NearRiver near ? network.CanyonReaches.Contains(near.Reach) : network.Canyons.At(x, z) is not null,
+                stays: (x, z) => network.Canyons.Any && NearCanyon(network.Canyons, x, z),
+                made: Count);
+        }, LazyThreadSafetyMode.ExecutionAndPublication);
         floodplainWaters = new(() => FloodplainWaters.Build(continent, Drainage, LandBeside), LazyThreadSafetyMode.ExecutionAndPublication);
         tileConfiguration = continent.Configuration with { Size = TileExtent };
         // A tile simulates at regional resolution but stands at continental elevations.
@@ -177,18 +196,14 @@ internal sealed class MapRegions
     }
 
     /// <summary>The drainage network's river nearest a world point, as region sampling draws it.</summary>
-    internal RiverInfluence? RiverNear(double x, double z) => Tile(TileAt(x, z)).Rivers.Nearest(x, z);
+    internal NearRiver? RiverNear(double x, double z) => pieces.Value.RiverAt(x, z);
 
     /// <summary>Whether a tile is built, without building it.</summary>
-    internal bool IsReady((int X, int Z) tile) => tiles.TryGetValue(tile, out Lazy<RegionTile>? lazy) && lazy.IsValueCreated;
+    internal bool IsReady((int X, int Z) tile) => pieces.IsValueCreated && pieces.Value.IsMade(tile.X, tile.Z);
 
     /// <summary>A tile, built on the calling thread if no one has built it yet; concurrent callers share one build.</summary>
-    internal RegionTile Tile((int X, int Z) tile)
-    {
-        Lazy<RegionTile> lazy = tiles.GetOrAdd(tile, key => new(() => Build(key), LazyThreadSafetyMode.ExecutionAndPublication));
-        Touch(tile);
-        return lazy.Value;
-    }
+    internal RegionTile Tile((int X, int Z) tile) => tiles.GetValue(pieces.Value.Piece(tile.X, tile.Z), piece =>
+        new(new WorldMap(tileConfiguration, piece.Land, new MapRegionFrame(piece.MiddleX, piece.MiddleZ, tileScale, TileGrid)), piece.Rivers));
 
     /// <summary>Whether every tile whose blend reaches within <paramref name="radius"/> of a point is built (#11390), without building any.</summary>
     internal bool ReadyNear(double x, double z, double radius) => TilesNear(x, z, radius).All(IsReady);
@@ -226,12 +241,11 @@ internal sealed class MapRegions
         }
     }
 
-    private RegionTile Build((int X, int Z) key)
+    /// <summary>Counts a tile that was made, on the thread that made it.</summary>
+    private void Count(LandPiece piece, TimeSpan took)
     {
-        MapDrainage network = Drainage;
-        long start = System.Diagnostics.Stopwatch.GetTimestamp();
-        RegionTile tile = RegionTile.Build(continent, network, tileConfiguration, tileScale, Centre(key));
-        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        (int X, int Z) key = (piece.X, piece.Z);
+        double ms = took.TotalMilliseconds;
         lock (statsLock)
         {
             built++;
@@ -244,7 +258,6 @@ internal sealed class MapRegions
             lastBuildMilliseconds = ms;
             slowestBuildMilliseconds = Math.Max(slowestBuildMilliseconds, ms);
         }
-        return tile;
     }
 
     /// <summary>Region tile facts for diagnostics: how many are built, cached and pending, and what a build costs.</summary>
@@ -252,7 +265,7 @@ internal sealed class MapRegions
     {
         lock (statsLock)
             return FormattableString.Invariant(
-                $"regions built={built} rebuilt={buildsOf.Values.Sum(n => n - 1)} synchronous={synchronousBuilds}[{synchronousTiles.TrimEnd()}] cached={tiles.Count(pair => pair.Value.IsValueCreated)} pending={Pending} lastBuildMs={lastBuildMilliseconds:F0} slowestBuildMs={slowestBuildMilliseconds:F0} drainage={(drainage.IsValueCreated ? "ready" : "pending")}");
+                $"regions built={built} rebuilt={buildsOf.Values.Sum(n => n - 1)} synchronous={synchronousBuilds}[{synchronousTiles.TrimEnd()}] cached={buildsOf.Keys.Count(IsReady)} pending={Pending} lastBuildMs={lastBuildMilliseconds:F0} slowestBuildMs={slowestBuildMilliseconds:F0} drainage={(drainage.IsValueCreated ? "ready" : "pending")}");
     }
 
     /// <summary>Each tile built more than once and how often (#11489), most rebuilt first.</summary>
@@ -282,8 +295,13 @@ internal sealed class MapRegions
         ThreadPool.QueueUserWorkItem(static state =>
         {
             background = true;
-            try { state.Regions.Tile(state.Tile); }
-            finally { background = false; }
+            try { state.Regions.pieces.Value.Piece(state.Tile.X, state.Tile.Z); }
+            finally
+            {
+                background = false;
+                // A tile may be let go again without a word, and can then be asked for once more.
+                state.Regions.requested.TryRemove(state.Tile, out _);
+            }
         }, (Regions: this, Tile: tile), false);
     }
 
@@ -308,7 +326,7 @@ internal sealed class MapRegions
         MapCanyons canyons = Canyons;
         if (canyons.Any) blended = canyons.Cut(blended, x, z, LandBeside);
         // Every tile shapes the network's reaches identically, so the owning tile's share answers for all.
-        MapSample shaped = Tile(TileAt(x, z)).Rivers.Nearest(x, z) is RiverInfluence river ? WorldMap.Channel(blended, river) : blended;
+        MapSample shaped = RiverNear(x, z) is NearRiver river ? continent.Channel(blended, river) : blended;
         // The great river's still waters (#11426) are drawn after the rivers, each level taken from the land about it.
         return FloodplainWaters.Shape(shaped, x, z);
     }
@@ -325,133 +343,10 @@ internal sealed class MapRegions
     /// <summary>The tiles' blended geography at a world position, before the network's rivers are drawn over it.</summary>
     internal MapSample Blended(double x, double z)
     {
-        if (!double.IsFinite(x) || !double.IsFinite(z)) throw new ArgumentOutOfRangeException(nameof(x));
-        (int X, int Z) own = TileAt(x, z);
-        Span<(int Tile, double Weight)> across = stackalloc (int, double)[2], along = stackalloc (int, double)[2];
-        int countX = Blend(x - own.X * TileSpacing, own.X, across);
-        int countZ = Blend(z - own.Z * TileSpacing, own.Z, along);
-        double h = 0, t = 0, m = 0, r = 0, d = 0, p = 0;
-        for (int b = 0; b < countZ; b++)
-        for (int a = 0; a < countX; a++)
-        {
-            double w = across[a].Weight * along[b].Weight;
-            (int X, int Z) key = (across[a].Tile, along[b].Tile);
-            (double cx, double cz) = Centre(key);
-            MapSample s = Tile(key).Map.Broad(x - cx, z - cz);
-            h += w * s.Elevation; t += w * s.Temperature; m += w * s.Moisture;
-            r += w * s.Rock; d += w * s.Detail; p += w * s.Protection;
-        }
-        return new(h, t, m, r, d, p, LakeSurface: continent.LakeLevelAt(x, z));
+        // The arrival's own country lies well inside the tile about it, so that tile alone answers there, with its reserve and its wet lowland.
+        if ((x * x) + (z * z) < WorldMap.ArrivalReach * WorldMap.ArrivalReach) return Tile((0, 0)).Map.Broad(x, z) with { LakeSurface = continent.LakeLevelAt(x, z) };
+        return WorldMap.Of(pieces.Value.WithoutRivers(x, z));
     }
-
-    /// <summary>The tiles along one axis whose blend reaches an offset from the owning tile's centre, with weights summing to one.</summary>
-    private static int Blend(double offset, int own, Span<(int Tile, double Weight)> result)
-    {
-        double inside = TileSpacing / 2 - Math.Abs(offset);
-        if (inside >= BlendHalfWidth)
-        {
-            result[0] = (own, 1);
-            return 1;
-        }
-        double weight = WorldMap.Smooth(Math.Clamp((inside + BlendHalfWidth) / (2 * BlendHalfWidth), 0, 1));
-        result[0] = (own, weight);
-        result[1] = (own + Math.Sign(offset), 1 - weight);
-        return 2;
-    }
-
-    private void Touch((int X, int Z) tile)
-    {
-        (int X, int Z)? evicted = null;
-        lock (recentLock)
-        {
-            if (recent.First?.Value == tile) return;
-            recent.Remove(tile);
-            recent.AddFirst(tile);
-            if (recent.Count > Capacity)
-            {
-                evicted = recent.Last!.Value;
-                recent.RemoveLast();
-            }
-        }
-        if (evicted is { } key)
-        {
-            tiles.TryRemove(key, out _);
-            requested.TryRemove(key, out _);
-        }
-    }
-}
-
-/// <summary>
-/// The relief a continent's kilometre lattice cannot carry, in world coordinates so every tile and the
-/// drainage network agree on it: hills and spurs a few hundred metres across, stronger in rugged and
-/// steep country, fading out at the coast. A coarser lattice takes only the octaves it resolves.
-/// </summary>
-internal static class RegionRelief
-{
-    internal const int Octaves = 5;
-    internal const double Wavelength = 2400;
-    private const double Persistence = 0.5;
-    internal const double RuggedMetres = 70;
-    private const double PlainShare = 0.2;
-    /// <summary>
-    /// Further relief in metres per unit of the continent's slope: steep country carries spurs and ravines
-    /// strong enough to break drainage into a branching network, not parallel rills down one face.
-    /// </summary>
-    internal const double SlopeMetres = 1200;
-    private const double SlopeProbeMetres = 500;
-    private const double CoastFadeMetres = 20;
-    /// <summary>How far below the continent's surface a valley may cut, at the least.</summary>
-    private const double MinimumIncision = 9;
-    private const ulong Salt = 0x5BD1E9955BD1E995UL;
-    // Rain over a region follows the continent's moisture.
-    private const double RainBase = 0.4;
-    private const double RainMoisture = 0.8;
-
-    /// <summary>The refined height at a point, how deep a valley there may cut below the continent, and the continent's own sample.</summary>
-    internal static (double Height, double Incision, MapSample Broad) At(WorldMap continent, double x, double z, int octaves)
-    {
-        MapSample broad = continent.Broad(x, z);
-        double fallX = continent.Broad(x + SlopeProbeMetres, z).Elevation - continent.Broad(x - SlopeProbeMetres, z).Elevation;
-        double fallZ = continent.Broad(x, z + SlopeProbeMetres).Elevation - continent.Broad(x, z - SlopeProbeMetres).Elevation;
-        double slope = Math.Sqrt(fallX * fallX + fallZ * fallZ) / (2 * SlopeProbeMetres);
-        double roughness = RuggedMetres * (PlainShare + (1 - PlainShare) * broad.Detail) + SlopeMetres * slope;
-        double amplitude = roughness * Ease(GenerationConstants.WaterLevel, GenerationConstants.WaterLevel + CoastFadeMetres, broad.Elevation);
-        ulong seed = continent.Configuration.GeographyNoiseSeed ^ Salt;
-        double noise = MapNoise.Fbm(seed, x / Wavelength, z / Wavelength, Octaves, Persistence, octaves);
-        return (broad.Elevation + amplitude * noise, Math.Max(MinimumIncision, roughness), broad);
-    }
-
-    internal static double Rain(MapSample broad) => RainBase + RainMoisture * broad.Moisture;
-
-    /// <summary>How many octaves a lattice of this spacing resolves: those at least two nodes per wavelength.</summary>
-    internal static int ResolvedOctaves(double spacing)
-    {
-        int octaves = 0;
-        for (double wavelength = Wavelength; octaves < Octaves && wavelength >= 2 * spacing; wavelength /= MapNoise.Lacunarity) octaves++;
-        return Math.Max(1, octaves);
-    }
-
-    /// <summary>Cuts below the continent's surface approach the incision depth smoothly, so valley floors keep their fall.</summary>
-    internal static double LimitIncision(double height, double surface, double incision)
-    {
-        double cut = surface - height;
-        return cut > 0 ? surface - incision * Math.Tanh(cut / incision) : height;
-    }
-
-    private static double Ease(double start, double end, double value) => WorldMap.Smooth(Math.Clamp((value - start) / (end - start), 0, 1));
-}
-
-/// <summary>One region tile (#9550): its refined geography in tile-local metres, and the drainage network's reaches that cross it, in world metres.</summary>
-internal sealed record RegionTile(WorldMap Map, MapRivers Rivers)
-{
-    // A short local evolution cuts the relief into valleys graded to the tile's base level.
-    internal const int ErosionSteps = 14;
-    internal const double TalusSlope = 0.84;
-    private const int TalusIterations = 12;
-    /// <summary>A network river holds the nodes this close to its centreline at its surface, so the tile's valleys grade to it.</summary>
-    private const double RiverHoldMetres = 24;
-    /// <summary>Beyond the tile's extent, how far a river's banks may reach into it.</summary>
-    private const double RiverReachMetres = 128;
 
     /// <summary>Whether a point lies in a canyon's reach or within <see cref="CanyonClearance"/> of it (#11271).</summary>
     private static bool NearCanyon(MapCanyons canyons, double x, double z)
@@ -467,125 +362,7 @@ internal sealed record RegionTile(WorldMap Map, MapRivers Rivers)
     private static readonly (double, double)[] CanyonProbes =
         [(CanyonClearance, 0), (-CanyonClearance, 0), (0, CanyonClearance), (0, -CanyonClearance),
          (CanyonClearance * 0.7, CanyonClearance * 0.7), (-CanyonClearance * 0.7, CanyonClearance * 0.7), (CanyonClearance * 0.7, -CanyonClearance * 0.7), (-CanyonClearance * 0.7, -CanyonClearance * 0.7)];
-
-    internal static RegionTile Build(WorldMap continent, MapDrainage drainage, TerrainConfiguration configuration, MapScale scale, (double X, double Z) centre)
-    {
-        MapGrid grid = MapRegions.TileGrid;
-        int count = grid.Count;
-        double reach = grid.Radius + RiverReachMetres;
-        MapRivers rivers = drainage.Within(centre.X - reach, centre.Z - reach, centre.X + reach, centre.Z + reach);
-        double[] height = new double[count], surface = new double[count], incision = new double[count], hardness = new double[count], rain = new double[count];
-        float[] temperature = new float[count], moisture = new float[count];
-        bool[] sea = new bool[count], outlet = new bool[count];
-        // Valley sides (#11271): each river's held surface seeds the valley envelope, except a canyon's, whose walls the canyon
-        // layer cuts and whose land beside must stay the land's.
-        ValleyRecipe valleys = drainage.Valleys;
-        bool opening = valleys.Incision > 0;
-        double[] valleySeed = new double[count], bankGuard = new double[count];
-        bool[] byCanyon = new bool[count], guarded = new bool[count];
-        Array.Fill(valleySeed, double.NaN);
-        Array.Fill(bankGuard, double.NegativeInfinity);
-        Parallel.For(0, count, i =>
-        {
-            double x = centre.X + grid.X(i), z = centre.Z + grid.Z(i);
-            (double refined, double cut, MapSample broad) = RegionRelief.At(continent, x, z, RegionRelief.Octaves);
-            height[i] = refined;
-            surface[i] = broad.Elevation;
-            incision[i] = cut;
-            sea[i] = broad.Elevation < GenerationConstants.WaterLevel;
-            // A lake's bed is the continent's, below its level, and a sink like the sea (#9877): the tile's
-            // own fill would otherwise raise it to the level and leave dry ground where the lake stands.
-            if (continent.LakeLevelAt(x, z) is double lake && broad.Elevation < lake)
-            {
-                height[i] = broad.Elevation;
-                outlet[i] = true;
-            }
-
-            // Base level: the sea, the network's rivers at their surface, and the tile's own border.
-            if (rivers.Nearest(x, z) is RiverInfluence river && river.Distance < Math.Max(river.HalfWidth, RiverHoldMetres))
-            {
-                // At the water surface exactly: lower would leave ground below a river its banks then wall in.
-                height[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, river.Surface);
-                outlet[i] = true;
-                if (opening && !drainage.CanyonReaches.Contains(river.Reach)) valleySeed[i] = height[i];
-            }
-            // A small stream's banks end inside the hold, where Nearest no longer sees it: it holds as far out (#10180).
-            else if (rivers.Closest(x, z, RiverHoldMetres) is { } stream)
-            {
-                height[i] = Math.Max(GenerationConstants.MinimumTerrainHeight, stream.Surface);
-                outlet[i] = true;
-                if (opening && drainage.Canyons.At(x, z) is null) valleySeed[i] = height[i];
-            }
-            // Near a river the ground stands at least at its water (#11271): a stream running down the side of a deeper river's
-            // valley keeps its downhill bank at its surface, as a stream cut into a slope does, not on an embankment.
-            else if (opening && rivers.Closest(x, z, ValleyRules.BankGuardMetres) is { } near)
-            {
-                bankGuard[i] = near.Surface;
-                guarded[i] = true;
-            }
-            // The land beside a canyon is what holds its rims (#11267): no valley side lowers it, nor the canyon's own reach.
-            if (opening && drainage.Canyons.Any) byCanyon[i] = NearCanyon(drainage.Canyons, x, z);
-            outlet[i] |= sea[i] || grid.IsEdge(i);
-            hardness[i] = Math.Clamp(continent.HardnessAt(x, z), 0, 1);
-            rain[i] = RegionRelief.Rain(broad);
-            temperature[i] = (float)Math.Clamp(broad.Temperature, 0, 1);
-            moisture[i] = (float)Math.Clamp(broad.Moisture, 0, 1);
-        });
-
-        // A river below the land lies in a valley, not a slot (#11271): no ground stands above the envelope its surface and
-        // the region's side slope make, and the tile's erosion may cut its ruggedness below that envelope as below the land.
-        if (opening)
-        {
-            double[] slope = new double[count];
-            for (int i = 0; i < count; i++) slope[i] = ValleyRules.SideSlope(incision[i]);
-            double[] envelope = ValleyRules.Envelope(grid, valleySeed, slope);
-            for (int i = 0; i < count; i++)
-            {
-                double floor = Math.Max(envelope[i], bankGuard[i]);
-                if (outlet[i] || byCanyon[i] || floor >= surface[i] && floor >= height[i]) continue;
-                height[i] = Math.Min(height[i], floor);
-                surface[i] = Math.Min(surface[i], floor);
-            }
-        }
-
-        MapRelief relief = MapRelief.FromHeights(grid, height, hardness, sea, outlet);
-        MapFlow.Workspace flowWorkspace = new(grid);
-        MapFlow flow = MapErosion.Evolve(relief, _ => rain, ErosionSteps, ErosionSteps, flowWorkspace);
-        double[] h = relief.Height;
-        for (int i = 0; i < count; i++)
-        {
-            if (outlet[i]) continue;
-            h[i] = RegionRelief.LimitIncision(h[i], surface[i], incision[i]);
-            if (guarded[i] && h[i] < bankGuard[i]) h[i] = bankGuard[i];
-            // The network's rivers cross its filled hollows at their spill, so the tile's ground rises to that floor (#10180).
-            (double floor, double share) = drainage.Aggraded(centre.X + grid.X(i), centre.Z + grid.Z(i));
-            if (floor > h[i]) h[i] += share * (floor - h[i]);
-            h[i] = Math.Clamp(h[i], GenerationConstants.MinimumTerrainHeight, scale.MaximumElevation - 1);
-        }
-        MapErosion.Relax(grid, h, outlet, TalusSlope, TalusIterations);
-        // The talus may have slid a river's guarded bank below its water again (#11271).
-        for (int i = 0; i < count; i++)
-            if (guarded[i] && !outlet[i] && h[i] < bankGuard[i]) h[i] = bankGuard[i];
-
-        MapFlow.Fill(grid, h, outlet, MapFlow.FillGradient, flowWorkspace);
-        // Every node within the map's bounds (#11125): the outlets above keep their own height, and a sea node's refined relief
-        // can dip just under the lowest terrain, which a tile then refuses (seed 19's tile (0,-10) did, at -2.06 m).
-        float[] elevation = new float[count];
-        float[] hardnessFloat = new float[count];
-        double minHeight = GenerationConstants.MinimumTerrainHeight, maxHeight = scale.MaximumElevation - 1;
-        for (int i = 0; i < count; i++)
-        {
-            float clamped = (float)Math.Clamp(h[i], minHeight, maxHeight);
-            elevation[i] = clamped;
-            h[i] = clamped;
-            hardnessFloat[i] = (float)hardness[i];
-        }
-
-        MapFlow.RouteInto(flow, h, outlet, rain, MapFlow.FillGradient, flowWorkspace);
-        float[] dischargeFloat = new float[count];
-        double[] discharge = flow.Discharge;
-        for (int i = 0; i < count; i++) dischargeFloat[i] = (float)discharge[i];
-        MapFields fields = new(grid, elevation, temperature, moisture, hardnessFloat, dischargeFloat, new bool[count]);
-        return new(new WorldMap(configuration, fields, new MapRegionFrame(centre.X, centre.Z, scale, grid)), rivers);
-    }
 }
+
+/// <summary>One region tile (#9550) as a map of its own: its refined geography in tile-local metres, and the drainage network's reaches that cross it, in world metres.</summary>
+internal sealed record RegionTile(WorldMap Map, Rivers Rivers);

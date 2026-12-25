@@ -94,7 +94,6 @@ internal static class MapSimulation
             beds.SinkBasins(lakes, basinAt is null ? null : (middle, _) => basinAt(middle));
         }
 
-        LandFields land = LandFields.Finish(relief, height, rain, climate, heights, new(), recipe.Lakes.Enabled);
-        return new(MapSteps.Of(land.Grid), land.Elevation, land.Temperature, land.Moisture, land.Hardness, land.Discharge, land.Sinks);
+        return MapSteps.Of(LandFields.Finish(relief, height, rain, climate, heights, RiverShaping.Water, recipe.Lakes.Enabled));
     }
 }

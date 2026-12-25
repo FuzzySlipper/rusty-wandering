@@ -1,4 +1,5 @@
 using System.Globalization;
+using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
@@ -282,9 +283,10 @@ internal static class TerrainInfluences
 
     private static void AddWalked(List<TerrainInfluence> all)
     {
+        FineLandSettings land = RegionLand.Numbers(MapRecipe.Default.Valleys);
         all.Add(new("region-relief", Walked, "Region relief", "Hills and spurs the kilometre map cannot carry, stronger in rugged and steep country, then a short local erosion and a slope limit on each 16 km region tile.",
-            [S("Wavelength", M(RegionRelief.Wavelength)), S("Rugged relief", M(RegionRelief.RuggedMetres)), S("Per unit slope", M(RegionRelief.SlopeMetres)),
-             S("Tile erosion steps", RegionTile.ErosionSteps.ToString(CultureInfo.InvariantCulture)), S("Tile slope limit", N(RegionTile.TalusSlope))],
+            [S("Wavelength", M(land.Wavelength)), S("Rugged relief", M(land.Rough)), S("Per unit slope", M(land.RoughOnSlopes)),
+             S("Tile erosion steps", land.PieceSteps.ToString(CultureInfo.InvariantCulture)), S("Tile slope limit", N(land.Steepest))],
             p => p.Sample.Elevation >= GenerationConstants.WaterLevel ? Math.Clamp(p.Sample.Detail, 0, 1) : 0));
         (string Id, string Name, string About, RegionalTerrain.Profile Profile, int Family)[] families =
         [

@@ -116,7 +116,7 @@ internal static class RegionProbe
         {
             foreach ((RegionTile other, double x, double z) in (ReadOnlySpan<(RegionTile, double, double)>)[(east, cornerX, cornerZ + t), (south, cornerX + t, cornerZ)])
             {
-                RiverInfluence? a = ownTile.Rivers.Nearest(x, z), b = other.Rivers.Nearest(x, z);
+                NearRiver? a = ownTile.Rivers.Nearest(x, z), b = other.Rivers.Nearest(x, z);
                 if (a is null && b is null) continue;
                 if (a == b) agreed++; else disagreed++;
             }

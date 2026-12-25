@@ -264,7 +264,7 @@ internal sealed class TerrainRecipe : ITerrainColumns
         double innerMinX = minX + CrossingDistribution.CellEdgeMargin, innerMaxX = maxX - CrossingDistribution.CellEdgeMargin;
         double innerMinZ = minZ + CrossingDistribution.CellEdgeMargin, innerMaxZ = maxZ - CrossingDistribution.CellEdgeMargin;
 
-        SortedSet<int> reachIds = drainage.ReachesWithin(minX, minZ, maxX, maxZ);
+        IReadOnlyCollection<int> reachIds = drainage.ReachesWithin(minX, minZ, maxX, maxZ);
         if (reachIds.Count == 0)
         {
             return null;
