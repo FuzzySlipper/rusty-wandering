@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using WeatherFront = CraftSurvive.Game.Modules.Weather.WeatherFront;
 
 namespace CraftSurvive.Game.Modules.Horizon;
 
