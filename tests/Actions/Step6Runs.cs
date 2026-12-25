@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
@@ -381,5 +382,65 @@ internal static class Step6Runs
             && WanderingPackUses.BandageVerb.OneAtATime
             && WanderingPackUses.PlaceTorchVerb.OneAtATime,
             "all PackUses verbs enforce Verb.OneAtATime (#12730)");
+
+        // 6. docs/actions.md building fault (#12730 R12730-1): two building presses in the SAME update must NOT
+        //    cancel or lose a tap — compare two same-step KeyQ/KeyZ/Button13 press+release pairs against two
+        //    separate updates from the exact same starting piece/material with BlacksmithHammer active.
+        using ProductHarness buildHarness = new();
+        buildHarness.Call(p =>
+        {
+            p.ProbePlayer.ReturnFromSeparateSpace();
+            int hammerSlot = p.ProbeInventory.Held().First(c => c.Item == ItemCatalog.BlacksmithHammer).Slot;
+            p.ProbeInventory.Equip(hammerSlot);
+        });
+        buildHarness.Update();
+        Check.Equal(WanderingControls.Building, buildHarness.Product.ProbePlayer.InputState.LiveSet,
+            "BlacksmithHammer activates Building context set for same-step tap check (R12730-1)");
+
+        PieceKind startKind = buildHarness.Product.ProbePlayer.Pieces!.Kind;
+        // Reference: two separate KeyQ taps across two updates from startKind.
+        buildHarness.Update(InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Released));
+        buildHarness.Update(InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Released));
+        PieceKind expectedKindAfterTwoTaps = buildHarness.Product.ProbePlayer.Pieces!.Kind;
+        Check.That(expectedKindAfterTwoTaps != startKind, "two separate KeyQ taps advance past startKind");
+
+        // Cycle back to startKind, then deliver TWO KeyQ press+release pairs inside ONE single update!
+        for (int i = 0; i < PieceCatalog.Kinds.Count && buildHarness.Product.ProbePlayer.Pieces!.Kind != startKind; i++)
+            buildHarness.Update(InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Released));
+        Check.Equal(startKind, buildHarness.Product.ProbePlayer.Pieces!.Kind, "reset to startKind before same-step double KeyQ");
+
+        buildHarness.Update(
+            InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Released),
+            InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Released));
+        Check.Equal(expectedKindAfterTwoTaps, buildHarness.Product.ProbePlayer.Pieces!.Kind,
+            "two KeyQ press/release pairs in one update advance identically to two separate taps (no cancellation, R12730-1)");
+
+        // Same check on controller D-pad Down (Button13) cycle piece.
+        for (int i = 0; i < PieceCatalog.Kinds.Count && buildHarness.Product.ProbePlayer.Pieces!.Kind != startKind; i++)
+            buildHarness.Update(InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Released));
+        buildHarness.Update(
+            InputEvents.ControllerButton(ControllerButton.Button13, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button13, InputEdge.Released),
+            InputEvents.ControllerButton(ControllerButton.Button13, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button13, InputEdge.Released));
+        Check.Equal(expectedKindAfterTwoTaps, buildHarness.Product.ProbePlayer.Pieces!.Kind,
+            "two Button13 press/release pairs in one update advance identically to two separate taps (R12730-1)");
+
+        // Same check on KeyZ material cycle (choose Wall which has 3 materials so 2 taps never wrap back to startMat).
+        for (int i = 0; i < PieceCatalog.Kinds.Count && buildHarness.Product.ProbePlayer.Pieces!.Kind != PieceKind.Wall; i++)
+            buildHarness.Update(InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyQ, InputEdge.Released));
+        PieceMaterial startMat = buildHarness.Product.ProbePlayer.Pieces!.Material;
+        buildHarness.Update(InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Released));
+        buildHarness.Update(InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Released));
+        PieceMaterial expectedMatAfterTwoTaps = buildHarness.Product.ProbePlayer.Pieces!.Material;
+        Check.That(expectedMatAfterTwoTaps != startMat, "two separate KeyZ taps advance Wall material past startMat");
+
+        for (int i = 0; i < PieceCatalog.Materials(PieceKind.Wall).Count && buildHarness.Product.ProbePlayer.Pieces!.Material != startMat; i++)
+            buildHarness.Update(InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Released));
+        Check.Equal(startMat, buildHarness.Product.ProbePlayer.Pieces!.Material, "reset Wall material to startMat before same-step double KeyZ");
+
+        buildHarness.Update(
+            InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Released),
+            InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyZ, InputEdge.Released));
+        Check.Equal(expectedMatAfterTwoTaps, buildHarness.Product.ProbePlayer.Pieces!.Material,
+            "two KeyZ press/release pairs in one update advance identically to two separate taps (no cancellation, R12730-1)");
     }
 }
