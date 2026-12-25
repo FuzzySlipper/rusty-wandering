@@ -148,16 +148,43 @@ internal static class Step2Runs
             Check.Equal(WanderingControls.Afoot, harness.Product.ProbePlayer.InputState.LiveSet,
                 "resuming from pause switches context set back to Afoot (R12727-1)");
 
-            // Verify Climb (KeyF) dispatches through shared WanderingActions pre-step on ClimbHall wall (R12727-1).
+            // Verify Climb (KeyF and Button14) dispatches through shared WanderingActions pre-step on ClimbHall wall,
+            // including same-update Pressed+Released taps without losing the tap or leaving a lingering hold (R12727-1, R12727-6).
             harness.Call(p => p.ProbePlayer.LookTo(0d, 0d));
             harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
             for (int i = 0; i < 45; i++)
                 harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
             harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
-            harness.Update(InputEvents.Key(KeyboardControl.KeyF, InputEdge.Pressed));
+
+            // Same-update KeyF Pressed+Released tap attaches cleanly and leaves no Climb key hold.
+            harness.Update(
+                InputEvents.Key(KeyboardControl.KeyF, InputEdge.Pressed),
+                InputEvents.Key(KeyboardControl.KeyF, InputEdge.Released));
             Check.That(harness.Product.ProbePlayer.ClimbState.Held,
-                "KeyF dispatches Climb through shared WanderingActions pre-step onto the ClimbHall wall (R12727-1)");
-            harness.Update(InputEvents.Key(KeyboardControl.KeyF, InputEdge.Released));
+                "same-update KeyF Pressed+Released tap takes hold of the ClimbHall wall via shared WanderingActions (R12727-6)");
+            Check.That(!harness.Product.ProbePlayer.InputState.Controls.Held(WanderingControls.Climb),
+                "same-update KeyF Pressed+Released tap leaves no lingering Climb input hold (R12727-6)");
+
+            // Same-update KeyF Pressed+Released tap lets go cleanly (proving it acted once on attach and once on detach).
+            harness.Update(
+                InputEvents.Key(KeyboardControl.KeyF, InputEdge.Pressed),
+                InputEvents.Key(KeyboardControl.KeyF, InputEdge.Released));
+            Check.That(!harness.Product.ProbePlayer.ClimbState.Held,
+                "second same-update KeyF Pressed+Released tap lets go cleanly (R12727-6)");
+
+            // Same-update Button14 (D-pad Left) Pressed+Released tap also attaches once and leaves no hold.
+            harness.Update(
+                InputEvents.ControllerButton(ControllerButton.Button14, InputEdge.Pressed),
+                InputEvents.ControllerButton(ControllerButton.Button14, InputEdge.Released));
+            Check.That(harness.Product.ProbePlayer.ClimbState.Held,
+                "same-update Button14 Pressed+Released tap takes hold of the ClimbHall wall (R12727-6)");
+            Check.That(!harness.Product.ProbePlayer.InputState.Controls.Held(WanderingControls.Climb),
+                "same-update Button14 Pressed+Released tap leaves no lingering Climb input hold (R12727-6)");
+            harness.Update(
+                InputEvents.ControllerButton(ControllerButton.Button14, InputEdge.Pressed),
+                InputEvents.ControllerButton(ControllerButton.Button14, InputEdge.Released));
+            Check.That(!harness.Product.ProbePlayer.ClimbState.Held,
+                "second same-update Button14 Pressed+Released tap lets go cleanly (R12727-6)");
         }
 
         // Verify retired prototype key hints are absent from all debug room descriptions & markers (R12727-2).
@@ -631,6 +658,25 @@ internal static class Step2Runs
         Check.Equal(2, talkCalls, "Controller X (Button2) triggers Use to talk (#11308)");
         session.StepPlay(InputEvents.ControllerButton(ControllerButton.Button2, InputEdge.Released));
 
+        // R12727-6: Same-update Pressed+Released taps on KeyE and Button2 act EXACTLY ONCE and leave no lingering hold!
+        session.StepPlay(
+            InputEvents.Key(KeyboardControl.KeyE, InputEdge.Pressed),
+            InputEvents.Key(KeyboardControl.KeyE, InputEdge.Released));
+        Check.Equal(3, talkCalls, "same-update KeyE Pressed+Released tap triggers Use exactly once (R12727-6)");
+        Check.That(!session.Player.InputState.Controls.Held(WanderingControls.Use) && !useKey.ShowingList,
+            "same-update KeyE Pressed+Released tap leaves no lingering Use hold or list (R12727-6)");
+        session.StepPlay(); // Subsequent idle frame must not re-fire or open a hold list.
+        Check.Equal(3, talkCalls, "idle frame after same-update KeyE tap does not re-fire Use (R12727-6)");
+
+        session.StepPlay(
+            InputEvents.ControllerButton(ControllerButton.Button2, InputEdge.Pressed),
+            InputEvents.ControllerButton(ControllerButton.Button2, InputEdge.Released));
+        Check.Equal(4, talkCalls, "same-update Button2 (X) Pressed+Released tap triggers Use exactly once (R12727-6)");
+        Check.That(!session.Player.InputState.Controls.Held(WanderingControls.Use) && !useKey.ShowingList,
+            "same-update Button2 (X) Pressed+Released tap leaves no lingering Use hold or list (R12727-6)");
+        session.StepPlay();
+        Check.Equal(4, talkCalls, "idle frame after same-update Button2 tap does not re-fire Use (R12727-6)");
+
         // When no keeper is faced, KeyE checks tower gate (outside -> refusal notice; inside -> open notice).
         talkActive = false;
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyE, InputEdge.Pressed));
@@ -663,6 +709,6 @@ internal static class Step2Runs
         session.Actions.Talk = () => { catalogTalkCalls++; return true; };
         session.StepPlay(InputEvents.UiAction("""{"action":"talk"}"""));
         Check.Equal(1, catalogTalkCalls, "UI 'talk' action dispatches through shared WanderingActions.Catalog (R12727-1)");
-        Check.Equal(2, talkCalls, "UI 'talk' uses Actions.Talk without re-firing KeyE faced-use");
+        Check.Equal(4, talkCalls, "UI 'talk' uses Actions.Talk without re-firing KeyE faced-use");
     }
 }

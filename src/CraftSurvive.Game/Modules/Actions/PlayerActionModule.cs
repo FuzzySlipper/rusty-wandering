@@ -76,6 +76,7 @@ internal sealed class PlayerActionModule : IDisposable
 
         this.player.OnInputCleared += () => unified?.Reset();
         this.player.OnPreStepActionEdge = ev => Unified.HandleEdge(ev);
+        this.player.OnUseKeyCancel = () => unified?.UseKey.LetGo();
         this.player.OnUseKeyStep = (isDown, elapsed, eyes, forward, gatherOffers) =>
         {
             (bool acted, string? outcome) = Unified.UseKey.Update(isDown, elapsed, eyes, forward, gatherOffers);

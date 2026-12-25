@@ -183,6 +183,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Shared press-and-hold Use step backed by <see cref="RustyWorlds.Handling.UseKey"/> (#12727 R12727-1).</summary>
     internal Action<bool, float, Vector3, Vector3, Func<IReadOnlyList<UseOffer>>>? OnUseKeyStep { get; set; }
 
+    /// <summary>Cancels any pending <see cref="RustyWorlds.Handling.UseKey"/> hold when the Use control is dropped mid-frame (#12727 R12727-6).</summary>
+    internal Action? OnUseKeyCancel { get; set; }
+
     /// <summary>Invoked when <see cref="WanderingControls.Pause"/> is pressed during live gameplay (#12727 R12727-1).</summary>
     internal Action? OnPauseRequested { get; set; }
 
@@ -448,48 +451,78 @@ internal sealed partial class PlayerController : IDisposable
         jumpPending |= frame.JumpPressed || (frame.JumpHeld && !jumpHeld);
         impulsePending |= frame.ImpulsePressed || (frame.ImpulseHeld && !impulseHeld);
 
-        // Route Pause, Radial, and Climb through shared WanderingControls / WanderingActions before movement (#12727 R12727-1).
+        // Route Pause, Radial, Use, and Climb through shared WanderingControls / WanderingActions before movement
+        // (#12727 R12727-1, R12727-6), preserving every ordered transition when Pressed and Released arrive in one update.
         if (input.Controls.Pressed(WanderingControls.Pause) && OnPauseRequested is not null)
         {
             OnPauseRequested();
             return;
         }
 
-        Rusty.Engine.Input.ActionEvent? radialEdge = null;
-        Rusty.Engine.Input.ActionEvent? climbEdge = null;
         foreach (Rusty.Engine.Input.ActionEvent ev in input.Happened)
         {
             if (ev.Edge == Rusty.Engine.Input.ActionEdge.Pressed
-                && (ev.Action == WanderingControls.Radial || ev.Action == WanderingControls.RadialSelect))
+                && (ev.Action == WanderingControls.Radial || ev.Action == WanderingControls.RadialSelect)
+                && OnPreStepActionEdge is not null)
             {
-                radialEdge = ev;
+                OnPreStepActionEdge(ev);
+                return;
             }
-            else if (ev.Action == WanderingControls.Climb)
-            {
-                climbEdge = ev;
-            }
-        }
-
-        if (radialEdge is Rusty.Engine.Input.ActionEvent openRadial && OnPreStepActionEdge is not null)
-        {
-            OnPreStepActionEdge(openRadial);
-            return;
         }
 
         // Use what you face (KeyE / controller X, #11308): driven through the real RustyWorlds.Handling.UseKey inside WanderingActions.
+        // Deliver ordered transitions from Happened (advancing hold time at most once per update) so same-update Pressed+Released taps act once and leave no hold (R12727-6).
+        float stepDt = checked((float)step.ElapsedSeconds);
+        Vector3 eyePos = EyePosition();
         if (OnUseKeyStep is not null)
         {
-            OnUseKeyStep(frame.UseHeld, checked((float)step.ElapsedSeconds), EyePosition(), lookReceipt.Forward, GatherUseOffers);
+            bool sawUseEdge = false;
+            bool useTimeAdvanced = false;
+            foreach (Rusty.Engine.Input.ActionEvent ev in input.Happened)
+            {
+                if (ev.Action != WanderingControls.Use)
+                    continue;
+                sawUseEdge = true;
+                if (ev.Edge == Rusty.Engine.Input.ActionEdge.Pressed)
+                {
+                    float edgeDt = frame.UseHeld && !useTimeAdvanced ? stepDt : 0f;
+                    useTimeAdvanced |= edgeDt > 0f;
+                    OnUseKeyStep(true, edgeDt, eyePos, lookReceipt.Forward, GatherUseOffers);
+                }
+                else if (ev.Edge == Rusty.Engine.Input.ActionEdge.Released)
+                {
+                    float edgeDt = !useTimeAdvanced ? stepDt : 0f;
+                    useTimeAdvanced = true;
+                    OnUseKeyStep(false, edgeDt, eyePos, lookReceipt.Forward, GatherUseOffers);
+                }
+                else if (ev.Edge == Rusty.Engine.Input.ActionEdge.Dropped)
+                {
+                    OnUseKeyCancel?.Invoke();
+                    OnUseKeyStep(false, 0f, eyePos, lookReceipt.Forward, GatherUseOffers);
+                }
+            }
+
+            if (!sawUseEdge)
+            {
+                OnUseKeyStep(frame.UseHeld, stepDt, eyePos, lookReceipt.Forward, GatherUseOffers);
+            }
         }
         else if (frame.UseRequested)
         {
             UseFacedNow();
         }
 
-        // Climb (KeyF / D-pad Left, #11308): routed through shared WanderingActions pre-step so take-hold applies on this step.
-        if (climbEdge is Rusty.Engine.Input.ActionEvent climbEv && OnPreStepActionEdge is not null)
+        // Climb (KeyF / D-pad Left, #11308): deliver every ordered edge through shared WanderingActions pre-step
+        // so same-update Pressed+Released taps act once and leave no lingering hold (R12727-6).
+        if (OnPreStepActionEdge is not null)
         {
-            OnPreStepActionEdge(climbEv);
+            foreach (Rusty.Engine.Input.ActionEvent ev in input.Happened)
+            {
+                if (ev.Action == WanderingControls.Climb)
+                {
+                    OnPreStepActionEdge(ev);
+                }
+            }
         }
         else if (frame.ClimbRequested)
         {
