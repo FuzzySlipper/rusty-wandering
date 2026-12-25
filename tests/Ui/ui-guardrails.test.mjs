@@ -816,10 +816,11 @@ test('Command Radial and Player Menu shortcuts read live PlayerOptions bindings 
   assert.match(radialSrc, /bindings\.matchesMouse\(RADIAL_ACTIONS/, 'command-radial.ts matches mouse open via live bindings');
   assert.match(mainSrc, /liveBindings\.matchesButton\(RADIAL_ACTIONS/, 'main.ts matches controller radial open/release via live bindings');
   assert.doesNotMatch(screensSrc, /PACK_KEY\s*=\s*'KeyI'/, 'screens.ts must not hardcode Pack/Character/Fieldcraft/Journal keys');
-  assert.match(screensSrc, /bindings\.matchesKey\('pack'/, 'screens.ts routes Pack shortcut through live bindings');
-  assert.match(screensSrc, /bindings\.matchesKey\('character'/, 'screens.ts routes Character shortcut through live bindings');
-  assert.match(screensSrc, /bindings\.matchesKey\('fieldcraft'/, 'screens.ts routes Fieldcraft shortcut through live bindings');
-  assert.match(screensSrc, /bindings\.matchesKey\('journal'/, 'screens.ts routes Journal shortcut through live bindings');
+  assert.match(screensSrc, /SCREEN_SHORTCUTS[\s\S]*?'pack'[\s\S]*?'character'[\s\S]*?'fieldcraft'[\s\S]*?'journal'/, 'screens.ts lists all four screen shortcut actions');
+  assert.match(screensSrc, /bindings\.matchesKey\(tab/, 'screens.ts routes keyboard screen shortcuts through live bindings');
+  assert.match(screensSrc, /bindings\.matchesMouse\(tab/, 'screens.ts routes mouse screen shortcuts through live bindings (#12646 R12646-7)');
+  assert.match(screensSrc, /bindings\.matchesButton\(tab/, 'screens.ts routes controller screen shortcuts through live bindings (#12646 R12646-7)');
+  assert.match(mainSrc, /screens\.handleShortcutButton\(button\)/, 'main.ts dispatches controller screen shortcuts to screens (#12646 R12646-7)');
 });
 
 test('Command Radial supports hold-steer-release on gamepad Y and keyboard X+arrows and gates Undo Build (#11783 R11783-14, R11783-15, R11783-16, R11783-17)', () => {

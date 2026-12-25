@@ -788,7 +788,13 @@ test('Rebinding Radial & screen shortcuts, dynamic Controls Help, and shared Eng
     const fakeUi = { active: () => true, interactionMode: () => 'interface', setInteractionMode() {}, focusGameplay() {} };
     const nav = mountNavigation(env.shell, { input: ports.input, ui: fakeUi }, {
       captureButton: (btn) => liveBindings.matchesButton(RADIAL_ACTIONS, btn) && radial.isOpen() ? radial.consumeToggleButton() : false,
-      onButton: (btn) => { if (liveBindings.matchesButton(RADIAL_ACTIONS, btn)) radial.open('button'); },
+      onButton: (btn) => {
+        if (liveBindings.matchesButton(RADIAL_ACTIONS, btn) && !screens.isOpen()) {
+          radial.open('button');
+          return;
+        }
+        screens.handleShortcutButton(btn);
+      },
       onButtonRelease: (btn) => { if (liveBindings.matchesButton(RADIAL_ACTIONS, btn) && radial.isOpen()) radial.releaseToggleButton(); },
     });
 
@@ -843,6 +849,48 @@ test('Rebinding Radial & screen shortcuts, dynamic Controls Help, and shared Eng
       env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'KeyP', bubbles: true, cancelable: true }));
       assert.equal(screens.isOpen(), true, 'Rebound KeyP opens Character screen');
       screens.close();
+
+      // R12646-7: Mouse button, controller button, and C# screenOpenSequence open/toggle Pack/Journal; remapping & clearing obey live bindings!
+      catalogue = {
+        ...catalogue,
+        actions: catalogue.actions.map((a) => a.id === 'pack'
+          ? { ...a, now: { keys: [{ control: 'mouse-back', label: 'Mouse back' }, null], button: { control: 'button-11', label: 'Right stick click' } } }
+          : a.id === 'journal'
+            ? { ...a, now: { keys: [{ control: 'key-m', label: 'M' }, null], button: { control: 'button-8', label: 'View' } } }
+            : a),
+      };
+      // Mouse back (button 3) opens and toggles Pack.
+      env.doc.dispatchEvent(new env.FakeEvent('pointerdown', { button: 3, bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), true, 'Assigned mouse-back opens Pack & Gear');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true');
+      env.doc.dispatchEvent(new env.FakeEvent('pointerdown', { button: 3, bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), false, 'Second mouse-back press closes Pack & Gear');
+
+      // Controller button-11 opens Pack, controller button-8 switches to Journal, second button-8 closes.
+      ports.emitControllerButton('button-11', 'pressed');
+      assert.equal(screens.isOpen(), true, 'Assigned controller button-11 opens Pack & Gear');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true');
+      ports.emitControllerButton('button-8', 'pressed');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="journal"]').getAttribute('aria-selected'), 'true', 'Assigned controller button-8 switches to Journal');
+      ports.emitControllerButton('button-8', 'pressed');
+      assert.equal(screens.isOpen(), false, 'Second controller button-8 closes Journal');
+
+      // C# locked-gameplay screenOpenSequence opens Fieldcraft cleanly.
+      ports.pushProjection({ menuPaused: 0, menuTitle: 0, worldMapOpen: 0, hotbarSlots: 9, packSlots: 27, hotbarSelected: 0, packItems: '', screenOpenSequence: 1, screenOpenTarget: 'fieldcraft' });
+      assert.equal(screens.isOpen(), true, 'C# screenOpenSequence opens requested Fieldcraft screen');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="fieldcraft"]').getAttribute('aria-selected'), 'true');
+      screens.close();
+
+      // Clearing Pack's mouse & controller bindings stops both from opening Pack.
+      catalogue = {
+        ...catalogue,
+        actions: catalogue.actions.map((a) => a.id === 'pack'
+          ? { ...a, now: { keys: [null, null], button: null } }
+          : a),
+      };
+      env.doc.dispatchEvent(new env.FakeEvent('pointerdown', { button: 3, bubbles: true, cancelable: true }));
+      ports.emitControllerButton('button-11', 'pressed');
+      assert.equal(screens.isOpen(), false, 'Cleared mouse & controller bindings no longer open Pack & Gear');
 
       // R12646-3: buildControlsHelp reflects rebound hotbar slots, unbound/rebound screen keys, stick swap, and fixed menu controls!
       catalogue = {

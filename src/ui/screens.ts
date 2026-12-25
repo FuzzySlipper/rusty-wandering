@@ -104,6 +104,8 @@ export interface PlayerScreens {
   stepTab(direction: -1 | 1): void;
   pageScroll(direction: -1 | 1): void;
   pageHint(): string | null;
+  /** Handles a controller button bound to Pack, Character, Fieldcraft, or Journal (#12646 R12646-7). */
+  handleShortcutButton(button: string): boolean;
   setSuspended(suspended: boolean): void;
   dispose(): void;
 }
@@ -1211,20 +1213,65 @@ export function mountScreens(
     selectTab(next);
   };
 
+  const SCREEN_SHORTCUTS: readonly ScreenTab[] = ['pack', 'character', 'fieldcraft', 'journal'];
+  const OPENING_PRESS_MS = 200;
+  let openedViaProjectionAt = -Infinity;
+
+  const canTriggerShortcut = (): boolean =>
+    !layers.loading && !layers.menu && !layers.options && !layers.title && !layers.town && !layers.ring && !layers.developer && !isBlockedByWorldOrTitle();
+
   const onKey = (event: KeyboardEvent): void => {
-    if (event.repeat || layers.loading || layers.menu || layers.options || layers.title || layers.town || layers.ring || layers.developer || isBlockedByWorldOrTitle()) return;
-    if (bindings.matchesKey('pack', event.code)) { event.preventDefault(); show('pack'); }
-    else if (bindings.matchesKey('character', event.code)) { event.preventDefault(); show('character'); }
-    else if (bindings.matchesKey('fieldcraft', event.code)) { event.preventDefault(); show('fieldcraft'); }
-    else if (bindings.matchesKey('journal', event.code)) { event.preventDefault(); show('journal'); }
+    if (event.repeat || !canTriggerShortcut()) return;
+    for (const tab of SCREEN_SHORTCUTS) {
+      if (!bindings.matchesKey(tab, event.code)) continue;
+      event.preventDefault();
+      if (dialog.open && activeTab === tab && performance.now() - openedViaProjectionAt < OPENING_PRESS_MS) return;
+      show(tab);
+      return;
+    }
+  };
+
+  const onPointerDown = (event: PointerEvent): void => {
+    if (!canTriggerShortcut()) return;
+    for (const tab of SCREEN_SHORTCUTS) {
+      if (!bindings.matchesMouse(tab, event.button)) continue;
+      // Never intercept normal primary left-click on controls inside the already-open Player Menu dialog.
+      if (dialog.open && event.button === 0 && event.target instanceof Element && dialog.contains(event.target) && event.target !== dialog) return;
+      event.preventDefault();
+      if (dialog.open && activeTab === tab && performance.now() - openedViaProjectionAt < OPENING_PRESS_MS) return;
+      show(tab);
+      return;
+    }
+  };
+
+  const handleShortcutButton = (button: string): boolean => {
+    if (!canTriggerShortcut()) return false;
+    for (const tab of SCREEN_SHORTCUTS) {
+      if (!bindings.matchesButton(tab, button)) continue;
+      if (dialog.open && activeTab === tab && performance.now() - openedViaProjectionAt < OPENING_PRESS_MS) return true;
+      show(tab);
+      return true;
+    }
+    return false;
   };
 
   window.addEventListener('keydown', onKey, true);
+  window.addEventListener('pointerdown', onPointerDown, true);
+  latest = projection === undefined ? null : projectionValues(projection.current());
+  let lastScreenOpenSeq: number = (latest === null ? null : number(latest, 'screenOpenSequence')) ?? 0;
   const unsubscribe = projection?.subscribe((envelope) => {
     latest = projectionValues(envelope);
+    const openSeq = latest === null ? null : number(latest, 'screenOpenSequence');
+    if (openSeq !== null && openSeq > lastScreenOpenSeq) {
+      lastScreenOpenSeq = openSeq;
+      const target = latest === null ? null : text(latest, 'screenOpenTarget');
+      if (target !== null && SCREEN_SHORTCUTS.includes(target as ScreenTab) && canTriggerShortcut()) {
+        openedViaProjectionAt = performance.now();
+        show(target as ScreenTab);
+      }
+    }
     draw();
   });
-  latest = projection === undefined ? null : projectionValues(projection.current());
   draw();
 
   const isVisibleInDialog = (el: HTMLElement, view: DOMRect): boolean => {
@@ -1270,6 +1317,7 @@ export function mountScreens(
     stepTab,
     pageScroll,
     pageHint,
+    handleShortcutButton,
     setSuspended(next: boolean) {
       if (suspended === next) return;
       suspended = next;
@@ -1283,6 +1331,7 @@ export function mountScreens(
     dispose() {
       unsubscribe?.();
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
       window.clearTimeout(refusalTimer);
       onPackOpenChange?.(false);
       host.classList.remove('is-fullscreen-dialog');

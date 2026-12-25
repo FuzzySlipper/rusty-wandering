@@ -32,6 +32,8 @@ public sealed partial class CraftSurviveProduct
     private DebugStartPlan? pendingDebugStart;
     private bool paused;
     private long radialOpenSequence;
+    private long screenOpenSequence;
+    private string screenOpenTarget = string.Empty;
 
     private bool OnTitle => startupMenu.OnTitle;
 
@@ -100,12 +102,23 @@ public sealed partial class CraftSurviveProduct
         DebugStartsJson: startupMenu.DescribePresetsJson(),
         OverlayLayersJson: debugOverlays.DescribeJson(),
         ActiveDebugRoom: worldBuilt ? player.ActiveDebugRoom?.Spec.Id ?? "" : "",
-        RadialOpenSequence: radialOpenSequence));
+        RadialOpenSequence: radialOpenSequence,
+        ScreenOpenSequence: screenOpenSequence,
+        ScreenOpenTarget: screenOpenTarget));
 
     /// <summary>Requests the UI Command Radial when the player presses Y or Select in locked gameplay (#11783).</summary>
     private void RequestRadialOpen()
     {
         radialOpenSequence++;
+        if (worldBuilt) player.ClearInput();
+        PublishMenu();
+    }
+
+    /// <summary>Requests a Player Menu screen (pack/character/fieldcraft/journal) from locked gameplay (#12646 R12646-7).</summary>
+    private void RequestScreenOpen(string tab)
+    {
+        screenOpenSequence++;
+        screenOpenTarget = tab;
         if (worldBuilt) player.ClearInput();
         PublishMenu();
     }

@@ -94,6 +94,9 @@ internal sealed class PlayerActionModule : IDisposable
     /// <summary>Callback wired by <see cref="CraftSurviveProduct"/> to open the Command Radial from shared <see cref="WanderingActions"/> (#12727 R12727-1).</summary>
     internal Action? OpenRadial { get; set; }
 
+    /// <summary>Callback wired by <see cref="CraftSurviveProduct"/> to open a player screen (pack/character/fieldcraft/journal) from shared <see cref="WanderingActions"/> (#12646 R12646-7).</summary>
+    internal Action<string>? OpenScreen { get; set; }
+
     /// <summary>Unified <see cref="WanderingActions"/> router for keys, buffered presses, UseKey, and words commands (#12727).</summary>
     internal WanderingActions Unified => unified ??= CreateUnified();
 
@@ -138,6 +141,7 @@ internal sealed class PlayerActionModule : IDisposable
             else Accept($"cast: {outcome}");
         },
         OpenRadial = () => OpenRadial?.Invoke(),
+        OpenScreen = tab => OpenScreen?.Invoke(tab),
         UseHotbar = UseSelected,
         SelectCombatWeapon = slot => combat?.SelectCombatLabWeapon(slot) == true,
         Rest = () =>

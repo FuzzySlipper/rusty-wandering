@@ -64,6 +64,8 @@ internal static class ProductUiProjection
             if (paused.OverlayLayersJson.Length > 0) AddText("menuOverlayLayers", paused.OverlayLayersJson);
             AddText("menuDebugRoom", paused.ActiveDebugRoom ?? string.Empty);
             AddNumber("radialOpenSequence", paused.RadialOpenSequence);
+            AddNumber("screenOpenSequence", paused.ScreenOpenSequence);
+            if (!string.IsNullOrEmpty(paused.ScreenOpenTarget)) AddText("screenOpenTarget", paused.ScreenOpenTarget);
         }
 
         if (town is TownUiFacts visit)
@@ -451,8 +453,8 @@ internal static class ProductUiProjection
         string usePad = player?.UseControllerLabel ?? "X";
         bool onController = player?.OnController == true;
         string activeUse = onController
-            ? (usePad.Length > 0 ? usePad : useKb)
-            : (useKb.Length > 0 ? useKb : usePad);
+            ? (usePad.Length > 0 ? usePad : (useKb.Length > 0 ? useKb : "Unbound"))
+            : (useKb.Length > 0 ? useKb : (usePad.Length > 0 ? usePad : "Unbound"));
         string deviceName = onController ? "controller" : "keyboard";
 
         if (town is TownUiFacts visit && !string.IsNullOrEmpty(visit.Prompt))

@@ -43,6 +43,10 @@ public sealed partial class CraftSurviveProduct
 
     internal long ProbeRadialOpenSequence => radialOpenSequence;
 
+    internal long ProbeScreenOpenSequence => screenOpenSequence;
+
+    internal string ProbeScreenOpenTarget => screenOpenTarget;
+
     internal void ProbeEnterPlay() => EnterPlay();
 
     internal void ProbeEnterObserverOverhead(Vector3 focusWorld, float altitudeMetres) =>

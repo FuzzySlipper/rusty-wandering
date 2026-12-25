@@ -238,6 +238,9 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
         commandRadial.open('button');
         return;
       }
+      if (!title.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen() && !commandRadial.isOpen() && screens.handleShortcutButton(button)) {
+        return;
+      }
       if (button !== CONTROLLER.menu) return;
       if (title.isOpen()) title.start();
       else if (screens.isOpen()) screens.close();

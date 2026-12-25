@@ -202,7 +202,8 @@ internal static class Step3Runs
         });
         harness.Update();
 
-        // 2c. Combat Lab console button prompts reflect live rebound Use key without retaining 'Press E ·' (#12646 R12646-3).
+        // 2c. Combat Lab console button prompts reflect live rebound Use key without retaining 'Press E ·' (#12646 R12646-3),
+        // and when Use's keyboard slot is cleared (or both slots cleared), never fall back to 'E' (#12646 R12646-6).
         harness.Call(p =>
         {
             p.ProbePlayer.EnterDebugRoom(DebugRoomCatalog.CombatLab);
@@ -216,9 +217,89 @@ internal static class Step3Runs
                 Check.That(prompt.StartsWith("G · ", StringComparison.Ordinal),
                     $"Combat Lab button '{btn.Id}' prompt reflects rebound Use key 'G · ' (got: '{prompt}')");
             }
+
+            // Clear Use's keyboard slot while controller slot 'X' remains bound: must show 'X · ', never 'E · ' (#12646 R12646-6).
+            Check.That(p.ProbePlayer.InputState.Controls.TryUnbind("use", "key-g", out string unbindKb),
+                $"unbind Use keyboard key-g succeeds ({unbindKb})");
+        });
+        harness.Update();
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            foreach (DebugRoomButton btn in room.Blueprint.Buttons)
+            {
+                string prompt = p.ProbeCombat.FormatPrompt(btn, room);
+                Check.That(!prompt.StartsWith("E · ", StringComparison.Ordinal) && !prompt.Contains("Press E", StringComparison.Ordinal),
+                    $"Combat Lab button '{btn.Id}' must not advertise 'E' when keyboard Use is unbound (got: '{prompt}')");
+                Check.That(prompt.StartsWith("X · ", StringComparison.Ordinal),
+                    $"Combat Lab button '{btn.Id}' falls back to available controller binding 'X · ' (got: '{prompt}')");
+            }
+
+            // Clear controller slot 'button-2' too -> both slots unbound -> must show 'Unbound · ', never 'E · ' (#12646 R12646-6).
+            Check.That(p.ProbePlayer.InputState.Controls.TryUnbind("use", "button-2", out string unbindPad),
+                $"unbind Use controller button-2 succeeds ({unbindPad})");
+        });
+        harness.Update();
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            foreach (DebugRoomButton btn in room.Blueprint.Buttons)
+            {
+                string prompt = p.ProbeCombat.FormatPrompt(btn, room);
+                Check.That(prompt.StartsWith("Unbound · ", StringComparison.Ordinal),
+                    $"Combat Lab button '{btn.Id}' shows 'Unbound · ' when Use has no bindings (got: '{prompt}')");
+            }
+        });
+        CheckPrompt(harness.LatestProjectionJson(), expectedDevice: "keyboard", expectedKb: "", expectedPad: "", expectedActive: "Unbound");
+        harness.Call(p =>
+        {
+            // Restore Use to key-g + button-2 for remaining Step 3 checks, and return to ClimbHall.
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("use", "key-g", PlayerBindingClash.Refuse, out _), "restore Use key-g");
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("use", "button-2", PlayerBindingClash.Refuse, out _), "restore Use button-2");
             p.ProbePlayer.EnterDebugRoom(Stage.ClimbHall);
         });
         harness.Update();
+
+        // 2d. Screen shortcuts (Pack/Character/Fieldcraft/Journal) route keyboard, mouse button, AND controller button through
+        // shared WanderingActions in live gameplay, updating on remap and stopping when cleared (#12646 R12646-7).
+        harness.Call(p =>
+        {
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("pack", "mouse-back", PlayerBindingClash.Refuse, out string mp),
+                $"bind Pack to mouse-back ({mp})");
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("pack", "button-11", PlayerBindingClash.Refuse, out string bp),
+                $"bind Pack to button-11 ({bp})");
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("journal", "button-13", PlayerBindingClash.Refuse, out string bj),
+                $"bind Journal to button-13 ({bj})");
+        });
+        harness.Update();
+        long screenSeqBefore = harness.Product.ProbeScreenOpenSequence;
+        harness.Update(InputEvents.PointerButton(PointerButton.Back, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Back, InputEdge.Released));
+        Check.Equal(screenSeqBefore + 1, harness.Product.ProbeScreenOpenSequence, "assigned mouse-back opens Pack in gameplay (#12646 R12646-7)");
+        Check.Equal("pack", harness.Product.ProbeScreenOpenTarget, "mouse-back targets Pack screen");
+
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button11, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button11, InputEdge.Released));
+        Check.Equal(screenSeqBefore + 2, harness.Product.ProbeScreenOpenSequence, "assigned controller button-11 opens Pack in gameplay (#12646 R12646-7)");
+        Check.Equal("pack", harness.Product.ProbeScreenOpenTarget, "controller button-11 targets Pack screen");
+
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button13, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button13, InputEdge.Released));
+        Check.Equal(screenSeqBefore + 3, harness.Product.ProbeScreenOpenSequence, "assigned controller button-13 opens Journal in gameplay (#12646 R12646-7)");
+        Check.Equal("journal", harness.Product.ProbeScreenOpenTarget, "controller button-13 targets Journal screen");
+
+        // Clearing Pack's mouse & controller bindings stops them from opening Pack.
+        harness.Call(p =>
+        {
+            Check.That(p.ProbePlayer.InputState.Controls.TryUnbind("pack", "mouse-back", out _), "unbind Pack mouse-back");
+            Check.That(p.ProbePlayer.InputState.Controls.TryUnbind("pack", "button-11", out _), "unbind Pack button-11");
+            Check.That(p.ProbePlayer.InputState.Controls.TryUnbind("journal", "button-13", out _), "unbind Journal button-13");
+        });
+        harness.Update();
+        long screenSeqCleared = harness.Product.ProbeScreenOpenSequence;
+        harness.Update(InputEvents.PointerButton(PointerButton.Back, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Back, InputEdge.Released));
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button11, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button11, InputEdge.Released));
+        Check.Equal(screenSeqCleared, harness.Product.ProbeScreenOpenSequence, "cleared mouse/controller bindings no longer open Pack (#12646 R12646-7)");
+
+        // Switch gameplay device back to keyboard before Climb/Radial checks.
+        harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
 
         // 3. Rebind Climb from F -> T and Radial from X -> B; verify both take effect immediately.
         harness.Call(p =>

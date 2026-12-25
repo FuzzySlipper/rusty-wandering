@@ -47,6 +47,7 @@ internal sealed class WanderingActionBindings
     internal Func<bool>? IsAimSwitched { get; init; }
     internal Action? Cast { get; init; }
     internal Action? OpenRadial { get; init; }
+    internal Action<string>? OpenScreen { get; init; }
     internal Action? UseHotbar { get; init; }
     internal Func<int, bool>? SelectCombatWeapon { get; init; }
     internal Func<string?>? Rest { get; init; }
@@ -106,6 +107,10 @@ internal sealed class WanderingActions : IDisposable
     private readonly PlayerKey castKey = PlayerKey.Once(new Asked("cast"));
     private readonly PlayerKey hotbarUseKey = PlayerKey.Once(new Asked("hotbar-use"));
     private readonly PlayerKey radialKey = PlayerKey.Once(new Asked("radial"));
+    private readonly PlayerKey packScreenKey = PlayerKey.Once(new Asked("screen", To: "pack"));
+    private readonly PlayerKey characterScreenKey = PlayerKey.Once(new Asked("screen", To: "character"));
+    private readonly PlayerKey fieldcraftScreenKey = PlayerKey.Once(new Asked("screen", To: "fieldcraft"));
+    private readonly PlayerKey journalScreenKey = PlayerKey.Once(new Asked("screen", To: "journal"));
     private readonly PlayerKey[] combatWeaponKeys;
 
     private bool primaryBeganAsDig;
@@ -341,6 +346,18 @@ internal sealed class WanderingActions : IDisposable
             bindings.OpenRadial?.Invoke();
         }));
 
+        catalog.Add(new WorldPlayerAction("screen", "Open a player menu screen", asked =>
+        {
+            if (asked.To is { Length: > 0 } tab)
+            {
+                bindings.OpenScreen?.Invoke(tab);
+            }
+        })
+        {
+            On = ActsOn.AChoice,
+            Choices = static () => ["pack", "character", "fieldcraft", "journal"],
+        });
+
         catalog.Add(new WorldPlayerAction("hotbar-use", "Use the selected hotbar slot", _ =>
         {
             bindings.UseHotbar?.Invoke();
@@ -465,6 +482,30 @@ internal sealed class WanderingActions : IDisposable
         if (ev.Action == WanderingControls.Radial || ev.Action == WanderingControls.RadialSelect)
         {
             presses.Take(radialKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.Pack)
+        {
+            presses.Take(packScreenKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.Character)
+        {
+            presses.Take(characterScreenKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.Fieldcraft)
+        {
+            presses.Take(fieldcraftScreenKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.Journal)
+        {
+            presses.Take(journalScreenKey, ev.Edge);
             return;
         }
 

@@ -40,11 +40,12 @@ export interface RenderedPrompt {
  */
 export function formatPromptView(prompt: ProjectedPrompt, device?: 'keyboard' | 'controller'): RenderedPrompt {
   const effectiveDevice = device ?? prompt.device ?? 'keyboard';
-  const key = device === undefined && prompt.activeKey !== undefined
+  const deviceKey = effectiveDevice === 'controller'
+    ? (prompt.controllerButton !== '' ? prompt.controllerButton : prompt.keyboardKey)
+    : (prompt.keyboardKey !== '' ? prompt.keyboardKey : prompt.controllerButton);
+  const key = (device === undefined || device === prompt.device) && prompt.activeKey !== undefined && prompt.activeKey !== ''
     ? prompt.activeKey
-    : effectiveDevice === 'controller'
-      ? (prompt.controllerButton !== '' ? prompt.controllerButton : prompt.keyboardKey)
-      : (prompt.keyboardKey !== '' ? prompt.keyboardKey : prompt.controllerButton);
+    : (deviceKey !== '' ? deviceKey : (prompt.activeKey ?? ''));
   // Prefer complete C#-owned actionable label verbatim so TS never reconstructs gameplay wording (#11785 R11785-3, R11785-11).
   const label = prompt.label !== ''
     ? prompt.label

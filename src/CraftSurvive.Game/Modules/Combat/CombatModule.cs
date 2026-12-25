@@ -402,8 +402,8 @@ internal sealed class CombatModule : IProductModule
         {
             swing.Select(WeaponCatalog.BladeId);
             heldView.SetWeapon(WeaponCatalog.BladeId);
-            string useLabel = player.ActionLabel(Modules.Actions.WanderingControls.Use);
-            string strikeLabel = player.ActionLabel(Modules.Actions.WanderingControls.Primary);
+            string useLabel = ResolveActionLabel(Modules.Actions.WanderingControls.Use);
+            string strikeLabel = ResolveActionLabel(Modules.Actions.WanderingControls.Primary);
             SetNotice($"Combat Arena ready · targets PASSIVE ({useLabel} on buttons, {strikeLabel} to swing, 1-4 weapons)");
         }
         else
@@ -664,10 +664,17 @@ internal sealed class CombatModule : IProductModule
         return creatures.SpawnInSpace(room.CreatureSpace, kindId, spot, count, "idle");
     }
 
+    private string ResolveActionLabel(Rusty.Engine.Input.InputAction action)
+    {
+        string active = player.ActionLabel(action);
+        if (!string.IsNullOrEmpty(active)) return active;
+        string fallback = player.ActionLabel(action, !player.LastGameplayOnController);
+        return !string.IsNullOrEmpty(fallback) ? fallback : "Unbound";
+    }
+
     internal string FormatPrompt(DebugRoomButton btn, DebugRoomSession room)
     {
-        string useLabel = player.ActionLabel(Modules.Actions.WanderingControls.Use);
-        if (string.IsNullOrEmpty(useLabel)) useLabel = "E";
+        string useLabel = ResolveActionLabel(Modules.Actions.WanderingControls.Use);
         if (btn.Action == "toggle-aggro")
         {
             bool passive = creatures.IsSpacePassive(room.CreatureSpace);

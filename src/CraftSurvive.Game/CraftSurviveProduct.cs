@@ -399,6 +399,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.Talk = TalkInTown;
         actions.Casting = casting;
         actions.OpenRadial = RequestRadialOpen;
+        actions.OpenScreen = RequestScreenOpen;
         player.OnPauseRequested = () => SetPaused(true);
         worldBuilt = true;
         ApplyOptions();
