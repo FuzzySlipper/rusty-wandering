@@ -158,6 +158,8 @@ public sealed partial class CraftSurviveProduct
     {
         // Hostile animals keep to the empty country (#10615): where neutral herds roam, nothing closes on the party.
         if (kind == TravelEventKind.Encounter && !wildlife.HunterKinds.Any(hunter => hunter.HabitatWeight(place.Biome) > 0)) return;
+        // Nor by a town, where none may come (#12752).
+        if (kind == TravelEventKind.Encounter && PartyInSanctuary) return;
         // Afloat (#9904) the trouble is the water's, and creatures keep to the bank.
         bool afloat = place.Water != TravelWater.Ashore;
         WaterHazard water = TravelEvents.WaterHazardAt(place.Water, place.River, place.Mode);
@@ -172,8 +174,44 @@ public sealed partial class CraftSurviveProduct
         if (raised is null || party is null) return;
         party.Pause();
         pendingEvent = raised;
+        if (kind == TravelEventKind.Encounter) encounter.Set(new TravelEncounter(Asked: true, place.Water, Hunters: 0));
         worldMessage = raised.Title + ": " + raised.Text;
         SettleParty();
+    }
+
+    /// <summary>Whether the party stands by a town, where no creature may come.</summary>
+    private bool PartyInSanctuary => party is not null && creatures.Sanctuary?.Invoke(party.Position.X, party.Position.Y) == true;
+
+    /// <summary>
+    /// Asks for the answer an encounter still waits for (#12752), when the map opens on a game closed before it was given. Who
+    /// has walked to a town since has got past it.
+    /// </summary>
+    private void AskAgain()
+    {
+        if (pendingEvent is not null || party is null || encounter.Now is not { Asked: true, Water: TravelWater water }) return;
+        if (PartyInSanctuary)
+        {
+            encounter.Set(TravelEncounter.None);
+            return;
+        }
+
+        pendingEvent = water == TravelWater.Ashore
+            ? TravelEvents.Encounter(WorldMap.Biome(worlds.Current.Map.Sample(party.Position.X, party.Position.Y)))
+            : TravelEvents.EncounterAfloat(water);
+        worldMessage = pendingEvent.Title + ": " + pendingEvent.Text;
+    }
+
+    /// <summary>A fight the game was closed or begun afresh in goes on (#12752): those still after the player close in again.</summary>
+    private void FightOn()
+    {
+        if (encounter.Now.Hunters > 0) creatures.Ambush(encounter.Now.Hunters);
+    }
+
+    /// <summary>The journey's fight goes on while any of its creatures is after the player.</summary>
+    private void FollowFight()
+    {
+        if (encounter.Now.Hunters == 0) return;
+        encounter.Set(TravelEncounter.None with { Hunters = creatures.AmbushLeft });
     }
 
     private TravelEvent? DiscoverNearParty()
@@ -191,19 +229,27 @@ public sealed partial class CraftSurviveProduct
     {
         if (pendingEvent is not TravelEvent current || party is null) throw new FormatException("No event is waiting.");
         if (!current.Choices.Any(offered => offered.Id == choice)) throw new FormatException("Choose one of the event's answers.");
-        pendingEvent = null;
         windbound.Answered(pressedOn: choice == TravelEvents.Push);
+        if (choice == TravelEvents.Fight)
+        {
+            // The fight happens in first person, at the token: once the player stands there (#11390). The event waits until
+            // then, so that the journey cannot go on without the fight (#12752). Slipping away meanwhile sends the party on, which
+            // drops this.
+            ExploreAtParty(() =>
+            {
+                pendingEvent = null;
+                CloseMap();
+                creatures.Ambush(TravelEvents.AmbushSize);
+                encounter.Set(TravelEncounter.None with { Hunters = TravelEvents.AmbushSize });
+                worldMessage = "Ambushed: hostile creatures close in.";
+            });
+            return;
+        }
+
+        pendingEvent = null;
+        encounter.Set(TravelEncounter.None);
         switch (choice)
         {
-            case TravelEvents.Fight:
-                // The fight happens in first person, at the token: once the player stands there (#11390).
-                ExploreAtParty(() =>
-                {
-                    CloseMap();
-                    creatures.Ambush(TravelEvents.AmbushSize);
-                    worldMessage = "Ambushed: hostile creatures close in.";
-                });
-                return;
             case TravelEvents.Evade:
                 LoseHours(TravelEvents.EvadeHours);
                 worldMessage = FormattableString.Invariant($"Slipped away, losing {TravelEvents.EvadeHours:F0} hours.");

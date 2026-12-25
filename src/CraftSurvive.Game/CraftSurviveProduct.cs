@@ -88,6 +88,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>What the player does with what they carry: drops and caches in, crafting and use out.</summary>
     private InventoryModule inventory = null!;
     private HomeMarkerStore home = null!;
+    private TravelEncounterStore encounter = null!;
 
     /// <summary>Going into dungeons and coming out: each its own finite space, loaded whole.</summary>
     private DungeonModule dungeons = null!;
@@ -230,6 +231,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         survival.Slept += hours => party?.Rest(hours);
         discovery = new DiscoveryModule(context.Engine, terrain, player, store, ui);
         home = new HomeMarkerStore(context.Engine, store, terrain.SaveIdentity, start);
+        encounter = new TravelEncounterStore(context.Engine, store, terrain.SaveIdentity);
         sled = new SledStore(context.Engine, context.Content, store, terrain.SaveIdentity, start);
         boat = new BoatStore(context.Engine, context.Content, store, terrain.SaveIdentity, frame, terrain.Water, terrain.WaveLift);
         player.Carrier = boat;
@@ -481,6 +483,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             terrain.Start();
             player.Start();
             home.Start();
+            encounter.Start();
             sled.Start();
             boat.Start();
             foreach (IProductModule module in gameplay)
@@ -488,6 +491,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 module.Start();
             }
 
+            FightOn();
             PublishAppearanceSnapshot();
             PublishMenu();
             ApplyPendingDebugStart();
@@ -877,6 +881,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 creatures.BodyPointsWithin(player.WorldFeetPosition, Modules.Dungeons.MistEddies.StirWithinMetres));
         }
 
+        FollowFight();
         walkingUpdates.Mark("modules");
         terrain.Update(step);
         SyncTownPeoplePresence();
@@ -953,6 +958,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             module.Restart();
         }
 
+        FightOn();
         PublishAppearanceSnapshot();
         lifecycle = ProductLifecycleState.Running;
         engine.GameplayTime.RunRealtime();

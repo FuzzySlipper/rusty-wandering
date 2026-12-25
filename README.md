@@ -199,12 +199,13 @@ Focused normal-lane checks:
 pnpm run check:ui
 pnpm run audit:textures
 dotnet build src/CraftSurvive.Game/CraftSurvive.Game.csproj --configuration Release
-dotnet run --project tests/<lane> -c Release   # Creatures, DiscoveryCore, DungeonBank, Holdings, People, PlayerBody, RpgCore, SaveCore, TerrainResidency, TerrainSurface, Towns, Wildlife, WorldMap
+dotnet run --project tests/<lane> -c Release   # Creatures, DiscoveryCore, DungeonBank, Holdings, Journeys, People, PlayerBody, RpgCore, SaveCore, TerrainResidency, TerrainSurface, Towns, Wildlife, WorldMap
 ```
 
 Each lane reports every failed check, not just the first. `tests/PlayerBody`, `tests/TerrainSurface`,
 `tests/DungeonBank`, `tests/Towns`, and `tests/WorldMap` run product code against
-the Engine's own services headless, through `EngineTestHost`. Against a running host, `scripts/live.mjs` walks the player,
+the Engine's own services headless, through `EngineTestHost`. `tests/Journeys` plays the whole game that
+way, by the buttons of its map; name a run to play only that one. Against a running host, `scripts/live.mjs` walks the player,
 checks discovery and runs debug commands; see [`scripts/README.md`](scripts/README.md).
 
 Run NativeAOT verification only when the task needs fidelity/release evidence:

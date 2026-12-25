@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
+    <PackageReference Include="RustyWorlds.Land" Version="[$(WorldsLandVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Land/RustyWorlds.Land.csproj" Condition="'$(WorldsSource)' != ''" />
+    <ProjectReference Include="../../external/rusty-chemistry/src/RustyChemistry/RustyChemistry.csproj" />
+    <!-- This lane runs the whole game: its root as well as every module. -->
+    <Compile Include="$(ProductModules)**/*.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)../*.cs" LinkBase="Product" />
+    <Compile Include="../Creatures/CreatureModule.Seen.cs;../Creatures/TerrainGeneratorSource.cs" LinkBase="Creatures" />
+    <EmbeddedResource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
+    <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
+  </ItemGroup>
+</Project>

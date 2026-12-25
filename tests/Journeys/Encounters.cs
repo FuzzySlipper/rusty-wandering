@@ -1,0 +1,260 @@
+using System.Numerics;
+using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Travel;
+
+namespace CraftSurvive.Game.Tests;
+
+/// <summary>What becomes of an encounter a journey comes to (#12752): the fight is neither lost nor fought twice, whichever way the player takes.</summary>
+internal static class Encounters
+{
+    /// <summary>
+    /// Flat ground in the tundra, which hunters live in. It is the middle of a block, so that who lands there and slides a hair
+    /// still stands on the same one.
+    /// </summary>
+    private static readonly Vector2 Field = new(-449.5f, -249.5f);
+
+    /// <summary>
+    /// A journey's end so far beyond the field that the ground about it, which is made ready while the party is on its way, does
+    /// not reach the field.
+    /// </summary>
+    private static readonly Vector2 Beyond = new(-900, -250);
+
+    /// <summary>Longer than an ambush looks for its places.</summary>
+    private const double LongOnTheMap = 12;
+
+    private const string Asked = "encounter", Fight = $"\"choice\":\"{TravelEvents.Fight}\"", Evade = $"\"choice\":\"{TravelEvents.Evade}\"";
+
+    /// <summary>A creature near enough to bite.</summary>
+    private const float BesideMetres = 5;
+
+    internal static readonly (string Name, Action Play)[] All =
+    [
+        ("fight", Fought),
+        ("fight on loaded ground", FoughtOnLoadedGround),
+        ("fight and set out at once", FoughtAndSetOut),
+        ("fight, then slip away", ThoughtBetter),
+        ("slip away", SlippedAway),
+        ("leave the map", LeftTheMap),
+        ("close the game unanswered", ClosedUnanswered),
+        ("close the game in the fight", ClosedInTheFight),
+        ("fall", Fell),
+        ("by a town", ByATown),
+    ];
+
+    /// <summary>They are set down round the player, come, and bite, however long the journey and the answer took.</summary>
+    private static void Fought()
+    {
+        using Expedition trip = new();
+        Meet(trip);
+        trip.Wait(LongOnTheMap);
+        trip.Press("event", Fight);
+        Check.That(!trip.Game.SeenMap, "the fight is in first person");
+        Come(trip);
+        int whole = trip.Game.SeenHealth;
+        Check.That(trip.Wait(15, until: () => Nearest(trip) < BesideMetres), $"it comes at the player: {How(trip)}");
+        Check.That(trip.Wait(30, until: () => trip.Game.SeenHealth < whole), $"and bites: {How(trip)}");
+    }
+
+    /// <summary>
+    /// The player arrives over their stop and falls the last metres. Where the ground is loaded already, the ambush looks for
+    /// its places before they land.
+    /// </summary>
+    private static void FoughtOnLoadedGround()
+    {
+        using Expedition trip = new();
+        Arrive(trip);
+        trip.Ask(game => game.ForceTravelEvent(Asked));
+        trip.Wait(5, asPlayed: true);
+        trip.Press("event", Fight);
+        Check.That(!trip.Game.SeenGrounded, "the player still falls");
+        Come(trip);
+    }
+
+    /// <summary>The ground of the stop is not ready yet when the answer comes, and the button after it does not get the party past the fight.</summary>
+    private static void FoughtAndSetOut()
+    {
+        using Expedition trip = new();
+        MeetFarFromReadyGround(trip);
+        trip.PressAll(("event", Fight), ("go", ""));
+        Check.Equal("Paused", trip.Game.SeenParty.Does, "the party does not go on");
+        Come(trip);
+    }
+
+    /// <summary>The answer changed before the ground of the stop is ready is the one that counts.</summary>
+    private static void ThoughtBetter()
+    {
+        using Expedition trip = new();
+        MeetFarFromReadyGround(trip);
+        double before = trip.Game.SeenHours;
+        trip.PressAll(("event", Fight), ("event", Evade));
+        Check.That(trip.Game.SeenMap && trip.Game.SeenHours - before > TravelEvents.EvadeHours - 0.1, $"the party slips away: {How(trip)}");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenParty.Does == "Arrived"), $"and arrives: {How(trip)}");
+        NobodyComes(trip);
+    }
+
+    /// <summary>Nobody comes, for two hours, and the journey goes on.</summary>
+    private static void SlippedAway()
+    {
+        using Expedition trip = new();
+        Meet(trip);
+        double before = trip.Game.SeenHours;
+        trip.Press("event", Evade);
+        double hours = trip.Game.SeenHours - before;
+        Check.That(Math.Abs(hours - TravelEvents.EvadeHours) < 0.1, $"it takes {TravelEvents.EvadeHours} hours: {hours:F2}");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenParty.Does == "Arrived"), $"the party arrives: {How(trip)}");
+        NobodyComes(trip);
+    }
+
+    /// <summary>With the map shut the question waits, and it is asked once.</summary>
+    private static void LeftTheMap()
+    {
+        using Expedition trip = new();
+        Meet(trip);
+        trip.Press("close");
+        trip.Wait(2);
+        Check.Equal(0, trip.Game.SeenCreatures.Count, "nobody comes before the answer");
+        trip.Press("open");
+        Check.Equal(Asked, trip.Game.SeenEvent, "the map asks again");
+        trip.Press("event", Fight);
+        Come(trip);
+        Win(trip);
+        trip.Press("open");
+        Check.Equal("", trip.Game.SeenEvent, "and does not ask after the fight");
+    }
+
+    /// <summary>The question is asked again when the game is, and answering it has done with it.</summary>
+    private static void ClosedUnanswered()
+    {
+        using Expedition trip = new();
+        Meet(trip);
+        Begin(trip);
+        trip.Press("open");
+        Check.Equal(Asked, trip.Game.SeenEvent, "the map asks after the game was closed");
+        trip.Press("event", Evade);
+        Begin(trip);
+        trip.Press("open");
+        Check.Equal("", trip.Game.SeenEvent, "and does not ask once it was answered");
+    }
+
+    /// <summary>The fight goes on when the game does, until it is won.</summary>
+    private static void ClosedInTheFight()
+    {
+        using Expedition trip = new();
+        Meet(trip);
+        trip.Press("event", Fight);
+        Begin(trip);
+        Come(trip);
+        Begin(trip);
+        Come(trip);
+        Win(trip);
+        Begin(trip);
+        NobodyComes(trip);
+    }
+
+    /// <summary>A fight the player lost is over, and does not wait for them where they wake.</summary>
+    private static void Fell()
+    {
+        using Expedition trip = new();
+        Meet(trip);
+        trip.Press("event", Fight);
+        Come(trip);
+        Vector2 there = trip.PlayerAt;
+        trip.Ask(game => { game.Fall(); return true; });
+        Check.That(trip.Wait(20, until: () => Vector2.Distance(trip.PlayerAt, there) > 100), "the player wakes elsewhere");
+        trip.Wait(1);
+        Begin(trip);
+        NobodyComes(trip);
+    }
+
+    /// <summary>Where no creature may come, nothing closes on the party.</summary>
+    private static void ByATown()
+    {
+        using Expedition trip = new();
+        trip.Ask(game => { game.MakeSanctuary(); return true; });
+        SetOut(trip, Field);
+        trip.Wait(20, until: () => Vector2.Distance(trip.Game.SeenParty.At, Field) < 60);
+        trip.Ask(game => game.ForceTravelEvent(Asked));
+        Check.Equal("", trip.Game.SeenEvent, "no fight is offered that nobody would come to");
+        // One met before the party got there is behind them.
+        trip.Ask(game => { game.MakeSanctuary(false); return game.ForceTravelEvent(Asked); });
+        Check.Equal(Asked, trip.Game.SeenEvent, "out in the country it is");
+        Begin(trip);
+        trip.Ask(game => { game.MakeSanctuary(); return true; });
+        trip.Press("open");
+        Check.Equal("", trip.Game.SeenEvent, "and not asked again by a town");
+    }
+
+    /// <summary>A journey to the field, which something hostile meets on its last stretch. The player stands there when this is over.</summary>
+    private static void Meet(Expedition trip)
+    {
+        MeetOnTheWay(trip, Field);
+        Check.That(trip.Wait(60, until: () => Vector2.Distance(trip.PlayerAt, trip.Game.SeenParty.At) < 1, asPlayed: true), "the player stands at the party");
+    }
+
+    /// <summary>A longer journey, met by the field. The ground there is not ready yet when this is over.</summary>
+    private static void MeetFarFromReadyGround(Expedition trip)
+    {
+        MeetOnTheWay(trip, Beyond);
+        Check.That(Vector2.Distance(trip.PlayerAt, trip.Game.SeenParty.At) > 100, "the player does not stand at the party yet");
+    }
+
+    private static void MeetOnTheWay(Expedition trip, Vector2 to)
+    {
+        SetOut(trip, to);
+        Check.That(trip.Wait(20, until: () => Vector2.Distance(trip.Game.SeenParty.At, Field) < 60), $"the party is on its way: {trip.Game.SeenParty}");
+        trip.Ask(game => game.ForceTravelEvent(Asked));
+        Check.Equal(Asked, trip.Game.SeenEvent, "something hostile closes in");
+    }
+
+    private static void Arrive(Expedition trip)
+    {
+        SetOut(trip, Field);
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenParty.Does == "Arrived"), $"the party arrives: {trip.Game.SeenParty}");
+    }
+
+    private static void SetOut(Expedition trip, Vector2 to)
+    {
+        trip.Press("menu-play");
+        trip.Press("open");
+        string planned = trip.Ask(game => game.Plan(to.X, to.Y));
+        trip.Press("go");
+        Check.Equal("Travelling", trip.Game.SeenParty.Does, planned);
+    }
+
+    private static void Begin(Expedition trip)
+    {
+        trip.CloseAndBegin();
+        trip.Press("menu-play");
+    }
+
+    /// <summary>As many as an ambush has are set down, near the player and after them.</summary>
+    private static void Come(Expedition trip)
+    {
+        Check.That(trip.Wait(60, until: () => trip.Game.SeenCreatures.Count > 0, asPlayed: true), $"they are set down: {How(trip)}");
+        trip.Wait(1);
+        Check.Equal(TravelEvents.AmbushSize, trip.Game.SeenCreatures.Count, $"as many as there are: {How(trip)}");
+        Check.That(trip.Game.SeenCreatures.All(one => one.Does is "Alert" or "Pursuing" or "Attacking"), $"and are after the player: {How(trip)}");
+    }
+
+    private static void NobodyComes(Expedition trip)
+    {
+        if (trip.Game.SeenMap) trip.Press("close");
+        trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true);
+        bool came = trip.Wait(12, until: () => trip.Game.SeenCreatures.Count > 0);
+        Check.That(!came, $"nobody comes: {How(trip)}");
+    }
+
+    private static void Win(Expedition trip)
+    {
+        trip.Ask(game => { game.KillAll(); return true; });
+        trip.Wait(0.5);
+        Check.Equal(0, trip.Game.SeenCreatures.Count, "the fight is won");
+    }
+
+    private static float Nearest(Expedition trip) => trip.Game.SeenCreatures.Select(one => Distance(trip, one)).DefaultIfEmpty(float.MaxValue).Min();
+
+    private static float Distance(Expedition trip, CreatureModule.SeenCreature one) => Vector2.Distance(new Vector2(one.At.X, one.At.Z), trip.PlayerAt);
+
+    private static string How(Expedition trip) =>
+        $"{string.Join(", ", trip.Game.SeenCreatures.Select(one => $"{one.Name} {one.Does} at {Distance(trip, one):F1} m"))} [{trip.Game.SeenOfCreatures}] \"{trip.Game.SeenMessage}\"";
+}

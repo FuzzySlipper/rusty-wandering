@@ -1,0 +1,31 @@
+using CraftSurvive.Game.Modules.Travel;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+
+namespace CraftSurvive.Game.Modules.Places;
+
+/// <summary>
+/// Keeps the journey's encounter, saved whenever it changes: closing the game neither gets the expedition past it nor has it
+/// fight twice.
+/// </summary>
+internal sealed class TravelEncounterStore
+{
+    private readonly ProductSaveSlot<TravelEncounter> slot;
+
+    internal TravelEncounterStore(IEngineContext engine, ProductStore store, SaveIdentity identity) =>
+        slot = new ProductSaveSlot<TravelEncounter>(engine, store, SaveManifest.TravelEncounter, new TravelEncounterCodec(identity));
+
+    internal TravelEncounter Now { get; private set; }
+
+    internal void Start()
+    {
+        if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: TravelEncounter saved }) Now = saved;
+    }
+
+    internal void Set(TravelEncounter now)
+    {
+        if (Now == now) return;
+        Now = now;
+        slot.Save(now);
+    }
+}

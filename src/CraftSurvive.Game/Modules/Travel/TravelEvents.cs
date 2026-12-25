@@ -11,9 +11,6 @@ internal readonly record struct TravelEventChoice(string Id, string Label);
 /// <summary>An event that has stopped the journey, waiting for the player's choice.</summary>
 internal sealed record TravelEvent(TravelEventKind Kind, string Title, string Text, IReadOnlyList<TravelEventChoice> Choices);
 
-/// <summary>Where the party is on the water when an event is rolled (#9904): ashore (walking, or carrying the canoe round rapids), or afloat on a river or a lake.</summary>
-internal enum TravelWater { Ashore, River, Lake }
-
 /// <summary>What the roll reads about where and how the expedition travels.</summary>
 /// <param name="Risk">The expedition's own factor, <see cref="PartyTravel.EventRisk"/>: exhaustion raises it.</param>
 /// <param name="HomeKilometres">Distance from home: the farther out, the more dangerous the country.</param>

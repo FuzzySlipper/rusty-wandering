@@ -252,6 +252,7 @@ public sealed partial class CraftSurviveProduct
         mapOpen = true;
         // The party and the sled's hitch are settled first, so the map draws the places as they now stand.
         SyncPartyToPlayer();
+        AskAgain();
         ShowMapView();
     }
 

@@ -70,6 +70,10 @@ internal static class SaveManifest
     internal static SaveKey TravelBoat { get; } =
         new("travel/boat", "travel/boat.backup", "BoatStore", 0x5441_4F42, 1);
 
+    /// <summary>The encounter the journey has come to and not got past (#12752).</summary>
+    internal static SaveKey TravelEncounter { get; } =
+        new("travel/encounter", "travel/encounter.backup", "TravelEncounterStore", 0x544E_4345, 1);
+
     /// <summary>The river stage's stores (#9878 review): carried between sessions, as no warm-up recovers them.</summary>
     internal static SaveKey WaterStage { get; } =
         new("water/stage", "water/stage.backup", "RiverStageStore", 0x4754_5357, 1);
@@ -91,6 +95,6 @@ internal static class SaveManifest
         new("towns/development", "towns/development.backup", "TownDevelopmentStore", 0x5645_4454, 1);
 
     internal static IReadOnlyList<SaveKey> All { get; } =
-        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, TravelHome, TravelSled, TravelBoat, WaterStage, WeatherSnow,
+        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
             ChemistryScars, ActorLedger, TownDevelopment];
 }

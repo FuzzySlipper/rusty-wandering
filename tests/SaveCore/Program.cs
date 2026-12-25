@@ -15,6 +15,7 @@ using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
@@ -130,6 +131,8 @@ SavedForm[] forms =
         (left, right) => left == right, seed => new SledCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelBoat, new BoatCodec(identity), new BoatSave(CraftSurvive.Game.Modules.Travel.BoatKind.Canoe, -1200.5, 3400.25, 1.25), BoatCodec.RecordBytes,
         (left, right) => left == right, seed => new BoatCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.TravelEncounter, new TravelEncounterCodec(identity), new TravelEncounter(Asked: true, TravelWater.Lake, Hunters: 0), TravelEncounterCodec.RecordBytes,
+        (left, right) => left == right, seed => new TravelEncounterCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.WaterStage, new RiverStageCodec(identity),
         new RiverStageState(2884, [12.5, 0, 3e6], [0, 1250.5, 3], [0.25, 0], [1.5, 0.75]), RiverStageCodec.RecordBytes,
         (left, right) => left.Hours == right.Hours && left.Storage.SequenceEqual(right.Storage) && left.Frost.SequenceEqual(right.Frost)

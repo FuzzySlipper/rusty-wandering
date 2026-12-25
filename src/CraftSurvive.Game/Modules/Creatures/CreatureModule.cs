@@ -31,14 +31,22 @@ internal sealed partial class CreatureModule : IProductModule
 {
     /// <summary>Each travel ambush is its own wilderness region, numbered from here.</summary>
     private const long AmbushRegionBase = 1000;
-    /// <summary>An ambush gives up on creatures it cannot place within about ten seconds.</summary>
+    /// <summary>An ambush gives up on creatures it cannot place in about ten seconds of looking.</summary>
     private const long AmbushPatienceSteps = 600;
-    private long ambushes, ambushSince;
+    /// <summary>How long the pending ambush has looked for places. Time on the map, where creatures stand still, is none of it (#12752).</summary>
+    private long ambushLooked;
+    private long ambushes;
     private readonly RoutingTimes routing = new();
+    /// <summary>The columns a pending ambush has found no way from to its goal.</summary>
     private readonly HashSet<Vector2> ambushRefused = [];
+    /// <summary>Where one of them can stand by the player, and the ground and the player's cell that is so for (#12752). It takes long to find, and holds until either changes.</summary>
+    private Vector3? ambushGoal;
+    private (long Grid, (long X, long Y, long Z) Cell)? ambushGoalFor;
     /// <summary>The columns a pending ambush has filled so far, across updates.</summary>
     private readonly List<(long X, long Z)> ambushColumns = [];
     private int ambushWaiting, ambushPlaced;
+    /// <summary>Those an ambush has placed that are still after the player.</summary>
+    private readonly List<Creature> ambushers = [];
 
     /// <summary>Eye height above the ground, where a creature perceives from.</summary>
     private const float EyeHeightMetres = 1.5f;
@@ -366,7 +374,8 @@ internal sealed partial class CreatureModule : IProductModule
         Listen(player.WorldFeetPosition, here, time.ElapsedSeconds);
         long routingStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         long queriesBefore = here is null ? 0 : NavigationsIn(here).Sum(navigation => navigation.Queries);
-        if (here == walking) CloseAmbush();
+        FollowAmbushers(playerWorld);
+        if (here == walking) CloseAmbush(time.AdmittedSteps);
         // While the test aid hides the player (#10878) or the space is in passive combat-arena mode, nothing sees them.
         HashSet<int> seeing = here is null || step < unseenUntil || IsSpacePassive(here) ? [] : Sense(playerWorld, here);
         // A whole seal (#10961) hides those on its far side.
@@ -876,6 +885,7 @@ internal sealed partial class CreatureModule : IProductModule
     public void Restart()
     {
         ambushWaiting = 0;
+        ambushers.Clear();
         SendHome([.. about]);
         ClearTenders();
         defeated = 0;
@@ -1281,32 +1291,68 @@ internal sealed partial class CreatureModule : IProductModule
     /// <summary>
     /// A travel encounter (#9470): hostile creatures close in around the player, under the same
     /// encounter rules as the starting ones, in a wilderness region of their own. The player has
-    /// just arrived, so the ambush waits until the ground around them is streamed, and takes only
-    /// ground with a route to the player; it gives up after <see cref="AmbushPatienceSteps"/>.
+    /// just arrived, so the ambush waits until the ground around them is streamed and they come down
+    /// on it, and takes only ground with a route to the player; it gives up after <see cref="AmbushPatienceSteps"/>.
     /// </summary>
     internal void Ambush(int count)
     {
         ambushes++;
         ambushWaiting = count;
-        ambushSince = step;
-        ambushRefused.Clear();
+        ambushPlaced = 0;
+        ambushLooked = 0;
+        ambushGoalFor = null;
         ambushColumns.Clear();
         lastEvent = $"ambush: {count} hostile creature(s) waiting for the ground to stream";
     }
 
-    /// <summary>Place what an ambush still owes, on streamed ground with a route to the player.</summary>
-    private void CloseAmbush()
+    /// <summary>How many creatures of an ambush are still to come or still after the player (#12752).</summary>
+    internal int AmbushLeft => ambushWaiting + ambushers.Count;
+
+    /// <summary>Lets go of the ambushers who are dead, have given up or were left behind.</summary>
+    private void FollowAmbushers(Vector3 playerWorld)
+    {
+        for (int i = ambushers.Count - 1; i >= 0; i--)
+        {
+            Creature one = ambushers[i];
+            if (one.Awake && one.HealthLeft > 0 && one.Behavior.State is CreatureState.Alert or CreatureState.Pursuing or CreatureState.Attacking or CreatureState.Searching
+                && CreatureSimulation.PlanarDistance(one.Position, playerWorld) <= one.Hunter.Kind.Hunt!.SightMetres) continue;
+            ambushers.RemoveAt(i);
+        }
+    }
+
+    /// <summary>Looks for places for what an ambush still owes, until it has them all or its patience is over.</summary>
+    private void CloseAmbush(uint steps)
     {
         if (ambushWaiting <= 0) return;
         Vector3 feet = player.WorldFeetPosition;
         if (!walking.IsResident(Feet(new Vector2(feet.X, feet.Z)) - Vector3.UnitY)) return;
         if (Wildlife is null) return;
-        WildlifeKind hunter = Wildlife.HunterKinds.First();
+        PlaceAmbush(feet, Wildlife.HunterKinds.First());
+        ambushLooked += steps;
+        if (ambushWaiting > 0 && ambushLooked < AmbushPatienceSteps) return;
+        lastEvent = $"ambush: {ambushPlaced} hostile creature(s) close in{(ambushWaiting > 0 ? $", {ambushWaiting} found no way to the player" : "")}";
+        ambushWaiting = 0;
+    }
+
+    /// <summary>Place what an ambush still owes, on streamed ground with a route to the player.</summary>
+    private void PlaceAmbush(Vector3 feet, WildlifeKind hunter)
+    {
         // The ambush's columns are tried on its hunter's own grid (#10925).
         CreatureNavigation navigation = NavigationIn(walking, BodyOf(hunter));
         try
         {
             Publish(navigation, feet);
+            (long, (long, long, long)) now = (navigation.Publishes, ((long)Math.Floor(feet.X), (long)Math.Floor(feet.Y), (long)Math.Floor(feet.Z)));
+            if (ambushGoalFor != now)
+            {
+                // Other ground or another goal may have a way from the columns refused before.
+                ambushGoalFor = now;
+                ambushGoal = navigation.NearestSupport(feet);
+                ambushRefused.Clear();
+            }
+
+            // There is none under one who still falls onto the ground they arrived over (#12752).
+            if (ambushGoal is not Vector3 goal) return;
             // A few columns per update, each with a small search; a column refused once is not tried again.
             int checks = 0;
             int placed = Place(ambushWaiting, AmbushRegionBase + ambushes, new Vector2(feet.X, feet.Z),
@@ -1315,7 +1361,7 @@ internal sealed partial class CreatureModule : IProductModule
                 {
                     if (ambushRefused.Contains(column) || !walking.IsResident(Feet(column) - Vector3.UnitY) || checks >= AmbushChecksPerUpdate) return false;
                     checks++;
-                    bool routed = navigation.Step(Feet(column), feet, AmbushVisitedCells).Outcome == NavigationPathOutcome.Reached;
+                    bool routed = navigation.Step(Feet(column), goal, AmbushVisitedCells).Outcome == NavigationPathOutcome.Reached;
                     if (!routed) ambushRefused.Add(column);
                     return routed;
                 },
@@ -1325,6 +1371,7 @@ internal sealed partial class CreatureModule : IProductModule
                     Creature comes = Come(new HerdRecord($"{hunter.Id}@ambush#{++hunterRegions}", hunter.Id, at, 1) { Passing = true }, hunter, walking, site, at, null, 0);
                     comes.Behavior = comes.Behavior with { State = CreatureState.Alert };
                     comes.LastSeen = feet;
+                    ambushers.Add(comes);
                 });
             ambushWaiting -= placed;
             ambushPlaced += placed;
@@ -1333,10 +1380,6 @@ internal sealed partial class CreatureModule : IProductModule
         {
             lastFailure = $"ambush navigation: {failure.Message}";
         }
-        if (ambushWaiting > 0 && step - ambushSince < AmbushPatienceSteps) return;
-        lastEvent = $"ambush: {ambushPlaced} hostile creature(s) close in{(ambushWaiting > 0 ? $", {ambushWaiting} found no way to the player" : "")}";
-        ambushWaiting = 0;
-        ambushPlaced = 0;
     }
 
     /// <summary>What a navigation projection for another body costs over the creatures' box (#10567), on a grid of its own that no creature routes on.</summary>
