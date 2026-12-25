@@ -45,7 +45,7 @@
     <Compile Include="$(ProductModules)World/UiValueBuilder.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Options/GameOptions.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Player/PlayerStatusEffects.cs" LinkBase="Product" />
-    <Compile Include="$(ProductModules)WorldGen/*.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)WorldGen/**/*.cs" LinkBase="Product/WorldGen" />
     <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/WeatherKinds.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/WeatherFront.cs" LinkBase="Product" />

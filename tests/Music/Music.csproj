@@ -13,7 +13,7 @@
     <Compile Include="$(ProductModules)Audio/MusicResolver.cs" LinkBase="Product/Audio" />
     <Compile Include="$(ProductModules)Audio/MusicBundle.cs" LinkBase="Product/Audio" />
     <Compile Include="$(ProductModules)Audio/MusicDirector.cs" LinkBase="Product/Audio" />
-    <Compile Include="$(ProductModules)WorldGen/MapBiome.cs" LinkBase="Product/WorldGen" />
+    <Compile Include="$(ProductModules)WorldGen/Land/MapBiome.cs" LinkBase="Product/WorldGen" />
     <None Include="../../content/game/music/catalog.json" Link="Content/music/catalog.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
